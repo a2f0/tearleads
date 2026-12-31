@@ -13,11 +13,11 @@ use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::parse::doc_parse::{
-    OwnedVerifiedDocumentMap, PublicPathEntryWire, authorizing_entry_wire, bundle_document_id,
-    require_signed_bundle,
+    OwnedVerifiedDocumentMap, PublicPathEntryWire, bundle_document_id, require_signed_bundle,
 };
 use super::projection_verify::parse::{
-    BundleMapWire, DocumentProjectionWire, ManifestBundleWire, ProjectionVerifyTrust,
+    BundleMapWire, ContainerProjectionWire, DocumentProjectionWire, ManifestBundleWire,
+    ProjectionVerifyTrust,
 };
 use super::projection_verify::{
     resolve_signer_pk, verify_container_manifest_path, verify_container_writer_projection_with_memo,
@@ -145,7 +145,7 @@ fn verify_authorizing_paths<'a>(
     let mut seen_containers = StringSet::new();
     let mut cited_hashes: StringMap<String> = StringMap::new();
     for raw_auth in auth_paths.as_slice() {
-        let auth = authorizing_entry_wire(raw_auth);
+        let auth = ContainerProjectionWire::from_wire(raw_auth);
         verify_container_writer_projection_with_memo(auth, extra_ctr_history, trust, memo)?;
         let path_slice = auth
             .require_valid_path()
@@ -292,7 +292,7 @@ fn verify_key_bundle_signature(
 }
 
 #[inline(never)]
-fn verify_linked_container_public_path(
+pub(super) fn verify_linked_container_public_path(
     entry: PublicPathEntryWire<'_>,
     expected_org_id: &str,
     seen_containers: &mut StringSet,
@@ -301,15 +301,14 @@ fn verify_linked_container_public_path(
     trust: ProjectionVerifyTrust<'_>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
-    let parsed = entry.parse()?;
-    let cid = parsed.container_id;
+    let cid = entry.require_container_id()?;
     if !seen_containers.insert(cid.to_owned()) {
         return Err(SyncError::Crypto(format!(
             "linkedContainerPublicPaths duplicates container {cid}"
         )));
     }
-    let verified_path =
-        verify_container_manifest_path(parsed.path, bundles_by_hash, true, trust, memo)?;
+    let (path, claimed_key_epoch) = entry.parse_path_and_epoch()?;
+    let verified_path = verify_container_manifest_path(path, bundles_by_hash, true, trust, memo)?;
     for node in &verified_path {
         if node.organization_id != expected_org_id {
             return Err(SyncError::Crypto(format!(
@@ -334,10 +333,10 @@ fn verify_linked_container_public_path(
             "linkedContainerPublicPaths leaf containerId disagrees with {cid}"
         )));
     }
-    if parsed.claimed_key_epoch != u64::from(leaf.key_epoch) {
+    if claimed_key_epoch != u64::from(leaf.key_epoch) {
         return Err(SyncError::Crypto(format!(
             "linkedContainerPublicPaths containerKeyEpoch {} disagrees with verified leaf epoch {} for {cid}",
-            parsed.claimed_key_epoch, leaf.key_epoch
+            claimed_key_epoch, leaf.key_epoch
         )));
     }
     let _ = req_str(&leaf.state, "containerKeyEpochId", "public path leaf")?;

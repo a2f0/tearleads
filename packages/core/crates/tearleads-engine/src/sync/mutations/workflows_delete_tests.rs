@@ -92,7 +92,15 @@ impl World {
             signed_at: SIGNED_AT,
         };
         let rng = &mut self.rng;
-        match build_container_move_plan(&PureRustBulkCrypto, rng, &input, parent, false).unwrap() {
+        match build_container_move_plan(
+            &PureRustBulkCrypto,
+            rng,
+            &input,
+            super::ContainerProjectionWire::from_wire(parent),
+            false,
+        )
+        .unwrap()
+        {
             MovePlanOutcome::Plan(plan) => plan.writer_projection,
             MovePlanOutcome::AlreadyApplied(_) => panic!("the folder did not move"),
         }
@@ -431,7 +439,7 @@ fn only_an_admin_signs_a_deletion() {
         );
         let request = build_container_delete_request(
             &mut world.rng,
-            &shared,
+            super::ContainerProjectionWire::from_wire(&shared),
             None,
             &world.bob.author,
             &StringMap::new(),

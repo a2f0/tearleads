@@ -175,20 +175,25 @@ fn build_group_history_fixture(
 
     let (grp_v1, grp_v1_sk, grp_v1_ep_id) = make_group_policy(key_rng, "grp-1", &["bob"]);
     let policies_v1 = StringMap::from([("grp-1".to_owned(), grp_v1.clone())]);
+    let share_recipient = ContainerShareRecipient::Group {
+        policy: &grp_v1,
+        access_level: "admin",
+    };
     let share_plan = build_container_share_plan(
         &crypto,
         rng,
-        &root.writer_projection,
-        &ContainerShareRecipient::Group {
-            policy: &grp_v1,
-            access_level: "admin",
+        &crate::sync::mutations::ContainerSharePlanInput {
+            projection: crate::sync::mutations::ContainerProjectionWire::from_wire(
+                &root.writer_projection,
+            ),
+            recipient: &share_recipient,
+            author: &alice.author,
+            caller_keys: &alice.caller_keys(),
+            group_policies: &policies_v1,
+            checkpoints: &RecipientCheckpoints::none(),
+            known_keks: &StringMap::new(),
+            signed_at: now,
         },
-        &alice.author,
-        &alice.caller_keys(),
-        &policies_v1,
-        &RecipientCheckpoints::none(),
-        &StringMap::new(),
-        now,
     )
     .unwrap();
     let shared_v1_proj = apply_group_share_projection(&root.writer_projection, &share_plan);

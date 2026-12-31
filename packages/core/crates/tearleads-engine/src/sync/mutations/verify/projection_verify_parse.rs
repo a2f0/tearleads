@@ -56,7 +56,8 @@ mod event_parse;
 
 pub(in crate::sync) use self::event_parse::SignedArtifactWire;
 pub(in crate::sync::mutations) use self::event_parse::{
-    AccessEventBodyWire, KekLevelWire, KekLevelsWire, ManifestStateWire, RawManifestWire,
+    AccessEventBodyWire, KekLevelWire, KekLevelsWire, KekWrapWire, ManifestStateWire,
+    RawManifestWire,
 };
 
 #[cfg(test)]
@@ -73,13 +74,24 @@ pub(in crate::sync::mutations) struct ProjectionVerifyTrust<'a> {
 /// Borrowed wire JSON view over an unverified `ContainerWriterProjection`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(crate) struct ContainerProjectionWire<'a>(&'a Value);
+pub struct ContainerProjectionWire<'a>(&'a Value);
+
+impl std::fmt::Debug for ContainerProjectionWire<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ContainerProjectionWire(..)")
+    }
+}
 
 impl<'a> ContainerProjectionWire<'a> {
     /// Wraps a served container writer projection JSON value for verification.
     #[must_use]
-    pub(crate) const fn from_wire(projection: &'a Value) -> Self {
+    pub const fn from_wire(projection: &'a Value) -> Self {
         Self(projection)
+    }
+
+    #[must_use]
+    pub(in crate::sync::mutations) const fn as_raw(self) -> &'a Value {
+        self.0
     }
 
     /// Returns `true` iff `containerKeks` and `path` have matching array lengths.
@@ -209,7 +221,7 @@ pub(in crate::sync::mutations) struct SignedAccessBundlePartsWire<'a> {
     pub(in crate::sync::mutations) raw_manifest: RawManifestWire<'a>,
     pub(in crate::sync::mutations) claimed_hash: &'a str,
     pub(in crate::sync::mutations) claimed_state: ManifestStateWire<'a>,
-    pub(in crate::sync::mutations) claimed_event_hash: &'a str,
+    pub(in crate::sync::mutations) claimed_event_hash: Option<&'a str>,
     pub(in crate::sync::mutations) org_and_prev_match_event: bool,
 }
 
@@ -320,10 +332,7 @@ impl<'a> ManifestBundleWire<'a> {
         let claimed_event_hash = ev_obj
             .get("eventHash")
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol(format!("{label} bundle event missing eventHash"))
-            })?;
+            .filter(|s| !s.is_empty());
         let org_and_prev_match_event = state.get("organizationId")
             == raw_event.get("organizationId")
             && state.get("previousManifestHash") == raw_event.get("previousManifestHash");

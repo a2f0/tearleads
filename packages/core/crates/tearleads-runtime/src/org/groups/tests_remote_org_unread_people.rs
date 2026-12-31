@@ -233,7 +233,6 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
     let alice = live_actor(&groups.fx.alice, ORG_ID);
     let carol = LiveActor::new(0x61, ORG_ID, "u-carol-unread", "dev-c");
     let dave = LiveActor::new(0x62, ORG_ID, "u-dave-peer", "dev-d");
-    let checkpoints = RecipientCheckpoints::load(&mut HostStoragePort::new(&groups.host)).unwrap();
     let parent = create(&[&groups.container])["metadataProjection"].clone();
     let child_fx = container(
         &groups.host,
@@ -243,40 +242,22 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
         &alice,
     );
     let child_base = create(&[&groups.container, &child_fx])["metadataProjection"].clone();
-    let to_carol = build_container_share_plan(
-        &PureRustBulkCrypto,
-        &mut HostRng::new(&groups.host),
-        &child_base,
-        &ContainerShareRecipient::User {
-            target: &carol.target,
-            access_level: "admin",
-        },
-        &alice.author,
-        &unwrap_keys_of(&alice),
-        &StringMap::new(),
-        &checkpoints,
-        &StringMap::new(),
-        NOW_ISO,
-    )
-    .unwrap();
-    let child_with_carol = apply_share_to_fixture(&child_base, &to_carol.head);
-    let by_carol = build_container_share_plan(
-        &PureRustBulkCrypto,
-        &mut HostRng::new(&groups.host),
-        &child_with_carol,
-        &ContainerShareRecipient::User {
-            target: &dave.target,
-            access_level: "read",
-        },
-        &carol.author,
-        &unwrap_keys_of(&carol),
-        &StringMap::new(),
-        &checkpoints,
-        &StringMap::new(),
-        NOW_ISO,
-    )
-    .unwrap();
-    let carol_child = apply_share_to_fixture(&child_with_carol, &by_carol.head);
+    let share_user = |base: &Value, from: &LiveActor, to: &LiveActor, access_level: &str| {
+        let recipient = ContainerShareRecipient::User {
+            target: &to.target,
+            access_level,
+        };
+        share_container_fixture(
+            &groups.host,
+            base,
+            &recipient,
+            from,
+            &unwrap_keys_of(from),
+            &StringMap::new(),
+        )
+    };
+    let child_with_carol = share_user(&child_base, &alice, &carol, "admin");
+    let carol_child = share_user(&child_with_carol, &carol, &dave, "read");
 
     // Unrelated folder (not sitting below `parent`) signed by unread Carol.
     let mut unrelated = carol_child.clone();

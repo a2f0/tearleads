@@ -57,7 +57,7 @@ fn moved(
             known_keks: &StringMap::new(),
             signed_at: SIGNED_AT,
         },
-        &shelf.writer_projection,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&shelf.writer_projection),
         false,
     );
     match outcome.unwrap() {

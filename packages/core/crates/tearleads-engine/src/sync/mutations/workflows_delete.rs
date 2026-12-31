@@ -10,6 +10,7 @@ use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::super::{SyncError, validate_path_segment};
 use super::plan_delete::build_container_delete_request;
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{is_already_deleted_container_error, is_outdated_state_error};
 
 /// How often the folder is read before a deletion that is stale each time is given up.
@@ -119,7 +120,7 @@ where
 {
     let Some(request) = build_container_delete_request(
         rng,
-        projection,
+        ContainerProjectionWire::from_wire(projection),
         target.required_ancestor_id,
         exec.author(),
         exec.group_policies(),

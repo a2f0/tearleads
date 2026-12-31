@@ -180,7 +180,13 @@ impl World {
     pub(in crate::sync) fn move_folder(&mut self, id: &'static str, into: &str) {
         let next = self.rotate(id, |rng, input, folders| {
             let crypto = &PureRustBulkCrypto;
-            let outcome = build_container_move_plan(crypto, rng, input, &folders[into], false);
+            let outcome = build_container_move_plan(
+                crypto,
+                rng,
+                input,
+                crate::sync::mutations::ContainerProjectionWire::from_wire(&folders[into]),
+                false,
+            );
             let MovePlanOutcome::Plan(plan) = outcome.unwrap() else {
                 panic!("the folder is there already");
             };

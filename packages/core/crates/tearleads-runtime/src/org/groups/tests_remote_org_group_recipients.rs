@@ -14,7 +14,6 @@ use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_gro
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
-    build_container_share_plan,
 };
 
 use super::names::cached_group;
@@ -219,26 +218,21 @@ impl Groups {
         groups: &StringMap<GroupPrincipalPolicyRef>,
         actor: &LiveActor,
     ) -> Value {
-        let plan = build_container_share_plan(
-            &PureRustBulkCrypto,
-            &mut HostRng::new(&self.host),
+        let caller_keys = CallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: StringMap::from([(
+                actor.target.key_fingerprint.clone(),
+                actor.kem_sk.clone(),
+            )]),
+            group_secret_keys_by_epoch_id: StringMap::new(),
+        };
+        share_container_fixture(
+            &self.host,
             projection,
             recipient,
-            &actor.author,
-            &CallerUnwrapKeys {
-                user_secret_keys_by_fingerprint: StringMap::from([(
-                    actor.target.key_fingerprint.clone(),
-                    actor.kem_sk.clone(),
-                )]),
-                group_secret_keys_by_epoch_id: StringMap::new(),
-            },
+            actor,
+            &caller_keys,
             groups,
-            &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host)).unwrap(),
-            &StringMap::new(),
-            NOW_ISO,
         )
-        .unwrap();
-        apply_share_to_fixture(projection, &plan.head)
     }
 
     /// Asks for a person to get or lose the container, and answers what the engine reads

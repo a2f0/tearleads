@@ -45,12 +45,12 @@ impl<'a> OwnedVerifiedDocumentMap<'a> {
 pub(in crate::sync) struct BorrowedVerifiedDocMap<'m, 'v>(&'m StringMap<&'v Value>);
 
 impl<'m, 'v> BorrowedVerifiedDocMap<'m, 'v> {
-    /// Borrows a verified document-manifest map indexed from `_head`.
+    /// Borrows an indexed map of verified document manifests.
+    ///
+    /// Caller must ensure every entry in `map` comes from a verified document
+    /// projection or verified document manifest chain.
     #[must_use]
-    pub(in crate::sync) const fn for_verified_head(
-        _head: VerifiedDocumentHeadRef<'v>,
-        map: &'m StringMap<&'v Value>,
-    ) -> Self {
+    pub(in crate::sync) const fn from_verified(map: &'m StringMap<&'v Value>) -> Self {
         Self(map)
     }
 
@@ -60,7 +60,7 @@ impl<'m, 'v> BorrowedVerifiedDocMap<'m, 'v> {
     }
 }
 
-/// Borrowed view over an indexed map of verified container manifest bundles.
+/// Owned indexed map of verified container manifest bundles.
 pub(in crate::sync::mutations) struct VerifiedContainerBundleMap<'a>(StringMap<&'a Value>);
 
 impl<'a> VerifiedContainerBundleMap<'a> {
@@ -418,12 +418,16 @@ impl<'a> VerifiedContainerStateRef<'a> {
     ) -> Vec<&'a str> {
         let mut out = Vec::new();
         for head in list_in(self.0, "referencedPrincipalHeads") {
-            let group = head
-                .get("principalId")
-                .and_then(Value::as_str)
-                .and_then(|id| groups.get(id));
+            let Some(parsed) =
+                crate::sync::mutations::codec::author_wire::ReferencedPrincipalHeadRef::from_wire(
+                    head,
+                )
+            else {
+                continue;
+            };
+            let group = groups.get(parsed.principal_id);
             if let Some(identity) =
-                group.and_then(|it| it.identity_at_referenced_head(head, user_id))
+                group.and_then(|it| it.identity_at_referenced_head(parsed, user_id))
             {
                 out.push(identity);
             }
