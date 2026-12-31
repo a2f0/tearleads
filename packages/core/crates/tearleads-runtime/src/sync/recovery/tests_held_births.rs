@@ -44,34 +44,30 @@ fn start_after_a_kill(
     let mut state = WasmEngineState::new();
     let now = host.now_ms();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    for (method, params) in [
-        (
-            "syncInit",
-            json!({
-                "apiOrigin": "https://api.example",
-                "appKind": "documents",
-                "userId": USER_ID,
-                "deviceId": DEV_ID,
-            }),
-        ),
-        (
-            "syncSetSession",
-            json!({
-                "userId": USER_ID,
-                "token": "bearer-live-2",
-                "issuedAtMs": now,
-                "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": now },
-            }),
-        ),
-        ("syncStep", json!({})),
-        ("syncOnWsOpen", json!({})),
-        (
-            "syncInstallCredentials",
-            actor.credentials_json(RUNTIME_SEED),
-        ),
-    ] {
-        call_ok(host, &mut state, method, &params);
-    }
+    let _ = crate::test_host::sync_init_origin_proto(
+        host,
+        &mut state,
+        "https://api.example",
+        Some("documents"),
+        USER_ID,
+        DEV_ID,
+    );
+    let _ = crate::test_host::sync_set_session_proto(
+        host,
+        &mut state,
+        USER_ID,
+        "bearer-live-2",
+        now,
+        Some("ws-live-2"),
+    );
+    let _ = crate::test_host::sync_step_proto(host, &mut state);
+    let _ = crate::test_host::sync_on_ws_open_proto(host, &mut state);
+    call_ok(
+        host,
+        &mut state,
+        "syncInstallCredentials",
+        &actor.credentials_json(RUNTIME_SEED),
+    );
     state
 }
 
@@ -250,13 +246,14 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
         if event == "online" {
             // With the ticket of a new session nothing has to be fetched first.
             let now = engine.host.now_ms();
-            let session = json!({
-                "userId": USER_ID,
-                "token": "bearer-live-2",
-                "issuedAtMs": now,
-                "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": now },
-            });
-            call_ok(&engine.host, &mut engine.state, "syncSetSession", &session);
+            let _ = crate::test_host::sync_set_session_proto(
+                &engine.host,
+                &mut engine.state,
+                USER_ID,
+                "bearer-live-2",
+                now,
+                Some("ws-live-2"),
+            );
         }
         assert_eq!(queued(&engine.host, "doc-import"), 0, "{event}");
 
@@ -291,8 +288,14 @@ fn assert_open_document_knows(engine: &ProtoHarness, event: &str) {
 fn an_open_document_knows_of_its_release_by_a_root_refresh() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    let listing = call_ok(&host, &mut state, "syncRefreshRootLane", &json!({}));
-    let (request, ..) = find_http_effect(&listing).expect("the listing is asked for");
+    let listing = crate::test_host::sync_refresh_root_lane_proto(
+        &host,
+        &mut state,
+        &crate::test_host::sync_refresh_root_req(false, None),
+    );
+    let request = crate::test_host::find_send_http_effect(&listing)
+        .expect("the listing is asked for")
+        .request_id;
     host.advance_ms(MAX_BIRTH_HOLD_MS - 1);
     deliver_http_json(&host, &mut state, request, 503, &json!({}));
     assert_eq!(queued(&host, "doc-import"), 0);

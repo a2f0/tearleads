@@ -504,9 +504,9 @@ fn a_sign_out_ends_the_tries() {
             let status = world.call("syncStep", &json!({}));
             assert!(pending(&status).unwrap().url.contains(LIST));
         }
-        let left = world.call("syncLogout", &json!({}));
+        let left = crate::test_host::sync_logout_proto(&world.laptop.host, &mut world.laptop.state);
         assert!(!world.is_open());
-        assert!(left["lastWorkflowResult"].is_null(), "{left}");
+        assert!(left.last_workflow_result.is_none(), "{left:?}");
         assert_eq!(world.stored(), None);
     }
 }

@@ -325,7 +325,7 @@ fn runtime_gates_hide_queued_scheduler_lanes_when_sync_cannot_run() {
     h.assert_pending(&[], &[]);
 
     // Logout disposes the scheduler and clears pendingDocumentSyncs.
-    let _ = h.call("syncLogout", &json!({ "revokeSession": false }));
+    let _ = crate::test_host::sync_logout_with_revoke_proto(&h.host, &mut h.state, Some(false));
     h.assert_pending(&[], &[]);
 }
 

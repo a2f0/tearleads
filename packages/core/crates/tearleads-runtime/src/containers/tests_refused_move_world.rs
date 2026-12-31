@@ -25,9 +25,13 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
     ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
-    find_http_effect, send_known_containers_ack,
+    find_http_effect,
 };
-use crate::test_host::{NativeCallbackHost, call_proto_ok};
+use crate::test_host::{
+    NativeCallbackHost, call_proto_ok, deliver_http_json_proto, find_proto_http,
+    find_send_ws_text_effect, send_known_containers_ack_proto, sync_init_origin_proto,
+    sync_on_ws_open_proto, sync_set_session_proto,
+};
 
 pub(crate) const FOLDER: &str = "20000000-0000-4000-8000-000000000071";
 pub(crate) const OTHER: &str = "20000000-0000-4000-8000-000000000072";
@@ -251,8 +255,7 @@ impl World {
 
     pub(crate) fn set_session(&mut self, token: &str) {
         let issued = self.host.now_ms();
-        let session = json!({ "userId": USER_ID, "token": token, "issuedAtMs": issued });
-        let _ = self.call("syncSetSession", &session);
+        let _ = sync_set_session_proto(&self.host, &mut self.state, USER_ID, token, issued, None);
     }
 
     /// What the app sends when it starts on the same database.
@@ -265,37 +268,49 @@ impl World {
     pub(crate) fn start(&mut self) {
         self.state = WasmEngineState::new();
         crate::test_host::migrate_schema_proto(&self.host, &mut self.state);
-        let init = json!({
-            "apiOrigin": "https://api.example", "appKind": "documents",
-            "userId": USER_ID, "deviceId": DEV_ID,
-        });
-        let _ = self.call("syncInit", &init);
+        let _ = sync_init_origin_proto(
+            &self.host,
+            &mut self.state,
+            "https://api.example",
+            Some("documents"),
+            USER_ID,
+            DEV_ID,
+        );
         self.set_session("bearer-relaunch");
         let _ = self.run();
-        let _ = self.call("syncOnWsOpen", &json!({}));
+        let open = sync_on_ws_open_proto(&self.host, &mut self.state);
+        if let Some(frame) = find_send_ws_text_effect(&open) {
+            self.sent_frame = Some(frame.to_owned());
+        }
     }
 
     /// The server confirms the connection. Only then does the engine ask for what it
     /// has missed.
     pub(crate) fn confirm_connection(&mut self) {
         let declared = self.sent_frame.take().expect("the held folders");
-        let confirmed = send_known_containers_ack(&self.host, &mut self.state, &declared);
-        let _ = self.answer_all(confirmed);
+        let confirmed = send_known_containers_ack_proto(&self.host, &mut self.state, &declared);
+        let _ = self.answer_all_proto(confirmed);
     }
 
     /// Launch ordering where credentials are installed before the first session.
     pub(crate) fn relaunch_credentials_first(&mut self) -> Vec<String> {
         self.state = WasmEngineState::new();
         crate::test_host::migrate_schema_proto(&self.host, &mut self.state);
-        let init = json!({
-            "apiOrigin": "https://api.example", "appKind": "documents",
-            "userId": USER_ID, "deviceId": DEV_ID,
-        });
-        let _ = self.call("syncInit", &init);
+        let _ = sync_init_origin_proto(
+            &self.host,
+            &mut self.state,
+            "https://api.example",
+            Some("documents"),
+            USER_ID,
+            DEV_ID,
+        );
         self.install_credentials();
         self.set_session("bearer-relaunch");
         let mut moves = self.run();
-        let _ = self.call("syncOnWsOpen", &json!({}));
+        let open = sync_on_ws_open_proto(&self.host, &mut self.state);
+        if let Some(frame) = find_send_ws_text_effect(&open) {
+            self.sent_frame = Some(frame.to_owned());
+        }
         moves.extend(self.run());
         moves
     }
@@ -327,6 +342,32 @@ impl World {
             }
         }
         panic!("the engine never came to rest: {:?}", self.server.requests);
+    }
+
+    fn answer_all_proto(&mut self, mut step: tearleads_proto::engine::v1::SyncStatus) -> bool {
+        let mut was_asked = false;
+        while let Some((id, _, url, body)) = find_proto_http(&step) {
+            was_asked = true;
+            let (status, answer) = self.server.answer(&url, &body);
+            step = deliver_http_json_proto(
+                &self.host,
+                &mut self.state,
+                id,
+                u32::from(status),
+                &answer,
+            );
+            if step.effects.iter().any(|eff| {
+                matches!(
+                    &eff.effect,
+                    Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
+                        if s.slice_keys.iter().any(|k| k == "explorer")
+                )
+            }) {
+                self.shown_after
+                    .extend(self.server.requests.last().cloned());
+            }
+        }
+        was_asked
     }
 
     /// Answers the request in `step` and each that follows. Returns whether there was one.
