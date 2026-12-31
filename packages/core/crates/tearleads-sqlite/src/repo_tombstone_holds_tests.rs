@@ -191,7 +191,7 @@ fn a_claim_hides_no_folder() {
 /// query has to choose: `shown_links_sql` if it is about what the user sees or agrees to,
 /// and this list if it is about rights, or keeps the rows themselves.
 const NAMES_ALL_LINKS: [(&str, usize); 27] = [
-    ("tearleads-cli/src/online_sync_refusals.rs", 2),
+    ("tearleads-cli/src/sync/online_sync_refusals.rs", 2),
     ("tearleads-client/src/repos/container_access.rs", 1),
     ("tearleads-client/src/repos/container_access_docs.rs", 5),
     ("tearleads-client/src/repos/container_hierarchy.rs", 2),

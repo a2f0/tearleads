@@ -97,12 +97,9 @@ pub fn list_unsent_moves_into_container<S: StoragePort + ?Sized>(
         r#"SELECT li.subject_id FROM "local_intents" li
            WHERE li.lane = 'document.placement' AND li.sync_status <> 'synced'
              AND COALESCE(li.hold_kind, '') NOT IN (?2, ?3)
-             AND (EXISTS (SELECT 1 FROM "document_intent_link_targets" t
-                          WHERE t.intent_id = li.id AND t.container_id = ?1
-                            AND t.operation IN ('link', 'keep'))
-               OR (li.target_container_id = ?1
-                   AND NOT EXISTS (SELECT 1 FROM "document_intent_link_targets" t
-                                   WHERE t.intent_id = li.id)))
+             AND EXISTS (SELECT 1 FROM "document_intent_link_targets" t
+                         WHERE t.intent_id = li.id AND t.container_id = ?1
+                           AND t.operation IN ('link', 'keep'))
            ORDER BY li.subject_id ASC"#,
         &[
             container_id,

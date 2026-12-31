@@ -436,7 +436,7 @@ fn restoring_access_via_container_mutation_accept_wakes_refused_move() {
             matches!(
                 &e.effect,
                 Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
-                    if s.slice_keys.iter().any(|k| k == "containers")
+                    if s.slice_keys.iter().any(|k| k == "explorer")
             )
         }) {
             saw_containers_invalidation = true;
@@ -451,7 +451,7 @@ fn restoring_access_via_container_mutation_accept_wakes_refused_move() {
     assert!(saw_revoke_ok, "revoke workflow did not succeed: {step:?}");
     assert!(
         saw_containers_invalidation,
-        "accept_container_projection access change must invalidate containers slice"
+        "accept_container_projection access change must invalidate explorer slice"
     );
     assert_eq!(managed.level(FOLDER), "admin");
     assert_eq!(

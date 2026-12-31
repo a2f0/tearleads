@@ -4,11 +4,15 @@ mod args;
 mod args_types;
 mod args_validate;
 mod cmd_account;
+#[path = "backup/cmd_backup.rs"]
 mod cmd_backup;
+#[path = "backup/cmd_backup_io.rs"]
 mod cmd_backup_io;
 mod cmd_fs;
 mod cmd_identity;
+#[path = "keepass/cmd_keepass_export.rs"]
 mod cmd_keepass_export;
+#[path = "keepass/cmd_keepass_restore.rs"]
 mod cmd_keepass_restore;
 mod cmd_matrix_secrets;
 mod cmd_register;
@@ -30,14 +34,23 @@ mod error;
 mod io_ctx;
 mod io_format;
 mod keepass;
+#[path = "sync/online_sync.rs"]
 mod online_sync;
+#[path = "sync/online_sync_containers.rs"]
 mod online_sync_containers;
+#[path = "sync/online_sync_doc_lanes.rs"]
 mod online_sync_doc_lanes;
+#[path = "sync/online_sync_false_deletions.rs"]
 mod online_sync_false_deletions;
+#[path = "sync/online_sync_keys.rs"]
 mod online_sync_keys;
+#[path = "sync/online_sync_lanes.rs"]
 mod online_sync_lanes;
+#[path = "sync/online_sync_orgs.rs"]
 mod online_sync_orgs;
+#[path = "sync/online_sync_policy.rs"]
 mod online_sync_policy;
+#[path = "sync/online_sync_refusals.rs"]
 mod online_sync_refusals;
 mod provenance;
 mod recovery;
@@ -45,9 +58,13 @@ mod runner;
 mod secrets;
 mod seed_assets;
 mod seed_registrar;
+#[path = "transfer/sync_transfer.rs"]
 mod sync_transfer;
+#[path = "transfer/sync_transfer_doc_create.rs"]
 mod sync_transfer_doc_create;
+#[path = "transfer/sync_transfer_doc_read.rs"]
 mod sync_transfer_doc_read;
+#[path = "transfer/sync_transfer_folders.rs"]
 mod sync_transfer_folders;
 mod trace;
 mod trace_http;
@@ -56,34 +73,46 @@ mod transparency;
 #[cfg(test)]
 mod args_tests;
 #[cfg(test)]
+#[path = "backup/cli_backup_damaged_item_tests.rs"]
 mod cli_backup_damaged_item_tests;
 #[cfg(test)]
+#[path = "backup/cli_backup_fs_tests.rs"]
 mod cli_backup_fs_tests;
 #[cfg(test)]
+#[path = "backup/cli_backup_stream_tests.rs"]
 mod cli_backup_stream_tests;
 #[cfg(test)]
+#[path = "sync/cli_false_deletion_tests.rs"]
 mod cli_false_deletion_tests;
 #[cfg(test)]
 mod cli_fs_tests;
 #[cfg(test)]
+#[path = "keepass/cli_live_keepass_auth_tests.rs"]
 mod cli_live_keepass_auth_tests;
 #[cfg(test)]
 mod cli_live_seed_persistence_tests;
 #[cfg(test)]
+#[path = "sync/cli_online_sync_failure_tests.rs"]
 mod cli_online_sync_failure_tests;
 #[cfg(test)]
+#[path = "sync/cli_online_sync_tests.rs"]
 mod cli_online_sync_tests;
 #[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_edge_tests.rs"]
 mod cli_transfer_edge_tests;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_mock_server.rs"]
 mod cli_transfer_mock_server;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_mock_state.rs"]
 mod cli_transfer_mock_state;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_mock_write.rs"]
 mod cli_transfer_mock_write;
 #[cfg(test)]
+#[path = "transfer/cli_transfer_tests.rs"]
 mod cli_transfer_tests;
 #[cfg(test)]
 mod cmd_register_mock_server;
@@ -100,34 +129,49 @@ mod cmd_seed_v9_pull_tests;
 #[cfg(test)]
 mod cmd_seed_v9_tests;
 #[cfg(test)]
+#[path = "keepass/keepass_compat_tests.rs"]
 mod keepass_compat_tests;
 #[cfg(test)]
+#[path = "keepass/keepass_map_tests.rs"]
 mod keepass_map_tests;
 #[cfg(test)]
+#[path = "keepass/keepass_tests.rs"]
 mod keepass_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_doc_lanes_tests.rs"]
 mod online_sync_doc_lanes_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_keys_org_tests.rs"]
 mod online_sync_keys_org_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_keys_tests.rs"]
 mod online_sync_keys_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_lanes_tests.rs"]
 mod online_sync_lanes_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_mock_attachments.rs"]
 mod online_sync_mock_attachments;
 #[cfg(test)]
+#[path = "sync/online_sync_mock_crypto.rs"]
 mod online_sync_mock_crypto;
 #[cfg(test)]
+#[path = "sync/online_sync_mock_docs.rs"]
 mod online_sync_mock_docs;
 #[cfg(test)]
+#[path = "sync/online_sync_mock_policy.rs"]
 mod online_sync_mock_policy;
 #[cfg(test)]
+#[path = "sync/online_sync_mock_server.rs"]
 mod online_sync_mock_server;
 #[cfg(test)]
+#[path = "sync/online_sync_orgs_tests.rs"]
 mod online_sync_orgs_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_purged_tests.rs"]
 mod online_sync_purged_tests;
 #[cfg(test)]
+#[path = "sync/online_sync_refusals_tests.rs"]
 mod online_sync_refusals_tests;
 #[cfg(test)]
 mod secrets_tests;

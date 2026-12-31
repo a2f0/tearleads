@@ -103,7 +103,10 @@ fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
         "{refused}"
     );
     let effects = refused["effects"].as_array().unwrap();
-    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    let read_again = json!({
+        "type": "invalidateSlices",
+        "sliceKeys": crate::slice_dirty::CONTAINER_SLICES,
+    });
     assert!(effects.contains(&read_again), "{refused}");
 }
 

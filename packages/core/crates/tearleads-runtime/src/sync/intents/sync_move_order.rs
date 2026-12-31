@@ -76,7 +76,7 @@ fn waits_for_user<S: StoragePort + ?Sized>(
         engine.is_container_org_blocked(storage, &intent.subject_id)?
             || is_org_of_blocked(engine, storage, &intent.target_container_id)?
             || !is_cancelled(intent)
-                && has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?,
+                && has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?,
     )
 }
 

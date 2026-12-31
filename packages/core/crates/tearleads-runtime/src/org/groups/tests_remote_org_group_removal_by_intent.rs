@@ -220,7 +220,7 @@ fn group_commit_accept_container_projection_wakes_refused_move() {
                 .is_some_and(|ks| ks.iter().any(|k| k == key))
         })
     };
-    assert!(has_slice("containers"), "missing containers slice: {done}");
+    assert!(has_slice("explorer"), "missing explorer slice: {done}");
     assert!(
         has_slice("sync-queues"),
         "missing sync-queues slice: {done}"

@@ -14,7 +14,7 @@ use tearleads_engine::sync::session_root::accept_served_root;
 use crate::WasmEngineState;
 use crate::auth::tests_session_root::{
     ask_root, pin_identity, remote_root_row, replay_answer, root_batch, root_incidents,
-    selected_root, sync_with_root_history, verified_root,
+    selected_root, verified_root,
 };
 use crate::documents::tests_child_projection_fixtures::build_system_child_projection_batch;
 use crate::host_bridge::HostStoragePort;
@@ -77,15 +77,6 @@ fn a_known_root_of_a_shared_organization_is_not_the_users_own() {
     assert_eq!(root_of(&host, CLUB, Some(USER_ID)), None);
     let club = root_of(&host, CLUB, None);
     assert_eq!(club.as_deref(), Some(CLUB_ROOT), "it is the club's root");
-}
-
-/// The device has opened the club's root and holds its signed history, but no row about it.
-#[test]
-fn the_history_of_a_shared_root_does_not_make_it_the_users_own() {
-    let (host, _state) = sync_with_root_history(CLUB, CLUB_ROOT, USER_ID);
-    let club = root_of(&host, CLUB, None);
-    assert_eq!(club.as_deref(), Some(CLUB_ROOT), "the history is there");
-    assert_eq!(root_of(&host, CLUB, Some(USER_ID)), None);
 }
 
 #[test]

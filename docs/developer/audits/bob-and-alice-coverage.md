@@ -81,7 +81,7 @@ test against the real API, run by `bun run test:rust-live-api` in CI.
 | Live | [`live_api_parity.rs`](../../../packages/core/crates/tearleads-host/tests/live_api_parity.rs) | `live_api_01_auth_device_chain_key_recovery_and_realtime_ws`, `live_api_02_containers_create_share_move_and_rekey`, `live_api_03_multi_device_crdt_sync_conflict_recovery_and_realtime_invalidation`, `live_api_04_encrypted_attachment_v2_round_trip`, `live_api_05_document_purge_proof_verification`, `live_api_06_principal_policy_sync_and_org_read_model_v6`, `live_api_07_catchup_propagates_access_below_root` |
 | Live | [`live_api_cli.rs`](../../../packages/core/crates/tearleads-cli/tests/live_api_cli.rs) | `live_api_cli_end_to_end_register_sync_transfer_backup_seed_verify_and_refusals` |
 | Live | [`cli_live_seed_persistence_tests.rs`](../../../packages/core/crates/tearleads-cli/src/cli_live_seed_persistence_tests.rs) | `live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folder_skip` |
-| Live | [`cli_live_keepass_auth_tests.rs`](../../../packages/core/crates/tearleads-cli/src/cli_live_keepass_auth_tests.rs) | `live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout` |
+| Live | [`cli_live_keepass_auth_tests.rs`](../../../packages/core/crates/tearleads-cli/src/keepass/cli_live_keepass_auth_tests.rs) | `live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout` |
 | Live | [`protoLiveApiConformance.test.ts`](../../../packages/core/src/protoLiveApiConformance.test.ts) | `drives login, one-shot secret claim, realtime WS, devices, org read model, and logout over generated TS clients` |
 
 The sim server tests check the simulator's own server, so they say nothing about

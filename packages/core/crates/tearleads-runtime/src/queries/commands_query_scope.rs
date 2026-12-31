@@ -156,7 +156,7 @@ fn open_folder_is_hidden<S: StoragePort + ?Sized>(
 
 /// Resolves visible container IDs matching optional scope/folder/org/trash/slot
 /// parameters. Returns `allowed_container_ids: None` when no scope filters were
-/// supplied (preserving legacy unscoped behavior) and no folder is hidden.
+/// supplied and no folder is hidden.
 #[inline(never)]
 pub(crate) fn resolve_scope_filter_parsed<S: StoragePort + ?Sized>(
     storage: &mut S,

@@ -212,32 +212,10 @@ export function dispatchAsyncEngineSliceSnapshot(
   }
 }
 
-const LEGACY_SLICE_EXPANSIONS: ReadonlyMap<
-  string,
-  ReadonlyArray<EngineSliceId>
-> = new Map<string, ReadonlyArray<EngineSliceId>>([
-  ["blobs", ["document-session", "system-monitor"]],
-  ["containers", ["explorer", "favorites", "org-manager", "system-monitor"]],
-  [
-    "documents",
-    [
-      "explorer",
-      "document-session",
-      "document-history",
-      "calendar",
-      "favorites",
-      "contacts",
-      "sync-queues",
-      "system-monitor",
-    ],
-  ],
-]);
-
 /**
- * Normalizes canonical {@link EngineSliceId} keys or, when no canonical slice
- * IDs are present, legacy coarse invalidation tokens (`"containers"`,
- * `"documents"`, `"blobs"`) into a deduplicated list of canonical slice IDs.
- * Mirrors `push_effect_slices` in Rust `commands_slices.rs`.
+ * Filters raw invalidation keys down to a deduplicated list of canonical
+ * {@link EngineSliceId} values. Mirrors `push_host_effect_slices` in Rust
+ * `slice_dirty.rs`.
  */
 export function expandEngineSliceInvalidationKeys(
   rawKeys: ReadonlyArray<string>,
@@ -248,19 +226,7 @@ export function expandEngineSliceInvalidationKeys(
       canonical.add(key);
     }
   }
-  if (canonical.size > 0) {
-    return Array.from(canonical);
-  }
-  const expanded = new Set<EngineSliceId>();
-  for (const key of rawKeys) {
-    const slices = LEGACY_SLICE_EXPANSIONS.get(key);
-    if (slices) {
-      for (const slice of slices) {
-        expanded.add(slice);
-      }
-    }
-  }
-  return Array.from(expanded);
+  return Array.from(canonical);
 }
 
 /** Indexes `listSliceRevisions()` entries by slice ID for fast diffing. */

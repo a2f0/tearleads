@@ -291,7 +291,7 @@ fn unsent_work_holds_for_unconfirmed_linked_container_public_path() {
         !pushed,
         "edit must not leak to unconfirmed linkedContainerPublicPaths"
     );
-    assert!(has_held_place(&mut case.world.db, "documents", NOTE, "").unwrap());
+    assert!(has_held_place(&mut case.world.db, "documents", NOTE).unwrap());
 
     let file_sent = case.run(case.lane_for(&case.world.carol), &server, |l| {
         sync_the_file(l, &mut blobs)
@@ -355,5 +355,5 @@ fn stale_bind_access_refresh_holds_when_document_gains_unconfirmed_public_path()
         "must not re-bind attachment after 409 refresh introduces unconfirmed shared folder: {:?}",
         sent.steps()
     );
-    assert!(has_held_place(&mut case.world.db, "documents", NOTE, "").unwrap());
+    assert!(has_held_place(&mut case.world.db, "documents", NOTE).unwrap());
 }

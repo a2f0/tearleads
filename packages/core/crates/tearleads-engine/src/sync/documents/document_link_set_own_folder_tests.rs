@@ -1,5 +1,4 @@
-//! Waiting moves that only take a document out of a folder. Earlier versions could
-//! store one for the folder that the document is to be in.
+//! Waiting moves that only take a document out of a folder.
 
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
 
@@ -29,14 +28,6 @@ fn in_one_folder() -> Link {
 }
 
 #[test]
-fn a_document_is_not_taken_out_of_the_folder_that_it_is_to_be_in() {
-    let mut case = in_one_folder();
-    assert!(leave(&mut case, FOLDER, FOLDER).unwrap());
-    assert_eq!((case.sent.len(), case.unlinks, case.reads), (0, 0, 0));
-    assert!(!is_waiting(&mut case));
-}
-
-#[test]
 fn a_document_leaves_one_of_its_two_folders() {
     let mut case = in_one_folder();
     assert!(case.link().unwrap());
@@ -53,5 +44,19 @@ fn a_document_does_not_leave_its_last_folder_for_one_that_it_is_not_in() {
     let refused = leave(&mut case, FOLDER, TARGET).unwrap_err().to_string();
     assert!(refused.contains("cannot unlink last"), "{refused}");
     assert_eq!((case.sent.len(), case.unlinks), (0, 0));
+    assert!(is_waiting(&mut case));
+}
+
+#[test]
+fn a_non_cancelled_placement_without_targets_is_refused_and_not_deleted() {
+    let mut case = in_one_folder();
+    let intent = placement();
+    upsert_local_intent(&mut case.world.db, &intent).unwrap();
+    let err = case.run(Some(&intent)).unwrap_err();
+    assert!(
+        matches!(err, SyncError::Protocol(ref msg) if msg.contains("document_intent_link_targets")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!((case.sent.len(), case.unlinks, case.reads), (0, 0, 0));
     assert!(is_waiting(&mut case));
 }

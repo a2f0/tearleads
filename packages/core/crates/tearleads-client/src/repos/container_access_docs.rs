@@ -137,11 +137,7 @@ pub(super) fn apply_propagated_access_updates<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn server_placement_baseline_links_sql(
-    target_filter_col: &str,
-    legacy_filter_col: &str,
-    placeholders: &str,
-) -> String {
+fn server_placement_baseline_links_sql(target_filter_col: &str, placeholders: &str) -> String {
     format!(
         r#"SELECT li.subject_id AS document_id, t.container_id AS container_id
            FROM "local_intents" li
@@ -150,25 +146,13 @@ fn server_placement_baseline_links_sql(
              AND li.sync_status <> 'synced'
              AND COALESCE(li.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}'
              AND t.operation IN ('unlink', 'keep')
-             AND {target_filter_col} IN ({placeholders})
-           UNION ALL
-           SELECT li.subject_id AS document_id, li.source_container_id AS container_id
-           FROM "local_intents" li
-           WHERE li.lane = 'document.placement'
-             AND li.sync_status <> 'synced'
-             AND COALESCE(li.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}'
-             AND li.source_container_id IS NOT NULL
-             AND {legacy_filter_col} IN ({placeholders})
-             AND NOT EXISTS (
-                 SELECT 1 FROM "document_intent_link_targets" t2 WHERE t2.intent_id = li.id
-             )"#
+             AND {target_filter_col} IN ({placeholders})"#
     )
 }
 
 /// Lists all distinct server `document_id`s linked to any container in
 /// `container_ids` via `document_container_projection` or via an unsynced
-/// `document.placement` intent (`operation IN ('unlink', 'keep')` or legacy
-/// `local_intents.source_container_id`).
+/// `document.placement` intent (`operation IN ('unlink', 'keep')`).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -186,11 +170,7 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
             .iter()
             .map(|cid| SqlValue::Text((*cid).to_owned()))
             .collect();
-        let baseline = server_placement_baseline_links_sql(
-            "t.container_id",
-            "li.source_container_id",
-            &placeholders,
-        );
+        let baseline = server_placement_baseline_links_sql("t.container_id", &placeholders);
         let res = exec_sql(
             storage,
             &format!(
@@ -217,8 +197,7 @@ pub(crate) fn list_document_ids_linked_to_containers<S: StoragePort + ?Sized>(
 }
 
 fn build_server_doc_access_query(placeholders: &str) -> String {
-    let baseline =
-        server_placement_baseline_links_sql("li.subject_id", "li.subject_id", placeholders);
+    let baseline = server_placement_baseline_links_sql("li.subject_id", placeholders);
     format!(
         r#"SELECT links.document_id AS document_id,
                   MAX(CASE c.effective_access_level
@@ -233,29 +212,13 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
                  AND NOT EXISTS (
                      SELECT 1
                      FROM "local_intents" li
+                     JOIN "document_intent_link_targets" t ON t.intent_id = li.id
                      WHERE li.lane = 'document.placement'
                        AND li.subject_id = dcp.document_id
                        AND li.sync_status <> 'synced'
                        AND COALESCE(li.hold_kind, '') <> '{PLACEMENT_RECONCILED_HOLD_KIND}'
-                       AND (
-                           EXISTS (
-                               SELECT 1
-                               FROM "document_intent_link_targets" t
-                               WHERE t.intent_id = li.id
-                                 AND t.operation IN ('link', 'undo')
-                                 AND t.container_id = dcp.container_id
-                           )
-                           OR (
-                               li.target_container_id = dcp.container_id
-                               AND li.source_container_id IS NOT NULL
-                               AND li.source_container_id <> li.target_container_id
-                               AND NOT EXISTS (
-                                   SELECT 1
-                                   FROM "document_intent_link_targets" t2
-                                   WHERE t2.intent_id = li.id
-                               )
-                           )
-                       )
+                       AND t.operation IN ('link', 'undo')
+                       AND t.container_id = dcp.container_id
                  )
                UNION ALL
                {baseline}
@@ -272,9 +235,9 @@ fn build_server_doc_access_query(placeholders: &str) -> String {
 ///
 /// For any document with an unsynced `document.placement` intent, optimistic
 /// or taken-back `document_intent_link_targets` (`operation IN ('link', 'undo')`)
-/// are excluded and server-known containers (`operation IN ('unlink', 'keep')`, or
-/// `source_container_id` for replace/legacy rows) are restored so pending
-/// local moves neither lock out editing nor over-promote access.
+/// are excluded and server-known containers (`operation IN ('unlink', 'keep')`)
+/// are restored so pending local moves neither lock out editing nor over-promote
+/// access.
 ///
 /// Documents with no remaining readable container row are left unchanged.
 /// Returns the number of modified `documents` rows.

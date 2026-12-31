@@ -500,7 +500,7 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
     device.move_folder(OTHER, CTR_ID);
     assert_eq!(device.sync(), [path("containers", OTHER, "move")]);
     assert!(
-        device.invalidated.iter().any(|s| s == "containers"),
+        device.invalidated.iter().any(|s| s == "explorer"),
         "{:?}",
         device.invalidated
     );
@@ -517,7 +517,7 @@ fn a_forged_folder_is_still_an_incident_and_also_the_reason_of_the_move() {
         device.host.advance_ms(2_000 * times);
         assert_eq!(device.sync(), [""; 0]);
         assert!(
-            device.invalidated.iter().any(|s| s == "containers"),
+            device.invalidated.iter().any(|s| s == "explorer"),
             "{times}: {:?}",
             device.invalidated
         );

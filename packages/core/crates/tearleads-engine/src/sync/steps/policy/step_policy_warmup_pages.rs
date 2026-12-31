@@ -43,7 +43,7 @@ pub(in crate::sync) enum LocalPrefix {
     /// No reusable local format-v2 prefix was found.
     #[default]
     Absent,
-    /// An existing damaged or legacy v1 prefix row was rejected and must be overwritten.
+    /// An existing damaged prefix row was rejected and must be overwritten.
     Rejected,
     /// A cryptographically verified local prefix matching page 1's overlapping entries.
     Valid(Box<ResumedVerifiedHistory>),

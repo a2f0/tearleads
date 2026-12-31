@@ -16,7 +16,6 @@ use tearleads_engine::editing::{SystemFolder, release_held_documents};
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
-use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
 use crate::sync::intents::sync_intent_reconcile::reconcile_slot_taken_intents_for_parent;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::IntentReplayWaitState;
@@ -149,8 +148,7 @@ impl WasmSyncRuntime {
                 let mut storage = HostStoragePort::new(host);
                 let mut rng = HostRng::new(host);
                 self.enqueue_durable_outbound_syncs(&mut storage, &mut rng, false);
-                let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
-                slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
+                let mut slice_keys = vec!["explorer".to_owned(), "contacts".to_owned()];
                 if sa.woken_folder_moves {
                     slice_keys.push("sync-queues".to_owned());
                 }
