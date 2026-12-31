@@ -18,7 +18,7 @@
 //!   revision atomically with the final page (`SettledLaneIsApplied`).
 
 /// What a listing may say about a folder's role and name.
-#[path = "container_roles.rs"]
+#[path = "roles/container_roles.rs"]
 pub(in crate::sync) mod container_roles;
 
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};

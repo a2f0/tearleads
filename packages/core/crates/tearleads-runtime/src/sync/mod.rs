@@ -16,6 +16,7 @@ pub(crate) mod sync_group_names;
 pub(crate) mod sync_http_slots;
 pub(crate) mod sync_lanes;
 pub(crate) mod sync_memberships;
+#[path = "warm/sync_org_policy_warm.rs"]
 pub(crate) mod sync_org_policy_warm;
 pub(crate) mod sync_org_realtime;
 pub(crate) mod sync_parent_lane_finish;
