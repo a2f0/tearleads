@@ -305,7 +305,7 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "organization_provisioning_attempts",
     "organization_sync_pauses",
     "organization_sync_resume_resets",
-    // repos/org_read_model*.rs (7)
+    // repos/org/org_read_model*.rs (7)
     "organization_presentation_denials",
     "organization_read_model_container_grants",
     "organization_read_model_directory_users",
@@ -313,13 +313,13 @@ const EXPECTED_COVERED_TABLES: &[&str] = &[
     "organization_read_model_groups",
     "organization_read_model_requesters",
     "organization_read_model_state",
-    // repos/principal_history*.rs + organization_directories.rs (5)
+    // repos/principals/principal_history*.rs + org/organization_directories.rs (5)
     "organization_policy_directories",
     "principal_history_entries",
     "principal_history_nodes",
     "principal_history_prefixes",
     "principal_history_stages",
-    // repos/principal_policy*.rs (3)
+    // repos/principals/principal_policy*.rs (3)
     "principal_mutation_journal",
     "principal_policy_bundle_references",
     "principal_policy_bundles",
