@@ -167,7 +167,7 @@ impl VerifiedWriterProjection {
         &self.0
     }
 
-    /// Consumes the wrapper and returns the inner projection JSON.
+    /// Consumes this wrapper and returns the underlying verified projection JSON.
     #[must_use]
     pub fn into_value(self) -> Value {
         self.0

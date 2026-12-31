@@ -137,7 +137,7 @@ where
     let plan = build_seeded_document_create_plan(
         crypto,
         rng,
-        &container_proj,
+        container_proj.as_value(),
         &document_id,
         &built,
         input.mutation_ctx.author,
@@ -152,7 +152,7 @@ where
         held_citations,
         local_id,
         container_id,
-        &container_proj,
+        container_proj.as_value(),
         &doc_with_avatar,
         &seed_tag,
         &built,

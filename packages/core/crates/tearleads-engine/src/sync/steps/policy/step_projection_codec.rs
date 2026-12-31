@@ -29,6 +29,7 @@ use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::steps::policy::step_projection_signers::retain_staged_for_group_refs;
 use crate::sync::trust::group_owners::check_group_owners;
 use crate::sync::trust::root_founders::check_organization;
+use crate::sync::trust::served_organization::ServedProjectionRef as Served;
 
 #[inline(never)]
 pub(in crate::sync) fn build_projection_query_body(
@@ -379,7 +380,7 @@ fn with_own_groups<S: StoragePort + ?Sized>(
     let served = extras.len();
     let mut kept = Vec::with_capacity(served);
     for (id, extra) in extras {
-        match check_group_owners(storage, staged, &extra) {
+        match check_group_owners(storage, staged, Served::from_wire(&extra)) {
             Ok(()) => kept.push((id, extra)),
             Err(SyncError::Keying(_)) => {}
             Err(err) => return Err(err),
@@ -456,7 +457,7 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<VerifiedServedBatch, SyncError> {
     let mut verified_extras = Vec::new();
-    check_group_owners(storage, staged, projection)?;
+    check_group_owners(storage, staged, Served::from_wire(projection))?;
     let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
     let verify = |extra, p: &Value| {
         let signers = signers_for(projection_org_id_for(target, extra, p));
@@ -468,7 +469,7 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
             Signatures::of_container(pv::ContainerProjectionWire::from_wire(p), &signers, groups)
         }
     };
-    let mut hold = |p: &Value| check_organization(storage, &staged.founders, p);
+    let mut hold = |p: &Value| check_organization(storage, &staged.founders, Served::from_wire(p));
     let primary = verify(false, projection)?;
     for (eid, eproj) in extras {
         match verify(true, &eproj).and_then(|sigs| hold(&eproj).map(|()| sigs)) {
@@ -479,14 +480,11 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
     }
     hold(projection)?;
     if any_extra_rejected {
-        let mut founder_orgs = Vec::new();
-        for kept in verified_extras
-            .iter()
-            .map(|(_, p, _)| p)
-            .chain([projection])
-        {
-            founder_orgs.extend(staged.founders.relied_on(storage, kept)?);
+        let (mut founder_orgs, f) = (Vec::new(), &staged.founders);
+        for (_, p, _) in &verified_extras {
+            founder_orgs.extend(f.relied_on(storage, Served::from_wire(p))?);
         }
+        founder_orgs.extend(f.relied_on(storage, Served::from_wire(projection))?);
         let mut group_refs = Vec::new();
         for sigs in std::iter::once(&primary).chain(verified_extras.iter().map(|(_, _, s)| s)) {
             group_refs.extend(sigs.group_refs().map(|(o, p)| (o.to_owned(), p.to_owned())));

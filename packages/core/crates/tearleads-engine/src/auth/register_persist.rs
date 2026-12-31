@@ -33,7 +33,9 @@ use crate::sync::SyncError;
 use crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::local_root_reconcile::organization_root;
 use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
-use crate::sync::session_root::proof::record_personal_root_proof_from_event_and_body;
+use crate::sync::session_root::proof::{
+    CreateEventAndBodyWire, record_personal_root_proof_from_event_and_body,
+};
 
 pub(super) struct SeededContainerPersistence<'a> {
     pub(super) plan: &'a BuiltContainerPlan,
@@ -307,18 +309,14 @@ fn persist_containers<S: StoragePort + ?Sized>(
             ),
         )?;
         if let Some(root_pk) = input.root_signing_public_key
-            && let (Some(event), Some(body)) = (
-                root.plan.request_json.get("event"),
-                root.plan.request_json.get("body"),
-            )
+            && let Some(create) = CreateEventAndBodyWire::from_request_json(&root.plan.request_json)
         {
             record_personal_root_proof_from_event_and_body(
                 tx,
                 input.organization_id,
                 &root.plan.container_id,
                 root_pk,
-                event,
-                body,
+                create,
                 input.now_iso,
             )?;
         }

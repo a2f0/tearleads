@@ -109,13 +109,13 @@ pub(crate) use self::trust::device_chain_warmup::warm_missing_projection_device_
 pub use self::trust::device_chain_warmup::{
     ProjectionSignerWarmup, ProjectionWireSlice, warm_missing_projection_device_signers_for_org,
 };
-pub use self::trust::organization_admins::OrganizationAdmins;
 pub(crate) use self::trust::organization_admins::VerifiedAdminsAuthorityToken;
+pub use self::trust::organization_admins::{OrganizationAdmins, VerifiedPolicyBundleRef};
 pub use self::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 pub use self::trust::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
 };
-pub use self::trust::served_organization::check_known_organization;
+pub use self::trust::served_organization::{ServedProjectionRef, check_known_organization};
 
 #[cfg(test)]
 pub(crate) mod tests;

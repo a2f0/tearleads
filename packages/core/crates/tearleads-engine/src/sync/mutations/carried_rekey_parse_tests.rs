@@ -11,6 +11,8 @@ use super::{
 };
 use crate::sync::SyncError;
 use crate::sync::mutations::VerifiedWriterProjection;
+use crate::sync::mutations::author::build_container_key_epoch_json;
+use crate::sync::mutations::wire_types::ContainerMutationPlanHead;
 
 fn fake_projection(org_id: &str, ids: &[&str], hashes: &[&str]) -> Value {
     let path: Vec<Value> = ids
@@ -152,4 +154,78 @@ fn stale_citations_and_manifest_head_change_detection() {
         |_| None,
         |cid| (cid == "ctr-a").then_some(&same_proj),
     ));
+}
+
+#[test]
+fn verified_projection_with_share_applied_preserves_kek_epoch_and_keyring_and_rejects_bad_leaf() {
+    let base = VerifiedWriterProjection::from_test_value(fake_projection(
+        "org-1",
+        &["ctr-root"],
+        &["h-1"],
+    ));
+    let head = ContainerMutationPlanHead {
+        container_id: "ctr-root".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: None,
+        metadata_document_id: "meta-ctr-root".to_owned(),
+        system_slot: None,
+        epoch: 2,
+        event_hash: "a".repeat(64),
+        manifest_hash: "b".repeat(64),
+        body: json!({}),
+        event: json!({}),
+        manifest: json!({ "epoch": 2 }),
+        state: json!({
+            "containerId": "ctr-root",
+            "organizationId": "org-1",
+            "metadataDocumentId": "meta-ctr-root",
+            "containerKeyPublicKey": "pk-test",
+            "previousManifestHash": "h-1",
+            "epoch": 2,
+        }),
+        key_epoch: Some(build_container_key_epoch_json(
+            "ctr-root",
+            "ep-ctr-root",
+            1,
+            &"b".repeat(64),
+            &"a".repeat(64),
+            None,
+        )),
+        keyring: None,
+        previous_keyring: Some(json!([{ "epoch": 1 }])),
+        wraps: Vec::new(),
+        effective_access_level: "write".to_owned(),
+    };
+    let updated = base.with_share_applied(&head).unwrap();
+    let leaf_kek = updated.as_value()["containerKeks"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(leaf_kek["containerKeyEpoch"], 1);
+    assert_eq!(leaf_kek["containerKeyEpochId"], "ep-ctr-root");
+    assert_eq!(leaf_kek["keyring"], json!([{ "epoch": 1 }]));
+
+    let mut overflow = fake_projection("org-1", &["ctr-root"], &["h-1"]);
+    overflow["containerKeks"][0]["containerKeyEpoch"] = json!(u64::from(u32::MAX) + 1);
+    assert!(matches!(
+        VerifiedWriterProjection::from_test_value(overflow).with_share_applied(&head),
+        Err(SyncError::Protocol(ref msg)) if msg.contains("exceeds u32")
+    ));
+
+    for bad in [
+        json!({ "containerId": "ctr-root", "path": [], "containerKeks": [] }),
+        json!({ "containerId": "ctr-root", "path": [], "containerKeks": [{ "containerId": "ctr-root" }] }),
+        json!({
+            "containerId": "ctr-root",
+            "path": [],
+            "containerKeks": [{ "containerId": "ctr-root", "containerKeyEpoch": 1 }]
+        }),
+    ] {
+        let bad_proj = VerifiedWriterProjection::from_test_value(bad);
+        assert!(matches!(
+            bad_proj.with_share_applied(&head),
+            Err(SyncError::Protocol(_))
+        ));
+    }
 }

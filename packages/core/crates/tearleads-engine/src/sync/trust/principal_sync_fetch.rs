@@ -10,14 +10,14 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::org_identity_pins::get_effective_user_identity_pin;
 use tearleads_client::repos::restored_checkpoints::VerifiedState;
-use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::organization_admins::{
-    OrganizationAdmins, expected_bundle_signer_identities,
+    OrganizationAdmins, PolicyBundleWire, VerifiedPolicyBundleRef,
+    expected_bundle_signer_identities,
 };
 use crate::sync::trust::principal_sync::{
     ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
@@ -157,8 +157,9 @@ where
     .map_err(SyncError::from)?;
     let (path, sent_conditional) = build_policy_fetch_path(req, &existing_cp.pin)?;
     let bundle = client.get_json_verified(storage, &path, true)?;
-    if bundle.get("unchanged").and_then(Value::as_bool) == Some(true) {
-        verify_unchanged_policy_response(&bundle, &existing_cp.pin, sent_conditional)?;
+    let bundle_wire = PolicyBundleWire::from_wire(&bundle);
+    if bundle_wire.is_unchanged() {
+        verify_unchanged_policy_response(bundle_wire, &existing_cp.pin, sent_conditional)?;
         if let PrincipalPolicyPin::Pinned {
             version,
             state_hash,
@@ -177,28 +178,29 @@ where
             && req.principal_id != admins.directory().admins_head().principal_id
     });
     if let Some(admins) = effective_admins {
-        admins.check_group_bundle_citation(req.principal_id, &bundle)?;
+        admins.check_group_bundle_citation(req.principal_id, bundle_wire)?;
     }
     let signers = resolve_signers(storage, client, &bundle)?;
     let head = verify_principal_policy_bundle_json(
-        &bundle,
+        bundle_wire,
         &signers,
         effective_admins,
         req.expected_reference,
         &existing_cp,
     )?;
+    let verified_bundle = VerifiedPolicyBundleRef::from_verified(bundle_wire);
     if verify_signer_identities {
         verify_pinned_policy_signer_identities(
             storage,
             client.api_origin(),
             req.organization_id,
-            &bundle,
+            verified_bundle,
             effective_admins,
         )?;
     }
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
-    let earlier = earlier_states(&bundle);
+    let earlier = earlier_states(verified_bundle);
     let checkpoint = advance_to_newest(storage, req, ver_i64, &head.state_hash, &earlier)?;
     Ok(PrincipalPolicySyncOutcome::Updated {
         head,
@@ -212,18 +214,8 @@ where
 ///
 /// A verified history is whole, so the place of a state is its version. What the server
 /// wrote there can be `3.0`, which is the same number to the signature.
-pub(in crate::sync) fn earlier_states(policy: &Value) -> Vec<(i64, String)> {
-    let previous = policy.get("previousStates").and_then(Value::as_array);
-    let previous = previous.into_iter().flatten();
-    let states = previous.map(|entry| entry.get("state"));
-    let states = states.chain([policy.get("currentState")]);
-    (0..)
-        .zip(states)
-        .filter_map(|(version, state)| {
-            let before = state?.get("prevStateHash")?.as_str()?;
-            Some((version, before.to_owned()))
-        })
-        .collect()
+pub(in crate::sync) fn earlier_states(policy: VerifiedPolicyBundleRef<'_>) -> Vec<(i64, String)> {
+    policy.as_wire().earlier_state_hashes()
 }
 
 /// The hash that `earlier` has for `version`.
@@ -292,7 +284,7 @@ fn build_policy_fetch_path(
 }
 
 fn verify_unchanged_policy_response(
-    bundle: &Value,
+    bundle: PolicyBundleWire<'_>,
     pin: &PrincipalPolicyPin,
     sent_conditional: bool,
 ) -> Result<(), SyncError> {
@@ -311,12 +303,7 @@ fn verify_unchanged_policy_response(
             "server returned unchanged: true without an existing local policy pin",
         ));
     };
-    let head = bundle
-        .get("head")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("unchanged policy response missing head"))?;
-    let srv_ver = head.get("version").and_then(Value::as_u64);
-    let srv_hash = head.get("stateHash").and_then(Value::as_str);
+    let (srv_ver, srv_hash) = bundle.parse_unchanged_head()?;
     if srv_ver != u64::try_from(*version).ok() || srv_hash != Some(state_hash.as_str()) {
         return Err(SyncError::protocol(
             "unchanged policy response head disagreed with local checkpoint",
@@ -343,10 +330,11 @@ fn verify_pinned_policy_signer_identities<S: StoragePort + ?Sized>(
     storage: &mut S,
     identity_trust_domain: &str,
     organization_id: &str,
-    bundle: &Value,
+    bundle: VerifiedPolicyBundleRef<'_>,
     effective_admins: Option<&OrganizationAdmins>,
 ) -> Result<(), SyncError> {
-    for (state, uid, expected_fp) in expected_bundle_signer_identities(bundle, effective_admins) {
+    for signer in expected_bundle_signer_identities(bundle, effective_admins) {
+        let uid = signer.signer_user_id;
         let Some(pin) = get_effective_user_identity_pin(
             storage,
             identity_trust_domain,
@@ -364,17 +352,11 @@ fn verify_pinned_policy_signer_identities<S: StoragePort + ?Sized>(
         };
         let actual_fp =
             user_identity_bundle_fingerprint(identity_trust_domain, uid, &signing_pk, &enc_pk);
-        if expected_fp != Some(actual_fp.as_str()) {
+        if signer.expected_identity_fingerprint != Some(actual_fp.as_str()) {
             return Err(identity_mismatch(uid));
         }
-        if state
-            .get("signerDeviceId")
-            .and_then(Value::as_str)
-            .is_some_and(|did| matches!(parse_artifact_signer(did), ArtifactSigner::Root))
-            && state
-                .get("signerUserKeyFingerprint")
-                .and_then(Value::as_str)
-                != Some(pin.signing_key_fingerprint.as_str())
+        if signer.is_root_signer
+            && signer.signer_user_key_fingerprint != Some(pin.signing_key_fingerprint.as_str())
         {
             return Err(identity_mismatch(uid));
         }

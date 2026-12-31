@@ -367,7 +367,7 @@ where
             rng,
             held_citations,
             &existing_id,
-            &proj,
+            proj.as_value(),
             CONTACTS_CONTAINER_NAME,
             Some(CONTACTS_CONTAINER_ICON),
             &input.mutation_ctx,

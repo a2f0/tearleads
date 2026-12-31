@@ -21,6 +21,7 @@ use crate::sync::runner::executor_principals::{
 };
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::sync::trust::held_people::HeldPeople;
+use crate::sync::trust::organization_admins::VerifiedPolicyBundleRef;
 use crate::sync::vouched_users::VouchedUsers;
 
 impl Install {
@@ -240,7 +241,8 @@ fn a_group_is_behind_a_file_only_if_the_server_has_just_sent_it() {
             state_hash: hash.clone(),
         });
         if is_served {
-            staged.note_newest(&json!({ "currentState": { "stateHash": hash } }));
+            let served = json!({ "currentState": { "stateHash": hash } });
+            staged.note_newest(VerifiedPolicyBundleRef::from_verified_json(&served));
         }
         let nobody =
             VouchedUsers::compared(Some(ORG_ID), &[], &HeldPeople::default(), &StringMap::new());

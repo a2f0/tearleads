@@ -15,7 +15,6 @@
 //! This is asked once, before this device has a checkpoint of the root. Folders
 //! below a root follow from it, as each names its parent.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
@@ -23,11 +22,12 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::local_root_reconcile::{
-    parse_container_lineage_bundle, parse_lineage_bundle_ref_map, trace_create_manifest_bundle,
-};
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::author::ContainerMutationAuthor;
+use crate::sync::steps::policy::step_policy_warmup::parse::ServedProjectionsWire;
+use crate::sync::trust::parse::served_org_parse::{
+    ServedProjectionRef, TracedRootCreator, extract_projection_root_candidates,
+    parse_stored_org_founder, trace_projection_root_creators,
+};
 use crate::sync::trust::recipient_checkpoints::Recipient;
 use crate::sync::trust::served_organization::hold_to_known_organization;
 
@@ -87,70 +87,39 @@ impl Founders {
         }
     }
 
-    fn made(&self, event: &Value) -> bool {
-        let field = |name| event.get(name).and_then(Value::as_str);
-        field("signerUserId") == Some(self.user_id.as_str())
+    fn made(&self, creator: &TracedRootCreator<'_>) -> bool {
+        creator.signer_user_id == self.user_id.as_str()
             && (self.identity_is_own
-                || field("signerKeyFingerprint") == Some(self.key_fingerprint.as_str()))
+                || creator.signer_key_fingerprint == Some(self.key_fingerprint.as_str()))
     }
 
     /// The root folders on the paths of `projection` that need a proof.
     fn new_roots<'p, S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
-        projection: &'p Value,
+        projection: ServedProjectionRef<'p>,
     ) -> Result<Vec<NewRoot<'p>>, SyncError> {
-        let (opened, closed, history) = if projection.get("documentManifest").is_some() {
-            (
-                list_of(projection, "authorizingContainerPaths"),
-                // Folders that this user cannot open are served without their keys.
-                list_of(projection, "linkedContainerPublicPaths"),
-                list_of(projection, "documentContainerManifestHistory"),
-            )
-        } else {
-            (std::slice::from_ref(projection), &[][..], &[][..])
-        };
-        let mut seen: StringMap<StringSet> = StringMap::new();
-        let mut new = Vec::new();
-        for container in opened.iter().chain(closed) {
-            let path = list_of(container, "path");
-            let Some((root, folder)) = path.first().zip(path.last()) else {
-                continue;
-            };
-            let (root_id, organization_id) = identity_of(root)?;
-            if seen
-                .get_or_insert_default(organization_id)
-                .is_some_and(|roots| roots.insert_str(root_id))
-                && get_access_manifest_checkpoint(storage, "container", organization_id, root_id)?
-                    .is_none()
+        let mut uncheckpointed = Vec::new();
+        for candidate in extract_projection_root_candidates(projection)? {
+            if get_access_manifest_checkpoint(
+                storage,
+                "container",
+                candidate.organization_id,
+                candidate.root_id,
+            )?
+            .is_none()
             {
-                new.push((root, folder));
+                uncheckpointed.push(candidate);
             }
         }
         let mut found = Vec::new();
-        if new.is_empty() {
-            return Ok(found);
-        }
-        let states = verified_states(opened, closed, history)?;
-        let parsed_states = parse_lineage_bundle_ref_map(&states);
-        for (root, folder) in new {
-            let (root_id, organization_id) = identity_of(root)?;
-            let first = trace_create_manifest_bundle(
-                parse_container_lineage_bundle(root),
-                &parsed_states,
-                root_id,
-            )?;
-            let event = first
-                .raw()
-                .get("event")
-                .map(|it| it.get("event").unwrap_or(it));
-            let event = event.unwrap_or(&Value::Null);
-            if !self.made(event) {
+        for creator in trace_projection_root_creators(projection, &uncheckpointed)? {
+            if !self.made(&creator) {
                 found.push(NewRoot {
-                    organization_id,
-                    root_id,
-                    folder_id: identity_of(folder)?.0,
-                    created_by: req_field(event, "signerUserId", "container.create")?,
+                    organization_id: creator.organization_id,
+                    root_id: creator.root_id,
+                    folder_id: creator.folder_id,
+                    created_by: creator.signer_user_id,
                 });
             }
         }
@@ -162,11 +131,11 @@ impl Founders {
     pub(in crate::sync) fn to_ask<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
-        projections: &[&Value],
+        projections: ServedProjectionsWire<'_>,
     ) -> Result<StringSet, SyncError> {
         let mut organizations = StringSet::new();
-        for projection in projections {
-            let roots = match self.new_roots(storage, projection) {
+        for projection in projections.as_slice() {
+            let roots = match self.new_roots(storage, ServedProjectionRef::from_wire(projection)) {
                 Err(err @ (SyncError::Repo(_) | SyncError::Port(_))) => return Err(err),
                 // A projection that cannot be read is refused when it is verified.
                 roots => roots.unwrap_or_default(),
@@ -184,7 +153,7 @@ impl Founders {
     pub(in crate::sync) fn relied_on<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
-        projection: &Value,
+        projection: ServedProjectionRef<'_>,
     ) -> Result<Vec<String>, SyncError> {
         let roots = self.new_roots(storage, projection)?;
         Ok(roots
@@ -207,7 +176,7 @@ impl Founders {
 pub(in crate::sync) fn check_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
 ) -> Result<(), SyncError> {
     let _ = hold_to_known_organization(storage, projection)?;
     check_new_roots(storage, founders, projection)
@@ -216,7 +185,7 @@ pub(in crate::sync) fn check_organization<S: StoragePort + ?Sized>(
 fn check_new_roots<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
 ) -> Result<(), SyncError> {
     for root in founders.new_roots(storage, projection)? {
         let founder = match founders.asked.get(root.organization_id) {
@@ -251,42 +220,6 @@ fn check_new_roots<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-fn list_of<'p>(value: &'p Value, name: &str) -> &'p [Value] {
-    let list = value.get(name).and_then(Value::as_array);
-    list.map_or(&[][..], Vec::as_slice)
-}
-
-/// The states that the folders of a projection were verified with, by hash.
-///
-/// The server can add fields that nothing verifies, and put a copy of a state there
-/// which names someone else. So this reads only what the verification reads:
-/// the paths, the key levels of `opened` folders and `history`. Two different copies
-/// of a state are refused, because only one of them was verified.
-fn verified_states<'p>(
-    opened: &'p [Value],
-    closed: &'p [Value],
-    history: &'p [Value],
-) -> Result<StringMap<&'p Value>, SyncError> {
-    let paths = opened.iter().chain(closed).map(|it| list_of(it, "path"));
-    let levels = opened.iter().flat_map(|it| list_of(it, "containerKeks"));
-    let levels = levels.map(|level| list_of(level, "containerManifestHistory"));
-    let mut states = StringMap::new();
-    for state in paths.chain(levels).chain([history]).flatten() {
-        let Some(hash) = state.get("manifestHash").and_then(Value::as_str) else {
-            continue;
-        };
-        if states
-            .insert(hash.to_owned(), state)
-            .is_some_and(|other| other != state)
-        {
-            return Err(SyncError::Crypto(format!(
-                "conflicting container manifest bundle bytes for {hash}"
-            )));
-        }
-    }
-    Ok(states)
-}
-
 /// The organization and the new root folder that were refused with `err`.
 pub(in crate::sync) fn refused_root(err: &SyncError) -> Option<(&str, &str)> {
     match err {
@@ -295,34 +228,17 @@ pub(in crate::sync) fn refused_root(err: &SyncError) -> Option<(&str, &str)> {
     }
 }
 
-fn identity_of(bundle: &Value) -> Result<(&str, &str), SyncError> {
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("container path bundle missing state"))?;
-    Ok((
-        req_field(state, "containerId", "container path bundle.state")?,
-        req_field(state, "organizationId", "container path bundle.state")?,
-    ))
-}
-
 /// Who signed the first state of the policy that this device verified and stored.
 fn stored_founder<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Option<String>, SyncError> {
-    let stored = get_current_principal_policy_bundle(storage, "organization", organization_id)?;
-    let Some(stored) = stored else {
+    let Some(stored) =
+        get_current_principal_policy_bundle(storage, "organization", organization_id)?
+    else {
         return Ok(None);
     };
-    let parse = |json: &str| serde_json::from_str::<Value>(json).unwrap_or_default();
-    let previous = parse(&stored.previous_states_json);
-    let first = match previous.pointer("/0/state") {
-        Some(first) => first.clone(),
-        None => parse(&stored.current_state_json),
-    };
-    let is_first = first.get("version").and_then(Value::as_u64) == Some(1);
-    let signer = first.get("signerUserId").and_then(Value::as_str);
-    Ok(signer.filter(|_| is_first).map(str::to_owned))
+    Ok(parse_stored_org_founder(&stored))
 }
 
 #[cfg(test)]

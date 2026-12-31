@@ -38,6 +38,7 @@ use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::trust::organization_admins_directory_tests::OTHER_ORG;
 use crate::sync::trust::organization_admins_folder_fixtures::served;
 use crate::sync::trust::organization_admins_tests::{actor, founded_by};
+use crate::sync::trust::served_organization::ServedProjectionRef;
 
 const WORK: &str = "ctr-work";
 const PLANS: &str = "ctr-plans";
@@ -205,7 +206,11 @@ impl Device {
     /// What the rule says of `projection` with the policies that are stored.
     fn judge(&mut self, projection: &Value) -> Result<(), SyncError> {
         let founders = Founders::known_to(&self.alice.author, false);
-        check_organization(&mut self.db, &founders, projection)
+        check_organization(
+            &mut self.db,
+            &founders,
+            ServedProjectionRef::from_wire(projection),
+        )
     }
 
     fn knows(&mut self, organization_id: &str, id: &str) -> bool {

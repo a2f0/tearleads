@@ -6,8 +6,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::{PrincipalPolicyCheckpoint, PrincipalPolicyPin};
-use tearleads_core::hash::sha256_bytes;
+use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
 use tearleads_core::keying::principal::policy::{
     PolicyChainEntryInput, PolicyChainInput, PolicyCurrentArtifacts, verify_principal_policy,
 };
@@ -16,12 +15,13 @@ use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::organization_admins::OrganizationAdmins;
+use crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire;
+pub(crate) use crate::sync::trust::parse::principal_policy_wire::MemberEnvelopesResponseWire;
 pub use crate::sync::trust::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_resolver,
 };
 use crate::sync::{
-    SyncError, artifact_from_json, f64_to_u64, hex_lower, is_sha256_hex, validate_path_segment,
-    verify_obligations,
+    SyncError, f64_to_u64, hex_lower, is_sha256_hex, validate_path_segment, verify_obligations,
 };
 
 /// Resolved signer key bound to one principal policy chain signer.
@@ -187,7 +187,7 @@ pub fn fetch_principal_member_envelopes<
     );
     let resp = client.get_json_verified(storage, &path, true)?;
     verify_principal_member_envelopes_response(
-        &resp,
+        MemberEnvelopesResponseWire::from_wire(&resp),
         principal_type,
         principal_id,
         expected_key_epoch,
@@ -198,27 +198,19 @@ pub fn fetch_principal_member_envelopes<
 }
 
 pub(crate) fn verify_principal_member_envelopes_response(
-    resp: &Value,
+    resp: MemberEnvelopesResponseWire<'_>,
     principal_type: &str,
     principal_id: &str,
     expected_key_epoch: u64,
     state_hash: &str,
     expected_member_envelopes_root: &str,
 ) -> Result<(), SyncError> {
-    if resp.get("principalType").and_then(Value::as_str) != Some(principal_type)
-        || resp.get("principalId").and_then(Value::as_str) != Some(principal_id)
-        || resp.get("epoch").and_then(Value::as_u64) != Some(expected_key_epoch)
-        || resp.get("stateHash").and_then(Value::as_str) != Some(state_hash)
-    {
-        return Err(SyncError::protocol(
-            "member-envelopes response metadata disagreed with verified policy head",
-        ));
-    }
-    let envelopes = resp
-        .get("envelopes")
-        .filter(|v| v.is_array())
-        .ok_or_else(|| SyncError::protocol("member-envelopes response missing envelopes array"))?;
-    let envs_art = artifact_from_json(envelopes)?;
+    let envs_art = resp.parse_and_encode_envelopes(
+        principal_type,
+        principal_id,
+        expected_key_epoch,
+        state_hash,
+    )?;
     let computed_root = read_artifact(Some(&envs_art), "envelopes", |val| {
         principal_member_envelopes_root(val).map(|digest| hex_lower(&digest))
     })??;
@@ -230,96 +222,17 @@ pub(crate) fn verify_principal_member_envelopes_response(
     Ok(())
 }
 
-struct PolicyBundleArtifacts {
-    prev: tearleads_proto::v1::ArtifactJson,
-    cur_state: tearleads_proto::v1::ArtifactJson,
-    cur_proj: tearleads_proto::v1::ArtifactJson,
-    cur_grants: tearleads_proto::v1::ArtifactJson,
-    cur_envs: tearleads_proto::v1::ArtifactJson,
-    signers: tearleads_proto::v1::ArtifactJson,
-    ext_auth: tearleads_proto::v1::ArtifactJson,
-    exp_ref: tearleads_proto::v1::ArtifactJson,
-    local_cp: tearleads_proto::v1::ArtifactJson,
-}
-
-fn build_policy_bundle_artifacts(
-    resp: &Value,
-    signers: &[PrincipalPolicySignerKey],
-    admins: Option<&OrganizationAdmins>,
-    expected_reference: Option<&ExpectedPrincipalHead>,
-    existing_cp: &PrincipalPolicyCheckpoint,
-) -> Result<PolicyBundleArtifacts, SyncError> {
-    for signer in signers {
-        if hex_lower(&sha256_bytes(&signer.signing_public_key)) != signer.signing_key_fingerprint {
-            return Err(SyncError::Crypto(format!(
-                "principal policy signer {} fingerprint does not match signing_public_key",
-                signer.user_id
-            )));
-        }
-    }
-    let signers_json = Value::Array(
-        signers
-            .iter()
-            .map(|s| {
-                crate::json_obj! {
-                    "userId": &s.user_id,
-                    "signingKeyFingerprint": &s.signing_key_fingerprint,
-                }
-            })
-            .collect(),
-    );
-    let exp_ref_json = expected_reference.map_or(Value::Null, |r| {
-        crate::json_obj! {
-            "principalType": &r.principal_type,
-            "principalId": &r.principal_id,
-            "version": r.version,
-            "keyEpoch": r.key_epoch,
-            "keyFingerprint": &r.key_fingerprint,
-            "stateHash": &r.state_hash,
-        }
-    });
-    let cp_json = match &existing_cp.pin {
-        PrincipalPolicyPin::OwnerOnly => Value::Null,
-        PrincipalPolicyPin::Pinned {
-            version,
-            state_hash,
-            ..
-        } => crate::json_obj! {
-                    "principalType": &existing_cp.principal_type,
-                    "principalId": &existing_cp.principal_id,
-                    "version": version,
-                    "stateHash": state_hash,
-        },
-    };
-    Ok(PolicyBundleArtifacts {
-        prev: artifact_from_json(resp.get("previousStates").unwrap_or(&Value::Null))?,
-        cur_state: artifact_from_json(resp.get("currentState").unwrap_or(&Value::Null))?,
-        cur_proj: artifact_from_json(resp.get("currentProjection").unwrap_or(&Value::Null))?,
-        cur_grants: artifact_from_json(resp.get("currentGrants").unwrap_or(&Value::Null))?,
-        cur_envs: artifact_from_json(resp.get("currentMemberEnvelopes").unwrap_or(&Value::Null))?,
-        signers: artifact_from_json(&signers_json)?,
-        ext_auth: artifact_from_json(admins.map_or(&Value::Null, |a| a.history().as_value()))?,
-        exp_ref: artifact_from_json(&exp_ref_json)?,
-        local_cp: artifact_from_json(&cp_json)?,
-    })
-}
-
 /// Verifies a policy whose signers are its own admins or, for a group, those of
 /// the organization's Admins group `admins`.
 pub(in crate::sync) fn verify_principal_policy_bundle_json(
-    resp: &Value,
+    resp: PolicyBundleWire<'_>,
     signers: &[PrincipalPolicySignerKey],
     admins: Option<&OrganizationAdmins>,
     expected_reference: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
 ) -> Result<VerifiedPrincipalPolicyHead, SyncError> {
-    let arts =
-        build_policy_bundle_artifacts(resp, signers, admins, expected_reference, existing_cp)?;
-    let payload_ciphertext = resp
-        .get("currentPayload")
-        .and_then(|p| p.get("ciphertext"))
-        .and_then(Value::as_str)
-        .map(str::as_bytes);
+    let arts = resp.build_artifacts(signers, admins, expected_reference, existing_cp)?;
+    let payload_ciphertext = resp.payload_ciphertext().map(str::as_bytes);
     let signer_pks: Vec<Vec<u8>> = signers
         .iter()
         .map(|s| s.signing_public_key.clone())

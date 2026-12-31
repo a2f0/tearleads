@@ -42,6 +42,7 @@ use self::proof::{
     verified_personal_root_proof_creator,
 };
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 
 const ROOT_INCIDENT_OPERATION: &str = "session.root.acknowledge";
 
@@ -413,7 +414,7 @@ where
         record_personal_root_proof_from_projection(
             storage,
             client.api_origin(),
-            &projection,
+            VerifiedContainerProjectionRef::from_verified(&projection),
             organization_id,
             root_id,
             user_id,

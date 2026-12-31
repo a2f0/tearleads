@@ -30,7 +30,7 @@ use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{ContainerMutationPlanHead, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
-use crate::sync::trust::served_organization::hold_to_known_organization;
+use crate::sync::trust::served_organization::{ServedProjectionRef, hold_to_known_organization};
 
 /// Shared immutable context for staged carried-rekey rotation submission and stale re-signing.
 pub(crate) struct StagedRotationContext<'a> {
@@ -114,7 +114,7 @@ where
                 "missing refreshed writer projection for stale descendant {cid}"
             ))
         })?;
-        let _ = hold_to_known_organization(ports.storage, &served)?;
+        let _ = hold_to_known_organization(ports.storage, ServedProjectionRef::from_wire(&served))?;
         check_served_descendant_placement(&served, cid, primary_org_id, primary_scope)?;
         match VerifiedWriterProjection::accept(ports.storage, staged.ctx, served) {
             Ok(verified) => verified_refreshed.push((cid.clone(), verified)),

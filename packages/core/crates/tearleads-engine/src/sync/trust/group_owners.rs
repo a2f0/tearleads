@@ -4,7 +4,6 @@
 //! of the right organization can vouch for its signers. So an administrator of
 //! one organization must not get a group of another one verified as their own.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -16,6 +15,7 @@ use crate::sync::runner::executor_principal_signers::{
 };
 use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
 use crate::sync::trust::organization_admins::unauthorized;
+use crate::sync::trust::parse::served_org_parse::ServedProjectionRef;
 
 /// The organizations that the folders of one pass name for each group.
 #[derive(Debug, Default)]
@@ -74,7 +74,7 @@ pub(in crate::sync) fn owner_of<S: StoragePort + ?Sized>(
 pub(in crate::sync) fn check_group_owners<S: StoragePort + ?Sized>(
     storage: &mut S,
     staged: &StagedGroupPolicyWarmup,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
 ) -> Result<(), SyncError> {
     check_owners(storage, staged, projection, |_| false)
 }
@@ -87,7 +87,7 @@ pub(in crate::sync) fn check_group_owners<S: StoragePort + ?Sized>(
 /// wraps no key for it, and takes nothing from a signer who has access through it.
 pub(crate) fn check_stored_group_owners<S: StoragePort + ?Sized>(
     storage: &mut S,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
     let nothing = StagedGroupPolicyWarmup::default();
@@ -99,11 +99,11 @@ pub(crate) fn check_stored_group_owners<S: StoragePort + ?Sized>(
 fn check_owners<S: StoragePort + ?Sized>(
     storage: &mut S,
     staged: &StagedGroupPolicyWarmup,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     may_be_unknown: impl Fn(&str) -> bool,
 ) -> Result<(), SyncError> {
     let mut targets = Vec::new();
-    collect_projection_group_refs(projection, &mut targets);
+    collect_projection_group_refs(projection.as_value(), &mut targets);
     let nobody = GroupClaims::default();
     let mut checked: StringMap<StringSet> = StringMap::new();
     for target in &targets {
