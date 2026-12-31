@@ -436,39 +436,23 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
         &PureRustBulkCrypto,
         &mut rng,
     );
+    let no_blobs_run = |ignore_missing| crate::online_sync_doc_lanes::DocumentBatchRun {
+        options: DocumentBatchSyncOptions {
+            attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
+            ignore_missing,
+            pull_only: true,
+        },
+        now_iso: NOW,
+        deadline: None,
+        tracer: &tracer,
+    };
     let skipped = session_missing
-        .sync_documents_batch(
-            &mut ports_missing,
-            &targets,
-            &crate::online_sync_doc_lanes::DocumentBatchRun {
-                options: DocumentBatchSyncOptions {
-                    attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
-                    ignore_missing: true,
-                    pull_only: true,
-                },
-                now_iso: NOW,
-                deadline: None,
-                tracer: &tracer,
-            },
-        )
+        .sync_documents_batch(&mut ports_missing, &targets, &no_blobs_run(true))
         .expect("ignore_missing=true must skip MissingPurgeProof");
     assert_eq!(skipped, (0, 0));
 
     let failed = session_missing
-        .sync_documents_batch(
-            &mut ports_missing,
-            &targets,
-            &crate::online_sync_doc_lanes::DocumentBatchRun {
-                options: DocumentBatchSyncOptions {
-                    attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
-                    ignore_missing: false,
-                    pull_only: true,
-                },
-                now_iso: NOW,
-                deadline: None,
-                tracer: &tracer,
-            },
-        )
+        .sync_documents_batch(&mut ports_missing, &targets, &no_blobs_run(false))
         .expect_err("ignore_missing=false must surface MissingPurgeProof");
     assert!(
         matches!(failed, CliError::Sync(SyncError::MissingPurgeProof)),

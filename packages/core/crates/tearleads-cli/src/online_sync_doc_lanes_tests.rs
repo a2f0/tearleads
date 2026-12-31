@@ -84,22 +84,7 @@ fn poisoned_sibling_batch_retries_primary_in_isolation() -> Result<(), CliError>
         (200, json!({ "bundles": "poisoned-sibling-still-broken" })),
         (200, json!({ "bundles": "poisoned-sibling-still-broken" })),
     ]);
-    let clock = NativeClock;
-    let mut rng = NativeRng;
-    let mut client = make_authed_client(&mut http, &clock);
-    let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
-        store.db_mut(),
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-    );
-    let out = session.sync_containers_and_metadata_with_refusals(
-        &mut ports,
-        &containers,
-        NOW,
-        None,
-        true,
-    )?;
+    let out = run_container_metadata_sync(&mut session, &mut store, &mut http, &containers, true)?;
     assert!(out.projections.contains_key(CTR_ROOT));
     assert!(out.metadata_ready.contains(CTR_ROOT));
     assert_eq!(out.refused_containers.len(), 1);
@@ -339,29 +324,18 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
     )?;
 
     let valid_ctr_meta = container_batch_response(&root, Some(root.meta_doc_id.clone()));
-    let clock = NativeClock;
-    let mut rng = NativeRng;
     // 1. Unsettled deletion check (404 policy) must keep metadata_ready false.
     let mut http_unsettled = QueueHttp::new(vec![
         (404, json!({ "error": "no policy" })),
         (200, valid_ctr_meta.clone()),
     ]);
-    let unsettled_out = {
-        let mut client = make_authed_client(&mut http_unsettled, &clock);
-        let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
-            store.db_mut(),
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-        );
-        session.sync_containers_and_metadata_with_refusals(
-            &mut ports,
-            std::slice::from_ref(&ctr),
-            NOW,
-            None,
-            false,
-        )?
-    };
+    let unsettled_out = run_container_metadata_sync(
+        &mut session,
+        &mut store,
+        &mut http_unsettled,
+        std::slice::from_ref(&ctr),
+        false,
+    )?;
     assert!(
         !unsettled_out.metadata_ready.contains(CTR_ROOT),
         "unsettled deletion check must not report metadata_ready"
@@ -373,22 +347,13 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
         (200, valid_ctr_meta),
         (200, empty_sync_pull_response(&root.meta_doc_id)),
     ]);
-    let reversed_out = {
-        let mut client = make_authed_client(&mut http_reversed, &clock);
-        let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
-            store.db_mut(),
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-        );
-        session.sync_containers_and_metadata_with_refusals(
-            &mut ports,
-            std::slice::from_ref(&ctr),
-            NOW,
-            None,
-            false,
-        )?
-    };
+    let reversed_out = run_container_metadata_sync(
+        &mut session,
+        &mut store,
+        &mut http_reversed,
+        std::slice::from_ref(&ctr),
+        false,
+    )?;
     assert!(
         reversed_out.metadata_ready.contains(CTR_ROOT),
         "reversed deletion check must pull metadata and mark metadata_ready"
@@ -398,4 +363,29 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
         None
     );
     Ok(())
+}
+
+fn run_container_metadata_sync(
+    session: &mut crate::online_sync_keys::CliSyncSession,
+    store: &mut NativeAccountStore,
+    http: &mut QueueHttp,
+    containers: &[tearleads_client::repos::containers::ContainerRecord],
+    continue_on_refusal: bool,
+) -> Result<crate::online_sync_refusals::ContainerBatchSyncOutcome, CliError> {
+    let clock = NativeClock;
+    let mut rng = NativeRng;
+    let mut client = make_authed_client(http, &clock);
+    let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
+        store.db_mut(),
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+    );
+    session.sync_containers_and_metadata_with_refusals(
+        &mut ports,
+        containers,
+        NOW,
+        None,
+        continue_on_refusal,
+    )
 }
