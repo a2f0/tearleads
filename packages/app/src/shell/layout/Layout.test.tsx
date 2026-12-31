@@ -8,7 +8,7 @@ import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
 import {
   createLegalTermsAgreementStore,
   LegalTermsAgreementContext,
-} from "../../identity/legalTermsAgreement";
+} from "../../identity/onboarding/legalTermsAgreement";
 import { Layout } from "./Layout";
 
 afterEach(async () => {

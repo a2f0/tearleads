@@ -20,7 +20,7 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import { ResetDeviceConfirmationDialog } from "../../../components/shared/ResetDeviceConfirmationDialog";
 import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
-import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../../identity/onboarding/useAccountBootstrapProgress";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";
 import "./LocalKeyringUnlockGate.css";

@@ -20,7 +20,7 @@ import {
 import {
   createLegalTermsAgreementStore,
   LegalTermsAgreementContext,
-} from "./legalTermsAgreement";
+} from "./onboarding/legalTermsAgreement";
 import { useAuthenticateAction } from "./useAuthenticateAction";
 import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 

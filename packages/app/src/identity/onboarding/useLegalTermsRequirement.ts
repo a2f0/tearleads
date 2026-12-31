@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
-import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
-import { useIdentity } from "../providers/identity/IdentityProvider";
+import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
+import { useIdentity } from "../../providers/identity/IdentityProvider";
 import {
   useLegalTermsAgreement,
   useLegalTermsAgreementStore,

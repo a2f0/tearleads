@@ -2,7 +2,7 @@ import { LegalTermsOutdatedError } from "@tearleads/client-sdk";
 import {
   IDENTITY_ACKNOWLEDGMENT_MISMATCH_MESSAGE,
   isIdentityAcknowledgmentMismatch,
-} from "./identityAcknowledgmentMismatch";
+} from "../identityAcknowledgmentMismatch";
 
 /** A known local account binding could not be recovered through login. */
 export class RegistrationRecoveryError extends Error {

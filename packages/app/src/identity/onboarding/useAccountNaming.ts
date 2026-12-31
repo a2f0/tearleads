@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
+import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
 import {
   type AccountNamingPersistence,
   claimAccountNamingWrite,
@@ -7,10 +7,10 @@ import {
   removePersistedAccountNaming,
   savePersistedAccountNaming,
   useAccountNamingPersistence,
-} from "../providers/identity/accountNamingPersistence";
-import { useIdentity } from "../providers/identity/IdentityProvider";
-import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
-import { useLog } from "../providers/logging/LogProvider";
+} from "../../providers/identity/accountNamingPersistence";
+import { useIdentity } from "../../providers/identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
+import { useLog } from "../../providers/logging/LogProvider";
 import {
   ACCOUNT_NAMING_IDLE,
   type AccountNamingEvent,

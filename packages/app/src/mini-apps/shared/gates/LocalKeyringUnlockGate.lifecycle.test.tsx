@@ -14,16 +14,16 @@ import {
 import { AccountBootstrapLoadingPanel } from "../../../components/identity/AccountBootstrapLoadingPanel";
 import type { AppHostConfig } from "../../../host/AppHostConfig";
 import {
-  ACCOUNT_NAME_SEAL_FAILED_MESSAGE,
-  ACCOUNT_NAMING_IDLE,
-  type AccountNamingState,
-} from "../../../identity/accountNamingMachine";
-import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
   type AutoProvisioningStep,
   useAutoProvisioningStatus,
 } from "../../../identity/autoProvisioningStatus";
+import {
+  ACCOUNT_NAME_SEAL_FAILED_MESSAGE,
+  ACCOUNT_NAMING_IDLE,
+  type AccountNamingState,
+} from "../../../identity/onboarding/accountNamingMachine";
 import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";

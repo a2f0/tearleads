@@ -1,4 +1,4 @@
-import type { AccountBootstrapCopy } from "../../../identity/accountBootstrapPhase";
+import type { AccountBootstrapCopy } from "../../../identity/onboarding/accountBootstrapPhase";
 import { SHARED_WITH_ME_LABELS } from "../labels";
 
 export interface SharedWithMeSurfaceState {

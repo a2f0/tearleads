@@ -14,7 +14,7 @@ import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniApp
 import { DestroyKeyPackageConfirmationDialog } from "../../components/shared/DestroyKeyPackageConfirmationDialog";
 import { LogoutConfirmationDialog } from "../../components/shared/LogoutConfirmationDialog";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
-import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../identity/onboarding/useAccountBootstrapProgress";
 import { chromeOwnsRouteBackedDetailBack } from "../../navigation/routeBackedDetailBack";
 import "./IdentityManager.css";
 import { IdentityManagerDeleteAccountSection } from "./delete-account/IdentityManagerDeleteAccountSection";

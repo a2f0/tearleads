@@ -1,4 +1,4 @@
-import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../identity/onboarding/useAccountBootstrapProgress";
 import { useAuthenticateAction } from "../../identity/useAuthenticateAction";
 import { MiniAppButton, MiniAppStatus } from "../mini-app/MiniAppLayout";
 import { TwoFactorSignInForm } from "./TwoFactorSignInForm";

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useAccountBootstrapPhase } from "../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapPhase } from "../../identity/onboarding/useAccountBootstrapProgress";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";

@@ -30,7 +30,7 @@ import { AUTO_SIGN_IN_INCOMPLETE_MESSAGE } from "./autoAuthentication";
 import {
   createLegalTermsAgreementStore,
   KEPT_LEGAL_TERMS_STORAGE_PREFIX,
-} from "./legalTermsAgreement";
+} from "./onboarding/legalTermsAgreement";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

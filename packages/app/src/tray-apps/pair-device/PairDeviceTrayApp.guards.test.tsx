@@ -15,11 +15,11 @@ import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
 } from "../../../test/helpers/pairDeviceTestKit";
-import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
 } from "../../identity/autoProvisioningStatus";
+import { ACCOUNT_NAMING_IDLE } from "../../identity/onboarding/accountNamingMachine";
 import { setAccountDeletionLocked } from "../../providers/identity/accountDeletionLock";
 import { useIdentity } from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";

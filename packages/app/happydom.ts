@@ -11,7 +11,7 @@ import {
   assertNativeCoreLibraryFresh,
   resetContainerManifestRegistry,
 } from "@tearleads/test-utils";
-import { agreeToLegalTermsForTests } from "./src/identity/legalTermsAgreement";
+import { agreeToLegalTermsForTests } from "./src/identity/onboarding/legalTermsAgreement";
 import { installCompactDomInspect } from "./test/helpers/compactDomInspect";
 import {
   cleanUpTestEngineVaults,

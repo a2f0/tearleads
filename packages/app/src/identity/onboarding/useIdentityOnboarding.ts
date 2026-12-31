@@ -6,11 +6,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
-import { sealNewAccountName } from "../providers/identity/accountNamingPersistence";
-import { useIdentity } from "../providers/identity/IdentityProvider";
-import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
-import { useTearleads } from "../providers/sdk/TearleadsProvider";
+import { useAppHostConfig } from "../../providers/host/AppHostConfigProvider";
+import { sealNewAccountName } from "../../providers/identity/accountNamingPersistence";
+import { useIdentity } from "../../providers/identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
+import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { normalizeAccountName } from "./accountNamingMachine";
 import {
   type IdentityOnboardingState,

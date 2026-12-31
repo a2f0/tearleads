@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { RECOVERY_KEY_BACKUP_COPY } from "../../../identity/accountBootstrapPhase";
+import { RECOVERY_KEY_BACKUP_COPY } from "../../../identity/onboarding/accountBootstrapPhase";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { EyeSlashIcon } from "../../icons/themedIcons";
 import { MiniAppButton, MiniAppStatus } from "../../mini-app/MiniAppLayout";

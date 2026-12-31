@@ -9,7 +9,7 @@ import {
   MiniAppSection,
   MiniAppSectionHeading,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useLegalTermsAgreement } from "../../../identity/legalTermsAgreement";
+import { useLegalTermsAgreement } from "../../../identity/onboarding/legalTermsAgreement";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";

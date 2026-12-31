@@ -1,6 +1,6 @@
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
-import type { SystemBootstrapStatus } from "../providers/system-bootstrap/systemBootstrapMachine";
-import type { AutoProvisioningStep } from "./autoProvisioningStatus";
+import type { SystemBootstrapStatus } from "../../providers/system-bootstrap/systemBootstrapMachine";
+import type { AutoProvisioningStep } from "../autoProvisioningStatus";
 import type { IdentityOnboardingState } from "./identityOnboardingMachine";
 import type { LegalTermsRequirement } from "./legalTermsRequirement";
 

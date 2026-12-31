@@ -8,12 +8,12 @@ import {
 import {
   discardRecoveryKeyPrint,
   printRecoveryKey,
-} from "../../../identity/recoveryKeyPrint";
+} from "../../../identity/recovery/recoveryKeyPrint";
 import {
   createSeedPhraseFileName,
   downloadSeedPhraseFile,
-} from "../../../identity/seedPhraseBackup";
-import { useRecoveryKeyPrivacy } from "../../../identity/useRecoveryKeyPrivacy";
+} from "../../../identity/recovery/seedPhraseBackup";
+import { useRecoveryKeyPrivacy } from "../../../identity/recovery/useRecoveryKeyPrivacy";
 import { useFileSaver } from "../../../providers/file-saver/FileSaverProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLog } from "../../../providers/logging/LogProvider";

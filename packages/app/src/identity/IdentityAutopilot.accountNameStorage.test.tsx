@@ -27,7 +27,7 @@ import {
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/paneTestUtils";
-import { ACCOUNT_NAME_UNREADABLE_MESSAGE } from "./accountNamingMachine";
+import { ACCOUNT_NAME_UNREADABLE_MESSAGE } from "./onboarding/accountNamingMachine";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
