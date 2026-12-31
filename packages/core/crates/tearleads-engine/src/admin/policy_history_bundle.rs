@@ -12,11 +12,14 @@ use tearleads_core::keying::principal::{
 };
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
 
+use super::policy_history::parse::{
+    CurrentBundlePartsWire, CurrentBundleRef, VerifiedHistoryEntriesRef, parse_head_from_state,
+};
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_directory::held_directory;
-use super::policy_history_walk::parse_head_from_state;
+use super::policy_signer_identities::ProjectionView;
 use super::policy_snapshot::check_covered_by_state;
 use super::wire::{req_non_empty_str, req_obj, req_str};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
@@ -30,21 +33,6 @@ fn load_cached_previous_entries(
     }
     let entries = serde_json::from_str::<Vec<Value>>(previous_states_json).ok()?;
     (u64::try_from(entries.len()).ok()? == head_version - 1).then_some(entries)
-}
-
-pub(super) fn extract_projection_member_user_ids(current_projection: &Value) -> Vec<String> {
-    current_projection
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    item.get("userId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 #[inline(never)]
@@ -97,7 +85,7 @@ pub(crate) fn whole_history_of(
         "projection": &current_projection,
         "grants": &current_grants,
     });
-    let authority_states = authority_states_of(&entries)?;
+    let authority_states = authority_states_of(VerifiedHistoryEntriesRef::from_verified(&entries))?;
     let current_member_envelopes = if raw_envelopes.is_array() {
         crate::json_obj! {
             "principalType": &stored.principal_type,
@@ -109,13 +97,13 @@ pub(crate) fn whole_history_of(
     } else {
         raw_envelopes
     };
-    let current_bundle = verify_and_build_current_bundle(
-        &current_state,
-        &current_projection,
-        &current_grants,
-        Some(&current_payload),
-        Some(&current_member_envelopes),
-    )
+    let current_bundle = verify_and_build_current_bundle(CurrentBundlePartsWire {
+        state: &current_state,
+        projection: &current_projection,
+        grants: &current_grants,
+        payload: Some(&current_payload),
+        member_envelopes: Some(&current_member_envelopes),
+    })
     .ok()?;
     let encapsulation_public_key = current_state
         .get("encapsulationPublicKey")
@@ -127,7 +115,7 @@ pub(crate) fn whole_history_of(
         scope_id: principal_history_scope_id(&stored.principal_type, &stored.principal_id),
         head,
         encapsulation_public_key,
-        member_user_ids: extract_projection_member_user_ids(&current_projection),
+        member_user_ids: ProjectionView(&current_projection).member_user_ids(),
         current_bundle,
         entries,
         authority_states,
@@ -141,14 +129,9 @@ pub(crate) fn whole_history_of(
 
 /// The current policy of these parts, if its state covers the payload and the envelopes.
 pub(crate) fn verify_and_build_current_bundle(
-    current_state: &Value,
-    current_projection: &Value,
-    current_grants: &Value,
-    current_payload: Option<&Value>,
-    current_member_envelopes: Option<&Value>,
+    parts: CurrentBundlePartsWire<'_>,
 ) -> Result<Option<Value>, SyncError> {
-    let (Some(payload), Some(member_envelopes)) = (current_payload, current_member_envelopes)
-    else {
+    let (Some(payload), Some(member_envelopes)) = (parts.payload, parts.member_envelopes) else {
         return Ok(None);
     };
     let ciphertext = req_str(
@@ -157,7 +140,7 @@ pub(crate) fn verify_and_build_current_bundle(
         "currentPayload",
     )?;
     let expected_payload_hash = req_non_empty_str(
-        req_obj(current_state, "currentState")?,
+        req_obj(parts.state, "currentState")?,
         "payloadCiphertextHash",
         "currentState",
     )?;
@@ -179,7 +162,7 @@ pub(crate) fn verify_and_build_current_bundle(
         principal_member_envelopes_root,
     )??);
     let expected_env_root = req_non_empty_str(
-        req_obj(current_state, "currentState")?,
+        req_obj(parts.state, "currentState")?,
         "memberEnvelopesRoot",
         "currentState",
     )?;
@@ -190,9 +173,9 @@ pub(crate) fn verify_and_build_current_bundle(
         )));
     }
     Ok(Some(crate::json_obj! {
-        "currentState": current_state,
-        "currentProjection": current_projection,
-        "currentGrants": current_grants,
+        "currentState": parts.state,
+        "currentProjection": parts.projection,
+        "currentGrants": parts.grants,
         "currentPayload": payload,
         "currentMemberEnvelopes": member_envelopes,
     }))
@@ -200,13 +183,13 @@ pub(crate) fn verify_and_build_current_bundle(
 
 /// Encodes `principal_history_prefixes.current_json` in the canonical format
 /// indexed by `principal_history_prefixes_key_fingerprint_idx`.
-pub(crate) fn encode_prefix_current_json(
+pub(super) fn encode_prefix_current_json(
     head: &super::policy_types::PrincipalHeadRef,
-    current_bundle: Option<&Value>,
+    current_bundle: Option<CurrentBundleRef<'_>>,
 ) -> Result<String, SyncError> {
     match current_bundle {
         Some(bundle) => {
-            let mut normalized = bundle.clone();
+            let mut normalized = bundle.as_value().clone();
             if let Some(obj) = normalized.as_object_mut()
                 && let Some(env_array) = obj
                     .get("currentMemberEnvelopes")

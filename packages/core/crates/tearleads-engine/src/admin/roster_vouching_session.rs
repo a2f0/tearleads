@@ -8,12 +8,14 @@ use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
+use super::policy_history::parse::{
+    CurrentBundlePartsWire, PolicyPageWire, extract_state_hash, parse_head_from_state,
+};
 use super::policy_history::{VerifiedPolicyAuthority, authority_state_of_entry};
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
-    HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
-    parse_head_from_state, parse_policy_page, walk_and_verify_page,
+    HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
 use super::roster_vouching_cache::{StagedAdmissionCache, populate_staged_signers_for_entries};
@@ -386,7 +388,7 @@ where
             push_query_param(&mut path, "afterVersion", &after_version.to_string());
         }
         let body = env.client.get_json_verified(env.storage, &path, true)?;
-        let slice = parse_policy_page(&body, after_version)?;
+        let slice = PolicyPageWire::from_wire(&body).parse_page(after_version)?;
         let page_hash = extract_state_hash(&slice.current_state)?;
         if let Some(expected) = active_pin.as_deref() {
             if expected != page_hash {
@@ -442,13 +444,13 @@ fn finish_staged_policy(
     walk: HistoryWalkState,
     slice: VerifiedPageSlice,
 ) -> Result<VerifiedStagedPolicy, SyncError> {
-    let _ = verify_and_build_current_bundle(
-        &slice.current_state,
-        &slice.current_projection,
-        &slice.current_grants,
-        slice.current_payload.as_ref(),
-        slice.current_member_envelopes.as_ref(),
-    )?;
+    let _ = verify_and_build_current_bundle(CurrentBundlePartsWire {
+        state: &slice.current_state,
+        projection: &slice.current_projection,
+        grants: &slice.current_grants,
+        payload: slice.current_payload.as_ref(),
+        member_envelopes: slice.current_member_envelopes.as_ref(),
+    })?;
     let head = parse_head_from_state(&slice.current_state)?;
     // The walk only compares the checkpoint with a state of the same version,
     // so a head from before it must be refused here.

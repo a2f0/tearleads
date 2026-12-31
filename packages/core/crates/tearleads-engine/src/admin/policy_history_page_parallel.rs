@@ -10,8 +10,9 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, StoragePort};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
+use super::policy_history::parse::OrgHistoryPageWire;
 use super::policy_history_catch_up::CaughtUpHistoryRead;
-use super::policy_history_page_held::entries_of;
+use super::policy_history_page_held::{entries_of, plan_directory_group_reads};
 use super::policy_history_page_step::{
     GroupRead, GroupReads, GroupRoute, Phase, PolicyHistoryPageReadStep, is_unanswered,
 };
@@ -228,14 +229,15 @@ impl PolicyHistoryPageReadStep {
                     };
                 }
                 let body = take_read_response(single_incoming)?;
+                let w = OrgHistoryPageWire::from_wire(&body);
                 let reads =
-                    Self::on_directories(storage, *window, &cached_prefix, after_version, &body)?;
-                let parallel = ParallelGroupReads::new(reads);
+                    plan_directory_group_reads(storage, *window, &cached_prefix, after_version, w)?;
+                let parallel = Box::new(ParallelGroupReads::new(reads));
                 self.pump_parallel_groups(
                     storage,
                     api_origin,
                     now_iso,
-                    Box::new(parallel),
+                    parallel,
                     ParallelPumpState::fresh(true, max_new_slots),
                 )
             }

@@ -13,11 +13,11 @@ use tearleads_core::keying::{
 };
 
 use super::policy_history::VerifiedPolicyAuthority;
+use super::policy_history::parse::{extract_state_hash, opt_artifact};
 use super::policy_types::PrincipalHeadRef;
-use super::wire::{opt_u64, req_array, req_non_empty_str, req_obj, req_u64};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::{
-    SyncError, artifact_from_json, artifact_undefined, hex_lower, is_sha256_hex, verify_obligations,
+    SyncError, artifact_from_json, artifact_undefined, hex_lower, verify_obligations,
 };
 
 /// How often a read started over, by what another operation did meanwhile. Each
@@ -275,68 +275,6 @@ fn record_verified_page_entries(
     Ok(())
 }
 
-pub(super) fn parse_policy_page(
-    body: &Value,
-    expected_after: u64,
-) -> Result<VerifiedPageSlice, SyncError> {
-    let ctx = "principal_policy_page";
-    let root = req_obj(body, ctx)?;
-    let current_state = root
-        .get("currentState")
-        .filter(|v| v.is_object())
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentState"))?;
-    let current_projection = root
-        .get("currentProjection")
-        .filter(|v| v.is_array())
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentProjection"))?;
-    let current_grants = root
-        .get("currentGrants")
-        .filter(|v| v.is_array())
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentGrants"))?;
-    let prev_arr = req_array(root, "previousStates", ctx)?;
-    let next_after_version = match root.get("historyPage") {
-        Some(hp_val) if !hp_val.is_null() => {
-            let hp = req_obj(hp_val, "principal_policy_page.historyPage")?;
-            let after = req_u64(hp, "afterVersion", "historyPage")?;
-            if after != expected_after {
-                return Err(SyncError::Protocol(format!(
-                    "historyPage.afterVersion {after} != requested {expected_after}"
-                )));
-            }
-            opt_u64(hp, "nextAfterVersion", "historyPage")?
-        }
-        _ => None,
-    };
-    let current_payload = root
-        .get("currentPayload")
-        .filter(|v| v.is_object())
-        .cloned();
-    let current_member_envelopes = root
-        .get("currentMemberEnvelopes")
-        .filter(|v| v.is_object())
-        .cloned();
-    let mut entries: Vec<Value> = prev_arr.to_vec();
-    if next_after_version.is_none() {
-        entries.push(crate::json_obj! {
-            "state": &current_state,
-            "projection": &current_projection,
-            "grants": &current_grants,
-        });
-    }
-    Ok(VerifiedPageSlice {
-        entries,
-        next_after_version,
-        current_state,
-        current_projection,
-        current_grants,
-        current_payload,
-        current_member_envelopes,
-    })
-}
-
 pub(super) fn validate_principal_kind(principal_type: &str) -> Result<(), SyncError> {
     if principal_type == "organization" || principal_type == "group" {
         Ok(())
@@ -445,35 +383,4 @@ pub(super) fn check_missing_signer_against_checkpoint(
         )));
     }
     Ok(true)
-}
-
-pub(super) fn extract_state_hash(state: &Value) -> Result<String, SyncError> {
-    let obj = req_obj(state, "principal_state")?;
-    let hash = req_non_empty_str(obj, "stateHash", "principal_state")?;
-    if !is_sha256_hex(&hash) {
-        return Err(SyncError::protocol(
-            "principal_state.stateHash is not 64-hex",
-        ));
-    }
-    Ok(hash)
-}
-
-pub(super) fn parse_head_from_state(state: &Value) -> Result<PrincipalHeadRef, SyncError> {
-    let ctx = "principal_state";
-    let obj = req_obj(state, ctx)?;
-    Ok(PrincipalHeadRef {
-        principal_type: req_non_empty_str(obj, "principalType", ctx)?,
-        principal_id: req_non_empty_str(obj, "principalId", ctx)?,
-        version: req_u64(obj, "version", ctx)?,
-        key_epoch: req_u64(obj, "keyEpoch", ctx)?,
-        state_hash: extract_state_hash(state)?,
-        key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
-    })
-}
-
-fn opt_artifact(value: Option<&Value>) -> Result<tearleads_proto::v1::ArtifactJson, SyncError> {
-    match value {
-        Some(v) => artifact_from_json(v),
-        None => Ok(artifact_undefined()),
-    }
 }

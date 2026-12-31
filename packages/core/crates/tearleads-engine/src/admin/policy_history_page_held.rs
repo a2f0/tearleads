@@ -15,13 +15,14 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history::parse::OrgHistoryPageWire;
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_catch_up::{contains_head, false_group_policy, newer_checkpoint};
 use super::policy_history_directory::{directory_in, founder_of, is_false_policy};
 use super::policy_history_org::{
     OrganizationDirectoryPayloadEvidence, OrganizationGroupHeadDiff,
     PolicyHistorySource as HistoryGrant, VerifiedOrganizationDirectoryPayload,
-    bind_organization_directory_payload, parse_organization_policy_history_page,
+    bind_organization_directory_payload,
 };
 use super::policy_history_page::{
     EntriesByHash, PageDirectories, PageGroups, PageWindow, VerifiedPageEntry,
@@ -379,10 +380,9 @@ pub(super) fn plan_directory_group_reads<S: StoragePort + ?Sized>(
     window: PageWindow,
     cached_prefix: &[VerifiedOrganizationDirectoryPayload],
     after_version: Option<u64>,
-    body: &Value,
+    body: OrgHistoryPageWire<'_>,
 ) -> Result<GroupReads, SyncError> {
-    let page = parse_organization_policy_history_page(
-        body,
+    let page = body.parse_page(
         &window.head.principal_id,
         &window.head.state_hash,
         Some(window.before_version),

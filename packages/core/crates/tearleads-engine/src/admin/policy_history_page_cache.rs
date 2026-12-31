@@ -10,12 +10,11 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringSet;
 
+use super::policy_history::parse::{VerifiedHistoryEntriesRef, parse_head_from_state};
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
-use super::policy_history_bundle::{
-    extract_projection_member_user_ids, try_load_cached_principal_history,
-};
+use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_catch_up::contains_head;
 use super::policy_history_directory::founder_of;
 use super::policy_history_page::{PageDirectories, PageGroups, PageWindow};
@@ -27,7 +26,7 @@ use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_resume::{
     ResumeHistoryOutcome, ResumeHistoryRequest, try_resume_verified_history,
 };
-use super::policy_history_walk::parse_head_from_state;
+use super::policy_signer_identities::ProjectionView;
 use crate::sync::SyncError;
 
 /// Resolves all locally held group states for a complete bound `directories`
@@ -81,11 +80,11 @@ fn build_verified_summary(
     head: super::policy_types::PrincipalHeadRef,
     entries: Vec<Value>,
 ) -> Option<VerifiedPrincipalHistorySummary> {
-    let authority_states = authority_states_of(&entries)?;
+    let authority_states = authority_states_of(VerifiedHistoryEntriesRef::from_verified(&entries))?;
     let last_entry = entries.last();
     let member_user_ids = last_entry
         .and_then(|e| e.get("projection"))
-        .map(extract_projection_member_user_ids)
+        .map(|p| ProjectionView(p).member_user_ids())
         .unwrap_or_default();
     let encapsulation_public_key = last_entry
         .and_then(|e| e.pointer("/state/encapsulationPublicKey"))
