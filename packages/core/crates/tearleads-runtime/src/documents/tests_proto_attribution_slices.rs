@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use tearleads_proto::engine::v1::{
-    DocumentRowInput, NullableStringValue, SaveDocumentRequest, SaveDocumentResponse,
-    SyncAuthorCredentials, SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
+    NullableStringValue, SaveDocumentRequest, SaveDocumentResponse, SyncAuthorCredentials,
+    SyncInitRequest, SyncInitResponse, SyncInstallCredentialsRequest,
     SyncInstallCredentialsResponse, SyncLogoutRequest, SyncLogoutResponse, SyncSetSessionRequest,
     SyncSetSessionResponse,
 };
@@ -13,12 +13,7 @@ use crate::tests_proto_slices::{
     assert_bumped_only, fetch_document_session_slice, slice_rev_map, upsert_slice_folder,
 };
 
-fn save_mixed_contact_doc(
-    h: &mut ProtoHarness,
-    local_id: &str,
-    text: &str,
-    include_row: bool,
-) -> TestRes<()> {
+fn save_mixed_contact_doc(h: &mut ProtoHarness, local_id: &str, text: &str) -> TestRes<()> {
     let mut fields = HashMap::new();
     let _ = fields.insert(
         "firstName".to_owned(),
@@ -26,16 +21,6 @@ fn save_mixed_contact_doc(
             value: Some("Ada".to_owned()),
         },
     );
-    let rows = if include_row {
-        let mut row_fields = HashMap::new();
-        let _ = row_fields.insert("street".to_owned(), "1 Main".to_owned());
-        vec![DocumentRowInput {
-            id: "row-1".to_owned(),
-            fields: row_fields,
-        }]
-    } else {
-        Vec::new()
-    };
     let mut req = SaveDocumentRequest::default();
     req.local_id = local_id.to_owned();
     req.container_id = Some("ctr-slice-1".to_owned());
@@ -43,7 +28,6 @@ fn save_mixed_contact_doc(
     req.runtime_peer_seed = "mixed-seed-1".to_owned();
     req.text = Some(text.to_owned());
     req.fields = fields;
-    req.rows = rows;
     let _: SaveDocumentResponse = h.call(
         "tearleads.engine.v1.EngineDocumentService/SaveDocument",
         &req,
@@ -138,7 +122,7 @@ fn proto_sync_install_credentials_and_logout_bump_document_slices() -> TestRes<(
 fn proto_sync_init_and_user_switch_bump_document_slices_and_clear_local_author() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
     upsert_slice_folder(&mut h)?;
-    save_mixed_contact_doc(&mut h, "unsynced-switch-1", "Draft", false)?;
+    save_mixed_contact_doc(&mut h, "unsynced-switch-1", "Draft")?;
     call_sync_init(&mut h, "user-1", "dev-1")?;
     call_sync_session(&mut h, "user-1", "tok-1", 1_775_044_800_000)?;
     call_install_user1(&mut h, "mixed-seed-1")?;

@@ -265,8 +265,8 @@ fn build_initial_reduction_state(
 
 /// Computes the deterministic delta needed to merge `incoming` updates into
 /// `existing` attribution rows while treating `pre_covered_spans` (such as
-/// `documents.committed_version`) as already covered so later updates cannot
-/// steal credit for already-committed history.
+/// `documents.committed_version` on `local_uncommitted` paths) as already
+/// covered so committed counters are not misclassified as uncommitted.
 #[must_use]
 pub fn reduce_verified_attribution_spans_with_baseline(
     existing: &[VerifiedAttributionSpan],

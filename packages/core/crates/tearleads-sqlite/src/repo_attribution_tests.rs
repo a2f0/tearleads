@@ -120,22 +120,44 @@ fn migrate_subset_then_latest(
 #[test]
 fn migration_v40_to_v41_drops_attribution_baseline_version() {
     let mut conn = migrate_subset_then_latest(40, |db| {
-        let _ = db
-            .exec(&SqlQuery {
-                sql: r#"CREATE TABLE "document_sync_progress" (
-                    "app_kind" TEXT NOT NULL,
-                    "local_id" TEXT NOT NULL,
-                    "document_id" TEXT NOT NULL,
-                    "attribution_baseline_version" TEXT,
-                    PRIMARY KEY ("app_kind", "local_id")
-                )"#
-                .to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
+        for stmt in [
+            r#"CREATE TABLE "document_sync_progress" (
+                "app_kind" TEXT NOT NULL,
+                "local_id" TEXT NOT NULL,
+                "document_id" TEXT NOT NULL,
+                "through_update_id" TEXT,
+                "through_update_count" INTEGER,
+                "through_version" TEXT,
+                "judge" TEXT,
+                "pull_judge" TEXT,
+                "pull_sent_cursor" TEXT,
+                "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0,
+                "own_peer_ids" TEXT NOT NULL DEFAULT '',
+                "attribution_baseline_version" TEXT,
+                PRIMARY KEY ("app_kind", "local_id")
+            )"#,
+            r#"INSERT INTO "document_sync_progress" (
+                app_kind, local_id, document_id, through_update_id, through_version,
+                own_peer_ids, attribution_baseline_version
+            ) VALUES ('documents', 'loc-1', 'doc-1', 'u-1', 'vv-1', '77', 'vv-old')"#,
+        ] {
+            let _ = db
+                .exec(&SqlQuery {
+                    sql: stmt.to_owned(),
+                    bindings: Vec::new(),
+                })
+                .unwrap();
+        }
     });
     let names = table_column_names(&mut conn, "document_sync_progress");
     assert!(!names.iter().any(|c| c == "attribution_baseline_version"));
+    let progress = get_document_sync_progress(&mut conn, "documents", "loc-1")
+        .unwrap()
+        .expect("existing progress row survives DROP COLUMN");
+    assert_eq!(progress.document_id, "doc-1");
+    assert_eq!(progress.through_update_id.as_deref(), Some("u-1"));
+    assert_eq!(progress.through_version.as_deref(), Some("vv-1"));
+    assert_eq!(progress.own_peer_ids, vec!["77".to_owned()]);
 }
 
 #[test]

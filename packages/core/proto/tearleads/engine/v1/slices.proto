@@ -114,6 +114,9 @@ message ExplorerSliceState {
 }
 
 message DocumentSessionSliceState {
+  reserved 6;
+  reserved "attribution_baseline_peers";
+
   optional string local_id = 1;
   optional ReadDocumentResponse document = 2;
   repeated string container_ids = 3;
