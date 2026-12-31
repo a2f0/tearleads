@@ -1,7 +1,6 @@
 //! Companion device-first container mutation tests covering rename/icon/primary
 //! doc metadata updates, move/cancel cycle guards, and blocked-create discard.
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 
 use crate::host_bridge::HostStoragePort;
@@ -9,7 +8,7 @@ use crate::remote::tests_mutations::{
     ROOT_ID, create_folder_id, mark_container_synced, setup_local_root, upsert_root,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
+use crate::sync::tests_live_sync_fixtures::sync_step_json;
 use crate::test_host::{
     assert_proto_err_tag, cancel_container_move_proto, create_child_container_proto,
     create_child_req, delete_document_proto, discard_blocked_container_create_proto,
@@ -39,7 +38,7 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
     let renamed =
         rename_container_proto(&host, &mut state, &cid, "Beta Folder", RUNTIME_SEED, None).unwrap();
     assert_eq!(renamed.name.as_deref(), Some("Beta Folder"));
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let _ = sync_step_json(&host, &mut state);
     assert!(
         state
             .sync
@@ -78,7 +77,7 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
     );
     let _ =
         set_container_primary_doc_proto(&host, &mut state, &cid, Some("srv-doc-p1"), RUNTIME_SEED);
-    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let _ = sync_step_json(&host, &mut state);
     assert!(
         state
             .sync

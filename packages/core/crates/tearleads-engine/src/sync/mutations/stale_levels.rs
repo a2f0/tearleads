@@ -11,7 +11,7 @@ use super::super::folders::folder_key_parse::{
 };
 use super::super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use super::super::step_projection_checkpoints::record_keying_security_incident;
-use super::super::step_recipient_refresh::parse_group_head;
+use super::super::steps::repair::step_repair_parse::parse_group_head;
 use super::GroupPrincipalPolicyRef;
 
 /// The folders of one path that need a new key, root first.

@@ -25,7 +25,7 @@ use crate::sync::tests_live_sync::{
     ORG_ID, RUNTIME_SEED, empty_sync_ok_response, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, call_ok, deliver_http_json, find_http_effect,
+    DocProjectionFixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -68,7 +68,7 @@ fn warm_cache_move_does_not_diverge_when_doc_hash_updates_mid_flight() {
         setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000071");
 
     // Warm, fresh cache goes straight to F2's container projection.
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
     assert!(url1.contains("/containers/writer-projections/query"));
     let s2 = deliver_container_batch(&host, &mut state, r1, &f2_fix, MOVE_F2);
@@ -95,7 +95,7 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
 
     // Stale access_state_hash evicts warm cache before dispatch.
     set_doc_access_hash(&host, MOVE_DOC_ID, "newer-peer-move-hash");
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc proj refetch");
     assert!(url1.contains("/documents/writer-projections/query"));
 
@@ -146,7 +146,7 @@ fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
     assert!(back.changed);
     assert!(back.intent_enqueued);
 
-    let read = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let read = sync_step_json(&host, &mut state);
     let (head, _, url, _) = find_http_effect(&read).expect("doc head");
     assert!(url.contains("/documents/writer-projections/query"), "{url}");
     let s1 = deliver_http_json(&host, &mut state, head, 200, &doc.projection);
@@ -195,7 +195,7 @@ fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
         setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
 
     // Warm cache starts replay directly at F2's container projection query.
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
     assert!(url1.contains("/containers/writer-projections/query"));
     assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r1);
@@ -267,7 +267,7 @@ fn start_pending_doc_crawl_page(
         .unwrap()
         .engine
         .request_document_lane_crawl(MOVE_F1.to_owned());
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc lane page 1");
     assert!(url1.contains("/containers/documents/query"), "url={url1}");
     let page = make_f1_doc_lane_page(&srv_id, hash, update_count, has_more);

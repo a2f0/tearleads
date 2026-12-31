@@ -15,7 +15,7 @@ use super::runtime_tests::{
     deliver_memberships, held_epochs, marker_of, reopen_with_org, set_online, start_removal_to_put,
     start_removal_with_org, two_devices, waiting_at_ms,
 };
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::{TEST_USER_ID, drive_workflow, serve_request};
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
@@ -247,7 +247,7 @@ fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
     let fg_overdue_id = laptop.start_read_model_sync("org-other");
     let _ = laptop.deliver_empty_root_crawl(crawl_overdue.id);
     laptop.host.advance_ms(MAX_QUIET_WAIT_MS);
-    let draining = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let draining = sync_step_json(&laptop.host, &mut laptop.state);
     assert_eq!(
         draining["canStartForegroundConcurrent"], false,
         "overdue personal-org check must take an exclusive drain lease: {draining}"
@@ -278,7 +278,7 @@ fn marked_personal_org_pending_check_does_not_drain_foreground_read() {
     }
     laptop.state = reopen_with_org(&laptop.host, &device_id);
     let _ = crate::test_host::sync_request_crawl_proto(&laptop.host, &mut laptop.state, None, None);
-    let step = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let step = sync_step_json(&laptop.host, &mut laptop.state);
     let open = sync_on_ws_open_proto(&laptop.host, &mut laptop.state);
     let crawl_id = open
         .pending_http_request_id

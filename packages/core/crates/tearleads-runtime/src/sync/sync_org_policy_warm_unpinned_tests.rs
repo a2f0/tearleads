@@ -31,9 +31,9 @@ use super::race_tests::{
     runtime_for_bob, seed_read_model_head,
 };
 use super::*;
-use crate::commands::migrate_schema_core;
 use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
 use crate::org::commands_organization_check::{OrganizationCheck, OrganizationCheckRun};
+use crate::proto_system::migrate_schema_core;
 use crate::remote::remote_tape::{RecordedHttpStep, http_request_digest};
 use crate::session_state::WasmEngineState;
 use crate::sync::sync_effects::StepHttpPort;

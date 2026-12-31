@@ -266,7 +266,13 @@ fn start(sync: &mut Sync, spec: RemoteTapeSpec) -> Result<Value, (&'static str, 
             claim_token_digest: None,
         },
     )?;
-    Ok(runtime.status_json_with_workflow(&effects, result.as_ref()))
+    Ok(crate::test_host::proto_status_to_test_json(
+        &crate::sync::proto_sync_status::encode_sync_status_proto(
+            runtime,
+            &effects,
+            result.as_ref(),
+        ),
+    ))
 }
 
 #[test]

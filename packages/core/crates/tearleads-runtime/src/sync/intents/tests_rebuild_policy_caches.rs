@@ -11,7 +11,7 @@ use tearleads_proto::engine::v1::{SyncRefreshRootLaneRequest, SyncRefreshRootLan
 
 use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const ORG_B: &str = "88888888-8888-4888-8888-888888888888";
@@ -285,7 +285,7 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
         sync.engine
             .request_document_sync("local-inflight".to_owned(), "doc-inflight".to_owned());
     }
-    let _ = call_ok(&engine.host, &mut engine.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&engine.host, &mut engine.state);
     let inflight_req_id = {
         let sync = engine.state.sync.as_ref().unwrap();
         let ops = sync.driver.in_flight_live_document_ops();

@@ -15,6 +15,7 @@ use crate::sync::steps::repair::step_recipient_refresh::{
     MutationPorts, OutdatedRecipients, RecipientReads,
 };
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::transport::verified_read::as_contradiction;
 use crate::sync::trust::people_with_newer_keys::AskedPeopleEvent;
 use crate::sync::trust::recipient_checkpoints::Recipient;
@@ -167,7 +168,8 @@ where
                 return Err(refusal);
             }
             // Somebody else in the folder may have replaced their key as well.
-            let _ = self.read_again(OutdatedRecipients::people_of(&folder), now_iso)?;
+            let folder_ref = VerifiedContainerProjectionRef::from_verified(&folder);
+            let _ = self.read_again(OutdatedRecipients::people_of(folder_ref), now_iso)?;
             is_last = true;
         }
     }

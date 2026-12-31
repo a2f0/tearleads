@@ -31,6 +31,7 @@ pub(in crate::sync) mod step_repair_carried;
 pub(in crate::sync) mod step_repair_inspect;
 #[cfg(test)]
 pub(in crate::sync) mod step_repair_overtaken_tests;
+pub(in crate::sync) mod step_repair_parse;
 pub(in crate::sync) mod step_repair_people;
 pub(in crate::sync) mod step_repair_post;
 pub(in crate::sync) mod step_repair_recite;

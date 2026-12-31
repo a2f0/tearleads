@@ -23,8 +23,8 @@ use tearleads_engine::sync::mutations::author::ContainerMutationAuthor;
 use tearleads_engine::sync::mutations::wraps::CallerUnwrapKeys;
 use zeroize::Zeroizing;
 
-use crate::commands::migrate_schema_core;
 use crate::host_bridge::HostStoragePort;
+use crate::proto_system::migrate_schema_core;
 use crate::session_state::{SyncHostDeps, WasmEngineState};
 use crate::sync::sync_org_policy_warm::tests::acknowledged_runtime;
 use crate::sync::sync_runtime::WasmSyncRuntime;

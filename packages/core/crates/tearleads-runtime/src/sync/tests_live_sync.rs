@@ -12,8 +12,8 @@ use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json,
-    find_http_effect,
+    DocProjectionFixture, LiveActor, build_doc_projection_fixture, deliver_http_json,
+    find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -182,7 +182,7 @@ fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
 
     // Request document sync BEFORE credentials are installed -> buffered cleanly
     crate::test_host::queue_doc_sync_proto(&host, &mut state, "local-buf", DOC_ID);
-    let st_before = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let st_before = sync_step_json(&host, &mut state);
     assert_eq!(st_before["credentialsInstalled"], false);
     assert!(
         find_http_effect(&st_before).is_none(),
@@ -192,7 +192,7 @@ fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     // Install credentials -> buffered DocumentSync drains on next syncStep!
     let st_installed = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     assert!(st_installed.credentials_installed);
-    let st_after = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let st_after = sync_step_json(&host, &mut state);
     let (_rid, method, url, _) = find_http_effect(&st_after).expect("buffered lane should fire");
     assert_eq!(method, "POST");
     assert!(url.ends_with("/documents/writer-projections/query"));
@@ -308,7 +308,7 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
         tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (rid1, method1, url1, _) = find_http_effect(&step1).expect("expected projection query");
     assert_eq!(method1, "POST");
     assert!(url1.ends_with("/documents/writer-projections/query"));
@@ -368,7 +368,7 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-doc-409", "Rebase me");
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (rid1, _, _, _) = find_http_effect(&step1).unwrap();
     let step2 = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     let (rid2, _, _, push1) = find_http_effect(&step2).unwrap();
@@ -417,7 +417,7 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-del", "Delete in flight");
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (rid1, _, _, _) = find_http_effect(&step1).expect("expected in-flight projection GET");
     assert_eq!(step1["pendingHttpRequestId"], rid1);
 
@@ -429,7 +429,7 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
 
     // Re-installing credentials while a DocumentSync op is in flight cancels the old op and re-enqueues it.
     seed_synced_note(&host, &mut state, "local-swap", "Swap in flight");
-    let swap1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let swap1 = sync_step_json(&host, &mut state);
     let (swap_rid, _, _, _) = find_http_effect(&swap1).expect("expected in-flight projection POST");
     let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     let after_swap = deliver_http_json(&host, &mut state, swap_rid, 200, &fixture.projection);

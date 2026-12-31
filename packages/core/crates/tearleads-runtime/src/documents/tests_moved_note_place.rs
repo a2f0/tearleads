@@ -28,7 +28,7 @@ use crate::sync::intents::tests_intent_replay_holds::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -184,8 +184,8 @@ impl Device {
         self.serve();
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
@@ -244,7 +244,7 @@ impl Device {
 
     /// Answers until the device asks for nothing more. No time passes.
     fn serve(&mut self) {
-        let mut step = self.call("syncStep", &json!({}));
+        let mut step = self.sync_step();
         for _ in 0..40 {
             let Some((id, _, url, body)) = find_http_effect(&step) else {
                 return;
@@ -375,7 +375,7 @@ fn such_an_entry_does_not_pull_back_a_note_that_somebody_else_moved() {
 fn a_listing_does_not_break_off_an_own_move_that_is_on_its_way() {
     let (host, mut state, home, next) =
         setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (read, ..) = find_http_effect(&step).unwrap();
     let step = deliver_container_batch(&host, &mut state, read, &next, MOVE_F2);
     let (link, ..) = find_http_effect(&step).unwrap();

@@ -21,7 +21,7 @@ use crate::sync::recovery::tests_root_membership_sweep::has_slice;
 use crate::sync::tests_live_sync::{
     self as live, ORG_ID, setup_authed_engine, start_authed_engine,
 };
-use crate::sync::tests_live_sync_fixtures::{self as signed, call_ok, deliver_http_json};
+use crate::sync::tests_live_sync_fixtures::{self as signed, deliver_http_json, sync_step_json};
 use crate::sync::tests_wave8b_runtime::{covered_document, seed_doc_row};
 use crate::test_host::NativeCallbackHost;
 
@@ -164,7 +164,7 @@ impl Device {
 
     /// Answers until the device asks for nothing more. No time passes.
     fn serve(&mut self) {
-        let step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let step = sync_step_json(&self.host, &mut self.state);
         self.serve_from(step);
     }
 
@@ -221,7 +221,7 @@ impl Device {
         self.news = Some((HOME, page.clone()));
         let sync = self.state.sync.as_mut().unwrap();
         sync.engine.request_document_lane_crawl(HOME.to_owned());
-        let step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let step = sync_step_json(&self.host, &mut self.state);
         let (id, _, url, body) = signed::find_http_effect(&step).unwrap();
         let (status, answer) = self.answer(&url, &body);
         let step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
@@ -253,7 +253,7 @@ impl Device {
         sync.engine.request_document_lane_crawl(folder.to_owned());
         self.serve();
         assert_eq!(self.news, None, "the folder was listed");
-        let after = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let after = sync_step_json(&self.host, &mut self.state);
         let refused = after["lastLaneErrors"].get(format!("struct:docs:{folder}"));
         assert_eq!(refused, None, "the page was taken in");
     }

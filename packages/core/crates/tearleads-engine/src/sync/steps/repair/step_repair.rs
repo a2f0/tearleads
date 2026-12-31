@@ -16,10 +16,14 @@ use super::step_recipient_refresh::{
     DeferredSignerRefreshStep, RecipientReads, RecipientRefreshStep,
 };
 use super::step_repair_people::{Level, NeededBy, PeopleForAKey};
+use super::step_repair_post::RefreshRecipientsState;
 use super::step_repair_recite::ReciteDescendantsStep;
 use super::step_repair_staged::{StagedRepairPhase, StagedRepairUpload};
-use super::step_repair_targets::{RepairStepError, has_outdated_folders, read_target};
+use super::step_repair_targets::{
+    ContainerFetchPhase, RepairStepError, has_outdated_folders, read_target,
+};
 use crate::sync::SyncError;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::ContainerRotationPlan;
 use crate::sync::transport::verified_read::RollbackCheck;
 use crate::sync::trust::people_with_newer_keys::{Question, SpentOnKeys};
@@ -87,11 +91,7 @@ pub(in crate::sync) enum RepairPhase {
         known: tearleads_core::canonical::StringMap<u64>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
-    RefetchFolder {
-        target: Box<TargetRepairState>,
-        known: tearleads_core::canonical::StringMap<u64>,
-        sub: Box<FetchVerifiedProjectionStep>,
-    },
+    FetchContainer(ContainerFetchPhase),
     /// This device has verified a newer state of a group than the executor holds.
     RefreshGroups {
         refresh: RecipientRefreshStep,
@@ -104,28 +104,13 @@ pub(in crate::sync) enum RepairPhase {
         then: Box<RepairPhase>,
     },
     NextTarget,
-    FetchTargetContainer {
-        container_id: String,
-        sub: Box<FetchVerifiedProjectionStep>,
-        needed_by: NeededBy,
-    },
     InspectTarget(Box<TargetRepairState>),
-    FetchStaleLevelContainer {
-        target: Box<TargetRepairState>,
-        level: Level,
-        sub: Box<FetchVerifiedProjectionStep>,
-    },
     PlanRekey {
         target: Box<TargetRepairState>,
         level: Level,
         stale_proj: Value,
     },
-    RefreshRecipients {
-        target: Box<TargetRepairState>,
-        level: Level,
-        stale_proj: Value,
-        people: PeopleForAKey,
-    },
+    RefreshRecipients(RefreshRecipientsState),
     AwaitRekeyPost(Box<RekeyContext>),
     AwaitCarriedDescendantProjections {
         ctx: Box<RekeyContext>,
@@ -378,8 +363,8 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefetchDocument { known, sub } => {
                 self.step_refetch_document(deps, known, sub, incoming, warmed_users)?
             }
-            RepairPhase::RefetchFolder { target, known, sub } => {
-                self.step_refetch_folder(deps, target, known, sub, incoming, warmed_users)?
+            RepairPhase::FetchContainer(fetch) => {
+                self.step_container_fetch(deps, fetch, incoming, warmed_users)?
             }
             RepairPhase::RefreshGroups { refresh, then } => {
                 self.step_refresh_groups(deps, refresh, then, incoming)?
@@ -390,35 +375,18 @@ impl RepairDocumentAncestorsStep {
                 then,
             } => self.step_ask_person(deps, question, refresh, *then, incoming)?,
             RepairPhase::NextTarget => return Ok(self.enter_next_target(deps, recite_tape)?),
-            RepairPhase::FetchTargetContainer {
-                container_id,
-                sub,
-                needed_by,
-            } => self.step_fetch_target_container(
-                deps,
-                (container_id, needed_by),
-                sub,
-                incoming,
-                warmed_users,
-            )?,
             RepairPhase::InspectTarget(target) => {
                 self.inspect_target(deps, target)?;
                 None
-            }
-            RepairPhase::FetchStaleLevelContainer { target, level, sub } => {
-                self.step_fetch_stale_level(deps, target, level, sub, incoming, warmed_users)?
             }
             RepairPhase::PlanRekey {
                 target,
                 level,
                 stale_proj,
             } => self.plan_rekey(deps, target, level, stale_proj)?,
-            RepairPhase::RefreshRecipients {
-                target,
-                level,
-                stale_proj,
-                people,
-            } => self.step_refresh_recipients(deps, target, level, stale_proj, people, incoming)?,
+            RepairPhase::RefreshRecipients(state) => {
+                self.step_refresh_recipients(deps, state, incoming)?
+            }
             other => return self.step_post_rekey_phase(other, deps, incoming, warmed_users),
         };
         Ok(request.map(SyncStepProgress::NeedHttp))
@@ -481,7 +449,7 @@ impl RepairDocumentAncestorsStep {
             }
             // Groups may have changed while folders were only read for people.
             if let (Some(_), Some(document)) = (&self.document_id, &self.result)
-                && has_outdated_folders(deps, document)?
+                && has_outdated_folders(deps, VerifiedDocumentHeadRef::from_verified(document))?
             {
                 self.phase = RepairPhase::FindTargets { refetched: false };
                 return Ok(None);

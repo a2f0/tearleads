@@ -39,9 +39,7 @@ use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::ORG_ID;
 use crate::test_host::NativeCallbackHost;
-pub(crate) use crate::test_host::{
-    call_state_ok_result as call_ok, deliver_json_result as deliver_http_json,
-};
+pub(crate) use crate::test_host::{deliver_json_result as deliver_http_json, sync_step_json};
 
 /// Adds the key that `author` signs with to the trusted ones.
 pub(crate) fn trust_author(signers: &mut WriterKeyMap, author: &ContainerMutationAuthor) {

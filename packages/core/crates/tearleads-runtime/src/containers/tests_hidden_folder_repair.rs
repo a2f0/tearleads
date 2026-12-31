@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, sync_step_json};
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::tests_root_membership::{T0, seed_synced_ctr};
@@ -138,7 +138,7 @@ fn requests_of_a_start(host: &NativeCallbackHost) -> BTreeMap<String, usize> {
     let mut step = json!({});
     loop {
         if !sends(&step) {
-            step = call_ok(host, &mut state, "syncStep", &json!({}));
+            step = sync_step_json(host, &mut state);
             if !sends(&step) {
                 return requests;
             }

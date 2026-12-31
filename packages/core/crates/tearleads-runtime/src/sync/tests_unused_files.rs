@@ -2,7 +2,7 @@
 //! files at all.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::unused_files::{
     list_orphan_blob_reclaims, queue_orphan_blob_reclaims,
 };
@@ -29,7 +29,7 @@ use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_state::DriverEvent;
 use crate::sync::tests_http_slots::timer;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
+use crate::sync::tests_live_sync_fixtures::sync_step_json;
 use crate::test_host::NativeCallbackHost;
 use crate::tests_proto_dispatch::call_proto;
 
@@ -55,8 +55,8 @@ impl Device {
         device
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     /// Sends a request that is not answered yet.
@@ -91,7 +91,7 @@ impl Device {
     /// Runs the sync until it asks the server for nothing more.
     fn sync(&mut self) -> Value {
         for _ in 0..50 {
-            let status = self.call("syncStep", &json!({}));
+            let status = self.sync_step();
             if self.lose_answers().is_empty() {
                 return status;
             }
@@ -281,7 +281,7 @@ fn nothing_is_deleted_while_a_request_is_in_flight() {
     device.left_over(std::slice::from_ref(&left_over));
     let request_id = device.ask_the_server();
     device.host.advance_ms(FIRST_RUN_DELAY_MS);
-    let _ = device.call("syncStep", &json!({}));
+    let _ = device.sync_step();
     assert!(device.has(&left_over));
     assert!(device.lose_answers().contains(&request_id));
     let _ = device.sync();
@@ -333,7 +333,7 @@ fn a_round_that_goes_on_sets_the_timer() {
     device.left_over(&left_over);
     let _ = device.sync_after(FIRST_RUN_DELAY_MS - 1);
     device.host.advance_ms(1);
-    let status = device.call("syncStep", &json!({}));
+    let status = device.sync_step();
     assert_eq!(device.queued().len(), 1);
     let (_, delay_ms) = timer(&status);
     assert_eq!(delay_ms, NEXT_RUN_DELAY_MS, "{status}");
