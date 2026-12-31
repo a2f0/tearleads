@@ -74,7 +74,11 @@ fn a_moved_folder_gets_one_more_key_and_later_moves_need_none() {
     let current = &team.states[AFTER];
     let groups = StringMap::from([(TEAM.to_owned(), current.clone())]);
     let is_behind = |folder: &Value| {
-        let stale = StaleLevels::compared_with(folder, &groups).unwrap();
+        let stale = StaleLevels::compared_with(
+            crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
+            &groups,
+        )
+        .unwrap();
         !stale.newer_group_keys.is_empty()
     };
 

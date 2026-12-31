@@ -48,7 +48,7 @@ pub(super) fn build_container_delete_request<R: RngPort + ?Sized>(
     }
     let policies: Vec<GroupPrincipalPolicyRef> = group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        projection.as_raw(),
+        projection,
         &author.signer_user_id,
         leaf.organization_id,
         ContainerAccessLevel::Admin,

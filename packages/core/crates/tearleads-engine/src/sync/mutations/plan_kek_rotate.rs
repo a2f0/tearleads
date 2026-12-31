@@ -22,8 +22,9 @@ use super::codec::plan_wire::DirectGrantsWire;
 use super::plan_helpers::{ParentTarget, ProjectionLeaf, sort_container_wraps_canonically};
 use super::projection_verify::ContainerProjectionWire;
 use super::wraps::{
-    assert_parent_public_key_matches_held_kek, build_container_group_wrap,
-    build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
+    ParentContainerWrapTarget, assert_parent_public_key_matches_held_kek,
+    build_container_group_wrap, build_container_parent_wrap, build_container_user_wrap,
+    collect_signed_history_epoch_ids,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -58,7 +59,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
         compute_container_kek_material_id(leaf.container_id, next_key_epoch, &next_kek)?;
 
     let signed_history =
-        collect_signed_history_epoch_ids(projection.as_raw(), leaf.container_id, leaf.key_epoch_id);
+        collect_signed_history_epoch_ids(projection, leaf.container_id, leaf.key_epoch_id);
     let mut prior_entries: Vec<ContainerKekKeyringEntryInput> =
         if let Some(override_entries) = keyring_entries_override {
             assert_override_matches_signed_lineage(override_entries, &signed_history)?;
@@ -172,10 +173,12 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
             rng,
             spec.container_key_epoch_id,
             spec.manifest_hash,
-            parent_id,
-            parent_ep_id,
-            parent_ep_hash,
-            parent_pk,
+            &ParentContainerWrapTarget {
+                container_id: parent_id,
+                key_epoch_id: parent_ep_id,
+                key_epoch_hash: parent_ep_hash,
+                public_key_b64: parent_pk,
+            },
             spec.next_kek,
         )?;
         wraps.push(wrap);

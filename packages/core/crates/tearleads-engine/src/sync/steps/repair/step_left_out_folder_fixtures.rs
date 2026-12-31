@@ -24,6 +24,9 @@ use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
+use crate::sync::documents::document_link_set::{
+    DocumentLinkSetOp, DocumentLinkSetOutcome, mutate_document_link_set,
+};
 use crate::sync::mutations::{
     ContainerCreatePlan, ContainerShareRecipient, GroupPrincipalPolicyRef,
     rebase_container_writer_projection,
@@ -238,6 +241,33 @@ impl LeftOut {
         let result = act(&mut self.team, &mut http);
         self.requests = http.requests;
         result
+    }
+
+    pub(super) fn link_document(
+        &mut self,
+        document_id: &str,
+        folder: &str,
+    ) -> Result<DocumentLinkSetOutcome, SyncError> {
+        self.run(|team, http| {
+            let mut client = authed_mock_client(http, &CLOCK);
+            let mut rng = SplitMixRng(0xF0DE);
+            let mut held = HeldProjectionCitations::default();
+            let mut ports = crate::sync::MutationPorts::new(
+                &mut team.lane,
+                &mut team.here.storage,
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut rng,
+                &mut held,
+            );
+            mutate_document_link_set(
+                &mut ports,
+                document_id,
+                folder,
+                DocumentLinkSetOp::Link,
+                SIGNED_AT,
+            )
+        })
     }
 
     /// How often the server was asked for the group, and for any group or organization.

@@ -129,7 +129,11 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         // Before anything is asked for, as an edit could not be sent afterwards.
-        let stale = StaleDocumentFolders::of(deps.storage, &proj, deps.exec.group_policies())?;
+        let stale = StaleDocumentFolders::of(
+            deps.storage,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&proj),
+            deps.exec.group_policies(),
+        )?;
         let linked_check = parse_linked_folder_keys_check(&proj)?;
         assert_linked_folder_keys_current(&linked_check, stale)?;
         let doc_peer_id =

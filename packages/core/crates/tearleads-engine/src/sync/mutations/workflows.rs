@@ -39,6 +39,7 @@ use super::wire_types::{
 pub use super::workflows_context::ContainerMutationContext;
 pub use super::workflows_create::{CreatedContainerResult, create_container};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Output of [`rekey_container`], [`revoke_container`], and fresh move mutations.
 pub struct RotatedContainerResult {
@@ -108,11 +109,7 @@ where
     let (mut attempt, mut current_projection) = (ShareAttempt::Initial, initial_projection);
     loop {
         let projection = projection_with_current_ancestors(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
+            &mut SyncLanePorts::new(storage, client, crypto, rng, held),
             container_id,
             current_projection,
             ctx,
@@ -213,7 +210,11 @@ where
     let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
     let leaf = RotationLeaf::AncestorsOnly;
     let projection = &*projection_for_rotation(
-        storage, client, crypto, rng, held, accepted, leaf, ctx, known_keks,
+        &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+        accepted,
+        leaf,
+        ctx,
+        known_keks,
     )?;
     let checkpoints = ctx.load_checkpoints(storage)?;
     let input = ctx.rotation_input(
@@ -278,14 +279,22 @@ where
         return Err(outdated());
     }
     let except = (subject_type == "group").then_some(subject_id);
-    let leaf =
-        if StaleLevels::leaf_has_newer_group_key(storage, &accepted, ctx.group_policies, except)? {
-            RotationLeaf::RenewLeaf
-        } else {
-            RotationLeaf::ReportIfBehind
-        };
+    let leaf = if StaleLevels::leaf_has_newer_group_key(
+        storage,
+        ContainerProjectionWire::from_wire(&accepted),
+        ctx.group_policies,
+        except,
+    )? {
+        RotationLeaf::RenewLeaf
+    } else {
+        RotationLeaf::ReportIfBehind
+    };
     let projection = &*projection_for_rotation(
-        storage, client, crypto, rng, held, accepted, leaf, ctx, known_keks,
+        &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+        accepted,
+        leaf,
+        ctx,
+        known_keks,
     )?;
     if direct_grants(projection) != direct_grants(chosen_for) {
         return Err(outdated());

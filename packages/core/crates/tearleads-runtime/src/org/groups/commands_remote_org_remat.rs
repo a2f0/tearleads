@@ -186,7 +186,9 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
         let keep_leaf = containers.revoked_container_id.as_deref() == Some(id.as_str())
             && StaleLevels::leaf_has_newer_group_key(
                 ports.storage,
-                folder.as_value(),
+                tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                    folder.as_value(),
+                ),
                 &before,
                 Some(containers.group_before_commit.principal_id.as_str()),
             )?;

@@ -148,16 +148,17 @@ impl Here {
             let found: Vec<&Value> = asked.iter().map(served).collect();
             encode_container_query_response(&found)
         });
-        let result = replay_container_move_intent(
+        let mut client = authed_mock_client(&mut http, &CLOCK);
+        let mut held = HeldProjectionCitations::default();
+        let mut ports = crate::sync::MutationPorts::new(
             &mut self.lane,
             storage,
-            &mut authed_mock_client(&mut http, &CLOCK),
+            &mut client,
             &PureRustBulkCrypto,
             rng,
-            &mut HeldProjectionCitations::default(),
-            &intent,
-            SIGNED_AT,
+            &mut held,
         );
+        let result = replay_container_move_intent(&mut ports, &intent, SIGNED_AT);
         Repaired::new(http.requests, result.map(drop))
     }
 }

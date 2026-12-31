@@ -21,7 +21,6 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::mutations::{
     ContainerShareRecipient, move_container, projection_with_current_ancestors, revoke_container,
 };
@@ -103,12 +102,18 @@ fn nothing_is_written_below_a_folder_that_cannot_get_a_new_key() {
     step.targets = VecDeque::from([("ctr-below".to_owned(), NeededBy::TheWrite)]);
     let in_the_lane = left_out.run_step(&mut step);
     let on_the_page = left_out.run(|team, http| {
-        projection_with_current_ancestors(
+        let mut client = authed_mock_client(http, &CLOCK);
+        let mut rng = SplitMixRng(0xF0DE);
+        let mut held = HeldProjectionCitations::default();
+        let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
             &mut team.here.storage,
-            &mut authed_mock_client(http, &CLOCK),
+            &mut client,
             &PureRustBulkCrypto,
-            &mut SplitMixRng(0xF0DE),
-            &mut HeldProjectionCitations::default(),
+            &mut rng,
+            &mut held,
+        );
+        projection_with_current_ancestors(
+            &mut lane_ports,
             "ctr-below",
             below,
             &team.lane.mutation_context(SIGNED_AT),
@@ -166,20 +171,7 @@ fn a_document_is_linked_to_the_folder_after_its_new_key() {
     left_out.folders.borrow_mut().push(from);
     let lane = &mut left_out.team.lane;
     lane.prime_verified_doc_projection(id.clone(), document);
-    let refused = left_out.run(|team, http| {
-        mutate_document_link_set(
-            &mut team.lane,
-            &mut team.here.storage,
-            &mut authed_mock_client(http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xF0DE),
-            &mut HeldProjectionCitations::default(),
-            &id,
-            FOLDER,
-            DocumentLinkSetOp::Link,
-            SIGNED_AT,
-        )
-    });
+    let refused = left_out.link_document(&id, FOLDER);
     assert!(refused.is_err(), "the server takes no link");
     left_out.assert_new_key_before("link");
 }
@@ -232,20 +224,7 @@ fn a_link_refuses_when_target_warms_a_newer_group_key_for_kept_folder() {
         .team
         .lane
         .prime_verified_doc_projection(id.clone(), document);
-    let refused = left_out.run(|team, http| {
-        mutate_document_link_set(
-            &mut team.lane,
-            &mut team.here.storage,
-            &mut authed_mock_client(http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xF0DE),
-            &mut HeldProjectionCitations::default(),
-            &id,
-            "ctr-target-after",
-            DocumentLinkSetOp::Link,
-            SIGNED_AT,
-        )
-    });
+    let refused = left_out.link_document(&id, "ctr-target-after");
     assert!(
         matches!(&refused, Err(SyncError::ContainerKekRepairRequired { container_id }) if container_id == FOLDER),
         "{refused:?}"

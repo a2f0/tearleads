@@ -132,13 +132,10 @@ fn link_of_bob(
 
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| answer(&now, &target_now, req));
     let client = &mut authed_mock_client(&mut http, &CLOCK);
+    let mut ports =
+        crate::sync::MutationPorts::new(&mut exec, db, client, &PureRustBulkCrypto, rng, held);
     let result = mutate_document_link_set(
-        &mut exec,
-        db,
-        client,
-        &PureRustBulkCrypto,
-        rng,
-        held,
+        &mut ports,
         DOCUMENT,
         TARGET,
         DocumentLinkSetOp::Link,

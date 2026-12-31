@@ -252,10 +252,12 @@ impl Seeder<'_> {
                 self.rng,
                 &key.epoch_id,
                 &manifest.hash,
-                &parent.id,
-                &parent.key_epoch_id,
-                &parent.key_epoch_hash,
-                &parent.key_public,
+                &tearleads_engine::sync::mutations::ParentContainerWrapTarget {
+                    container_id: &parent.id,
+                    key_epoch_id: &parent.key_epoch_id,
+                    key_epoch_hash: &parent.key_epoch_hash,
+                    public_key_b64: &parent.key_public,
+                },
                 &key.secret,
             )?;
             wraps.push(wrap);

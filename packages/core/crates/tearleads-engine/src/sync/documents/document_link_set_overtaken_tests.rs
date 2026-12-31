@@ -53,7 +53,7 @@ impl Nested {
         }
         let bobs_keys = unwrap_container_kek_path_for_mutation(
             &PureRustBulkCrypto,
-            &below[BEFORE],
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&below[BEFORE]),
             &folder.bob.caller_keys(),
             &StringMap::new(),
         )

@@ -22,6 +22,8 @@ pub(in crate::sync::mutations) mod codec {
     pub(in crate::sync::mutations) mod plan_parse;
     #[path = "plan_wire.rs"]
     pub(in crate::sync::mutations) mod plan_wire;
+    #[path = "wraps_parse.rs"]
+    pub(in crate::sync::mutations) mod wraps_parse;
 }
 mod carried_rekey_parse;
 /// Carried descendant rekey staging wire helpers, bounded chunking, and ack matching.
@@ -160,6 +162,7 @@ pub(crate) use self::wire_types::is_stage_overtaken_conflict;
 pub(crate) use self::workflows_context::{
     fetch_single_container_projection, query_single_container_projection,
 };
+pub use crate::sync::transport::lane_ports::SyncLanePorts;
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.
 pub(crate) use self::projection_verify::missing_projection_signer;
@@ -195,7 +198,7 @@ pub use self::workflows_move_recite::{
     rotation_changed_ids,
 };
 pub use self::wraps::{
-    CallerUnwrapKeys, assert_author_access_on_projection,
+    CallerUnwrapKeys, ParentContainerWrapTarget, assert_author_access_on_projection,
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,
     build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
     unwrap_container_kek_path_for_mutation,

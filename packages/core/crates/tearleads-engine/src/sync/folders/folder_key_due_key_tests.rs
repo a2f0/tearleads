@@ -220,11 +220,16 @@ fn a_change_without_requests_left_reads_no_due_folder() {
         let sent = shared.case.run(lane, &server, |l| {
             let spent = SpentOnKeys::default();
             l.client.spent_on_keys = (0..sent_before).fold(spent, |spent, _| spent.after_request());
-            let (aes, op) = (&PureRustBulkCrypto, DocumentLinkSetOp::Link);
-            mutate_document_link_set(
-                l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, HOME, op, NOW,
-            )
-            .map(drop)
+            let mut ports = crate::sync::MutationPorts::new(
+                l.exec,
+                l.db,
+                l.client,
+                &PureRustBulkCrypto,
+                l.rng,
+                l.held,
+            );
+            mutate_document_link_set(&mut ports, DOCUMENT, HOME, DocumentLinkSetOp::Link, NOW)
+                .map(drop)
         });
         let label = format!("{sent_before}: {:?}", sent.steps());
         assert!(sent.result.is_ok(), "{label}: {:?}", sent.result);
