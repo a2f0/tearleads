@@ -5,7 +5,7 @@ import { LEGAL_TERMS_AGREEMENT_LABEL } from "../../components/identity/legal-ter
 import {
   createLegalTermsAgreementStore,
   LegalTermsAgreementContext,
-} from "../../identity/legalTermsAgreement";
+} from "../../identity/onboarding/legalTermsAgreement";
 import {
   DEMO_LEGAL_TERMS_STORAGE_KEY,
   DemoLegalTermsGate,

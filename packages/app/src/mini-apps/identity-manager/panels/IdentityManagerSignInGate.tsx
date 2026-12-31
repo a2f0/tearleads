@@ -7,7 +7,7 @@ import {
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../../identity/onboarding/useAccountBootstrapProgress";
 import type { useIdentityManager } from "../IdentityManagerController";
 
 /**

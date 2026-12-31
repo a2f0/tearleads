@@ -7,12 +7,12 @@ import {
   useState,
 } from "react";
 import type { RecoveryKeyFeedback } from "../../../components/identity/recovery-key/useRecoveryKeyDisclosure";
-import { parseSeedPhraseFileText } from "../../../identity/seedPhraseBackup";
+import { parseSeedPhraseFileText } from "../../../identity/recovery/seedPhraseBackup";
+import { useRecoveryKeyPrivacy } from "../../../identity/recovery/useRecoveryKeyPrivacy";
 import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
 } from "../../../identity/useAuthenticateAction";
-import { useRecoveryKeyPrivacy } from "../../../identity/useRecoveryKeyPrivacy";
 import {
   type CryptoSessionContextValue,
   useCryptoSession,

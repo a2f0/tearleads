@@ -75,7 +75,7 @@
     "packages/app/src/document-types/shared": 460,
     "packages/app/src/document-types/shared/find": 103,
     "packages/app/src/document-types/weight": 256,
-    "packages/app/src/identity": 261,
+    "packages/app/src/identity": 187,
     "packages/app/src/mini-apps/calendar/modal": 139,
     "packages/app/src/mini-apps/calendar/model": 143,
     "packages/app/src/mini-apps/contacts/hooks": 157,

@@ -1,5 +1,5 @@
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
-import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../identity/onboarding/useAccountBootstrapProgress";
 import {
   type AuthenticateAction,
   useAuthenticateAction,

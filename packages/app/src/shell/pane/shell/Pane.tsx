@@ -20,7 +20,7 @@ import {
 import { AccountBootstrapProgressPanel } from "../../../components/identity/AccountBootstrapProgressPanel";
 import { LauncherMiniAppBoundary } from "../../../components/mini-app/MiniAppBoundary";
 import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
-import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../../identity/onboarding/useAccountBootstrapProgress";
 import { createMiniAppLauncher } from "../../../mini-apps/registry";
 import {
   MiniAppBusProvider,

@@ -13,7 +13,7 @@ import {
   installRecoveryQrCamera,
   recoveryQrSide,
 } from "../../../../test/helpers/recoveryQrCameraTestKit";
-import { recoveryKeyScanPhrase } from "../../../identity/recoveryKeyScanPhrase";
+import { recoveryKeyScanPhrase } from "../../../identity/recovery/recoveryKeyScanPhrase";
 import { startRecoveryKeyCamera } from "./recoveryKeyCamera";
 import type { RecoveryQrFrame } from "./recoveryKeyScanState";
 

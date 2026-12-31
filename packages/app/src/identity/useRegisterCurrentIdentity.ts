@@ -16,13 +16,13 @@ import { useDetectDeviceDescriptor } from "../providers/host/useDetectDeviceDesc
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { selfPaneLabel, usePaneSideOptional } from "../shell/pane/dual-pane";
-import { personalOrganizationName } from "./accountNamingMachine";
 import { useAutoProvisioningStatus } from "./autoProvisioningStatus";
+import { personalOrganizationName } from "./onboarding/accountNamingMachine";
 import {
   useLegalTermsAgreement,
   useLegalTermsAgreementStore,
-} from "./legalTermsAgreement";
-import { RegistrationRecoveryError } from "./registrationRecoveryError";
+} from "./onboarding/legalTermsAgreement";
+import { RegistrationRecoveryError } from "./recovery/registrationRecoveryError";
 
 export interface RegisterCurrentIdentityOptions {
   /**

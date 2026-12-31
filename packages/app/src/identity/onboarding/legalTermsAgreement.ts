@@ -1,6 +1,6 @@
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import { createContext, useCallback, useContext } from "react";
-import { useTearleadsExternalValue } from "../providers/sdk/useTearleadsSubscription";
+import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 
 /**
  * Whether the person using this page has agreed to the current Privacy Policy

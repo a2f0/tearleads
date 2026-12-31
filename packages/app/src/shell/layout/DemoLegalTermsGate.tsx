@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { LegalTermsAgreementPanel } from "../../components/identity/legal-terms/LegalTermsAgreementPanel";
-import { useLegalTermsAgreement } from "../../identity/legalTermsAgreement";
+import { useLegalTermsAgreement } from "../../identity/onboarding/legalTermsAgreement";
 import "./DemoLegalTermsGate.css";
 
 /** The revision this device agreed to in the demo, if any. */

@@ -1,5 +1,5 @@
 import type { FileSaver } from "@tearleads/client-sdk";
-import { downloadBytesAsFile } from "../utils/downloadFile";
+import { downloadBytesAsFile } from "../../utils/downloadFile";
 
 const TEXT_ENCODER = new TextEncoder();
 

@@ -1,8 +1,8 @@
-import { ContactsProvider } from "../stores/contacts/ContactsProvider";
+import { ContactsProvider } from "../../stores/contacts/ContactsProvider";
 import {
   SelfContactNicknameWriter,
   type SelfContactNicknameWriterProps,
-} from "./SelfContactNicknameWriter";
+} from "../SelfContactNicknameWriter";
 
 /**
  * Gives the self contact the name the user chose at first launch, once the

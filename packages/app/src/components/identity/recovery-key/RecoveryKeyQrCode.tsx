@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { recoveryKeyQrSvg } from "../../../identity/recoveryKeyQr";
+import { recoveryKeyQrSvg } from "../../../identity/recovery/recoveryKeyQr";
 import { MiniAppStatus } from "../../mini-app/MiniAppLayout";
 import "./RecoveryKeyQrCode.css";
 
