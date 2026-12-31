@@ -5,49 +5,44 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::cell::RefCell;
-
-use serde_json::{Value, json};
-use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
-};
-use tearleads_client::repos::containers::{get_container, get_container_tombstone};
-use tearleads_client::repos::documents::{
-    get_document_projection, replace_document_container_links,
-};
-use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
-
-use crate::containers::tests_remote_purge_fixtures::build_trash_purge_projections;
-use crate::containers::tests_remote_purge_placement::serving;
-use crate::host_bridge::HostStoragePort;
-use crate::remote::tests_mutations::ROOT_ID;
-use crate::session_state::{PrimaryDocCacheLookup, WasmEngineState};
-use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
-use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{
-    call_cmd, call_ok, deliver_http_json, find_http_effect,
-};
-use crate::test_host::NativeCallbackHost;
-
 #[path = "tests_remote_purge_accepted.rs"]
 mod accepted;
 #[path = "tests_remote_purge_folders.rs"]
 pub(crate) mod folders;
 
+use std::cell::RefCell;
+
 use accepted::{read_served, served_after_unlink};
 use folders::SignedFolders;
+use serde_json::{Value, json};
+use tearleads_client::repos::{
+    checkpoints::{AccessManifestCheckpoint, advance_access_manifest_checkpoint},
+    containers::{get_container, get_container_tombstone},
+    documents::{get_document_projection, replace_document_container_links},
+};
+use tearleads_engine::seed::deterministic::derive_organization_trash_system_slot;
+use tearleads_proto::engine::v1 as pb;
 
-fn decode_send_http_body(status: &Value) -> Value {
-    let Some(b64) = status["effects"].as_array().and_then(|arr| {
-        arr.iter()
-            .find(|e| e["type"] == "sendHttp")
-            .and_then(|e| e["bodyBase64"].as_str())
-    }) else {
-        return Value::Null;
-    };
-    let bytes = decode_canonical_base64(b64).unwrap();
-    serde_json::from_slice(&bytes).unwrap()
+use crate::containers::{
+    tests_remote_purge_fixtures::build_trash_purge_projections,
+    tests_remote_purge_placement::serving,
+};
+use crate::host_bridge::HostStoragePort;
+use crate::remote::tests_mutations::ROOT_ID;
+use crate::session_state::{PrimaryDocCacheLookup, WasmEngineState};
+use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
+use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
+use crate::sync::tests_live_sync_fixtures::call_ok;
+use crate::test_host::{
+    NativeCallbackHost, PurgeRpc, assert_proto_err_tag, delete_container_proto,
+    deliver_http_json_proto, find_send_http_effect, last_remote_workflow_result,
+    parse_workflow_data_json, start_purge_rpc_proto, sync_step_proto,
+};
+
+fn decode_send_http_body(req: &pb::SendHttpEffect) -> Value {
+    req.body
+        .as_deref()
+        .map_or(Value::Null, |bytes| serde_json::from_slice(bytes).unwrap())
 }
 
 pub(crate) const TRASH: &str = "20000000-0000-4000-8000-000000000050";
@@ -108,28 +103,53 @@ pub(crate) fn purge_proof(proj: &Value, document_id: &str, request: &Value) -> V
     })
 }
 
+fn answer_delete_folder(
+    mock: &PurgeMock<'_>,
+    host: &NativeCallbackHost,
+    url: &str,
+    folder: &str,
+    req: &pb::SendHttpEffect,
+) -> (u32, Value) {
+    mock.folders
+        .expect_deletion(host, folder, &decode_send_http_body(req));
+    if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
+        (500, json!({ "error": "crash" }))
+    } else if mock.forbidden_contains.is_some_and(|s| url.contains(s)) {
+        (403, json!({ "error": "Forbidden" }))
+    } else if mock.gone_delete_contains.is_some_and(|s| url.contains(s)) {
+        (
+            404,
+            json!({ "code": "container_not_found", "error": "already deleted" }),
+        )
+    } else {
+        (200, json!({ "deletedAt": "2026-04-07T00:05:01.000Z" }))
+    }
+}
+
 pub(crate) fn drive_purge_tape(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    mut cur: Value,
+    mut cur: pb::SyncStatus,
     mock: &PurgeMock<'_>,
-) -> (Value, Vec<String>) {
+) -> (pb::SyncStatus, Vec<String>) {
     let mut mutating_order = Vec::new();
     let mut unlink_count = 0usize;
     // An unlink that the server accepts changes what it answers from then on.
     let mut shared_proj = mock.shared_proj.clone();
     for _ in 0..80 {
-        if !cur["lastWorkflowResult"].is_null() {
+        if cur.last_workflow_result.is_some() {
             break;
         }
-        let Some((req_id, method, url, _)) = find_http_effect(&cur) else {
+        let Some(req) = find_send_http_effect(&cur).cloned() else {
             break;
         };
+        let (req_id, method, url) = (req.request_id, req.method(), req.url.clone());
         if let Some(edit) = mock.meanwhile {
             edit(host, state, &url);
         }
-        if method == "POST" && url.contains("/documents/writer-projections/query") {
-            let body = decode_send_http_body(&cur);
+        if method == pb::SyncHttpMethod::Post && url.contains("/documents/writer-projections/query")
+        {
+            let body = decode_send_http_body(&req);
             let proj = if let Some((_, other)) = other_in(mock, &body.to_string()) {
                 other
             } else if body.to_string().contains(mock.doc_shared) {
@@ -137,51 +157,53 @@ pub(crate) fn drive_purge_tape(
             } else {
                 mock.only_proj
             };
-            cur = deliver_http_json(host, state, req_id, 200, proj);
-        } else if method == "POST" && url.contains("/containers/writer-projections/query") {
-            let asked = decode_send_http_body(&cur)["containerIds"].take();
+            cur = deliver_http_json_proto(host, state, req_id, 200, proj);
+        } else if method == pb::SyncHttpMethod::Post
+            && url.contains("/containers/writer-projections/query")
+        {
+            let asked = decode_send_http_body(&req)["containerIds"].take();
             let asked: Vec<String> = serde_json::from_value(asked).unwrap();
             if asked.iter().any(|id| id == TRASH) {
                 mutating_order.push("READ:trash".to_owned());
             }
             let answer = mock.folders.answer(host, &asked, mock.folder_instead);
-            cur = deliver_http_json(host, state, req_id, 200, &answer);
-        } else if method == "GET" && url.contains("/attachments") {
-            cur = deliver_http_json(host, state, req_id, 200, &json!({ "attachments": [] }));
-        } else if method == "POST" && url.contains("/unlink") {
+            cur = deliver_http_json_proto(host, state, req_id, 200, &answer);
+        } else if method == pb::SyncHttpMethod::Get && url.contains("/attachments") {
+            cur = deliver_http_json_proto(host, state, req_id, 200, &json!({ "attachments": [] }));
+        } else if method == pb::SyncHttpMethod::Post && url.contains("/unlink") {
             mutating_order.push(format!("UNLINK:{url}"));
             unlink_count += 1;
             if unlink_count >= 2
                 && let Some((status, body)) = mock.fail_second_unlink
             {
-                cur = deliver_http_json(host, state, req_id, status, body);
+                cur = deliver_http_json_proto(host, state, req_id, status.into(), body);
                 continue;
             }
             let refused = mock.forbidden_contains.is_some_and(|s| url.contains(s));
             if !refused && url.contains(mock.doc_shared) {
-                let request = decode_send_http_body(&cur);
+                let request = decode_send_http_body(&req);
                 shared_proj = served_after_unlink(&shared_proj, mock.doc_shared, &request);
             }
             let status = if refused { 403 } else { 200 };
-            cur = deliver_http_json(host, state, req_id, status, &json!({ "ok": !refused }));
-        } else if method == "POST" && url.contains("/purge") {
+            cur = deliver_http_json_proto(host, state, req_id, status, &json!({ "ok": !refused }));
+        } else if method == pb::SyncHttpMethod::Post && url.contains("/purge") {
             mutating_order.push(format!("PURGE:{url}"));
             if let Some((status, body)) = mock.fail_purge {
-                cur = deliver_http_json(host, state, req_id, status, body);
+                cur = deliver_http_json_proto(host, state, req_id, status.into(), body);
                 continue;
             }
-            let req_body = decode_send_http_body(&cur);
+            let req_body = decode_send_http_body(&req);
             let (document_id, proj) =
                 other_in(mock, &url).unwrap_or((mock.doc_only, mock.only_proj));
             let proof = purge_proof(proj, document_id, &req_body);
-            cur = deliver_http_json(host, state, req_id, 200, &proof);
+            cur = deliver_http_json_proto(host, state, req_id, 200, &proof);
             if document_id == mock.doc_only {
                 let _ = mock.proof.replace(Some(proof));
             }
-        } else if method == "GET" && url.contains("/purge") {
+        } else if method == pb::SyncHttpMethod::Get && url.contains("/purge") {
             cur = match mock.proof.borrow().as_ref() {
-                Some(proof) => deliver_http_json(host, state, req_id, 200, proof),
-                None => deliver_http_json(
+                Some(proof) => deliver_http_json_proto(host, state, req_id, 200, proof),
+                None => deliver_http_json_proto(
                     host,
                     state,
                     req_id,
@@ -191,24 +213,11 @@ pub(crate) fn drive_purge_tape(
             };
         } else if let Some(folder) = url.strip_suffix("/delete") {
             let folder = folder.rsplit('/').next().unwrap();
-            let request = decode_send_http_body(&cur);
-            mock.folders.expect_deletion(host, folder, &request);
             mutating_order.push(format!("DELETE:{url}"));
-            let (st, resp) = if mock.fail_delete_contains.is_some_and(|s| url.contains(s)) {
-                (500, json!({ "error": "crash" }))
-            } else if mock.forbidden_contains.is_some_and(|s| url.contains(s)) {
-                (403, json!({ "error": "Forbidden" }))
-            } else if mock.gone_delete_contains.is_some_and(|s| url.contains(s)) {
-                (
-                    404,
-                    json!({ "code": "container_not_found", "error": "already deleted" }),
-                )
-            } else {
-                (200, json!({ "deletedAt": "2026-04-07T00:05:01.000Z" }))
-            };
-            cur = deliver_http_json(host, state, req_id, st, &resp);
+            let (st, resp) = answer_delete_folder(mock, host, &url, folder, &req);
+            cur = deliver_http_json_proto(host, state, req_id, st, &resp);
         } else {
-            panic!("unexpected HTTP step: {method} {url}\nops={mutating_order:?}\ncur={cur}");
+            panic!("unexpected HTTP step: {method:?} {url}\nops={mutating_order:?}\ncur={cur:?}");
         }
     }
     (cur, mutating_order)
@@ -287,14 +296,12 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
     );
 
     // Remote deleteContainer on a non-empty synced folder must refuse locally before HTTP.
-    let non_empty_del = call_cmd(
-        &host,
-        &mut state,
-        "deleteContainer",
-        &json!({ "containerId": parent_f }),
+    let non_empty_del = delete_container_proto(&host, &mut state, parent_f, None).unwrap_err();
+    assert_proto_err_tag(
+        &non_empty_del,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "invalid_input",
     );
-    assert_eq!(non_empty_del["ok"], false);
-    assert_eq!(non_empty_del["code"], "invalid_input");
 
     let projs = build_trash_purge_projections(
         &host,
@@ -306,13 +313,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
     );
     let proof = RefCell::new(None);
     // Run 1: fails partway with 500 on DELETE parent_f after UNLINK/PURGE/DELETE child_f succeeded.
-    let start1 = call_ok(
-        &host,
-        &mut state,
-        "emptyTrash",
-        &json!({ "trashContainerId": trash_id }),
-    )["syncStatus"]
-        .clone();
+    let start1 = start_purge_rpc_proto(&host, &mut state, &PurgeRpc::empty_trash(trash_id));
     let (fail_end, run1_ops) = drive_purge_tape(
         &host,
         &mut state,
@@ -323,7 +324,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
             ..serving(&projs, &proof)
         },
     );
-    assert_eq!(fail_end["lastWorkflowResult"]["ok"], false);
+    assert!(!last_remote_workflow_result(&fail_end).ok);
     let pos1 = |p: &str, id: &str| {
         run1_ops
             .iter()
@@ -359,8 +360,8 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         &retry_mock,
         [trash_id, keep_f, parent_f, child_f],
     );
-    for command in ["purgeContainer", "deleteContainer"] {
-        assert_deletes_an_empty_folder(&host, &mut state, command, &retry_mock);
+    for is_purge in [true, false] {
+        assert_deletes_an_empty_folder(&host, &mut state, is_purge, &retry_mock);
     }
 }
 
@@ -370,22 +371,14 @@ fn assert_retry_empty_trash_converges(
     retry_mock: &PurgeMock<'_>,
     [trash_id, keep_f, parent_f, child_f]: [&str; 4],
 ) {
-    let start2 = call_ok(
-        host,
-        state,
-        "emptyTrash",
-        &json!({ "trashContainerId": trash_id }),
-    )["syncStatus"]
-        .clone();
+    let start2 = start_purge_rpc_proto(host, state, &PurgeRpc::empty_trash(trash_id));
     let (cur, retry_ops) = drive_purge_tape(host, state, start2, retry_mock);
-    let wf = &cur["lastWorkflowResult"];
-    assert_eq!(wf["ok"], true, "retry workflow failed: {wf}");
-    assert_eq!(wf["data"]["purgedDocumentCount"], 1);
-    assert_eq!(wf["data"]["unlinkedDocumentCount"], 1);
-    assert_eq!(
-        wf["data"]["deletedContainerIds"],
-        json!([child_f, parent_f])
-    );
+    let wf = last_remote_workflow_result(&cur);
+    assert!(wf.ok, "retry workflow failed: {wf:?}");
+    let data = parse_workflow_data_json(wf);
+    assert_eq!(data["purgedDocumentCount"], 1);
+    assert_eq!(data["unlinkedDocumentCount"], 1);
+    assert_eq!(data["deletedContainerIds"], json!([child_f, parent_f]));
     assert!(!retry_ops.iter().any(|s| s.starts_with("UNLINK:")));
     assert!(matches!(
         state.primary_doc_cache.get(child_f, "stale"),
@@ -402,28 +395,29 @@ fn assert_retry_empty_trash_converges(
         assert!(get_container(&mut storage, id).unwrap().is_none());
         assert!(get_container_tombstone(&mut storage, id).unwrap().is_some());
     }
-    assert!(find_http_effect(&call_ok(host, state, "syncStep", &json!({}))).is_none());
+    assert!(find_send_http_effect(&sync_step_proto(host, state)).is_none());
 }
 
 fn assert_deletes_an_empty_folder(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    command: &str,
+    is_purge: bool,
     mock: &PurgeMock<'_>,
 ) {
     let purge_f = "20000000-0000-4000-8000-000000000054";
     upsert_synced_ctr(host, state, purge_f, Some(ROOT_ID), "PurgeMe", None);
-    let input = json!({ "containerId": purge_f });
-    let p_start = call_ok(host, state, command, &input)["syncStatus"].clone();
+    let rpc = if is_purge {
+        PurgeRpc::purge_container(purge_f)
+    } else {
+        PurgeRpc::delete_container(purge_f)
+    };
+    let p_start = start_purge_rpc_proto(host, state, &rpc);
     let (p_end, p_ops) = drive_purge_tape(host, state, p_start, mock);
-    assert_eq!(
-        p_end["lastWorkflowResult"]["ok"], true,
-        "{command}: {p_end}"
-    );
+    assert!(last_remote_workflow_result(&p_end).ok, "{rpc:?}: {p_end:?}");
     let deletion = format!("DELETE:https://api.example/containers/{purge_f}/delete");
-    assert_eq!(p_ops, [deletion], "{command}");
+    assert_eq!(p_ops, [deletion], "{rpc:?}");
     let mut storage = HostStoragePort::new(host);
     assert!(get_container(&mut storage, purge_f).unwrap().is_none());
     let tombstone = get_container_tombstone(&mut storage, purge_f).unwrap();
-    assert!(tombstone.is_some(), "{command}");
+    assert!(tombstone.is_some(), "{rpc:?}");
 }

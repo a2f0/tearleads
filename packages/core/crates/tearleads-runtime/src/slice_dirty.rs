@@ -133,7 +133,7 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
 }
 
 #[cfg(test)]
-fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec<SliceId>> {
+fn dirty_slices_for_mutation_command(method: &str) -> Option<Vec<SliceId>> {
     match method {
         "createChildContainer" | "moveContainer" => Some(vec![
             SliceId::Explorer,
@@ -142,23 +142,6 @@ fn dirty_slices_for_mutation_command(method: &str, result: &Value) -> Option<Vec
             SliceId::SyncQueues,
             SliceId::SystemMonitor,
         ]),
-        "deleteContainer" | "purgeContainer" | "emptyTrash" | "purgeDocument" => {
-            let mut slices = vec![
-                SliceId::Explorer,
-                SliceId::DocumentSession,
-                SliceId::DocumentHistory,
-                SliceId::Calendar,
-                SliceId::Favorites,
-                SliceId::Contacts,
-                SliceId::OrgManager,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ];
-            if let Some(status) = result.get("syncStatus") {
-                push_effect_slices(status, &mut slices);
-            }
-            Some(slices)
-        }
         "relinkDocument" => Some(vec![
             SliceId::Explorer,
             SliceId::DocumentSession,
@@ -181,7 +164,7 @@ pub(crate) fn dirty_slices_for_command(
     result: &Value,
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
-    if let Some(slices) = dirty_slices_for_mutation_command(method, result) {
+    if let Some(slices) = dirty_slices_for_mutation_command(method) {
         return slices;
     }
     match method {

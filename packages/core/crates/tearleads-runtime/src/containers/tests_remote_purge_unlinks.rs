@@ -73,11 +73,19 @@ fn empty_two_folders_after(
         meanwhile: Some(edit),
         ..serving(&projs, &proof)
     };
-    let input = json!({ "trashContainerId": TRASH });
-    let (result, ops) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    let (result, ops) = run_purge(
+        &host,
+        &mut state,
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
+        &mock,
+    );
+    assert!(result.ok, "emptyTrash failed: {result:?}");
     let asked = ops.into_iter().filter(|op| op.contains(SHARED));
-    (host, result["data"].clone(), asked.collect())
+    (
+        host,
+        crate::test_host::parse_workflow_data_json(&result),
+        asked.collect(),
+    )
 }
 
 #[test]
@@ -428,12 +436,11 @@ fn assert_refused_followup_deletes_unlinked_folder(
     let (result, ops) = run_purge(
         &host,
         &mut state,
-        "emptyTrash",
-        &json!({ "trashContainerId": TRASH }),
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
         &mock,
     );
-    assert_eq!(result["ok"], true, "{status}/{is_unlink_refusal}: {result}");
-    let data = &result["data"];
+    assert!(result.ok, "{status}/{is_unlink_refusal}: {result:?}");
+    let data = crate::test_host::parse_workflow_data_json(&result);
     assert_eq!(data["keptDocumentCount"], 1, "{data}");
     let (del, kept, shown) = if is_unlink_refusal {
         (json!([CHILD, PARENT]), json!([KEEP]), KEEP)

@@ -93,9 +93,11 @@ fn a_folder_that_was_never_sent_stays_in_one_that_may_have_been_restored() {
     let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
     save_in(&trash.host, &mut trash.state, INNER, "c-unsent", None);
     list_at_home(&trash.host, PARENT);
-    let input = json!({ "containerId": INNER });
-    let out = call_ok(&trash.host, &mut trash.state, "purgeContainer", &input);
-    assert_eq!(out["deletedContainerIds"], json!([]), "{out}");
+    let out = crate::test_host::expect_local_purge_ctr(
+        crate::test_host::purge_container_res_proto(&trash.host, &mut trash.state, INNER, None)
+            .unwrap(),
+    );
+    assert!(out.deleted_container_ids.is_empty(), "{out:?}");
     assert!(trash.is_shown("c-unsent") && trash.has_folder(INNER));
 }
 
@@ -131,9 +133,17 @@ fn unsaved_text_stays_in_an_open_note_that_is_taken_out_of_the_trash() {
         shared_proj: &projs.shared_proj,
         ..serving(&projs, &proof)
     };
-    let input = json!({ "trashContainerId": TRASH });
-    let (result, ops) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
-    assert_eq!(result["data"]["unlinkedDocumentCount"], 1, "{result}");
+    let (result, ops) = run_purge(
+        &host,
+        &mut state,
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
+        &mock,
+    );
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(&result)["unlinkedDocumentCount"],
+        1,
+        "{result:?}"
+    );
     let is_unlink = |op: &String| op.starts_with("UNLINK:") && op.contains(SHARED);
     assert!(ops.iter().any(is_unlink), "{ops:?}");
 

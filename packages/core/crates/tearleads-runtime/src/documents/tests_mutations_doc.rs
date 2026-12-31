@@ -53,13 +53,8 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
     let normal_id = create_deferred_child(&host, &mut state, ROOT_ID, "Regular");
 
     // SECURITY: emptyTrash MUST refuse a regular non-Trash folder!
-    let refused = call_cmd(
-        &host,
-        &mut state,
-        "emptyTrash",
-        &json!({ "trashContainerId": normal_id }),
-    );
-    assert_eq!(refused["ok"], false);
+    let refused = crate::test_host::empty_trash_proto(&host, &mut state, &normal_id, None);
+    assert!(refused.is_err(), "expected refusal: {refused:?}");
 
     // Create canonical org-scoped Trash folder + nested subfolder + doc inside it.
     let trash_slot = derive_organization_trash_system_slot(ORG_ID);
@@ -84,15 +79,11 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
         &json!({ "localId": "doc-trash-1", "containerId": trashed_child, "runtimePeerSeed": RUNTIME_SEED, "text": "Bye" }),
     );
 
-    let emptied = call_ok(
-        &host,
-        &mut state,
-        "emptyTrash",
-        &json!({ "trashContainerId": trash_id }),
+    let emptied = crate::test_host::expect_local_empty_trash(
+        crate::test_host::empty_trash_proto(&host, &mut state, &trash_id, None).unwrap(),
     );
-    assert_eq!(emptied["mode"], "local");
-    assert_eq!(emptied["purgedDocumentCount"], 1);
-    assert_eq!(emptied["deletedContainerIds"], json!([trashed_child]));
+    assert_eq!(emptied.purged_document_count, 1);
+    assert_eq!(emptied.deleted_container_ids, vec![trashed_child]);
     // Trash container itself is preserved!
     assert_eq!(
         get_container_proto(&host, &mut state, &trash_id)
@@ -387,12 +378,7 @@ fn teardown_container_repoints_and_cleans_document_placement_intents() {
             })
             .unwrap();
     }
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "deleteContainer",
-        &json!({ "containerId": c1 }),
-    );
+    let _ = crate::test_host::delete_container_proto(&host, &mut state, &c1, None).unwrap();
     {
         let mut storage = HostStoragePort::new(&host);
         let intents: Vec<_> = list_all_local_intents(&mut storage, 50)
@@ -412,12 +398,7 @@ fn teardown_container_repoints_and_cleans_document_placement_intents() {
             .collect();
         assert_eq!(cids, vec![c2.as_str()]);
     }
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "deleteContainer",
-        &json!({ "containerId": c2 }),
-    );
+    let _ = crate::test_host::delete_container_proto(&host, &mut state, &c2, None).unwrap();
     let mut storage = HostStoragePort::new(&host);
     let left: Vec<_> = list_all_local_intents(&mut storage, 50)
         .unwrap()

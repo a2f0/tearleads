@@ -270,7 +270,7 @@ pub(crate) fn on_remote_container_delete_purge_committed<H: EngineHostCallbacks>
     rt.primary_doc_cache_dirty = true;
 }
 
-/// Typed outcome for `deleteContainer` shared by Protobuf and JSON handlers.
+/// Typed outcome for `deleteContainer` used by the Protobuf handler.
 pub(crate) enum DeleteContainerOutcome {
     Local {
         container_id: String,
@@ -281,7 +281,7 @@ pub(crate) enum DeleteContainerOutcome {
     },
 }
 
-/// Typed outcome for `purgeContainer` / `emptyTrash` shared by Protobuf and JSON handlers.
+/// Typed outcome for `purgeContainer` / `emptyTrash` used by the Protobuf handlers.
 pub(crate) enum PurgeContainerOutcome {
     Local(EnginePurgeContainerOutcome),
     Remote {
@@ -345,18 +345,6 @@ fn ensure_container_intents_idle(
         "container_move_in_flight",
         action,
     )
-}
-
-#[cfg(test)]
-pub(crate) fn remote_mode_status_json(
-    state: &WasmEngineState,
-    effects: &[HostEffect],
-    workflow: Option<&Value>,
-) -> Value {
-    let status = state.sync.as_ref().map_or(Value::Null, |rt| {
-        rt.status_json_with_workflow(effects, workflow)
-    });
-    serde_json::json!({ "mode": "remote", "syncStatus": status })
 }
 
 #[inline(never)]

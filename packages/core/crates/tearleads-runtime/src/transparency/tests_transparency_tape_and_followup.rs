@@ -146,25 +146,46 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
         &[idx_root, idx_child],
     ));
 
-    let start = call_ok(
+    let start = crate::test_host::start_purge_rpc_proto(
         &host,
         &mut state,
-        "deleteContainer",
-        &json!({ "containerId": CHILD_ID }),
-    )["syncStatus"]
+        &crate::test_host::PurgeRpc::delete_container(CHILD_ID),
+    );
+    let proj_req = crate::test_host::find_send_http_effect(&start)
+        .expect("expected writer-projections query")
         .clone();
-    let (proj_req_id, proj_method, proj_url, _) =
-        find_http_effect(&start).expect("expected writer-projections query");
-    assert_eq!(proj_method, "POST");
-    assert!(proj_url.contains("/containers/writer-projections/query"));
+    assert_eq!(
+        proj_req.method(),
+        tearleads_proto::engine::v1::SyncHttpMethod::Post
+    );
+    assert!(
+        proj_req
+            .url
+            .contains("/containers/writer-projections/query")
+    );
 
-    let after_proj = deliver_http_json(&host, &mut state, proj_req_id, 200, &proj_resp);
-    let (delete_req_id, del_method, del_url, _) = find_http_effect(&after_proj)
-        .unwrap_or_else(|| panic!("expected POST /containers/{{id}}/delete; got: {after_proj}"));
-    assert_eq!(del_method, "POST");
-    assert!(del_url.contains(&format!("/containers/{CHILD_ID}/delete")));
+    let after_proj = crate::test_host::deliver_http_json_proto(
+        &host,
+        &mut state,
+        proj_req.request_id,
+        200,
+        &proj_resp,
+    );
+    let del_req = crate::test_host::find_send_http_effect(&after_proj)
+        .unwrap_or_else(|| panic!("expected POST /containers/{{id}}/delete; got: {after_proj:?}"))
+        .clone();
+    assert_eq!(
+        del_req.method(),
+        tearleads_proto::engine::v1::SyncHttpMethod::Post
+    );
+    assert!(
+        del_req
+            .url
+            .contains(&format!("/containers/{CHILD_ID}/delete"))
+    );
 
-    let del_body = decode_send_http_body(&after_proj);
+    let del_body: Value = serde_json::from_slice(del_req.body.as_deref().unwrap()).unwrap();
+    let delete_req_id = del_req.request_id;
     let event_art = artifact_from_json(&del_body["event"]).unwrap();
     let event_digest = read_artifact(Some(&event_art), "event", |v| {
         access_event_hash(&AccessEvent::normalize(v)?)

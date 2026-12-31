@@ -32,9 +32,7 @@ use crate::sync::recovery::tests_root_membership::{
 };
 use crate::sync::recovery::tests_root_membership_sweep::{ids_row, paired_batch_resp};
 use crate::sync::tests_live_sync::{DEV_ID, USER_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
-};
+use crate::sync::tests_live_sync_fixtures::{LiveActor, build_doc_projection_fixture};
 use crate::sync::tests_wave8b_runtime::init_authed_sync;
 use crate::test_host::{
     NativeCallbackHost, call_proto_ok, list_security_incidents_proto,
@@ -261,9 +259,14 @@ fn has_incident(host: &NativeCallbackHost, state: &mut WasmEngineState) -> bool 
     !list_security_incidents_proto(host, state).is_empty()
 }
 
-fn reads_folders_again(step: &Value) -> bool {
-    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
-    step["effects"].as_array().unwrap().contains(&read_again)
+fn reads_folders_again(step: &tearleads_proto::engine::v1::SyncStatus) -> bool {
+    step.effects.iter().any(|eff| {
+        matches!(
+            &eff.effect,
+            Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
+                if s.slice_keys == ["containers"]
+        )
+    })
 }
 
 /// The first to find out about a folder may be a note that waits for it.
@@ -273,8 +276,9 @@ fn a_refused_replay_makes_the_page_read_its_folders_again() {
     upsert_root(&host, &mut state);
     let note = "00000000-0000-4000-8000-0000000000e5";
     seed_local_doc(&host, &mut state, note, "Waiting note");
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
-    let (request_id, _, url, _) = find_http_effect(&step).expect("folder query");
+    let step = crate::test_host::sync_step_proto(&host, &mut state);
+    let req = crate::test_host::find_send_http_effect(&step).expect("folder query");
+    let (request_id, url) = (req.request_id, req.url.clone());
     assert!(
         url.contains("/containers/writer-projections/query"),
         "{url}"
@@ -284,9 +288,10 @@ fn a_refused_replay_makes_the_page_read_its_folders_again() {
     let document = "30000000-0000-4000-8000-0000000000e5";
     let served = build_doc_projection_fixture(&host, "org-elsewhere", ROOT_ID, document, &there);
     let answer = wrap_container_projection_batch(&served.projection, ROOT_ID);
-    let refused = deliver_http_json(&host, &mut state, request_id, 200, &answer);
-    assert!(has_incident(&host, &mut state), "{refused}");
-    assert!(reads_folders_again(&refused), "{refused}");
+    let refused =
+        crate::test_host::deliver_http_json_proto(&host, &mut state, request_id, 200, &answer);
+    assert!(has_incident(&host, &mut state), "{refused:?}");
+    assert!(reads_folders_again(&refused), "{refused:?}");
 }
 
 /// Or the user empties the Trash, and the path of a note in it is refused.
@@ -301,14 +306,21 @@ fn a_refused_deletion_makes_the_page_read_its_folders_again() {
     let there = build_trash_purge_projections(&host, "org-elsewhere", path, notes, no_slot, &actor);
     let proof = RefCell::new(None);
     let mock = serving(&there, &proof);
-    let trash = json!({ "trashContainerId": TRASH });
-    let start = call_ok(&host, &mut state, "emptyTrash", &trash)["syncStatus"].clone();
+    let start = crate::test_host::start_purge_rpc_proto(
+        &host,
+        &mut state,
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
+    );
     let (end, requests) = drive_purge_tape(&host, &mut state, start, &mock);
-    let result = &end["lastWorkflowResult"];
-    assert_eq!(result["kind"], "containerDeletePurge", "{end}");
-    assert_eq!(result["ok"], false, "{end}");
+    let result = crate::test_host::last_remote_workflow_result(&end);
+    assert_eq!(
+        result.kind(),
+        tearleads_proto::engine::v1::RemoteWorkflowKind::ContainerDeletePurge,
+        "{end:?}"
+    );
+    assert!(!result.ok, "{end:?}");
     let deletes = |it: &String| !it.starts_with("READ:");
     assert!(!requests.iter().any(deletes), "{requests:?}");
-    assert!(has_incident(&host, &mut state), "{end}");
-    assert!(reads_folders_again(&end), "{end}");
+    assert!(has_incident(&host, &mut state), "{end:?}");
+    assert!(reads_folders_again(&end), "{end:?}");
 }

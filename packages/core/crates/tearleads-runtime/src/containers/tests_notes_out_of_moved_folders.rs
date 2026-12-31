@@ -2,7 +2,6 @@
 //! goes to where others can read it, although notes are moved after folders.
 
 use super::*;
-use crate::auth::tests_remote_auth_ops::call_raw;
 use tearleads_client::repos::move_leavers::{Leaver, folders_with_leavers};
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, save_tombstone_hold,
@@ -219,19 +218,16 @@ fn a_note_does_not_wait_for_a_new_folder_that_is_deleted_again() {
     });
     let _ = device.call("relinkDocument", &both);
     device.move_folder_to(CTR_ID, ARCHIVE);
-    let deletion = json!({ "containerId": new });
-    let refused = call_raw(
-        &device.host,
-        &mut device.state,
-        "deleteContainer",
-        &deletion,
-    );
-    assert!(refused.to_string().contains("is not empty"), "{refused}");
+    let refused =
+        crate::test_host::delete_container_proto(&device.host, &mut device.state, &new, None)
+            .unwrap_err();
+    assert!(refused.message.contains("is not empty"), "{refused:?}");
     let _ = device.call(
         "relinkDocument",
         &json!({ "localId": NOTE, "removeContainerIds": [new] }),
     );
-    let _ = device.call("deleteContainer", &deletion);
+    let _ = crate::test_host::delete_container_proto(&device.host, &mut device.state, &new, None)
+        .unwrap();
     let order = device.changes_in_order();
     let subjects: Vec<_> = order.iter().map(|(what, _)| what.as_str()).collect();
     assert_eq!(subjects, [DOC_ID, CTR_ID]);

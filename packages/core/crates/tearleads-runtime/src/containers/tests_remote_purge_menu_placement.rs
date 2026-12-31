@@ -22,7 +22,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
+use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::read_blob_proto;
 use crate::tests::test_blob_key_b64;
 
@@ -32,7 +32,8 @@ fn run_doc_purge(
         &crate::test_host::NativeCallbackHost,
         &mut crate::session_state::WasmEngineState,
     ),
-    input: &Value,
+    expected_container_id: &str,
+    expected_trash_id: &str,
 ) -> (crate::test_host::NativeCallbackHost, Value, Vec<String>) {
     let (host, mut state, actor) = engine_with_trash_tree();
     upsert_synced_ctr(&host, &mut state, HOME, Some(ROOT_ID), "Home", None);
@@ -40,23 +41,24 @@ fn run_doc_purge(
     let projs = signed_with(&host, &actor, signed_trash, &[]);
     let proof = RefCell::new(None);
     let mock = serving(&projs, &proof);
-    let (result, ops) = run_purge(&host, &mut state, "purgeDocument", input, &mock);
-    assert_eq!(result["ok"], true, "purgeDocument failed: {result}");
-    (host, result["data"].clone(), ops)
+    let rpc = crate::test_host::PurgeRpc::purge_doc_in(
+        "l-only",
+        Some(ONLY),
+        expected_container_id,
+        expected_trash_id,
+    );
+    let (result, ops) = run_purge(&host, &mut state, &rpc, &mock);
+    assert!(result.ok, "purgeDocument failed: {result:?}");
+    (
+        host,
+        crate::test_host::parse_workflow_data_json(&result),
+        ops,
+    )
 }
 
 #[test]
 fn quiescent_menu_bound_purge_succeeds_when_document_stays_in_menu_trash() {
-    let (host, data, ops) = run_doc_purge(
-        SIGNED_TRASH,
-        |_, _| {},
-        &json!({
-            "localId": "l-only",
-            "documentId": ONLY,
-            "expectedContainerId": CHILD,
-            "expectedTrashId": TRASH,
-        }),
-    );
+    let (host, data, ops) = run_doc_purge(SIGNED_TRASH, |_, _| {}, CHILD, TRASH);
     assert_eq!(
         ops,
         [format!("PURGE:https://api.example/documents/{ONLY}/purge")]
@@ -85,12 +87,8 @@ fn hydrated_move_within_same_trash_is_kept_by_menu_folder_binding() {
             )
             .unwrap();
         },
-        &json!({
-            "localId": "l-only",
-            "documentId": ONLY,
-            "expectedContainerId": TRASH,
-            "expectedTrashId": TRASH,
-        }),
+        TRASH,
+        TRASH,
     );
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["keptDocumentId"], ONLY);
@@ -110,12 +108,8 @@ fn hydrated_subfolder_restore_out_of_trash_is_kept_by_menu_trash_binding() {
             // Local hydration already moved PARENT out of TRASH into HOME (non-Trash).
             upsert_synced_ctr(host, state, PARENT, Some(HOME), "Parent", None);
         },
-        &json!({
-            "localId": "l-only",
-            "documentId": ONLY,
-            "expectedContainerId": CHILD,
-            "expectedTrashId": TRASH,
-        }),
+        CHILD,
+        TRASH,
     );
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["keptDocumentId"], ONLY);
@@ -142,12 +136,8 @@ fn hydrated_move_to_another_trash_is_kept_by_menu_trash_binding() {
             );
             upsert_synced_ctr(host, state, PARENT, Some(OTHER_TRASH), "Parent", None);
         },
-        &json!({
-            "localId": "l-only",
-            "documentId": ONLY,
-            "expectedContainerId": CHILD,
-            "expectedTrashId": TRASH,
-        }),
+        CHILD,
+        TRASH,
     );
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["keptDocumentId"], ONLY);
@@ -163,12 +153,8 @@ fn unsent_local_subfolder_restore_out_of_trash_keeps_synced_document() {
         |host, state| {
             move_folder_here(host, state, PARENT, HOME);
         },
-        &json!({
-            "localId": "l-only",
-            "documentId": ONLY,
-            "expectedContainerId": CHILD,
-            "expectedTrashId": TRASH,
-        }),
+        CHILD,
+        TRASH,
     );
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["keptDocumentId"], ONLY);
@@ -181,17 +167,17 @@ fn purge_local_in(
     local_id: &str,
     expected_container_id: &str,
     expected_trash_id: &str,
-) -> Value {
-    call_ok(
+) -> tearleads_proto::engine::v1::LocalPurgeDocumentResult {
+    let resp = crate::test_host::purge_document_proto(
         host,
         state,
-        "purgeDocument",
-        &json!({
-            "localId": local_id,
-            "expectedContainerId": expected_container_id,
-            "expectedTrashId": expected_trash_id,
-        }),
+        local_id,
+        None,
+        Some(expected_container_id),
+        Some(expected_trash_id),
     )
+    .unwrap();
+    crate::test_host::expect_local_purge_doc(resp)
 }
 
 #[test]
@@ -214,26 +200,19 @@ fn local_only_document_purge_respects_menu_folder_and_trash_bindings() {
     state.sync = saved_sync;
 
     // Wrong menu folder refuses local deletion.
-    assert_eq!(
-        purge_local_in(&host, &mut state, "l-local-only", KEEP, TRASH)["deleted"],
-        false
-    );
+    assert!(!purge_local_in(&host, &mut state, "l-local-only", KEEP, TRASH).deleted);
     assert_eq!(shown_folder(&host, "l-local-only").as_deref(), Some(CHILD));
 
     // Hydrated move of PARENT out of Trash refuses local deletion even when
     // the document itself is still in CHILD.
     upsert_synced_ctr(&host, &mut state, PARENT, Some(HOME), "Parent", None);
-    assert_eq!(
-        purge_local_in(&host, &mut state, "l-local-only", CHILD, TRASH)["deleted"],
-        false
-    );
+    assert!(!purge_local_in(&host, &mut state, "l-local-only", CHILD, TRASH).deleted);
     assert_eq!(shown_folder(&host, "l-local-only").as_deref(), Some(CHILD));
 
     // Once PARENT is back under TRASH, the matching menu placement deletes it.
     upsert_synced_ctr(&host, &mut state, PARENT, Some(TRASH), "Parent", None);
     let matching = purge_local_in(&host, &mut state, "l-local-only", CHILD, TRASH);
-    assert_eq!(matching["mode"], "local");
-    assert_eq!(matching["deleted"], true);
+    assert!(matching.deleted);
     assert_eq!(shown_folder(&host, "l-local-only"), None);
 }
 
@@ -276,14 +255,10 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
         }),
     );
 
-    assert_eq!(
-        purge_local_in(&host, &mut state, "l-offline-trash", &trash_id, root_id)["deleted"],
-        false
-    );
+    assert!(!purge_local_in(&host, &mut state, "l-offline-trash", &trash_id, root_id).deleted);
 
     let purged = purge_local_in(&host, &mut state, "l-offline-trash", &trash_id, &trash_id);
-    assert_eq!(purged["mode"], "local");
-    assert_eq!(purged["deleted"], true);
+    assert!(purged.deleted);
     assert_eq!(shown_folder(&host, "l-offline-trash"), None);
 
     // After registration stamps the root's organization id while the unsent local
@@ -314,7 +289,7 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
         &trash_id,
         &trash_id,
     );
-    assert_eq!(after_stamp["deleted"], true);
+    assert!(after_stamp.deleted);
     assert_eq!(shown_folder(&host, "l-stamped-root-trash"), None);
 }
 
@@ -364,18 +339,20 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
     }
     state.sync = saved_sync;
 
-    let purge_input = json!({
-        "localId": "l-local-att",
-        "expectedContainerId": CHILD,
-        "expectedTrashId": TRASH,
-    });
     // Without a blob key installed, purging a local note with attachments must
     // fail closed and keep both the document row and the stored blob.
     state.blob_encryption = None;
-    let failed = call_cmd(&host, &mut state, "purgeDocument", &purge_input);
-    assert_eq!(
-        failed["ok"], false,
-        "expected error without blob key: {failed}"
+    let failed = crate::test_host::purge_document_proto(
+        &host,
+        &mut state,
+        "l-local-att",
+        None,
+        Some(CHILD),
+        Some(TRASH),
+    );
+    assert!(
+        failed.is_err(),
+        "expected error without blob key: {failed:?}"
     );
     assert_eq!(shown_folder(&host, "l-local-att").as_deref(), Some(CHILD));
 
@@ -386,8 +363,7 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
         Some(plaintext.as_slice())
     );
     let purged = purge_local_in(&host, &mut state, "l-local-att", CHILD, TRASH);
-    assert_eq!(purged["mode"], "local");
-    assert_eq!(purged["deleted"], true);
+    assert!(purged.deleted);
     assert_eq!(shown_folder(&host, "l-local-att"), None);
     assert_eq!(read_blob_proto(&host, &mut state, storage_key), None);
 }

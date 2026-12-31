@@ -21,7 +21,6 @@ use crate::containers::tests_remote_purge_placement::{
     SIGNED_TRASH, engine_with_trash_tree, run_purge, serving, shown_folder, signed_with,
 };
 use crate::host_bridge::HostStoragePort;
-use crate::sync::tests_live_sync_fixtures::call_cmd;
 use crate::test_host::NativeCallbackHost;
 
 /// Before what the user does, and while the server answers it.
@@ -82,7 +81,8 @@ fn emptying_the_trash_spares_a_note_that_is_hidden_there() {
 fn deleting_a_folder_spares_a_note_that_is_hidden_in_it() {
     let mut trash = LargeTrash::with(0, 2);
     hide(&trash.host, ["b-doomed-000", &doomed_id(0)], EARLIER);
-    let (data, ops) = trash.delete_folder("purgeContainer", PARENT, None);
+    let (data, ops) =
+        trash.delete_folder(&crate::test_host::PurgeRpc::purge_container(PARENT), None);
     assert!(!ops.iter().any(|op| op.contains(&doomed_id(0))), "{ops:?}");
     assert_eq!(data["purgedDocumentCount"], 2);
     assert!(is_in_recovery(&trash.host, "b-doomed-000"));
@@ -96,15 +96,13 @@ fn a_folder_that_only_hides_a_note_can_be_deleted() {
     for (local_id, id) in [("b-doomed-000", doomed_id(0)), ("l-only", ONLY.to_owned())] {
         hide(&trash.host, [local_id, &id], EARLIER);
     }
-    let input = json!({ "containerId": CHILD });
     let delete = |trash: &mut LargeTrash| {
-        let answer = call_cmd(&trash.host, &mut trash.state, "deleteContainer", &input);
-        answer["ok"].clone()
+        crate::test_host::delete_container_proto(&trash.host, &mut trash.state, CHILD, None).is_ok()
     };
     // It still shows the other note.
-    assert_eq!(delete(&mut trash), false);
+    assert!(!delete(&mut trash));
     move_home(&trash.host, &mut trash.state, "l-shared");
-    assert_eq!(delete(&mut trash), true);
+    assert!(delete(&mut trash));
 }
 
 #[test]
@@ -144,10 +142,10 @@ fn purge_one(path: &str, edit: impl Fn(&NativeCallbackHost)) -> (NativeCallbackH
         meanwhile: Some(once),
         ..serving(&projs, &proof)
     };
-    let input = json!({ "localId": "l-only", "documentId": ONLY });
-    let (result, ops) = run_purge(&host, &mut state, "purgeDocument", &input, &mock);
-    assert_eq!(result["ok"], true, "{result}");
-    let data = result["data"].clone();
+    let rpc = crate::test_host::PurgeRpc::purge_doc("l-only", Some(ONLY));
+    let (result, ops) = run_purge(&host, &mut state, &rpc, &mock);
+    assert!(result.ok, "{result:?}");
+    let data = crate::test_host::parse_workflow_data_json(&result);
     assert_eq!(ops.is_empty(), data["keptDocumentId"] == ONLY, "{ops:?}");
     (host, data)
 }
