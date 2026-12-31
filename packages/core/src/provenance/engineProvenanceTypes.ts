@@ -1,7 +1,7 @@
 import type {
   EngineDocumentVerifiedAttributionSpan,
   EnginePeerWriterAttribution,
-} from "../engineSessionTypes";
+} from "../engine/engineSessionTypes";
 
 export interface EngineVerifiedAccessEventAttribution {
   readonly objectKind: "container" | "document";

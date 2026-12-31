@@ -13,7 +13,7 @@ import {
   findWellFormedExtension,
   validateWellFormedAnnotations,
 } from "../scripts/protocGenTearleadsGuards";
-import { runProtocGenTearleads } from "./engineWasm.testUtils";
+import { runProtocGenTearleads } from "./engine-wasm/engineWasm.testUtils";
 import { file_tearleads_core_v1_identity } from "./generated/tearleads/core/v1/identity_pb";
 import { file_tearleads_core_v1_rpc } from "./generated/tearleads/core/v1/rpc_pb";
 import { file_tearleads_engine_billing_v1_billing } from "./generated/tearleads/engine/billing/v1/billing_pb";

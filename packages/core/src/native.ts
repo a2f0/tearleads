@@ -1,3 +1,11 @@
+export type {
+  EngineSliceId,
+  EngineSliceParamsMap,
+  EngineSliceRevisionEntry,
+  EngineSliceSnapshot,
+  EngineSliceStateMap,
+} from "./engine/engineSliceTypes";
+export { ENGINE_SLICE_IDS, isEngineSliceId } from "./engine/engineSliceTypes";
 export {
   type AsyncEngineProtoClients,
   BlobInfoAttachmentKind,
@@ -7,15 +15,7 @@ export {
   createAsyncEngineProtoClients,
   createEngineProtoClients,
   type EngineProtoClients,
-} from "./engineProtoClients";
-export type {
-  EngineSliceId,
-  EngineSliceParamsMap,
-  EngineSliceRevisionEntry,
-  EngineSliceSnapshot,
-  EngineSliceStateMap,
-} from "./engineSliceTypes";
-export { ENGINE_SLICE_IDS, isEngineSliceId } from "./engineSliceTypes";
+} from "./engine-proto/engineProtoClients";
 export {
   createNativeCoreTransport,
   installNativeCoreTransport,
@@ -33,7 +33,7 @@ export {
   nativeOpenBackupChunk,
   nativeSealBackupChunk,
   uninstallNativeCoreTransport,
-} from "./nativeCore";
+} from "./native/nativeCore";
 export {
   NativeEngineError,
   type NativeEngineHost,
@@ -43,7 +43,7 @@ export {
   type NativeSyncEnableResult,
   openNativeMemoryEngine,
   openNativePersistentEngine,
-} from "./nativeEngine";
+} from "./native/nativeEngine";
 export {
   createNativeKeychainBackend,
   type NativeKeychainBackend,
@@ -52,14 +52,7 @@ export {
   nativeKeychainDelete,
   nativeKeychainGet,
   nativeKeychainSet,
-} from "./nativeKeychain";
-export {
-  isNativeLibraryAvailable,
-  NATIVE_LIBRARY_PATH_ENV,
-  nativeLibraryFileName,
-  resolveNativeLibraryPath,
-  setNativeLibraryPath,
-} from "./nativeLibrary";
+} from "./native/nativeKeychain";
 export {
   type NativePersistentDatabaseOptions,
   type NativeSqlArrayRow,
@@ -73,4 +66,11 @@ export {
   type NativeSqlRowValue,
   openNativeMemoryDatabase,
   openNativePersistentDatabase,
-} from "./nativeSqlite";
+} from "./native/nativeSqlite";
+export {
+  isNativeLibraryAvailable,
+  NATIVE_LIBRARY_PATH_ENV,
+  nativeLibraryFileName,
+  resolveNativeLibraryPath,
+  setNativeLibraryPath,
+} from "./nativeLibrary";

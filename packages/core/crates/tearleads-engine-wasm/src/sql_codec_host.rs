@@ -1,6 +1,6 @@
 //! Host side of the binary frame codec, for Rust test hosts standing in for
 //! the Dedicated Worker JS glue: the exact inverse of `sql_codec.rs`, held to
-//! the same golden vectors as `packages/core/src/engineWasmCodec.ts`.
+//! the same golden vectors as `packages/core/src/engine-wasm/engineWasmCodec.ts`.
 
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue};
 

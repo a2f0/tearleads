@@ -5,11 +5,11 @@ import {
   DocumentSessionCommitMode,
   type EngineProtoClients,
   TextSpliceEncoding,
-} from "./engineProtoClients";
+} from "./engine-proto/engineProtoClients";
 import {
   captureCoreErrorCode,
   openMemoryEngineWasmHost,
-} from "./engineWasm.testUtils";
+} from "./engine-wasm/engineWasm.testUtils";
 import { createCoreServiceClient } from "./generated/tearleads/core/v1/core_client";
 import { createHashServiceClient } from "./generated/tearleads/core/v1/hash_client";
 import { createPqcServiceClient } from "./generated/tearleads/core/v1/pqc_client";

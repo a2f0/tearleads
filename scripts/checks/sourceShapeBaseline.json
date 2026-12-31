@@ -41,7 +41,6 @@
   "directoryFileCounts": {
     "formal/tla/document-sync": 71,
     "formal/tla/local-trust": 79,
-    "packages/api-client/src": 129,
     "packages/api/src/access/shared/internal": 84,
     "packages/api/src/routes/containers": 77,
     "packages/api/src/routes/documents": 95,
@@ -59,7 +58,6 @@
     "packages/bob-and-alice/src/scenarios": 118,
     "packages/client-sdk/src/sqlite/engine-worker": 106,
     "packages/core/crates/tearleads-engine/src/seed": 86,
-    "packages/core/src": 142,
     "packages/validators/src/operation": 99,
     "packages/validators/src/response": 95
   },
