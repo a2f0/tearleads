@@ -4,8 +4,6 @@
 use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{
@@ -27,8 +25,6 @@ use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
 use crate::backup::commands_backup::HostEncryptedBlobStore;
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -99,19 +95,6 @@ pub(crate) fn build_doc_record_core(
     }
 }
 
-#[cfg(test)]
-pub(crate) fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, String)> {
-    match att.get("byteLength") {
-        None => Ok(0),
-        Some(v) => v.as_u64().ok_or_else(|| {
-            (
-                "invalid_params",
-                "attachment 'byteLength' must be a non-negative integer".to_owned(),
-            )
-        }),
-    }
-}
-
 pub(crate) struct SaveDocumentMutations<'a> {
     pub(crate) text: Option<&'a str>,
     pub(crate) fields: Option<&'a tearleads_core::canonical::StringMap<Option<String>>>,
@@ -147,118 +130,6 @@ pub(crate) fn apply_document_mutations_core(
             .map_err(crate::cmd_errors::crdt_err)?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-pub(crate) struct ParsedJsonSaveMutations {
-    pub(crate) text: Option<String>,
-    pub(crate) fields: Option<tearleads_core::canonical::StringMap<Option<String>>>,
-    pub(crate) rows: Vec<(String, StringMap<String>)>,
-    pub(crate) attachments: Vec<DocumentAttachment>,
-    pub(crate) attachments_meta: Vec<AttachmentBlobProjectionRecord>,
-}
-
-#[cfg(test)]
-pub(crate) fn parse_json_save_mutations(
-    local_id: &str,
-    params: &Value,
-    now_iso: &str,
-) -> Result<ParsedJsonSaveMutations, (&'static str, String)> {
-    let text = params
-        .get("text")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let fields = if let Some(fields_obj) = params.get("fields").and_then(Value::as_object) {
-        let mut map = tearleads_core::canonical::StringMap::new();
-        for (k, v) in fields_obj {
-            let opt = match v {
-                Value::Null => None,
-                Value::String(s) => Some(s.clone()),
-                _ => {
-                    return Err((
-                        "invalid_params",
-                        format!("document field '{k}' must be a string or null"),
-                    ));
-                }
-            };
-            let _ = map.insert(k.clone(), opt);
-        }
-        Some(map)
-    } else {
-        None
-    };
-    let mut rows = Vec::new();
-    if let Some(rows_arr) = params.get("rows").and_then(Value::as_array) {
-        for row in rows_arr {
-            let row_id = req_str(row, "id")?.to_owned();
-            let Some(cells_obj) = row.get("fields").and_then(Value::as_object) else {
-                return Err(crate::cmd_errors::err_msg(
-                    "invalid_params",
-                    "row missing 'fields' object",
-                ));
-            };
-            let mut cells = StringMap::new();
-            for (k, v) in cells_obj {
-                let Some(s) = v.as_str() else {
-                    return Err((
-                        "invalid_params",
-                        format!("row '{row_id}' field '{k}' must be a string"),
-                    ));
-                };
-                cells.insert(k.clone(), s.to_owned());
-            }
-            rows.push((row_id, cells));
-        }
-    }
-    let mut attachments = Vec::new();
-    if let Some(att_arr) = params.get("attachments").and_then(Value::as_array) {
-        for a in att_arr {
-            attachments.push(DocumentAttachment {
-                slot_id: req_str(a, "slotId")?.to_owned(),
-                name: req_str(a, "name")?.to_owned(),
-                mime_type: opt_str(a, "mimeType")?.map(str::to_owned),
-                byte_length: parse_byte_length(a)?,
-                content_sha256: req_str(a, "contentSha256")?.to_owned(),
-            });
-        }
-    }
-    let attachments_meta = parse_attachment_projections(local_id, params, now_iso)?;
-    Ok(ParsedJsonSaveMutations {
-        text,
-        fields,
-        rows,
-        attachments,
-        attachments_meta,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn parse_attachment_projections(
-    local_id: &str,
-    params: &Value,
-    now_iso: &str,
-) -> Result<Vec<AttachmentBlobProjectionRecord>, (&'static str, String)> {
-    let Some(arr) = params.get("attachments").and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    for a in arr {
-        if let Some(storage_key) = opt_str(a, "storageKey")? {
-            let byte_length = i64::try_from(parse_byte_length(a)?).unwrap_or(i64::MAX);
-            out.push(AttachmentBlobProjectionRecord {
-                local_id: local_id.to_owned(),
-                slot_id: req_str(a, "slotId")?.to_owned(),
-                blob_id: opt_str(a, "blobId")?.map(str::to_owned),
-                storage_key: storage_key.to_owned(),
-                mime_type: opt_str(a, "mimeType")?.map(str::to_owned),
-                byte_length,
-                content_sha256: req_str(a, "contentSha256")?.to_owned(),
-                updated_at: now_iso.to_owned(),
-                detached_at: None,
-            });
-        }
-    }
-    Ok(out)
 }
 
 fn verify_attachment_blobs_in_store<H: EngineHostCallbacks>(

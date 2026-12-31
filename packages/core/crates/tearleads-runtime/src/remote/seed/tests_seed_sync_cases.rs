@@ -29,7 +29,7 @@ use crate::remote::seed::tests_seed_local::{
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::NativeCallbackHost;
 
 use super::mock_server::SeedSyncServer;
@@ -344,16 +344,15 @@ fn member_additions_preserve_prior_uncompacted_local_edits() {
     .unwrap();
 
     // Edit note locally (uncompacted tail update) BEFORE applying member additions.
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": note_local,
-            "documentKind": "note",
-            "text": "Plan\n- Pack bag\n- User local edit",
-            "runtimePeerSeed": crate::sync::tests_live_sync::RUNTIME_SEED,
-        }),
+        &note_local,
+        (None, None, None),
+        (
+            crate::sync::tests_live_sync::RUNTIME_SEED,
+            "Plan\n- Pack bag\n- User local edit",
+        ),
     );
     let reseeded = run_local_seed(&host, &mut state, signing_sk, &assets, true);
     assert_eq!(reseeded.note_additions_applied, 1);

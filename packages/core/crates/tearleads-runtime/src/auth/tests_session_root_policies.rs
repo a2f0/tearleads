@@ -120,12 +120,16 @@ impl Check {
     }
 
     fn save_note(&mut self, container_id: &str, organization_id: &str) {
-        let note = json!({
-            "localId": NOTE, "containerId": container_id, "organizationId": organization_id,
-            "documentKind": "note", "title": "note", "text": "note", "userId": USER_ID,
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = call_ok(&self.host, &mut self.state, "saveDocument", &note);
+        let mut note = crate::test_host::save_doc_proto_req(
+            NOTE,
+            RUNTIME_SEED,
+            Some(container_id),
+            Some(organization_id),
+            Some("note"),
+            Some("note"),
+        );
+        note.user_id = Some(USER_ID.to_owned());
+        let _ = crate::test_host::save_document_proto(&self.host, &mut self.state, &note);
     }
 
     /// The server's id of the note, which it has once it is uploaded.

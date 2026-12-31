@@ -85,11 +85,13 @@ impl World {
         upsert_synced_ctr(&host, &mut state, ABOVE, None, "Above", None);
         upsert_synced_ctr(&host, &mut state, BELOW, Some(ABOVE), "Below", None);
         let sync = state.sync.take();
-        let saved = json!({
-            "localId": "note", "documentId": NOTE, "containerId": BELOW,
-            "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "secret",
-        });
-        let _ = call_ok(&host, &mut state, "saveDocument", &saved);
+        crate::test_host::save_doc_proto(
+            &host,
+            &mut state,
+            "note",
+            (Some(NOTE), Some(BELOW), Some(ORG_ID)),
+            (RUNTIME_SEED, "secret"),
+        );
         state.sync = sync;
         let at = "2026-04-07T00:00:00.000Z";
         let mut storage = HostStoragePort::new(&host);

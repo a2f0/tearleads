@@ -237,12 +237,13 @@ fn note_in_a_deleted_folder(
         upsert_synced_ctr(&host, &mut state, DELETED, Some(TRASH), "Project", None);
     }
     let sync = state.sync.take();
-    let note = json!({
-        "localId": local_id, "documentId": doc_id, "containerId": places.last(),
-        "organizationId": ORG_ID, "documentKind": "note", "title": TEXT, "text": TEXT,
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(&host, &mut state, "saveDocument", &note);
+    crate::test_host::save_doc_proto(
+        &host,
+        &mut state,
+        local_id,
+        (Some(doc_id), places.last().copied(), Some(ORG_ID)),
+        (RUNTIME_SEED, TEXT),
+    );
     state.sync = sync;
     let (mut storage, at) = (HostStoragePort::new(&host), "2026-04-07T00:00:00.000Z");
     replace_document_container_links(&mut storage, doc_id, places, at).unwrap();

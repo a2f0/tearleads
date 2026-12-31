@@ -2,49 +2,60 @@
 
 use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_engine::sync::http::DEFAULT_MAX_PREPARATION_ATTEMPTS;
+use tearleads_proto::engine::v1 as pb;
 
 use super::*;
-use crate::auth::tests_remote_auth_ops::call_raw;
+use crate::test_host::{
+    deliver_http_json_proto, find_proto_http, find_send_http_effect, last_remote_workflow_result,
+    parse_workflow_data_json, read_folder_access_proto, remote_container_mutation_proto,
+    remote_container_mutation_res_proto,
+};
 
-pub(super) fn bearer(step: &Value) -> &Value {
-    let headers = step["effects"][0]["headers"].as_array().unwrap();
-    let header = headers.iter().find(|h| h["name"] == "Authorization");
-    &header.unwrap()["value"]
+pub(super) fn bearer(step: &pb::SyncStatus) -> &str {
+    let http = find_send_http_effect(step).unwrap();
+    http.headers
+        .iter()
+        .find(|h| h.name == "Authorization")
+        .unwrap()
+        .value
+        .as_str()
 }
 
-pub(super) fn assert_read_requires_live_sync(read_payload: &Value) {
+pub(super) fn assert_read_requires_live_sync(req: &pb::RemoteContainerMutationRequest) {
     let mut groups = Groups::signed_out();
-    let method = "remoteContainerMutation";
-    let refused = call_raw(&groups.host, &mut groups.state, method, read_payload);
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert!(refused.to_string().contains("installed sync credentials"));
+    let refused = remote_container_mutation_res_proto(&groups.host, &mut groups.state, req)
+        .expect_err("expected refusal without credentials");
+    assert!(
+        refused.message.contains("installed sync credentials"),
+        "{refused:?}"
+    );
     groups.install_credentials();
-    let asked = call_ok(&groups.host, &mut groups.state, method, read_payload);
-    let _ = first_http(&asked);
+    let asked = remote_container_mutation_proto(&groups.host, &mut groups.state, req);
+    assert!(find_proto_http(&asked).is_some(), "{asked:?}");
 }
 
 pub(super) fn assert_preparation_retries_and_renews_token(
     shared: &mut Shared,
-    mut ask: impl FnMut(&mut Shared) -> Value,
-) -> Value {
+    mut ask: impl FnMut(&mut Shared) -> pb::SyncStatus,
+) -> pb::SyncStatus {
     let pending = json!({ "code": "principal_history_preparation_pending", "committed": false });
-    let wait = |shared: &mut Shared, step: &Value| {
-        let (id, ..) = first_http(step);
+    let wait = |shared: &mut Shared, step: &pb::SyncStatus| {
+        let (id, ..) = find_proto_http(step).unwrap();
         let Groups { host, state, .. } = &mut shared.groups;
-        deliver_json(host, state, id, 202, &pending)
+        deliver_http_json_proto(host, state, id, 202, &pending)
     };
     let mut next = ask(shared);
-    let (workflow, _, url, body) = first_http(&next);
+    let (workflow, _, url, body) = find_proto_http(&next).unwrap();
     for _ in 1..DEFAULT_MAX_PREPARATION_ATTEMPTS {
         next = wait(shared, &next);
-        let (_, _, again, same) = first_http(&next);
+        let (_, _, again, same) = find_proto_http(&next).unwrap();
         assert_eq!((again, same), (url.clone(), body.clone()));
     }
     let gone = wait(shared, &next);
-    assert_eq!(gone["effects"], json!([]), "{gone}");
-    let read = &gone["lastWorkflowResult"];
-    assert_eq!(read["ok"], false, "{read}");
-    assert_eq!(read["requestId"], json!(workflow));
+    assert!(gone.effects.is_empty(), "{gone:?}");
+    let read = last_remote_workflow_result(&gone);
+    assert!(!read.ok, "{read:?}");
+    assert_eq!(read.request_id, Some(workflow));
 
     let next = ask(shared);
     let engine = &mut shared.groups.state.sync.as_mut().unwrap().engine;
@@ -72,24 +83,30 @@ fn without_bob(folder: &Value) -> Value {
 }
 
 impl Shared {
-    fn ask_folder(&mut self) -> Value {
-        let read = json!({ "operation": "readFolderAccess", "containerId": CONTAINER_ID });
+    fn ask_folder(&mut self) -> pb::SyncStatus {
         let Groups { host, state, .. } = &mut self.groups;
-        call_ok(host, state, "remoteContainerMutation", &read)
+        read_folder_access_proto(host, state, CONTAINER_ID)
+    }
+
+    fn serve_proto(&mut self, container: &Value, step: &pb::SyncStatus) -> pb::SyncStatus {
+        let (id, _, url, _) = find_proto_http(step).unwrap();
+        assert!(url.ends_with("/writer-projections/query"), "{url}");
+        let Groups { host, state, .. } = &mut self.groups;
+        deliver_http_json_proto(host, state, id, 200, container)
     }
 
     /// Asks who can open the folder, about which the server answers `folder`, and answers
-    /// what else the engine reads for that. Returns the result.
-    fn read_folder(&mut self, folder: &Value) -> Value {
+    /// what else the engine reads for that. Returns the settled status.
+    fn read_folder(&mut self, folder: &Value) -> pb::SyncStatus {
         let mut next = self.ask_folder();
         for _ in 0..12 {
-            next = self.groups.serve_policies(&self.server, next).0;
-            if next["activeHttpRequestIds"] == json!([]) {
-                return next["lastWorkflowResult"].clone();
+            next = self.groups.serve_policies_proto(&self.server, next).0;
+            if next.active_http_request_ids.is_empty() {
+                return next;
             }
-            next = self.serve(folder, &next);
+            next = self.serve_proto(folder, &next);
         }
-        panic!("the read does not end: {next}");
+        panic!("the read does not end: {next:?}");
     }
 
     pub(super) fn incidents(&self) -> Vec<(String, Option<String>)> {
@@ -106,10 +123,11 @@ impl Shared {
 fn everybody_whom_the_signed_folder_names_is_shown() {
     let mut shared = Shared::new();
     let folder = shared.shared_with_bob();
-    let read = shared.read_folder(&served(&folder));
-    assert_eq!(read["ok"], true, "{read}");
-    assert_eq!(read["operation"], "readFolderAccess");
-    let data = &read["data"];
+    let settled = shared.read_folder(&served(&folder));
+    let read = last_remote_workflow_result(&settled);
+    assert!(read.ok, "{read:?}");
+    assert_eq!(read.operation, "readFolderAccess");
+    let data = parse_workflow_data_json(read);
     assert_eq!(data["status"], "read");
 
     let row = |kind: &str, id: &str, level: &str| {
@@ -156,45 +174,110 @@ fn everybody_whom_the_signed_folder_names_is_shown() {
 fn a_server_hides_nobody_who_can_open_the_folder() {
     let mut shared = Shared::new();
     let folder = shared.shared_with_bob();
-    let read = shared.read_folder(&without_bob(&folder));
-    assert_eq!(read["ok"], false, "{read}");
-    assert!(read.get("data").is_none(), "{read}");
+    let settled = shared.read_folder(&without_bob(&folder));
+    let read = last_remote_workflow_result(&settled);
+    assert!(!read.ok, "{read:?}");
+    assert_eq!(read.data_json, None, "{read:?}");
     let refused = (
         "container.destination.verify".to_owned(),
         Some(CONTAINER_ID.to_owned()),
     );
-    assert_eq!(shared.incidents(), [refused], "{read}");
+    assert_eq!(shared.incidents(), [refused], "{read:?}");
 }
 
-#[test]
-fn a_folder_that_the_server_does_not_hand_out_is_told_from_a_failure() {
-    let mut shared = Shared::new();
+pub(super) fn assert_unavailable_and_http_refusal(
+    shared: &mut Shared,
+    mut ask: impl FnMut(&mut Shared) -> pb::SyncStatus,
+    id_key: &str,
+    id_val: &str,
+    failure_code: &str,
+) {
     for status in [403, 404] {
-        let asked = shared.ask_folder();
         let answer = json!({
             "bundles": {},
             "omittedBundles": [],
             "policyEvidenceByOrganization": {},
             "results": [{
-                "containerId": CONTAINER_ID,
-                "failure": { "status": status, "code": "container_unavailable", "error": "no" },
+                id_key: id_val,
+                "failure": { "status": status, "code": failure_code, "error": "no" },
             }],
         });
-        let read = shared.serve(&answer, &asked);
-        let read = &read["lastWorkflowResult"];
-        assert_eq!(read["ok"], true, "{read}");
-        assert_eq!(read["data"], json!({ "status": "unavailable" }));
+        let (id, ..) = find_proto_http(&ask(shared)).unwrap();
+        let Groups { host, state, .. } = &mut shared.groups;
+        let settled = deliver_http_json_proto(host, state, id, 200, &answer);
+        let read = last_remote_workflow_result(&settled);
+        assert!(read.ok, "{read:?}");
+        assert_eq!(
+            parse_workflow_data_json(read),
+            json!({ "status": "unavailable" })
+        );
 
-        // A refusal of the request itself says nothing of the folder.
-        let (id, ..) = first_http(&shared.ask_folder());
+        let (id, ..) = find_proto_http(&ask(shared)).unwrap();
         let Groups { host, state, .. } = &mut shared.groups;
         let refusal = json!({ "error": "no", "code": "forbidden" });
-        let read = deliver_json(host, state, id, status, &refusal);
-        let read = &read["lastWorkflowResult"];
-        assert_eq!(read["ok"], false, "{read}");
-        assert_eq!(read["status"], status);
+        let settled = deliver_http_json_proto(host, state, id, status, &refusal);
+        let read = last_remote_workflow_result(&settled);
+        assert!(!read.ok, "{read:?}");
+        assert_eq!(read.status, Some(status));
     }
     assert_eq!(shared.incidents(), []);
+}
+
+fn deliver_aborted_read(
+    shared: &mut Shared,
+    asked: &pb::SyncStatus,
+    response: &Value,
+) -> pb::RemoteWorkflowResult {
+    let (id, ..) = find_proto_http(asked).unwrap();
+    let Groups { host, state, .. } = &mut shared.groups;
+    let settled = deliver_http_json_proto(host, state, id, 200, response);
+    let read = last_remote_workflow_result(&settled).clone();
+    assert!(!read.ok, "{read:?}");
+    read
+}
+
+pub(super) fn assert_aborts_on_session_change(
+    shared: &mut Shared,
+    asked: &pb::SyncStatus,
+    response: &Value,
+) {
+    let engine = &mut shared.groups.state.sync.as_mut().unwrap().engine;
+    let mut other = engine.session().unwrap().clone();
+    other.user_id = BOB_ID.to_owned();
+    engine.replace_session_snapshot(Some(other));
+    let read = deliver_aborted_read(shared, asked, response);
+    assert!(read.error.as_deref().unwrap().contains("user changed"));
+}
+
+pub(super) fn assert_aborts_on_org_pause(
+    shared: &mut Shared,
+    asked: &pb::SyncStatus,
+    response: &Value,
+) {
+    crate::test_host::set_org_sync_pause_proto(
+        &shared.groups.host,
+        &mut shared.groups.state,
+        ORG_ID,
+        true,
+    );
+    let read = deliver_aborted_read(shared, asked, response);
+    assert_eq!(
+        read.error_code.as_deref(),
+        Some("org_sync_paused"),
+        "{read:?}"
+    );
+}
+
+#[test]
+fn a_folder_that_the_server_does_not_hand_out_is_told_from_a_failure() {
+    let mut shared = Shared::new();
+    assert_unavailable_and_http_refusal(
+        &mut shared,
+        Shared::ask_folder,
+        "containerId",
+        CONTAINER_ID,
+        "container_unavailable",
+    );
 }
 
 /// The server collects the history of a folder first, and says so until it has it.
@@ -203,49 +286,30 @@ fn a_folder_that_the_server_still_prepares_is_asked_for_again() {
     let mut shared = Shared::new();
     let mut next = assert_preparation_retries_and_renews_token(&mut shared, Shared::ask_folder);
     let folder = served(&shared.projection);
-    next = shared.serve(&folder, &next);
-    let read = shared.groups.serve_policies(&shared.server, next).0;
-    assert_eq!(read["lastWorkflowResult"]["ok"], true, "{read}");
+    next = shared.serve_proto(&folder, &next);
+    let read = shared.groups.serve_policies_proto(&shared.server, next).0;
+    assert!(last_remote_workflow_result(&read).ok, "{read:?}");
 }
 
 #[test]
 fn a_folder_read_never_answers_another_users_session() {
     let mut shared = Shared::new();
     let asked = shared.ask_folder();
-    let engine = &mut shared.groups.state.sync.as_mut().unwrap().engine;
-    let mut other = engine.session().unwrap().clone();
-    other.user_id = BOB_ID.to_owned();
-    engine.replace_session_snapshot(Some(other));
     let folder = served(&shared.projection);
-    let read = shared.serve(&folder, &asked);
-    let read = &read["lastWorkflowResult"];
-    assert_eq!(read["ok"], false, "{read}");
-    assert!(read["error"].as_str().unwrap().contains("user changed"));
+    assert_aborts_on_session_change(&mut shared, &asked, &folder);
 }
 
 #[test]
 fn a_folder_read_stops_if_its_organization_is_paused_meanwhile() {
     let mut shared = Shared::new();
     let asked = shared.ask_folder();
-    crate::test_host::set_org_sync_pause_proto(
-        &shared.groups.host,
-        &mut shared.groups.state,
-        ORG_ID,
-        true,
-    );
     let folder = served(&shared.projection);
-    let read = shared.serve(&folder, &asked);
-    let read = &read["lastWorkflowResult"];
-    assert_eq!(read["ok"], false, "{read}");
-    assert_eq!(read["errorCode"], "org_sync_paused", "{read}");
+    assert_aborts_on_org_pause(&mut shared, &asked, &folder);
 }
 
 /// Nothing can be checked before live sync has started. The SDK knows this refusal by its
 /// text, and waits.
 #[test]
 fn a_folder_read_needs_live_sync() {
-    assert_read_requires_live_sync(&json!({
-        "operation": "readFolderAccess",
-        "containerId": CONTAINER_ID,
-    }));
+    assert_read_requires_live_sync(&crate::test_host::read_access_req(false, CONTAINER_ID));
 }

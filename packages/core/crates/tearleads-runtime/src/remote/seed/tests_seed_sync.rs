@@ -186,17 +186,21 @@ fn seed_bootstrapped_synced_you_contact(
 ) -> String {
     let doc_id = derive_stable_document_id(local_id);
     let saved_sync = state.sync.take();
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": local_id, "documentId": doc_id, "containerId": contacts_id,
-            "organizationId": ORG_ID, "documentKind": "contact",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "fields": { "firstName": "You", "isSelf": "1", "userId": USER_ID },
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(contacts_id),
+        Some(ORG_ID),
+        Some("contact"),
+        None,
     );
+    req.document_id = Some(doc_id.clone());
+    req.fields = crate::test_host::nullable_fields(&[
+        ("firstName", "You"),
+        ("isSelf", "1"),
+        ("userId", USER_ID),
+    ]);
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     state.sync = saved_sync;
     let mut storage = HostStoragePort::new(host);
     for sql in [

@@ -69,18 +69,12 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
 
     // setContainerPrimaryDocument also auto-enqueues metadata sync.
     state.sync.as_mut().unwrap().pending_metadata_syncs.clear();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-p1",
-            "documentId": "srv-doc-p1",
-            "containerId": cid,
-            "organizationId": ORG_ID,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "Primary note"
-        }),
+        "doc-p1",
+        (Some("srv-doc-p1"), Some(&cid), Some(ORG_ID)),
+        (RUNTIME_SEED, "Primary note"),
     );
     let _ =
         set_container_primary_doc_proto(&host, &mut state, &cid, Some("srv-doc-p1"), RUNTIME_SEED);
@@ -156,16 +150,12 @@ fn discard_blocked_container_create_enforces_state_and_empty_guards() {
             })
             .unwrap();
     }
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-in-b",
-            "containerId": b_id,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "Keep me"
-        }),
+        "doc-in-b",
+        (None, Some(&b_id), None),
+        (RUNTIME_SEED, "Keep me"),
     );
     assert_refused(&mut state, &b_id, "contains documents");
     let _ = delete_document_proto(&host, &mut state, "doc-in-b", true, false);

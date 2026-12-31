@@ -27,21 +27,16 @@ pub(crate) fn seed_local_doc(
     local_id: &str,
     text: &str,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": local_id,
-            "containerId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "note",
-            "title": text,
-            "text": text,
-            "userId": "u-test",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(ROOT_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some(text),
     );
+    req.user_id = Some("u-test".to_owned());
+    let _ = crate::test_host::save_document_proto(host, state, &req);
 }
 
 pub(crate) fn install_credentials_with_extra_signer(

@@ -406,36 +406,34 @@ fn restoring_access_via_container_mutation_accept_wakes_refused_move() {
         .server
         .revoke_prev_states
         .insert(OTHER.to_owned(), other_leaf_state);
-    let actor_creds = managed.world.actor().credentials_json(RUNTIME_SEED);
-    let start = managed.world.call(
-        "remoteContainerMutation",
-        &json!({
-            "operation": "revoke",
-            "author": actor_creds["author"],
-            "containerId": OTHER,
-            "subjectId": guest.author.signer_user_id,
-        }),
+    let revoke_req = crate::test_host::revoke_container_req(
+        managed.world.actor().proto_author(),
+        OTHER,
+        &guest.author.signer_user_id,
     );
+    let start = managed.world.with_host_and_state(|host, state| {
+        crate::test_host::remote_container_mutation_proto(host, state, &revoke_req)
+    });
     let before_reqs = managed.world.server.requests.len();
     let mut saw_containers_invalidation = false;
     let mut saw_revoke_ok = false;
     let mut step = start;
-    while let Some((id, _, url, body)) =
-        crate::sync::tests_live_sync_fixtures::find_http_effect(&step)
-    {
+    while let Some((id, _, url, body)) = crate::test_host::find_proto_http(&step) {
         let (status, answer) = managed.world.server.answer(&url, &body);
         step = managed.world.with_host_and_state(|host, state| {
-            crate::sync::tests_live_sync_fixtures::deliver_http_json(
-                host, state, id, status, &answer,
-            )
+            crate::test_host::deliver_http_json_proto(host, state, id, u32::from(status), &answer)
         });
-        if step["lastWorkflowResult"]["ok"] == json!(true) {
+        if step.last_workflow_result.is_some()
+            && crate::test_host::last_remote_workflow_result(&step).ok
+        {
             saw_revoke_ok = true;
         }
-        if step["effects"].as_array().into_iter().flatten().any(|e| {
-            e["sliceKeys"]
-                .as_array()
-                .is_some_and(|ks| ks.iter().any(|k| k == "containers"))
+        if step.effects.iter().any(|e| {
+            matches!(
+                &e.effect,
+                Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
+                    if s.slice_keys.iter().any(|k| k == "containers")
+            )
         }) {
             saw_containers_invalidation = true;
         }
@@ -446,7 +444,7 @@ fn restoring_access_via_container_mutation_accept_wakes_refused_move() {
         .cloned()
         .collect();
     sent_moves.extend(managed.world.run());
-    assert!(saw_revoke_ok, "revoke workflow did not succeed: {step}");
+    assert!(saw_revoke_ok, "revoke workflow did not succeed: {step:?}");
     assert!(
         saw_containers_invalidation,
         "accept_container_projection access change must invalidate containers slice"

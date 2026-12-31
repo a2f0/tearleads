@@ -50,12 +50,13 @@ fn so_does_a_moved_note() {
     for asked_for in [NOTE, DOC_ID] {
         let mut device = Device::with_outer_and_inner();
         let other = "30000000-0000-4000-8000-000000000001";
-        let note = json!({
-            "localId": "other-note", "documentId": other, "containerId": INNER,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = device.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &device.host,
+            &mut device.state,
+            "other-note",
+            (Some(other), Some(INNER), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
         let moved = crate::test_host::relink_document_proto(
             &device.host,
             &mut device.state,

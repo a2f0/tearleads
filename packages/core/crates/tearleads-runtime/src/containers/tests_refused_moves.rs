@@ -123,12 +123,13 @@ impl Device {
     }
 
     fn save_note(&mut self, local_id: &str, document_id: Option<&str>, folder_id: &str) {
-        let note = json!({
-            "localId": local_id, "documentId": document_id, "containerId": folder_id,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (document_id, Some(folder_id), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
     }
 
     fn move_folder(&mut self, id: &str, parent_id: &str) {

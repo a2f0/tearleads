@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
@@ -30,7 +30,6 @@ use crate::remote::seed::tests_seed_local::{
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
 
 use super::cases::{additions_seed_assets, setup_seed_server_with_children};
@@ -271,16 +270,15 @@ fn offline_note_and_row_edits_on_seeded_docs_survive_409_and_push_retry_without_
     let (note_local, note_doc_id) = env.doc_ids("note/0");
     let (todo_local, todo_doc_id) = env.doc_ids("folder/0/file/0");
 
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &env.host_b,
         &mut env.state_b,
-        "saveDocument",
-        &json!({
-            "localId": note_local,
-            "documentKind": "note",
-            "text": "Standalone note\nKeep synced.\nUser offline edit",
-            "runtimePeerSeed": RUNTIME_SEED_B,
-        }),
+        &note_local,
+        (None, None, None),
+        (
+            RUNTIME_SEED_B,
+            "Standalone note\nKeep synced.\nUser offline edit",
+        ),
     );
 
     // Edit an existing seeded todo row (nested ContainerID) AND add a new row offline.
@@ -320,7 +318,7 @@ fn offline_note_and_row_edits_on_seeded_docs_survive_409_and_push_retry_without_
     assert_eq!(queued_after_fail.len(), 1);
     assert!(!queued_after_fail[0].id.starts_with("seed-"));
 
-    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b, None);
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     env.pull_on_a(&[(&note_local, &note_doc_id), (&todo_local, &todo_doc_id)]);
 

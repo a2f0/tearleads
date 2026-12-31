@@ -110,11 +110,12 @@ pub(crate) fn setup_placement_doc_and_folders(
         upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);
     }
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-pl", "documentId": doc_id, "containerId": initial_cid, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Placement" }),
+        "doc-pl",
+        (Some(doc_id), Some(initial_cid), Some(ORG_ID)),
+        (RUNTIME_SEED, "Placement"),
     );
     state.sync = saved_sync;
     let _ = crate::test_host::relink_document_proto(&host, &mut state, relink_req).unwrap();

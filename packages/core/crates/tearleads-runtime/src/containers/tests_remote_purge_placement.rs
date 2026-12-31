@@ -27,7 +27,7 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::{
     NativeCallbackHost, PurgeRpc, last_remote_workflow_result, parse_workflow_data_json,
     start_purge_rpc_proto,
@@ -271,8 +271,13 @@ fn empty_trash_of_unsigned_items(
     upsert_synced_ctr(&host, &mut state, PARENT, Some(TRASH), "Empty", None);
     if with_unsent {
         let saved_sync = state.sync.take();
-        let unsent = json!({ "localId": "l-unsent", "containerId": TRASH, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "never sent" });
-        let _ = call_ok(&host, &mut state, "saveDocument", &unsent);
+        crate::test_host::save_doc_proto(
+            &host,
+            &mut state,
+            "l-unsent",
+            (None, Some(TRASH), Some(ORG_ID)),
+            (RUNTIME_SEED, "never sent"),
+        );
         state.sync = saved_sync;
     }
     let projs = signed_below(&host, &actor, signed_trash);

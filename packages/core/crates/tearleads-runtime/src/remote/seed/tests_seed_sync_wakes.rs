@@ -143,7 +143,7 @@ fn manual_sync_now_wakes_durable_pending_attachments() {
 
     assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
 
-    let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state, None);
+    let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state);
     let mut server = SeedSyncServer::new();
     server.register_doc_from_batch(&fixture.projection);
     pump_until_idle(&host, &mut state, &mut server);

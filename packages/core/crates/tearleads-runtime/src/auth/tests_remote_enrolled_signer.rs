@@ -287,21 +287,17 @@ fn a_share_is_signed_only_by_the_device_that_it_names() {
     let own = phone.row().device_id;
     // This install's own device may sign. Then live sync is what a share lacks here.
     for (device_id, why) in [("laptop-1", "another device"), (&own, "installed sync")] {
-        let share = json!({
-            "operation": "share",
-            "author": {
-                "organizationId": ORG_ID,
-                "signerUserId": TEST_USER_ID,
-                "signerDeviceId": device_id,
-                "useEnrolledDeviceSigner": true,
-            },
-            "containerId": "ctr-root",
-            "subjectId": TEST_USER_ID,
-            "accessLevel": "read",
-        });
-        let refused = phone.call("remoteContainerMutation", &share);
-        assert_eq!(refused["effects"], json!([]), "{refused}");
-        let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+        let mut author = tearleads_proto::engine::v1::SyncAuthorCredentials::default();
+        ORG_ID.clone_into(&mut author.organization_id);
+        TEST_USER_ID.clone_into(&mut author.signer_user_id);
+        author.signer_device_id = Some(device_id.to_owned());
+        author.use_enrolled_device_signer = true;
+        let req = crate::test_host::share_container_req(author, "ctr-root", TEST_USER_ID, "read");
+        let refused =
+            crate::test_host::remote_container_mutation_proto(&phone.host, &mut phone.state, &req);
+        assert!(refused.effects.is_empty(), "{refused:?}");
+        let res = crate::test_host::last_remote_workflow_result(&refused);
+        let error = res.error.as_deref().unwrap();
         assert!(error.contains(why), "{device_id}: {error}");
         assert_eq!(phone.incidents(), 0);
     }

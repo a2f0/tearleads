@@ -450,6 +450,10 @@ pub(crate) fn drive_workflow_proto(
             captured_wf = status.last_workflow_result.clone();
         }
         let Some((req_id, method, url, body)) = crate::test_host::find_proto_http(&status) else {
+            assert_eq!(
+                status.pending_http_request_id, None,
+                "workflow stalled with pending_http_request_id and no SendHttp effect: {status:?}"
+            );
             if let Some(wf) = captured_wf {
                 status.last_workflow_result = Some(wf);
             }
