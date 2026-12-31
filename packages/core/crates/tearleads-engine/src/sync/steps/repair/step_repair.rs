@@ -20,8 +20,7 @@ use super::step_repair_post::RefreshRecipientsState;
 use super::step_repair_recite::ReciteDescendantsStep;
 use super::step_repair_staged::{StagedRepairPhase, StagedRepairUpload};
 use super::step_repair_targets::{
-    ContainerFetchKind, FetchStaleLevelState, RefetchFolderState, RepairStepError,
-    has_outdated_folders, read_target,
+    ContainerFetchPhase, RepairStepError, has_outdated_folders, read_target,
 };
 use crate::sync::SyncError;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
@@ -92,7 +91,7 @@ pub(in crate::sync) enum RepairPhase {
         known: tearleads_core::canonical::StringMap<u64>,
         sub: Box<FetchVerifiedProjectionStep>,
     },
-    RefetchFolder(RefetchFolderState),
+    FetchContainer(ContainerFetchPhase),
     /// This device has verified a newer state of a group than the executor holds.
     RefreshGroups {
         refresh: RecipientRefreshStep,
@@ -105,13 +104,7 @@ pub(in crate::sync) enum RepairPhase {
         then: Box<RepairPhase>,
     },
     NextTarget,
-    FetchTargetContainer {
-        container_id: String,
-        sub: Box<FetchVerifiedProjectionStep>,
-        needed_by: NeededBy,
-    },
     InspectTarget(Box<TargetRepairState>),
-    FetchStaleLevelContainer(FetchStaleLevelState),
     PlanRekey {
         target: Box<TargetRepairState>,
         level: Level,
@@ -370,12 +363,9 @@ impl RepairDocumentAncestorsStep {
             RepairPhase::RefetchDocument { known, sub } => {
                 self.step_refetch_document(deps, known, sub, incoming, warmed_users)?
             }
-            RepairPhase::RefetchFolder(state) => self.step_container_fetch(
-                deps,
-                ContainerFetchKind::RefetchFolder(state),
-                incoming,
-                warmed_users,
-            )?,
+            RepairPhase::FetchContainer(fetch) => {
+                self.step_container_fetch(deps, fetch, incoming, warmed_users)?
+            }
             RepairPhase::RefreshGroups { refresh, then } => {
                 self.step_refresh_groups(deps, refresh, then, incoming)?
             }
@@ -385,30 +375,10 @@ impl RepairDocumentAncestorsStep {
                 then,
             } => self.step_ask_person(deps, question, refresh, *then, incoming)?,
             RepairPhase::NextTarget => return Ok(self.enter_next_target(deps, recite_tape)?),
-            RepairPhase::FetchTargetContainer {
-                container_id,
-                sub,
-                needed_by,
-            } => self.step_container_fetch(
-                deps,
-                ContainerFetchKind::Target {
-                    container_id,
-                    sub,
-                    needed_by,
-                },
-                incoming,
-                warmed_users,
-            )?,
             RepairPhase::InspectTarget(target) => {
                 self.inspect_target(deps, target)?;
                 None
             }
-            RepairPhase::FetchStaleLevelContainer(state) => self.step_container_fetch(
-                deps,
-                ContainerFetchKind::StaleLevel(state),
-                incoming,
-                warmed_users,
-            )?,
             RepairPhase::PlanRekey {
                 target,
                 level,

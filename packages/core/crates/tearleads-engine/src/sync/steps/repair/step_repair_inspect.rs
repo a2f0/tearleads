@@ -17,7 +17,7 @@ use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRe
 use crate::sync::steps::repair::step_repair_people::{Level, NeededBy};
 use crate::sync::steps::repair::step_repair_post::RefreshRecipientsState;
 use crate::sync::steps::repair::step_repair_targets::{
-    FetchStaleLevelState, RefetchFolderState, RepairStepError, classify_rekey_error,
+    ContainerFetchPhase, RepairStepError, classify_rekey_error,
 };
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 
@@ -28,7 +28,7 @@ impl RepairDocumentAncestorsStep {
         mut target: Box<TargetRepairState>,
     ) -> Result<(), SyncError> {
         let target_ref = VerifiedContainerProjectionRef::from_verified(&target.projection);
-        if let Some(person) = self.person_to_ask(deps, [target_ref])? {
+        if let Some(person) = self.person_to_ask_target(deps, target_ref)? {
             self.ask(deps, person, RepairPhase::InspectTarget(target));
             return Ok(());
         }
@@ -40,13 +40,7 @@ impl RepairDocumentAncestorsStep {
             }
         };
         if !target.refetched && !stale.newer_group_keys.is_empty() {
-            self.phase = RepairPhase::RefetchFolder(RefetchFolderState {
-                known: stale.newer_group_keys,
-                sub: Box::new(FetchVerifiedProjectionStep::container(
-                    target.container_id.clone(),
-                )),
-                target,
-            });
+            self.phase = ContainerFetchPhase::refetch_folder(target, stale.newer_group_keys);
             return Ok(());
         }
         let Some(level) = self.next_level(deps, &target, &stale.container_ids) else {
@@ -78,11 +72,7 @@ impl RepairDocumentAncestorsStep {
                 level,
             }
         } else {
-            RepairPhase::FetchStaleLevelContainer(FetchStaleLevelState {
-                target,
-                sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
-                level,
-            })
+            ContainerFetchPhase::stale_level(target, level)
         };
         Ok(())
     }

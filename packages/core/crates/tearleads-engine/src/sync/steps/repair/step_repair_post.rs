@@ -28,7 +28,7 @@ use crate::sync::steps::repair::step_repair_carried::{
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::repair::step_repair_people::{Level, PeopleForAKey};
 use crate::sync::steps::repair::step_repair_targets::{
-    FetchStaleLevelState, RepairStepError, classify_rekey_error,
+    ContainerFetchPhase, RepairStepError, classify_rekey_error,
 };
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response,
@@ -347,11 +347,7 @@ impl RepairDocumentAncestorsStep {
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => return Err(err),
         }
-        self.phase = RepairPhase::FetchStaleLevelContainer(FetchStaleLevelState {
-            sub: Box::new(FetchVerifiedProjectionStep::container(ctx.level.id.clone())),
-            target: ctx.target,
-            level: ctx.level,
-        });
+        self.phase = ContainerFetchPhase::stale_level(ctx.target, ctx.level);
         Ok(None)
     }
 

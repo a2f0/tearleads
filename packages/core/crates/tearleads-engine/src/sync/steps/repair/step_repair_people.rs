@@ -132,12 +132,7 @@ impl RepairPhase {
     /// What it means if this phase fails. Only what is done for people alone may fail.
     pub(super) fn on_failure(&self) -> OnFailure {
         match self {
-            Self::FetchTargetContainer { needed_by, .. } => {
-                needed_by.on_failure(OnFailure::KeepKeysHere)
-            }
-            Self::FetchStaleLevelContainer(state) => {
-                state.level.needed_by.on_failure(OnFailure::KeepKeys)
-            }
+            Self::FetchContainer(fetch) => fetch.kind.on_failure(),
             Self::PlanRekey { level, .. } => level.needed_by.on_failure(OnFailure::KeepKeysHere),
             Self::RefreshRecipients(state) => {
                 state.level.needed_by.on_failure(OnFailure::KeepKeysHere)
@@ -154,7 +149,6 @@ impl RepairPhase {
             }
             Self::FindTargets { .. }
             | Self::RefetchDocument { .. }
-            | Self::RefetchFolder(_)
             | Self::RefreshGroups { .. }
             | Self::AskPerson { .. }
             | Self::NextTarget
@@ -200,20 +194,21 @@ impl TargetRepairState {
 }
 
 impl RepairDocumentAncestorsStep {
-    /// Whom to read next before the folders of the verified `paths` are compared. Nobody once
-    /// the write has asked enough.
-    pub(super) fn person_to_ask<'p, P: StepPorts>(
+    /// Whom to read next before comparing a single verified container `target`.
+    pub(super) fn person_to_ask_target<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        paths: impl IntoIterator<Item = ContainerProjRef<'p>>,
+        target: ContainerProjRef<'_>,
     ) -> Result<Option<PersonToRead>, SyncError> {
         let now_ms = deps.env.now_ms;
         if !self.spent.may_ask(now_ms) {
             return Ok(None);
         }
-        let raw = paths.into_iter().map(ContainerProjRef::as_value);
-        let people = deps.exec.people_to_read(deps.storage, raw, now_ms)?;
-        Ok(people.into_iter().next())
+        Ok(deps
+            .exec
+            .people_to_read(deps.storage, [target.as_value()], now_ms)?
+            .into_iter()
+            .next())
     }
 
     /// Reads `person`, and goes on with `then`, which looks for the next one.

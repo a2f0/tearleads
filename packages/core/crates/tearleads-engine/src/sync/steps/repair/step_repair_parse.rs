@@ -63,17 +63,9 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
         self,
         subject_type: &'static str,
     ) -> impl Iterator<Item = &'a str> {
-        let grants = self
-            .0
-            .get("path")
-            .and_then(Value::as_array)
-            .and_then(|path| path.last())
-            .and_then(|bundle| bundle.pointer("/state/directGrants"))
-            .and_then(Value::as_array);
-        grants.into_iter().flatten().filter_map(move |grant| {
-            let field = |name| grant.get(name).and_then(Value::as_str);
-            (field("subjectType") == Some(subject_type)).then(|| field("subjectId"))?
-        })
+        leaf_direct_grants(self.0)
+            .iter()
+            .filter_map(move |grant| grant_subject_id(grant, subject_type))
     }
 
     /// Returns the device head hash named for `user_id` on this projection, if any.
@@ -128,6 +120,24 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
     }
 }
 
+#[inline(never)]
+fn leaf_direct_grants(projection: &Value) -> &[Value] {
+    projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|path| path.last())
+        .and_then(|bundle| bundle.pointer("/state/directGrants"))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+#[inline(never)]
+fn grant_subject_id<'a>(grant: &'a Value, subject_type: &str) -> Option<&'a str> {
+    (grant.get("subjectType").and_then(Value::as_str) == Some(subject_type))
+        .then(|| grant.get("subjectId").and_then(Value::as_str))?
+}
+
+#[inline(never)]
 fn bundle_grants_direct_write(bundle: &Value, author: &str) -> bool {
     bundle
         .pointer("/state/directGrants")
