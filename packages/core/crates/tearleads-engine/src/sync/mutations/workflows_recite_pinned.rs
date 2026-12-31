@@ -15,6 +15,9 @@ use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
 use super::super::step_projection_checkpoints::record_keying_security_incident;
+use super::ack_verify::ContainerMutationAckWire;
+use super::codec::workflows_parse::{PinnedManifestBundle, build_synth_recite_projection};
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
     classify_container_mutation_http_error,
@@ -24,6 +27,14 @@ use super::workflows_move_recite::{
     commit_best_effort_recite_ack, is_ignorable_recite_http_error, plan_best_effort_recite,
 };
 use crate::sync::proj::projections_citations::complete_served_access_manifest_bundle;
+
+/// Scope and step-budget options for pinned descendant recitation passes.
+pub(super) struct PinnedReciteScope<'a> {
+    pub(super) organization_id: &'a str,
+    pub(super) ancestor_ids: &'a [String],
+    pub(super) skip_subtree: Option<&'a str>,
+    pub(super) reserve_steps: usize,
+}
 
 /// Deduplicated container IDs mutated by `ack` (primary + carried rekeys) in commit order.
 #[must_use]
@@ -42,7 +53,7 @@ fn load_pinned_container_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     container_id: &str,
-) -> Result<Option<Value>, SyncError> {
+) -> Result<Option<PinnedManifestBundle>, SyncError> {
     let Some(cp) =
         get_access_manifest_checkpoint(storage, "container", organization_id, container_id)?
     else {
@@ -58,37 +69,9 @@ fn load_pinned_container_bundle<S: StoragePort + ?Sized>(
     };
     let raw: Value = serde_json::from_str(&row.bundle_json)
         .map_err(|e| SyncError::Protocol(format!("corrupt cached manifest bundle: {e}")))?;
-    complete_served_access_manifest_bundle(&raw).map(Some)
-}
-
-fn bundle_state_str<'a>(bundle: &'a Value, field: &str) -> Option<&'a str> {
-    bundle.get("state")?.get(field)?.as_str()
-}
-
-fn leaf_already_cites_ancestors(path_bundles: &[Value]) -> bool {
-    let (Some((leaf, ancestors)), Some(parent)) = (
-        path_bundles.split_last(),
-        path_bundles
-            .len()
-            .checked_sub(2)
-            .and_then(|i| path_bundles.get(i)),
-    ) else {
-        return false;
-    };
-    if bundle_state_str(leaf, "parentContainerId") != bundle_state_str(parent, "containerId") {
-        return false;
-    }
-    let Some(deps) = leaf
-        .pointer("/event/event/dependencyManifestHashes")
-        .and_then(Value::as_array)
-    else {
-        return false;
-    };
-    ancestors.iter().all(|anc| {
-        anc.get("manifestHash")
-            .and_then(Value::as_str)
-            .is_some_and(|mh| deps.iter().any(|d| d.as_str() == Some(mh)))
-    })
+    complete_served_access_manifest_bundle(&raw)
+        .map(PinnedManifestBundle::from_complete_bundle)
+        .map(Some)
 }
 
 pub(in crate::sync) fn collect_pinned_descendant_recite_candidates<S: StoragePort + ?Sized>(
@@ -176,15 +159,15 @@ pub(in crate::sync) fn build_pinned_descendant_recite_projection<S: StoragePort 
     path_ids: &[String],
     unsynced_snapshot: Option<&[String]>,
 ) -> Result<Option<Value>, SyncError> {
-    let mut path_bundles: Vec<Value> = Vec::with_capacity(path_ids.len());
+    let mut path_bundles: Vec<PinnedManifestBundle> = Vec::with_capacity(path_ids.len());
     for node_id in path_ids {
         let Some(bundle) = load_pinned_container_bundle(storage, organization_id, node_id)? else {
             return Ok(None);
         };
         let expected_parent = path_bundles
             .last()
-            .and_then(|p| bundle_state_str(p, "containerId"));
-        if bundle_state_str(&bundle, "parentContainerId") != expected_parent {
+            .and_then(PinnedManifestBundle::container_id);
+        if bundle.parent_container_id() != expected_parent {
             let unsynced = match unsynced_snapshot {
                 Some(ids) => ids.iter().any(|id| id == node_id),
                 None => has_unsynced_container_structural_intent(storage, node_id)?,
@@ -195,24 +178,11 @@ pub(in crate::sync) fn build_pinned_descendant_recite_projection<S: StoragePort 
         }
         path_bundles.push(bundle);
     }
-    if !leaf_already_cites_ancestors(&path_bundles) {
-        let container_keks: Vec<Value> = path_bundles
-            .iter()
-            .filter_map(|b| {
-                let id = bundle_state_str(b, "containerKeyEpochId").filter(|s| !s.is_empty())?;
-                Some(crate::json_obj! { "containerKeyEpoch": 1, "containerKeyEpochId": id })
-            })
-            .collect();
-        if container_keks.len() == path_bundles.len() {
-            return Ok(Some(crate::json_obj! {
-                "containerId": cid,
-                "organizationId": organization_id,
-                "path": path_bundles,
-                "containerKeks": container_keks,
-            }));
-        }
-    }
-    Ok(None)
+    Ok(build_synth_recite_projection(
+        organization_id,
+        cid,
+        path_bundles,
+    ))
 }
 
 /// Best-effort recitation of locally pinned descendants under `ancestor_ids`
@@ -236,27 +206,20 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    recite_held_pinned_descendants_excluding(
-        storage,
-        client,
-        rng,
+    let scope = PinnedReciteScope {
         organization_id,
         ancestor_ids,
-        None,
-        0,
-        ctx,
-    )
+        skip_subtree: None,
+        reserve_steps: 0,
+    };
+    recite_held_pinned_descendants_excluding(storage, client, rng, &scope, ctx)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn recite_held_pinned_descendants_excluding<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    organization_id: &str,
-    ancestor_ids: &[String],
-    skip_subtree: Option<&str>,
-    reserve_steps: usize,
+    scope: &PinnedReciteScope<'_>,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<Vec<String>, SyncError>
 where
@@ -271,9 +234,9 @@ where
         let fresh = ReciteCandidateSnapshot {
             candidates: collect_pinned_descendant_recite_candidates(
                 storage,
-                organization_id,
-                ancestor_ids,
-                skip_subtree,
+                scope.organization_id,
+                scope.ancestor_ids,
+                scope.skip_subtree,
             )?,
             unsynced_structural_ids: collect_unsynced_structural_ids(storage)?,
         };
@@ -288,13 +251,13 @@ where
         }
         if client
             .remaining_step_budget()
-            .is_some_and(|rem| rem <= reserve_steps)
+            .is_some_and(|rem| rem <= scope.reserve_steps)
         {
             break;
         }
         let Some(synth) = build_pinned_descendant_recite_projection(
             storage,
-            organization_id,
+            scope.organization_id,
             &cid,
             &path_ids,
             Some(&snapshot.unsynced_structural_ids),
@@ -302,7 +265,9 @@ where
         else {
             continue;
         };
-        let Some((endpoint, plan)) = plan_best_effort_recite(rng, &synth, ctx)? else {
+        let Some((endpoint, plan)) =
+            plan_best_effort_recite(rng, ContainerProjectionWire::from_wire(&synth), ctx)?
+        else {
             continue;
         };
         attempted += 1;
@@ -314,7 +279,12 @@ where
             Err(err) if is_ignorable_recite_http_error(&err) => continue,
             Err(err) => return Err(err),
         };
-        let _ = commit_best_effort_recite_ack(storage, &plan, &resp, ctx.now_iso)?;
+        let _ = commit_best_effort_recite_ack(
+            storage,
+            &plan,
+            ContainerMutationAckWire::from_wire(&resp),
+            ctx.now_iso,
+        )?;
         recited.push(cid);
     }
     Ok(recited)
@@ -342,27 +312,20 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    recite_pinned_descendants_best_effort_excluding(
-        storage,
-        client,
-        rng,
+    let scope = PinnedReciteScope {
         organization_id,
-        changed,
-        None,
-        0,
-        ctx,
-    )
+        ancestor_ids: changed,
+        skip_subtree: None,
+        reserve_steps: 0,
+    };
+    recite_pinned_descendants_best_effort_excluding(storage, client, rng, &scope, ctx)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn recite_pinned_descendants_best_effort_excluding<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    organization_id: &str,
-    changed: &[String],
-    skip_subtree: Option<&str>,
-    reserve_steps: usize,
+    scope: &PinnedReciteScope<'_>,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<Vec<String>, SyncError>
 where
@@ -371,22 +334,12 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if changed.is_empty() {
+    if scope.ancestor_ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut failure = None;
     let recited = run_in_savepoint(storage, "recite_below_change", |tx| {
-        recite_held_pinned_descendants_excluding(
-            tx,
-            client,
-            rng,
-            organization_id,
-            changed,
-            skip_subtree,
-            reserve_steps,
-            ctx,
-        )
-        .map_err(|err| {
+        recite_held_pinned_descendants_excluding(tx, client, rng, scope, ctx).map_err(|err| {
             let undone = if err.is_storage_full() {
                 RepoError::Storage(tearleads_client::ports::PortError::StorageFull(
                     err.to_string(),
@@ -407,8 +360,8 @@ where
                 Some(client.api_origin()),
                 "container.recite",
                 "container",
-                changed.first().map(String::as_str),
-                Some(organization_id),
+                scope.ancestor_ids.first().map(String::as_str),
+                Some(scope.organization_id),
                 &err,
                 ctx.now_iso,
             );

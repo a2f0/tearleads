@@ -36,7 +36,7 @@ impl VerifiedWriterProjection {
         ctx: &ContainerMutationContext<'_>,
         raw: Value,
     ) -> Result<Self, SyncError> {
-        ctx.accept(storage, &raw)?;
+        ctx.accept(storage, ContainerProjectionWire::from_wire(&raw))?;
         Ok(Self(raw))
     }
 
@@ -165,6 +165,12 @@ impl VerifiedWriterProjection {
     #[must_use]
     pub const fn as_value(&self) -> &Value {
         &self.0
+    }
+
+    /// Borrows the verified projection as a typed [`ContainerProjectionWire`].
+    #[must_use]
+    pub const fn as_wire(&self) -> ContainerProjectionWire<'_> {
+        ContainerProjectionWire::from_wire(&self.0)
     }
 
     /// Consumes this wrapper and returns the underlying verified projection JSON.

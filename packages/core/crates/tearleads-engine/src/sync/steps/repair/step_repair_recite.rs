@@ -176,7 +176,7 @@ impl ReciteDescendantsStep {
                 match commit_best_effort_recite_ack(
                     deps.storage,
                     &in_flight.plan,
-                    &resp,
+                    crate::sync::mutations::ContainerMutationAckWire::from_wire(&resp),
                     deps.env.now_iso,
                 ) {
                     Ok(persisted) => {
@@ -232,7 +232,11 @@ impl ReciteDescendantsStep {
         let Some((endpoint, plan)) =
             deps.exec
                 .with_org_mutation_context(&author, deps.env.now_iso, |ctx, _| {
-                    plan_best_effort_recite(deps.rng, &synth, ctx)
+                    plan_best_effort_recite(
+                        deps.rng,
+                        crate::sync::mutations::ContainerProjectionWire::from_wire(&synth),
+                        ctx,
+                    )
                 })?
         else {
             return Ok(None);

@@ -197,7 +197,7 @@ where
     C: BulkCryptoPort + ?Sized,
 {
     let rot_input = ctx.rotation_input(
-        projection.as_value(),
+        projection.as_wire(),
         None,
         checkpoints,
         &plan_state.temp_keks,

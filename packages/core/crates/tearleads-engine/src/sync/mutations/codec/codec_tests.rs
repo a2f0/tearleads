@@ -254,11 +254,123 @@ fn wraps_parse_enforces_path_kek_match_and_state_array_preserves_non_arrays() {
     });
     let leaf = read_projection_leaf(&non_array_grants).unwrap();
     assert_eq!(
-        leaf.state_array_or_raw("directGrants"),
+        leaf.state_field_or_empty_array("directGrants"),
         json!("not-an-array")
     );
     assert_eq!(
-        leaf.state_array_or_raw("referencedPrincipalHeads"),
+        leaf.state_field_or_empty_array("referencedPrincipalHeads"),
         json!([])
     );
+}
+
+#[test]
+fn build_container_recite_plan_rejects_non_array_state_fields() {
+    use tearleads_core::canonical::StringMap;
+
+    use crate::sync::mutations::plan_move_recite::build_container_recite_plan;
+    use crate::sync::mutations::projection_verify::ContainerProjectionWire;
+    use crate::sync::tests::sync_container_stale_projection_helpers::folder_in;
+    use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
+    use crate::test_support::TestRng;
+
+    let mut rng = TestRng(191);
+    let alice = UserActor::new(&mut rng, "org-1", "alice", "dev-a");
+    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+    let base_child = folder_in(&mut rng, &root.writer_projection, "ctr-child", &alice);
+    for field in [
+        "directGrants",
+        "referencedPrincipalHeads",
+        "referencedUserDeviceHeads",
+    ] {
+        let mut child = base_child.clone();
+        child["path"][1]["state"][field] = json!("not-an-array");
+        let Err(err) = build_container_recite_plan(
+            &mut rng,
+            ContainerProjectionWire::from_wire(&child),
+            &alice.author,
+            &StringMap::new(),
+            "2026-04-01T00:00:00.000Z",
+        ) else {
+            panic!("non-array {field} must be rejected");
+        };
+        assert!(
+            matches!(err, SyncError::Keying(_) | SyncError::Protocol(_)),
+            "expected Keying/Protocol error for non-array {field}, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn workflows_parse_and_wraps_keyring_reject_malformed_inputs() {
+    use super::workflows_parse::{PinnedManifestBundle, build_synth_recite_projection};
+    use crate::sync::mutations::projection_verify::ContainerProjectionWire;
+
+    let empty_keyring_proj = json!({
+        "path": [{ "state": { "containerId": "ctr-1", "containerKeyEpochId": "ke-2", "containerKeyPublicKey": "pk" } }],
+        "containerKeks": [{
+            "containerId": "ctr-1",
+            "containerKeyEpochId": "ke-2",
+            "containerKeyEpoch": 2,
+            "keyring": {
+                "version": 1,
+                "sealingSuite": "",
+                "containerId": "ctr-1",
+                "containerKeyEpochId": "ke-2",
+                "iv": "iv",
+                "sealed": "sealed"
+            }
+        }]
+    });
+    let pair = ContainerProjectionWire::from_wire(&empty_keyring_proj)
+        .parse_kek_path_pairs()
+        .unwrap()
+        .iter()
+        .next()
+        .unwrap()
+        .parse_level()
+        .unwrap();
+    assert!(
+        pair.parse_optional_keyring().is_err(),
+        "empty sealingSuite in keyring must be rejected"
+    );
+
+    let cited_root = PinnedManifestBundle::from_complete_bundle(json!({
+        "manifestHash": "mh-root",
+        "state": { "containerId": "ctr-root", "containerKeyEpochId": "ke-1" }
+    }));
+    let cited_child = PinnedManifestBundle::from_complete_bundle(json!({
+        "manifestHash": "mh-child",
+        "state": {
+            "containerId": "ctr-child",
+            "parentContainerId": "ctr-root",
+            "containerKeyEpochId": "ke-2"
+        },
+        "event": { "event": { "dependencyManifestHashes": ["mh-root"] } }
+    }));
+    assert!(
+        build_synth_recite_projection("org-1", "ctr-child", vec![cited_root, cited_child])
+            .is_none(),
+        "already-cited path should return None"
+    );
+
+    let uncited_root = PinnedManifestBundle::from_complete_bundle(json!({
+        "manifestHash": "mh-root-new",
+        "state": { "containerId": "ctr-root", "containerKeyEpochId": "ke-1" }
+    }));
+    let uncited_child = PinnedManifestBundle::from_complete_bundle(json!({
+        "manifestHash": "mh-child",
+        "state": {
+            "containerId": "ctr-child",
+            "parentContainerId": "ctr-root",
+            "containerKeyEpochId": "ke-2"
+        },
+        "event": { "event": { "dependencyManifestHashes": ["mh-root-old"] } }
+    }));
+    let synth =
+        build_synth_recite_projection("org-1", "ctr-child", vec![uncited_root, uncited_child])
+            .expect("stale citation should produce synthetic recite projection");
+    let synth_wire = ContainerProjectionWire::from_wire(&synth);
+    assert_eq!(synth_wire.path_depth_and_id().unwrap(), (2, "ctr-child"));
+    assert!(synth_wire.path_contains_any(|cid| cid == "ctr-root"));
+    assert!(!synth_wire.path_contains_any(|cid| cid == "ctr-other"));
 }

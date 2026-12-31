@@ -165,7 +165,7 @@ where
             let input =
                 staged
                     .ctx
-                    .rotation_input(rebased.as_value(), None, &checkpoints, &known_keks);
+                    .rotation_input(rebased.as_wire(), None, &checkpoints, &known_keks);
             let next_plan = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
             let _ = known_keks.insert(
                 next_plan.container_key_epoch_id.clone(),

@@ -13,7 +13,7 @@ use super::shared_org_rotation_members::{Progress, admit_recipients};
 use super::shared_org_rotation_refusals::refuse_folder;
 use super::shared_org_rotation_served_folder::VerifiedFolderProjection;
 use crate::sync::mutations::{
-    UserEncryptionTarget, is_missing_projection_signer, missing_projection_signer,
+    SyncLanePorts, UserEncryptionTarget, is_missing_projection_signer, missing_projection_signer,
     recite_held_pinned_descendants, rekey_container,
 };
 use crate::sync::projections::query_container_writer_projections;
@@ -148,13 +148,11 @@ where
         let sink =
             std::cell::RefCell::new(crate::sync::executor::SignedAccessSideEffects::default());
         // It reads the folder again if a folder above it has just changed.
+        let client = self.client.as_sync_client_mut();
+        let mut lane = SyncLanePorts::new(self.storage, client, self.crypto, self.rng, self.held);
         let rekeyed = rekey_container(
-            self.storage,
-            self.client.as_sync_client_mut(),
-            self.crypto,
-            self.rng,
-            self.held,
-            projection.as_value(),
+            &mut lane,
+            projection.as_wire(),
             None,
             &groups.context(self.trust, &targets, self.run, &sink),
             &mut self.effects.new_keks,

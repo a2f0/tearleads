@@ -224,7 +224,14 @@ fn recited(case: &mut Removed, folder: &Value) -> Value {
     let server = Server::of(&[folder], None);
     let sent = case.run(case.lane(), &server, |l| {
         let ctx = l.exec.mutation_context(NOW);
-        recite_container(l.db, l.client, l.rng, folder, &ctx).map(drop)
+        recite_container(
+            l.db,
+            l.client,
+            l.rng,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
+            &ctx,
+        )
+        .map(drop)
     });
     let request = sent.bodies("/recite")[0];
     let event = &request["event"];

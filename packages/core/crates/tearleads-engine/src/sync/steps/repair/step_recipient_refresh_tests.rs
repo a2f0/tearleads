@@ -406,11 +406,13 @@ fn sharing_again_with_a_group_reads_the_state_it_has_now() {
             access_level: "admin",
         };
         share_container(
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held,
+            &mut crate::sync::mutations::SyncLanePorts::new(
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                ports.rng,
+                ports.held,
+            ),
             "ctr-team",
             folder.clone(),
             &recipient,

@@ -145,13 +145,17 @@ fn revoke_bob(world_rng: &mut TestRng, alice: &UserActor, bob: &UserActor, proj:
     });
     let clock = FixedClock(1_000);
     let mut client = authed_mock_client(&mut http, &clock);
-    revoke_container(
+    let mut held = HeldProjectionCitations::default();
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(
         &mut db,
         &mut client,
         &PureRustBulkCrypto,
         world_rng,
-        &mut HeldProjectionCitations::default(),
-        proj,
+        &mut held,
+    );
+    revoke_container(
+        &mut lane,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(proj),
         "user",
         "bob",
         &ctx,
@@ -297,6 +301,7 @@ pub(crate) fn run(
     let known: &mut StringMap<Zeroizing<[u8; 32]>> = &mut StringMap::new();
     let aes = &PureRustBulkCrypto;
     let client = &mut authed_mock_client(&mut http, &clock);
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(db, client, aes, rng, held);
     let result = match op {
         Op::Share(p) => {
             let id = p["containerId"].as_str().unwrap();
@@ -305,40 +310,49 @@ pub(crate) fn run(
                 access_level: "read",
             };
             let p = p.clone();
-            share_container(db, client, aes, rng, held, id, p, &carol, None, &ctx, known).map(drop)
+            share_container(&mut lane, id, p, &carol, None, &ctx, known).map(drop)
         }
-        Op::Rekey(p) => rekey_container(db, client, aes, rng, held, p, None, &ctx, known).map(drop),
-        Op::Revoke(p) => {
-            revoke_container(db, client, aes, rng, held, p, "user", "bob", &ctx, known).map(drop)
-        }
-        Op::Move(p, to) => {
-            move_container(db, client, aes, rng, held, p, to, false, &ctx, known).map(drop)
-        }
-        Op::ReplayMove(id, to) => {
-            replay_move_container(db, client, aes, rng, held, id, to, &ctx, known).map(drop)
-        }
-        Op::Create(p) => create_container(
-            db,
-            client,
-            aes,
-            rng,
-            held,
-            p.clone(),
-            Some("ctr-new"),
-            Some("meta-new"),
+        Op::Rekey(p) => rekey_container(
+            &mut lane,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(p),
             None,
-            &[],
             &ctx,
             known,
         )
         .map(drop),
+        Op::Revoke(p) => revoke_container(
+            &mut lane,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(p),
+            "user",
+            "bob",
+            &ctx,
+            known,
+        )
+        .map(drop),
+        Op::Move(p, to) => move_container(
+            &mut lane,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(p),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(to),
+            false,
+            &ctx,
+            known,
+        )
+        .map(drop),
+        Op::ReplayMove(id, to) => replay_move_container(&mut lane, id, to, &ctx, known).map(drop),
+        Op::Create(p) => {
+            let spec = crate::sync::mutations::CreateContainerSpec {
+                container_id: Some("ctr-new"),
+                metadata_document_id: Some("meta-new"),
+                system_slot: None,
+                initial_group_grants: &[],
+            };
+            create_container(&mut lane, p.clone(), &spec, &ctx, known).map(drop)
+        }
         Op::RepairForDocument(id) => {
             let ids = [id.to_owned()];
             let document = json!({ "authorizingContainerPaths": [] });
-            let mut lane_ports =
-                crate::sync::mutations::SyncLanePorts::new(db, client, aes, rng, held);
             repair_document_ancestors_standalone(
-                &mut lane_ports,
+                &mut lane,
                 crate::sync::mutations::DocumentProjectionWire::from_wire(&document),
                 Some(&ids),
                 &ctx,

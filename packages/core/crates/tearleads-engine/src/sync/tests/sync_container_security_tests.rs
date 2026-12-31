@@ -300,14 +300,13 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     {
         let mut cu = authed_mock_client(&mut http_unused, &clock);
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
+            &mut db, &mut cu, &crypto, &mut rng, &mut held,
+        );
         assert!(matches!(
             rekey_container(
-                &mut db,
-                &mut cu,
-                &crypto,
-                &mut rng,
-                &mut held,
-                &forged_root,
+                &mut lane,
+                ContainerProjectionWire::from_wire(&forged_root),
                 None,
                 &ctx,
                 &mut known_keks,
@@ -320,18 +319,11 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
         DynamicMockHttp::new(move |_| encode_container_query_response(&[&fr_replay]));
     {
         let mut cr = authed_mock_client(&mut http_replay, &clock);
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
+            &mut db, &mut cr, &crypto, &mut rng, &mut held,
+        );
         assert!(matches!(
-            replay_move_container(
-                &mut db,
-                &mut cr,
-                &crypto,
-                &mut rng,
-                &mut held,
-                "ctr-root",
-                "ctr-dest",
-                &ctx,
-                &mut known_keks,
-            ),
+            replay_move_container(&mut lane, "ctr-root", "ctr-dest", &ctx, &mut known_keks),
             Err(SyncError::Keying(_) | SyncError::Crypto(_))
         ));
     }

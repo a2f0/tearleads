@@ -119,9 +119,8 @@ fn delete_for_good(
         let selection = selection_for_remote_purge(l.db, folder, false)?;
         let run = PurgeRun::new(selection.unwrap());
         let aes = &PureRustBulkCrypto;
-        outcome = Some(purge_container_tree_remote(
-            l.exec, l.db, l.client, aes, l.rng, l.held, &run, 24, NOW,
-        )?);
+        let mut ports = crate::sync::MutationPorts::new(l.exec, l.db, l.client, aes, l.rng, l.held);
+        outcome = Some(purge_container_tree_remote(&mut ports, &run, 24, NOW)?);
         Ok(())
     });
     (sent, outcome)

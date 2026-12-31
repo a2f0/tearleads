@@ -151,12 +151,15 @@ where
             &recipient.user_id,
             share_folder.access.as_str(),
         ) {
-            let _ = share_container(
+            let mut lane = crate::sync::mutations::SyncLanePorts::new(
                 storage,
                 sync_client,
                 crypto,
                 rng,
                 held_citations,
+            );
+            let _ = share_container(
+                &mut lane,
                 &folder_id,
                 folder_proj,
                 &ContainerShareRecipient::User {

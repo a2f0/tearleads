@@ -228,13 +228,16 @@ pub fn run_catchup_access_propagation_below_root_scenario(provision: &ProvisionD
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let _ = revoke_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
             &mut alice.rng,
             alice.engine.held_citations_mut(),
-            &proj,
+        );
+        let _ = revoke_container(
+            &mut lane,
+            tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(&proj),
             "user",
             &provision.bob.user_id,
             &ctx,

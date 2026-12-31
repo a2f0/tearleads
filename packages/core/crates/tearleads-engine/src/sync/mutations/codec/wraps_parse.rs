@@ -2,11 +2,15 @@
 //! stale-level/folder inspection, ancestor repair, and create adoption
 //! (`sync/mutations/{wraps,wraps_access,stale_levels,stale_document_folders,ancestor_repair,create_adoption*}.rs`).
 
+use std::fmt;
+
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use super::plan_parse::parse_kek_keyring_wire;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek::ContainerKekKeyringWire;
+use crate::sync::documents::document_stale_heal_parse::req_positive_u32;
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::folders::folder_group_keys::NewerGroupKeys;
 use crate::sync::folders::folder_key_parse::{
@@ -20,11 +24,37 @@ use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 /// Borrowed wire view over a slice of verified container projections.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::sync) struct ContainerProjectionSliceWire<'a>(&'a [Value]);
+pub struct ContainerProjectionSliceWire<'a>(&'a [Value]);
+
+impl fmt::Debug for ContainerProjectionSliceWire<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ContainerProjectionSliceWire")
+            .field(&self.0.len())
+            .finish()
+    }
+}
 
 impl<'a> ContainerProjectionSliceWire<'a> {
+    /// Wraps a borrowed slice of container projection JSON values.
+    #[must_use]
+    pub const fn from_slice(raw: &'a [Value]) -> Self {
+        Self(raw)
+    }
+
+    /// Number of projections in this slice.
+    #[must_use]
+    pub const fn len(self) -> usize {
+        self.0.len()
+    }
+
+    /// Returns `true` when this slice contains no projections.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Iterates every container projection in this slice as a [`ContainerProjectionWire`].
-    pub(in crate::sync) fn iter(
+    pub fn iter(
         self,
     ) -> std::iter::Map<std::slice::Iter<'a, Value>, fn(&'a Value) -> ContainerProjectionWire<'a>>
     {
@@ -70,14 +100,12 @@ impl<'a> RawKekPathPairWire<'a> {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| SyncError::protocol("KEK level missing containerKeyEpochId"))?;
-        let epoch_u64 = self
-            .level
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("KEK level missing positive containerKeyEpoch"))?;
-        let key_epoch = u32::try_from(epoch_u64)
-            .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
+        let key_epoch = req_positive_u32(
+            self.level,
+            "containerKeyEpoch",
+            "KEK level missing positive containerKeyEpoch",
+            "containerKeyEpoch exceeds u32",
+        )?;
         Ok(KekPathLevelWire {
             container_id,
             key_epoch_id,
@@ -163,7 +191,7 @@ impl<'a> KekPathLevelWire<'a> {
         let Some(kr) = self.level.get("keyring").filter(|v| !v.is_null()) else {
             return Ok(None);
         };
-        let wire = parse_kek_keyring_wire_opt(kr).ok_or_else(|| {
+        let wire = parse_kek_keyring_wire(kr).map_err(|_| {
             SyncError::Protocol(format!(
                 "malformed container keyring for {}",
                 self.container_id
@@ -171,17 +199,6 @@ impl<'a> KekPathLevelWire<'a> {
         })?;
         Ok(Some(wire))
     }
-}
-
-fn parse_kek_keyring_wire_opt(val: &Value) -> Option<ContainerKekKeyringWire> {
-    Some(ContainerKekKeyringWire {
-        version: u32::try_from(val.get("version")?.as_u64()?).ok()?,
-        sealing_suite: val.get("sealingSuite")?.as_str()?.to_owned(),
-        container_id: val.get("containerId")?.as_str()?.to_owned(),
-        container_key_epoch_id: val.get("containerKeyEpochId")?.as_str()?.to_owned(),
-        iv: val.get("iv")?.as_str()?.to_owned(),
-        sealed: val.get("sealed")?.as_str()?.to_owned(),
-    })
 }
 
 /// Borrowed wire view over one cited entry in a folder state's `referencedPrincipalHeads`.
