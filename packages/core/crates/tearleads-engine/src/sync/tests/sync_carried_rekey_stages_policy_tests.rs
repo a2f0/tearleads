@@ -75,7 +75,6 @@ impl<'c, H: HttpPort + ?Sized + 'c> PolicyStageDriver<'c> for FakePolicyDriver<'
     fn submit(
         &mut self,
         stage_id: &str,
-        _inline_requests: &[Value],
     ) -> Result<StagedPolicySubmitOutcome<FakeOutcome>, SyncError> {
         match self.actions.pop_front().unwrap() {
             SubmitAction::Commit => Ok(StagedPolicySubmitOutcome::Committed(
@@ -176,13 +175,7 @@ fn run_fake(
         resign_result,
         resigned_calls: Vec::new(),
     };
-    let res = run_staged_policy_commit(
-        &mut driver,
-        "org-1",
-        "grp-1",
-        &[json!({ "d": 1 })],
-        &carried,
-    );
+    let res = run_staged_policy_commit(&mut driver, "org-1", "grp-1", &carried);
     let snapshot = std::mem::take(&mut *log.lock().unwrap());
     (res, snapshot, driver.resigned_calls)
 }

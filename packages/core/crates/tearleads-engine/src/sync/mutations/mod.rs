@@ -10,11 +10,13 @@ pub mod ack_verify;
 pub mod ancestor_repair;
 /// Access event ML-DSA-87 signing and canonical manifest derivation via `tearleads-core`.
 pub mod author;
+mod carried_rekey_parse;
 /// Carried descendant rekey staging wire helpers, bounded chunking, and ack matching.
 pub mod carried_rekey_stages;
 /// Shared `principal_policy` carried-rekey staging driver and partitioning helpers.
 pub mod carried_rekey_stages_policy;
 pub(crate) mod carried_rekey_stages_submit;
+mod carried_rekey_stages_wire;
 /// Carried descendant rekey planning and `409` resubmission (`carriedDescendantRekeys.ts` parity).
 pub mod carried_rekeys;
 /// `container.create` local-intent replay with `#3950` adoption and `#3946` slot holds.
@@ -53,6 +55,7 @@ mod purge_limits;
 pub(in crate::sync) mod stale_document_folders;
 /// Which folders of a path need a new key before anything is sealed below them.
 pub mod stale_levels;
+mod verified_projection;
 /// Wire constants, acknowledgement structs, and `409` conflict parsers.
 pub mod wire_types;
 /// Imperative HTTP + SQLite container create/share/rekey/revoke workflows.
@@ -101,9 +104,9 @@ pub use self::carried_rekey_stages::{
     upload_carried_rekey_stage_chunks,
 };
 pub use self::carried_rekeys::{
-    SubmittedContainerRotation, ancestor_projection, check_unread_people_of_folders,
-    outdated_folder_above, path_container_ids, place_served_descendant,
-    plan_carried_descendant_rekeys, rebase_container_writer_projection, rebase_on_deepest_ancestor,
+    CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection, ancestor_projection,
+    check_served_descendant_placement, check_unread_people_of_folders, outdated_folder_above,
+    path_container_ids, plan_carried_descendant_rekeys, rebase_container_writer_projection,
     submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};

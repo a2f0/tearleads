@@ -80,17 +80,17 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
     plan_rekeys_for_ids(db, &PureRustBulkCrypto, rng, &ctx, &ids, &mut state).unwrap();
 
     let order: Vec<&str> = state
-        .heads
+        .mutations
         .iter()
-        .map(|h| h.container_id.as_str())
+        .map(|m| m.head.container_id.as_str())
         .collect();
     assert_eq!(order, ["ctr-other", "ctr-between", "ctr-bottom"]);
     let sent: Vec<RecordedRequest> = state
-        .requests
+        .mutations
         .into_iter()
-        .map(|body| RecordedRequest {
+        .map(|m| RecordedRequest {
             url: String::new(),
-            body: Some(body),
+            body: Some(m.request),
         })
         .collect();
     let level = between["containerKeks"].as_array().unwrap().last().unwrap();
@@ -317,8 +317,8 @@ fn a_rotation_rekeys_a_folder_whose_member_advanced_within_the_same_key_epoch() 
         &mut state,
     )
     .unwrap();
-    assert_eq!(state.requests.len(), 1);
-    assert!(state.requests[0].to_string().contains(&h2));
+    assert_eq!(state.mutations.len(), 1);
+    assert!(state.mutations[0].request.to_string().contains(&h2));
 }
 
 /// A rotation renews an accessible returned ancestor behind another group's newer key
@@ -415,9 +415,9 @@ fn a_returned_ancestor_gets_a_new_key_before_a_granted_folder_below_it() {
         &mut plan_state,
     )
     .unwrap();
-    assert_eq!(plan_state.requests.len(), 1);
+    assert_eq!(plan_state.mutations.len(), 1);
     assert_eq!(
-        plan_state.requests[0]["keyEpoch"]["parentContainerKeyEpochId"],
+        plan_state.mutations[0].request["keyEpoch"]["parentContainerKeyEpochId"],
         new_parent_epoch
     );
 }
@@ -465,8 +465,13 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
         )
         .unwrap();
         let prev_state = &leaf_bundle(&root)["state"];
-        let ack =
-            ack_from_mutation_request(&plan_state.requests[0], Some(prev_state), None, None, None);
+        let ack = ack_from_mutation_request(
+            &plan_state.mutations[0].request,
+            Some(prev_state),
+            None,
+            None,
+            None,
+        );
         let response = CommittedRotationResponse::from_test_value(
             json!({ "groupPolicy": { "containerMutations": [ack] } }),
         );
@@ -481,6 +486,7 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
         let mut admin_client =
             AdminHttpClient::from_sync_client(authed_mock_client(&mut http, &CLOCK));
         let mut effects = PersonalOrgRotationEffects::default();
+        let committed_heads = plan_state.heads();
         persist_committed_acks(
             &mut world.db,
             &mut admin_client,
@@ -488,7 +494,7 @@ fn persist_committed_acks_isolates_401_429_500_recite_failures() {
             &ctx,
             &CommittedAckContext {
                 organization_id: OrganizationId::new("org-1"),
-                heads: &plan_state.heads,
+                heads: &committed_heads,
                 response: &response,
                 now_iso: NOW_ISO,
             },

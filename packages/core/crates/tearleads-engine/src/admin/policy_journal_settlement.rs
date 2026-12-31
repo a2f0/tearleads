@@ -24,11 +24,39 @@ use super::personal_org_rotation_remat::{
 use super::personal_org_rotation_trust::load_org_and_descriptor;
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_journal::{
-    AuthoredPrincipalMutation, PrincipalMutationJournalScope, is_known_initial_refusal,
-    open_principal_mutation, principal_mutation_journal_scope_id,
+    AuthoredPrincipalMutation, JournalSubmitOutcome, PrincipalMutationJournalScope,
+    is_known_initial_refusal, open_principal_mutation, principal_mutation_journal_scope_id,
 };
 use super::policy_mutations::compute_authored_policy_head;
 use crate::sync::SyncError;
+use crate::sync::mutations::carried_rekey_stages::{
+    parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
+};
+use crate::sync::mutations::carried_rekey_stages_policy::StagedPolicySubmitOutcome;
+
+/// Classifies a [`JournalSubmitOutcome`] into a [`StagedPolicySubmitOutcome`],
+/// parsing any coded `409` carried-rekey stage conflict and whether best-effort
+/// stage abandonment must be skipped.
+#[must_use]
+pub fn staged_policy_outcome_of(
+    outcome: JournalSubmitOutcome,
+) -> StagedPolicySubmitOutcome<JournalSubmitOutcome> {
+    match outcome {
+        JournalSubmitOutcome::Committed { .. } => StagedPolicySubmitOutcome::Committed(outcome),
+        JournalSubmitOutcome::OutcomeUnknown { .. } => {
+            StagedPolicySubmitOutcome::OutcomeUnknown(outcome)
+        }
+        JournalSubmitOutcome::InitialRefusal { ref error } => {
+            let conflict = parse_carried_rekey_stage_conflict(error).ok().flatten();
+            let skip_abandon = should_skip_stage_abandon(error);
+            StagedPolicySubmitOutcome::InitialRefusal {
+                outcome,
+                conflict,
+                skip_abandon,
+            }
+        }
+    }
+}
 
 /// Whether the server refused a change that was sent again, and did not only fail to answer.
 #[must_use]
