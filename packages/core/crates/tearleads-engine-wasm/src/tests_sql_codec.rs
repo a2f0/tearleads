@@ -427,6 +427,7 @@ fn host_callbacks_carry_sql_and_blobs_through_the_binary_frames()
     ));
 
     // Also verify end-to-end stateful RPC dispatch through FramedEngineHost into tearleads-runtime.
+    let _ = exec("DROP TABLE t", vec![])?;
     let mut state = WasmEngineState::new();
     let req = RpcRequest {
         method: "tearleads.engine.v1.EngineSystemService/MigrateSchema".to_owned(),
