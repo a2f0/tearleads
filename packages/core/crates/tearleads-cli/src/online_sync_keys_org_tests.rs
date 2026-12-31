@@ -32,7 +32,7 @@ use tearleads_host::targets::TargetName;
 
 use crate::cmd_seed_roster::load_roster_recipient_checkpoints;
 use crate::error::CliError;
-use crate::online_sync_keys::CliSyncSession;
+use crate::online_sync_keys::{CliSyncSession, SignerKeyQuery};
 use crate::online_sync_keys_tests::{
     D1_ID, NOW_ISO, PEER_UID, ScriptedHttp, TEST_ORIGIN, ThreeStepChainFixture,
     build_three_step_chain, make_authed_client, peer_routes,
@@ -65,10 +65,12 @@ fn resolve_signer_key_isolates_org_observed_identities_across_orgs() {
                 .resolve_signer_key(
                     store.db_mut(),
                     &mut client,
-                    ORG_EVIL,
-                    PEER_UID,
-                    &fx_evil.signer(D1_ID, 0),
-                    &fx_evil.d1_fp,
+                    SignerKeyQuery::new(
+                        ORG_EVIL,
+                        PEER_UID,
+                        &fx_evil.signer(D1_ID, 0),
+                        &fx_evil.d1_fp
+                    ),
                     NOW_ISO,
                 )
                 .unwrap(),
@@ -86,10 +88,12 @@ fn resolve_signer_key_isolates_org_observed_identities_across_orgs() {
                 .resolve_signer_key(
                     store.db_mut(),
                     &mut client,
-                    ORG_GOOD,
-                    PEER_UID,
-                    &fx_good.signer(D1_ID, 0),
-                    &fx_good.d1_fp,
+                    SignerKeyQuery::new(
+                        ORG_GOOD,
+                        PEER_UID,
+                        &fx_good.signer(D1_ID, 0),
+                        &fx_good.d1_fp
+                    ),
                     NOW_ISO,
                 )
                 .unwrap(),
@@ -99,10 +103,12 @@ fn resolve_signer_key_isolates_org_observed_identities_across_orgs() {
         let evil_in_good = session.resolve_signer_key(
             store.db_mut(),
             &mut client,
-            ORG_GOOD,
-            PEER_UID,
-            &fx_evil.signer(D1_ID, 0),
-            &fx_evil.d1_fp,
+            SignerKeyQuery::new(
+                ORG_GOOD,
+                PEER_UID,
+                &fx_evil.signer(D1_ID, 0),
+                &fx_evil.d1_fp,
+            ),
             NOW_ISO,
         );
         assert!(matches!(

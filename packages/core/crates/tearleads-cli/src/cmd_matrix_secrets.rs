@@ -27,12 +27,12 @@ use crate::secrets::{
     MatrixSecretsOutputFile, MatrixSecretsOutputFolder, MatrixSecretsTree,
 };
 use crate::sync_transfer::{
-    api_label, collect_export_subtree, partial_restore_error, plural, resolve_personal_account,
-    select_export_folder, unique_folder_name,
+    ResolvePersonalAccountParams, api_label, collect_export_subtree, partial_restore_error, plural,
+    resolve_personal_account, select_export_folder, unique_folder_name,
 };
-use crate::sync_transfer_doc_create::create_restored_documents;
+use crate::sync_transfer_doc_create::{RestoreDocumentsParams, create_restored_documents};
 use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_subtree_documents};
-use crate::sync_transfer_folders::create_restore_folders;
+use crate::sync_transfer_folders::{RestoreFolderTree, create_restore_folders};
 use crate::trace::Tracer;
 
 const DEFAULT_FOLDER_NAME: &str = "matrix-secrets";
@@ -70,11 +70,13 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
                 &mut store,
                 client,
                 rng,
-                auth,
-                &cred.derived,
-                global.org.as_deref(),
-                "restore-matrix-secrets",
-                &now_iso,
+                ResolvePersonalAccountParams::new(
+                    auth,
+                    &cred.derived,
+                    global.org.as_deref(),
+                    "restore-matrix-secrets",
+                    &now_iso,
+                ),
                 tracer,
             )?;
             let base_name = [folder_name_override, Some(tree.root.name.as_str())]
@@ -97,16 +99,11 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
                     &mut store,
                     client,
                     rng,
-                    &folder_name,
-                    &tree.root,
-                    &|f: &MatrixSecretsFolder| f.folders.as_slice(),
-                    &|f: &MatrixSecretsFolder| {
-                        let t = f.name.trim();
-                        if t.is_empty() {
-                            UNNAMED_FOLDER.to_owned()
-                        } else {
-                            t.to_owned()
-                        }
+                    &RestoreFolderTree {
+                        root_name: &folder_name,
+                        root_source: &tree.root,
+                        children_of: |f: &MatrixSecretsFolder| f.folders.as_slice(),
+                        child_name_of: matrix_folder_name,
                     },
                     &now_iso,
                     tracer,
@@ -130,11 +127,13 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
                     &mut store,
                     client,
                     rng,
-                    &docs,
-                    "file",
-                    &restore_folder_id,
-                    "tearleads.matrix-secrets",
-                    &now_iso,
+                    &RestoreDocumentsParams {
+                        documents: &docs,
+                        noun: "file",
+                        restore_folder_id: &restore_folder_id,
+                        scope: "tearleads.matrix-secrets",
+                        now_iso: &now_iso,
+                    },
                     tracer,
                 )?;
                 Ok(restore_folder_id)
@@ -148,6 +147,15 @@ pub(crate) fn run_restore_matrix_secrets<K: KeychainBackend, F: HttpPortFactory,
     store.close_now();
     let (folder_id, folder_name) = result?;
     report_restore(io, global, &tree, &folder_id, &folder_name)
+}
+
+fn matrix_folder_name(folder: &MatrixSecretsFolder) -> String {
+    let trimmed = folder.name.trim();
+    if trimmed.is_empty() {
+        UNNAMED_FOLDER.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 #[derive(Default)]
@@ -286,11 +294,13 @@ pub(crate) fn run_export_matrix_secrets<K: KeychainBackend, F: HttpPortFactory, 
                 &mut store,
                 client,
                 rng,
-                auth,
-                &cred.derived,
-                global.org.as_deref(),
-                "export-matrix-secrets",
-                &now_iso,
+                ResolvePersonalAccountParams::new(
+                    auth,
+                    &cred.derived,
+                    global.org.as_deref(),
+                    "export-matrix-secrets",
+                    &now_iso,
+                ),
                 tracer,
             )?;
             let top = select_export_folder(

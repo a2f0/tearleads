@@ -22,10 +22,11 @@ use crate::keepass::{
     KeepassGroup, read_keepass_database,
 };
 use crate::sync_transfer::{
-    api_label, partial_restore_error, plural, resolve_personal_account, unique_folder_name,
+    ResolvePersonalAccountParams, api_label, partial_restore_error, plural,
+    resolve_personal_account, unique_folder_name,
 };
-use crate::sync_transfer_doc_create::create_restored_documents;
-use crate::sync_transfer_folders::create_restore_folders;
+use crate::sync_transfer_doc_create::{RestoreDocumentsParams, create_restored_documents};
+use crate::sync_transfer_folders::{RestoreFolderTree, create_restore_folders};
 use crate::trace::Tracer;
 
 const UNNAMED_GROUP: &str = "Untitled group";
@@ -135,11 +136,13 @@ where
         store,
         client,
         rng,
-        upload.auth,
-        upload.derived,
-        upload.requested_org_id,
-        "restore-keepass",
-        upload.now_iso,
+        ResolvePersonalAccountParams::new(
+            upload.auth,
+            upload.derived,
+            upload.requested_org_id,
+            "restore-keepass",
+            upload.now_iso,
+        ),
         upload.tracer,
     )?;
     let base_name =
@@ -153,15 +156,11 @@ where
     let folder_name = unique_folder_name(&base_name, &siblings);
 
     let restore_res = (|| -> Result<(String, usize), CliError> {
-        let groups = create_restore_folders(
-            &mut account,
-            store,
-            client,
-            rng,
-            &folder_name,
-            &upload.database.root,
-            &|g: &KeepassGroup| g.groups.as_slice(),
-            &|g: &KeepassGroup| {
+        let folder_tree = RestoreFolderTree {
+            root_name: &folder_name,
+            root_source: &upload.database.root,
+            children_of: |g: &KeepassGroup| g.groups.as_slice(),
+            child_name_of: |g: &KeepassGroup| {
                 let t = g.name.trim();
                 if t.is_empty() {
                     UNNAMED_GROUP.to_owned()
@@ -169,6 +168,13 @@ where
                     t.to_owned()
                 }
             },
+        };
+        let groups = create_restore_folders(
+            &mut account,
+            store,
+            client,
+            rng,
+            &folder_tree,
             upload.now_iso,
             upload.tracer,
         )?;
@@ -191,11 +197,13 @@ where
             store,
             client,
             rng,
-            &docs,
-            "passcode",
-            &restore_folder_id,
-            "tearleads.keepass",
-            upload.now_iso,
+            &RestoreDocumentsParams {
+                documents: &docs,
+                noun: "passcode",
+                restore_folder_id: &restore_folder_id,
+                scope: "tearleads.keepass",
+                now_iso: upload.now_iso,
+            },
             upload.tracer,
         )?;
         Ok((restore_folder_id, passcodes))

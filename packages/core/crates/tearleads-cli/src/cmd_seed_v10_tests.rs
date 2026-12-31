@@ -619,11 +619,13 @@ mod concurrent_pairing_tests {
                 owner_store.db_mut(),
                 &mut client,
                 &crypto,
-                &fx.owner_derived,
-                USER_ID,
-                ORG_PERSONAL,
-                101,
-                NOW,
+                crate::online_sync_keys::BootstrapSessionParams {
+                    derived: &fx.owner_derived,
+                    own_user_id: USER_ID,
+                    organization_id: ORG_PERSONAL,
+                    own_peer_id: 101,
+                    now_iso: NOW,
+                },
             )
             .unwrap()
         };

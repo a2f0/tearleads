@@ -156,45 +156,6 @@
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
       "biomeIgnore": 1
     },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_external_shares.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_refusals.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_refusals_remote.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_roster.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_v9.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/online_sync_doc_lanes.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-cli/src/online_sync_keys.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/online_sync_lanes.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-cli/src/online_sync_orgs.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-cli/src/sync_transfer.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-cli/src/sync_transfer_doc_create.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/sync_transfer_doc_read.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/sync_transfer_folders.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-engine/src/seed/external_shares.rs": {
       "rustTooManyArguments": 3
     },

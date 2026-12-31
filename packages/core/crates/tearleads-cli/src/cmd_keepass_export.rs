@@ -25,7 +25,8 @@ use crate::keepass::{
 };
 use crate::secrets::write::resolve_abs_path;
 use crate::sync_transfer::{
-    api_label, collect_export_subtree, plural, resolve_personal_account, select_export_folder,
+    ResolvePersonalAccountParams, api_label, collect_export_subtree, plural,
+    resolve_personal_account, select_export_folder,
 };
 use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_subtree_documents};
 use crate::trace::Tracer;
@@ -187,11 +188,13 @@ where
         store,
         client,
         rng,
-        fetch.auth,
-        fetch.derived,
-        fetch.requested_org_id,
-        "export-keepass",
-        fetch.now_iso,
+        ResolvePersonalAccountParams::new(
+            fetch.auth,
+            fetch.derived,
+            fetch.requested_org_id,
+            "export-keepass",
+            fetch.now_iso,
+        ),
         fetch.tracer,
     )?;
     let top = select_export_folder(
