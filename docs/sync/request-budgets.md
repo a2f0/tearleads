@@ -261,7 +261,7 @@ once per start. An install with no newer key sends nothing. A clean check costs
 two reads (`GET /auth/device-states/:userId` and
 `GET /principals/organization/:organizationId/policy`); groups stay local when
 the policy matches stored versions
-([`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/deviceRemovalRotationRetry.test.ts)).
+([`deviceRemovalRotationRetry.test.ts`](../../packages/bob-and-alice/src/scenarios/devices/deviceRemovalRotationRetry.test.ts)).
 
 Sign-in reads devices (and then keys) only when the answer names an unstored
 state. An unanswered removal checks again at 2s, then 10s/20s/40s up to two

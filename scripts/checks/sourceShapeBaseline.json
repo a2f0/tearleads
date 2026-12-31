@@ -53,7 +53,6 @@
     "packages/app-web/scripts": 64,
     "packages/app/src/document-types/shared": 122,
     "packages/app/test/helpers": 108,
-    "packages/bob-and-alice/src/scenarios": 118,
     "packages/client-sdk/src/sqlite/engine-worker": 106,
     "packages/core/crates/tearleads-engine/src/seed": 86,
     "packages/validators/src/operation": 99,
