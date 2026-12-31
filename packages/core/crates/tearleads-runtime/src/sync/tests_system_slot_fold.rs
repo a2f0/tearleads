@@ -20,8 +20,8 @@ use tearleads_engine::seed::deterministic::derive_organization_system_slot;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::ids::{ContainerId, OrganizationId};
 use tearleads_engine::sync::local_root_reconcile::{
-    LocalContainerReconcileInput, LocalReconcileTarget, reconcile_local_container,
-    verify_system_reconciliation_target,
+    LocalContainerReconcileInput, LocalReconcileTarget, parse_container_projection_lineage,
+    reconcile_local_container, verify_system_reconciliation_target,
 };
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
@@ -322,8 +322,9 @@ fn assert_foreign_projection_fails_only_creator_check(
         NOW,
     )
     .expect("two-actor projection must pass cryptographic verification");
+    let lineage = parse_container_projection_lineage(projection);
     let target_err = verify_system_reconciliation_target(
-        projection,
+        &lineage,
         REMOTE_CONTACTS_ID,
         ROOT_ID,
         ORG_ID,

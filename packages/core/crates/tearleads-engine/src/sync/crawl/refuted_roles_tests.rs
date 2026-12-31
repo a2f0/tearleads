@@ -122,7 +122,9 @@ pub(in crate::sync) fn read_head_of(
         "containerId": container_id, "organizationId": "org-1", "parentContainerId": "root",
         "metadataDocumentId": format!("meta-{container_id}"), "systemSlot": slot,
     });
-    confirm_signed_container(db, &state, LATER).unwrap();
+    let parsed =
+        crate::sync::crawl::places::roles_parse::parse_signed_container_state(&state).unwrap();
+    confirm_signed_container(db, &parsed, LATER).unwrap();
 }
 
 /// Commits the signed head of `looks-real`, which gives it the role `slot`.
@@ -441,11 +443,13 @@ fn withdrawal_failure_rolls_back_cleared_role_so_retry_still_withdraws() {
         "containerId": "looks-real", "organizationId": "org-1", "parentContainerId": "root",
         "metadataDocumentId": "meta-looks-real", "systemSlot": serde_json::Value::Null,
     });
-    assert!(confirm_signed_container(&mut db, &state, LATER).is_err());
+    let parsed =
+        crate::sync::crawl::places::roles_parse::parse_signed_container_state(&state).unwrap();
+    assert!(confirm_signed_container(&mut db, &parsed, LATER).is_err());
     let stored = get_container(&mut db, "looks-real").unwrap().unwrap();
     assert_eq!(stored.system_slot.as_deref(), Some(ROLE));
     exec_sql_plain(&mut db, "DROP TRIGGER fail_refuted_insert");
-    confirm_signed_container(&mut db, &state, LATER).unwrap();
+    confirm_signed_container(&mut db, &parsed, LATER).unwrap();
     assert_refuted_intent(&queued_move(&mut db));
     assert_eq!(shown_in(&mut db).as_deref(), Some("notes"));
 }

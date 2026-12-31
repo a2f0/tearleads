@@ -252,20 +252,16 @@ pub(in crate::sync) fn ensure_verified_document_placeholder_projection<S: Storag
     now_iso: &str,
 ) -> Result<bool, SyncError> {
     if app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
-        // The folder was corrected, and its own document is asked for next.
-        if crate::sync::containers::container_roles::names_another_document(
+        let status = crate::sync::containers::container_roles::parse_signed_name_status(
             doc_projection,
             local_id,
             document_id,
-        ) {
+        );
+        // The folder was corrected, and its own document is asked for next.
+        if crate::sync::containers::container_roles::names_another_document(status) {
             return Ok(false);
         }
-        crate::sync::containers::container_roles::require_signed_name(
-            app_kind,
-            local_id,
-            document_id,
-            doc_projection,
-        )?;
+        crate::sync::containers::container_roles::require_signed_name(app_kind, status)?;
         return Ok(true);
     }
     if crate::sync::runner::executor_doc_adopt_move::is_superseded_doc_row(

@@ -11,15 +11,21 @@
 //! shared organization that they founded too, so the root must also belong to a
 //! personal organization (`require_personal_root`, which the folds call).
 
-use serde_json::Value;
 use tearleads_client::repos::containers::VerifiedSessionRoot;
-use tearleads_core::canonical::StringSet;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::auth::derive_registration_organization_id;
 use crate::sync::SyncError;
 pub(crate) use crate::sync::crawl::local_root_reconcile_fold::{FoldTarget, fold_local_container};
 pub use crate::sync::crawl::local_root_reconcile_fold::{
     reconcile_local_container, reconcile_local_container_in_tx,
+};
+pub(crate) use crate::sync::crawl::places::lineage_parse::{
+    ContainerLineageBundle, parse_container_lineage_bundle, parse_lineage_bundle_map,
+    parse_lineage_bundle_ref_map,
+};
+pub use crate::sync::crawl::places::lineage_parse::{
+    VerifiedContainerProjectionLineage, parse_container_projection_lineage,
 };
 use crate::sync::ids::{ContainerId, OrganizationId};
 
@@ -60,77 +66,41 @@ pub struct LocalContainerReconcileInput<'a> {
 
 const MAX_CREATE_LINEAGE_STEPS: usize = 2048;
 
-pub(crate) fn collect_projection_bundles_by_hash(
-    projection: &Value,
-) -> tearleads_core::canonical::StringMap<&Value> {
-    let mut by_hash = tearleads_core::canonical::StringMap::new();
-    if let Some(path) = projection.get("path").and_then(Value::as_array) {
-        for bundle in path {
-            if let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) {
-                let _ = by_hash.insert(mh.to_owned(), bundle);
-            }
-        }
-    }
-    if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
-        for level in keks {
-            if let Some(hist) = level
-                .get("containerManifestHistory")
-                .and_then(Value::as_array)
-            {
-                for bundle in hist {
-                    if let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) {
-                        let _ = by_hash.insert(mh.to_owned(), bundle);
-                    }
-                }
-            }
-        }
-    }
-    by_hash
-}
-
 pub(crate) fn trace_create_manifest_bundle<'a>(
-    head: &'a Value,
-    bundles_by_hash: &tearleads_core::canonical::StringMap<&'a Value>,
+    head: ContainerLineageBundle<'a>,
+    bundles_by_hash: &StringMap<ContainerLineageBundle<'a>>,
     expected_container_id: &str,
-) -> Result<&'a Value, SyncError> {
+) -> Result<ContainerLineageBundle<'a>, SyncError> {
     let mut current = head;
     let mut visited: StringSet = StringSet::new();
     for _ in 0..MAX_CREATE_LINEAGE_STEPS {
         let mh = current
-            .get("manifestHash")
-            .and_then(Value::as_str)
+            .manifest_hash
             .ok_or_else(|| SyncError::crypto("container manifest missing manifestHash"))?;
         if !visited.insert(mh.to_owned()) {
             return Err(SyncError::crypto("container manifest lineage is cyclic"));
         }
-        let state = current
-            .get("state")
-            .ok_or_else(|| SyncError::crypto("container manifest missing state"))?;
-        if state.get("containerId").and_then(Value::as_str) != Some(expected_container_id) {
+        if !current.has_state {
+            return Err(SyncError::crypto("container manifest missing state"));
+        }
+        if current.container_id != Some(expected_container_id) {
             return Err(SyncError::crypto(
                 "container manifest lineage containerId mismatch",
             ));
         }
-        let Some(prev_hash) = state.get("previousManifestHash").and_then(Value::as_str) else {
-            let epoch = state.get("epoch").and_then(Value::as_u64);
-            let signed_event = current
-                .get("event")
-                .and_then(|e| e.get("event").or(Some(e)))
-                .ok_or_else(|| {
-                    SyncError::crypto("container.create manifest missing signed event")
-                })?;
-            let event_type = signed_event.get("eventType").and_then(Value::as_str);
-            let signer_user = signed_event
-                .get("signerUserId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty());
-            if epoch != Some(1) || event_type != Some("container.create") {
+        let Some(prev_hash) = current.previous_manifest_hash else {
+            if !current.has_event {
+                return Err(SyncError::crypto(
+                    "container.create manifest missing signed event",
+                ));
+            }
+            if current.epoch != Some(1) || current.event_type != Some("container.create") {
                 return Err(SyncError::Crypto(
                     "container manifest lineage does not start with epoch-1 container.create"
                         .to_owned(),
                 ));
             }
-            if signer_user.is_none() {
+            if current.signer_user_id.is_none() {
                 return Err(SyncError::crypto(
                     "container.create manifest missing signerUserId",
                 ));
@@ -149,37 +119,30 @@ pub(crate) fn trace_create_manifest_bundle<'a>(
 }
 
 fn trace_create_manifest_signer(
-    head: &Value,
-    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    head: ContainerLineageBundle<'_>,
+    bundles_by_hash: &StringMap<ContainerLineageBundle<'_>>,
     expected_container_id: &str,
 ) -> Result<String, SyncError> {
     let birth = trace_create_manifest_bundle(head, bundles_by_hash, expected_container_id)?;
     birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("signerUserId"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .signer_user_id
         .map(str::to_owned)
         .ok_or_else(|| SyncError::crypto("container.create manifest missing signerUserId"))
 }
 
 fn validate_root_bundle_state(
-    root_bundle: &Value,
+    root_bundle: ContainerLineageBundle<'_>,
     expected_root_id: &str,
     expected_org_id: &str,
     err_msg: &'static str,
 ) -> Result<(), SyncError> {
-    let state = root_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::crypto("root projection bundle missing state"))?;
-    if state.get("containerId").and_then(Value::as_str) != Some(expected_root_id)
-        || state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id)
-        || state
-            .get("parentContainerId")
-            .and_then(Value::as_str)
-            .is_some()
-        || state.get("systemSlot").and_then(Value::as_str).is_some()
+    if !root_bundle.has_state {
+        return Err(SyncError::crypto("root projection bundle missing state"));
+    }
+    if root_bundle.container_id != Some(expected_root_id)
+        || root_bundle.organization_id != Some(expected_org_id)
+        || root_bundle.parent_container_id.is_some()
+        || root_bundle.system_slot.is_some()
     {
         return Err(SyncError::crypto(err_msg));
     }
@@ -211,28 +174,23 @@ pub(crate) fn organization_root(
 /// Returns [`SyncError::Crypto`] when the target does not match identity or
 /// topology, or its history does not reach the first manifest.
 pub fn verify_root_projection(
-    projection: &Value,
+    lineage: &VerifiedContainerProjectionLineage<'_>,
     expected_root_id: &str,
     expected_org_id: &str,
 ) -> Result<VerifiedSessionRoot, SyncError> {
-    let Some([root_bundle]) = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-    else {
+    let Some([root_bundle]) = lineage.path.as_deref() else {
         return Err(SyncError::crypto(
             "root reconciliation target must have path length 1",
         ));
     };
     validate_root_bundle_state(
-        root_bundle,
+        *root_bundle,
         expected_root_id,
         expected_org_id,
         "root reconciliation target identity or topology mismatch",
     )?;
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let create_signer =
-        trace_create_manifest_signer(root_bundle, &bundles_by_hash, expected_root_id)?;
+        trace_create_manifest_signer(*root_bundle, &lineage.bundles_by_hash, expected_root_id)?;
     Ok(organization_root(
         expected_org_id,
         expected_root_id,
@@ -247,12 +205,12 @@ pub fn verify_root_projection(
 /// Returns [`SyncError::Crypto`] when the target does not match identity,
 /// topology, or creator-signer requirements.
 pub fn verify_root_reconciliation_target(
-    projection: &Value,
+    lineage: &VerifiedContainerProjectionLineage<'_>,
     expected_root_id: &str,
     expected_org_id: &str,
     session_user_id: &str,
 ) -> Result<VerifiedSessionRoot, SyncError> {
-    let verified = verify_root_projection(projection, expected_root_id, expected_org_id)?;
+    let verified = verify_root_projection(lineage, expected_root_id, expected_org_id)?;
     if verified.create_signer_user_id != session_user_id {
         return Err(SyncError::Crypto(format!(
             "refusing foreign root {expected_root_id} created by {}",
@@ -289,8 +247,8 @@ pub(in crate::sync) fn require_personal_root(
 /// Who signed the epoch-1 `container.create` of the root that `head` belongs
 /// to, read from manifests that this install verified before.
 pub(in crate::sync) fn root_creator_in_history(
-    head: &Value,
-    bundles: &tearleads_core::canonical::StringMap<Value>,
+    head: ContainerLineageBundle<'_>,
+    bundles: &StringMap<ContainerLineageBundle<'_>>,
     root_id: &str,
     organization_id: &str,
 ) -> Result<String, SyncError> {
@@ -300,11 +258,7 @@ pub(in crate::sync) fn root_creator_in_history(
         organization_id,
         "stored manifest is not the organization's root",
     )?;
-    let mut by_hash = tearleads_core::canonical::StringMap::new();
-    for (hash, bundle) in bundles {
-        let _ = by_hash.insert(hash.clone(), bundle);
-    }
-    trace_create_manifest_signer(head, &by_hash, root_id)
+    trace_create_manifest_signer(head, bundles, root_id)
 }
 
 /// Validates that an already-verified `ContainerWriterProjection` describes a
@@ -314,45 +268,43 @@ pub(in crate::sync) fn root_creator_in_history(
 /// # Errors
 /// Returns [`SyncError::Crypto`] on identity, topology, slot, or creator mismatch.
 pub fn verify_system_reconciliation_target(
-    projection: &Value,
+    lineage: &VerifiedContainerProjectionLineage<'_>,
     expected_container_id: &str,
     expected_root_id: &str,
     expected_org_id: &str,
     expected_slot: &str,
     session_user_id: &str,
 ) -> Result<VerifiedSessionRoot, SyncError> {
-    let Some([root_bundle, leaf_bundle]) = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-    else {
+    let Some([root_bundle, leaf_bundle]) = lineage.path.as_deref() else {
         return Err(SyncError::crypto(
             "system reconciliation target must have path length 2",
         ));
     };
     validate_root_bundle_state(
-        root_bundle,
+        *root_bundle,
         expected_root_id,
         expected_org_id,
         "system reconciliation ancestor root identity or topology mismatch",
     )?;
-    let leaf_state = leaf_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::crypto("system leaf bundle missing state"))?;
-    if leaf_state.get("containerId").and_then(Value::as_str) != Some(expected_container_id)
-        || leaf_state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id)
-        || leaf_state.get("parentContainerId").and_then(Value::as_str) != Some(expected_root_id)
-        || leaf_state.get("systemSlot").and_then(Value::as_str) != Some(expected_slot)
+    if !leaf_bundle.has_state {
+        return Err(SyncError::crypto("system leaf bundle missing state"));
+    }
+    if leaf_bundle.container_id != Some(expected_container_id)
+        || leaf_bundle.organization_id != Some(expected_org_id)
+        || leaf_bundle.parent_container_id != Some(expected_root_id)
+        || leaf_bundle.system_slot != Some(expected_slot)
     {
         return Err(SyncError::crypto(
             "system reconciliation target identity, parent, or systemSlot mismatch",
         ));
     }
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
     let root_signer =
-        trace_create_manifest_signer(root_bundle, &bundles_by_hash, expected_root_id)?;
-    let leaf_signer =
-        trace_create_manifest_signer(leaf_bundle, &bundles_by_hash, expected_container_id)?;
+        trace_create_manifest_signer(*root_bundle, &lineage.bundles_by_hash, expected_root_id)?;
+    let leaf_signer = trace_create_manifest_signer(
+        *leaf_bundle,
+        &lineage.bundles_by_hash,
+        expected_container_id,
+    )?;
     if root_signer != session_user_id || leaf_signer != session_user_id {
         return Err(SyncError::Crypto(format!(
             "refusing to fold local system container into {expected_container_id} created by {leaf_signer} under root creator {root_signer}"

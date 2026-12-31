@@ -23,7 +23,9 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::local_root_reconcile::trace_create_manifest_bundle;
+use crate::sync::crawl::local_root_reconcile::{
+    parse_container_lineage_bundle, parse_lineage_bundle_ref_map, trace_create_manifest_bundle,
+};
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::trust::recipient_checkpoints::Recipient;
@@ -130,10 +132,18 @@ impl Founders {
             return Ok(found);
         }
         let states = verified_states(opened, closed, history)?;
+        let parsed_states = parse_lineage_bundle_ref_map(&states);
         for (root, folder) in new {
             let (root_id, organization_id) = identity_of(root)?;
-            let first = trace_create_manifest_bundle(root, &states, root_id)?;
-            let event = first.get("event").map(|it| it.get("event").unwrap_or(it));
+            let first = trace_create_manifest_bundle(
+                parse_container_lineage_bundle(root),
+                &parsed_states,
+                root_id,
+            )?;
+            let event = first
+                .raw()
+                .get("event")
+                .map(|it| it.get("event").unwrap_or(it));
             let event = event.unwrap_or(&Value::Null);
             if !self.made(event) {
                 found.push(NewRoot {

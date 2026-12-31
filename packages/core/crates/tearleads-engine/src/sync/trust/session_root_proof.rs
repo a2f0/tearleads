@@ -29,7 +29,8 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 
 use crate::sync::crawl::local_root_reconcile::{
-    collect_projection_bundles_by_hash, is_personal_root, trace_create_manifest_bundle,
+    is_personal_root, parse_container_projection_lineage, parse_lineage_bundle_map,
+    trace_create_manifest_bundle,
 };
 use crate::sync::proj::projections_wire::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
@@ -306,18 +307,15 @@ pub(crate) fn extract_personal_root_proof_from_projection<S: StoragePort + ?Size
     let Some(pk) = load_own_root_signing_public_key(storage, trust_domain, owner_user_id)? else {
         return Ok(None);
     };
-    let Some([root_bundle]) = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
+    let lineage = parse_container_projection_lineage(projection);
+    let Some([root_bundle]) = lineage.path.as_deref() else {
+        return Ok(None);
+    };
+    let Ok(birth) = trace_create_manifest_bundle(*root_bundle, &lineage.bundles_by_hash, root_id)
     else {
         return Ok(None);
     };
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
-    let Ok(birth) = trace_create_manifest_bundle(root_bundle, &bundles_by_hash, root_id) else {
-        return Ok(None);
-    };
-    let Some(event_obj) = birth.get("event") else {
+    let Some(event_obj) = birth.raw().get("event") else {
         return Ok(None);
     };
     let (Some(event), Some(body)) = (event_obj.get("event"), event_obj.get("body")) else {
@@ -409,14 +407,14 @@ pub fn backfill_personal_root_proof_from_stored_manifests<S: StoragePort + ?Size
     else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
-    let Some(head) = bundles.get(&head_hash) else {
+    let parsed_bundles = parse_lineage_bundle_map(&bundles);
+    let Some(&head) = parsed_bundles.get(&head_hash) else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
-    let bundles_ref: StringMap<&Value> = bundles.iter().map(|(k, v)| (k.clone(), v)).collect();
-    let Ok(birth) = trace_create_manifest_bundle(head, &bundles_ref, root_id) else {
+    let Ok(birth) = trace_create_manifest_bundle(head, &parsed_bundles, root_id) else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
-    let Some(event_obj) = birth.get("event") else {
+    let Some(event_obj) = birth.raw().get("event") else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
     let (Some(event), Some(body)) = (event_obj.get("event"), event_obj.get("body")) else {

@@ -5,8 +5,6 @@
 use serde_json::Value;
 use tearleads_client::repos::containers::TombstoneReason;
 
-use crate::sync::SyncError;
-
 /// Maximum lanes per parent-lane or document-lane batch request.
 pub const MAX_CONTAINER_READ_LANES: usize = 32;
 /// Maximum total requested row limit across all lanes in one batch.
@@ -26,29 +24,6 @@ pub struct SyncWatermarkWire {
 impl SyncWatermarkWire {
     pub(crate) fn to_json(&self) -> Value {
         crate::json_obj! { "id": &self.id, "updatedAt": &self.updated_at }
-    }
-
-    pub(crate) fn parse_opt(val: Option<&Value>, label: &str) -> Result<Option<Self>, SyncError> {
-        match val {
-            None | Some(Value::Null) => Ok(None),
-            Some(v) => {
-                let id = v
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| SyncError::Protocol(format!("{label} watermark missing id")))?
-                    .to_owned();
-                let updated_at = v
-                    .get("updatedAt")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| {
-                        SyncError::Protocol(format!("{label} watermark missing updatedAt"))
-                    })?
-                    .to_owned();
-                Ok(Some(Self { id, updated_at }))
-            }
-        }
     }
 }
 

@@ -7,6 +7,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, get_access_manifest_checkpoint,
 };
+use tearleads_client::repos::container_attribution::VerifiedAccessObjectKind;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
@@ -14,7 +15,7 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::backup::IncidentRecordingOutcome;
 use crate::sync::crawl::containers::container_roles::{
-    confirm_signed_container, confirm_signed_projection_access,
+    confirm_signed_container, confirm_signed_projection_access, parse_signed_container_state,
 };
 pub use crate::sync::documents::document_link_set::submit::record_link_set_rewind_for_document;
 use crate::sync::documents::document_stale_heal_support::req_field;
@@ -135,12 +136,9 @@ pub(in crate::sync) fn advance_container_path_checkpoints<S: StoragePort + ?Size
             links,
             is_newest,
         )?;
-        confirm_signed_container(storage, state, now_iso)?;
-        record_verified_bundle_event(
-            storage,
-            bundle,
-            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Container,
-        )?;
+        parse_signed_container_state(state)
+            .map_or(Ok(()), |s| confirm_signed_container(storage, &s, now_iso))?;
+        record_verified_bundle_event(storage, bundle, VerifiedAccessObjectKind::Container)?;
     }
     Ok(())
 }

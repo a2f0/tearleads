@@ -11,7 +11,8 @@ use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::sync::crawl::local_root_reconcile::{
-    collect_projection_bundles_by_hash, trace_create_manifest_bundle,
+    parse_container_lineage_bundle, parse_container_projection_lineage,
+    trace_create_manifest_bundle,
 };
 
 /// Ownership classification of a conflicted server document's birth manifest
@@ -353,9 +354,14 @@ pub fn verify_adoptable_container_identity(
         check_state_scope(state, expected_org_id, container.system_slot.as_deref())
             .map_err(foreign)?;
 
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
-    let birth = trace_create_manifest_bundle(leaf, &bundles_by_hash, &container.id)
-        .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
+    let lineage = parse_container_projection_lineage(projection);
+    let birth = trace_create_manifest_bundle(
+        parse_container_lineage_bundle(leaf),
+        &lineage.bundles_by_hash,
+        &container.id,
+    )
+    .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
+    let birth = birth.raw();
     let birth_state = birth
         .get("state")
         .ok_or_else(|| malformed("birth bundle missing state"))?;

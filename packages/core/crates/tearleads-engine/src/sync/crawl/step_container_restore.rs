@@ -25,6 +25,9 @@ use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
 };
 use crate::sync::SyncError;
+use crate::sync::crawl::places::restore_parse::{
+    parse_path_group_refs, parse_verified_restored_folder,
+};
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -362,7 +365,7 @@ impl ContainerRestorationStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         folder: VerifiedFolder,
     ) -> Result<(), SyncError> {
-        let groups = groups_on_path(&folder.projection);
+        let groups = groups_on_path(parse_path_group_refs(&folder.projection));
         let is_current = |group: &ReferencedGroupTarget| {
             let id = group.head.principal_id.as_str();
             self.groups_read.get(id).copied()
@@ -384,7 +387,9 @@ impl ContainerRestorationStep {
         }
         let VerifiedFolder { owed, projection } = folder;
         let listed = listed_container(&owed)?;
-        let verdict = judge_listed_container(deps.exec, listed, &projection, &self.groups_read);
+        let verdict = parse_verified_restored_folder(&projection).and_then(|parsed| {
+            judge_listed_container(deps.exec, listed, parsed, &self.groups_read)
+        });
         let why = match verdict {
             Ok(RestorationVerdict::Reachable(verified)) => {
                 let is_shown = show_restored_container(

@@ -16,7 +16,8 @@ use tearleads_engine::sync::adopt_decisions::{
     select_contacts_existing_container, verify_adoptable_container_identity,
 };
 use tearleads_engine::sync::local_root_reconcile::{
-    verify_root_reconciliation_target, verify_system_reconciliation_target,
+    parse_container_projection_lineage, verify_root_reconciliation_target,
+    verify_system_reconciliation_target,
 };
 
 const FIXTURE: &str = include_str!("../../../../../formal/lean/vectors/sync_adoption.json");
@@ -263,19 +264,20 @@ fn lean_sync_reconciliation_fold_and_contacts_slot_vectors_match_rust() {
             .map(container_bundle_json)
             .collect();
         let proj = container_projection_json(&path, &case["history"]);
+        let lineage = parse_container_projection_lineage(&proj);
         let expected_root = tagged("ctr", case["expectedRootId"].as_u64().unwrap());
         let expected_org = tagged("org", case["expectedOrgId"].as_u64().unwrap());
         let session_user = tagged("user", case["sessionUserId"].as_u64().unwrap());
         let ok = match case["kind"].as_str().unwrap() {
             "root" => verify_root_reconciliation_target(
-                &proj,
+                &lineage,
                 &expected_root,
                 &expected_org,
                 &session_user,
             )
             .is_ok(),
             "system" => verify_system_reconciliation_target(
-                &proj,
+                &lineage,
                 &tagged("ctr", case["expectedContainerId"].as_u64().unwrap()),
                 &expected_root,
                 &expected_org,
