@@ -22,6 +22,7 @@ use super::step_doc_push::{
 use super::step_doc_refused::WriteAccessCheck;
 use crate::sync::SyncError;
 use crate::sync::documents::document_push::SentUpdateMeta;
+use crate::sync::documents::document_stale_heal_parse::parse_inline_dek_history;
 use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, try_recover_inline_dek_history,
 };
@@ -450,7 +451,7 @@ impl DocumentSyncStepMachine {
                         &self.document_id,
                         state.stale_epoch,
                         &state.stale_commitment,
-                        stale_bundle,
+                        parse_inline_dek_history(stale_bundle),
                         prior_dek,
                     )?
                 {

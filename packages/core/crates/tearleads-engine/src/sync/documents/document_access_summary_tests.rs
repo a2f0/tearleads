@@ -326,6 +326,20 @@ fn show_document_access_projects_verified_fields_and_sorts_bindings() {
     assert_eq!(shown["contentKeyEpoch"], 3);
     assert_eq!(shown["contentKeyTargetHash"], target_hash);
     assert_eq!(shown["documentKeyTargetHash"], target_hash);
+    assert_eq!(shown["documentContainerManifestHistoryCount"], 2);
+    assert_eq!(shown["documentManifestHistoryCount"], 1);
+    assert_eq!(shown["documentManifestContainerPathCount"], 1);
+    assert_eq!(
+        shown["authorizingContainerPaths"],
+        json!([{
+            "containerId": "ctr-sub",
+            "containerKeyEpoch": 4,
+            "containerKeyEpochId": "k-sub",
+            "leafManifestHash": leaf_hash,
+            "organizationId": "org-1",
+            "pathLength": 2,
+        }])
+    );
     assert_eq!(
         shown["activeAttachmentBindings"],
         json!([
