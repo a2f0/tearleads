@@ -7,7 +7,7 @@ import {
   type LocalKeyringManifest,
   type LocalKeyringScope,
   type NativeBridgeKeystoreTransport,
-} from "./index";
+} from ".";
 import { createPinCodeWrappingKeyKeystore } from "./localKeyringPinCode";
 import { parsePinCodeWrappingKeyId } from "./localKeyringPinCodeSupport";
 

@@ -3,11 +3,11 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustAsyncWorkflowDispatch";
-import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncWorkflowDispatch";
+import { createRunnerDispatchSync } from "../sqlite/engine-worker/dispatch/coLocatedRustDispatchSync";
+import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 describe("EngineClient workflow read-only classification and worker protocol validation", () => {

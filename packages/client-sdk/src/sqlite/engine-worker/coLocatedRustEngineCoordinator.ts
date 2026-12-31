@@ -30,14 +30,12 @@ import type {
   CoLocatedRustLeaderAnnouncement,
   CoLocatedRustLeaderNews,
 } from "./coLocatedRustCrossTabMessages";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
   CoLocatedRustPushEventHub,
   createCoordinatorWorkerPushHandlers,
   dirtySlicesForRustCommand,
   pickCoLocatedPushHandlers,
 } from "./coLocatedRustPushHub";
-import { CoLocatedRustRetryScheduler } from "./coLocatedRustRetryScheduler";
 import {
   type CoLocatedRustEngineCommand,
   CoLocatedRustWorkerClient,
@@ -57,6 +55,8 @@ import {
   type LoroLifetimeEpochController,
 } from "./loro-lifetime/loroHostLifetime";
 import { type CoLocatedLockManager, resolveDefaultLocks } from "./protocol";
+import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
+import { CoLocatedRustRetryScheduler } from "./sync/coLocatedRustRetryScheduler";
 
 export type {
   CoLocatedRustEngineCoordinator,

@@ -3,9 +3,9 @@ import type {
   EngineWasmSyncConfig,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncSyncDispatch";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import type {
   DirectEngineHost,

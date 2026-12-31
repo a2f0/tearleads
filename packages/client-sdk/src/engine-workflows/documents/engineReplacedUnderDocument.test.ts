@@ -1,17 +1,17 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { createEngineClient, createWorkerEngineTransport } from "../../engine";
+import { createCoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
+import { createInMemoryEngineBlobStore } from "../../sqlite/engine-worker/coLocatedRustEngineWorker";
 import {
   LocalBroadcastHub,
   TestLockManager,
   waitUntil,
-} from "../../sqlite/engine-worker/coLocatedEngine.testUtils";
-import { createCoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
-import { createInMemoryEngineBlobStore } from "../../sqlite/engine-worker/coLocatedRustEngineWorker";
+} from "../../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   compileEngineWasm,
   createSharedDatabaseBackend,
   InProcessRustEngineWorker,
-} from "../../sqlite/engine-worker/inProcessRustEngineWorker.testUtils";
+} from "../../sqlite/engine-worker/tests/inProcessRustEngineWorker.testUtils";
 import { getOrCreateEngineDocumentStore } from "./engineDocumentStore";
 import { makeDocumentsRuntime } from "./replaceableEngine.testUtils";
 

@@ -5,16 +5,16 @@ import {
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
+import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import {
   createDirectEngineTransport,
   createEngineClient,
   createRemoteEngineTransport,
   createWorkerEngineTransport,
   type EngineClient,
-} from "./index";
+} from ".";
+import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";
 
 const SAMPLE_AUTHOR = {
   organizationId: "org-sess-1",

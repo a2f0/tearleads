@@ -5,7 +5,7 @@ import {
   createDirectEngineTransport,
   createEngineClient,
   createRemoteEngineTransport,
-} from "./index";
+} from ".";
 
 const USER_ID = "user-start-offline";
 

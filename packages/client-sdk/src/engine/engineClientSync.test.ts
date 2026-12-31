@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
 import type { CoLocatedSyncWebSocketLike } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import {
   createDirectEngineTransport,
   createEngineClient,
@@ -9,7 +9,7 @@ import {
   type EngineClientCommandResult,
   type EngineTransport,
   type EngineWasmSyncStatus,
-} from "./index";
+} from ".";
 
 async function waitUntil(
   predicate: () => boolean,

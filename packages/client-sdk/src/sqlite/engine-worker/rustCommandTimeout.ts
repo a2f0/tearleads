@@ -1,4 +1,4 @@
-import type { CoLocatedRustEngineCommand } from "./coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineCommand } from "./protocol/coLocatedRustCommandTypes";
 
 /**
  * Commands that write or read a whole dataset: seconds of work on a fast

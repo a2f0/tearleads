@@ -2,7 +2,6 @@ import {
   EngineWasmTrappedError,
   type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
-import { dispatchAsyncSyncCommand } from "./coLocatedRustAsyncSyncDispatch";
 import { answerWithoutDatabase } from "./coLocatedRustDatabaseFreeCalls";
 import {
   buildDeletedTransition,
@@ -25,12 +24,6 @@ import {
 } from "./coLocatedRustEngineWorkerMachine";
 import { CoLocatedRustSyncEffectRunner } from "./coLocatedRustSyncRunner";
 import {
-  admitRawProtoFrame,
-  applyRawProtoAnswer,
-  kickWorkerSync,
-  wipeRefusedFrame,
-} from "./coLocatedRustWorkerFrames";
-import {
   type CoLocatedRustRawProtoRequest,
   type CoLocatedRustWorkerMessage,
   type CoLocatedRustWorkerRequest,
@@ -40,20 +33,27 @@ import {
   isCoLocatedRustWorkerRequest,
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
-import {
-  describeWorkerError,
-  postWorkerResponseSafely,
-} from "./coLocatedRustWorkerResponses";
-import type {
-  CoLocatedRustEngineWorkerHost,
-  CoLocatedRustEngineWorkerScope,
-  CreateCoLocatedRustEngineWorkerHostOptions,
-} from "./coLocatedRustWorkerTypes";
+import { dispatchAsyncSyncCommand } from "./dispatch/coLocatedRustAsyncSyncDispatch";
 import {
   type CoLocatedEngineOpenOptions,
   type CoLocatedSqliteDatabase,
   stripBlobKeyFromOpenOptions,
 } from "./protocol";
+import {
+  admitRawProtoFrame,
+  applyRawProtoAnswer,
+  kickWorkerSync,
+  wipeRefusedFrame,
+} from "./protocol/coLocatedRustWorkerFrames";
+import {
+  describeWorkerError,
+  postWorkerResponseSafely,
+} from "./protocol/coLocatedRustWorkerResponses";
+import type {
+  CoLocatedRustEngineWorkerHost,
+  CoLocatedRustEngineWorkerScope,
+  CreateCoLocatedRustEngineWorkerHostOptions,
+} from "./protocol/coLocatedRustWorkerTypes";
 
 export {
   adaptCoLocatedSqliteDatabase,
@@ -67,7 +67,7 @@ export type {
   CoLocatedRustEngineWorkerHost,
   CoLocatedRustEngineWorkerScope,
   CreateCoLocatedRustEngineWorkerHostOptions,
-} from "./coLocatedRustWorkerTypes";
+} from "./protocol/coLocatedRustWorkerTypes";
 
 type OpenWorkerState = Extract<
   CoLocatedRustEngineWorkerState,

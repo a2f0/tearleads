@@ -11,7 +11,7 @@ import {
   WRAPPED_LOCAL_SECRET_FORMAT,
   type WrappedLocalSecretEnvelope,
   type WrappingKeyHandle,
-} from "./index";
+} from ".";
 
 export type LocalKeyringPinCode = string | (() => Promise<string> | string);
 

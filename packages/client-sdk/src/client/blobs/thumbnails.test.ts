@@ -5,7 +5,7 @@ import type {
   ThumbnailDraw,
 } from "../../data/blobs/blobThumbnails";
 import { createMemoryBlobStore } from "../../data/blobs/memoryBlobStore";
-import { Blobs } from "./index";
+import { Blobs } from ".";
 import {
   type AttachmentThumbnail,
   type ThumbnailBackend,

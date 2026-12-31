@@ -8,11 +8,11 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { readEngineWasm } from "@tearleads/test-utils";
-import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
 import {
   type CoLocatedRustEngineWorkerHost,
   createCoLocatedRustEngineWorkerHost,
 } from "./coLocatedRustEngineWorker";
+import { realSqliteWasmBackend } from "./tests/coLocatedEngine.testUtils";
 
 const ENGINE_WASM_URL = new URL(
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",

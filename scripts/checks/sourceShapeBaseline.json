@@ -49,7 +49,6 @@
     "packages/app-web/e2e": 121,
     "packages/app/src/document-types/shared": 122,
     "packages/app/test/helpers": 108,
-    "packages/client-sdk/src/sqlite/engine-worker": 106,
     "packages/core/crates/tearleads-engine/src/seed": 86
   },
   "fileSizes": {
