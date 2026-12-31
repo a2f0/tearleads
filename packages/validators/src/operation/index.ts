@@ -1,21 +1,5 @@
 export { apiVersionHeaderName, parseApiVersion } from "./apiVersion";
 export {
-  type BlobAttachmentBindingPathParams,
-  BlobAttachmentBindingPathParamsSchema,
-  type BlobAttachmentPathParams,
-  BlobAttachmentPathParamsSchema,
-  bindBlobAttachmentOperation,
-  type DocumentAttachmentsPathParams,
-  DocumentAttachmentsPathParamsSchema,
-  detachBlobAttachmentOperation,
-  isBindBlobAttachmentOperationRequest,
-  isBindBlobAttachmentOperationResponse,
-  isDetachBlobAttachmentOperationRequest,
-  isDetachBlobAttachmentOperationResponse,
-  isListDocumentAttachmentsOperationResponse,
-  listDocumentAttachmentsOperation,
-} from "./attachments";
-export {
   challengeOperation,
   deleteAccountOperation,
   destroySessionOperation,
@@ -56,6 +40,22 @@ export {
   StripeWebhookHeadersSchema,
 } from "./billingWebhooks";
 export {
+  type BlobAttachmentBindingPathParams,
+  BlobAttachmentBindingPathParamsSchema,
+  type BlobAttachmentPathParams,
+  BlobAttachmentPathParamsSchema,
+  bindBlobAttachmentOperation,
+  type DocumentAttachmentsPathParams,
+  DocumentAttachmentsPathParamsSchema,
+  detachBlobAttachmentOperation,
+  isBindBlobAttachmentOperationRequest,
+  isBindBlobAttachmentOperationResponse,
+  isDetachBlobAttachmentOperationRequest,
+  isDetachBlobAttachmentOperationResponse,
+  isListDocumentAttachmentsOperationResponse,
+  listDocumentAttachmentsOperation,
+} from "./blobs/attachments";
+export {
   BinaryBodySchema,
   type BlobBytesPathParams,
   BlobBytesPathParamsSchema,
@@ -67,12 +67,37 @@ export {
   type MultipartBlobPartPathParams,
   MultipartBlobPartPathParamsSchema,
   reportMissingBlobBytesOperation,
-} from "./blobBytes";
+} from "./blobs/blobBytes";
 export {
   type BlobDownloadResponse,
   BlobDownloadResponseSchema,
   getBlobDownloadOperation,
-} from "./blobDownloads";
+} from "./blobs/blobDownloads";
+export {
+  getMultipartBlobStageOperation,
+  initiateMultipartBlobStageOperation,
+  isGetMultipartBlobStageOperationResponse,
+  isInitiateMultipartBlobStageOperationRequest,
+  isInitiateMultipartBlobStageOperationResponse,
+  type MultipartBlobStagePathParams,
+  MultipartBlobStagePathParamsSchema,
+} from "./blobs/multipartBlobs";
+export {
+  authorizeMultipartBlobPartUploadOperation,
+  type MultipartBlobPartUploadRequest,
+  MultipartBlobPartUploadRequestSchema,
+  type MultipartBlobPartUploadResponse,
+  MultipartBlobPartUploadResponseSchema,
+} from "./blobs/multipartPartUploads";
+export {
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
+  listOrganizationPendingBlobDeletionsOperation,
+  listRootPendingBlobDeletionsOperation,
+  type PendingBlobDeletionsQuery,
+  PendingBlobDeletionsQuerySchema,
+  type RootPendingBlobDeletionsQuery,
+  RootPendingBlobDeletionsQuerySchema,
+} from "./blobs/pendingBlobDeletions";
 export {
   abandonCarriedRekeyStageOperation,
   type CarriedRekeyStagePathParams,
@@ -192,22 +217,6 @@ export {
   isGetHealthOperationResponse,
 } from "./health";
 export {
-  getMultipartBlobStageOperation,
-  initiateMultipartBlobStageOperation,
-  isGetMultipartBlobStageOperationResponse,
-  isInitiateMultipartBlobStageOperationRequest,
-  isInitiateMultipartBlobStageOperationResponse,
-  type MultipartBlobStagePathParams,
-  MultipartBlobStagePathParamsSchema,
-} from "./multipartBlobs";
-export {
-  authorizeMultipartBlobPartUploadOperation,
-  type MultipartBlobPartUploadRequest,
-  MultipartBlobPartUploadRequestSchema,
-  type MultipartBlobPartUploadResponse,
-  MultipartBlobPartUploadResponseSchema,
-} from "./multipartPartUploads";
-export {
   claimNativeOrganizationSubscriptionOperation,
   getOrganizationBillingHistoryOperation,
   getOrganizationBillingManagementUrlOperation,
@@ -270,15 +279,6 @@ export {
   updateOrganizationRosterTwoFactorOperation,
 } from "./organizations";
 export {
-  listAccessibleOrganizationPendingBlobDeletionsOperation,
-  listOrganizationPendingBlobDeletionsOperation,
-  listRootPendingBlobDeletionsOperation,
-  type PendingBlobDeletionsQuery,
-  PendingBlobDeletionsQuerySchema,
-  type RootPendingBlobDeletionsQuery,
-  RootPendingBlobDeletionsQuerySchema,
-} from "./pendingBlobDeletions";
-export {
   type PrincipalPolicyPageQuery,
   PrincipalPolicyPageQuerySchema,
 } from "./principalPolicyPageQuery";
@@ -325,18 +325,18 @@ export {
   RootIdentitiesQuerySchema,
   type RootIdentityPathParams,
   RootIdentityPathParamsSchema,
-} from "./root";
+} from "./root/root";
 export {
   listRootAuditEventsOperation,
   type RootAuditEventsQuery,
-} from "./rootAudit";
+} from "./root/rootAudit";
 export {
   getRootJobRunOperation,
   listRootJobRunsOperation,
   listRootJobsOperation,
   type RootJobRunsQuery,
-} from "./rootJobs";
-export { getRootOpsHealthReportOperation } from "./rootOpsHealth";
+} from "./root/rootJobs";
+export { getRootOpsHealthReportOperation } from "./root/rootOpsHealth";
 export {
   getRootOrganizationDataUsageOperation,
   getRootOrganizationOperation,
@@ -345,17 +345,17 @@ export {
   listRootOrganizationsOperation,
   type RootOrganizationPageQuery,
   type RootOrganizationsQuery,
-} from "./rootOrganizations";
+} from "./root/rootOrganizations";
 export {
   listRootOrganizationRevenuecatEventsOperation,
   listRootRevenuecatEventsReportOperation,
   type RootRevenuecatEventsQuery,
   type RootRevenuecatEventsReportQuery,
-} from "./rootRevenuecat";
+} from "./root/rootRevenuecat";
 export {
   liftRootIdentitySuspensionOperation,
   suspendRootIdentityOperation,
-} from "./rootSuspension";
+} from "./root/rootSuspension";
 export {
   cancelStripeSubscriptionOperation,
   changeStripePlanOperation,

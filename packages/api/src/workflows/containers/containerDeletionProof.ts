@@ -18,7 +18,7 @@ import {
   requireOrganizationAccessCandidate,
 } from "../organizations/access";
 import { OrganizationManagerError } from "../organizations/errors";
-import { projectionPolicyReferences } from "../principals/projectionPolicyReferences";
+import { projectionPolicyReferences } from "../principals/projection/projectionPolicyReferences";
 import { PrincipalPolicyError } from "../principals/shared";
 import { ContainerWriterProjectionError } from "./writerProjection";
 

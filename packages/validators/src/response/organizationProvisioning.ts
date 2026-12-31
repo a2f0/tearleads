@@ -9,8 +9,8 @@ import {
   uuidV4StringSchema,
 } from "../schema";
 import { OrganizationReplacementAuthorizationSchema } from "../util/organizationReplacement";
-import { ContainerCreateWithMetadataDocumentResponseSchema } from "./containerMetadata";
-import { DocumentCreateResponseSchema } from "./documentMutation";
+import { ContainerCreateWithMetadataDocumentResponseSchema } from "./containers/containerMetadata";
+import { DocumentCreateResponseSchema } from "./documents/documentMutation";
 import { OrganizationReadModelSnapshotSchema } from "./organizationReadModel";
 import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 

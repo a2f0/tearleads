@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { version as pdfjsVersion } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { findPackagedMainViewDir } from "./findPackagedMainViewDir";
 import { RETIRED_WEBVIEW_FALLBACK_ASSETS } from "./retiredFallbackAssets";
-import { assertStagedSourceMaps } from "./sentrySourceMaps";
+import { assertStagedSourceMaps } from "./sentry/sentrySourceMaps";
 import { verifyMacosDmg } from "./verifyMacosDmg";
 import { verifyPublishedRelease } from "./verifyPublishedRelease";
 

@@ -3,8 +3,8 @@ import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { publishWindowsRelease } from "./publishWindowsRelease";
-import { hostedSentryEndpoint } from "./sentryCliUpload";
-import { desktopSentryCommit } from "./sentryReleaseSource";
+import { hostedSentryEndpoint } from "./sentry/sentryCliUpload";
+import { desktopSentryCommit } from "./sentry/sentryReleaseSource";
 import { runDeferredSourceMapUpload } from "./uploadDeferredSourceMaps";
 import {
   assertWindowsRun,

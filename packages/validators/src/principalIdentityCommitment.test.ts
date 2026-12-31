@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { publishedOpenApiDocument } from "./operation/openApi";
+import { publishedOpenApiDocument } from "./operation/openapi/openApi";
 import {
   OrganizationPrincipalPolicyRequestSchema,
   PutPrincipalPolicyRequestSchema,

@@ -9,7 +9,7 @@ import type {
   DeleteOrganizationGroupResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { principalHistoryHead } from "../principals/principalHistoryRecords";
+import { principalHistoryHead } from "../principals/history/principalHistoryRecords";
 import { loadPrincipalPolicyOutcomeReference } from "../principals/principalPolicyOutcomeReference";
 import { storedGroupPolicyReceiptSchema } from "../principals/principalPolicyReceiptSchema";
 import { OrganizationManagerError } from "./errors";

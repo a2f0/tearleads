@@ -1,5 +1,5 @@
 import type { ServedAccessManifestBundleWireResponse } from "../util";
-import type { ContainerKekWireLevel } from "./container";
+import type { ContainerKekWireLevel } from "./containers/container";
 import type { HeldDirectoryPayloads } from "./policyEvidenceWire";
 import type { PrincipalStatePayloadResponse } from "./principalSnapshot";
 import type { ProjectionPolicyEvidenceWireResponse } from "./projectionPolicyEvidence";

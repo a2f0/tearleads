@@ -4,7 +4,7 @@ import {
   createContainerWriterProjectionResponse,
   createDocumentWriterProjectionResponse,
   jsonRoundTrip,
-} from "../operation/openApiTestFixtures";
+} from "../operation/openapi/openApiTestFixtures";
 import {
   type ServedAccessManifestBundleWireResponse,
   toServedAccessManifestBundle,
@@ -12,8 +12,8 @@ import {
 import type {
   ContainerKekWireLevel,
   ContainerWriterProjectionResponse,
-} from "./container";
-import type { DocumentWriterProjectionResponse } from "./documentMutation";
+} from "./containers/container";
+import type { DocumentWriterProjectionResponse } from "./documents/documentMutation";
 import type { HeldDirectoryPayloads } from "./policyEvidenceWire";
 import {
   decodeContainerWriterProjectionBatch,

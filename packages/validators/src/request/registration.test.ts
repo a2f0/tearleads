@@ -11,7 +11,7 @@ import {
   isOrganizationProvisioningRequest,
   isRegistrationRequest,
   RegistrationRequestSchema,
-} from "./index";
+} from ".";
 import {
   createDocumentContentKeyBundle,
   createDocumentSyncOutgoingUpdate,

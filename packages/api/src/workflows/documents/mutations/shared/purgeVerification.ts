@@ -7,7 +7,7 @@ import type {
 } from "@tearleads/crypto";
 import { verifyDocumentPurgeEvent } from "@tearleads/crypto";
 import type { DocumentPurgeRequest } from "@tearleads/validators/request";
-import { loadPrincipalPoliciesForContainerPaths } from "../../../principals/principalPolicyProjection";
+import { loadPrincipalPoliciesForContainerPaths } from "../../../principals/reads/principalPolicyProjection";
 import { DocumentMutationError } from "../errors";
 import {
   assertCurrentContainerPathRefs,

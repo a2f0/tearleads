@@ -33,7 +33,7 @@ import {
 import {
   loadPrincipalAuthorizationPoliciesForContainerPaths,
   PrincipalPolicyProjectionError,
-} from "../principals/principalPolicyProjection";
+} from "../principals/reads/principalPolicyProjection";
 
 import { loadCitedDocumentContainerPaths } from "./storedDocumentContainerPaths";
 import {

@@ -10,7 +10,7 @@ import { keyingVerificationHttpStatus } from "../../../keyingProjectionRecords";
 import { isSerializationFailure } from "../../../utils/databaseErrors";
 import { ContainerMutationError } from "../../containers/mutations";
 import { DocumentMutationError } from "../../documents/mutations";
-import { PrincipalPolicyProjectionError } from "../../principals/principalPolicyProjection";
+import { PrincipalPolicyProjectionError } from "../../principals/reads/principalPolicyProjection";
 import { BlobMutationError } from "./types";
 
 /**

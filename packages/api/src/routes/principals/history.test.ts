@@ -17,7 +17,7 @@ import { routeApp } from "../../routeApp";
 import {
   issueProjectionPolicyHistoryGrant,
   type ProjectionPolicyHistoryGrant,
-} from "../../workflows/principals/projectionPolicyHistoryGrant";
+} from "../../workflows/principals/projection/projectionPolicyHistoryGrant";
 
 test("document history access does not load container keys", async () => {
   const owner = createTestUser();

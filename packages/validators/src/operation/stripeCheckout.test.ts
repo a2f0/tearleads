@@ -9,7 +9,7 @@ import {
   StripeCheckoutSessionResponseSchema,
 } from "../response";
 import { stripeReturnUrlOriginRefinement } from "../stripeCheckoutRefinements";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import { OrganizationPathParamsSchema } from "./organizations";
 import {
   cancelStripeSubscriptionOperation,

@@ -21,7 +21,7 @@ export {
   RootIdentitySummaryResponseSchema,
   type RootIdentitySuspensionResponse,
   RootIdentitySuspensionResponseSchema,
-} from "../root";
+} from "../root/root";
 export {
   ROOT_AUDIT_ACTIONS,
   type RootAuditAction,
@@ -30,7 +30,7 @@ export {
   RootAuditEventResponseSchema,
   type RootAuditEventsResponse,
   RootAuditEventsResponseSchema,
-} from "../rootAudit";
+} from "../root/rootAudit";
 export {
   ROOT_JOB_HEALTH,
   ROOT_JOB_OUTPUT_LEVELS,
@@ -60,7 +60,7 @@ export {
   RootJobStepResponseSchema,
   type RootJobsResponse,
   RootJobsResponseSchema,
-} from "../rootJobs";
+} from "../root/rootJobs";
 export {
   ROOT_OPS_HEALTH_OVERDUE_MINUTES,
   ROOT_OPS_HEALTH_SECTION_LIMIT,
@@ -69,7 +69,7 @@ export {
   type RootOpsHealthReportResponse,
   RootOpsHealthReportResponseSchema,
   RootSeatSyncConditionSchema,
-} from "../rootOpsHealth";
+} from "../root/rootOpsHealth";
 export {
   type RootDataUsageReportResponse,
   RootDataUsageReportResponseSchema,
@@ -83,7 +83,7 @@ export {
   RootOrganizationSummaryResponseSchema,
   type RootOrganizationsResponse,
   RootOrganizationsResponseSchema,
-} from "../rootOrganizations";
+} from "../root/rootOrganizations";
 export {
   ROOT_REVENUECAT_DISPOSITIONS,
   ROOT_REVENUECAT_EVENT_ROLES,
@@ -97,4 +97,4 @@ export {
   RootRevenuecatEventResponseSchema,
   type RootRevenuecatEventsReportResponse,
   RootRevenuecatEventsReportResponseSchema,
-} from "../rootRevenuecat";
+} from "../root/rootRevenuecat";

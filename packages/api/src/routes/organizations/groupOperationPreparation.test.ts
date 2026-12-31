@@ -21,7 +21,7 @@ import { runWithSaturatedPreparationQueue } from "../../../test/helpers/principa
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
-import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
+import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 
 test.each(["creation", "deletion"] as const)(
   "group %s rolls back while preparing a cold long directory",

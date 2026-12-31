@@ -68,8 +68,8 @@ remove them when the stated checks pass without the pin.
   [`typescriptVersions.test.ts`](../scripts/checks/staticAnalysis/typescriptVersions.test.ts):
   `@bufbuild/protoplugin` still installs 5.4.5, which must not be hoisted either.
 - `@sentry/cli` stays on 3.x. Version 4 is a rewrite in JavaScript, and the
-  [desktop upload](../packages/app-electrobun/scripts/sentryCliUpload.ts) gives
-  its token only to the pinned native binary, whose environment and
+  [desktop upload](../packages/app-electrobun/scripts/sentry/sentryCliUpload.ts)
+  gives its token only to the pinned native binary, whose environment and
   configuration handling it has checked. Repeat those isolation checks before
   moving.
 - PGlite stays on 0.5.x, which runs PostgreSQL 18 like the `postgres` image in

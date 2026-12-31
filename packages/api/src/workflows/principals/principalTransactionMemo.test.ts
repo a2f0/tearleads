@@ -37,7 +37,7 @@ import {
   loadOrganizationDescriptor,
 } from "../organizations/organizationDescriptors";
 import { lockPrincipalMutationInTransaction } from "./principalMutationLock";
-import { loadPrincipalPoliciesForReferences } from "./principalPolicyProjection";
+import { loadPrincipalPoliciesForReferences } from "./reads/principalPolicyProjection";
 
 async function organizationFixture() {
   const organizationId = await registerOrganization();

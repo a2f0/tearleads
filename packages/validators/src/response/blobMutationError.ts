@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "./containerUnavailableError";
+import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "./containers/containerUnavailableError";
 
 /**
  * Attachment bind/detach resolve their `authorizingContainerPathRefs` through

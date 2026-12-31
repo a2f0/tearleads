@@ -8,7 +8,7 @@ import {
   type TransparencyCheckpointResponse,
   type TransparencyProofEnvelope,
   TransparencyProofEnvelopeSchema,
-} from "./index";
+} from ".";
 
 const LOG_A = "transparency.tearleads.com/v1/staging";
 const LOG_B = "transparency.tearleads.com/v1/staging/shards/org-alpha";

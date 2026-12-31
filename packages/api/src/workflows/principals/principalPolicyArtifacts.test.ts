@@ -19,7 +19,7 @@ import {
   getCurrentPrincipalState,
   getPrincipalStatePayloadForState,
 } from "../../access/read/principalStateStore";
-import { getVerifiedPrincipalHistory } from "./getVerifiedPrincipalHistory";
+import { getVerifiedPrincipalHistory } from "./history/getVerifiedPrincipalHistory";
 import { buildPrincipalPolicyCurrentForStateWithExecutor } from "./principalPolicyBundleRecords";
 
 for (const memberCount of [0, 2, 64]) {
