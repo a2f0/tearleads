@@ -7,8 +7,6 @@ pub(crate) mod commands_documents;
 pub(crate) mod commands_item_window;
 pub(crate) mod commands_projection;
 pub(crate) mod commands_sessions;
-#[cfg(test)]
-pub(crate) mod commands_sessions_encode;
 pub(crate) mod commands_sessions_history;
 pub(crate) mod commands_sessions_parse;
 pub(crate) mod document_placements;

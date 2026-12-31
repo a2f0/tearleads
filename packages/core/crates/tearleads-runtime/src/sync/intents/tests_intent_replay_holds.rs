@@ -35,15 +35,14 @@ fn container_create_slot_taken_and_path_too_deep_holds_without_tight_loop() {
             "30000000-0000-4000-8000-000000000010",
             &actor,
         );
-        let cid = call_ok(
-            &host,
-            &mut state,
-            "createChildContainer",
-            &json!({ "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Test", "systemSlot": slot, "runtimePeerSeed": RUNTIME_SEED }),
-        )["container"]["id"]
-            .as_str()
+        let mut create_req =
+            crate::test_host::create_child_req(ROOT_ID, Some(ORG_ID), "Test", RUNTIME_SEED);
+        create_req.system_slot = slot.map(str::to_owned);
+        let cid = crate::test_host::create_child_container_proto(&host, &mut state, &create_req)
             .unwrap()
-            .to_owned();
+            .container
+            .unwrap()
+            .id;
         let st1 = call_ok(&host, &mut state, "syncStep", &json!({}));
         let (r1, _, _, _) = find_http_effect(&st1).expect("parent proj");
         let st2 = deliver_http_json(

@@ -31,20 +31,13 @@ fn create_deferred_child(
     parent_id: &str,
     name: &str,
 ) -> String {
-    call_ok(
-        host,
-        state,
-        "createChildContainer",
-        &json!({
-            "parentId": parent_id,
-            "name": name,
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    )["container"]["id"]
-        .as_str()
+    let mut req = crate::test_host::create_child_req(parent_id, None, name, RUNTIME_SEED);
+    req.defer_remote_sync = true;
+    crate::test_host::create_child_container_proto(host, state, &req)
         .unwrap()
-        .to_owned()
+        .container
+        .unwrap()
+        .id
 }
 
 #[test]
@@ -113,29 +106,20 @@ fn seed_two_revision_doc(
             "runtimePeerSeed": RUNTIME_SEED,
         }),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         host,
         state,
-        "openDocumentSession",
-        &json!({
-            "localId": "doc-rr",
-            "runtimePeerSeed": "wasm-live-sync-test-seed-v2",
-        }),
+        &crate::test_host::open_session_req("doc-rr", "wasm-live-sync-test-seed-v2", None, false),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         host,
         state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "doc-rr",
-            "edit": {
-                "kind": "batch",
-                "edits": [
-                    { "kind": "setText", "text": "V2 notes" },
-                    { "kind": "deleteRow", "rowId": "row-orig-1" }
-                ]
-            }
-        }),
+        "doc-rr",
+        crate::test_host::batch_edit(vec![
+            crate::test_host::set_text_edit("V2 notes"),
+            crate::test_host::delete_row_edit("row-orig-1"),
+        ]),
+        pb::DocumentSessionCommitMode::Immediate,
     );
     let _ = crate::test_host::close_session_proto(host, state, "doc-rr", false);
 }
@@ -223,21 +207,17 @@ fn restore_document_content_preserves_history_and_blocks_dirty_session() {
     );
     assert_eq!(history_listing.updates.len(), 3);
 
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         &host,
         &mut state,
-        "openDocumentSession",
-        &json!({ "localId": "doc-rr", "runtimePeerSeed": RUNTIME_SEED }),
+        &crate::test_host::open_session_req("doc-rr", RUNTIME_SEED, None, false),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "doc-rr",
-            "commitMode": "stageOnly",
-            "edit": { "kind": "setText", "text": "Unflushed draft" }
-        }),
+        "doc-rr",
+        crate::test_host::set_text_edit("Unflushed draft"),
+        pb::DocumentSessionCommitMode::StageOnly,
     );
     let mut blocked_payload = pb::RestoreDocumentPayload::default();
     blocked_payload.text = "Override".to_owned();

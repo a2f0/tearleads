@@ -12,8 +12,11 @@ use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::test_host::{NativeCallbackHost, explorer_folder_hits};
+use crate::sync::tests_live_sync_fixtures::call_ok;
+use crate::test_host::{
+    NativeCallbackHost, create_child_container_proto, create_child_id_proto, create_child_req,
+    explorer_folder_hits,
+};
 
 pub(crate) const ROOT_ID: &str = "10000000-0000-4000-8000-000000000001";
 const OTHER_ORG_ID: &str = "99999999-0000-4000-8000-000000000099";
@@ -72,23 +75,15 @@ fn create_child_container_validates_access_org_depth_and_enqueues_intent() {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_root(&host, &mut state);
 
-    let created = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "name": "Projects",
-            "icon": "lucide:briefcase",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "userId": USER_ID,
-        }),
-    );
-    let child_id = created["container"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(created["container"]["name"], "Projects");
-    assert_eq!(created["container"]["icon"], "lucide:briefcase");
-    assert_eq!(created["intentEnqueued"], true);
+    let mut req = create_child_req(ROOT_ID, Some(ORG_ID), "Projects", RUNTIME_SEED);
+    req.icon = Some("lucide:briefcase".to_owned());
+    req.user_id = Some(USER_ID.to_owned());
+    let created = create_child_container_proto(&host, &mut state, &req).unwrap();
+    let ctr = created.container.unwrap();
+    let child_id = ctr.id;
+    assert_eq!(ctr.name.as_deref(), Some("Projects"));
+    assert_eq!(ctr.icon.as_deref(), Some("lucide:briefcase"));
+    assert!(created.intent_enqueued);
 
     // FTS5 search indexes the newly created folder immediately.
     let hits = explorer_folder_hits(&host, &mut state, "Projects");
@@ -111,32 +106,13 @@ fn create_child_container_validates_access_org_depth_and_enqueues_intent() {
     assert_eq!(intents[0].target_container_id, ROOT_ID);
 
     // Cross-org mismatch is refused.
-    let bad_org = call_cmd(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "organizationId": OTHER_ORG_ID,
-            "name": "BadOrg",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(bad_org["ok"], false);
+    let bad_org_req = create_child_req(ROOT_ID, Some(OTHER_ORG_ID), "BadOrg", RUNTIME_SEED);
+    assert!(create_child_container_proto(&host, &mut state, &bad_org_req).is_err());
 
     // Read-only parent is refused.
     set_container_access(&host, &child_id, "read");
-    let ro = call_cmd(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": child_id,
-            "name": "BlockedChild",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(ro["ok"], false);
+    let ro_req = create_child_req(&child_id, None, "BlockedChild", RUNTIME_SEED);
+    assert!(create_child_container_proto(&host, &mut state, &ro_req).is_err());
 }
 
 fn ensure_contacts_req(
@@ -239,13 +215,5 @@ pub(crate) fn create_folder_id(
     parent_id: &str,
     name: &str,
 ) -> String {
-    call_ok(
-        host,
-        state,
-        "createChildContainer",
-        &json!({ "parentId": parent_id, "name": name, "runtimePeerSeed": RUNTIME_SEED }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    create_child_id_proto(host, state, parent_id, None, name, RUNTIME_SEED)
 }

@@ -373,15 +373,14 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     upsert_other_org_root(&host, &mut state);
     let child_id = hydrated_child(&host, &mut state, "Hydrated2faRecover");
     host.advance_ms(10);
-    let sibling_id = call_ok(
+    let sibling_id = crate::test_host::create_child_id_proto(
         &host,
         &mut state,
-        "createChildContainer",
-        &json!({ "parentId": OTHER_ROOT, "organizationId": "org-other", "name": "SiblingOrgFolder", "runtimePeerSeed": "peer-sibling" }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+        OTHER_ROOT,
+        Some("org-other"),
+        "SiblingOrgFolder",
+        "peer-sibling",
+    );
 
     // 1. Slow 1.5s 403 2FA enters completion-time cooldown; sibling_id runs immediately.
     let after_403 = step_and_refuse_create(
@@ -409,11 +408,13 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "server_rejected",
     );
     assert!(after_409["pendingHttpRequestId"].is_null());
-    let _ = call_ok(
+    let _ = crate::test_host::create_child_id_proto(
         &host,
         &mut state,
-        "createChildContainer",
-        &json!({ "parentId": OTHER_ROOT, "organizationId": "org-other", "name": "FreshDuringCooldown", "runtimePeerSeed": "peer-fresh" }),
+        OTHER_ROOT,
+        Some("org-other"),
+        "FreshDuringCooldown",
+        "peer-fresh",
     );
     let fresh_step = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert_other_org_runs_and_parks(&host, &mut state, &fresh_step, &child_id);

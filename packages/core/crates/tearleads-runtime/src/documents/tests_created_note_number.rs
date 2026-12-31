@@ -55,26 +55,36 @@ impl Device {
 
     /// Creates the card, closes it, and changes it.
     fn write_card(&mut self) {
-        let _ = self.call(
-            "openDocumentSession",
-            json!({
-                "localId": CARD,
-                "containerId": ROOT_ID,
-                "documentKind": "contact",
-                "createIfMissing": true,
-                "initialFields": { "isSelf": "true" },
-            }),
-        );
+        let mut req = crate::test_host::open_session_req(CARD, RUNTIME_SEED, Some(ROOT_ID), true);
+        req.user_id = Some(USER_ID.to_owned());
+        req.document_kind = Some("contact".to_owned());
+        let _ = req
+            .initial_fields
+            .insert("isSelf".to_owned(), "true".to_owned());
+        let _ = crate::test_host::open_session_proto(&self.host, &mut self.state, &req);
         self.change_card("A nickname");
     }
 
     fn change_card(&mut self, text: &str) {
         let _ = crate::test_host::close_session_proto(&self.host, &mut self.state, CARD, false);
-        let _ = self.call("openDocumentSession", json!({ "localId": CARD }));
-        let _ = self.call(
-            "applyDocumentSessionEdit",
-            json!({ "localId": CARD, "edit": { "kind": "setText", "text": text } }),
+        let mut req = crate::test_host::open_session_req(CARD, RUNTIME_SEED, None, false);
+        req.user_id = Some(USER_ID.to_owned());
+        let _ = crate::test_host::open_session_proto(&self.host, &mut self.state, &req);
+        let mut edit = crate::test_host::apply_session_edit_req(
+            CARD,
+            crate::test_host::set_text_edit(text),
+            tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
         );
+        if let Some(
+            tearleads_proto::engine::v1::apply_document_session_edit_request::Operation::EditOperation(
+                ref mut op,
+            ),
+        ) = edit.operation
+        {
+            op.user_id = Some(USER_ID.to_owned());
+        }
+        let _ = crate::test_host::apply_session_req_res_proto(&self.host, &mut self.state, &edit)
+            .unwrap();
     }
 
     fn save_card(&mut self, text: &str) {
@@ -254,11 +264,15 @@ fn a_note_from_an_earlier_version_keeps_its_number() {
 #[test]
 fn a_folder_from_an_earlier_version_keeps_its_number() {
     let mut device = device(11);
-    let created = device.call(
-        "createChildContainer",
-        json!({ "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Created" }),
-    );
-    let folder = created["container"]["id"].as_str().unwrap().to_owned();
+    let mut req =
+        crate::test_host::create_child_req(ROOT_ID, Some(ORG_ID), "Created", RUNTIME_SEED);
+    req.user_id = Some(USER_ID.to_owned());
+    let folder =
+        crate::test_host::create_child_container_proto(&device.host, &mut device.state, &req)
+            .unwrap()
+            .container
+            .unwrap()
+            .id;
     device.forget_salts();
     let (before, _) = device.writers(CONTAINER_METADATA_APP_KIND, &folder);
 

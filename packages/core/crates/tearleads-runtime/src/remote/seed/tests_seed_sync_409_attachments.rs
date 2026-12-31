@@ -14,25 +14,21 @@ use tearleads_engine::crdt::document_shape::{
 };
 
 use crate::host_bridge::HostStoragePort;
-use crate::sync::tests_live_sync::RUNTIME_SEED;
 use crate::sync::tests_live_sync_fixtures::call_ok;
 
 use super::pump_until_idle;
-use super::reconcile_409::{RUNTIME_SEED_B, load_doc};
-use super::reconcile_409_owner::{OwnerTwoDeviceHarness, edit_open_doc};
+use super::reconcile_409::load_doc;
+use super::reconcile_409_owner::OwnerTwoDeviceHarness;
 
 #[test]
 fn owner_reseed_after_409_adopt_and_503_before_first_sync_preserves_edits() {
     let mut env = OwnerTwoDeviceHarness::new();
     // Device A seeds v2 (with Home + Mobile rows), customizes firstName, and uploads it.
     let _ = env.seed_a("maya@v2.example", true);
-    edit_open_doc(
-        &env.host_a,
-        &mut env.state_a,
-        &env.self_local,
-        RUNTIME_SEED,
-        &json!({ "kind": "patchFields", "patch": { "firstName": "Maya-A" } }),
-    );
+    env.edit_a(crate::test_host::patch_fields_edit(&[(
+        "firstName",
+        Some("Maya-A"),
+    )]));
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     assert!(env.server.created_docs.contains(&env.owner_doc_id));
 
@@ -62,13 +58,10 @@ fn owner_reseed_after_409_adopt_and_503_before_first_sync_preserves_edits() {
     // `runner_local_owner.rs`, re-seeding compacts a `+owner-seed` checkpoint and
     // appends `local:` instead of `seed-owner:`, skipping reconcile and pushing
     // duplicate Home rows on retry.
-    edit_open_doc(
-        &env.host_b,
-        &mut env.state_b,
-        &env.self_local,
-        RUNTIME_SEED_B,
-        &json!({ "kind": "patchFields", "patch": { "company": null, "bio": "After 409 adopt" } }),
-    );
+    env.edit_b(crate::test_host::patch_fields_edit(&[
+        ("company", None),
+        ("bio", Some("After 409 adopt")),
+    ]));
     let _ = env.seed_b("maya@v2.example", true);
 
     // Retry sync and pull onto Device A.
@@ -129,13 +122,7 @@ fn adopted_seed_409_prunes_pending_attachments_and_detaches_blobs_removed_remote
     );
 
     // Device A removes photo-1.jpg and syncs that removal to server.
-    edit_open_doc(
-        &env.host_a,
-        &mut env.state_a,
-        &env.self_local,
-        RUNTIME_SEED,
-        &json!({ "kind": "removeAttachments", "slotIds": [extra_slot] }),
-    );
+    env.edit_a(crate::test_host::remove_attachments_edit(&[&extra_slot]));
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     let binds_before_b = env.server.bound_attachments.len();
 

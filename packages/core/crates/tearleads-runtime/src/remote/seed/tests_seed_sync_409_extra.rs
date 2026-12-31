@@ -109,7 +109,7 @@ struct DivergentEdit<'a> {
     todo_local: &'a str,
     delete_row_id: &'a str,
     update_row_id: &'a str,
-    row_patch: Value,
+    row_patch: &'a [(&'a str, &'a str)],
     replace_all_fields: bool,
 }
 
@@ -129,36 +129,24 @@ fn apply_divergent_edits(
             "runtimePeerSeed": edit.runtime_seed,
         }),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         host,
         state,
-        "openDocumentSession",
-        &json!({
-            "appKind": "documents",
-            "localId": edit.todo_local,
-            "runtimePeerSeed": edit.runtime_seed,
-        }),
+        &crate::test_host::open_session_req(edit.todo_local, edit.runtime_seed, None, false),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         host,
         state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": edit.todo_local,
-            "commitMode": "immediate",
-            "edit": {
-                "kind": "batch",
-                "edits": [
-                    { "kind": "deleteRow", "rowId": edit.delete_row_id },
-                    {
-                        "kind": "upsertRow",
-                        "rowId": edit.update_row_id,
-                        "fields": edit.row_patch,
-                        "replaceAllFields": edit.replace_all_fields,
-                    },
-                ],
-            },
-        }),
+        edit.todo_local,
+        crate::test_host::batch_edit(vec![
+            crate::test_host::delete_row_edit(edit.delete_row_id),
+            crate::test_host::upsert_row_edit(
+                edit.update_row_id,
+                edit.row_patch,
+                edit.replace_all_fields,
+            ),
+        ]),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
 }
 
@@ -185,7 +173,7 @@ fn divergent_edits_on_both_devices_merge_text_three_way_and_rows_by_id_without_m
         todo_local: &todo_local,
         delete_row_id: &row0_id,
         update_row_id: &row2_id,
-        row_patch: json!({ "text": "Row two (A)" }),
+        row_patch: &[("text", "Row two (A)")],
         replace_all_fields: false,
     };
     apply_divergent_edits(&env.host_a, &mut env.state_a, &edit_a);
@@ -196,7 +184,7 @@ fn divergent_edits_on_both_devices_merge_text_three_way_and_rows_by_id_without_m
         runtime_seed: RUNTIME_SEED_B,
         note_text: "Line 1\nLine 2\nLine 3 (B)",
         delete_row_id: &row1_id,
-        row_patch: json!({ "text": "Row two", "priority": "high", "order": "3" }),
+        row_patch: &[("text", "Row two"), ("priority", "high"), ("order", "3")],
         replace_all_fields: true,
         ..edit_a
     };
@@ -337,23 +325,15 @@ fn add_edit_readd_on_seeded_note_reconciles_on_409_without_unresolved_dependenci
     let (note_local, note_doc_id) = env.doc_ids("folder/0/note/0");
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
 
-    let _ = call_ok(
+    let mut open_req = crate::test_host::open_session_req(&note_local, RUNTIME_SEED_B, None, false);
+    open_req.user_id = Some(USER_ID.to_owned());
+    let _ = crate::test_host::open_session_proto(&env.host_b, &mut env.state_b, &open_req);
+    let _ = crate::test_host::apply_session_edit_proto(
         &env.host_b,
         &mut env.state_b,
-        "openDocumentSession",
-        &json!({
-            "localId": note_local, "runtimePeerSeed": RUNTIME_SEED_B, "userId": USER_ID,
-        }),
-    );
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": note_local,
-            "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": "Plan\n- Pack bag\n- Bring USB-C charger" },
-        }),
+        &note_local,
+        crate::test_host::set_text_edit("Plan\n- Pack bag\n- Bring USB-C charger"),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
     let _ =
         crate::test_host::close_session_proto(&env.host_b, &mut env.state_b, &note_local, false);
@@ -408,7 +388,7 @@ fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_ro
         RawFieldValue, list_document_attachments, read_raw_structured_fields,
     };
 
-    use super::reconcile_409_owner::{OwnerTwoDeviceHarness, edit_open_doc};
+    use super::reconcile_409_owner::OwnerTwoDeviceHarness;
 
     let build_version = |email: &str, extra_v2: bool| -> Value {
         let mut fields = json!({ "firstName": "Maya", "lastName": "Reyes", "email": email });
@@ -433,24 +413,18 @@ fn owner_self_contact_v1_vs_v2_seed_tag_mismatch_reconciles_without_duplicate_ro
     let mut env = OwnerTwoDeviceHarness::new();
     let v1_req = env.seed_req(&build_version("maya@v1.example", false));
     let _ = seed_local_continuity_proto(&env.host_a, &mut env.state_a, &v1_req).unwrap();
-    edit_open_doc(
-        &env.host_a,
-        &mut env.state_a,
-        &env.self_local,
-        RUNTIME_SEED,
-        &json!({ "kind": "patchFields", "patch": { "firstName": "Maya-A" } }),
-    );
+    env.edit_a(crate::test_host::patch_fields_edit(&[(
+        "firstName",
+        Some("Maya-A"),
+    )]));
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
 
     let v2_req = env.seed_req(&build_version("maya@v2.example", true));
     let _ = seed_local_continuity_proto(&env.host_b, &mut env.state_b, &v2_req).unwrap();
-    edit_open_doc(
-        &env.host_b,
-        &mut env.state_b,
-        &env.self_local,
-        RUNTIME_SEED_B,
-        &json!({ "kind": "patchFields", "patch": { "bio": "B offline note" } }),
-    );
+    env.edit_b(crate::test_host::patch_fields_edit(&[(
+        "bio",
+        Some("B offline note"),
+    )]));
     env.sync_b_and_pull_a();
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {

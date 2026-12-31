@@ -24,9 +24,9 @@ use tearleads_engine::sync::projections_wire::{
     decode_document_writer_projections_batch,
 };
 use tearleads_proto::engine::v1::{
-    SyncDeliverHttpResponseRequest, SyncDeliverHttpResponseResponse, SyncHttpHeader,
-    SyncRequestDocumentSyncRequest, SyncRequestDocumentSyncResponse, SyncStepRequest,
-    SyncStepResponse, host_effect,
+    DocumentSessionCommitMode, DocumentSessionSnapshot, SyncDeliverHttpResponseRequest,
+    SyncDeliverHttpResponseResponse, SyncHttpHeader, SyncRequestDocumentSyncRequest,
+    SyncRequestDocumentSyncResponse, SyncStepRequest, SyncStepResponse, host_effect,
 };
 
 use crate::containers::tests_remote_purge_placement::not_found;
@@ -37,9 +37,12 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, empty_sync_ok_response, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_for_container, call_cmd, call_ok,
+    DocProjectionFixture, LiveActor, build_doc_projection_for_container, call_ok,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, apply_session_edit_proto, apply_session_edit_req,
+    apply_session_req_res_proto, open_session_proto, open_session_req, set_text_edit,
+};
 use crate::tests_proto_dispatch::call_proto;
 
 const NOTE: &str = "l-open-unsaved";
@@ -109,8 +112,8 @@ impl PurgeFixture {
             assert!(!has_queued_history_updates(&mut storage, "documents", NOTE).unwrap());
         }
         let opened = fixture.open_session();
-        assert_eq!(opened["text"], initial_text);
-        assert_eq!(opened["unsavedLocalEdits"], false);
+        assert_eq!(opened.text, initial_text);
+        assert!(!opened.unsaved_local_edits);
         fixture
     }
 
@@ -118,20 +121,25 @@ impl PurgeFixture {
         call_ok(&self.host, &mut self.state, method, params)
     }
 
-    fn open_session(&mut self) -> Value {
-        self.ok(
-            "openDocumentSession",
-            &json!({ "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED, "createIfMissing": false }),
+    fn open_session(&mut self) -> DocumentSessionSnapshot {
+        open_session_proto(
+            &self.host,
+            &mut self.state,
+            &open_session_req(NOTE, RUNTIME_SEED, None, false),
         )
     }
 
-    fn edit(&mut self, mode: &str, text: &str, expect_ok: bool) -> Value {
-        let p = json!({ "localId": NOTE, "commitMode": mode, "edit": { "kind": "setText", "text": text } });
-        if expect_ok {
-            self.ok("applyDocumentSessionEdit", &p)
-        } else {
-            call_cmd(&self.host, &mut self.state, "applyDocumentSessionEdit", &p)
-        }
+    fn edit(&mut self, mode: DocumentSessionCommitMode, text: &str) -> DocumentSessionSnapshot {
+        apply_session_edit_proto(&self.host, &mut self.state, NOTE, set_text_edit(text), mode)
+    }
+
+    fn edit_res(
+        &mut self,
+        mode: DocumentSessionCommitMode,
+        text: &str,
+    ) -> Result<DocumentSessionSnapshot, tearleads_proto::v1::ErrorResponse> {
+        let req = apply_session_edit_req(NOTE, set_text_edit(text), mode);
+        apply_session_req_res_proto(&self.host, &mut self.state, &req)
     }
 
     fn proto<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
@@ -289,11 +297,11 @@ fn build_signed_purge_proof(
     })
 }
 
-fn assert_recovery_snapshot(snap: &Value, expected_text: &str) {
-    assert_eq!(snap["text"], expected_text);
-    assert_eq!(snap["canWrite"], false);
-    assert_eq!(snap["containerId"], Value::Null);
-    assert_eq!(snap["unsavedLocalEdits"], false);
+fn assert_recovery_snapshot(snap: &DocumentSessionSnapshot, expected_text: &str) {
+    assert_eq!(snap.text, expected_text);
+    assert!(!snap.can_write);
+    assert_eq!(snap.container_id, None);
+    assert!(!snap.unsaved_local_edits);
 }
 
 fn assert_preserved_in_recovery(fixture: &mut PurgeFixture, expected_text: &str) {
@@ -373,8 +381,11 @@ fn failed_save_unsaved_text_in_open_note_is_preserved_in_recovery_on_remote_purg
            BEFORE INSERT ON "document_history_updates"
            BEGIN SELECT RAISE(ABORT, 'simulated disk error'); END"#,
     );
-    let failed = fixture.edit("immediate", "Synced body + text from failed save", false);
-    assert_eq!(failed["ok"], false, "save must fail while trigger is armed");
+    let failed = fixture.edit_res(
+        DocumentSessionCommitMode::Immediate,
+        "Synced body + text from failed save",
+    );
+    assert!(failed.is_err(), "save must fail while trigger is armed");
     fixture.exec_sql("DROP TRIGGER temp.fail_history_insert");
     assert!(
         !has_queued_history_updates(&mut HostStoragePort::new(&fixture.host), "documents", NOTE)
@@ -402,17 +413,27 @@ fn failed_save_unsaved_text_in_open_note_is_preserved_in_recovery_on_remote_purg
 fn stage_only_unsaved_text_and_later_unsaved_edit_over_queued_edit_both_preserve_in_recovery() {
     // Case A: clean SQLite + stageOnly unsaved edit in open note.
     let mut stage_only = PurgeFixture::synced_open_note("Clean base");
-    assert_eq!(
-        stage_only.edit("stageOnly", "Clean base + staged draft", true)["unsavedLocalEdits"],
-        true
+    assert!(
+        stage_only
+            .edit(
+                DocumentSessionCommitMode::StageOnly,
+                "Clean base + staged draft",
+            )
+            .unsaved_local_edits
     );
     let _ = stage_only.deliver_valid_purge();
     assert_preserved_in_recovery(&mut stage_only, "Clean base + staged draft");
 
     // Case B: earlier saved queued edit + later unsaved edit in open note.
     let mut queued_plus_unsaved = PurgeFixture::synced_open_note("Base");
-    let _ = queued_plus_unsaved.edit("immediate", "Base + saved unsent v1", true);
-    let _ = queued_plus_unsaved.edit("stageOnly", "Base + saved unsent v1 + unsaved v2", true);
+    let _ = queued_plus_unsaved.edit(
+        DocumentSessionCommitMode::Immediate,
+        "Base + saved unsent v1",
+    );
+    let _ = queued_plus_unsaved.edit(
+        DocumentSessionCommitMode::StageOnly,
+        "Base + saved unsent v1 + unsaved v2",
+    );
     let _ = queued_plus_unsaved.deliver_valid_purge();
     assert_preserved_in_recovery(
         &mut queued_plus_unsaved,
@@ -448,7 +469,10 @@ fn clean_open_note_without_unsaved_edits_deletes_cleanly_without_recovery_copy()
 #[test]
 fn invalid_purge_proof_leaves_dirty_open_session_unflushed_and_writable() {
     let mut fixture = PurgeFixture::synced_open_note("Original");
-    let _ = fixture.edit("stageOnly", "Original + still staged", true);
+    let _ = fixture.edit(
+        DocumentSessionCommitMode::StageOnly,
+        "Original + still staged",
+    );
     let mut forged = fixture.valid_proof.clone();
     let sig = forged["purgeEvent"]["event"]["signature"]
         .as_str()
@@ -477,7 +501,7 @@ fn invalid_purge_proof_leaves_dirty_open_session_unflushed_and_writable() {
         );
     }
     let snap = fixture.open_session();
-    assert_eq!(snap["text"], "Original + still staged");
-    assert_eq!(snap["unsavedLocalEdits"], true);
-    assert_eq!(snap["canWrite"], true);
+    assert_eq!(snap.text, "Original + still staged");
+    assert!(snap.unsaved_local_edits);
+    assert!(snap.can_write);
 }

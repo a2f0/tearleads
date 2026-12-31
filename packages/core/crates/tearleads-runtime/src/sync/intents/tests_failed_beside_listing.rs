@@ -6,17 +6,13 @@ use crate::sync::tests_live_sync::RUNTIME_SEED;
 
 /// Another device could have created the folder already, so its parent is listed first.
 fn create_folder_after_a_listing(device: &mut Device) -> String {
-    let folder = json!({
-        "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Folder",
-        "awaitParentListing": true, "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let created = call_ok(
-        &device.host,
-        &mut device.state,
-        "createChildContainer",
-        &folder,
-    );
-    created["container"]["id"].as_str().unwrap().to_owned()
+    let mut req = crate::test_host::create_child_req(ROOT_ID, Some(ORG_ID), "Folder", RUNTIME_SEED);
+    req.await_parent_listing = true;
+    crate::test_host::create_child_container_proto(&device.host, &mut device.state, &req)
+        .unwrap()
+        .container
+        .unwrap()
+        .id
 }
 
 #[test]

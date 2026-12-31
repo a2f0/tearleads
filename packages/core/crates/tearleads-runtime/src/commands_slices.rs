@@ -7,7 +7,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::queries::commands_pending_writes::count_orphaned_documents;
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
-pub(crate) use crate::slice_dirty::{dirty_slices_for_command, dirty_slices_for_save_document};
+pub(crate) use crate::slice_dirty::dirty_slices_for_command;
 
 fn badge_revision_key(state: &WasmEngineState) -> (u64, u64, u64) {
     (

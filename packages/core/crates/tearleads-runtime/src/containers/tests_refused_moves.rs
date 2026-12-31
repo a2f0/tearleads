@@ -446,11 +446,14 @@ fn nothing_is_put_into_such_a_folder_until_its_move_is_cancelled() {
     assert_eq!(device.sync(), [stuck.as_str()]);
 
     device.save_note("new-note", None, STUCK);
-    let folder = json!({
-        "parentId": STUCK, "organizationId": ORG_ID, "name": "New",
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = device.call("createChildContainer", &folder);
+    let _ = crate::test_host::create_child_id_proto(
+        &device.host,
+        &mut device.state,
+        STUCK,
+        Some(ORG_ID),
+        "New",
+        RUNTIME_SEED,
+    );
     device.move_folder(OTHER, STUCK);
     let linked = json!({ "localId": NOTE, "addContainerIds": [STUCK] });
     assert_eq!(
