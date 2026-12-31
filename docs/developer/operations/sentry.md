@@ -439,7 +439,9 @@ folders of [`packages/app-capacitor/src`](../../../packages/app-capacitor/src/),
 `sentry*.test.ts` in
 [`packages/app-electrobun/scripts/`](../../../packages/app-electrobun/scripts/),
 the `sentry*.test.ts` privacy tests in
-[`packages/app-web/scripts/`](../../../packages/app-web/scripts/), the real browser
+[`packages/app-web/scripts/sentry/`](../../../packages/app-web/scripts/sentry/)
+(plus [`sentryEnv.test.ts`](../../../packages/app-web/scripts/sentryEnv.test.ts)),
+the real browser
 test
 [`packages/app-web/e2e/diagnostics.spec.ts`](../../../packages/app-web/e2e/diagnostics.spec.ts),
 and the app boundary/logging tests. They inspect emitted envelopes with
