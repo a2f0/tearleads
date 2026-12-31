@@ -89,21 +89,6 @@
   },
   "rustNonWireValueParams": {},
   "suppressions": {
-    "packages/app/src/mini-apps/explorer/Explorer.tsx": {
-      "biomeIgnore": 1
-    },
-    "packages/app/src/mini-apps/explorer/detail/ExplorerDetailPanel.tsx": {
-      "biomeIgnore": 1
-    },
-    "packages/app/src/mini-apps/explorer/hooks/useDocumentLinkedContainerIdsByDocumentId.ts": {
-      "biomeIgnore": 2
-    },
-    "packages/app/src/mini-apps/explorer/hooks/useExplorerModel.ts": {
-      "biomeIgnore": 1
-    },
-    "packages/app/src/mini-apps/explorer/hooks/useExplorerPanelState.ts": {
-      "biomeIgnore": 1
-    },
     "packages/app/src/mini-apps/org-manager/hooks/useOrgManagerMutations.ts": {
       "biomeIgnore": 1
     },
