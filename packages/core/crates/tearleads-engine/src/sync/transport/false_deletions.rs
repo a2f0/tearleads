@@ -101,16 +101,9 @@ where
     let mut machine =
         DocumentSyncStepMachine::new(target.app_kind, target.local_id, target.document_id)
             .with_doubtful_deletion_orgs(target.organizations);
-    run_step_machine_blocking(
-        exec,
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held_citations,
-        target.now_iso,
-        |deps, incoming| machine.step(deps, incoming),
-    )
+    run_step_machine_blocking(exec, ports, target.now_iso, |deps, incoming| {
+        machine.step(deps, incoming)
+    })
 }
 
 /// Parameters for checking contradicted deletion records across unblocked orgs.

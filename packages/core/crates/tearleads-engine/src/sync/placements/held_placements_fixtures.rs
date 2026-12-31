@@ -314,11 +314,13 @@ impl Device {
         let mut step = DocumentSyncStepMachine::new(KIND, &*note.local_id, &*note.id);
         run_step_machine_blocking(
             &mut self.lane,
-            &mut self.world.db,
-            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xB0B),
-            &mut self.held,
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut self.world.db,
+                &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xB0B),
+                &mut self.held,
+            ),
             &after(0),
             |deps, incoming| {
                 beside(deps.storage, deps.exec);
@@ -351,11 +353,13 @@ impl Device {
         let mut step = HeldPlacementStep::new(paused.clone());
         let result = run_step_machine_blocking(
             &mut self.lane,
-            &mut self.world.db,
-            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xB0B),
-            &mut self.held,
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut self.world.db,
+                &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xB0B),
+                &mut self.held,
+            ),
             &after(minutes),
             |deps, incoming| {
                 beside(deps.storage, deps.exec);

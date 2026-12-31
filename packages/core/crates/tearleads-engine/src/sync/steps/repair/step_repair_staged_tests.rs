@@ -378,11 +378,13 @@ fn run_repair_with_mode(mode: Mode) -> (Result<Value, crate::sync::SyncError>, T
     let mut warmed = StringSet::new();
     let res = run_step_machine_blocking(
         &mut exec,
-        &mut tree.world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut tree.rng,
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut tree.world.db,
+            &mut authed_mock_client(&mut http, &clock),
+            &PureRustBulkCrypto,
+            &mut tree.rng,
+            &mut HeldProjectionCitations::default(),
+        ),
         NOW,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
     );

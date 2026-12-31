@@ -24,9 +24,10 @@ use super::device_list_read::{DeviceListRead, DeviceListReadStep};
 pub(crate) use super::device_management_ops::{
     ChainHeadPersistInput, persist_authored_chain_head, persist_chain_head_and_enrollment,
 };
-pub use super::device_management_ops::{
-    RemoveUserDeviceInput, RotateUserDeviceKeyEpochInput, remove_user_device,
-    rotate_user_device_key_epoch,
+pub use super::device_management_ops::{RemoveUserDeviceInput, remove_user_device};
+#[cfg(test)]
+pub(crate) use super::device_management_ops::{
+    RotateUserDeviceKeyEpochInput, rotate_user_device_key_epoch,
 };
 use super::is_stale_device_chain_head_key_error;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
@@ -188,18 +189,20 @@ impl std::fmt::Debug for RemoveUserDeviceOutcome {
 }
 
 /// Result of [`rotate_user_device_key_epoch`].
+#[cfg(test)]
 #[derive(Clone, PartialEq, Eq)]
-pub struct RotateUserDeviceKeyEpochOutcome {
+pub(crate) struct RotateUserDeviceKeyEpochOutcome {
     /// Committed chain version.
-    pub version: u32,
+    pub(crate) version: u32,
     /// Newly opened user key epoch (`previous_epoch + 1`).
-    pub key_epoch: u32,
+    pub(crate) key_epoch: u32,
     /// Committed chain state hash (64-hex).
-    pub state_hash: String,
+    pub(crate) state_hash: String,
     /// Updated key epoch secrets `1..=key_epoch`.
-    pub key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
+    pub(crate) key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
 }
 
+#[cfg(test)]
 impl std::fmt::Debug for RotateUserDeviceKeyEpochOutcome {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RotateUserDeviceKeyEpochOutcome")
@@ -253,15 +256,11 @@ pub struct ListUserDevicesInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for ListUserDevicesInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "ListUserDevicesInput {{ user_id: {:?}, current_device_id: {:?}, now_iso: {:?}, .. }}",
-            self.user_id, self.current_device_id, self.now_iso
-        )
-    }
-}
+super::impl_redacted_debug!(ListUserDevicesInput<'_>, "ListUserDevicesInput", |s| [
+    ("user_id", &s.user_id),
+    ("current_device_id", &s.current_device_id),
+    ("now_iso", &s.now_iso),
+]);
 
 /// Fetches the verified device chain and current key epoch secret, returning all
 /// active devices with decrypted labels and descriptors.

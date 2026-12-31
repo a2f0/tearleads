@@ -213,15 +213,16 @@ pub struct ApproveDevicePairingInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for ApproveDevicePairingInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "ApproveDevicePairingInput {{ user_id: {:?}, pairing_id: {:?}, device_id: {:?}, now_iso: {:?}, .. }}",
-            self.user_id, self.candidate.pairing_id, self.candidate.device_id, self.now_iso
-        )
-    }
-}
+super::impl_redacted_debug!(
+    ApproveDevicePairingInput<'_>,
+    "ApproveDevicePairingInput",
+    |s| [
+        ("user_id", &s.user_id),
+        ("pairing_id", &s.candidate.pairing_id),
+        ("device_id", &s.candidate.device_id),
+        ("now_iso", &s.now_iso),
+    ]
+);
 
 /// Approves a verified [`DevicePairingCandidate`] by enrolling its public keys
 /// into the user's device chain (`PUT /auth/device-state` with 3-attempt `409`
@@ -231,11 +232,11 @@ impl std::fmt::Debug for ApproveDevicePairingInput<'_> {
 /// # Errors
 /// Returns [`SyncError`] on headroom refusal, conflict exhaustion, HTTP failure,
 /// crypto failure, or storage error.
-pub fn approve_device_pairing<S, H, K, C, R>(
+pub fn approve_device_pairing<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &ApproveDevicePairingInput<'_>,
 ) -> Result<ApprovedDevicePairingOutcome, SyncError>
 where
@@ -243,7 +244,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let committed = commit_pairing_device_state(storage, client, crypto, rng, input)?;
 
@@ -311,11 +311,11 @@ struct CommittedPairingHead {
     root_recovery_fp: String,
 }
 
-fn commit_pairing_device_state<S, H, K, C, R>(
+fn commit_pairing_device_state<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &ApproveDevicePairingInput<'_>,
 ) -> Result<CommittedPairingHead, SyncError>
 where
@@ -323,7 +323,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let candidate = input.candidate;
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {

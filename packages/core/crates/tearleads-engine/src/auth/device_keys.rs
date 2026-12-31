@@ -89,9 +89,7 @@ impl std::fmt::Debug for GeneratedDeviceKeys {
 ///
 /// # Errors
 /// Returns [`SyncError`] on RNG or PQC keygen failure.
-pub fn generate_user_device_keys<R: RngPort + ?Sized>(
-    rng: &mut R,
-) -> Result<GeneratedDeviceKeys, SyncError> {
+pub fn generate_user_device_keys(rng: &mut dyn RngPort) -> Result<GeneratedDeviceKeys, SyncError> {
     let device_id = random_uuid_v4(rng)?;
     let mut sign_seed = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *sign_seed)?;
@@ -230,9 +228,9 @@ pub(crate) fn is_refused_os_char(ch: char) -> bool {
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid label length or AES-GCM / RNG failure.
-pub fn seal_user_device_label<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub fn seal_user_device_label<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     epoch_secret: &[u8; 32],
     user_id: &str,
     device_id: &str,
@@ -248,6 +246,19 @@ pub fn seal_user_device_label<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     seal_device_field(crypto, rng, &key, &aad, label.as_bytes())
 }
 
+fn open_epoch_device_field<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    key: &[u8; 32],
+    aad_domain: &str,
+    user_id: &str,
+    device_id: &str,
+    encrypted: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, SyncError> {
+    let aad = device_field_aad(aad_domain, user_id, device_id)?;
+    open_device_field(crypto, key, &aad, encrypted, max_bytes)
+}
+
 /// Opens a sealed device label under the user key epoch.
 ///
 /// # Errors
@@ -260,11 +271,12 @@ pub fn open_user_device_label<C: BulkCryptoPort + ?Sized>(
     encrypted_label: &str,
 ) -> Result<String, SyncError> {
     let key = derive_user_device_label_key(epoch_secret)?;
-    let aad = device_field_aad("tearleads.user-device-label.aad", user_id, device_id)?;
-    let pt = open_device_field(
+    let pt = open_epoch_device_field(
         crypto,
         &key,
-        &aad,
+        "tearleads.user-device-label.aad",
+        user_id,
+        device_id,
         encrypted_label,
         MAX_USER_DEVICE_LABEL_BYTES,
     )?;
@@ -275,9 +287,9 @@ pub fn open_user_device_label<C: BulkCryptoPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid descriptor or AES-GCM / RNG failure.
-pub fn seal_user_device_descriptor<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub fn seal_user_device_descriptor<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     epoch_secret: &[u8; 32],
     user_id: &str,
     device_id: &str,
@@ -301,11 +313,12 @@ pub fn open_user_device_descriptor<C: BulkCryptoPort + ?Sized>(
     encrypted_descriptor: &str,
 ) -> Result<UserDeviceDescriptor, SyncError> {
     let key = derive_user_device_descriptor_key(epoch_secret)?;
-    let aad = device_field_aad("tearleads.user-device-descriptor.aad", user_id, device_id)?;
-    let pt = open_device_field(
+    let pt = open_epoch_device_field(
         crypto,
         &key,
-        &aad,
+        "tearleads.user-device-descriptor.aad",
+        user_id,
+        device_id,
         encrypted_descriptor,
         MAX_USER_DEVICE_DESCRIPTOR_BYTES,
     )?;
@@ -317,9 +330,9 @@ pub fn open_user_device_descriptor<C: BulkCryptoPort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid nonce/descriptor or AES-GCM / RNG failure.
-pub fn seal_device_pairing_descriptor<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub fn seal_device_pairing_descriptor<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     pairing_nonce_hex: &str,
     device_id: &str,
     descriptor: &UserDeviceDescriptor,
@@ -386,9 +399,9 @@ fn device_field_aad(domain: &str, user_id: &str, device_id: &str) -> Result<Vec<
     canonical_domain_bytes(domain, payload)
 }
 
-fn seal_device_field<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+fn seal_device_field<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     key: &[u8; 32],
     aad: &[u8],
     plaintext: &[u8],

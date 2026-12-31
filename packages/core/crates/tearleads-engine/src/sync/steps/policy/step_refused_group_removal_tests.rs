@@ -150,31 +150,21 @@ pub(in crate::sync) fn run_doc_or_attach_step(
     let mut client = authed_mock_client(http, &CLOCK);
     let mut rng = SplitMixRng(0x6900);
     let mut held = HeldProjectionCitations::default();
+    let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
+        storage,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
     if via_attach {
         let mut m = AttachmentSyncStepMachine::new(local_id, doc_id);
-        run_step_machine_blocking_with_blobs(
-            lane,
-            storage,
-            blobs,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |d, i| m.step(d, i),
-        )
+        run_step_machine_blocking_with_blobs(lane, &mut ports, blobs, SIGNED_AT, |d, i| {
+            m.step(d, i)
+        })
     } else {
         let mut m = DocumentSyncStepMachine::new("documents", local_id, doc_id);
-        run_step_machine_blocking(
-            lane,
-            storage,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            SIGNED_AT,
-            |d, i| m.step(d, i),
-        )
+        run_step_machine_blocking(lane, &mut ports, SIGNED_AT, |d, i| m.step(d, i))
     }
 }
 

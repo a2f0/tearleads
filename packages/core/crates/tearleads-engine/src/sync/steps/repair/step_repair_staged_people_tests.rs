@@ -93,11 +93,13 @@ fn run_people_step(
     let mut warmed = StringSet::new();
     let res = run_step_machine_blocking(
         &mut fx.exec,
-        &mut fx.tree.world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut fx.tree.rng,
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut fx.tree.world.db,
+            &mut authed_mock_client(&mut http, &clock),
+            &PureRustBulkCrypto,
+            &mut fx.tree.rng,
+            &mut HeldProjectionCitations::default(),
+        ),
         NOW,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
     );

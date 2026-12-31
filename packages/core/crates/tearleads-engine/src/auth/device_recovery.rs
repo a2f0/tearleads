@@ -156,11 +156,11 @@ impl std::fmt::Debug for SeedPhraseRecoveryOutcome {
 /// Returns [`SyncError`] on account mismatch, HTTP/2FA failure, device-chain
 /// verification/equivocation failure, conflict exhaustion, or storage error.
 #[inline(never)]
-pub fn recover_with_seed_phrase<S, H, K, C, R>(
+pub fn recover_with_seed_phrase<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     seed_phrase: &str,
     options: &SeedPhraseRecoveryOptions<'_>,
     now_iso: &str,
@@ -170,7 +170,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let parsed = match read_seed_phrase(seed_phrase) {
         Ok(p) => p,
@@ -268,11 +267,11 @@ where
     )))
 }
 
-fn authenticate_and_enroll_recovery<S, H, K, C, R>(
+fn authenticate_and_enroll_recovery<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     root_keys: &RootKeyMaterial,
     options: &SeedPhraseRecoveryOptions<'_>,
     now_iso: &str,
@@ -289,7 +288,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let single_use = options.two_factor.is_some() && !options.remember_device;
     let root_auth_opts = AuthenticateOptions {

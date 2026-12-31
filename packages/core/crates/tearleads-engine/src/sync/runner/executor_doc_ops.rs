@@ -467,15 +467,18 @@ impl DefaultSyncLaneExecutor {
             crate::sync::current_folder::document_access::ReadDocumentAccessStepMachine::new(
                 document_id.to_owned(),
             );
-        crate::sync::steps::step_http::run_step_machine_blocking(
-            self,
+        let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
             storage,
             client,
             crypto,
             rng,
             held_citations,
+        );
+        crate::sync::steps::step_http::run_step_machine_blocking(
+            self,
+            &mut ports,
             now_iso,
-            |deps, incoming| machine.step(deps, incoming),
+            |d, i| machine.step(d, i),
         )
     }
 }

@@ -281,11 +281,13 @@ impl Device {
         let mut step = ContainerRestorationStep::new(paused_org_ids, "shown".to_owned());
         let outcome = run_step_machine_blocking(
             &mut self.lane,
-            &mut self.db,
-            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xB0B),
-            &mut self.held,
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut self.db,
+                &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xB0B),
+                &mut self.held,
+            ),
             NOW,
             |deps, incoming| {
                 beside(deps.storage, deps.exec);

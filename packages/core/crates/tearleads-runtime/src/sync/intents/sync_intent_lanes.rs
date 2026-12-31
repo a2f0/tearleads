@@ -33,7 +33,8 @@ use crate::sync::intents::sync_intent_eligible::{
 };
 pub(crate) use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::intents::sync_intent_select::{
-    ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane, select_next_eligible_intent,
+    IntentReplayCtx, ReplayFollowup, SelectedIntent, dispatch_intent_replay_lane,
+    select_next_eligible_intent,
 };
 use crate::sync::sync_effects::{IntentReplayOpState, PendingHttpOp, StepHttpPort};
 use crate::sync::sync_lanes::LaneStartOutcome;
@@ -419,16 +420,19 @@ impl WasmSyncRuntime {
                 {
                     return intent_replay_error(&err);
                 }
-                let res = dispatch_intent_replay_lane(
-                    &mut scratch_exec,
+                let mut replay_ctx = IntentReplayCtx {
+                    exec: &mut scratch_exec,
                     tx,
-                    &mut client,
-                    &mut rng,
-                    &mut scratch_held,
+                    client: &mut client,
+                    rng: &mut rng,
+                    held: &mut scratch_held,
+                    now_iso: &op.now_iso,
+                };
+                let res = dispatch_intent_replay_lane(
+                    &mut replay_ctx,
                     &app_kind,
                     &op.work,
                     op.initial_create_adopt_hydrated,
-                    &op.now_iso,
                 );
                 drop(client);
                 let (returned_steps, returned_recite, returned_transparency, phase) =

@@ -9,9 +9,8 @@ use crate::blobs::{BlobByteSource, BlobError, BlobStorePort};
 
 use super::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::SyncError;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Tape-backed descendant-recitation candidate snapshot store bridged from [`HttpPort`].
 pub(in crate::sync) trait ReciteSnapshotTape {
@@ -61,15 +60,10 @@ impl<B: BlobStorePort + ?Sized> BlobStorePort for BlobStoreRef<'_, B> {
 }
 
 /// Drives any resumable sync step machine synchronously over a blocking
-/// [`SyncHttpClient`] without a local blob store.
-#[allow(clippy::too_many_arguments)]
+/// [`crate::sync::transport::http::SyncHttpClient`] without a local blob store.
 pub(crate) fn run_step_machine_blocking<T, S, H, C, K, R, F>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     now_iso: &str,
     mut advance: F,
 ) -> Result<T, SyncError>
@@ -84,28 +78,17 @@ where
         Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 {
-    run_step_machine_blocking_with_recite_tape(
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held_citations,
-        now_iso,
-        |deps, incoming, _| advance(deps, incoming),
-    )
+    run_step_machine_blocking_with_recite_tape(exec, ports, now_iso, |deps, incoming, _| {
+        advance(deps, incoming)
+    })
 }
 
-/// Drives any resumable sync step machine synchronously over [`SyncHttpClient`],
-/// also exposing the port's [`ReciteSnapshotTape`] for tape-replay stability.
-#[allow(clippy::too_many_arguments)]
+/// Drives any resumable sync step machine synchronously over
+/// [`crate::sync::transport::http::SyncHttpClient`], also exposing the port's
+/// [`ReciteSnapshotTape`] for tape-replay stability.
 pub(in crate::sync) fn run_step_machine_blocking_with_recite_tape<T, S, H, C, K, R, F>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     now_iso: &str,
     advance: F,
 ) -> Result<T, SyncError>
@@ -121,30 +104,15 @@ where
         &mut dyn ReciteSnapshotTape,
     ) -> Result<SyncStepProgress<T>, SyncError>,
 {
-    run_step_machine_inner(
-        exec,
-        storage,
-        None,
-        client,
-        crypto,
-        rng,
-        held_citations,
-        now_iso,
-        advance,
-    )
+    run_step_machine_inner(exec, ports, None, now_iso, advance)
 }
 
 /// Drives any resumable sync step machine synchronously over a blocking
-/// [`SyncHttpClient`] with an attached [`BlobStorePort`].
-#[allow(clippy::too_many_arguments)]
+/// [`crate::sync::transport::http::SyncHttpClient`] with an attached [`BlobStorePort`].
 pub(in crate::sync) fn run_step_machine_blocking_with_blobs<T, S, H, B, C, K, R, F>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     blob_store: &mut B,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
     now_iso: &str,
     mut advance: F,
 ) -> Result<T, SyncError>
@@ -163,26 +131,17 @@ where
     let mut blob_ref = BlobStoreRef(blob_store);
     run_step_machine_inner(
         exec,
-        storage,
+        ports,
         Some(&mut blob_ref as &mut dyn BlobStorePort),
-        client,
-        crypto,
-        rng,
-        held_citations,
         now_iso,
         |deps, incoming, _| advance(deps, incoming),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_step_machine_inner<T, S, H, C, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     blob_store: Option<&mut dyn BlobStorePort>,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
     now_iso: &str,
     mut advance: impl FnMut(
         &mut StepRuntimeDeps<'_, BlockingPorts<S, C, R>>,
@@ -200,12 +159,8 @@ where
     let mut output: Option<T> = None;
     run_step_machine_loop(
         exec,
-        storage,
+        ports,
         blob_store,
-        client,
-        crypto,
-        rng,
-        held_citations,
         now_iso,
         &mut |deps, incoming, recite_tape| match advance(deps, incoming, recite_tape)? {
             SyncStepProgress::NeedHttp(req) => Ok(Some(req)),
@@ -218,16 +173,11 @@ where
     output.ok_or_else(|| SyncError::protocol("step machine exited without output"))
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn run_step_machine_loop<S, H, C, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     mut blob_store: Option<&mut dyn BlobStorePort>,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
     now_iso: &str,
     step: &mut StepAdvance<'_, S, C, R>,
 ) -> Result<(), SyncError>
@@ -238,6 +188,13 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let SyncLanePorts {
+        storage,
+        client,
+        crypto,
+        rng,
+        held_citations,
+    } = ports;
     let api_origin = client.api_origin().to_owned();
     let bearer_token = client.session().map(|s| s.token.clone());
     let mut incoming: Option<Result<HttpResponse, PortError>> = None;
@@ -277,7 +234,7 @@ where
         };
         match next {
             Some(request) => {
-                let res = crate::transparency::with_storage_dyn(storage, |s| {
+                let res = crate::transparency::with_storage_dyn(*storage, |s| {
                     client.send_step_http_with_transparency(s, request, now_iso)
                 })?;
                 exec.merge_transparency_coords(client.transparency_coords());

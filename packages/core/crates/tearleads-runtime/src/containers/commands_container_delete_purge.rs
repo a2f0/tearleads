@@ -8,24 +8,20 @@ use tearleads_core::canonical::StringSet;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::mutations::{
     PurgeContainerOutcome as EnginePurgeContainerOutcome, delete_container_on_server,
     delete_local_only_container, ensure_container_locally_empty, purge_container_tree_local,
     purge_container_tree_remote, purge_local_document_rows, selection_for_remote_purge,
 };
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use tearleads_engine::sync::purge_run::PurgeRun;
 use tearleads_engine::sync::purge_selection::PurgeSelection;
 
-use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
-};
+use crate::containers::commands_remote_containers::ContainerMutationExecCtx;
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
 use crate::session_state::WasmEngineState;
-use crate::sync::sync_effects::StepHttpPort;
 
 const PURGE_INVALIDATION_SLICES: &[&str] = &[
     "explorer",
@@ -74,17 +70,19 @@ fn require_executor<'a>(
 }
 
 /// Executes a tape-driven remote `deleteContainer`, `purgeContainer`, or `emptyTrash`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: ContainerMutationExecCtx<'_, '_, '_, '_, H>,
     spec: &ContainerDeletePurgeSpec,
     max_requests: usize,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let ContainerMutationExecCtx {
+        storage,
+        client,
+        rng,
+        held,
+        executor,
+    } = ctx;
     let payload = match spec {
         ContainerDeletePurgeSpec::Delete {
             container_id,

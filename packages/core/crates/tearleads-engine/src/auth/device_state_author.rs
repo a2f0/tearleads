@@ -145,14 +145,13 @@ pub struct AuthoredDeviceStateBundle {
 /// # Errors
 /// Returns [`SyncError`] on invalid inputs, mismatched epoch secrets, crypto
 /// failures, or any keying-verifier refusal.
-pub fn author_user_device_state<C, R>(
+pub fn author_user_device_state<C>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &AuthorDeviceStateInput<'_>,
 ) -> Result<AuthoredDeviceStateBundle, SyncError>
 where
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let Some(current_secret) = input.key_epoch_secrets.last() else {
         return Err(SyncError::crypto(
@@ -265,8 +264,8 @@ struct BundleAssemblyInput<'a> {
     keyring_json: &'a Value,
 }
 
-fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
-    rng: &mut R,
+fn sign_and_assemble_bundle(
+    rng: &mut dyn RngPort,
     input: &BundleAssemblyInput<'_>,
 ) -> Result<Value, SyncError> {
     let signing_bytes = input.unsigned_state.signing_bytes()?;

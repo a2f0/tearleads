@@ -385,11 +385,13 @@ impl Install {
             .with_pull_only(pull_only);
         let result = run_step_machine_blocking(
             &mut self.lane,
-            &mut self.db,
-            &mut authed_mock_client(&mut http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xED17),
-            &mut HeldProjectionCitations::default(),
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut self.db,
+                &mut authed_mock_client(&mut http, &CLOCK),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xED17),
+                &mut HeldProjectionCitations::default(),
+            ),
             SIGNED_AT,
             |deps, incoming| machine.step(deps, incoming),
         );

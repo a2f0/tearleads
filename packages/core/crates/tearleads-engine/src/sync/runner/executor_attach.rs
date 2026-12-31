@@ -35,17 +35,10 @@ where
     exec.repair_retry_documents.remove(document_id);
     let mut machine = AttachmentSyncStepMachine::new(target.local_id, document_id)
         .with_check_repair(check_repair);
-    let res = run_step_machine_blocking_with_blobs(
-        exec,
-        ports.storage,
-        blob_store,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held_citations,
-        target.now_iso,
-        |deps, incoming| machine.step(deps, incoming),
-    );
+    let res =
+        run_step_machine_blocking_with_blobs(exec, ports, blob_store, target.now_iso, |d, i| {
+            machine.step(d, i)
+        });
     if machine.needs_repair_retry() {
         let _ = exec.repair_retry_documents.insert(document_id.to_owned());
     }
