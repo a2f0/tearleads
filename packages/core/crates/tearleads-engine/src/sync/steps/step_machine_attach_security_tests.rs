@@ -37,10 +37,11 @@ use crate::test_support::{
 };
 
 use crate::sync::attachments::{
-    build_signed_bind_envelope, prepare_blob_encryption, rejected_binding_key,
+    BindEnvelopeInput, build_signed_bind_envelope, prepare_blob_encryption, rejected_binding_key,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::hex_lower;
+use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_blobs::md5_base64;
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
 use crate::sync::mutations::author::ContainerMutationAuthor;
@@ -198,19 +199,22 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
     let part_md5 = md5_base64(&part);
     let (doc_mh, ctr_mh) = ("a".repeat(64), "b".repeat(64));
     let access = fx.access(&doc_mh, &ctr_mh);
+    let signer = fx.signer();
     let prepared = build_signed_bind_envelope(
         &mut rng,
-        &fx.signer(),
-        &access,
-        &plan,
-        &content_key,
-        bind_id,
-        "33333333-3333-4333-8333-333333333333",
-        "doc-1",
-        "slot-1",
-        None,
-        "stg-1",
-        SEC_ENV.now_iso,
+        &BindEnvelopeInput {
+            signer: &signer,
+            access: &access,
+            plan: &plan,
+            content_key: &content_key,
+            binding_id: bind_id,
+            event_id: "33333333-3333-4333-8333-333333333333",
+            document_id: DocumentId::new("doc-1"),
+            slot_id: "slot-1",
+            expected_binding_id: None,
+            stage_id: "stg-1",
+            signed_at: SEC_ENV.now_iso,
+        },
     )
     .unwrap();
     let mut bad_ack =

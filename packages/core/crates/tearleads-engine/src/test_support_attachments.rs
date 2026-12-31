@@ -4,11 +4,12 @@
 use serde_json::{Value, json};
 
 use crate::sync::attachments::{
-    AttachmentEventSignInput, AttachmentEventSigner, BlobContentKeyTargetRef, BlobEncryptionPlan,
-    BlobWriteHeaderSignInput, compute_blob_access_manifest_hash, compute_blob_target_hash,
-    sign_blob_attachment_bind_event, sign_blob_attachment_write_header,
-    wrap_blob_content_key_targets,
+    AttachmentEventSignInput, AttachmentEventSigner, BlobAccessManifestInput,
+    BlobContentKeyTargetRef, BlobEncryptionPlan, BlobWriteHeaderSignInput,
+    compute_blob_access_manifest_hash, compute_blob_target_hash, sign_blob_attachment_bind_event,
+    sign_blob_attachment_write_header, wrap_blob_content_key_targets,
 };
+use crate::sync::ids::{BlobId, OrganizationId};
 
 use super::{AttachmentTestFixture, TestRng};
 
@@ -30,30 +31,39 @@ pub(crate) fn blob_kek_targets_json(
     doc_mh: &str,
     targets: &[BlobContentKeyTargetRef],
 ) -> (Value, String) {
-    let mut linked_mhs: Vec<_> = targets
+    let mut linked_mhs: Vec<String> = targets
         .iter()
-        .map(|t| t.container_manifest_hash.as_str())
+        .map(|t| t.container_manifest_hash.clone())
         .collect();
-    let mut linked_kes: Vec<_> = targets
+    let mut linked_kes: Vec<String> = targets
         .iter()
-        .map(|t| t.container_key_epoch_id.as_str())
+        .map(|t| t.container_key_epoch_id.clone())
         .collect();
     linked_mhs.sort_unstable();
     linked_kes.sort_unstable();
     let target_hash = compute_blob_target_hash(targets).unwrap();
-    let mut projection = json!({
+    let active_bindings = [binding_id.to_owned()];
+    let doc_mhs = [doc_mh.to_owned()];
+    let blob_mh = compute_blob_access_manifest_hash(&BlobAccessManifestInput {
+        blob_id: BlobId::new(blob_id),
+        organization_id: OrganizationId::new(organization_id),
+        active_binding_ids: &active_bindings,
+        document_manifest_hashes: &doc_mhs,
+        linked_container_manifest_hashes: &linked_mhs,
+        linked_container_key_epoch_ids: &linked_kes,
+        blob_key_target_hash: &target_hash,
+    })
+    .unwrap();
+    let projection = json!({
         "blobId": blob_id,
         "organizationId": organization_id,
-        "activeBindingIds": [binding_id],
-        "documentManifestHashes": [doc_mh],
-        "linkedContainerManifestHashes": linked_mhs,
-        "linkedContainerKeyEpochIds": linked_kes,
+        "activeBindingIds": &active_bindings,
+        "documentManifestHashes": &doc_mhs,
+        "linkedContainerManifestHashes": &linked_mhs,
+        "linkedContainerKeyEpochIds": &linked_kes,
         "blobKeyTargetHash": target_hash,
+        "blobAccessManifestHash": &blob_mh,
     });
-    let mut manifest_input = projection.clone();
-    manifest_input["version"] = json!(1);
-    let blob_mh = compute_blob_access_manifest_hash(&manifest_input).unwrap();
-    projection["blobAccessManifestHash"] = json!(blob_mh);
     (projection, blob_mh)
 }
 

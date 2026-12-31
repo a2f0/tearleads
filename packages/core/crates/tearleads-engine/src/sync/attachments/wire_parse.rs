@@ -3,12 +3,15 @@
 //! descriptor responses.
 
 use serde_json::{Map, Value};
+use tearleads_core::canonical::StringSet;
 
+use super::super::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
 use super::super::{SyncError, is_sha256_hex};
+use super::keys::BlobContentKeyTargetRef;
 use super::wire_types::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
-    MultipartPartUploadGrantWire, MultipartStageStatusWire, MultipartUploadedPartWire,
-    RecoverableBlobAttachmentSummaryWire,
+    BlobKekTargetsWire, BlobWrappedKeyTarget, DocumentManifestAnchor, MultipartPartUploadGrantWire,
+    MultipartStageStatusWire, MultipartUploadedPartWire, RecoverableBlobAttachmentSummaryWire,
 };
 
 pub(super) fn parse_attachment_summary(
@@ -250,3 +253,235 @@ fn req_u64(obj: &Map<String, Value>, key: &str) -> Result<u64, SyncError> {
         .and_then(Value::as_u64)
         .ok_or_else(|| SyncError::Protocol(format!("attachment wire payload missing u64 {key}")))
 }
+
+#[inline(never)]
+fn req_crypto_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Result<&'a str, SyncError> {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing {key}")))
+}
+
+#[inline(never)]
+fn req_crypto_str_vec(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>, SyncError> {
+    let arr = obj
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Crypto(format!("attachment payload missing array {key}")))?;
+    arr.iter()
+        .map(|v| {
+            v.as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    SyncError::Crypto(format!("attachment {key} must be non-empty strings"))
+                })
+        })
+        .collect()
+}
+
+/// Parses a slice of `BlobContentKeyTarget` wire JSON objects strictly for
+/// target-hash verification.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] if any entry is malformed or missing a field.
+pub(super) fn parse_blob_target_refs(
+    raw_targets: &[Value],
+    context: &str,
+) -> Result<Vec<BlobContentKeyTargetRef>, SyncError> {
+    let mut targets = Vec::with_capacity(raw_targets.len());
+    for entry in raw_targets {
+        let t = entry
+            .as_object()
+            .ok_or_else(|| SyncError::Crypto(format!("{context} target must be object")))?;
+        let ep_u64 = t
+            .get("containerKeyEpoch")
+            .and_then(Value::as_u64)
+            .filter(|&e| e >= 1)
+            .ok_or_else(|| {
+                SyncError::Crypto(format!("{context} target invalid containerKeyEpoch"))
+            })?;
+        targets.push(BlobContentKeyTargetRef {
+            binding_id: req_crypto_str(t, "bindingId")?.to_owned(),
+            document_id: req_crypto_str(t, "documentId")?.to_owned(),
+            container_id: req_crypto_str(t, "containerId")?.to_owned(),
+            container_manifest_hash: req_crypto_str(t, "containerManifestHash")?.to_owned(),
+            container_key_epoch_id: req_crypto_str(t, "containerKeyEpochId")?.to_owned(),
+            container_key_epoch: u32::try_from(ep_u64)
+                .map_err(|_| SyncError::crypto("containerKeyEpoch exceeds u32"))?,
+        });
+    }
+    Ok(targets)
+}
+
+/// Parses a raw `blobKekTargets` / `writeAuthorization` JSON projection into
+/// a typed [`BlobKekTargetsWire`] ready for cryptographic verification.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] on missing or malformed projection fields.
+pub(super) fn parse_blob_kek_targets_wire(
+    projection: &Value,
+) -> Result<BlobKekTargetsWire, SyncError> {
+    let obj = projection
+        .as_object()
+        .ok_or_else(|| SyncError::crypto("blobKekTargets must be JSON object"))?;
+    let raw_targets = obj
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::crypto("blobKekTargets missing targets array"))?;
+    Ok(BlobKekTargetsWire {
+        blob_id: req_crypto_str(obj, "blobId")?.to_owned(),
+        organization_id: req_crypto_str(obj, "organizationId")?.to_owned(),
+        active_binding_ids: req_crypto_str_vec(obj, "activeBindingIds")?,
+        document_manifest_hashes: req_crypto_str_vec(obj, "documentManifestHashes")?,
+        linked_container_manifest_hashes: req_crypto_str_vec(obj, "linkedContainerManifestHashes")?,
+        linked_container_key_epoch_ids: req_crypto_str_vec(obj, "linkedContainerKeyEpochIds")?,
+        claimed_target_hash: req_crypto_str(obj, "blobKeyTargetHash")?.to_owned(),
+        claimed_manifest_hash: req_crypto_str(obj, "blobAccessManifestHash")?.to_owned(),
+        targets: parse_blob_target_refs(raw_targets, "blob KEK")?,
+    })
+}
+
+/// Parses raw `contentKeyBundle.targets` JSON objects into typed
+/// [`BlobWrappedKeyTarget`] entries for blob DEK unwrapping.
+#[must_use]
+pub(crate) fn parse_blob_wrapped_key_targets(targets: &[Value]) -> Vec<BlobWrappedKeyTarget> {
+    let mut parsed = Vec::with_capacity(targets.len());
+    for entry in targets {
+        let (Some(binding_id), Some(document_id)) = (
+            entry.get("bindingId").and_then(Value::as_str),
+            entry.get("documentId").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let meta = entry.get("wrappingMetadata").and_then(Value::as_object);
+        parsed.push(BlobWrappedKeyTarget {
+            binding_id: binding_id.to_owned(),
+            document_id: document_id.to_owned(),
+            container_id: entry
+                .get("containerId")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            container_key_epoch_id: entry
+                .get("containerKeyEpochId")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            wrapped_key: entry
+                .get("wrappedKey")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            suite: meta
+                .and_then(|m| m.get("suite"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            kem_ciphertext: meta
+                .and_then(|m| m.get("kemCipherText"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+    }
+    parsed
+}
+
+/// Extracts `(userId, deviceId, keyFingerprint)` from a signed attachment
+/// event or write-header JSON object into a typed [`WriterKeyIdentity`].
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] if any identity field is missing.
+pub(in crate::sync) fn parse_signer_identity_from_json(
+    obj: &Value,
+    fields: (&str, &str, &str),
+) -> Result<WriterKeyIdentity, SyncError> {
+    let uid = obj
+        .get(fields.0)
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.0)))?;
+    let did = obj
+        .get(fields.1)
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.1)))?;
+    let fp = obj
+        .get(fields.2)
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Crypto(format!("attachment artifact missing {}", fields.2)))?;
+    Ok(WriterKeyIdentity::new(uid, did, fp))
+}
+
+/// Extracts the document manifest hash and linked container IDs from
+/// [`DocumentWriteAuthorizationEvidence`] for anchor checks.
+pub(super) fn parse_document_manifest_anchor(
+    doc_auth: &DocumentWriteAuthorizationEvidence,
+) -> DocumentManifestAnchor {
+    let manifest_hash = doc_auth
+        .document_manifest
+        .get("manifestHash")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let linked_container_ids = doc_auth
+        .document_manifest
+        .get("state")
+        .and_then(|s| s.get("linkedContainerIds"))
+        .and_then(Value::as_array)
+        .map(|arr| StringSet::from_iter(arr.iter().filter_map(Value::as_str).map(str::to_owned)))
+        .unwrap_or_default();
+    DocumentManifestAnchor {
+        manifest_hash,
+        linked_container_ids,
+    }
+}
+
+/// Extracts container manifest hash chains from a serialized scoped
+/// `documentAuthorization` JSON object (`{ containers, chains }`).
+///
+/// Any chain with a non-array entry, invalid/out-of-range container index, or
+/// missing `manifestHash` is discarded completely so a dropped leaf cannot
+/// promote an ancestor to leaf position.
+pub(super) fn parse_container_manifest_chains(doc_auth_json: &Value) -> Vec<Vec<String>> {
+    let containers = doc_auth_json
+        .get("containers")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let Some(chains) = doc_auth_json.get("chains").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    chains
+        .iter()
+        .filter_map(|chain| {
+            let items = chain.as_array()?;
+            items
+                .iter()
+                .map(|v| {
+                    let idx = usize::try_from(v.as_u64()?).ok()?;
+                    containers
+                        .get(idx)?
+                        .get("manifestHash")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<String>>>()
+        })
+        .collect()
+}
+
+/// Parses `dependencyManifestHashes` strictly from a `WriteHeader` JSON object,
+/// rejecting missing/non-array fields and non-string or empty entries.
+pub(super) fn parse_write_header_dependency_hashes(header: &Value) -> Result<Vec<&str>, SyncError> {
+    header
+        .get("dependencyManifestHashes")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::crypto("attachment blob writeHeader missing dependencyManifestHashes")
+        })?
+        .iter()
+        .map(|entry| {
+            entry.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+                SyncError::crypto("attachment blob writeHeader has invalid dependency hash")
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "wire_parse_tests.rs"]
+mod tests;

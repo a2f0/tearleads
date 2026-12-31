@@ -36,9 +36,7 @@ use crate::materializer::delete_document_projections;
 
 use crate::sync::deletions::purge_path::settle_path;
 use crate::sync::deletions::purge_standing::{PurgeGrounds, PurgeStanding, compare_with_verified};
-pub use crate::sync::deletions::purge_types::{
-    DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath,
-};
+pub use crate::sync::deletions::purge_types::{DocumentPurgeCommitContext, VerifiedContainerPath};
 use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::manifest_epoch::hash_at_epoch;

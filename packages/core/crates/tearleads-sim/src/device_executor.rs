@@ -14,9 +14,10 @@ use tearleads_engine::crdt::encode_version_vector;
 use tearleads_engine::materializer::DocumentMaterializationInput;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::attachments::{
-    AttachmentUploadInput, AttachmentUploadOutcome, DocumentAttachmentSlotIntent,
-    HydrateAttachmentsInput, VerifiedDocumentBindVersion, hydrate_document_attachments,
-    reconcile_removed_attachment_slots, upload_and_bind_document_attachment,
+    AttachmentUploadInput, AttachmentUploadOutcome, AttachmentUploadPorts, DetachReconcileInput,
+    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, VerifiedDocumentBindVersion,
+    hydrate_document_attachments, reconcile_removed_attachment_slots,
+    upload_and_bind_document_attachment,
 };
 use tearleads_engine::sync::coordinator::SyncLaneExecutor;
 use tearleads_engine::sync::document_pull::{
@@ -28,6 +29,7 @@ use tearleads_engine::sync::document_push::{
 };
 use tearleads_engine::sync::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::ids::DocumentId;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
@@ -300,11 +302,7 @@ where
         let pending_rows = list_pending_attachments(storage, local_id)?;
         for pending in pending_rows {
             let outcome = match upload_and_bind_document_attachment(
-                storage,
-                client,
-                blob_store,
-                crypto,
-                rng,
+                AttachmentUploadPorts::new(storage, client, blob_store, crypto, rng),
                 AttachmentUploadInput {
                     pending,
                     document_id,
@@ -337,17 +335,20 @@ where
         }
 
         if let Some(states) = self.removed_slot_states.get_mut(document_id) {
+            let signer = self.identity.attachment_signer();
             let _rep = reconcile_removed_attachment_slots(
                 storage,
                 client,
                 rng,
-                document_id,
-                "vv-sim",
-                None,
+                DetachReconcileInput {
+                    document_id: DocumentId::new(document_id),
+                    document_version_vector: "vv-sim",
+                    processed_through_update_id: None,
+                    signer: &signer,
+                    initial_access: access.clone(),
+                    now_iso,
+                },
                 states,
-                &self.identity.attachment_signer(),
-                access.clone(),
-                now_iso,
                 |_c| Ok(access.clone()),
             )?;
         }

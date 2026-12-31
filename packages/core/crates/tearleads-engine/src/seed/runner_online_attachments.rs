@@ -14,9 +14,9 @@ use crate::blobs::BlobStorePort;
 use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
-    AttachmentUploadOutcome, MAX_ACCESS_STATE_REFRESHES, VerifiedDocumentBindVersion,
-    delete_unnamed_local_file, list_document_attachments, stale_access_exhausted,
-    upload_and_bind_document_attachment,
+    AttachmentUploadOutcome, AttachmentUploadPorts, MAX_ACCESS_STATE_REFRESHES,
+    VerifiedDocumentBindVersion, delete_unnamed_local_file, list_document_attachments,
+    stale_access_exhausted, upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -411,11 +411,7 @@ where
 {
     let refused = Cell::new(None);
     let outcome = upload_and_bind_document_attachment(
-        storage,
-        sync_client,
-        blob_store,
-        crypto,
-        rng,
+        AttachmentUploadPorts::new(storage, sync_client, blob_store, crypto, rng),
         AttachmentUploadInput {
             pending,
             document_id,

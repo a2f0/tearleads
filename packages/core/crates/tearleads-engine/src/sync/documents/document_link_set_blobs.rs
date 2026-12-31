@@ -8,10 +8,12 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    BlobContentKeyTargetRef, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+    BlobContentKeyTargetRef, parse_blob_wrapped_key_targets, unwrap_blob_content_key_from_targets,
+    wrap_blob_content_key_targets,
 };
 use crate::sync::documents::document_link_set::attachments::{BoundAttachment, ProvenKeys};
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
+use crate::sync::ids::{BlobId, DocumentId};
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -45,12 +47,13 @@ where
         .get("targets")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
+    let wrapped_targets = parse_blob_wrapped_key_targets(raw_targets);
     let blob_dek = match unwrap_blob_content_key_from_targets(
-        &binding.blob_id,
+        BlobId::new(&binding.blob_id),
         binding.content_key_epoch,
         &binding.binding_id,
-        document_id,
-        raw_targets,
+        DocumentId::new(document_id),
+        &wrapped_targets,
         collected_keks,
     ) {
         Ok(dek) => dek,
@@ -73,11 +76,11 @@ where
                 }
             }
             unwrap_blob_content_key_from_targets(
-                &binding.blob_id,
+                BlobId::new(&binding.blob_id),
                 binding.content_key_epoch,
                 &binding.binding_id,
-                document_id,
-                raw_targets,
+                DocumentId::new(document_id),
+                &wrapped_targets,
                 collected_keks,
             )?
         }

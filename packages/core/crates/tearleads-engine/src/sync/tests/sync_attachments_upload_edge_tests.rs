@@ -10,8 +10,8 @@ use tearleads_client::repos::attachments::{
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::{
-    AttachmentUploadInput, AttachmentUploadOutcome, VerifiedDocumentBindVersion,
-    prepare_blob_encryption, upload_and_bind_document_attachment,
+    AttachmentUploadInput, AttachmentUploadOutcome, AttachmentUploadPorts,
+    VerifiedDocumentBindVersion, prepare_blob_encryption, upload_and_bind_document_attachment,
 };
 use crate::test_support::{
     AttachmentTestFixture, FixedClock, TempTestDir, TestRng, make_bind_ack_from_request,
@@ -94,11 +94,7 @@ fn upload_exhausts_after_max_document_changed_conflicts() {
     let mut client = authed_client(&mut http, &clock);
     let mut ver_calls = 0_u32;
     let outcome = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client, &mut store, &crypto, &mut rng),
         upload_input(pending, "doc-ex", &fx),
         |_c| unreachable!(),
         |_c, _| {
@@ -227,11 +223,7 @@ fn expired_initial_part_grant_falls_back_to_fresh_grant_request() {
         })
         .unwrap();
     let out = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client, &mut store, &crypto, &mut rng),
         upload_input(pending, "doc-exp", &fx),
         |_c| unreachable!(),
         |_c, _| {
@@ -357,11 +349,7 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
     let mut in1 = upload_input(pending.clone(), "doc-rep", &fx);
     in1.expected_binding_id = Some("bind-prev-1");
     let out1 = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client1,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client1, &mut store, &crypto, &mut rng),
         in1,
         |_c| unreachable!(),
         |_c, _| {
@@ -395,11 +383,7 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         })
         .unwrap();
     let out2 = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client2,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client2, &mut store, &crypto, &mut rng),
         upload_input(pending, "doc-rep", &fx),
         |_c| unreachable!(),
         |_c, _| {
@@ -448,11 +432,7 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         })
         .unwrap();
     let out3 = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client3,
-        &mut store,
-        &crypto,
-        &mut rng,
+        AttachmentUploadPorts::new(&mut db, &mut client3, &mut store, &crypto, &mut rng),
         upload_input(fresh_pending, "doc-ghost", &fx),
         |_c| unreachable!(),
         |_c, _| unreachable!(),

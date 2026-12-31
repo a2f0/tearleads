@@ -16,7 +16,7 @@ use crate::test_support::TestRng;
 
 use super::vouching_regression_tests::{lane_for_alice, make_doc_fixture, make_signed_update};
 use crate::sync::WriterKeyMap;
-use crate::sync::attachments::resolve_identity_pk;
+use crate::sync::attachments::{parse_signer_identity_from_json, resolve_identity_pk};
 use crate::sync::deletions::purge_claim::find_purge_signer_pk;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::documents::document_write::verify_update_write_header;
@@ -69,11 +69,11 @@ fn device_signer_lookup_rejects_mismatched_state_hash_across_all_verifiers() {
         });
         (
             resolve_signer_pk(&obj, signers).is_ok(),
-            resolve_identity_pk(
+            parse_signer_identity_from_json(
                 &obj,
                 ("signerUserId", "signerDeviceId", "signerKeyFingerprint"),
-                signers,
             )
+            .and_then(|identity| resolve_identity_pk(&identity, signers))
             .is_ok(),
             find_purge_signer_pk(signers, fx.user_id, did, &dev_fp).is_some(),
         )

@@ -11,18 +11,22 @@ use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentBindingVerifyInput, AttachmentEventSignInput, AttachmentEventSigner,
-    BlobContentKeyTargetRef, BlobWriteHeaderSignInput, EncryptedUploadPartsLayout,
+    BlobAccessManifestInput, BlobContentKeyTargetRef, BlobWriteHeaderSignInput,
+    EncryptedUploadPartsLayout,
+};
+use crate::sync::attachments::{
     compute_blob_access_manifest_hash, compute_blob_target_hash, decrypt_blob_v2_bytes,
-    parse_blob_v2_envelope, prepare_blob_encryption, sign_blob_attachment_bind_event,
-    sign_blob_attachment_detach_event, sign_blob_attachment_write_header,
-    unwrap_blob_content_key_from_targets, verify_attachment_binding_and_write_header,
-    wrap_blob_content_key_targets,
+    parse_blob_v2_envelope, parse_blob_wrapped_key_targets, prepare_blob_encryption,
+    sign_blob_attachment_bind_event, sign_blob_attachment_detach_event,
+    sign_blob_attachment_write_header, unwrap_blob_content_key_from_targets,
+    verify_attachment_binding_and_write_header, wrap_blob_content_key_targets,
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::document_sync_wire::{
     DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::hex_lower;
+use crate::sync::ids::{BlobId, DocumentId, OrganizationId};
 use crate::test_support::TestRng;
 
 // Ground-truth TypeScript KAT vectors generated directly via `packages/client-sdk`
@@ -52,6 +56,28 @@ const TS_KAT_BIND_BODY_HASH: &str =
     "ae44fbff28cb6511dc96512a220fc9fcf22bf89d018c6f4c25c76b89ca1de623";
 const TS_KAT_DETACH_BODY_HASH: &str =
     "86b958f9cfa14c8f761267796d60a949650289c4cbf0f7a790cdcefae665efeb";
+
+fn kat_blob_manifest_hash(
+    doc_mh: &str,
+    ctr_mh: &str,
+    key_epoch_id: &str,
+    target_hash: &str,
+) -> String {
+    let active = [TS_KAT_BINDING_ID.to_owned()];
+    let docs = [doc_mh.to_owned()];
+    let ctrs = [ctr_mh.to_owned()];
+    let epochs = [key_epoch_id.to_owned()];
+    compute_blob_access_manifest_hash(&BlobAccessManifestInput {
+        blob_id: BlobId::new(TS_KAT_BLOB_ID),
+        organization_id: OrganizationId::new(TS_KAT_ORG_ID),
+        active_binding_ids: &active,
+        document_manifest_hashes: &docs,
+        linked_container_manifest_hashes: &ctrs,
+        linked_container_key_epoch_ids: &epochs,
+        blob_key_target_hash: target_hash,
+    })
+    .unwrap()
+}
 
 #[test]
 fn attachment_blob_v2_encryption_matches_live_typescript_kat_bit_for_bit() {
@@ -202,17 +228,12 @@ fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
     let target_hash = compute_blob_target_hash(&targets).unwrap();
     assert_eq!(target_hash, TS_KAT_TARGET_HASH);
 
-    let blob_manifest_hash = compute_blob_access_manifest_hash(&json!({
-        "version": 1,
-        "blobId": TS_KAT_BLOB_ID,
-        "organizationId": TS_KAT_ORG_ID,
-        "activeBindingIds": [TS_KAT_BINDING_ID],
-        "documentManifestHashes": [doc_manifest_hash],
-        "linkedContainerManifestHashes": [ctr_manifest_hash],
-        "linkedContainerKeyEpochIds": [TS_KAT_KEY_EPOCH_ID],
-        "blobKeyTargetHash": target_hash,
-    }))
-    .unwrap();
+    let blob_manifest_hash = kat_blob_manifest_hash(
+        &doc_manifest_hash,
+        &ctr_manifest_hash,
+        TS_KAT_KEY_EPOCH_ID,
+        &target_hash,
+    );
     assert_eq!(blob_manifest_hash, TS_KAT_BLOB_ACCESS_MANIFEST_HASH);
 
     let signer = AttachmentEventSigner {
@@ -259,12 +280,13 @@ fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
         Zeroizing::new(container_kek),
     );
 
+    let wrapped_targets = parse_blob_wrapped_key_targets(&wrapped);
     let unwrapped = unwrap_blob_content_key_from_targets(
-        TS_KAT_BLOB_ID,
+        BlobId::new(TS_KAT_BLOB_ID),
         2,
         TS_KAT_BINDING_ID,
-        TS_KAT_DOC_ID,
-        &wrapped,
+        DocumentId::new(TS_KAT_DOC_ID),
+        &wrapped_targets,
         &keks,
     )
     .unwrap();
@@ -273,22 +295,22 @@ fn attachment_target_manifest_and_event_hashes_match_live_typescript_kats() {
     // Wrong blob_id or wrong epoch must fail AEAD AAD check.
     assert!(
         unwrap_blob_content_key_from_targets(
-            "22222222-2222-4222-8222-222222222222",
+            BlobId::new("22222222-2222-4222-8222-222222222222"),
             2,
             TS_KAT_BINDING_ID,
-            TS_KAT_DOC_ID,
-            &wrapped,
+            DocumentId::new(TS_KAT_DOC_ID),
+            &wrapped_targets,
             &keks
         )
         .is_err()
     );
     assert!(
         unwrap_blob_content_key_from_targets(
-            TS_KAT_BLOB_ID,
+            BlobId::new(TS_KAT_BLOB_ID),
             3,
             TS_KAT_BINDING_ID,
-            TS_KAT_DOC_ID,
-            &wrapped,
+            DocumentId::new(TS_KAT_DOC_ID),
+            &wrapped_targets,
             &keks
         )
         .is_err()
@@ -317,17 +339,12 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
         container_key_epoch: 1,
     }];
     let target_hash = compute_blob_target_hash(&targets).unwrap();
-    let blob_manifest_hash = compute_blob_access_manifest_hash(&json!({
-        "version": 1,
-        "blobId": TS_KAT_BLOB_ID,
-        "organizationId": TS_KAT_ORG_ID,
-        "activeBindingIds": [TS_KAT_BINDING_ID],
-        "documentManifestHashes": [doc_manifest_hash],
-        "linkedContainerManifestHashes": [ctr_manifest_hash],
-        "linkedContainerKeyEpochIds": [TS_KAT_KEY_EPOCH_ID],
-        "blobKeyTargetHash": target_hash,
-    }))
-    .unwrap();
+    let blob_manifest_hash = kat_blob_manifest_hash(
+        &doc_manifest_hash,
+        &ctr_manifest_hash,
+        TS_KAT_KEY_EPOCH_ID,
+        &target_hash,
+    );
 
     let signer = AttachmentEventSigner {
         signer_user_id: "user-kat-1",
@@ -444,17 +461,12 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
         container_key_epoch: 1,
     }];
     let rogue_th = compute_blob_target_hash(&rogue_targets).unwrap();
-    let rogue_bmh = compute_blob_access_manifest_hash(&json!({
-        "version": 1,
-        "blobId": TS_KAT_BLOB_ID,
-        "organizationId": TS_KAT_ORG_ID,
-        "activeBindingIds": [TS_KAT_BINDING_ID],
-        "documentManifestHashes": [doc_manifest_hash],
-        "linkedContainerManifestHashes": [rogue_ctr_manifest_hash],
-        "linkedContainerKeyEpochIds": ["cke-rogue-1"],
-        "blobKeyTargetHash": rogue_th,
-    }))
-    .unwrap();
+    let rogue_bmh = kat_blob_manifest_hash(
+        &doc_manifest_hash,
+        &rogue_ctr_manifest_hash,
+        "cke-rogue-1",
+        &rogue_th,
+    );
     let rogue_hdr = sign_blob_attachment_write_header(
         &mut rng,
         &signer,

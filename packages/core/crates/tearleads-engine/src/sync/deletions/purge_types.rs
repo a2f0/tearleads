@@ -17,7 +17,7 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::sync::crawl::cited_paths::container_path_entry_from_bundle;
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
 use crate::sync::deletions::purge_standing::{contradiction, identity_of};
-pub use crate::sync::ids::{DocumentId, OrganizationId};
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::author::{
     GroupPrincipalPolicyRef, derive_container_manifest_from_state,
 };
@@ -231,8 +231,9 @@ mod tests {
     use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
     use tearleads_core::pqc::ml_dsa87_keygen;
 
-    use super::{DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath};
+    use super::{DocumentPurgeCommitContext, VerifiedContainerPath};
     use crate::sync::SyncError;
+    use crate::sync::ids::{DocumentId, OrganizationId};
     use crate::sync::tests::sync_projections_verify_tests::build_signed_root_container_bundle;
     use crate::sync::tests::sync_purge_tests::pin_head;
     use crate::test_support::{TempTestDir, open_chacha_db};

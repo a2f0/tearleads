@@ -28,11 +28,11 @@ pub(crate) use self::local_files::{
 };
 pub(crate) use self::upload::persist_bound_attachment;
 pub(crate) use self::upload_bind::{
-    PreparedBindEnvelope, assert_bind_ack_matches, build_signed_bind_envelope,
+    BindEnvelopeInput, PreparedBindEnvelope, assert_bind_ack_matches, build_signed_bind_envelope,
 };
 pub(crate) use self::upload_stage::{
     create_fresh_upload_identity, ensure_persisted_upload_identity, is_part_grant_fresh,
-    persist_stage_id,
+    persist_stage_id, prepare_first_stage_parts,
 };
 #[cfg(test)]
 pub(in crate::sync) use self::verify::resolve_identity_pk;
@@ -41,12 +41,16 @@ pub(crate) use self::wire_http::{
     parse_blob_attachment_bind_ack, parse_document_attachments_list,
     verify_blob_attachment_detach_ack,
 };
+#[cfg(test)]
+pub(in crate::sync) use self::wire_parse::parse_signer_identity_from_json;
 pub(crate) use self::wire_parse::{
     parse_download_descriptor, parse_multipart_stage, parse_part_grant,
     parse_recoverable_document_attachments_list,
 };
 
-pub use self::detach::{DetachReconcileReport, reconcile_removed_attachment_slots};
+pub use self::detach::{
+    DetachReconcileInput, DetachReconcileReport, reconcile_removed_attachment_slots,
+};
 pub(crate) use self::envelope::open_blob_v2_chunks;
 pub use self::envelope::{
     BlobEncryptionPlan, ParsedBlobV2Envelope, decrypt_blob_v2_bytes, parse_blob_v2_envelope,
@@ -56,9 +60,10 @@ pub use self::hydrate::{
     DocumentAttachmentSlotIntent, HydrateAttachmentsInput, HydratedAttachmentResult,
     hydrate_document_attachments, hydrate_document_attachments_with_authorizations,
 };
+pub(crate) use self::keys::unwrap_blob_content_key_from_targets;
 pub use self::keys::{
-    BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
-    compute_blob_target_hash, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+    BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobAccessManifestInput, BlobContentKeyTargetRef,
+    compute_blob_access_manifest_hash, compute_blob_target_hash, wrap_blob_content_key_targets,
 };
 pub use self::local_files::{
     intact_file_length, local_file_key, purge_blob_thumbnails, seed_file_key,
@@ -80,15 +85,17 @@ pub use self::upload::{
     MAX_ACCESS_STATE_REFRESHES, MAX_DOCUMENT_VERSION_REFRESHES, VerifiedDocumentBindVersion,
     upload_and_bind_document_attachment,
 };
+pub use self::upload_bind::AttachmentUploadPorts;
 pub use self::verify::{
     AttachmentBindingVerifyInput, VerifiedBlobKekProjection,
-    verify_attachment_binding_and_write_header, verify_blob_kek_targets_projection,
+    verify_attachment_binding_and_write_header,
 };
 pub use self::wire_http::{
     download_encrypted_blob_bytes, get_multipart_blob_stage, initiate_multipart_blob_stage,
     list_document_attachments, post_blob_attachment_bind, post_blob_attachment_detach,
     request_multipart_part_upload_grant, upload_multipart_part_to_signed_url,
 };
+pub(crate) use self::wire_parse::parse_blob_wrapped_key_targets;
 pub use self::wire_types::{
     BlobAttachmentBindAck, BlobAttachmentDetachAck, BlobAttachmentSummaryWire,
     BlobDownloadDescriptorWire, BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS,

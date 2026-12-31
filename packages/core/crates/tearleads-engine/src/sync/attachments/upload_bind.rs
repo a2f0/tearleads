@@ -3,16 +3,19 @@
 //! verification (`bindAtDocumentVersion.ts` + `responses.ts`).
 
 use serde_json::{Map, Value};
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 
+use crate::blobs::BlobStorePort;
+
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
+use super::super::ids::{BlobId, DocumentId, OrganizationId};
 use super::envelope::BlobEncryptionPlan;
 use super::keys::{
-    BlobContentKeyTargetRef, compute_blob_access_manifest_hash, compute_blob_target_hash,
-    wrap_blob_content_key_targets,
+    BlobAccessManifestInput, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
+    compute_blob_target_hash, wrap_blob_content_key_targets,
 };
 use super::sign::{
     AttachmentEventSignInput, AttachmentEventSigner, BlobWriteHeaderSignInput,
@@ -26,6 +29,73 @@ use super::wire_types::{
     BlobAttachmentBindAck, is_attachment_access_state_stale, is_attachment_document_changed,
     is_refused_carried_bind,
 };
+
+/// I/O ports required by [`super::upload::upload_and_bind_document_attachment`].
+pub struct AttachmentUploadPorts<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    /// Local SQLite storage port.
+    pub storage: &'a mut S,
+    /// Authenticated sync HTTP client.
+    pub client: &'a mut SyncHttpClient<'c, H, K>,
+    /// Local encrypted blob store port.
+    pub blob_store: &'a mut B,
+    /// Bulk AEAD/hash crypto port.
+    pub crypto: &'a C,
+    /// CSPRNG port for IDs and ML-KEM/ML-DSA randomness.
+    pub rng: &'a mut R,
+}
+
+impl<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> std::fmt::Debug for AttachmentUploadPorts<'_, '_, S, H, K, B, C, R>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AttachmentUploadPorts")
+            .finish_non_exhaustive()
+    }
+}
+
+impl<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> AttachmentUploadPorts<'a, 'c, S, H, K, B, C, R>
+{
+    /// Bundles the I/O ports for an attachment upload and bind pass.
+    pub fn new(
+        storage: &'a mut S,
+        client: &'a mut SyncHttpClient<'c, H, K>,
+        blob_store: &'a mut B,
+        crypto: &'a C,
+        rng: &'a mut R,
+    ) -> Self {
+        Self {
+            storage,
+            client,
+            blob_store,
+            crypto,
+            rng,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct PreparedBindEnvelope {
@@ -45,16 +115,16 @@ pub(crate) struct PreparedBindEnvelope {
 
 fn prepare_bind_targets_and_manifest(
     access: &AttachmentAccessMaterial,
-    blob_id: &str,
+    blob_id: BlobId<'_>,
     binding_id: &str,
-    document_id: &str,
+    document_id: DocumentId<'_>,
 ) -> Result<(Vec<BlobContentKeyTargetRef>, String, String), SyncError> {
     let targets: Vec<BlobContentKeyTargetRef> = access
         .wrap_targets
         .iter()
         .map(|t| BlobContentKeyTargetRef {
             binding_id: binding_id.to_owned(),
-            document_id: document_id.to_owned(),
+            document_id: document_id.as_str().to_owned(),
             container_id: t.container_id.clone(),
             container_manifest_hash: t.container_manifest_hash.clone(),
             container_key_epoch_id: t.container_key_epoch_id.clone(),
@@ -74,15 +144,15 @@ fn prepare_bind_targets_and_manifest(
         .collect();
     tearleads_core::canonical::sort_stable(&mut linked_ke);
     linked_ke.dedup();
-    let manifest_hash = compute_blob_access_manifest_hash(&crate::json_obj! {
-        "version": 1,
-        "blobId": blob_id,
-        "organizationId": &access.organization_id,
-        "activeBindingIds": crate::json_arr![binding_id],
-        "documentManifestHashes": crate::json_arr![&access.document_manifest_hash],
-        "linkedContainerManifestHashes": linked_cm,
-        "linkedContainerKeyEpochIds": linked_ke,
-        "blobKeyTargetHash": &target_hash,
+    let active_bindings = [binding_id.to_owned()];
+    let manifest_hash = compute_blob_access_manifest_hash(&BlobAccessManifestInput {
+        blob_id,
+        organization_id: OrganizationId::new(&access.organization_id),
+        active_binding_ids: &active_bindings,
+        document_manifest_hashes: std::slice::from_ref(&access.document_manifest_hash),
+        linked_container_manifest_hashes: &linked_cm,
+        linked_container_key_epoch_ids: &linked_ke,
+        blob_key_target_hash: &target_hash,
     })?;
     Ok((targets, target_hash, manifest_hash))
 }
@@ -101,23 +171,43 @@ fn wrapping_keys(access: &AttachmentAccessMaterial) -> Result<StringMap<Vec<u8>>
     Ok(keys)
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct BindEnvelopeInput<'a> {
+    pub(crate) signer: &'a AttachmentEventSigner<'a>,
+    pub(crate) access: &'a AttachmentAccessMaterial,
+    pub(crate) plan: &'a BlobEncryptionPlan,
+    pub(crate) content_key: &'a [u8; 32],
+    pub(crate) binding_id: &'a str,
+    pub(crate) event_id: &'a str,
+    pub(crate) document_id: DocumentId<'a>,
+    pub(crate) slot_id: &'a str,
+    pub(crate) expected_binding_id: Option<&'a str>,
+    pub(crate) stage_id: &'a str,
+    pub(crate) signed_at: &'a str,
+}
+
 pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
     rng: &mut R,
-    signer: &AttachmentEventSigner<'_>,
-    access: &AttachmentAccessMaterial,
-    plan: &BlobEncryptionPlan,
-    content_key: &[u8; 32],
-    binding_id: &str,
-    event_id: &str,
-    document_id: &str,
-    slot_id: &str,
-    expected_binding_id: Option<&str>,
-    stage_id: &str,
-    signed_at: &str,
+    input: &BindEnvelopeInput<'_>,
 ) -> Result<PreparedBindEnvelope, SyncError> {
-    let (targets, target_hash, blob_access_manifest_hash) =
-        prepare_bind_targets_and_manifest(access, &plan.blob_id, binding_id, document_id)?;
+    let BindEnvelopeInput {
+        signer,
+        access,
+        plan,
+        content_key,
+        binding_id,
+        event_id,
+        document_id,
+        slot_id,
+        expected_binding_id,
+        stage_id,
+        signed_at,
+    } = *input;
+    let (targets, target_hash, blob_access_manifest_hash) = prepare_bind_targets_and_manifest(
+        access,
+        BlobId::new(&plan.blob_id),
+        binding_id,
+        document_id,
+    )?;
     let wrapped_targets = wrap_blob_content_key_targets(
         rng,
         &plan.blob_id,
@@ -134,7 +224,7 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
             organization_id: &access.organization_id,
             binding_id,
             blob_id: &plan.blob_id,
-            document_id,
+            document_id: document_id.as_str(),
             slot_id,
             document_manifest_hash: &access.document_manifest_hash,
             authorizing_container_manifest_hashes: &access.authorizing_container_manifest_hashes,
@@ -184,7 +274,7 @@ pub(crate) fn build_signed_bind_envelope<R: RngPort + ?Sized>(
         base_body,
         binding_id: binding_id.to_owned(),
         blob_id: plan.blob_id.clone(),
-        document_id: document_id.to_owned(),
+        document_id: document_id.as_str().to_owned(),
         slot_id: slot_id.to_owned(),
         expected_binding_id: expected_binding_id.map(str::to_owned),
         document_manifest_hash: access.document_manifest_hash.clone(),

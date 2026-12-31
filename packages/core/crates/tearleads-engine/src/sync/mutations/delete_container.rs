@@ -28,7 +28,7 @@ use super::purge_limits::has_room;
 use super::wire_types::{
     is_already_purged_or_missing_doc_error, is_impossible_unlink_error, keeps_one_item,
 };
-use crate::sync::deletions::purge_types::DocumentId;
+use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use crate::sync::runner::executor_doc_purge::{

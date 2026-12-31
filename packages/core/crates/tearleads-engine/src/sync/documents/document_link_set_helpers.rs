@@ -233,12 +233,14 @@ fn find_retained_blob_target(
         return Ok(None);
     };
     let unwrapped = if collected_keks.contains_key(&target.key_epoch_id) {
+        let parsed =
+            crate::sync::attachments::parse_blob_wrapped_key_targets(std::slice::from_ref(cand));
         Some(unwrap_blob_content_key_from_targets(
-            &binding.blob_id,
+            crate::sync::ids::BlobId::new(&binding.blob_id),
             binding.content_key_epoch,
             &binding.binding_id,
-            document_id,
-            std::slice::from_ref(cand),
+            crate::sync::ids::DocumentId::new(document_id),
+            &parsed,
             collected_keks,
         )?)
     } else {

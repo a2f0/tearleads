@@ -1,11 +1,12 @@
 use serde_json::{Value, json};
 use tearleads_engine::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use tearleads_engine::sync::attachments::{
-    AttachmentEventSignInput, AttachmentEventSigner, BlobContentKeyTargetRef,
-    BlobWriteHeaderSignInput, compute_blob_access_manifest_hash, compute_blob_target_hash,
-    prepare_blob_encryption, sign_blob_attachment_bind_event, sign_blob_attachment_write_header,
-    wrap_blob_content_key_targets,
+    AttachmentEventSignInput, AttachmentEventSigner, BlobAccessManifestInput,
+    BlobContentKeyTargetRef, BlobWriteHeaderSignInput, compute_blob_access_manifest_hash,
+    compute_blob_target_hash, prepare_blob_encryption, sign_blob_attachment_bind_event,
+    sign_blob_attachment_write_header, wrap_blob_content_key_targets,
 };
+use tearleads_engine::sync::ids::{BlobId, OrganizationId};
 use tearleads_host::clock_rng::NativeRng;
 
 use crate::error::CliError;
@@ -42,6 +43,26 @@ pub(crate) struct BuiltAttachment {
     pub(crate) encrypted_bytes: Vec<u8>,
 }
 
+fn mock_blob_manifest_hash(
+    doc: &BuiltDoc,
+    ctr: &BuiltContainer,
+    binding_id: &str,
+    target_hash: &str,
+) -> Result<String, CliError> {
+    let active = [binding_id.to_owned()];
+    Ok(compute_blob_access_manifest_hash(
+        &BlobAccessManifestInput {
+            blob_id: BlobId::new(BLOB_ATT_ID),
+            organization_id: OrganizationId::new(&doc.org_id),
+            active_binding_ids: &active,
+            document_manifest_hashes: std::slice::from_ref(&doc.manifest_hash),
+            linked_container_manifest_hashes: std::slice::from_ref(&ctr.manifest_hash),
+            linked_container_key_epoch_ids: std::slice::from_ref(&ctr.kek_epoch_id),
+            blob_key_target_hash: target_hash,
+        },
+    )?)
+}
+
 pub(crate) fn build_signed_attachment(
     fx: &CryptoFixture,
     ctr: &BuiltContainer,
@@ -74,12 +95,7 @@ pub(crate) fn build_signed_attachment(
         container_key_epoch: 1,
     }];
     let target_hash = compute_blob_target_hash(&targets)?;
-    let blob_mh = compute_blob_access_manifest_hash(&json!({
-        "version": 1, "blobId": BLOB_ATT_ID, "organizationId": doc.org_id,
-        "activeBindingIds": [binding_id], "documentManifestHashes": [doc.manifest_hash],
-        "linkedContainerManifestHashes": [ctr.manifest_hash],
-        "linkedContainerKeyEpochIds": [ctr.kek_epoch_id], "blobKeyTargetHash": target_hash,
-    }))?;
+    let blob_mh = mock_blob_manifest_hash(doc, ctr, binding_id, &target_hash)?;
     let mut pks = tearleads_core::canonical::StringMap::new();
     let _ = pks.insert(ctr.kek_epoch_id.clone(), ctr.kek_pk.clone());
     let wrapped =

@@ -15,6 +15,7 @@ use super::super::SyncError;
 use super::super::crypto_blobs::md5_base64;
 use super::super::document_write::random_uuid_v4;
 use super::super::http::SyncHttpClient;
+use super::super::ids::DocumentId;
 use super::envelope::BlobEncryptionPlan;
 use super::verify_anchor::verify_self_authored_adopted_binding;
 use super::wire_http::{
@@ -51,17 +52,38 @@ pub(super) enum StageAttempt {
     SupersededLocalSlot,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct StagePorts<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    pub(super) storage: &'a mut S,
+    pub(super) client: &'a mut SyncHttpClient<'c, H, K>,
+    pub(super) crypto: &'a C,
+    pub(super) rng: &'a mut R,
+}
+
+pub(super) struct StageRequest<'a, Src: BlobByteSource + ?Sized> {
+    pub(super) pending: &'a mut PendingAttachmentRecord,
+    pub(super) document_id: DocumentId<'a>,
+    pub(super) signer_public_key: &'a [u8],
+    pub(super) plan: &'a BlobEncryptionPlan,
+    pub(super) source: &'a Src,
+}
+
+#[derive(Default)]
+struct StagePartCache {
+    prepared_first_parts: Vec<(u32, Vec<u8>, String)>,
+    last_encrypted_chunk: Option<(u32, Vec<u8>)>,
+}
+
 pub(super) fn stage_multipart_plan<S, H, K, C, R, Src>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    pending: &mut PendingAttachmentRecord,
-    document_id: &str,
-    signer_public_key: &[u8],
-    plan: &BlobEncryptionPlan,
-    source: &Src,
+    ports: StagePorts<'_, '_, S, H, K, C, R>,
+    req: StageRequest<'_, Src>,
 ) -> Result<StageAttempt, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -71,8 +93,20 @@ where
     R: RngPort + ?Sized,
     Src: BlobByteSource + ?Sized,
 {
-    let mut prepared_first_parts: Vec<(u32, Vec<u8>, String)> = Vec::new();
-    let mut last_encrypted_chunk: Option<(u32, Vec<u8>)> = None;
+    let StagePorts {
+        storage,
+        client,
+        crypto,
+        rng,
+    } = ports;
+    let StageRequest {
+        pending,
+        document_id,
+        signer_public_key,
+        plan,
+        source,
+    } = req;
+    let mut cache = StagePartCache::default();
     let resume_stage_id = pending
         .upload
         .as_ref()
@@ -89,14 +123,14 @@ where
         ) {
             Ok(s) => s,
             Err(err) if is_multipart_stage_replaceable(&err) => {
-                let bindings = list_document_attachments(storage, client, document_id)?;
+                let bindings = list_document_attachments(storage, client, document_id.as_str())?;
                 if let Some(active) = bindings
                     .iter()
                     .find(|b| b.slot_id == pending.slot_id && b.blob_id == plan.blob_id)
                 {
                     verify_self_authored_adopted_binding(
                         active,
-                        document_id,
+                        document_id.as_str(),
                         &pending.slot_id,
                         plan,
                         signer_public_key,
@@ -132,14 +166,7 @@ where
         )? {
             return Ok(StageAttempt::SupersededLocalSlot);
         }
-        initiate_fresh_stage(
-            client,
-            crypto,
-            plan,
-            source,
-            &mut prepared_first_parts,
-            &mut last_encrypted_chunk,
-        )?
+        initiate_fresh_stage(client, crypto, plan, source, &mut cache)?
     };
     if !persist_stage_id(
         storage,
@@ -156,36 +183,25 @@ where
             parts_uploaded: 0,
         });
     }
-    let parts_uploaded = upload_missing_parts(
-        client,
-        crypto,
-        plan,
-        source,
-        &stage,
-        &mut prepared_first_parts,
-        &mut last_encrypted_chunk,
-    )?;
+    let parts_uploaded = upload_missing_parts(client, crypto, plan, source, &stage, &mut cache)?;
     Ok(StageAttempt::Staged {
         stage_id: stage.stage_id,
         parts_uploaded,
     })
 }
 
-fn initiate_fresh_stage<H, K, C, Src>(
-    client: &mut SyncHttpClient<'_, H, K>,
+pub(crate) fn prepare_first_stage_parts<C, Src>(
     crypto: &C,
     plan: &BlobEncryptionPlan,
     source: &Src,
+    first_count: usize,
     prepared_first_parts: &mut Vec<(u32, Vec<u8>, String)>,
     last_encrypted_chunk: &mut Option<(u32, Vec<u8>)>,
-) -> Result<MultipartStageStatusWire, SyncError>
+) -> Result<Vec<MultipartFirstPartRequest>, SyncError>
 where
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     Src: BlobByteSource + ?Sized,
 {
-    let first_count = plan.layout.part_count.min(MAX_MULTIPART_FIRST_PARTS);
     let mut first_reqs = Vec::with_capacity(first_count);
     for idx in 0..first_count {
         let part_num = u32::try_from(idx + 1).unwrap_or(1);
@@ -199,6 +215,31 @@ where
         });
         prepared_first_parts.push((part_num, bytes, md5));
     }
+    Ok(first_reqs)
+}
+
+fn initiate_fresh_stage<H, K, C, Src>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    plan: &BlobEncryptionPlan,
+    source: &Src,
+    cache: &mut StagePartCache,
+) -> Result<MultipartStageStatusWire, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    Src: BlobByteSource + ?Sized,
+{
+    let first_count = plan.layout.part_count.min(MAX_MULTIPART_FIRST_PARTS);
+    let first_reqs = prepare_first_stage_parts(
+        crypto,
+        plan,
+        source,
+        first_count,
+        &mut cache.prepared_first_parts,
+        &mut cache.last_encrypted_chunk,
+    )?;
     initiate_multipart_blob_stage(
         client,
         &plan.organization_id,
@@ -240,15 +281,13 @@ pub(crate) fn persist_stage_id<S: StoragePort + ?Sized>(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upload_missing_parts<H, K, C, Src>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     plan: &BlobEncryptionPlan,
     source: &Src,
     stage: &MultipartStageStatusWire,
-    prepared_first_parts: &mut Vec<(u32, Vec<u8>, String)>,
-    last_encrypted_chunk: &mut Option<(u32, Vec<u8>)>,
+    cache: &mut StagePartCache,
 ) -> Result<usize, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -271,15 +310,20 @@ where
         {
             continue;
         }
-        let (part_bytes, md5) = if let Some(pos) = prepared_first_parts
+        let (part_bytes, md5) = if let Some(pos) = cache
+            .prepared_first_parts
             .iter()
             .position(|(n, _, _)| *n == part_num)
         {
-            let (_, bytes, md5) = prepared_first_parts.swap_remove(pos);
+            let (_, bytes, md5) = cache.prepared_first_parts.swap_remove(pos);
             (bytes, md5)
         } else {
-            let bytes =
-                plan.encrypt_transport_part_cached(crypto, source, part_idx, last_encrypted_chunk)?;
+            let bytes = plan.encrypt_transport_part_cached(
+                crypto,
+                source,
+                part_idx,
+                &mut cache.last_encrypted_chunk,
+            )?;
             let md5 = md5_base64(&bytes);
             (bytes, md5)
         };

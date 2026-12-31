@@ -27,10 +27,11 @@ use crate::sync::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_do
 use crate::sync::document_sync_wire::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, WriterKeyMap,
 };
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::purge::{
-    DocumentId, DocumentPurgeCommitContext, OrganizationId, VerifiedContainerPath,
-    fetch_document_purge_proof, submit_document_purge, verify_and_commit_document_purge_proof,
+    DocumentPurgeCommitContext, VerifiedContainerPath, fetch_document_purge_proof,
+    submit_document_purge, verify_and_commit_document_purge_proof,
 };
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
