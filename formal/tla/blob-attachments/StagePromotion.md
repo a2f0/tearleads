@@ -91,7 +91,7 @@ reproduces the leak through the real S3 adapter and fails without the fix.
 ## Negative controls
 
 Each control in
-[`protocolStagePromotionNegativeControls.ts`](../../../scripts/protocol/protocolStagePromotionNegativeControls.ts)
+[`protocolStagePromotionNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolStagePromotionNegativeControls.ts)
 removes one production guard:
 
 - `CheckAssembledHash = FALSE` violates `BlobsHoldDeclaredBytes`: mismatched

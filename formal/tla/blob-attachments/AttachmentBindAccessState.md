@@ -58,7 +58,7 @@ server-side object-store promotion and expiry cleanup in
 ## Negative controls and regressions
 
 Six negative controls in
-[`protocolAttachmentAccessNegativeControls.ts`](../../../scripts/protocol/protocolAttachmentAccessNegativeControls.ts)
+[`protocolAttachmentAccessNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolAttachmentAccessNegativeControls.ts)
 disable one guard each:
 
 - `bind-access-skips-epoch-check` (`ServerChecksAccessEpoch = FALSE`) violates

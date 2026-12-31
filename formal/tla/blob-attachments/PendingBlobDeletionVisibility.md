@@ -36,7 +36,7 @@ provenance, membership and grant changes, and tampered database projections.
 ## Negative controls
 
 Each control in
-[`protocolPendingBlobDeletionVisibilityNegativeControls.ts`](../../../scripts/protocol/protocolPendingBlobDeletionVisibilityNegativeControls.ts)
+[`protocolPendingBlobDeletionVisibilityNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolPendingBlobDeletionVisibilityNegativeControls.ts)
 disables one production guard:
 
 - `CheckOrgMembership = FALSE` violates `OnlyAuthorizedMemberSeesBlob`: a

@@ -64,8 +64,7 @@
     "packages/core/src": 142,
     "packages/metrics/src": 99,
     "packages/validators/src/operation": 99,
-    "packages/validators/src/response": 95,
-    "scripts/protocol": 82
+    "packages/validators/src/response": 95
   },
   "fileSizes": {
     "agent-tool.json": {

@@ -65,7 +65,7 @@ for issue #3602.
 ## Negative controls
 
 Each control in
-[`protocolStagedCarriedRekeysNegativeControls.ts`](../../../scripts/protocol/protocolStagedCarriedRekeysNegativeControls.ts)
+[`protocolStagedCarriedRekeysNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolStagedCarriedRekeysNegativeControls.ts)
 disables one guard and requires its named violation:
 
 - `StageIsolatedFromCommitted = FALSE` violates `UncommittedStageInvisible`.

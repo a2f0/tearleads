@@ -62,7 +62,7 @@ set: `private` and `recovery` name no readers beyond the author, while
 ## Negative controls
 
 Nine negative controls in
-[`protocolTypedPlaceConsentNegativeControls.ts`](../../../scripts/protocol/protocolTypedPlaceConsentNegativeControls.ts)
+[`protocolTypedPlaceConsentNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolTypedPlaceConsentNegativeControls.ts)
 disable one guard at a time and check that TLC reports the exact expected
 violation:
 

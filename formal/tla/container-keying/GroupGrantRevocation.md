@@ -43,7 +43,7 @@ epochs, and two concurrent shares. The run explores 76,638 generated and
 ## Negative controls
 
 Each control flips one guard in
-[`protocolGroupGrantRevocationNegativeControls.ts`](../../../scripts/protocol/protocolGroupGrantRevocationNegativeControls.ts):
+[`protocolGroupGrantRevocationNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolGroupGrantRevocationNegativeControls.ts):
 
 - `RotateGroupOnGrantRemoval = FALSE` violates
   `RevokedGrantUnreadableByLaterMembers`: a server that accepts a same-epoch

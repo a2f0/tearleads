@@ -52,7 +52,7 @@ Four safety invariants and one temporal liveness property are checked:
   levels converge to server-accepted truth.
 
 Six guard parameters carry registered negative controls in
-[`protocolRootAccessPropagationNegativeControls.ts`](../../../scripts/protocol/protocolRootAccessPropagationNegativeControls.ts):
+[`protocolRootAccessPropagationNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolRootAccessPropagationNegativeControls.ts):
 
 - `RequireCompleteSweep = FALSE` lets a failed sweep reconcile page 1 alone,
   violating `NoPartialSweepDemotion`.
