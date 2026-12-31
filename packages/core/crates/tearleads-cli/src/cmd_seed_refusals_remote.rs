@@ -10,8 +10,8 @@ use tearleads_engine::seed::deterministic::{
     derive_collaborator_recovery_key, derive_organization_trash_system_slot, derive_seed_uuid,
 };
 use tearleads_engine::seed::refusals::{
-    SeedSyncRefusalsRemoteInput, seed_read_only_collaborator_refusal_share,
-    seed_sync_refusals_owner_remote,
+    SeedReadOnlyCollaboratorInput, SeedSyncRefusalsRemoteInput,
+    seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
 };
 use tearleads_engine::seed::roster::{
     MemberRegistrar, RegisteredSeedMember, RosterOnlineMutationState, admit_member_to_roster_online,
@@ -421,19 +421,25 @@ where
                 CliError::Runtime("Missing collaborator personal root projection.".to_owned())
             })?;
         let mut already = AlreadyRegisteredRegistrar(ctx.collab_member.clone());
-        let _ = seed_read_only_collaborator_refusal_share(
+        let mut collab_lane = SyncLanePorts::new(
             collab_store.db_mut(),
             collab_client,
             &crypto,
             rng,
-            &mut already,
             &mut held_citations,
-            &ctx.owner.derived.keys.signing_secret_key,
-            ctx.owner_target,
-            &collab_account.root_id,
-            &collab_root_proj,
-            &ctx.collab_derived.keys.signing_secret_key,
-            &mutation_ctx,
+        );
+        let collab_input = SeedReadOnlyCollaboratorInput {
+            owner_signing_private_key: &ctx.owner.derived.keys.signing_secret_key,
+            owner_target: ctx.owner_target,
+            collab_root_id: &collab_account.root_id,
+            collab_root_projection: &collab_root_proj,
+            collab_signing_private_key: &ctx.collab_derived.keys.signing_secret_key,
+            collab_mutation_ctx: &mutation_ctx,
+        };
+        let _ = seed_read_only_collaborator_refusal_share(
+            &mut collab_lane,
+            &mut already,
+            &collab_input,
             &mut known_keks,
         )?;
         Ok(())

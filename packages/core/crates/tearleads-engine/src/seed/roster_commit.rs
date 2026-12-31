@@ -218,37 +218,46 @@ where
         state.container_projections,
         state.known_keks,
     );
-    let grant = SeedFolderGrant::group(request.group_name, request.access);
+    let grants = [SeedFolderGrant::group(request.group_name, request.access)];
+    let mut target = FolderGroupPolicyCommitTarget {
+        folder_id: request.folder_id,
+        folder_projection,
+        grants: &grants,
+        existing_grants: request.existing_grants,
+    };
     let added = grant_folder_groups_with_policy_commit(
         admin_client,
         &mut remat,
         lane.crypto,
         lane.rng,
-        request.folder_id,
-        folder_projection,
-        &[grant],
+        &mut target,
         group_policies_by_name,
-        request.existing_grants,
         roster_ctx,
     )?;
     Ok(added > 0)
 }
 
+/// Folder target, desired group grants, and existing grants for
+/// [`grant_folder_groups_with_policy_commit`].
+pub(super) struct FolderGroupPolicyCommitTarget<'a> {
+    pub(super) folder_id: &'a str,
+    pub(super) folder_projection: &'a mut Value,
+    pub(super) grants: &'a [SeedFolderGrant],
+    pub(super) existing_grants: &'a [OrgContainerGrantRow],
+}
+
 /// Grants a folder to Continuity groups via signed group policy commits
 /// (`PUT /organizations/{org}/groups/{gid}/policy-commit` carrying rematerialized
 /// `containerMutations`), matching `shareWithGroup.ts` and the live API's
-/// signed principal grant index invariant. Non-group grants in `grants` are ignored.
-#[allow(clippy::too_many_arguments)]
+/// signed principal grant index invariant. Non-group grants in `target.grants`
+/// are ignored.
 pub(super) fn grant_folder_groups_with_policy_commit<S, H, HA, K, C, R>(
     admin_client: &mut AdminHttpClient<'_, HA, K>,
     remat: &mut RosterRematContext<'_, '_, '_, S, H, K>,
     crypto: &C,
     rng: &mut R,
-    folder_id: &str,
-    folder_projection: &mut Value,
-    grants: &[SeedFolderGrant],
+    target: &mut FolderGroupPolicyCommitTarget<'_>,
     group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    existing_grants: &[OrgContainerGrantRow],
     roster_ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<usize, SeedError>
 where
@@ -259,11 +268,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let _ = remat
-        .container_projections
-        .insert(folder_id.to_owned(), folder_projection.clone());
+    let _ = remat.container_projections.insert(
+        target.folder_id.to_owned(),
+        target.folder_projection.clone(),
+    );
     let mut granted = 0_usize;
-    for grant in grants {
+    for grant in target.grants {
         let SeedFolderGrantSubject::Group(ref group_name) = grant.subject else {
             continue;
         };
@@ -273,12 +283,12 @@ where
             )));
         };
         if folder_grant_already_held(
-            existing_grants,
-            folder_id,
+            target.existing_grants,
+            target.folder_id,
             &snapshot.head.principal_id,
             grant.access,
         ) || projection_already_grants_group(
-            folder_projection,
+            target.folder_projection,
             &snapshot.head.principal_id,
             grant.access,
         ) {
@@ -295,17 +305,17 @@ where
                 signed_at: roster_ctx.signed_at,
                 container_mutations: None,
             },
-            folder_id,
+            target.folder_id,
             grant.access.as_str(),
         )?;
         let mut next_grants: Vec<PrincipalGrantEntry> = snapshot
             .grants
             .iter()
-            .filter(|g| g.container_id != folder_id)
+            .filter(|g| g.container_id != target.folder_id)
             .cloned()
             .collect();
         next_grants.push(PrincipalGrantEntry {
-            container_id: folder_id.to_owned(),
+            container_id: target.folder_id.to_owned(),
             access_level: grant.access.as_str().to_owned(),
         });
         let mut next_snapshot = snapshot.clone();
@@ -338,8 +348,8 @@ where
             None => next_policy_ref,
         };
         let _ = group_policies_by_name.insert(group_name.clone(), merged_named);
-        if let Some(updated) = remat.container_projections.get(folder_id) {
-            *folder_projection = updated.clone();
+        if let Some(updated) = remat.container_projections.get(target.folder_id) {
+            *target.folder_projection = updated.clone();
         }
         granted += 1;
     }

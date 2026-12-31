@@ -13,9 +13,7 @@ use zeroize::Zeroizing;
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::coordinator::SyncLanePorts;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
-use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::format_utc_iso_date;
@@ -170,16 +168,11 @@ pub struct SeedContinuityOnlineReport {
 ///
 /// # Errors
 /// Returns [`SeedError`] on asset validation, HTTP/protocol, crypto, or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn seed_continuity_online_with_progress<S, B, H, HA, C, R, K, A, M>(
-    storage: &mut S,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
     clock: &K,
     asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
     mut input: SeedContinuityOnlineInput<'_>,
     mut roster_opt: Option<(
         &mut AdminHttpClient<'_, HA, K>,
@@ -220,7 +213,7 @@ where
         let r = {
             let mut ctx = OnlineSeedCtx {
                 exec: OnlineDocExec {
-                    lane: SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations),
+                    lane: lane.reborrow(),
                     blob_store,
                     input: &mut input,
                     timestamp_iso: &timestamp_iso,
@@ -237,7 +230,7 @@ where
                 on_progress,
             )?
         };
-        pin_roster_group_owners(storage, roster_ctx)?;
+        pin_roster_group_owners(lane.storage, roster_ctx)?;
         group_policies_by_name = r.group_policies_by_name.clone();
         merged_group_policies = merge_group_policies_for_ctx(&merged_group_policies, roster_ctx);
         merged_user_targets = merge_user_targets(
@@ -254,11 +247,11 @@ where
 
     on_progress("seed Contacts container");
     let contacts_container_id = ensure_contacts_container_online(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+        lane.storage,
+        lane.client,
+        lane.crypto,
+        lane.rng,
+        lane.held_citations,
         &mut effective_input,
     )?;
 
@@ -271,7 +264,7 @@ where
 
     let mut ctx = OnlineSeedCtx {
         exec: OnlineDocExec {
-            lane: SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations),
+            lane: lane.reborrow(),
             blob_store,
             input: &mut effective_input,
             timestamp_iso: &timestamp_iso,

@@ -1,8 +1,6 @@
 //! Continuity schema-v10 co-admin promotion, extended roster member discovery,
 //! and direct individual-user folder grant provisioning.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::{
@@ -10,7 +8,6 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
-use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations_ops::{
@@ -21,11 +18,7 @@ use crate::admin::policy_types::{
     PrincipalProjectionEntry,
 };
 use crate::sync::hex_lower;
-use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerMutationContext, GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget,
-};
-use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::mutations::{GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget};
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
@@ -36,7 +29,7 @@ use super::roster::{
     MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport,
     admit_member_to_roster,
 };
-use super::roster_commit::share_container_user_with_recovery;
+use super::roster_commit::{RosterOnlineMutationState, share_container_user_with_recovery};
 use super::roster_grants::{
     collect_projection_targets, extract_encapsulation_public_key, extract_member_envelopes,
     folder_subject_grant_already_held, projection_already_grants_subject,
@@ -107,10 +100,16 @@ fn collect_folder_user_grant_ids(
     Ok(())
 }
 
+/// Mutable provisioning context and running seed report updated together
+/// during roster admission and admin promotion.
+pub(super) struct RosterSeedState<'a, 'ctx> {
+    pub(super) ctx: &'a mut RosterProvisioningContext<'ctx>,
+    pub(super) report: &'a mut RosterSeedReport,
+}
+
 /// Ensures `contact_id` has a registered account and is admitted onto the
-/// organization roster (`Members` group), caching the registration in `report`
-/// and `ctx.known_member_targets`.
-#[allow(clippy::too_many_arguments)]
+/// organization roster (`Members` group), caching the registration in
+/// `state.report` and `state.ctx.known_member_targets`.
 pub(super) fn ensure_contact_registered_and_admitted<S, HS, H, K, C, R, M>(
     client: &mut AdminHttpClient<'_, H, K>,
     remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
@@ -118,8 +117,7 @@ pub(super) fn ensure_contact_registered_and_admitted<S, HS, H, K, C, R, M>(
     rng: &mut R,
     registrar: &mut M,
     contact_id: &str,
-    ctx: &mut RosterProvisioningContext<'_>,
-    report: &mut RosterSeedReport,
+    state: &mut RosterSeedState<'_, '_>,
 ) -> Result<RegisteredSeedMember, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -130,15 +128,26 @@ where
     R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
-    if let Some(existing) = report.registered_members.get(contact_id) {
+    if let Some(existing) = state.report.registered_members.get(contact_id) {
         return Ok(existing.clone());
     }
-    let recovery_key = derive_member_recovery_key(ctx.owner_signing_private_key, contact_id)?;
+    let recovery_key = derive_member_recovery_key(state.ctx.owner_signing_private_key, contact_id)?;
     let reg = registrar.register_member(&recovery_key)?;
-    admit_member_to_roster(client, remat_opt, crypto, rng, &reg, ctx, report)?;
-    ctx.known_member_targets
+    admit_member_to_roster(
+        client,
+        remat_opt,
+        crypto,
+        rng,
+        &reg,
+        state.ctx,
+        state.report,
+    )?;
+    state
+        .ctx
+        .known_member_targets
         .insert(reg.user_id.clone(), reg.to_encryption_target());
-    report
+    state
+        .report
         .registered_members
         .insert(contact_id.to_owned(), reg.clone());
     Ok(reg)
@@ -148,15 +157,13 @@ where
 /// reserved `Admins` group (and mirrors the updated `Admins` projection in
 /// `organizationPolicy` while rematerializing `Admins`'s grants on `root` and
 /// `Organization Metadata`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn promote_admins_online<S, HS, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
     admin_contact_ids: &[String],
-    ctx: &mut RosterProvisioningContext<'_>,
-    report: &mut RosterSeedReport,
+    state: &mut RosterSeedState<'_, '_>,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<Vec<String>, SeedError>
 where
@@ -169,12 +176,18 @@ where
 {
     let mut refreshed_container_ids = Vec::new();
     for admin_contact_id in admin_contact_ids {
-        let Some(member) = report.registered_members.get(admin_contact_id).cloned() else {
+        let Some(member) = state
+            .report
+            .registered_members
+            .get(admin_contact_id)
+            .cloned()
+        else {
             return Err(SeedError::InvalidSpec(format!(
                 "Admin contact {admin_contact_id} was not provisioned."
             )));
         };
-        if ctx
+        if state
+            .ctx
             .admin_group_policy
             .projection
             .iter()
@@ -183,15 +196,15 @@ where
             continue;
         }
         on_progress(&format!("promote organization admin: {admin_contact_id}"));
-        let admin_group_id = ctx.admin_group_id.to_owned();
+        let admin_group_id = state.ctx.admin_group_id.to_owned();
         validate_path_segment(&admin_group_id, "adminGroupId")?;
-        let current_snap = ctx.admin_group_policy.clone();
+        let current_snap = state.ctx.admin_group_policy.clone();
         for g in &current_snap.grants {
             if !refreshed_container_ids.contains(&g.container_id) {
                 refreshed_container_ids.push(g.container_id.clone());
             }
         }
-        let target_proj = member.to_admin_projection(ctx.identity_trust_domain);
+        let target_proj = member.to_admin_projection(state.ctx.identity_trust_domain);
         let target_enc = member.to_encryption_target();
         // Direct group admins (founder is admin of Admins) must not cite externalAuthority.
         let next_snap = add_member_to_group_policy(
@@ -206,21 +219,21 @@ where
                 target_enc: &target_enc,
                 mirror_in_org_policy: true,
             },
-            ctx,
+            state.ctx,
         )?;
         let next_state_hash = next_snap.head.state_hash.clone();
-        ctx.admin_group_head = next_snap.head.clone();
-        ctx.admin_group_policy = next_snap;
-        let sort_order = i64::try_from(ctx.group_members.len()).unwrap_or(i64::MAX);
-        ctx.group_members.push(OrgGroupMemberRow {
-            organization_id: ctx.organization_id.to_owned(),
+        state.ctx.admin_group_head = next_snap.head.clone();
+        state.ctx.admin_group_policy = next_snap;
+        let sort_order = i64::try_from(state.ctx.group_members.len()).unwrap_or(i64::MAX);
+        state.ctx.group_members.push(OrgGroupMemberRow {
+            organization_id: state.ctx.organization_id.to_owned(),
             group_id: admin_group_id,
             user_id: member.user_id,
             sort_order,
             state_hash: next_state_hash,
             role: OrgGroupMemberRole::Admin,
         });
-        report.admins_promoted += 1;
+        state.report.admins_promoted += 1;
     }
     Ok(refreshed_container_ids)
 }
@@ -363,28 +376,33 @@ pub fn projection_already_grants_user(
     projection_already_grants_subject(folder_projection, "user", user_id, access)
 }
 
-/// Idempotently grants an individual roster user `access` on `folder_id` via
-/// [`share_container`], refreshing `folder_projection` and `container_projections`
-/// after the mutation. Returns `true` if a new or upgraded grant was committed.
+/// Target folder, direct recipient, and grant parameters for
+/// [`grant_folder_user_online`].
+#[derive(Debug, Clone, Copy)]
+pub struct FolderUserGrantRequest<'a> {
+    /// Target folder container ID.
+    pub folder_id: &'a str,
+    /// Direct recipient encryption target.
+    pub recipient: &'a UserEncryptionTarget,
+    /// Desired folder access level.
+    pub access: SeedFolderAccess,
+    /// Existing organization container grants used for idempotency checks.
+    pub existing_grants: &'a [OrgContainerGrantRow],
+}
+
+/// Idempotently grants an individual roster user `request.access` on
+/// `request.folder_id` via `share_container`, refreshing `folder_projection`
+/// and `state.container_projections` after the mutation. Returns `true` if a
+/// new or upgraded grant was committed.
 ///
 /// # Errors
 /// Returns [`SeedError`] if the user target is invalid or `share_container` fails.
-#[allow(clippy::too_many_arguments)]
 pub fn grant_folder_user_online<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    folder_id: &str,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    state: &mut RosterOnlineMutationState<'_>,
+    request: &FolderUserGrantRequest<'_>,
     folder_projection: &mut Value,
-    recipient: &UserEncryptionTarget,
-    access: SeedFolderAccess,
-    existing_grants: &[OrgContainerGrantRow],
-    mutation_ctx: &ContainerMutationContext<'_>,
     roster_ctx: &RosterProvisioningContext<'_>,
-    container_projections: &mut BTreeMap<String, Value>,
-    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<bool, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -393,40 +411,51 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if folder_user_grant_already_held(existing_grants, folder_id, &recipient.user_id, access)
-        || projection_already_grants_user(folder_projection, &recipient.user_id, access)
-    {
+    if folder_user_grant_already_held(
+        request.existing_grants,
+        request.folder_id,
+        &request.recipient.user_id,
+        request.access,
+    ) || projection_already_grants_user(
+        folder_projection,
+        &request.recipient.user_id,
+        request.access,
+    ) {
         return Ok(false);
     }
-    pin_roster_group_owners(storage, roster_ctx)?;
+    pin_roster_group_owners(lane.storage, roster_ctx)?;
     let merged_policies: StringMap<GroupPrincipalPolicyRef> =
-        merge_group_policies_for_ctx(mutation_ctx.group_policies, roster_ctx);
-    let mut merged_user_targets =
-        merge_user_targets(mutation_ctx.user_targets, &roster_ctx.known_member_targets)?;
-    let _ = merged_user_targets.insert(recipient.user_id.clone(), recipient.clone());
+        merge_group_policies_for_ctx(state.mutation_ctx.group_policies, roster_ctx);
+    let mut merged_user_targets = merge_user_targets(
+        state.mutation_ctx.user_targets,
+        &roster_ctx.known_member_targets,
+    )?;
+    let _ =
+        merged_user_targets.insert(request.recipient.user_id.clone(), request.recipient.clone());
     let effective_ctx =
-        build_remat_verify_ctx(mutation_ctx, &merged_user_targets, &merged_policies);
-    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held);
+        build_remat_verify_ctx(state.mutation_ctx, &merged_user_targets, &merged_policies);
     let granted = share_container_user_with_recovery(
-        &mut lane,
-        folder_id,
+        lane,
+        request.folder_id,
         folder_projection,
-        recipient,
-        access,
+        request.recipient,
+        request.access,
         &effective_ctx,
-        known_keks,
+        state.known_keks,
     )?;
     if granted {
         let refreshed = fetch_container_projection_warming(
-            storage,
-            sync_client,
-            held,
-            folder_id,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
+            request.folder_id,
             &effective_ctx,
         )?
         .into_value();
         *folder_projection = refreshed;
     }
-    let _ = container_projections.insert(folder_id.to_owned(), folder_projection.clone());
+    let _ = state
+        .container_projections
+        .insert(request.folder_id.to_owned(), folder_projection.clone());
     Ok(granted)
 }

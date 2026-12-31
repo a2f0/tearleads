@@ -19,8 +19,9 @@ use tearleads_engine::admin::policy_types::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::roster::{
-    FolderGroupPolicyCommitRequest, RosterOnlineMutationState, RosterProvisioningContext,
-    grant_folder_group_with_policy_commit_online, grant_folder_user_online,
+    FolderGroupPolicyCommitRequest, FolderUserGrantRequest, RosterOnlineMutationState,
+    RosterProvisioningContext, grant_folder_group_with_policy_commit_online,
+    grant_folder_user_online,
 };
 use tearleads_engine::seed::spec::SeedFolderGrantSubject;
 use tearleads_engine::sync::ContainerUnwrapRequest;
@@ -432,15 +433,15 @@ fn apply_one_co_admin_grant_task<
                 task.folder_name
             ))
         })?;
+    let mut lane = SyncLanePorts::new(
+        ports.store.db_mut(),
+        ports.client,
+        &crypto,
+        ports.rng,
+        state.held_citations,
+    );
     match &task.grant.subject {
         SeedFolderGrantSubject::Group(group_name) => {
-            let mut lane = SyncLanePorts::new(
-                ports.store.db_mut(),
-                ports.client,
-                &crypto,
-                ports.rng,
-                state.held_citations,
-            );
             let request = FolderGroupPolicyCommitRequest {
                 folder_id: &task.folder_id,
                 group_name,
@@ -474,21 +475,18 @@ fn apply_one_co_admin_grant_task<
                 member,
                 &state.roster_ctx.known_member_targets,
             )?;
+            let request = FolderUserGrantRequest {
+                folder_id: &task.folder_id,
+                recipient: &recipient,
+                access: task.grant.access,
+                existing_grants: state.existing_grants,
+            };
             if grant_folder_user_online(
-                ports.store.db_mut(),
-                ports.client,
-                &crypto,
-                ports.rng,
-                state.held_citations,
-                &task.folder_id,
+                &mut lane,
+                &mut state.mutation,
+                &request,
                 &mut folder_proj,
-                &recipient,
-                task.grant.access,
-                state.existing_grants,
-                state.mutation.mutation_ctx,
                 state.roster_ctx,
-                state.mutation.container_projections,
-                state.mutation.known_keks,
             )? {
                 report.user_grants += 1;
             }
