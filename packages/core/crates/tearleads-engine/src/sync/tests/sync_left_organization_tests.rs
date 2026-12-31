@@ -21,7 +21,6 @@ use super::sync_root_membership_tests::{
     T0, T1, crawl_root, full_item, ids_item, open_test_db, paired_resp, save_root_wm, seed_ctr,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::sync::check_known_organization;
 use crate::sync::containers::{
     ParentLaneBatchEntry, ROOT_MEMBERSHIP_FULL_LANE_ID, crawl_container_parent_lane,
     crawl_root_parent_lane_with_membership_with_fenced_cache, step_container_parent_lanes_batch,
@@ -29,6 +28,7 @@ use crate::sync::containers::{
 use crate::sync::remote_reset::{
     RemoteResetInput, RemoteResetReplacement, clear_remote_sync_state,
 };
+use crate::sync::{ServedProjectionRef, check_known_organization};
 use crate::test_support::{TestRng, seed_container};
 
 /// The listing row of a root folder, as `organization_id` serves it.
@@ -385,13 +385,14 @@ fn the_old_signed_state_of_the_folder_is_refused() {
         "authorizingContainerPaths": [folder],
     });
     for served in [&folder, &note] {
-        check_known_organization(&mut db, served).unwrap();
+        check_known_organization(&mut db, ServedProjectionRef::from_wire(served)).unwrap();
     }
 
     record_superseded_container_binding(&mut db, "moved", "org-1", T1).unwrap();
 
     for served in [&folder, &note] {
-        let refused = check_known_organization(&mut db, served).unwrap_err();
+        let refused =
+            check_known_organization(&mut db, ServedProjectionRef::from_wire(served)).unwrap_err();
         assert!(refused.to_string().contains("under another organization"));
     }
 }

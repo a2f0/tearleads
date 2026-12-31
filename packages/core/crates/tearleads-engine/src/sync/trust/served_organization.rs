@@ -7,7 +7,6 @@
 //! that the folder belongs elsewhere, so the organization in the answer proves
 //! nothing.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, delete_access_manifest_checkpoint,
@@ -28,9 +27,11 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use crate::sync::SyncError;
 use crate::sync::crawl::containers_types::iso_timestamp_is_strictly_newer;
 use crate::sync::deletions::purge_standing::{DELETION_REFUSED, is_refused_deletion};
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
-use crate::sync::steps::policy::step_projection_checkpoints::linked_folder_paths;
+pub use crate::sync::trust::parse::served_org_parse::ServedProjectionRef;
+use crate::sync::trust::parse::served_org_parse::{
+    ServedPathEntry, parse_served_projection_identities,
+};
 use crate::sync::trust::vouched_users::refused_devices;
 
 /// The operation of an incident about a false organization that this device once
@@ -74,7 +75,7 @@ pub(in crate::sync) enum FalseRecord {
 /// [`SyncError`] if the projection has no identity or storage fails.
 pub fn check_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
 ) -> Result<(), SyncError> {
     hold_to_known_organization(storage, projection).map(drop)
 }
@@ -90,7 +91,7 @@ pub fn check_known_organization<S: StoragePort + ?Sized>(
 /// [`SyncError`] if the projection has no identity or storage fails.
 pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
     storage: &mut S,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
 ) -> Result<Vec<FalseRecord>, SyncError> {
     hold_to_known_organization_for(storage, projection, None)
 }
@@ -100,27 +101,27 @@ pub(in crate::sync) fn hold_to_known_organization<S: StoragePort + ?Sized>(
 /// cross-organization conflict without mutating local false records.
 pub(in crate::sync) fn hold_to_known_organization_for<S: StoragePort + ?Sized>(
     storage: &mut S,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     signatures: Option<&Signatures>,
 ) -> Result<Vec<FalseRecord>, SyncError> {
+    let identities = parse_served_projection_identities(projection)?;
     let mut false_records = Vec::new();
     let mut held = StringSet::new();
-    if let Some(manifest) = projection.get("documentManifest") {
-        let (_, id, organization_id) = served_identity(manifest, "documentId")?;
-        false_records.extend(hold_document(storage, id, organization_id)?);
+    if let Some((doc_id, org_id)) = identities.document {
+        false_records.extend(hold_document(storage, doc_id, org_id)?);
         let mut outdated_held = StringSet::new();
-        for folder in linked_folder_paths(projection) {
+        for path in &identities.paths {
             hold_path_filtered(
                 storage,
-                folder,
+                path,
                 signatures,
                 &mut held,
                 &mut false_records,
                 &mut outdated_held,
             )?;
         }
-    } else {
-        hold_path(storage, projection, &mut held, &mut false_records)?;
+    } else if let Some(path) = identities.paths.first() {
+        hold_path(storage, path, &mut held, &mut false_records)?;
     }
     sort_stable(&mut false_records);
     false_records.dedup();
@@ -227,31 +228,15 @@ pub(in crate::sync) fn incident_subject<'a>(
     }
 }
 
-fn served_identity<'p>(
-    bundle: &'p Value,
-    id_field: &str,
-) -> Result<(&'p Value, &'p str, &'p str), SyncError> {
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("served manifest missing state"))?;
-    Ok((
-        state,
-        req_field(state, id_field, "served manifest state")?,
-        req_field(state, "organizationId", "served manifest state")?,
-    ))
-}
-
 fn hold_path<S: StoragePort + ?Sized>(
     storage: &mut S,
-    container: &Value,
+    entries: &[ServedPathEntry<'_>],
     held: &mut StringSet,
     false_records: &mut Vec<FalseRecord>,
 ) -> Result<(), SyncError> {
-    let path = container.get("path").and_then(Value::as_array);
-    for bundle in path.into_iter().flatten() {
-        let (state, id, organization_id) = served_identity(bundle, "containerId")?;
-        if held.insert_str(id) {
-            false_records.extend(hold_container(storage, state, id, organization_id)?);
+    for entry in entries {
+        if held.insert_str(entry.container_id) {
+            false_records.extend(hold_container(storage, entry)?);
         }
     }
     Ok(())
@@ -259,24 +244,25 @@ fn hold_path<S: StoragePort + ?Sized>(
 
 fn hold_path_filtered<S: StoragePort + ?Sized>(
     storage: &mut S,
-    container: &Value,
+    entries: &[ServedPathEntry<'_>],
     signatures: Option<&Signatures>,
     held: &mut StringSet,
     false_records: &mut Vec<FalseRecord>,
     outdated_held: &mut StringSet,
 ) -> Result<(), SyncError> {
-    let path = container.get("path").and_then(Value::as_array);
-    for bundle in path.into_iter().flatten() {
-        let (state, id, organization_id) = served_identity(bundle, "containerId")?;
-        let mh = bundle.get("manifestHash").and_then(Value::as_str);
-        let is_referenced =
-            signatures.is_none_or(|sigs| mh.is_some_and(|hash| sigs.contains_folder(hash)));
+    for entry in entries {
+        let is_referenced = signatures.is_none_or(|sigs| {
+            entry
+                .manifest_hash
+                .is_some_and(|hash| sigs.contains_folder(hash))
+        });
         if is_referenced {
-            if held.insert_str(id) {
-                false_records.extend(hold_container(storage, state, id, organization_id)?);
+            if held.insert_str(entry.container_id) {
+                false_records.extend(hold_container(storage, entry)?);
             }
-        } else if !held.contains(id) && outdated_held.insert_str(id) {
-            let _ = hold_container(storage, state, id, organization_id)?;
+        } else if !held.contains(entry.container_id) && outdated_held.insert_str(entry.container_id)
+        {
+            let _ = hold_container(storage, entry)?;
         }
     }
     Ok(())
@@ -284,10 +270,10 @@ fn hold_path_filtered<S: StoragePort + ?Sized>(
 
 fn hold_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    state: &Value,
-    id: &str,
-    served: &str,
+    entry: &ServedPathEntry<'_>,
 ) -> Result<Vec<FalseRecord>, SyncError> {
+    let id = entry.container_id;
+    let served = entry.organization_id;
     // Its states from before it left are still validly signed, and match its checkpoint.
     if is_container_binding_superseded(storage, id, served)? {
         return Err(served_elsewhere("folder"));
@@ -299,15 +285,14 @@ fn hold_container<S: StoragePort + ?Sized>(
     }
     let mut false_records = others_than(checkpoints, served);
     if let Some(listed) = listed.filter(|listed| listed != served) {
-        let field = |name| state.get(name).and_then(Value::as_str).map(str::to_owned);
         false_records.push(FalseRecord::Listing {
             organization_id: listed,
             folder_id: id.to_owned(),
             place: SignedContainerPlace {
                 organization_id: served.to_owned(),
-                parent_id: field("parentContainerId"),
-                metadata_document_id: field("metadataDocumentId"),
-                system_slot: field("systemSlot"),
+                parent_id: entry.parent_id.map(str::to_owned),
+                metadata_document_id: entry.metadata_document_id.map(str::to_owned),
+                system_slot: entry.system_slot.map(str::to_owned),
             },
         });
     }

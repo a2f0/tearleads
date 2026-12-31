@@ -41,6 +41,7 @@ use crate::sync::trust::parse::trust_projection_parse::{
     DocumentProjectionWire, VerifiedSignedProjectionRef,
 };
 use crate::sync::trust::root_founders::{Founders, check_organization};
+use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::sync::{SyncError, WriterKeyMap};
 
 /// The IDs of users whom something that this device has accepted vouches for.
@@ -243,9 +244,9 @@ fn check_projection_authority<S: StoragePort + ?Sized>(
     projection: VerifiedSignedProjectionRef<'_>,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    let raw = projection.as_raw();
-    check_stored_group_owners(storage, raw, group_policies)?;
-    check_organization(storage, founders, raw)
+    let served = ServedProjectionRef::from_wire(projection.as_raw());
+    check_stored_group_owners(storage, served, group_policies)?;
+    check_organization(storage, founders, served)
 }
 
 /// Accepts a container as [`crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection`]

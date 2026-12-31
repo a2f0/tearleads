@@ -44,7 +44,7 @@ use crate::sync::trust::invented_signer_policy_v2_tests::{
 };
 use crate::sync::trust::invented_signer_tests::two_bobs;
 use crate::sync::trust::served_organization::{
-    hold_to_known_organization_for, settle_false_records,
+    ServedProjectionRef, hold_to_known_organization_for, settle_false_records,
 };
 use crate::sync::trust::served_organization_tests::{DOCUMENT, document_in};
 
@@ -202,9 +202,12 @@ fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() 
         },
     )
     .unwrap();
-    let false_records =
-        hold_to_known_organization_for(&mut here.org.storage, &document, Some(&signatures))
-            .unwrap();
+    let false_records = hold_to_known_organization_for(
+        &mut here.org.storage,
+        ServedProjectionRef::from_wire(&document),
+        Some(&signatures),
+    )
+    .unwrap();
     settle_false_records(&mut here.org.storage, false_records, SIGNED_AT).unwrap();
     assert!(
         get_access_manifest_checkpoint(&mut here.org.storage, "container", "org-false", FOLDER)

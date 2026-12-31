@@ -28,11 +28,14 @@ use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_a
 use tearleads_core::keying::{Obligations, read_artifacts};
 use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 
-use crate::sync::crawl::local_root_reconcile::{
-    collect_projection_bundles_by_hash, is_personal_root, trace_create_manifest_bundle,
-};
+use crate::sync::crawl::local_root_reconcile::is_personal_root;
 use crate::sync::proj::projections_wire::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
+};
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
+pub(crate) use crate::sync::trust::parse::root_proof_parse::CreateEventAndBodyWire;
+use crate::sync::trust::parse::root_proof_parse::{
+    extract_root_birth_from_projection, extract_root_birth_from_stored_bundles,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
@@ -261,8 +264,7 @@ fn build_verified_personal_root_proof(
     organization_id: &str,
     container_id: &str,
     root_signing_public_key: &[u8],
-    event: &Value,
-    body: &Value,
+    wire: CreateEventAndBodyWire<'_>,
     now_iso: &str,
 ) -> Result<Option<PersonalRootProof>, SyncError> {
     if !is_personal_root(organization_id, container_id)
@@ -270,22 +272,17 @@ fn build_verified_personal_root_proof(
     {
         return Ok(None);
     }
-    let Some(signer_user_id) = event
-        .get("signerUserId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    else {
+    let Some(signer_user_id) = wire.signer_user_id() else {
         return Ok(None);
     };
+    let (event_json, body_json) = wire.serialize_pair()?;
     let proof = PersonalRootProof {
         organization_id: organization_id.to_owned(),
         container_id: container_id.to_owned(),
         signer_user_id: signer_user_id.to_owned(),
         signer_key_fingerprint: hex_lower(&sha256_bytes(root_signing_public_key)),
-        event_json: serde_json::to_string(event)
-            .map_err(|err| SyncError::Protocol(format!("serialize root proof event: {err}")))?,
-        body_json: serde_json::to_string(body)
-            .map_err(|err| SyncError::Protocol(format!("serialize root proof body: {err}")))?,
+        event_json,
+        body_json,
         updated_at: now_iso.to_owned(),
     };
     Ok(verify_personal_root_proof(&proof, root_signing_public_key).map(|_| proof))
@@ -302,16 +299,14 @@ pub(crate) fn record_personal_root_proof_from_event_and_body<S: StoragePort + ?S
     organization_id: &str,
     container_id: &str,
     root_signing_public_key: &[u8],
-    event: &Value,
-    body: &Value,
+    wire: CreateEventAndBodyWire<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if let Some(proof) = build_verified_personal_root_proof(
         organization_id,
         container_id,
         root_signing_public_key,
-        event,
-        body,
+        wire,
         now_iso,
     )? {
         upsert_personal_root_proof(storage, &proof)?;
@@ -336,10 +331,10 @@ fn load_own_root_signing_public_key<S: StoragePort + ?Sized>(
 /// Extracts a verified [`PersonalRootProof`] from an already-verified
 /// `ContainerWriterProjection` without writing SQLite, so callers can commit it
 /// atomically inside their own savepoint.
-pub(crate) fn extract_personal_root_proof_from_projection<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn extract_personal_root_proof_from_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     trust_domain: &str,
-    projection: &Value,
+    projection: VerifiedContainerProjectionRef<'_>,
     organization_id: &str,
     root_id: &str,
     owner_user_id: &str,
@@ -351,24 +346,10 @@ pub(crate) fn extract_personal_root_proof_from_projection<S: StoragePort + ?Size
     let Some(pk) = load_own_root_signing_public_key(storage, trust_domain, owner_user_id)? else {
         return Ok(None);
     };
-    let Some([root_bundle]) = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-    else {
+    let Some(wire) = extract_root_birth_from_projection(projection, root_id) else {
         return Ok(None);
     };
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
-    let Ok(birth) = trace_create_manifest_bundle(root_bundle, &bundles_by_hash, root_id) else {
-        return Ok(None);
-    };
-    let Some(event_obj) = birth.get("event") else {
-        return Ok(None);
-    };
-    let (Some(event), Some(body)) = (event_obj.get("event"), event_obj.get("body")) else {
-        return Ok(None);
-    };
-    build_verified_personal_root_proof(organization_id, root_id, &pk, event, body, now_iso)
+    build_verified_personal_root_proof(organization_id, root_id, &pk, wire, now_iso)
 }
 
 /// Extracts and stores the root-key-signed epoch-1 `container.create` proof
@@ -376,10 +357,10 @@ pub(crate) fn extract_personal_root_proof_from_projection<S: StoragePort + ?Size
 ///
 /// # Errors
 /// Returns [`SyncError`] on SQLite failure.
-pub(crate) fn record_personal_root_proof_from_projection<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn record_personal_root_proof_from_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     trust_domain: &str,
-    projection: &Value,
+    projection: VerifiedContainerProjectionRef<'_>,
     organization_id: &str,
     root_id: &str,
     owner_user_id: &str,
@@ -402,10 +383,10 @@ pub(crate) fn record_personal_root_proof_from_projection<S: StoragePort + ?Sized
 /// Extracts the personal-root proof when `verified` is a root folder (no parent
 /// and no system slot) so [`crate::sync::crawl::local_root_reconcile_fold::fold_local_container`]
 /// can commit it in the same savepoint as `verified_session_roots`.
-pub(crate) fn extract_personal_root_proof_if_root<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn extract_personal_root_proof_if_root<S: StoragePort + ?Sized>(
     storage: &mut S,
     trust_domain: &str,
-    projection: &Value,
+    projection: VerifiedContainerProjectionRef<'_>,
     verified: &VerifiedSessionRoot,
     owner_user_id: &str,
     now_iso: &str,
@@ -454,21 +435,11 @@ pub fn backfill_personal_root_proof_from_stored_manifests<S: StoragePort + ?Size
     else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
-    let Some(head) = bundles.get(&head_hash) else {
-        return Ok(PersonalRootProofBackfill::BirthEventMissing);
-    };
-    let bundles_ref: StringMap<&Value> = bundles.iter().map(|(k, v)| (k.clone(), v)).collect();
-    let Ok(birth) = trace_create_manifest_bundle(head, &bundles_ref, root_id) else {
-        return Ok(PersonalRootProofBackfill::BirthEventMissing);
-    };
-    let Some(event_obj) = birth.get("event") else {
-        return Ok(PersonalRootProofBackfill::BirthEventMissing);
-    };
-    let (Some(event), Some(body)) = (event_obj.get("event"), event_obj.get("body")) else {
+    let Some(wire) = extract_root_birth_from_stored_bundles(&head_hash, &bundles, root_id) else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
     let Some(proof) =
-        build_verified_personal_root_proof(organization_id, root_id, &pk, event, body, now_iso)?
+        build_verified_personal_root_proof(organization_id, root_id, &pk, wire, now_iso)?
     else {
         return Ok(PersonalRootProofBackfill::NotRootKeySigned);
     };

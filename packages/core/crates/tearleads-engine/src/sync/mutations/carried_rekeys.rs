@@ -34,7 +34,7 @@ use super::wire_types::{
 };
 use super::workflows::ContainerMutationContext;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::trust::served_organization::hold_to_known_organization;
+use crate::sync::trust::served_organization::{ServedProjectionRef, hold_to_known_organization};
 
 /// Host I/O ports required for carried descendant rekey planning and staged submission.
 pub struct CarriedRekeyPorts<
@@ -316,7 +316,7 @@ where
             ))
         })?;
         // Refuse a folder already known in another organization before placement or reads.
-        let _ = hold_to_known_organization(storage, served)?;
+        let _ = hold_to_known_organization(storage, ServedProjectionRef::from_wire(served))?;
         check_served_descendant_placement(
             served,
             container_id,

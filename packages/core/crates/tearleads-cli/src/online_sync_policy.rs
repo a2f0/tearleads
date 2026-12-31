@@ -9,7 +9,7 @@ use tearleads_engine::admin::policy_types::{
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
     parse_organization_authority_descriptor,
 };
-use tearleads_engine::sync::OrganizationAdmins;
+use tearleads_engine::sync::{OrganizationAdmins, VerifiedPolicyBundleRef};
 
 use crate::error::CliError;
 use crate::online_sync_keys::CliSyncSession;
@@ -215,8 +215,8 @@ pub(crate) fn verified_org_admins_for_group(
     };
     Ok(Some(OrganizationAdmins::from_verified_bundles(
         organization_id,
-        org_bundle,
-        admins_bundle,
+        VerifiedPolicyBundleRef::from_verified_json(org_bundle),
+        VerifiedPolicyBundleRef::from_verified_json(admins_bundle),
     )?))
 }
 

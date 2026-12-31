@@ -19,7 +19,9 @@ use crate::sync::SyncError;
 use crate::sync::deletions::purge_parse::VerifiedCurrentFolder;
 use crate::sync::deletions::purge_wire::{PurgeHistoryEvidence, PurgeStandingInput};
 use crate::sync::ids::DocumentId;
-use crate::sync::trust::served_organization::{FalseRecord, hold_to_known_organization};
+use crate::sync::trust::served_organization::{
+    FalseRecord, ServedProjectionRef, hold_to_known_organization,
+};
 
 /// The operation of an incident about a proof that contradicts this device.
 pub(in crate::sync) const DELETION_REFUSED: &str = "document.deletion";
@@ -81,8 +83,11 @@ pub(in crate::sync) fn compare_with_verified<S: StoragePort + ?Sized>(
             "it is about another document",
         ));
     }
-    let false_records = hold_to_known_organization(storage, &standing_input.served_org_check)
-        .map_err(refused_as_contradiction)?;
+    let false_records = hold_to_known_organization(
+        storage,
+        ServedProjectionRef::from_wire(&standing_input.served_org_check),
+    )
+    .map_err(refused_as_contradiction)?;
     let org_id = head.organization_id.as_str();
     let pin = get_access_manifest_checkpoint(storage, "document", org_id, document_id.as_str())?;
     let Some(pin) = pin else {
