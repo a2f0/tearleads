@@ -32,11 +32,10 @@ export interface SystemBootstrapResult {
 
 /**
  * How a provisioning run ended. "account-unknown" is a signed-in run that
- * made no Contacts because the account could not say whether it has one: its
- * listing failed, or a listed folder has no name yet. Nothing in the tree
- * changes when a listing fails, so the caller asks again after a pause;
- * "incomplete" waits for the device instead (a store not ready, or a self
- * contact still to be written).
+ * made no Contacts because the account listing failed and could not say
+ * whether one exists. Nothing in the tree changes when a listing fails, so
+ * the caller asks again after a pause; "incomplete" waits for the device
+ * instead (a store not ready, or a self contact still to be written).
  */
 export type SystemBootstrapRunOutcome =
   "complete" | "incomplete" | "account-unknown";

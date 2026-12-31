@@ -36,7 +36,7 @@ use crate::test_host::NativeCallbackHost;
 use super::cases::pack_seed_assets_with_files;
 use super::mock_server::SeedSyncServer;
 use super::pump_until_idle;
-use super::reconcile_409::{RUNTIME_SEED_B, load_doc};
+use super::reconcile_409::{RUNTIME_SEED_B, enroll_seed_test_device, load_doc};
 
 pub(super) fn owner_seed_assets(email: &str, include_extra_photo_and_row: bool) -> Value {
     let rows = if include_extra_photo_and_row {
@@ -94,6 +94,8 @@ impl OwnerTwoDeviceHarness {
         install_blob_key(&host_b, &mut state_b, true);
         upsert_root(&host_a, &mut state_a);
         upsert_root(&host_b, &mut state_b);
+        enroll_seed_test_device(&host_a);
+        enroll_seed_test_device(&host_b);
 
         let open_id_a = sample_open_root_identity();
         let self_local = format!("self_contact_v1_{}", open_id_a.signing_fingerprint());

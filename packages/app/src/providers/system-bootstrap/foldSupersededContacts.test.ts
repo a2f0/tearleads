@@ -9,7 +9,6 @@ import {
   accountNode,
   contactsSpec,
   localNode,
-  unnamedAccountNode,
   V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
@@ -36,7 +35,6 @@ function renderFolds(nodes: ContainerNode[]) {
   const { rerender } = renderHook(
     (props: { nodes: ContainerNode[]; signedIn: boolean }) =>
       useFoldSupersededContacts({
-        allowLegacyPersonalContacts: true,
         currentOrganizationId: "org-1",
         currentRootContainerId: "root-1",
         enabled: true,
@@ -61,8 +59,8 @@ test("a first launch's copy is folded into the account's folder by one call", ()
 });
 
 test("a copy that stayed is tried again when the tree changes, never twice at once", async () => {
-  const account = accountNode("account-v1", V1_SLOT);
-  const copy = localNode("local-v2", V2_SLOT);
+  const account = accountNode("account-v2", V2_SLOT);
+  const copy = localNode("local-v1", V1_SLOT);
   const folds = renderFolds([account, copy]);
   folds.rerender({ nodes: [account, copy], signedIn: true });
   expect(folds.ensureSystemContainer).toHaveBeenCalledTimes(1);
@@ -95,7 +93,6 @@ function plannedFold(
   nodes: ContainerNode[],
 ): string[] | null {
   const plan = planContactsFolds({
-    allowLegacyPersonalContacts: true,
     currentOrganizationId: "org-1",
     currentRootContainerId: "root-1",
     snapshotNodes: nodes,
@@ -104,26 +101,14 @@ function plannedFold(
   return plan && [plan.folderId, ...plan.copies.map((node) => node.id)];
 }
 
-test("a local-only Contacts copy on another slot than the account's folder folds into it", () => {
+test("a local-only pre-enrollment Contacts copy folds into the account's v2 folder", () => {
   const localV1 = localNode("local-v1", V1_SLOT);
-  const localV2 = localNode("local-v2", V2_SLOT);
-  const accountV1 = accountNode("account-v1", V1_SLOT);
   const accountV2 = accountNode("account-v2", V2_SLOT);
 
-  // A first launch's earlier-slot copy beside the account's current folder.
+  // A first launch's pre-enrollment copy beside the account's v2 folder.
   expect(plannedFold(contactsSpec(), [accountV2, localV1])).toEqual([
     "account-v2",
     "local-v1",
-  ]);
-  // A fresh sign-in's current-slot copy beside the account's earlier folder.
-  expect(plannedFold(contactsSpec(), [accountV1, localV2])).toEqual([
-    "account-v1",
-    "local-v2",
-  ]);
-  // A paired install derives v2 alone and knows the v1 folder by its name.
-  expect(plannedFold(contactsSpec("paired"), [accountV1, localV2])).toEqual([
-    "account-v1",
-    "local-v2",
   ]);
   // A copy on the folder's own slot is its twin, which the engine folds.
   expect(
@@ -139,11 +124,4 @@ test("nothing folds until the device holds the account's Contacts folder", () =>
   // One below another root than the current one is not where the engine looks.
   const elsewhere = { ...accountNode("account-v2", V2_SLOT), parentId: "old" };
   expect(plannedFold(contactsSpec(), [elsewhere, localV1])).toBeNull();
-  // A paired install cannot yet tell a listed, unnamed folder from Contacts.
-  expect(
-    plannedFold(contactsSpec("paired"), [
-      unnamedAccountNode("account-v1", V1_SLOT),
-      localV2,
-    ]),
-  ).toBeNull();
 });

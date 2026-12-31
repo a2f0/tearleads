@@ -240,16 +240,16 @@ fn find_contacts_container(
         Some(secret_key) => Some(derive_contacts_system_slot_v2(secret_key)?),
         None => None,
     };
-    account
-        .containers
-        .iter()
-        .find(|c| {
+    let find_slot = |slot: &str| {
+        account.containers.iter().find(|c| {
             c.parent_id.as_deref() == Some(account.root_id.as_str())
-                && (c.system_slot.as_deref() == Some(v1_slot.as_str())
-                    || v2_slot
-                        .as_deref()
-                        .is_some_and(|s2| c.system_slot.as_deref() == Some(s2)))
+                && c.system_slot.as_deref() == Some(slot)
         })
+    };
+    v2_slot
+        .as_deref()
+        .and_then(find_slot)
+        .or_else(|| find_slot(&v1_slot))
         .map(|c| c.id.clone())
         .ok_or_else(|| {
             CliError::Seed(SeedError::VerificationFailed(

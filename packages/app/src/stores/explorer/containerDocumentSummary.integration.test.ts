@@ -42,10 +42,7 @@ test("a folder's document is found however many newer ones the folder holds", as
     for (let index = 0; index < NEWER_DOCUMENTS; index += 1) {
       await save(`newer-${index}`);
     }
-    const queries = createEngineDocumentQueries(
-      client,
-      tearleads.containerContents.documentQueries(),
-    );
+    const queries = createEngineDocumentQueries(client);
     const load = (containerId: string) =>
       queries.loadContainerDocumentSummary({
         containerId,

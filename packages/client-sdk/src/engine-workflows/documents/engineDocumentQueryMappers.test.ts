@@ -158,10 +158,7 @@ test("loadDocumentSyncState dispatches to engine and confirmHeldPlace triggers s
       return { kind: "syncStatus", status: {} };
     },
   } as unknown as EngineClient;
-  const queries = createEngineDocumentQueries(
-    client,
-    {} as Parameters<typeof createEngineDocumentQueries>[1],
-  );
+  const queries = createEngineDocumentQueries(client);
 
   expect(await queries.loadDocumentSyncState("note")).toEqual({
     category: "sync-problem",

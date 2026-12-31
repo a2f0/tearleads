@@ -291,6 +291,61 @@ fn add_note_of_lost_folder(
     Ok(())
 }
 
+fn seed_discard_intent_fixtures(
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "local_intents"
+                (id, lane, intent_type, subject_id, local_id, target_container_id, sync_status, failure_code, created_at, updated_at)
+                VALUES
+                  ('intent-self-create', 'container.create', 'container_create', 'c-dormant', NULL, 'c-live', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-child-create', 'container.create', 'container_create', 'c-child', NULL, 'c-dormant', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-other-move', 'container.move', 'container_move', 'c-mover', NULL, 'c-dormant', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-discarded-target', 'document.placement', 'document_link_set', 'doc-a', 'local-a', 'c-live', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-multi-target', 'document.placement', 'document_link_set', 'doc-m', 'local-m', 'c-dormant', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-reconciled-other', 'document.placement', 'document_link_set', 'doc-b', 'local-b', 'c-other', 'blocked', 'placement_reconciled', '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z')"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "document_intent_link_targets"
+                (intent_id, operation, container_id)
+                VALUES
+                  ('intent-discarded-target', 'link', 'c-dormant'),
+                  ('intent-multi-target', 'link', 'c-dormant'),
+                  ('intent-multi-target', 'link', 'c-live')"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+    Ok(())
+}
+
+type IntentTarget = (String, Option<String>);
+
+fn remaining_intent_targets(
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<Vec<IntentTarget>, Box<dyn std::error::Error>> {
+    Ok(conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT id, target_container_id FROM "local_intents" ORDER BY id"#.to_owned(),
+            bindings: Vec::new(),
+        })?
+        .rows
+        .into_iter()
+        .filter_map(|row| {
+            let id = match row.columns.get("id") {
+                Some(tearleads_client::ports::SqlValue::Text(id)) => id.clone(),
+                _ => return None,
+            };
+            let target = match row.columns.get("target_container_id") {
+                Some(tearleads_client::ports::SqlValue::Text(t)) => Some(t.clone()),
+                _ => None,
+            };
+            Some((id, target))
+        })
+        .collect())
+}
+
 #[test]
 fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -347,6 +402,7 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
         None,
     )?;
     add_note_of_lost_folder(&mut conn)?;
+    seed_discard_intent_fixtures(&mut conn)?;
     let folders = list_recovery_folders(&mut conn, Some("org-1"), None)?;
     assert_eq!(folders.len(), 1);
     let f = folders.first().ok_or("missing recovery folder")?;
@@ -370,6 +426,21 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
     assert_eq!(
         list_recovery_folders(&mut conn, Some("org-1"), None)?,
         Vec::new()
+    );
+    assert_eq!(
+        remaining_intent_targets(&mut conn)?,
+        vec![
+            (
+                "intent-child-create".to_owned(),
+                Some("c-dormant".to_owned())
+            ),
+            ("intent-multi-target".to_owned(), Some("c-live".to_owned())),
+            ("intent-other-move".to_owned(), Some("c-dormant".to_owned())),
+            (
+                "intent-reconciled-other".to_owned(),
+                Some("c-other".to_owned()),
+            ),
+        ]
     );
     let folder = get_document_projection(&mut conn, "doc-note")?.and_then(|note| note.container_id);
     assert_eq!(folder.as_deref(), Some("c-live"));

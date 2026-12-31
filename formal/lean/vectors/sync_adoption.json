@@ -74,8 +74,8 @@
     {"label":"online-key-short-refused","keyLen":32,"expect":false}
   ],
   "contactsSlotSelection": [
-    {"label":"existing-prefers-v1-over-v2","children":[{"id":10,"parentId":100,"orgId":1,"systemSlot":2,"hasServerCreatedAt":true,"hasMetadataDoc":true},{"id":11,"parentId":100,"orgId":1,"systemSlot":1,"hasServerCreatedAt":true,"hasMetadataDoc":true}],"v1Slot":1,"v2Slot":2,"expect":11},
-    {"label":"existing-selects-v2-when-no-v1","children":[{"id":10,"parentId":100,"orgId":1,"systemSlot":null,"hasServerCreatedAt":true,"hasMetadataDoc":true},{"id":12,"parentId":100,"orgId":1,"systemSlot":2,"hasServerCreatedAt":true,"hasMetadataDoc":true}],"v1Slot":1,"v2Slot":2,"expect":12},
+    {"label":"existing-prefers-v2-over-v1","children":[{"id":11,"parentId":100,"orgId":1,"systemSlot":1,"hasServerCreatedAt":true,"hasMetadataDoc":true},{"id":10,"parentId":100,"orgId":1,"systemSlot":2,"hasServerCreatedAt":true,"hasMetadataDoc":true}],"v1Slot":1,"v2Slot":2,"expect":10},
+    {"label":"existing-falls-back-to-v1-when-no-v2","children":[{"id":10,"parentId":100,"orgId":1,"systemSlot":null,"hasServerCreatedAt":true,"hasMetadataDoc":true},{"id":11,"parentId":100,"orgId":1,"systemSlot":1,"hasServerCreatedAt":true,"hasMetadataDoc":true}],"v1Slot":1,"v2Slot":2,"expect":11},
     {"label":"existing-none-when-neither","children":[{"id":10,"parentId":100,"orgId":1,"systemSlot":null,"hasServerCreatedAt":true,"hasMetadataDoc":true},{"id":13,"parentId":100,"orgId":1,"systemSlot":9,"hasServerCreatedAt":true,"hasMetadataDoc":true}],"v1Slot":1,"v2Slot":2,"expect":null}
   ]
 }

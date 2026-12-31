@@ -146,8 +146,8 @@ pub(crate) fn parse_memberships_list_from_payload(
     let revision = payload
         .get("revision")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+        .filter(|s| !s.is_empty())?
+        .to_owned();
     Some(OrganizationMembershipsList {
         memberships,
         revision,
@@ -304,7 +304,41 @@ impl WasmSyncRuntime {
             self.sync_shared_org_rotation_memberships(host.now_ms(), &paused_snapshot);
         self.engine
             .realtime_mut()
-            .set_applied_memberships_revision(list.revision);
+            .set_applied_memberships_revision(Some(list.revision));
         refusals_changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::parse_memberships_list_from_payload;
+
+    #[test]
+    fn parse_memberships_list_requires_non_empty_revision() {
+        let valid = json!({
+            "memberships": [{
+                "organizationId": "org-1",
+                "isPersonalOrganizationOwner": true,
+                "syncPaused": false,
+                "leaveRequestedAt": null,
+            }],
+            "revision": "rev-1",
+        });
+        let parsed = parse_memberships_list_from_payload(&valid).expect("valid payload");
+        assert_eq!(parsed.revision, "rev-1");
+        assert_eq!(parsed.memberships.len(), 1);
+
+        for invalid in [
+            json!({ "memberships": [] }),
+            json!({ "memberships": [], "revision": null }),
+            json!({ "memberships": [], "revision": "" }),
+        ] {
+            assert!(
+                parse_memberships_list_from_payload(&invalid).is_none(),
+                "expected refusal for payload {invalid}"
+            );
+        }
     }
 }

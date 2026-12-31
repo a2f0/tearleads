@@ -149,16 +149,16 @@ pub fn validate_container_reparent<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Cleans up local intents referencing `container_id` inside an active
-/// container teardown savepoint: deletes container-lane intents for
-/// `container_id`, removes `container_id` from `document_intent_link_targets`,
-/// repoints surviving multi-target `document.placement` intents away from
-/// `container_id`, and deletes any `document.placement` intent left without
-/// remaining link targets.
+/// Cleans up `document.placement` intents referencing `container_id`: removes
+/// `container_id` from `document_intent_link_targets`, clears matching
+/// placement `source_container_id`, repoints surviving multi-target
+/// `document.placement` intents away from `container_id`, and deletes any
+/// `document.placement` intent left un-repointable or without remaining link
+/// targets.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] on SQLite failure.
-pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
+pub fn cleanup_document_placement_intents_for_deleted_container<S: StoragePort + ?Sized>(
     tx: &mut S,
     container_id: &str,
 ) -> Result<(), RepoError> {
@@ -177,14 +177,10 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
         })
         .collect();
     for sql in [
-        r#"DELETE FROM "document_intent_link_targets"
-           WHERE container_id = ?1 OR intent_id IN (
-             SELECT id FROM "local_intents"
-             WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)
-           )"#,
-        r#"DELETE FROM "local_intents"
-           WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)"#,
-        r#"UPDATE "local_intents" SET source_container_id = NULL WHERE source_container_id = ?1"#,
+        r#"DELETE FROM "document_intent_link_targets" WHERE container_id = ?1"#,
+        r#"UPDATE "local_intents"
+           SET source_container_id = NULL
+           WHERE lane = 'document.placement' AND source_container_id = ?1"#,
         r#"UPDATE "local_intents"
            SET target_container_id = COALESCE(
              (SELECT container_id FROM "document_intent_link_targets"
@@ -200,6 +196,11 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
                EXISTS (SELECT 1 FROM "document_intent_link_targets" WHERE intent_id = "local_intents".id AND operation IN ('link', 'keep'))
                OR EXISTS (SELECT 1 FROM "document_container_projection" WHERE document_id = "local_intents".subject_id AND container_id != ?1)
              )"#,
+        r#"DELETE FROM "document_intent_link_targets"
+           WHERE intent_id IN (
+             SELECT id FROM "local_intents"
+             WHERE lane = 'document.placement' AND target_container_id = ?1
+           )"#,
         r#"DELETE FROM "local_intents"
            WHERE lane = 'document.placement' AND target_container_id = ?1"#,
     ] {
@@ -218,6 +219,37 @@ pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
         })?;
     }
     Ok(())
+}
+
+/// Cleans up local intents referencing `container_id` inside an active
+/// container teardown savepoint: deletes container-lane intents whose
+/// `subject_id` or `target_container_id` is `container_id`, clears
+/// `source_container_id`, and delegates `document.placement` cleanup to
+/// [`cleanup_document_placement_intents_for_deleted_container`].
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] on SQLite failure.
+pub fn cleanup_intents_for_deleted_container<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+) -> Result<(), RepoError> {
+    let bind = vec![SqlValue::Text(container_id.to_owned())];
+    for sql in [
+        r#"DELETE FROM "document_intent_link_targets"
+           WHERE intent_id IN (
+             SELECT id FROM "local_intents"
+             WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)
+           )"#,
+        r#"DELETE FROM "local_intents"
+           WHERE lane != 'document.placement' AND (subject_id = ?1 OR target_container_id = ?1)"#,
+        r#"UPDATE "local_intents" SET source_container_id = NULL WHERE source_container_id = ?1"#,
+    ] {
+        let _ = tx.exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: bind.clone(),
+        })?;
+    }
+    cleanup_document_placement_intents_for_deleted_container(tx, container_id)
 }
 
 /// Repoints `document_projection.container_id` and `contact_projection.container_id`

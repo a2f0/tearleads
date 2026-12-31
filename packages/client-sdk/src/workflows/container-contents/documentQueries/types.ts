@@ -1,32 +1,12 @@
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import type { SyncWatermark } from "@tearleads/validators/response";
 import type { StoredDocumentKind } from "../../../data/documents/documentKindTypes";
 import type {
-  DiscoveredDocumentInput,
   DocumentListAvatar,
   DocumentSummary,
 } from "../../../data/documents/documentSummary";
 import type { LocalSyncNotice } from "../../../data/sync/syncAttention";
 import type { PendingWriteQueueItem } from "../pendingWrites/pendingWritesTypes";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
-
-export interface ContainerDocumentLinkInput {
-  containerIds: ReadonlyArray<string>;
-  documentId: string;
-}
-
-export interface ContainerDocumentTombstone {
-  containerId: string;
-  documentId: string;
-  accessEpoch: number;
-  linkedContainerIds: ReadonlyArray<string>;
-  updatedAt: string;
-}
-
-export interface ContainerDocumentListingRecord {
-  readonly watermark: SyncWatermark | null;
-  readonly settled: boolean;
-}
 
 export type ContainerItemSortKey = "name" | "type" | "created" | "modified";
 export type ContainerItemSortDirection = "asc" | "desc";
@@ -169,9 +149,6 @@ export interface ContainerDocumentQueries {
   discardRecoveryFolder(
     input: Pick<RecoveryFolder, "containerId" | "organizationId" | "revision">,
   ): Promise<boolean>;
-  applyContainerDocumentTombstones(
-    tombstones: ReadonlyArray<ContainerDocumentTombstone>,
-  ): Promise<ReadonlyArray<DocumentSummary>>;
   hasOrphanedDocuments(input: RecoveryOrganizationQueryInput): Promise<boolean>;
   listContainerDocumentSidebarWindow(input: {
     accessibleOrganizationIds?: ReadonlyArray<string> | undefined;
@@ -197,9 +174,6 @@ export interface ContainerDocumentQueries {
     currentOrganizationId: string | null;
     localId: string;
   }): Promise<DocumentSummary | null>;
-  loadContainerDocumentWatermark(
-    containerId: string,
-  ): Promise<SyncWatermark | null>;
   listLinkedContainerIdsByDocumentIds(
     documentIds: ReadonlyArray<string>,
   ): Promise<ReadonlyMap<string, ReadonlyArray<string>>>;
@@ -224,15 +198,4 @@ export interface ContainerDocumentQueries {
     namespace: string | null;
     objectKind: PendingWriteQueueItem["objectKind"];
   }): Promise<void>;
-  replaceDocumentLinksBatch(
-    inputs: ReadonlyArray<ContainerDocumentLinkInput>,
-  ): Promise<void>;
-  recordContainerDocumentListing(
-    containerId: string,
-    listing: ContainerDocumentListingRecord,
-  ): Promise<void>;
-  upsertDiscoveredDocuments(
-    inputs: ReadonlyArray<DiscoveredDocumentInput>,
-    assertCurrent?: () => void,
-  ): Promise<ReadonlyArray<DocumentSummary>>;
 }

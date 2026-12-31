@@ -1,5 +1,6 @@
 //! How the access verifiers' values cross: the messages of
-//! `keying_container.proto` to and from the types of this module.
+//! `keying_container.proto` and `keying_container_events.proto` to and from
+//! the types of this module.
 
 use tearleads_proto::v1 as proto;
 

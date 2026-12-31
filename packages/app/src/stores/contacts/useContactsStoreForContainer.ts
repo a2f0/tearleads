@@ -166,11 +166,7 @@ function useContactsRuntime(
   const documentQueries = useRuntimeScopedMemo(
     () =>
       engineClient
-        ? createEngineDocumentQueries(
-            engineClient,
-            tearleads.containerContents.documentQueries(),
-            tearleads.logError,
-          )
+        ? createEngineDocumentQueries(engineClient, tearleads.logError)
         : tearleads.containerContents.documentQueries(),
     [engineClient, tearleads],
   );
@@ -372,7 +368,6 @@ function createEngineContactsRuntime(input: {
   const { documentsRuntime, engineClient, tearleads } = input;
   const engineQueries = createEngineDocumentQueries(
     engineClient,
-    tearleads.containerContents.documentQueries(),
     tearleads.logError,
   );
   const engineLinks = createEngineDocumentLinks(

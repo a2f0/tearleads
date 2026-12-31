@@ -73,8 +73,8 @@ pub struct OrganizationMembership {
 pub struct OrganizationMembershipsList {
     /// Active memberships for the authenticated session user.
     pub memberships: Vec<OrganizationMembership>,
-    /// Optional opaque revision token echoed by realtime acknowledgements.
-    pub revision: Option<String>,
+    /// Opaque revision token echoed by realtime acknowledgements.
+    pub revision: String,
 }
 
 /// Binds or clears an organization's encrypted profile document via
@@ -150,7 +150,7 @@ pub fn list_organization_memberships<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     for item in arr {
         memberships.push(parse_membership(item)?);
     }
-    let revision = opt_str(root, "revision", "organization_memberships")?;
+    let revision = req_non_empty_str(root, "revision", "organization_memberships")?;
     Ok(OrganizationMembershipsList {
         memberships,
         revision,

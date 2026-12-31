@@ -40,7 +40,6 @@ use super::resilience::{
     recover_named_container_conflict, refresh_container_projection_after_stale,
     warm_projection_signers, with_warmed_signers,
 };
-use super::runner::find_existing_contacts_container;
 use super::runner_online::SeedContinuityOnlineInput;
 
 /// Outcome of [`create_or_fetch_named_container`].
@@ -364,8 +363,23 @@ where
     validate_online_epoch1_contacts_key(input.epoch1_user_encryption_secret_key)?;
     let v1_slot = derive_contacts_system_slot_v1(input.signing_private_key)?;
     let active_slot = derive_contacts_system_slot_v2(input.epoch1_user_encryption_secret_key)?;
-    let existing_id =
-        find_existing_contacts_container(storage, input.root_id, &v1_slot, Some(&active_slot))?;
+    let children = list_child_containers(storage, input.root_id)?;
+    if let Some(local_only) = children.iter().find(|c| {
+        c.metadata_document_id.is_none()
+            && matches!(
+                c.system_slot.as_deref(),
+                Some(slot) if slot == active_slot.as_str() || slot == v1_slot.as_str()
+            )
+    }) {
+        return Err(SeedError::InvalidSpec(format!(
+            "local seeded Contacts container {} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases",
+            local_only.id
+        )));
+    }
+    let existing_id = children
+        .into_iter()
+        .find(|c| c.system_slot.as_deref() == Some(active_slot.as_str()))
+        .map(|c| c.id);
     let contacts_id =
         seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
     let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
@@ -380,7 +394,7 @@ where
                 display_name: CONTACTS_CONTAINER_NAME,
                 icon: Some(CONTACTS_CONTAINER_ICON),
             },
-            moved_error_detail: "disagrees with expected root parent or v2 system slot (accounts seeded before the epoch-1 v2 Contacts slot fix need a reset)",
+            moved_error_detail: "disagrees with expected root parent or v2 system slot",
         },
         input,
     )

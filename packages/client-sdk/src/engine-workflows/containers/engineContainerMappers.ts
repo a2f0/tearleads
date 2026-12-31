@@ -14,10 +14,9 @@ import { parseEngineAccessLevel } from "../documents/engineDocumentQueryMappers"
 
 function mapEngineContainerSyncState(
   syncState: EngineWasmContainerSyncState | undefined,
-  fallback?: ContainerDocumentObjectSyncState | undefined,
 ): ContainerDocumentObjectSyncState {
   if (syncState === undefined) {
-    return fallback ?? syncedContainerDocumentObjectSyncState;
+    return syncedContainerDocumentObjectSyncState;
   }
   switch (syncState) {
     case "synced":
@@ -84,41 +83,26 @@ function isUnprovenReservedOrgRoot(
  */
 export function mapEngineContainersToExplorerNodes(
   containers: ReadonlyArray<EngineWasmContainerSummary>,
-  options?: {
-    readonly legacyNodesById?: ReadonlyMap<string, ContainerNode> | undefined;
-  },
 ): ReadonlyArray<ContainerNode> {
-  const legacyNodesById = options?.legacyNodesById;
   const listed = containers.filter((item) => !isUnprovenReservedOrgRoot(item));
-  return listed.map((summary) => {
-    const legacy = legacyNodesById?.get(summary.id);
-    return {
-      createdAt: summary.localCreatedAt ?? null,
-      effectiveAccessLevel: parseEngineAccessLevel(
-        summary.effectiveAccessLevel,
-      ),
-      icon: summary.icon ?? null,
-      id: summary.id,
-      kind: "container",
-      metadataDocumentId: summary.metadataDocumentId ?? null,
-      metadataReady: summary.displayName !== null,
-      name: summary.displayName ?? "",
-      organizationId: summary.organizationId,
-      parentId: summary.parentId,
-      primaryDocumentId:
-        summary.primaryDocumentId !== undefined
-          ? summary.primaryDocumentId
-          : (legacy?.primaryDocumentId ?? null),
-      rootLaneMember: summary.rootLaneMember,
-      syncState: mapEngineContainerSyncState(
-        summary.syncState,
-        legacy?.syncState,
-      ),
-      systemSlot:
-        summary.systemSlot !== null && isContainerSystemSlot(summary.systemSlot)
-          ? summary.systemSlot
-          : null,
-      updatedAt: summary.localUpdatedAt,
-    };
-  });
+  return listed.map((summary) => ({
+    createdAt: summary.localCreatedAt ?? null,
+    effectiveAccessLevel: parseEngineAccessLevel(summary.effectiveAccessLevel),
+    icon: summary.icon ?? null,
+    id: summary.id,
+    kind: "container",
+    metadataDocumentId: summary.metadataDocumentId ?? null,
+    metadataReady: summary.displayName !== null,
+    name: summary.displayName ?? "",
+    organizationId: summary.organizationId,
+    parentId: summary.parentId,
+    primaryDocumentId: summary.primaryDocumentId ?? null,
+    rootLaneMember: summary.rootLaneMember,
+    syncState: mapEngineContainerSyncState(summary.syncState),
+    systemSlot:
+      summary.systemSlot !== null && isContainerSystemSlot(summary.systemSlot)
+        ? summary.systemSlot
+        : null,
+    updatedAt: summary.localUpdatedAt,
+  }));
 }

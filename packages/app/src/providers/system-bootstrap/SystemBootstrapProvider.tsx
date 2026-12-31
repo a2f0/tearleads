@@ -1,4 +1,3 @@
-import { awaitsRootSystemFolderNames } from "@tearleads/app-domain/stores/contactsSlotVersions";
 import {
   canProvisionExplorerSystemContainers,
   findUserSystemContainerNode,
@@ -18,7 +17,6 @@ import {
   type PropsWithChildren,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
@@ -55,25 +53,27 @@ import {
 const SystemBootstrapContext =
   createContext<SystemBootstrapContextValue | null>(null);
 
-/**
- * The hold on a pending folder name has no bound: a folder whose metadata
- * never downloads keeps it. This says so once per hold, where a report of a
- * device without Contacts can find it.
- */
-function useLogFolderNameHold(
-  awaitingFolderNames: boolean,
-  log: (message: string) => void,
-): void {
-  useEffect(() => {
-    if (awaitingFolderNames) {
-      log(
-        "System bootstrap: waiting for a listed system folder's name before creating Contacts",
-      );
-    }
-  }, [awaitingFolderNames, log]);
+function isAwaitingEnrolledContacts(input: {
+  readonly apiBaseUrl: string | null | undefined;
+  readonly engineClient: EngineClient | null;
+  readonly engineEnrollment: ReturnType<typeof useEngineDeviceEnrollment>;
+  readonly runtime: ReturnType<typeof useTearleadsRuntime>;
+  readonly systemContainers: ReadonlyArray<UserSystemContainer>;
+}): boolean {
+  if (isAwaitingUserEncryptionKeysForRuntime(input)) return true;
+  if (!input.runtime.auth.isAuthenticated) return false;
+  const contacts = findUserSystemContainer(input.systemContainers, "contacts");
+  if (contacts?.awaitingEnrolledSlot) return true;
+  const enrolledV2 =
+    input.engineEnrollment.enrollment?.status === "enrolled" &&
+    typeof input.engineEnrollment.enrollment.contactsSystemSlotV2 === "string"
+      ? input.engineEnrollment.enrollment.contactsSystemSlotV2
+      : null;
+  return Boolean(enrolledV2 && contacts && contacts.systemSlot !== enrolledV2);
 }
 
 function useSystemBootstrapInput(input: {
+  readonly awaitingUserEncryptionKeys: boolean;
   readonly bootstrapContacts: boolean | null;
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
@@ -100,23 +100,8 @@ function useSystemBootstrapInput(input: {
         contactsSystemContainer,
         appData.auth.organizationId,
         appData.state.documentContainerId,
-        { allowLegacyPersonalContacts: input.bootstrapContacts === true },
       )
     : null;
-  // A run that meets a listed folder it cannot name yet creates nothing. Hold
-  // the input until the name arrives, so that arrival starts the next run.
-  const awaitingFolderNames =
-    appData.auth.isAuthenticated &&
-    input.bootstrapContacts === true &&
-    contactsSystemContainer !== null &&
-    contactsContainer === null &&
-    awaitsRootSystemFolderNames(
-      input.storeNodes,
-      contactsSystemContainer,
-      appData.auth.organizationId,
-      appData.state.documentContainerId,
-    );
-  useLogFolderNameHold(awaitingFolderNames, input.tearleads.log);
   const canProvisionSystemContainers = canProvisionExplorerSystemContainers({
     isAuthenticated: appData.auth.isAuthenticated,
     nodes: input.storeNodes,
@@ -139,10 +124,10 @@ function useSystemBootstrapInput(input: {
     appData.infra.dbStatus === "ready" &&
     Boolean(appData.state.documentContainerId) &&
     input.storeReady &&
-    (!input.bootstrapContacts || hasContactsSystemContainer) &&
+    (!input.bootstrapContacts ||
+      (hasContactsSystemContainer && !input.awaitingUserEncryptionKeys)) &&
     input.systemContainers.length > 0 &&
-    canProvisionSystemContainers &&
-    !awaitingFolderNames;
+    canProvisionSystemContainers;
 
   const bootstrapInput = useMemo(() => {
     if (!ready || input.bootstrapContacts === null) return null;
@@ -170,7 +155,6 @@ function useSystemBootstrapInput(input: {
 
 function useSystemContainerSyncPasses(input: {
   readonly accountListingRetryMs: number;
-  readonly allowLegacyPersonalContacts: boolean;
   readonly appData: ReturnType<typeof useTearleadsRuntime>;
   readonly awaitingUserEncryptionKeys: boolean;
   readonly enabled: boolean;
@@ -202,14 +186,12 @@ function useSystemContainerSyncPasses(input: {
   usePromoteLocalSystemContainers({
     ...scope,
     accountListingRetryMs: input.accountListingRetryMs,
-    allowLegacyPersonalContacts: input.allowLegacyPersonalContacts,
     awaitingUserEncryptionKeys: input.awaitingUserEncryptionKeys,
     online,
     snapshotNodes: snapshot.nodes,
   });
   useFoldSupersededContacts({
     ...scope,
-    allowLegacyPersonalContacts: input.allowLegacyPersonalContacts,
     snapshotNodes: snapshot.nodes,
   });
   useProvisionedSystemContainerPull({ ...scope, log: tearleads.log, online });
@@ -253,7 +235,15 @@ export function SystemBootstrapProvider({
   });
   const identityTransitionInFlight = useOptionalIdentityTransitionInFlight();
   const authenticationInFlight = useOptionalCryptoAuthenticationInFlight();
+  const awaitingUserEncryptionKeys = isAwaitingEnrolledContacts({
+    apiBaseUrl: hostConfig?.apiBaseUrl,
+    engineClient,
+    engineEnrollment,
+    runtime: appData,
+    systemContainers,
+  });
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
+    awaitingUserEncryptionKeys,
     bootstrapContacts,
     enabled,
     engineClient,
@@ -278,15 +268,8 @@ export function SystemBootstrapProvider({
     logError: tearleads.logError,
     runBootstrap: runSystemBootstrap,
   });
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeysForRuntime({
-    apiBaseUrl: hostConfig?.apiBaseUrl,
-    engineClient,
-    engineEnrollment,
-    runtime: appData,
-  });
   useSystemContainerSyncPasses({
     accountListingRetryMs,
-    allowLegacyPersonalContacts: bootstrapContacts === true,
     appData,
     awaitingUserEncryptionKeys,
     enabled,

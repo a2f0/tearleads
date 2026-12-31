@@ -95,11 +95,7 @@ function createContainerContentsFacade(
       };
     },
     documentQueries() {
-      return createEngineDocumentQueries(
-        engine,
-        shell.containerContents.documentQueries(),
-        shell.logError,
-      );
+      return createEngineDocumentQueries(engine, shell.logError);
     },
     openTree,
     workflowRuntime() {
