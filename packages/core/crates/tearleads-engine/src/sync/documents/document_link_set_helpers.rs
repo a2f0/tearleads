@@ -321,6 +321,7 @@ where
     Ok(settled)
 }
 
+#[inline]
 fn apply_placement_link_set_ops<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,

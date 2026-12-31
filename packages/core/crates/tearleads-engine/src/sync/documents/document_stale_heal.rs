@@ -102,6 +102,7 @@ pub(crate) struct StaleHealPushSpec<'a> {
 }
 
 impl<'a> StaleHealPushSpec<'a> {
+    #[inline]
     pub(crate) const fn new(
         app_kind: &'a str,
         local_id: &'a str,
@@ -264,7 +265,7 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum PushHealPass {
     Initial,
     After409Repair,

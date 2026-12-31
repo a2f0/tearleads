@@ -45,6 +45,7 @@ pub(in crate::sync) struct StaleDekLogSpec<'a> {
 }
 
 impl<'a> StaleDekLogSpec<'a> {
+    #[inline]
     pub(in crate::sync) const fn new(
         document_id: DocumentId<'a>,
         stale_epoch: u32,

@@ -170,7 +170,7 @@
     "packages/core/crates/tearleads-engine/src/sync": 108,
     "packages/core/crates/tearleads-engine/src/sync/attachments": 337,
     "packages/core/crates/tearleads-engine/src/sync/crawl": 401,
-    "packages/core/crates/tearleads-engine/src/sync/documents": 3008,
+    "packages/core/crates/tearleads-engine/src/sync/documents": 696,
     "packages/core/crates/tearleads-engine/src/sync/keys": 624,
     "packages/core/crates/tearleads-engine/src/sync/mutations": 1093,
     "packages/core/crates/tearleads-engine/src/sync/proj": 358,

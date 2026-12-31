@@ -35,6 +35,7 @@ pub(in crate::sync) struct LoroDocScope<'a> {
 }
 
 impl<'a> LoroDocScope<'a> {
+    #[inline]
     pub(in crate::sync) const fn new(
         app_kind: &'a str,
         local_id: &'a str,

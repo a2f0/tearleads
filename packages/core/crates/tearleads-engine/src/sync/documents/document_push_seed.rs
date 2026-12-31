@@ -313,6 +313,7 @@ pub(crate) struct CommittedSeedSettlement<'a> {
 }
 
 impl<'a> CommittedSeedSettlement<'a> {
+    #[inline]
     pub(crate) fn for_seed(
         app_kind: &'a str,
         local_id: &'a str,
