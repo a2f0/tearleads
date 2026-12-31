@@ -56,16 +56,13 @@ function isSamePromotionScope(a: PromotionScope, b: PromotionScope): boolean {
 }
 
 // Uploads this device's copy only while the account still has none, and only
-// on the current slot. The account's folders are listed first: a fresh install
-// holds only the root, and the account's folder may sit on a slot this install
-// derives differently (an earlier-version slot, or the current one beside a
-// local earlier-version copy), so a copy uploaded unchecked becomes a second
-// folder. Two installs that both find the account empty then upload the same
-// slot, and the API refuses the second. A first launch made its copy on the
-// earlier slot, the only one it could derive; the engine moves it to the
-// current one, under the same id and with its documents.
+// on the current v2 slot. The account's folders are listed first so a local
+// pre-enrollment copy adopts an existing remote folder instead of racing a
+// redundant create. Two installs that both find the account empty then upload
+// the same v2 slot, and the API refuses the second. A first launch made its
+// local copy offline on the pre-enrollment slot; the engine moves it to the
+// current v2 slot under the same id and with its documents.
 async function promoteLocalSystemContainer(input: {
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly isScopeCurrent: () => boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
   readonly scope: PromotionScope;
@@ -75,7 +72,6 @@ async function promoteLocalSystemContainer(input: {
   const { scope, slot, systemContainer } = input;
   const resolved = await resolveAccountSystemContainer(
     {
-      allowLegacyPersonalContacts: input.allowLegacyPersonalContacts === true,
       currentOrganizationId: scope.currentOrganizationId,
       currentRootContainerId: scope.currentRootContainerId,
       logError: input.logError,
@@ -104,7 +100,6 @@ async function promoteLocalSystemContainer(input: {
 interface UsePromoteLocalSystemContainersInput {
   /** The first pause before asking again, which doubles; tests shorten it. */
   readonly accountListingRetryMs?: number | undefined;
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly awaitingUserEncryptionKeys?: boolean | undefined;
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
@@ -119,7 +114,6 @@ interface UsePromoteLocalSystemContainersInput {
 }
 
 function startPendingSystemContainerPromotions(input: {
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly awaitingUserEncryptionKeys: boolean;
   readonly isScopeCurrent: () => boolean;
   readonly logError: (message: string | Error, cause?: unknown) => void;
@@ -151,7 +145,6 @@ function startPendingSystemContainerPromotions(input: {
       systemContainer,
       scope.currentOrganizationId,
       scope.currentRootContainerId,
-      { allowLegacyPersonalContacts: input.allowLegacyPersonalContacts },
     );
     const slot = node?.systemSlot ?? systemContainer.systemSlot;
     if (
@@ -164,7 +157,6 @@ function startPendingSystemContainerPromotions(input: {
 
     input.promotingKinds.add(systemContainer.kind);
     void promoteLocalSystemContainer({
-      allowLegacyPersonalContacts: input.allowLegacyPersonalContacts,
       isScopeCurrent: input.isScopeCurrent,
       logError: input.logError,
       scope,
@@ -234,7 +226,6 @@ export function usePromoteLocalSystemContainers(
 ): void {
   const {
     accountListingRetryMs = ACCOUNT_LISTING_RETRY_MS,
-    allowLegacyPersonalContacts,
     awaitingUserEncryptionKeys = false,
     enabled,
     currentOrganizationId,
@@ -284,7 +275,6 @@ export function usePromoteLocalSystemContainers(
       store,
     };
     startPendingSystemContainerPromotions({
-      allowLegacyPersonalContacts,
       awaitingUserEncryptionKeys,
       isScopeCurrent: () =>
         mountedRef.current &&
@@ -302,7 +292,6 @@ export function usePromoteLocalSystemContainers(
     // nodes lookup) rather than the whole snapshot object, so it does not re-run on
     // every unrelated store update.
   }, [
-    allowLegacyPersonalContacts,
     awaitingUserEncryptionKeys,
     enabled,
     currentOrganizationId,

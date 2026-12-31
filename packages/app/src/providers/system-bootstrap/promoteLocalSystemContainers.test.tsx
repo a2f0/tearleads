@@ -9,7 +9,6 @@ import {
   accountNode,
   contactsSpec,
   localNode,
-  unnamedAccountNode,
   V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
@@ -78,7 +77,6 @@ function renderPromotion(input: {
     ({ online, rootId = "root-1" }: { online: boolean; rootId?: string }) =>
       usePromoteLocalSystemContainers({
         accountListingRetryMs: 30,
-        allowLegacyPersonalContacts: true,
         awaitingUserEncryptionKeys: input.awaitingUserEncryptionKeys ?? false,
         currentOrganizationId: "org-1",
         currentRootContainerId: rootId,
@@ -157,30 +155,18 @@ test("skips promoting offline local-only v1 Contacts once remote root refresh re
   );
 });
 
-test("does not upload a local-only v2 Contacts once the root listing shows the account's v1 Contacts", async () => {
-  // A fresh sign-in can hold the current slot before it has listed the account.
+test("does not upload a local-only v2 Contacts once the root listing shows the account's v2 Contacts", async () => {
   const localV2 = localNode("local-v2", V2_SLOT);
   await expectListedWithoutUpload(
     renderPromotion({
-      listedNodes: [localV2, accountNode("account-v1", V1_SLOT)],
+      listedNodes: [localV2, accountNode("account-v2", V2_SLOT)],
       localNodes: [localV2],
       spec: contactsSpec(),
     }),
   );
 });
 
-test("a paired install does not upload its Contacts while a listed folder has no name yet", async () => {
-  const localV2 = localNode("local-v2", V2_SLOT);
-  await expectListedWithoutUpload(
-    renderPromotion({
-      listedNodes: [localV2, unnamedAccountNode("account-v1", V1_SLOT)],
-      localNodes: [localV2],
-      spec: contactsSpec("paired"),
-    }),
-  );
-});
-
-test("a first launch's earlier-slot Contacts is uploaded on the current slot", async () => {
+test("a first launch's pre-enrollment Contacts is uploaded on the current v2 slot", async () => {
   // Uploaded where it was made, it would sit beside the folder another
   // install uploads on the current slot: the API keeps one folder per slot.
   const localV1 = localNode("local-v1", V1_SLOT);

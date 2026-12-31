@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test";
 import type { EngineClient, EngineSliceView } from "@tearleads/client-sdk";
 import { createEngineDocumentQueries } from "@tearleads/client-sdk/engine-workflows";
-import {
-  createTestTearleads,
-  openEngineClientForTest,
-} from "../../../../test/helpers/engineIntegrationHarness";
+import { openEngineClientForTest } from "../../../../test/helpers/engineIntegrationHarness";
 import { withQueuedSyncStates } from "./favoriteSyncState";
 import { projectFavoritesEngineSlice } from "./projectFavoritesEngineSlice";
 
@@ -111,11 +108,7 @@ test("refused folders are blocked, and each note has the state of its own page",
       folderIds.map(() => "blocked"),
     );
 
-    const tearleads = await createTestTearleads();
-    const queries = createEngineDocumentQueries(
-      client,
-      tearleads.containerContents.documentQueries(),
-    );
+    const queries = createEngineDocumentQueries(client);
     const rows = withQueuedSyncStates(
       documentsByLocalId,
       await queries.listPendingWrites(),

@@ -146,8 +146,8 @@ pub(crate) fn parse_memberships_list_from_payload(
     let revision = payload
         .get("revision")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
+        .filter(|s| !s.is_empty())?
+        .to_owned();
     Some(OrganizationMembershipsList {
         memberships,
         revision,
@@ -304,7 +304,7 @@ impl WasmSyncRuntime {
             self.sync_shared_org_rotation_memberships(host.now_ms(), &paused_snapshot);
         self.engine
             .realtime_mut()
-            .set_applied_memberships_revision(list.revision);
+            .set_applied_memberships_revision(Some(list.revision));
         refusals_changed
     }
 }

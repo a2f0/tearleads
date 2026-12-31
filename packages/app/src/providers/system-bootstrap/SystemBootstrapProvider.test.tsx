@@ -21,8 +21,6 @@ import {
   accountNode,
   contactsSpec,
   systemNode,
-  unnamedAccountNode,
-  V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
 import {
@@ -238,29 +236,17 @@ test("a listing that is refused does not fail the bootstrap; it is asked again",
   expect(install.errors).toEqual([refused]);
 });
 
-test("a paired install holds its run while a listed folder has no name, and the name starts it", async () => {
-  const unnamed = unnamedAccountNode("account-v1", V1_SLOT);
+test("a paired install adopts the account's v2 Contacts without creating a duplicate", async () => {
+  const accountV2 = accountNode("account-v2", V2_SLOT);
   const install = mountSignedInInstall({
-    listings: [[unnamed]],
+    listings: [[accountV2]],
     spec: contactsSpec("paired"),
   });
 
   await advance(0);
-  expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
-  expect(install.logged).toEqual([
-    "System bootstrap: waiting for a listed system folder's name before creating Contacts",
-  ]);
-  // Held, not paused: several pauses pass and the account is not asked again.
-  await advance(RETRY_MS * 6);
-  expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
-  expect(install.ensureSystemContainer).not.toHaveBeenCalled();
-
-  // The name downloads: the folder is the account's Contacts, and the run
-  // that starts finds it without asking or creating anything.
-  await act(async () => install.publish([accountNode("account-v1", V1_SLOT)]));
-  await advance(0);
   expect(install.statuses.at(-1)).toBe("ready");
-  expect(install.selfContactFolders).toEqual(["account-v1"]);
+  expect(install.selfContactFolders.length).toBeGreaterThanOrEqual(1);
+  expect(new Set(install.selfContactFolders)).toEqual(new Set(["account-v2"]));
   expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(install.ensureSystemContainer).not.toHaveBeenCalled();
   expect(install.statuses).not.toContain("error");

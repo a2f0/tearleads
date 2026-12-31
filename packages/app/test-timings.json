@@ -897,7 +897,6 @@
     "src/stores/documents/DocumentsProvider.context.test.tsx": 1,
     "src/stores/documents/documentSummarySubscriptions.test.ts": 1,
     "src/stores/documents/useDocumentDraft.test.tsx": 1,
-    "src/stores/documents/useDocumentSummaryPrimer.test.ts": 1,
     "src/stores/documents/useScopedDocumentSummaries.test.tsx": 1,
     "src/stores/explorer/ExplorerProvider.context.test.tsx": 1,
     "src/stores/explorer/ExplorerProvider.systemContainers.test.ts": 1,

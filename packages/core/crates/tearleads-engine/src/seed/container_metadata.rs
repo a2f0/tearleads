@@ -5,7 +5,7 @@
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{get_container, list_child_containers};
+use tearleads_client::repos::containers::list_child_containers;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
@@ -39,7 +39,6 @@ use super::deterministic::{
 };
 use super::held_containers::current_container_projection;
 use super::refusals_remote_helpers::projection_leaf_parent_id;
-use super::runner::find_existing_contacts_container;
 use super::runner_online::SeedContinuityOnlineInput;
 
 /// Outcome of [`create_or_fetch_named_container`].
@@ -321,21 +320,29 @@ where
     validate_online_epoch1_contacts_key(input.epoch1_user_encryption_secret_key)?;
     let v1_slot = derive_contacts_system_slot_v1(input.signing_private_key)?;
     let active_slot = derive_contacts_system_slot_v2(input.epoch1_user_encryption_secret_key)?;
-    let existing =
-        find_existing_contacts_container(storage, input.root_id, &v1_slot, Some(&active_slot))?;
+    let children = list_child_containers(storage, input.root_id)?;
+    if let Some(local_only) = children.iter().find(|c| {
+        c.metadata_document_id.is_none()
+            && matches!(
+                c.system_slot.as_deref(),
+                Some(slot) if slot == active_slot.as_str() || slot == v1_slot.as_str()
+            )
+    }) {
+        return Err(SeedError::InvalidSpec(format!(
+            "local seeded Contacts container {} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases",
+            local_only.id
+        )));
+    }
+    let existing = children
+        .into_iter()
+        .find(|c| c.system_slot.as_deref() == Some(active_slot.as_str()))
+        .map(|c| c.id);
     let display = ContainerDisplayTarget {
         display_name: CONTACTS_CONTAINER_NAME,
         icon: Some(CONTACTS_CONTAINER_ICON),
     };
     let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
     if let Some(existing_id) = existing {
-        if get_container(lane.storage, &existing_id)?
-            .is_some_and(|c| c.metadata_document_id.is_none())
-        {
-            return Err(SeedError::InvalidSpec(format!(
-                "local seeded Contacts container {existing_id} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases"
-            )));
-        }
         let proj = current_container_projection(
             lane.storage,
             lane.client,

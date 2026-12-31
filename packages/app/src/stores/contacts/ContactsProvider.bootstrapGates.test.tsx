@@ -23,12 +23,12 @@ const V2_SLOT =
 
 function contactsSpec(
   systemSlot: UserSystemContainer["systemSlot"],
-  legacySystemSlots?: ReadonlyArray<UserSystemContainer["systemSlot"]>,
+  preEnrollmentSystemSlots?: ReadonlyArray<UserSystemContainer["systemSlot"]>,
 ): UserSystemContainer {
   return {
     icon: "theme:address-book",
     kind: "contacts",
-    ...(legacySystemSlots ? { legacySystemSlots } : {}),
+    ...(preEnrollmentSystemSlots ? { preEnrollmentSystemSlots } : {}),
     name: "Contacts",
     provisionedAtOrganizationCreation: false,
     systemSlot,

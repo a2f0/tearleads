@@ -363,7 +363,7 @@ where
 }
 
 /// Finds an existing Contacts system container under `root_id`, checking
-/// legacy v1 first and then current v2 (`allUserSystemContainerSlots` parity).
+/// current v2 first and falling back to pre-enrollment v1 (`allUserSystemContainerSlots` parity).
 pub(super) fn find_existing_contacts_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     root_id: &str,

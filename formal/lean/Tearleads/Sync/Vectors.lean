@@ -175,11 +175,11 @@ private def childWithSlot (id : Nat) (slot : Option Nat) : LocalContainerRow :=
     hasServerCreatedAt := true, hasMetadataDoc := true }
 
 def contactsSelectCases : List ContactsSelectCase := [
-  { label := "existing-prefers-v1-over-v2",
-    children := [childWithSlot 10 (some 2), childWithSlot 11 (some 1)],
+  { label := "existing-prefers-v2-over-v1",
+    children := [childWithSlot 11 (some 1), childWithSlot 10 (some 2)],
     v1Slot := 1, v2Slot := some 2 },
-  { label := "existing-selects-v2-when-no-v1",
-    children := [childWithSlot 10 none, childWithSlot 12 (some 2)],
+  { label := "existing-falls-back-to-v1-when-no-v2",
+    children := [childWithSlot 10 none, childWithSlot 11 (some 1)],
     v1Slot := 1, v2Slot := some 2 },
   { label := "existing-none-when-neither",
     children := [childWithSlot 10 none, childWithSlot 13 (some 9)],

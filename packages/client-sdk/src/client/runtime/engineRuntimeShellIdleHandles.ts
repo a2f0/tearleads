@@ -198,7 +198,6 @@ export function createIdleDeviceFirstContainerContents(): DeviceFirstContainerCo
  */
 export function createIdleContainerDocumentQueries(): ContainerDocumentQueries {
   return {
-    applyContainerDocumentTombstones: RESOLVE_EMPTY_ARRAY,
     confirmHeldPlace: RESOLVE_FALSE,
     discardRecoveryFolder: RESOLVE_FALSE,
     dismissLocalSyncNotice: RESOLVE_FALSE,
@@ -220,14 +219,10 @@ export function createIdleContainerDocumentQueries(): ContainerDocumentQueries {
     listRecoveryFolderMoveIds: RESOLVE_EMPTY_ARRAY,
     listRecoveryFolders: RESOLVE_EMPTY_ARRAY,
     loadContainerDocumentSummary: RESOLVE_NULL,
-    loadContainerDocumentWatermark: RESOLVE_NULL,
     loadDocumentSummary: RESOLVE_NULL,
     loadDocumentSyncState: RESOLVE_NULL,
     loadOrphanedDocumentSummary: RESOLVE_NULL,
-    recordContainerDocumentListing: RESOLVE_VOID,
-    replaceDocumentLinksBatch: RESOLVE_VOID,
     retryPendingWriteItem: RESOLVE_VOID,
-    upsertDiscoveredDocuments: RESOLVE_EMPTY_ARRAY,
   };
 }
 

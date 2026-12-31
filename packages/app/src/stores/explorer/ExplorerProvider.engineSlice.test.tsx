@@ -34,7 +34,9 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
       localUpdatedAt: "2026-01-01T00:00:00Z",
       organizationId: "org-1",
       parentId: null,
+      primaryDocumentId: "doc-readme-1",
       rootLaneMember: true,
+      syncState: "pending",
       systemSlot: null,
     },
   ];
@@ -98,7 +100,7 @@ test("ExplorerProvider consumes live Rust explorer slice with push invalidations
     ]);
   });
   expect(requestedOrgIds.at(-1)).toBeUndefined();
-  // Matching legacy node metadata (`primaryDocumentId`, `syncState`) is preserved.
+  // Rust slice metadata (`primaryDocumentId`, `syncState`) is projected directly.
   expect(captured.explorer?.nodes[0]?.primaryDocumentId).toBe("doc-readme-1");
   expect(captured.explorer?.nodes[0]?.syncState.status).toBe("pending");
   expect(captured.explorer?.nodes[0]?.effectiveAccessLevel).toBe("write");

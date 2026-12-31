@@ -151,7 +151,7 @@ fn assert_memberships_and_leave_requests(
     user: &TestIdentityKeys,
 ) {
     let list = list_organization_memberships(client).unwrap();
-    assert_eq!(list.revision.as_deref(), Some("rev-9"));
+    assert_eq!(list.revision, "rev-9");
     assert_eq!(list.memberships.len(), 1);
     let updated = update_organization_membership(client, ORG_ID, true).unwrap();
     assert!(updated.sync_paused);

@@ -24,8 +24,9 @@ export const CONTACTS_CONTAINER_NAME = "Contacts";
 // the app read as the same thing under any icon pack. Every bootstrap caller
 // uses the same initial icon, including racing creators.
 export const CONTACTS_CONTAINER_ICON = "theme:address-book";
-// Version 1 (legacy & offline pre-enrollment) derives from the root signing
-// private key. Version 2 derives from the epoch-1 user encryption secret key
+// Version 1 (offline pre-enrollment) derives from the root signing private key
+// before epoch-1 user encryption keys exist; promotion upgrades a local-only v1
+// copy to v2. Version 2 derives from the epoch-1 user encryption secret key
 // (`userEncryptionSecretKeys.at(-1)`): secret from the server and co-admins, yet
 // held by every enrolled install (seed-backed, paired seedless, and recovered)
 // across all subsequent key-epoch rotations.
@@ -121,20 +122,20 @@ export interface UserSystemContainer {
   // containers.
   readonly provisionedAtOrganizationCreation: boolean;
   readonly systemSlot: ContainerSystemSlot;
-  /** Earlier-version slots accepted when resolving an existing system folder. */
-  readonly legacySystemSlots?: ReadonlyArray<ContainerSystemSlot> | undefined;
+  /** Offline pre-enrollment slots matched when promoting or folding a local copy. */
+  readonly preEnrollmentSystemSlots?:
+    | ReadonlyArray<ContainerSystemSlot>
+    | undefined;
 }
 
 export function allUserSystemContainerSlots(
   systemContainer: Pick<
     UserSystemContainer,
-    "legacySystemSlots" | "systemSlot"
+    "preEnrollmentSystemSlots" | "systemSlot"
   >,
 ): ReadonlyArray<ContainerSystemSlot> {
-  // Check legacy slots before the current slot so an existing v1 system folder
-  // is never hidden if a v2 node also exists in the same root.
-  return systemContainer.legacySystemSlots?.length
-    ? [...systemContainer.legacySystemSlots, systemContainer.systemSlot]
+  return systemContainer.preEnrollmentSystemSlots?.length
+    ? [systemContainer.systemSlot, ...systemContainer.preEnrollmentSystemSlots]
     : [systemContainer.systemSlot];
 }
 
@@ -331,7 +332,7 @@ export async function deriveUserSystemContainers({
       })
     : null;
   const contactsSlot = contactsV2Slot ?? contactsV1Slot;
-  const legacyContactsSlots =
+  const preEnrollmentContactsSlots =
     contactsV2Slot && contactsV1Slot ? [contactsV1Slot] : undefined;
   const trashSlot = trashOrganizationId
     ? deriveOrganizationTrashSystemSlot(trashOrganizationId)
@@ -340,13 +341,13 @@ export async function deriveUserSystemContainers({
     ({ icon, kind, name, provisionedAtOrganizationCreation }) => {
       const systemSlot = kind === "contacts" ? contactsSlot : trashSlot;
       if (!systemSlot) return [];
-      const legacySystemSlots =
-        kind === "contacts" ? legacyContactsSlots : undefined;
+      const preEnrollmentSystemSlots =
+        kind === "contacts" ? preEnrollmentContactsSlots : undefined;
       return [
         {
           icon,
           kind,
-          ...(legacySystemSlots ? { legacySystemSlots } : {}),
+          ...(preEnrollmentSystemSlots ? { preEnrollmentSystemSlots } : {}),
           name,
           provisionedAtOrganizationCreation,
           systemSlot,

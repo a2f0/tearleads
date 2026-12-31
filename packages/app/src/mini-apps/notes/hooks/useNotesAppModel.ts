@@ -3,7 +3,6 @@ import {
   useCompactRoutedMode,
   useMiniAppRouteState,
 } from "@tearleads/windowing";
-import { useDocumentSummaryPrimer } from "../../../stores/documents/useDocumentSummaryPrimer";
 import { useCollectionStartupPending } from "../../shared/useCollectionStartupPending";
 import {
   type NotesContextMenuModel,
@@ -26,7 +25,6 @@ interface NotesAppModel {
   createNote: () => void;
   isContainerTrashed: (containerId: string | null | undefined) => boolean;
   notes: ReadonlyArray<DocumentSummary>;
-  primeVisibleNotes: (notes: ReadonlyArray<DocumentSummary>) => void;
   ready: boolean;
   selectedNoteId: string | null;
   selectNote: (noteId: string) => void;
@@ -51,7 +49,6 @@ export function useNotesAppModel(
   setSidebar: NotesSetSidebar,
 ): NotesAppModel {
   const compactRoutedMode = useCompactRoutedMode();
-  const primeVisibleNotes = useDocumentSummaryPrimer();
   const { explicitSelection, selectNoteRoute } = useNotesRouteState(props);
   const {
     canDeleteNote,
@@ -81,7 +78,6 @@ export function useNotesAppModel(
     handleAreaContextMenu: contextMenu.handleAreaContextMenu,
     handleNoteContextMenu: contextMenu.handleNoteContextMenu,
     notes,
-    primeVisibleNotes,
     ready,
     selectNote,
     selectedNoteId,
@@ -94,7 +90,6 @@ export function useNotesAppModel(
     createNote,
     isContainerTrashed,
     notes,
-    primeVisibleNotes,
     ready,
     selectedNoteId,
     selectNote,

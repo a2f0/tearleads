@@ -9,8 +9,6 @@ import {
   contactsSpec,
   localNode,
   systemNode,
-  unnamedAccountNode,
-  V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
 import {
@@ -60,31 +58,20 @@ function freshInstall(listing: ContainerNode[] | "unavailable") {
   return { created, ensure, ensureSystemContainer, refreshRootLane, store };
 }
 
-test("a signed-in fresh install uses the account's Contacts on an earlier slot instead of creating one", async () => {
-  const accountV1 = accountNode("account-v1", V1_SLOT);
-  const install = freshInstall([accountV1]);
+test("a signed-in fresh install adopts the account's v2 Contacts instead of creating one", async () => {
+  const accountV2 = accountNode("account-v2", V2_SLOT);
+  for (const spec of [contactsSpec(), contactsSpec("paired")]) {
+    const install = freshInstall([accountV2]);
 
-  expect(await install.ensure(contactsSpec())).toBe(accountV1);
-  expect(install.refreshRootLane.mock.calls).toEqual([
-    [{ confirmRootChildListing: true, includeActiveRootChildLane: true }],
-  ]);
-  expect(install.ensureSystemContainer).not.toHaveBeenCalled();
+    expect(await install.ensure(spec)).toBe(accountV2);
+    expect(install.refreshRootLane.mock.calls).toEqual([
+      [{ confirmRootChildListing: true, includeActiveRootChildLane: true }],
+    ]);
+    expect(install.ensureSystemContainer).not.toHaveBeenCalled();
+  }
 });
 
-test("a paired install recognises the account's earlier-slot Contacts by name", async () => {
-  const accountV1 = accountNode("account-v1", V1_SLOT);
-  const install = freshInstall([accountV1]);
-
-  expect(await install.ensure(contactsSpec("paired"))).toBe(accountV1);
-  expect(install.ensureSystemContainer).not.toHaveBeenCalled();
-});
-
-test("a signed-in fresh install creates nothing while the account's answer is unknown", async () => {
-  // A paired install cannot tell a listed, unnamed folder from Contacts.
-  const unnamed = freshInstall([unnamedAccountNode("account-v1", V1_SLOT)]);
-  expect(await unnamed.ensure(contactsSpec("paired"))).toBe("unknown");
-  expect(unnamed.ensureSystemContainer).not.toHaveBeenCalled();
-
+test("a signed-in fresh install creates nothing while the account listing is unavailable", async () => {
   const unlisted = freshInstall("unavailable");
   expect(await unlisted.ensure(contactsSpec())).toBe("unknown");
   expect(unlisted.refreshRootLane).toHaveBeenCalledTimes(1);
@@ -128,30 +115,6 @@ test("a signed-out install creates Contacts without asking the account", async (
   expect(await install.ensure(contactsSpec(), false)).toBe(install.created);
   expect(install.refreshRootLane).not.toHaveBeenCalled();
   expect(install.ensureSystemContainer).toHaveBeenCalledTimes(1);
-});
-
-test("only Contacts waits for the name of a listed system folder", async () => {
-  // Trash has one slot, which every install derives: a listed folder with no
-  // name yet cannot be it, and must not hold its upload back.
-  const trash: UserSystemContainer = {
-    icon: "theme:trash",
-    kind: "trash",
-    name: "Trash",
-    provisionedAtOrganizationCreation: true,
-    systemSlot: OTHER_SLOT,
-  };
-  const unnamed = unnamedAccountNode("account-v1", V1_SLOT);
-  const resolve = (systemContainer: UserSystemContainer) =>
-    resolveAccountSystemContainer({
-      allowLegacyPersonalContacts: true,
-      currentOrganizationId: "org-1",
-      currentRootContainerId: "root-1",
-      store: freshInstall([unnamed]).store,
-      systemContainer,
-    });
-
-  expect(await resolve(trash)).toBeNull();
-  expect(await resolve(contactsSpec("paired"))).toBe("unknown");
 });
 
 test("a listing that is refused is an account that could not answer", async () => {

@@ -67,10 +67,7 @@ test("the real engine lists every folder whose move waits", async () => {
         },
       });
     }
-    const documentQueries = createEngineDocumentQueries(
-      client,
-      tearleads.containerContents.documentQueries(),
-    );
+    const documentQueries = createEngineDocumentQueries(client);
 
     // The destination is gone from this device's tree, so only the waiting
     // move tells the view that these folders need recovery.

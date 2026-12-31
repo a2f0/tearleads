@@ -19,7 +19,6 @@ import {
 import { useAsyncDerivedState } from "../../utils/useAsyncDerivedState";
 
 interface ExplorerSystemProvisioningInput {
-  isPersonalOrganization?: boolean | undefined;
   nodes?: ReadonlyArray<ContainerNode> | null | undefined;
   organizationId: string | null;
   rootContainerId?: string | null | undefined;
@@ -41,22 +40,6 @@ const getEmptyBuiltInSystemContainers = () => EMPTY_BUILT_IN_SYSTEM_CONTAINERS;
 
 const deriveOrganizationBuiltInSystemContainers = (organizationId: string) =>
   deriveBuiltInSystemContainers({ organizationId });
-
-export function isPersonalOrganizationAuth(
-  auth:
-    | {
-        readonly defaultOrganizationId?: string | null | undefined;
-        readonly isAuthenticated: boolean;
-        readonly organizationId: string | null;
-      }
-    | null
-    | undefined,
-): boolean {
-  return auth?.isAuthenticated
-    ? auth.organizationId !== null &&
-        auth.organizationId === auth.defaultOrganizationId
-    : true;
-}
 
 function useBuiltInSystemContainers(input: {
   enabled: boolean;
@@ -91,7 +74,6 @@ function useDerivedExplorerSystemProvisioning(
     contactsSystemContainer,
     input.organizationId,
     input.rootContainerId,
-    { allowLegacyPersonalContacts: input.isPersonalOrganization },
   );
   const visibleSystemSlots = useMemo(
     () =>

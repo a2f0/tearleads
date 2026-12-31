@@ -4,7 +4,6 @@ import type {
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import { findLegacyPersonalContactsNode } from "../contactsSlotVersions";
 import {
   allUserSystemContainerSlots,
   CONTACTS_CONTAINER_NAME,
@@ -205,7 +204,7 @@ export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
   if (!systemSlot || !nodes) return null;
   const slots = typeof systemSlot === "string" ? [systemSlot] : systemSlot;
   // Prefer remote/synced nodes across candidate slots so an offline local-only
-  // legacy container never shadows a synced container on the current slot.
+  // pre-enrollment container never shadows a synced container on the current slot.
   for (const excludeLocalOnly of [true, false]) {
     for (const candidateSlot of slots) {
       const found = findExplorerSystemNodeForSingleSlot(
@@ -228,28 +227,13 @@ export function findUserSystemContainerNode<
   systemContainer: UserSystemContainer | null,
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
-  options?: { readonly allowLegacyPersonalContacts?: boolean | undefined },
 ): T | null {
   if (!systemContainer || !nodes) return null;
-  const legacy =
-    systemContainer.kind === "contacts" &&
-    !systemContainer.legacySystemSlots?.length &&
-    options?.allowLegacyPersonalContacts
-      ? findLegacyPersonalContactsNode(
-          nodes,
-          systemContainer.systemSlot,
-          organizationId,
-          rootContainerId,
-        )
-      : null;
-  if (legacy && legacy.syncState?.status !== "local-only") return legacy;
-  return (
-    findExplorerSystemNode(
-      nodes,
-      allUserSystemContainerSlots(systemContainer),
-      organizationId,
-      rootContainerId,
-    ) ?? legacy
+  return findExplorerSystemNode(
+    nodes,
+    allUserSystemContainerSlots(systemContainer),
+    organizationId,
+    rootContainerId,
   );
 }
 
@@ -260,7 +244,6 @@ export function resolveActiveUserSystemContainerSlot<
   systemContainer: UserSystemContainer | null,
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
-  options?: { readonly allowLegacyPersonalContacts?: boolean | undefined },
 ): ContainerSystemSlot | null {
   if (!systemContainer) return null;
   return (
@@ -269,7 +252,6 @@ export function resolveActiveUserSystemContainerSlot<
       systemContainer,
       organizationId,
       rootContainerId,
-      options,
     )?.systemSlot ?? systemContainer.systemSlot
   );
 }

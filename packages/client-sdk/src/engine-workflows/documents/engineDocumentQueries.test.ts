@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { ContainerDocumentQueries } from "../../client";
 import type {
   EngineClient,
   EngineClientCommand,
@@ -64,7 +63,7 @@ function queriesWithSyncState(status: "local-only" | "synced" | null) {
           }
         : { kind: "ok" },
   } as unknown as EngineClient;
-  return createEngineDocumentQueries(client, {} as ContainerDocumentQueries);
+  return createEngineDocumentQueries(client);
 }
 
 test("lists every unsettled folder move once, also one refused meanwhile", async () => {
@@ -90,10 +89,7 @@ test("lists every unsettled folder move once, also one refused meanwhile", async
     };
   };
   const client = { dispatch } as Partial<EngineClient> as EngineClient;
-  const queries = createEngineDocumentQueries(
-    client,
-    {} as ContainerDocumentQueries,
-  );
+  const queries = createEngineDocumentQueries(client);
 
   expect(
     await queries.listRecoveryFolderMoveIds({ currentOrganizationId: null }),
@@ -147,10 +143,7 @@ test("only the write queue asks what each folder waits for", async () => {
       return { kind: "localSyncNotices", notices: [] };
     },
   } as unknown as EngineClient;
-  const queries = createEngineDocumentQueries(
-    client,
-    {} as ContainerDocumentQueries,
-  );
+  const queries = createEngineDocumentQueries(client);
 
   await queries.listPendingWrites({ withLeavers: true });
   await queries.listPendingWrites();
@@ -185,10 +178,8 @@ test("logs when working out folder move blockers fails without failing the list"
       };
     },
   } as unknown as EngineClient;
-  const queries = createEngineDocumentQueries(
-    client,
-    {} as ContainerDocumentQueries,
-    (message, cause) => logged.push([message, cause]),
+  const queries = createEngineDocumentQueries(client, (message, cause) =>
+    logged.push([message, cause]),
   );
 
   // Persistent identical errors log once; a non-detailed read does not clear
@@ -217,10 +208,7 @@ test("retrying a queued item names that item to the engine", async () => {
       return Promise.reject(new Error("offline"));
     },
   } as unknown as EngineClient;
-  const queries = createEngineDocumentQueries(
-    client,
-    {} as ContainerDocumentQueries,
-  );
+  const queries = createEngineDocumentQueries(client);
 
   // A failed dispatch is not the caller's problem: the next sync covers it.
   await queries.retryPendingWriteItem({

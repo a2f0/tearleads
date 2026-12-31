@@ -354,11 +354,9 @@ function createEngineRecoveryQueryMethods(
 
 export function createEngineDocumentQueries(
   client: EngineClient,
-  fallback: ContainerDocumentQueries,
   logError?: EngineQueryLogError,
 ): ContainerDocumentQueries {
   return {
-    ...fallback,
     ...createEngineRecoveryQueryMethods(client, logError),
     listContainerDocumentSidebarWindow: (input) =>
       listEngineContainerDocumentSidebarWindow(client, input),
@@ -381,7 +379,6 @@ export function createEngineDocumentQueries(
       );
       return new Map(entries);
     },
-    loadContainerDocumentWatermark: async () => null,
     loadContainerDocumentSummary(input) {
       return findEngineDocumentSummary(client, input.documentId, {
         containerId: input.containerId,

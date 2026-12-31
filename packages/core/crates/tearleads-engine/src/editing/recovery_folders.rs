@@ -376,7 +376,13 @@ pub fn discard_recovery_folder<S: StoragePort + ?Sized>(
         let _ = tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "local_intents"
                     WHERE (lane IN (?2, ?3) AND subject_id = ?1)
-                       OR (lane = ?4 AND target_container_id = ?1)"#
+                       OR (lane = ?4 AND (
+                         target_container_id = ?1
+                         OR NOT EXISTS (
+                           SELECT 1 FROM "document_intent_link_targets" t
+                           WHERE t.intent_id = local_intents.id
+                         )
+                       ))"#
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text(container_id.to_owned()),

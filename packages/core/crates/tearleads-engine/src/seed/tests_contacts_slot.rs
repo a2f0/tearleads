@@ -3,7 +3,7 @@
 //! Regression tests for online Contacts system-slot enforcement (#3959):
 //! online seeding must refuse invalid/empty/raw-32-byte epoch-1 keys before any
 //! HTTP or roster provisioning call, write new Contacts containers strictly on
-//! the v2 slot, and reuse a pre-existing legacy v1 Contacts folder when present.
+//! the v2 slot, and reuse a pre-existing v2 Contacts folder when present.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -216,15 +216,14 @@ fn online_seeding_writes_contacts_on_v2_slot() {
 }
 
 #[test]
-fn online_seeding_reuses_preexisting_legacy_v1_contacts_folder() {
-    let mut fx = ContactsSlotFixture::new("seed-online-legacy-v1", 67);
+fn online_seeding_reuses_preexisting_v2_contacts_folder() {
+    let mut fx = ContactsSlotFixture::new("seed-online-existing-v2", 67);
     let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
-    let expected_v1 = derive_contacts_system_slot_v1(&fx.signing_key).unwrap();
 
-    let mut db = open_chacha_db(&fx.dir, "legacy.db", 63);
+    let mut db = open_chacha_db(&fx.dir, "existing.db", 63);
     seed_container(&mut db, "ctr-root", "org-1", None, true);
-    let legacy_id = "ctr-contacts-legacy-v1";
-    seed_container(&mut db, legacy_id, "org-1", Some("ctr-root"), true);
+    let existing_id = "ctr-contacts-existing-v2";
+    seed_container(&mut db, existing_id, "org-1", Some("ctr-root"), true);
     let _ = tearleads_client::ports::StoragePort::exec(
         &mut db,
         &SqlQuery {
@@ -233,11 +232,11 @@ fn online_seeding_reuses_preexisting_legacy_v1_contacts_folder() {
                     WHERE id = ?5"#
                 .to_owned(),
             bindings: vec![
-                SqlValue::Text(expected_v1),
-                SqlValue::Text("meta-legacy-contacts".to_owned()),
+                SqlValue::Text(expected_v2.clone()),
+                SqlValue::Text("meta-existing-contacts".to_owned()),
                 SqlValue::Text(CONTACTS_CONTAINER_NAME.to_owned()),
                 SqlValue::Text(CONTACTS_CONTAINER_ICON.to_owned()),
-                SqlValue::Text(legacy_id.to_owned()),
+                SqlValue::Text(existing_id.to_owned()),
             ],
         },
     )
@@ -248,15 +247,15 @@ fn online_seeding_reuses_preexisting_legacy_v1_contacts_folder() {
             !(req.method == HttpMethod::Post
                 && req.url.ends_with("/containers/with-metadata-document")
                 && String::from_utf8_lossy(&req.body).contains(&expected_v2)),
-            "must not create a second Contacts folder on v2 when legacy v1 already exists"
+            "must not create a second Contacts folder on v2 when one already exists"
         );
         handle_race_mock_http(req, &srv)
     });
     let mut existing_projs = BTreeMap::new();
-    existing_projs.insert(legacy_id.to_owned(), fx.root_projection.clone());
+    existing_projs.insert(existing_id.to_owned(), fx.root_projection.clone());
     let kem_sk = fx.alice.kem_sk.clone();
     let report = fx
         .run_online(&mut db, &mut http, &kem_sk, existing_projs, NoRoster::None)
         .unwrap();
-    assert_eq!(report.contacts_container_id, legacy_id);
+    assert_eq!(report.contacts_container_id, existing_id);
 }
