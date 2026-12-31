@@ -5,6 +5,7 @@
 use std::cmp::Ordering;
 
 use serde_json::Value;
+use tearleads_client::ports::{TransparencyTapeSnapshot, TransparencyTapeStepState};
 use tearleads_client::repos::transparency_pins::TransparencyLogPin;
 use tearleads_core::transparency::{
     TransparencyFreshnessStatus, TransparencyTrustManifest, WitnessCosignature,
@@ -176,12 +177,43 @@ impl TransparencyFreshnessTracker {
     }
 
     /// Records a fail-closed `>24h` expiry reported during the current HTTP op
-    /// (`fail_live_lane` or `deliver_remote_workflow`), flagging ONLY the
-    /// affected `logId` (or unattributed fallback) so a trailing
-    /// `record_pin_delta` call cannot downgrade that log while still applying
-    /// degradation or recovery updates for sibling logs in the same response.
+    /// (`fail_live_lane`, `deliver_remote_workflow`, or `run_organization_check`),
+    /// flagging ONLY the affected `logId` (or unattributed fallback) so a
+    /// trailing `record_pin_delta` call cannot downgrade that log while still
+    /// applying degradation or recovery updates for sibling logs in the same
+    /// response.
     pub(crate) fn note_expired_lane_error(&mut self, message: &str) {
         self.record_expired_inner(message, true);
+    }
+
+    /// Snapshots which tape slots already recorded `FreshnessExpired` prior to
+    /// replaying a tape step so replayed expirations from earlier steps never
+    /// suppress recovery on a later step.
+    #[inline(never)]
+    pub(crate) fn capture_taped_expired_slots(snapshots: &[TransparencyTapeSnapshot]) -> Vec<bool> {
+        snapshots
+            .iter()
+            .map(|snap| matches!(snap.state, TransparencyTapeStepState::FreshnessExpired(_)))
+            .collect()
+    }
+
+    /// Records any `TransparencyTapeStepState::FreshnessExpired` slot that
+    /// newly appeared during the current tape step (e.g., background
+    /// `OrganizationCheck` passes that map witness expiry to retry/refusal and
+    /// return `None` from `deliver_remote_workflow`).
+    #[inline(never)]
+    pub(crate) fn note_new_taped_expirations(
+        &mut self,
+        prior_expired_slots: &[bool],
+        snapshots: &[TransparencyTapeSnapshot],
+    ) {
+        for (idx, snap) in snapshots.iter().enumerate() {
+            if !prior_expired_slots.get(idx).copied().unwrap_or(false)
+                && let TransparencyTapeStepState::FreshnessExpired(msg) = &snap.state
+            {
+                self.note_expired_lane_error(msg);
+            }
+        }
     }
 
     /// Inspects a completed workflow JSON payload and records any fail-closed
@@ -206,8 +238,7 @@ impl TransparencyFreshnessTracker {
     /// Evaluates witness freshness for any `transparency_log_pins` row that
     /// changed during an engine-gated HTTP response (`transparency_gate`),
     /// skipping only logs that already expired during this op so sibling logs
-    /// still record degradation or recovery, then applies any explicit
-    /// `transparency_witness_freshness_expired` workflow refusal.
+    /// still record degradation or recovery.
     #[inline(never)]
     pub(crate) fn record_pin_delta(
         &mut self,
@@ -215,7 +246,6 @@ impl TransparencyFreshnessTracker {
         before: &[TransparencyLogPin],
         after: &[TransparencyLogPin],
         now_unix_seconds: u64,
-        result: Option<&Value>,
     ) {
         let expired_logs = std::mem::take(&mut self.op_expired_log_ids);
         let unattributed = std::mem::take(&mut self.op_expired_unattributed);
@@ -245,10 +275,6 @@ impl TransparencyFreshnessTracker {
                 self.unattributed_expired_error = None;
                 self.record_log_freshness(&pin.log_id, status);
             }
-        }
-        if let Some(val) = result {
-            self.note_expired_workflow_result(val);
-            self.reset_op_lane_expired();
         }
     }
 

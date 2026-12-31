@@ -15,7 +15,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use crate::error::CliError;
 
 use super::http::fetch_entries_page;
-use super::lineage::{VisibleEntryFailure, verify_visible_entry};
+use super::lineage::{OffendingLeafEvidence, VisibleEntryFailure, verify_visible_entry};
 
 /// Matches server `MAX_TRANSPARENCY_ENTRIES_LIMIT` (`@tearleads/validators/response`).
 const ENTRIES_PAGE_LIMIT: u64 = 256;
@@ -31,6 +31,7 @@ pub(super) struct EntryAuditOutcome {
 pub(super) enum EntryAuditError {
     SecurityViolation {
         code: KeyingVerificationCode,
+        leaf: Option<Box<OffendingLeafEvidence>>,
         error: CliError,
     },
     Other(CliError),
@@ -39,6 +40,7 @@ pub(super) enum EntryAuditError {
 enum ScanFailure {
     LineageAfterOpaque {
         code: KeyingVerificationCode,
+        leaf: Box<OffendingLeafEvidence>,
         message: String,
     },
     Audit(EntryAuditError),
@@ -77,6 +79,7 @@ pub(super) fn audit_log_entries<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         if empty_root != signed_root {
             return Err(EntryAuditError::SecurityViolation {
                 code: KeyingVerificationCode::HashMismatch,
+                leaf: None,
                 error: CliError::Runtime(format!(
                     "empty RFC 6962 Merkle root {} does not match signed checkpoint root {} for '{}'",
                     encode_lower_hex(&empty_root),
@@ -98,9 +101,14 @@ pub(super) fn audit_log_entries<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         match run_full_scan(client, manifest, trusted_log, signed_cp, signed_root) {
             Ok(outcome) => return Ok(outcome),
             Err(ScanFailure::LineageAfterOpaque { .. }) if attempt == 0 => {}
-            Err(ScanFailure::LineageAfterOpaque { code, message }) => {
+            Err(ScanFailure::LineageAfterOpaque {
+                code,
+                leaf,
+                message,
+            }) => {
                 return Err(EntryAuditError::SecurityViolation {
                     code,
+                    leaf: Some(leaf),
                     error: CliError::Runtime(format!(
                         "{message} (caller org visibility or 2FA state may have changed mid-scan)"
                     )),
@@ -141,6 +149,7 @@ fn run_full_scan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     if computed != signed_root {
         return Err(ScanFailure::Audit(EntryAuditError::SecurityViolation {
             code: KeyingVerificationCode::HashMismatch,
+            leaf: None,
             error: CliError::Runtime(format!(
                 "reconstructed RFC 6962 Merkle root {} does not match signed checkpoint root {} for '{}'",
                 encode_lower_hex(&computed),
@@ -204,19 +213,29 @@ fn scan_one_entries_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         if let Some(detail) = entry.detail.as_ref() {
             match verify_visible_entry(manifest, log_id, entry, detail, &mut scan.lineage) {
                 Ok(()) => scan.visible_verified = scan.visible_verified.saturating_add(1),
-                Err(VisibleEntryFailure::Lineage { code, message }) => {
+                Err(VisibleEntryFailure::Lineage {
+                    code,
+                    message,
+                    leaf,
+                }) => {
                     if scan.opaque_count > 0 {
-                        return Err(ScanFailure::LineageAfterOpaque { code, message });
+                        return Err(ScanFailure::LineageAfterOpaque {
+                            code,
+                            leaf,
+                            message,
+                        });
                     }
                     return Err(ScanFailure::Audit(EntryAuditError::SecurityViolation {
                         code,
+                        leaf: Some(leaf),
                         error: CliError::Runtime(message),
                     }));
                 }
-                Err(VisibleEntryFailure::HashMismatch(msg)) => {
+                Err(VisibleEntryFailure::HashMismatch { message, leaf }) => {
                     return Err(ScanFailure::Audit(EntryAuditError::SecurityViolation {
                         code: KeyingVerificationCode::HashMismatch,
-                        error: CliError::Runtime(msg),
+                        leaf: Some(leaf),
+                        error: CliError::Runtime(message),
                     }));
                 }
                 Err(VisibleEntryFailure::Other(err)) => {

@@ -189,7 +189,6 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
         std::slice::from_ref(&degraded_pin),
         std::slice::from_ref(&degraded_pin),
         now_unix,
-        None,
     );
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
 
@@ -202,12 +201,13 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
         false,
     );
     let no_quorum = pin_from_fixture(&mut log, now_unix - 3_600, &t0, None, true);
-    tracker.record_pin_delta(&manifest, &[], &[untrusted, no_quorum], now_unix, None);
+    tracker.record_pin_delta(&manifest, &[], &[untrusted, no_quorum], now_unix);
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
 
-    // 3. Workflow error carrying real SyncError::to_string() overrides a pin whose
-    //    retained fresher cosignatures only bumped `updated_at`, AND attributes `LOG_ID`
-    //    so a fresh sibling shard cannot clear it.
+    // 3. Workflow error carrying real SyncError::to_string() (recorded by
+    //    `deliver_remote_workflow` -> `note_expired_workflow_result`) overrides
+    //    a pin whose retained fresher cosignatures only bumped `updated_at`,
+    //    AND attributes `LOG_ID` so a fresh sibling shard cannot clear it.
     let fresh_before = pin_from_fixture(&mut log, now_unix - 30, &t0, None, false);
     let mut fresh_bumped = fresh_before.clone();
     fresh_bumped.updated_at = t1;
@@ -219,13 +219,16 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
         "errorCode": "transparency_witness_freshness_expired",
         "error": sync_err_text,
     });
-    tracker.record_pin_delta(
-        &manifest,
-        std::slice::from_ref(&fresh_before),
-        std::slice::from_ref(&fresh_bumped),
-        now_unix,
-        Some(&wf_err),
-    );
+    let apply_bumped = |t: &mut TransparencyFreshnessTracker| {
+        t.record_pin_delta(
+            &manifest,
+            std::slice::from_ref(&fresh_before),
+            std::slice::from_ref(&fresh_bumped),
+            now_unix,
+        );
+    };
+    tracker.note_expired_workflow_result(&wf_err);
+    apply_bumped(&mut tracker);
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
     assert_eq!(tracker.degraded_log_ids(), Vec::<String>::new());
     assert_eq!(tracker.freshness_error(), Some(expected_stripped.as_str()));
@@ -234,15 +237,26 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
     tracker.record_verified(&verified_with(&[("log/other-shard", false)]));
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
 
-    // 4. Background workflow result (`deliver_remote_workflow` -> `note_expired_workflow_result`)
-    //    wins over a trailing `record_pin_delta(..., None)` even when SQLite retained fresher
-    //    cosignatures at the same `treeSize` (e.g. `session_renewal`/`enrollment_retry`/
-    //    `personal_org_rotation` returning `None` from `deliver_workflow`).
+    // 4. Replayed taped `FreshnessExpired` slot from an earlier step does NOT
+    //    block recovery on a subsequent step, while a newly-expired slot does.
+    let snap_expired = tearleads_client::ports::TransparencyTapeSnapshot {
+        key: "/auth/user-identity/u-1".to_owned(),
+        captured_pins: Vec::new(),
+        state: tearleads_client::ports::TransparencyTapeStepState::FreshnessExpired(
+            expected_stripped.clone(),
+        ),
+    };
     tracker.clear();
-    tracker.note_expired_workflow_result(&wf_err);
-    tracker.record_pin_delta(&manifest, &[fresh_before], &[fresh_bumped], now_unix, None);
+    let prior_empty = TransparencyFreshnessTracker::capture_taped_expired_slots(&[]);
+    tracker.note_new_taped_expirations(&prior_empty, std::slice::from_ref(&snap_expired));
+    apply_bumped(&mut tracker);
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
-    assert_eq!(tracker.freshness_error(), Some(expected_stripped.as_str()));
+    let prior_seen = TransparencyFreshnessTracker::capture_taped_expired_slots(
+        std::slice::from_ref(&snap_expired),
+    );
+    tracker.note_new_taped_expirations(&prior_seen, std::slice::from_ref(&snap_expired));
+    apply_bumped(&mut tracker);
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
 }
 
 #[test]
@@ -280,7 +294,6 @@ fn record_pin_delta_preserves_sibling_shard_updates_when_another_log_expires() {
         std::slice::from_ref(&global_fresh_before),
         &[global_bumped.clone(), shard_degraded],
         now_unix,
-        None,
     );
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
     assert_eq!(tracker.degraded_log_ids(), vec![shard_id]);
@@ -299,7 +312,6 @@ fn record_pin_delta_preserves_sibling_shard_updates_when_another_log_expires() {
         std::slice::from_ref(&global_fresh_before),
         &[global_bumped, shard_fresh],
         now_unix,
-        None,
     );
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
     // Once global recovers, shard must already be cleared -> Verified (not stuck Expired).

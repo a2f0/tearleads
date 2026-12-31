@@ -157,6 +157,11 @@ pub(super) fn write_audit_report<I: CliIo>(
             .map(|entry| {
                 let incomplete_shard_visibility =
                     entry.organization_id.is_some() && entry.opaque_entries_count > 0;
+                let consistency_status = if entry.consistency_verified {
+                    "verified"
+                } else {
+                    "not_applicable"
+                };
                 json!({
                     "logId": entry.log_id,
                     "organizationId": entry.organization_id,
@@ -172,6 +177,7 @@ pub(super) fn write_audit_report<I: CliIo>(
                     "opaqueEntriesCount": entry.opaque_entries_count,
                     "incompleteShardVisibility": incomplete_shard_visibility,
                     "consistencyVerified": entry.consistency_verified,
+                    "consistencyStatus": consistency_status,
                     "merkleRootVerified": entry.merkle_root_verified,
                     "twoFactorWithheldOrganizationIds": entry.two_factor_withheld_org_ids,
                 })
@@ -198,8 +204,13 @@ pub(super) fn write_audit_report<I: CliIo>(
         } else {
             format!("0..{}", entry.entries_audited)
         };
+        let consistency_status = if entry.consistency_verified {
+            "verified"
+        } else {
+            "not_applicable"
+        };
         io.write_stdout_line(&printable(&format!(
-            "  {}  status={}  freshness={} ({}s)  signed={}  witnessed={}  root={short_root}...  entries={range} (visible={}, opaque={})  root_verified={}  consistency_verified={}",
+            "  {}  status={}  freshness={} ({}s)  signed={}  witnessed={}  root={short_root}...  entries={range} (visible={}, opaque={})  root_verified={}  consistency={consistency_status}",
             entry.log_id,
             entry.log_status,
             entry.freshness,
@@ -208,8 +219,7 @@ pub(super) fn write_audit_report<I: CliIo>(
             entry.witnessed_tree_size,
             entry.visible_entries_verified,
             entry.opaque_entries_count,
-            entry.merkle_root_verified,
-            entry.consistency_verified
+            entry.merkle_root_verified
         )))?;
         if !entry.two_factor_withheld_org_ids.is_empty() {
             io.write_stdout_line(&printable(&format!(

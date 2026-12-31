@@ -103,6 +103,10 @@ fn pre_pinned_sync_log_still_audits_all_entries_and_catches_pre_pin_tampering() 
     let rep: Value = serde_json::from_str(&io.stdout_str()).unwrap();
     assert_eq!(rep["logs"][0]["entriesAudited"].as_u64(), Some(2));
     assert_eq!(rep["logs"][0]["merkleRootVerified"].as_bool(), Some(true));
+    assert_eq!(
+        rep["logs"][0]["consistencyStatus"].as_str(),
+        Some("not_applicable")
+    );
 }
 
 #[test]
@@ -213,7 +217,7 @@ fn multi_page_audit_exceeds_256_entries_and_surfaces_withheld_orgs_in_text_repor
         "unexpected report:\n{out}"
     );
     assert!(
-        out.contains("consistency_verified=false"),
+        out.contains("consistency=not_applicable"),
         "unexpected report:\n{out}"
     );
     assert!(
@@ -506,5 +510,86 @@ fn cross_slot_witnessed_fork_against_seen_pin_persists_equivocation_incident() {
         }
         assert_audit_refused(&mut env, &args, "equivocation", Some(3));
         assert_has_audit_incident(&env, "equivocation");
+    }
+}
+
+#[test]
+fn honest_checkpoint_wrong_top_level_log_id_refuses_without_incident_and_bad_leaves_keep_distinct_evidence()
+ {
+    let now_secs = NativeClock.now_ms() / 1_000;
+
+    // 1. Honest checkpoint with mismatched top-level logId refuses without advancing pin or
+    //    writing a false security_incidents row (proving parse_checkpoint_response logId guard).
+    {
+        let state = state_with_device_chain(now_secs, 2);
+        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+        let args = audit_args(&manifest_arg);
+        run_cli(&args, &mut env, &mut MockIo::new()).unwrap();
+        assert_eq!(current_pin_size(&env), Some(2));
+
+        state.lock().unwrap().faults.slot_fault = CheckpointSlotFault::MismatchedTopLevelLogId;
+        assert_audit_refused(&mut env, &args, "does not match", Some(2));
+        assert_eq!(
+            current_incidents(&env).len(),
+            0,
+            "mismatched top-level logId on an honest checkpoint must not write a security incident"
+        );
+    }
+
+    // 2. Two distinct bad leaves under the SAME signed checkpoint record distinct
+    //    security_incidents rows carrying offendingLeafIndex, offendingLeafHash, and offendingObjectKey.
+    {
+        let state = state_with_device_chain(now_secs, 2);
+        let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
+        let args = audit_args(&manifest_arg);
+        let tampered_0 = canonical_text(device_leaf(1, None, 'f').draft()).unwrap();
+        let tampered_1 =
+            canonical_text(device_leaf(2, Some(&"a".repeat(64)), 'e').draft()).unwrap();
+        let expected_hash_0 = encode_lower_hex(&state.lock().unwrap().entries[0].leaf_hash);
+        let expected_hash_1 = encode_lower_hex(&state.lock().unwrap().entries[1].leaf_hash);
+
+        state.lock().unwrap().entries[0].tamper_json = Some(tampered_0);
+        assert_audit_refused(&mut env, &args, "hash mismatch", None);
+
+        {
+            let mut s = state.lock().unwrap();
+            s.entries[0].tamper_json = None;
+            s.entries[1].tamper_json = Some(tampered_1);
+        }
+        assert_audit_refused(&mut env, &args, "hash mismatch", None);
+
+        let incidents = current_incidents(&env);
+        assert_eq!(
+            incidents.len(),
+            2,
+            "distinct offending leaves must not collapse into one incident ID: {incidents:?}"
+        );
+        let evidences: Vec<Value> = incidents
+            .iter()
+            .map(|inc| serde_json::from_str::<Value>(&inc.evidence_hashes_json).unwrap())
+            .collect();
+        let indices: Vec<Option<&str>> = evidences
+            .iter()
+            .map(|ev| ev["offendingLeafIndex"].as_str())
+            .collect();
+        assert!(indices.contains(&Some("0")), "{incidents:?}");
+        assert!(indices.contains(&Some("1")), "{incidents:?}");
+        let hashes: Vec<Option<&str>> = evidences
+            .iter()
+            .map(|ev| ev["offendingLeafHash"].as_str())
+            .collect();
+        assert!(
+            hashes.contains(&Some(expected_hash_0.as_str())),
+            "{incidents:?}"
+        );
+        assert!(
+            hashes.contains(&Some(expected_hash_1.as_str())),
+            "{incidents:?}"
+        );
+        assert!(evidences.iter().all(|ev| {
+            ev["offendingObjectKey"]
+                .as_str()
+                .is_some_and(|k| !k.is_empty())
+        }));
     }
 }

@@ -43,10 +43,10 @@ use crate::containers::tests_proto_containers::TestRes;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::tests_proto_dispatch::ProtoHarness;
 
-pub(super) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
-pub(super) const API_ORIGIN: &str = "https://api.example";
+pub(crate) const LOG_ID: &str = "transparency.tearleads.com/v1/staging";
+pub(crate) const API_ORIGIN: &str = "https://api.example";
 
-pub(super) struct ProtoLogFixture {
+pub(crate) struct ProtoLogFixture {
     log: TrustedTransparencyLog,
     sk: Vec<u8>,
     witness_seed: [u8; 32],
@@ -54,7 +54,7 @@ pub(super) struct ProtoLogFixture {
 }
 
 impl ProtoLogFixture {
-    pub(super) fn new(key_seed: [u8; 32], witness_seed: [u8; 32]) -> Self {
+    pub(crate) fn new(key_seed: [u8; 32], witness_seed: [u8; 32]) -> Self {
         let (pk, sk) = ml_dsa87_keygen(&key_seed).unwrap();
         let witness = PinnedWitnessKey {
             witness_id: "wit-proto-1".to_owned(),
@@ -77,7 +77,7 @@ impl ProtoLogFixture {
         }
     }
 
-    pub(super) fn manifest(&self) -> TransparencyTrustManifest {
+    pub(crate) fn manifest(&self) -> TransparencyTrustManifest {
         TransparencyTrustManifest {
             version: TRANSPARENCY_TRUST_MANIFEST_VERSION,
             tier: TransparencyDeploymentTier::Staging,
@@ -86,7 +86,7 @@ impl ProtoLogFixture {
         }
     }
 
-    pub(super) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
+    pub(crate) fn append(&mut self, leaf: &TransparencyLeaf) -> usize {
         let frame = leaf.canonical_frame_bytes().unwrap();
         self.leaf_hashes.push(rfc6962_leaf_hash(&frame));
         self.leaf_hashes.len() - 1
@@ -118,7 +118,7 @@ impl ProtoLogFixture {
         signed
     }
 
-    pub(super) fn bundle(
+    pub(crate) fn bundle(
         &self,
         size: usize,
         prev: usize,
@@ -129,7 +129,7 @@ impl ProtoLogFixture {
         self.bundle_indices(size, prev, now_iso, wit_ts, &[idx])
     }
 
-    pub(super) fn bundle_indices(
+    pub(crate) fn bundle_indices(
         &self,
         size: usize,
         prev: usize,
@@ -183,7 +183,7 @@ impl ProtoLogFixture {
     }
 }
 
-pub(super) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
+pub(crate) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
     let cur: Value =
         serde_json::from_str(&bundle.current_checkpoint.to_canonical_json().unwrap()).unwrap();
     let wit: Value =
@@ -216,7 +216,7 @@ pub(super) fn bundle_envelope_json(bundle: &LogProofBundle) -> Value {
     })
 }
 
-pub(super) fn build_verified_user_identity(
+pub(crate) fn build_verified_user_identity(
     user_id: &str,
     seed: u8,
     now_iso: &str,
@@ -294,7 +294,7 @@ pub(super) fn start_import_user(
     Ok((send.request_id, headers))
 }
 
-pub(super) fn deliver_json(
+pub(crate) fn deliver_json(
     h: &mut ProtoHarness,
     request_id: u64,
     body: &Value,

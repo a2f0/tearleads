@@ -278,8 +278,9 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
 
     let entry_audit = match audit_log_entries(ctx.client, ctx.manifest, trusted_log, signed_cp) {
         Ok(outcome) => outcome,
-        Err(EntryAuditError::SecurityViolation { code, error }) => {
-            let note = record_audit_violation(ctx.store, &vctx, code);
+        Err(EntryAuditError::SecurityViolation { code, leaf, error }) => {
+            let leaf_vctx = vctx.with_offending_leaf(leaf.as_deref());
+            let note = record_audit_violation(ctx.store, &leaf_vctx, code);
             return Err(CliError::Runtime(format!("{error}{note}")));
         }
         Err(EntryAuditError::Other(err)) => return Err(err),

@@ -22,14 +22,11 @@ import {
 } from "./exportManifestSchema";
 import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 
-/**
- * Maximum UTF-8 byte length permitted for a release-bundled trust manifest
- * (matches `packages/core/scripts/validateTransparencyManifestEnv.ts`).
- */
+/** Max UTF-8 bytes for a release-bundled trust manifest. */
 const MAX_RELEASE_MANIFEST_BYTES = 48 * 1024;
 
 export interface TransparencyManifestOrgShardSpec {
-  readonly genesisAnchor?: TransparencyManifestGenesisAnchor | undefined;
+  readonly genesisAnchor: TransparencyManifestGenesisAnchor;
   readonly logId: string;
 }
 
@@ -237,11 +234,8 @@ function assertNoUnpinnedTierShards(
 }
 
 /**
- * Derives a canonical `TransparencyTrustManifest` JSON string directly from
- * API transparency worker environment variables (`TRANSPARENCY_ACTIVE_LOG_ID`,
- * `TRANSPARENCY_LOG_SIGNING_CONFIG_JSON`, `TRANSPARENCY_WITNESS_CONFIG_JSON`),
- * validates the output through Rust `@tearleads/core`, refuses silently
- * omitting tier org shards configured in env, and zeroizes all secret buffers.
+ * Derives a canonical Rust-validated `TransparencyTrustManifest` from API
+ * transparency worker env vars, refuses omitting tier shards, and zeroizes seeds.
  */
 export function deriveTransparencyTrustManifestFromEnv(
   env: NodeJS.ProcessEnv,
@@ -274,7 +268,7 @@ export function deriveTransparencyTrustManifestFromEnv(
         validated,
         shardSpec.logId,
         `orgShards.${orgId} log`,
-        shardSpec.genesisAnchor ?? GREENFIELD_GENESIS_ANCHOR,
+        shardSpec.genesisAnchor,
       ).trustedLog;
     }
     assertNoUnpinnedTierShards(validated, options.tier, pinnedShardLogIds);
@@ -423,9 +417,8 @@ function assertTrustedLogMatches(
 }
 
 /**
- * Verifies a client `TransparencyTrustManifest` JSON string against Rust
- * `@tearleads/core` and API transparency worker env (active log, derived keys,
- * witness quorum, genesis anchors, and all tier org shards).
+ * Verifies a client `TransparencyTrustManifest` against Rust `@tearleads/core`
+ * and API transparency worker env (active log, keys, quorum, genesis, shards).
  */
 export function verifyClientManifestMatchesApiEnv(
   clientManifestJson: string | undefined,
@@ -466,8 +459,12 @@ export function verifyClientManifestMatchesApiEnv(
     const pinnedShardLogIds = new Set<string>();
     for (const [orgId, clientShard] of shardEntries) {
       pinnedShardLogIds.add(clientShard.logId);
-      const expectedShardAnchor =
-        options.orgShardGenesisAnchors?.[orgId] ?? GREENFIELD_GENESIS_ANCHOR;
+      const expectedShardAnchor = options.orgShardGenesisAnchors?.[orgId];
+      if (expectedShardAnchor === undefined) {
+        throw new Error(
+          `orgShards.${orgId} requires an explicit expected genesisAnchor in orgShardGenesisAnchors`,
+        );
+      }
       const expectedShard = deriveConfiguredLogFromValidated(
         validated,
         clientShard.logId,

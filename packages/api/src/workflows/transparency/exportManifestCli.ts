@@ -58,7 +58,7 @@ export const EXPORT_TRANSPARENCY_MANIFEST_USAGE = [
   "  --format <json|dotenv-web|dotenv-capacitor>  Export format (default: json)",
   "  --verify-env <ENV_VAR>                   Verify client manifest from env var",
   "  --verify-file <PATH>                     Verify client manifest from file",
-  "  --genesis-tree-size <N>                  Cutover/DR genesis tree size (> 0)",
+  "  --genesis-tree-size <N>                  Cutover/DR genesis tree size (0 = explicit greenfield)",
   "  --genesis-log-root <64-hex>              Cutover/DR genesis log root",
   "  --source-checkpoint-json <JSON>          Cutover/DR sourceCheckpoint object",
   "  -h, --help                               Show this help text",
