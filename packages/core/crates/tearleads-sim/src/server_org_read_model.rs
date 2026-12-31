@@ -82,23 +82,43 @@ pub struct SimOrgReadModel {
     pub now_iso: String,
 }
 
+/// Genesis device-chain seed inputs for [`SimOrgReadModel::build_founding`].
+pub struct FoundingOrgSeed<'a> {
+    /// Founding user's root key material.
+    pub root_keys: &'a RootKeyMaterial,
+    /// Genesis user device-chain state hash.
+    pub genesis_device_state_hash: &'a str,
+    /// Epoch-1 user encryption key secret.
+    pub epoch1_secret: &'a [u8; 32],
+    /// Timestamp used for founding policies and snapshot rows.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for FoundingOrgSeed<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FoundingOrgSeed").finish_non_exhaustive()
+    }
+}
+
 impl SimOrgReadModel {
     /// Builds real signed founding v1 policies (`Admins`, `Members`,
     /// `Organization`) for a simulated personal organization.
     ///
     /// # Errors
     /// Returns [`SyncError`] if signing or RNG fails.
-    #[allow(clippy::too_many_arguments)]
     pub fn build_founding<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
         db: &mut S,
         rng: &mut R,
         user_id: &str,
         organization_id: &str,
-        root_keys: &RootKeyMaterial,
-        genesis_device_state_hash: &str,
-        epoch1_secret: &[u8; 32],
-        now_iso: &str,
+        seed: &FoundingOrgSeed<'_>,
     ) -> Result<Self, SyncError> {
+        let FoundingOrgSeed {
+            root_keys,
+            genesis_device_state_hash,
+            epoch1_secret,
+            now_iso,
+        } = *seed;
         let admin_group_id = random_uuid_v4(rng)?;
         let member_group_id = random_uuid_v4(rng)?;
         let signing_fp = hex_lower(&sha256_bytes(&root_keys.signing_public_key));

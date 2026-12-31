@@ -124,14 +124,16 @@ impl ClusterTrustPlane {
         let (_ev, event_hash) = sign_access_event(
             rng,
             admin,
-            "container",
-            container_id,
-            organization_id,
-            "container.create",
-            None,
-            &[],
-            &create_body,
-            "2026-04-01T00:00:00.000Z",
+            &SimAccessEventSpec {
+                object_kind: "container",
+                object_id: container_id,
+                organization_id,
+                event_type: "container.create",
+                previous_manifest_hash: None,
+                dependency_manifest_hashes: &[],
+                body: &create_body,
+                signed_at: "2026-04-01T00:00:00.000Z",
+            },
         )?;
         let ctr_state = json!({
             "version": 1,
@@ -202,14 +204,16 @@ impl ClusterTrustPlane {
         let (_ev, event_hash) = sign_access_event(
             rng,
             admin,
-            "document",
-            document_id,
-            &self.organization_id,
-            "document.link",
-            None,
-            &[self.container_manifest_hash.as_str()],
-            &link_body,
-            "2026-04-01T00:00:00.000Z",
+            &SimAccessEventSpec {
+                object_kind: "document",
+                object_id: document_id,
+                organization_id: &self.organization_id,
+                event_type: "document.link",
+                previous_manifest_hash: None,
+                dependency_manifest_hashes: &[self.container_manifest_hash.as_str()],
+                body: &link_body,
+                signed_at: "2026-04-01T00:00:00.000Z",
+            },
         )?;
         let doc_state = json!({
             "version": 1,
@@ -360,14 +364,16 @@ impl ClusterTrustPlane {
         let (ev, _) = sign_access_event(
             rng,
             admin,
-            "document",
-            document_id,
-            &self.organization_id,
-            "document.purge",
-            Some(manifest_hash.as_str()),
-            &[self.container_manifest_hash.as_str()],
-            &purge_body,
-            signed_at,
+            &SimAccessEventSpec {
+                object_kind: "document",
+                object_id: document_id,
+                organization_id: &self.organization_id,
+                event_type: "document.purge",
+                previous_manifest_hash: Some(manifest_hash.as_str()),
+                dependency_manifest_hashes: &[self.container_manifest_hash.as_str()],
+                body: &purge_body,
+                signed_at,
+            },
         )?;
         Ok(json!({
             "documentId": document_id,
@@ -378,38 +384,41 @@ impl ClusterTrustPlane {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct SimAccessEventSpec<'a> {
+    object_kind: &'a str,
+    object_id: &'a str,
+    organization_id: &'a str,
+    event_type: &'a str,
+    previous_manifest_hash: Option<&'a str>,
+    dependency_manifest_hashes: &'a [&'a str],
+    body: &'a Value,
+    signed_at: &'a str,
+}
+
 fn sign_access_event(
     rng: &mut SimRng,
     signer: &DeviceIdentityKeys,
-    object_kind: &str,
-    object_id: &str,
-    organization_id: &str,
-    event_type: &str,
-    previous_manifest_hash: Option<&str>,
-    dependency_manifest_hashes: &[&str],
-    body: &Value,
-    signed_at: &str,
+    spec: &SimAccessEventSpec<'_>,
 ) -> Result<(Value, String), SimError> {
-    let body_text = serde_json::to_string(body)
+    let body_text = serde_json::to_string(spec.body)
         .map_err(|e| SimError::Internal(format!("serialize access event body: {e}")))?;
     let body_canon = parse_canonical_json(&body_text)
         .map_err(|e| SimError::Internal(format!("canonical access event body: {e}")))?;
     let body_hash = hex_lower(&access_event_body_hash(&body_canon));
     let mut ev = json!({
         "version": 1,
-        "eventId": format!("ev-{event_type}-{object_id}"),
-        "objectKind": object_kind,
-        "objectId": object_id,
-        "organizationId": organization_id,
-        "eventType": event_type,
-        "previousManifestHash": previous_manifest_hash,
+        "eventId": format!("ev-{}-{}", spec.event_type, spec.object_id),
+        "objectKind": spec.object_kind,
+        "objectId": spec.object_id,
+        "organizationId": spec.organization_id,
+        "eventType": spec.event_type,
+        "previousManifestHash": spec.previous_manifest_hash,
         "bodyHash": body_hash,
-        "dependencyManifestHashes": dependency_manifest_hashes,
+        "dependencyManifestHashes": spec.dependency_manifest_hashes,
         "signerUserId": signer.user_id,
         "signerDeviceId": signer.device_id,
         "signerKeyFingerprint": signer.signing_fingerprint,
-        "signedAt": signed_at,
+        "signedAt": spec.signed_at,
     });
     let u_art = artifact_from_json(&ev)?;
     let signing_bytes = read_artifact(Some(&u_art), "unsignedEvent", |v| {

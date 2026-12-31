@@ -258,3 +258,24 @@ pub(crate) fn decode_history_update(row: &SqlRow) -> Result<DocumentHistoryUpdat
     };
     r.finish(rec)
 }
+
+/// Replacement payload for [`super::history::replace_queued_history_updates`].
+pub struct MergedHistoryUpdate<'a> {
+    /// Maximum rekey count across merged members.
+    pub rekey_count: i64,
+    /// Replacement update ID.
+    pub new_update_id: &'a str,
+    /// Base64-encoded merged Loro update bytes.
+    pub merged_update_data: &'a str,
+    /// Partial start version vector JSON.
+    pub partial_start_vv: &'a str,
+    /// Partial end version vector JSON.
+    pub partial_end_vv: &'a str,
+}
+
+impl std::fmt::Debug for MergedHistoryUpdate<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MergedHistoryUpdate")
+            .finish_non_exhaustive()
+    }
+}

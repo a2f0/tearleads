@@ -15,7 +15,9 @@ use tearleads_engine::sync::projections_wire::{
 use crate::server_http::{audit_org_access, json_response};
 use crate::server_http_docs::apply_outgoing_updates;
 use crate::server_mutations_docs::normalize_ckb_fields;
-use crate::server_projections::SimSignedProjection;
+use crate::server_projections::{
+    CreatedDocumentRecord, DocManifestDerivationInput, SimSignedProjection,
+};
 use crate::server_types::{SimServer, SimServerDocument};
 use crate::server_verify::{
     require_container_access_and_head, verify_outgoing_updates_auth_and_headers,
@@ -91,17 +93,18 @@ pub(crate) fn create_and_store_document(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let ctr_proj = validate_doc_create_container(srv, container_id, &org_id, authed_user, body)?;
-    let (manifest_hash, served, bundle_digest) = derive_doc_manifest_and_bundle(
-        &doc_id,
-        &org_id,
-        1,
-        None,
-        &doc_ev.event_hash,
-        &[container_id.to_owned()],
-        body,
-        &doc_req["event"],
-        doc_req.get("expectedManifestHash").and_then(Value::as_str),
-    )?;
+    let (manifest_hash, served, bundle_digest) =
+        derive_doc_manifest_and_bundle(&DocManifestDerivationInput {
+            doc_id: &doc_id,
+            org_id: &org_id,
+            epoch: 1,
+            prev_hash: None,
+            event_hash: &doc_ev.event_hash,
+            linked_ids: &[container_id.to_owned()],
+            body,
+            event: &doc_req["event"],
+            expected_hash: doc_req.get("expectedManifestHash").and_then(Value::as_str),
+        })?;
     let mut ckb = doc_req
         .get("contentKeyBundle")
         .cloned()
@@ -112,12 +115,13 @@ pub(crate) fn create_and_store_document(
         &doc_id,
         &org_id,
         container_id,
-        &manifest_hash,
-        &target_hash,
-        served,
-        &ckb,
-        ctr_proj,
-        now_iso,
+        CreatedDocumentRecord {
+            hashes: (&manifest_hash, &target_hash),
+            served,
+            ckb: &ckb,
+            ctr_proj,
+            now_iso,
+        },
     );
 
     let mut ack = json!({
@@ -142,19 +146,20 @@ pub(crate) fn create_and_store_document(
     Ok(ack)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn insert_created_document(
     srv: &mut SimServer,
     doc_id: &str,
     org_id: &str,
     container_id: &str,
-    manifest_hash: &str,
-    target_hash: &str,
-    served: Value,
-    ckb: &Value,
-    ctr_proj: SimSignedProjection,
-    now_iso: &str,
+    record: CreatedDocumentRecord<'_>,
 ) {
+    let CreatedDocumentRecord {
+        hashes: (manifest_hash, target_hash),
+        served,
+        ckb,
+        ctr_proj,
+        now_iso,
+    } = record;
     let mut bundles = ctr_proj.bundles;
     bundles.insert(manifest_hash.to_owned(), served);
     let doc_proj = SimSignedProjection {
@@ -268,18 +273,20 @@ fn validate_doc_create_container(
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn derive_doc_manifest_and_bundle(
-    doc_id: &str,
-    org_id: &str,
-    epoch: u64,
-    prev_hash: Option<&str>,
-    event_hash: &str,
-    linked_ids: &[String],
-    body: &Value,
-    event: &Value,
-    expected_hash: Option<&str>,
+    input: &DocManifestDerivationInput<'_>,
 ) -> Result<(String, Value, String), HttpResponse> {
+    let DocManifestDerivationInput {
+        doc_id,
+        org_id,
+        epoch,
+        prev_hash,
+        event_hash,
+        linked_ids,
+        body,
+        event,
+        expected_hash,
+    } = *input;
     let err400 = |e: String| json_response(400, &json!({ "code": "invalid_request", "error": e }));
     let derived = derive_document_link_set_manifest_from_state(&json!({
         "version": 1,

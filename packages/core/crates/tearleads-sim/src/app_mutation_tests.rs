@@ -301,11 +301,13 @@ fn server_mutation_routes_reject_forged_access_events_and_unauthorized_actors()
     crate::app_authz_parity_tests::assert_parentless_and_wrong_org_rejected(
         &mut world,
         &mut http,
-        &bob_author,
-        &bob_tok,
-        &root_id,
-        &root_hash,
-        &doc_body,
+        &crate::app_authz_parity_tests::AuthzParityTarget {
+            bob_author: &bob_author,
+            bob_tok: &bob_tok,
+            root_id: &root_id,
+            root_hash: &root_hash,
+            doc_body: &doc_body,
+        },
     )
 }
 

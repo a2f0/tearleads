@@ -4,8 +4,9 @@
 use loro::{LoroDoc, VersionVector};
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, list_push_attempted_history_update_ids,
-    list_queued_history_updates, replace_queued_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, MergedHistoryUpdate,
+    list_push_attempted_history_update_ids, list_queued_history_updates,
+    replace_queued_history_updates,
 };
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -218,11 +219,13 @@ where
         app_kind,
         local_id,
         &member_ids,
-        &new_update_id,
-        &encoded,
-        &meta.partial_start_version_vector,
-        &meta.partial_end_version_vector,
-        max_rekey,
+        &MergedHistoryUpdate {
+            rekey_count: max_rekey,
+            new_update_id: &new_update_id,
+            merged_update_data: &encoded,
+            partial_start_vv: &meta.partial_start_version_vector,
+            partial_end_vv: &meta.partial_end_version_vector,
+        },
     )?)
 }
 
