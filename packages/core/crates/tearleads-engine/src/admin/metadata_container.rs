@@ -20,7 +20,9 @@ use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use crate::sync::step_projection_checkpoints::{
     accept_container_projection, container_projection_is_current,
 };
-use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
+use crate::sync::{
+    ProjectionWireSlice, SyncError, WriterKeyMap, warm_missing_projection_device_signers,
+};
 
 /// Unverified metadata container projection returned by [`find_metadata_container`].
 ///
@@ -279,7 +281,7 @@ where
     warm_missing_projection_device_signers(
         storage,
         client,
-        &[&container.0],
+        ProjectionWireSlice::from_refs(&[&container.0]),
         Some(&directory.administrators),
         signers,
         verify.now_iso,

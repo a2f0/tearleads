@@ -16,8 +16,8 @@ use super::device_enrollment::{
 };
 use crate::sync::crypto::compute_user_encryption_key_fingerprint;
 use crate::sync::device_chain::{
-    SyncUserDeviceChainParams, SyncedUserDeviceChain, open_user_device_keys_response,
-    sync_user_device_chain,
+    DeviceKeysResponseWire, SyncUserDeviceChainParams, SyncedUserDeviceChain,
+    open_user_device_keys_response, sync_user_device_chain,
 };
 use crate::sync::device_keys::RecoveredUserKeyEpochs;
 use crate::sync::http::SyncHttpClient;
@@ -231,5 +231,11 @@ pub(crate) fn open_key_epochs<C: BulkCryptoPort + ?Sized>(
         .head
         .as_ref()
         .ok_or_else(|| SyncError::protocol("verified device chain has no head state"))?;
-    open_user_device_keys_response(answer, crypto, &synced.chain, head, device_secret_key)
+    open_user_device_keys_response(
+        DeviceKeysResponseWire::from_wire(answer),
+        crypto,
+        &synced.chain,
+        head,
+        device_secret_key,
+    )
 }

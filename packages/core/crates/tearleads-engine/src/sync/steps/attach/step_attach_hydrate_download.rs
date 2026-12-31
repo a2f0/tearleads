@@ -405,7 +405,7 @@ pub(in crate::sync) fn verify_attachment_binding_with_held_people<P: StepPorts>(
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
     let projection = doc_projection.as_projection();
     let vouched = VouchedUsers::compared_for_document(
-        projection,
+        doc_projection,
         organization_id,
         &held,
         deps.exec.group_policies(),

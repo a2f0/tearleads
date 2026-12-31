@@ -13,6 +13,10 @@ use crate::sync::SyncError;
 use crate::sync::keys::crypto::sign_auth_challenge;
 use crate::sync::transport::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::transport::verified_read::run_verified_read;
+pub(crate) use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
+use crate::sync::trust::parse::auth_parse::{
+    parse_auth_challenge_response, parse_auth_verify_response,
+};
 use crate::sync::trust::recipient_checkpoints::another_identity;
 use crate::sync::trust::user_identity_step::UserIdentityReadStep;
 pub use crate::sync::trust::user_identity_step::fetch_and_pin_user_identity_for_org;
@@ -155,14 +159,9 @@ where
 
     let verify_body = build_auth_verify_body(fingerprint, signature, options);
     let resp = client.post_json("/auth/verify", Some(&verify_body), false)?;
-    let authenticated = resp.get("authenticated").and_then(Value::as_bool);
-    if authenticated != Some(true) {
-        return Err(SyncError::protocol(
-            "POST /auth/verify did not return authenticated: true",
-        ));
-    }
-    let token = req_non_empty_str(&resp, "token")?;
-    let user_id = req_non_empty_str(&resp, "userId")?;
+    let parsed = parse_auth_verify_response(&resp)?;
+    let token = parsed.token.to_owned();
+    let user_id = parsed.user_id.to_owned();
     if let Some(requested_uid) = options.user_id
         && user_id != requested_uid
     {
@@ -172,15 +171,14 @@ where
             user_id,
         ));
     }
-    let ws_ticket = opt_non_empty_str(&resp, "wsTicket");
     let previous_token = client.session().map(|s| s.token.clone());
     let now = client.now_ms();
     let session = SessionContext {
         user_id,
         token: token.clone(),
         issued_at_ms: now,
-        login_ws_ticket: ws_ticket.map(|ticket| LoginWsTicket {
-            ticket,
+        login_ws_ticket: parsed.ws_ticket.map(|ticket| LoginWsTicket {
+            ticket: ticket.to_owned(),
             issued_at_ms: now,
         }),
     };
@@ -194,24 +192,14 @@ where
         client.revoke_token_best_effort(&old_token);
     }
 
-    let user_device_head = resp.get("userDeviceHead").and_then(Value::as_object);
-    let user_device_head_version = user_device_head
-        .and_then(|h| h.get("version"))
-        .and_then(Value::as_i64);
-    let user_device_head_state_hash = user_device_head
-        .and_then(|h| h.get("stateHash"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-
     Ok(AuthenticatedSession {
         session,
-        organization_id: opt_non_empty_str(&resp, "organizationId"),
-        root_container_id: opt_non_empty_str(&resp, "rootContainerId"),
-        is_root: resp.get("isRoot").and_then(Value::as_bool).unwrap_or(false),
-        two_factor_device_token: opt_non_empty_str(&resp, "twoFactorDeviceToken"),
-        user_device_head_version,
-        user_device_head_state_hash,
+        organization_id: parsed.organization_id.map(str::to_owned),
+        root_container_id: parsed.root_container_id.map(str::to_owned),
+        is_root: parsed.is_root,
+        two_factor_device_token: parsed.two_factor_device_token.map(str::to_owned),
+        user_device_head_version: parsed.user_device_head_version,
+        user_device_head_state_hash: parsed.user_device_head_state_hash.map(str::to_owned),
     })
 }
 
@@ -233,12 +221,7 @@ fn resolve_auth_challenge<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         Some(&crate::json_obj! { "fingerprint": fingerprint }),
         false,
     )?;
-    challenge_resp
-        .get("challenge")
-        .and_then(Value::as_str)
-        .filter(|c| is_sha256_hex(c))
-        .map(str::to_owned)
-        .ok_or_else(|| SyncError::protocol("POST /auth/challenge returned invalid challenge hex"))
+    parse_auth_challenge_response(&challenge_resp)
 }
 
 fn build_auth_verify_body(
@@ -356,7 +339,7 @@ where
 pub(crate) fn verify_user_identity_response_unpinned(
     api_origin: &str,
     user_id: &str,
-    resp: &Value,
+    resp: UserIdentityResponseWire<'_>,
     provenance: IdentityPinProvenance,
     now_iso: &str,
     expected: ExpectedUserIdentityFingerprints<'_>,
@@ -406,16 +389,4 @@ pub fn verify_expected_identity_fingerprints(
         ));
     }
     Ok(())
-}
-
-pub(super) fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
-    opt_non_empty_str(val, key)
-        .ok_or_else(|| SyncError::Protocol(format!("auth response missing string field {key}")))
-}
-
-fn opt_non_empty_str(val: &Value, key: &str) -> Option<String> {
-    val.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
 }

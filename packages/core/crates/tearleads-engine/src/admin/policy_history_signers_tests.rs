@@ -14,7 +14,9 @@ use crate::sync::tests::sync_device_chain_tests::{
 };
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::sync::verified_read::{VerifiedReadCall, VerifiedReadProgress};
-use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
+use crate::sync::{
+    ProjectionWireSlice, SyncError, WriterKeyMap, warm_missing_projection_device_signers,
+};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 const ORIGIN: &str = "https://api.tearleads.test";
@@ -64,7 +66,7 @@ fn a_denied_signer_of_a_folder_is_refused_if_the_devices_are_known() {
         let read = warm_missing_projection_device_signers(
             db,
             &mut client,
-            &[&folder],
+            ProjectionWireSlice::from_refs(&[&folder]),
             None,
             &mut signers,
             NOW,

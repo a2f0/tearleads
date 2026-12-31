@@ -26,6 +26,7 @@ use super::plan_rekey::ContainerRotationPlanInput;
 use super::wraps::CallerUnwrapKeys;
 use crate::sync::crawl::refused_folder::explain_refused_folder;
 use crate::sync::runner::executor_types::SignedAccessSideEffects;
+use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire;
 
 /// Shared author identity, unwrap keys, verified recipient directories, and
 /// timestamp passed into container mutation workflows.
@@ -158,7 +159,7 @@ impl ContainerMutationContext<'_> {
         accept_signed_document(
             storage,
             &Founders::known_to(self.author, false),
-            projection,
+            DocumentProjectionWire::from_wire(projection),
             self.signer_public_keys,
             self.group_policies,
             self.now_iso,

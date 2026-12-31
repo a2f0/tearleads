@@ -42,6 +42,7 @@ use crate::sync::trust::held_people_fixtures::{
     FOLDER, Person, Policies, rekeyed_by, rekeyed_in, shared_by, two_danas,
 };
 use crate::sync::trust::named_identity::UnstoredIdentity;
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
 use crate::sync::trust::served_organization_server::{dishonest_server, promote, sync};
 use crate::sync::trust::served_organization_tests::{
     DOCUMENT, FOLDER as ROOT, HOME, World, document_in,
@@ -365,9 +366,14 @@ fn somebody_whom_nothing_names_is_refused() {
         &bob.author.signer_secret_key,
         &bob.target.public_key,
     );
-    let person =
-        UnstoredIdentity::served_for_org(ORIGIN, Some(ORG.to_owned()), BOB, &served, SIGNED_AT)
-            .unwrap();
+    let person = UnstoredIdentity::served_for_org(
+        ORIGIN,
+        Some(ORG.to_owned()),
+        BOB,
+        UserIdentityResponseWire::from_wire(&served),
+        SIGNED_AT,
+    )
+    .unwrap();
     let held = HeldPeople::of(person);
 
     let vouched = VouchedUsers::compared(Some(ORG), &signed, &held, &group.policies()).unwrap();

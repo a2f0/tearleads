@@ -25,6 +25,7 @@ use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, req_field,
 };
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
@@ -301,7 +302,7 @@ pub(in crate::sync) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     );
     let organization_id = extract_doc_org_id(doc_projection)?;
     let vouched = VouchedUsers::compared_for_document(
-        doc_projection,
+        VerifiedDocumentHeadRef::from_verified(doc_projection),
         &organization_id,
         &page.held,
         deps.exec.group_policies(),

@@ -8,7 +8,7 @@ use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::stale_levels::{container_id, path_states};
 use crate::sync::runner::executor::projection_org_id;
-use crate::sync::trust::named_identity::named_devices;
+use crate::sync::trust::parse::trust_projection_parse::named_devices;
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
 /// Neutral borrowed view over a container writer projection JSON object used
@@ -24,6 +24,12 @@ impl<'a> ContainerProjectionRef<'a> {
     #[must_use]
     pub(in crate::sync) const fn from_wire(projection: &'a Value) -> Self {
         Self(projection)
+    }
+
+    /// Returns the underlying wire JSON for signature verification.
+    #[must_use]
+    pub(in crate::sync) const fn as_raw(self) -> &'a Value {
+        self.0
     }
 
     /// Resolves the projection's organization ID (`organizationId` or leaf `state.organizationId`).

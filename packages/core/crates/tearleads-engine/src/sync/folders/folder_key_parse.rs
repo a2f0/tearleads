@@ -20,6 +20,7 @@ use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::stale_levels::path_states;
 use crate::sync::mutations::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use crate::sync::runner::executor::projection_org_id;
+use crate::sync::trust::parse::trust_projection_parse::FolderStateRef;
 use crate::sync::trust::people_with_newer_keys::{lowers_access, names_older_key};
 
 /// One cited group key reference (`principalId`, `keyEpoch`) parsed from a
@@ -296,8 +297,13 @@ impl<'a> FolderShareProjection<'a> {
     pub fn inspect(projection: &Value, user: &'a UserEncryptionTarget, access_level: &str) -> Self {
         let leaf = path_states(projection).last();
         let leaf_names_older_key = projection_leaf_names_older_key(projection, user);
-        let lowers_access =
-            leaf.is_some_and(|state| lowers_access(state, &user.user_id, access_level));
+        let lowers_access = leaf.is_some_and(|state| {
+            lowers_access(
+                FolderStateRef::from_state(state),
+                &user.user_id,
+                access_level,
+            )
+        });
         Self {
             user,
             organization_id: projection_org_id(projection).map(str::to_owned),
@@ -334,5 +340,5 @@ pub(in crate::sync) fn projection_leaf_names_older_key(
     user: &UserEncryptionTarget,
 ) -> bool {
     let leaf = path_states(projection).last();
-    leaf.is_some_and(|state| names_older_key(state, user))
+    leaf.is_some_and(|state| names_older_key(FolderStateRef::from_state(state), user))
 }

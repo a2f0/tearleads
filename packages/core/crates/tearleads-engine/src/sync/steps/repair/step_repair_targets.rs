@@ -23,6 +23,7 @@ use crate::sync::steps::repair::step_repair_carried::rekey_error;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::repair::step_repair_people::{Level, NeededBy, OnFailure};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+use crate::sync::trust::parse::trust_projection_parse::VerifiedPaths;
 
 /// Unboxed container-projection fetch phase shared across target reads, folder
 /// refetches, and stale ancestor reads.
@@ -127,12 +128,12 @@ pub(in crate::sync) fn needs_repair<P: StepPorts>(
     if has_outdated_folders(deps, doc_projection)? {
         return Ok(true);
     }
-    let projection = doc_projection.as_projection();
-    let owed = deps.exec.document_folders_owed_to_people(projection);
-    let paths = linked_paths(projection);
-    let people = deps
-        .exec
-        .people_to_read(deps.storage, paths, deps.env.now_ms)?;
+    let owed = deps.exec.document_folders_owed_to_people(doc_projection);
+    let people = deps.exec.people_to_read(
+        deps.storage,
+        VerifiedPaths::Document(doc_projection),
+        deps.env.now_ms,
+    )?;
     Ok(!owed.is_empty() || !people.is_empty())
 }
 
@@ -237,11 +238,12 @@ impl RepairDocumentAncestorsStep {
         refetched: bool,
     ) -> Result<(), SyncError> {
         let projection = self.result.as_ref().unwrap_or(&Value::Null);
+        let head = VerifiedDocumentHeadRef::from_verified(projection);
         let now_ms = deps.env.now_ms;
         if self.spent.may_ask(now_ms)
             && let Some(person) = deps
                 .exec
-                .people_to_read(deps.storage, linked_paths(projection), now_ms)?
+                .people_to_read(deps.storage, VerifiedPaths::Document(head), now_ms)?
                 .into_iter()
                 .next()
         {
@@ -272,7 +274,7 @@ impl RepairDocumentAncestorsStep {
             .retain(|id| !stale.linked.iter().any(|it| it == id));
         let needed = stale.linked.into_iter().map(|id| (id, NeededBy::TheWrite));
         self.targets = needed.collect();
-        let owed = deps.exec.document_folders_owed_to_people(projection);
+        let owed = deps.exec.document_folders_owed_to_people(head);
         let owed = owed.into_iter();
         self.targets
             .extend(owed.map(|(id, owed)| (id.clone(), NeededBy::people_of(id, owed))));

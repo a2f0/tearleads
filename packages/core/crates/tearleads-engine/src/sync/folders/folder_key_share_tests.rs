@@ -259,12 +259,14 @@ fn a_share_asks_again_for_a_key_that_was_given_up() {
         let mut shared = Shared::below();
         let server = Server::of(&[&shared.root, &shared.sub], None);
         let mut exec = shared.lane_for(&shared.case.world.alice);
-        let owed = exec.folder_keys_owed_to_people(&shared.sub);
+        let sub_ref =
+            crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef::from_verified(&shared.sub);
+        let owed = exec.folder_keys_owed_to_people(sub_ref);
         assert_eq!(owed.len(), 1);
         for folder in owed {
             exec.kept_folder_keys.keep(only_in, folder);
         }
-        assert_eq!(exec.folder_keys_owed_to_people(&shared.sub), []);
+        assert_eq!(exec.folder_keys_owed_to_people(sub_ref), []);
         let (held, carol) = (shared.sub.clone(), shared.carol.target.clone());
         let sent = shared
             .case

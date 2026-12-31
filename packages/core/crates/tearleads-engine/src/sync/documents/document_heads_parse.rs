@@ -140,13 +140,14 @@ pub(in crate::sync) fn req_positive_u32(
     val: &Value,
     key: &str,
     missing_msg: &str,
+    overflow_msg: &str,
 ) -> Result<u32, SyncError> {
     let raw = val
         .get(key)
         .and_then(Value::as_u64)
         .filter(|&e| e >= 1)
         .ok_or_else(|| SyncError::protocol(missing_msg))?;
-    u32::try_from(raw).map_err(|_| SyncError::protocol("epoch exceeds u32"))
+    u32::try_from(raw).map_err(|_| SyncError::protocol(overflow_msg))
 }
 
 pub(in crate::sync) fn parse_path_bundle_ref(bundle: &Value) -> Result<(&str, &str), SyncError> {
@@ -210,6 +211,7 @@ pub(in crate::sync) fn collect_verified_container_heads(
                 p,
                 "containerKeyEpoch",
                 "linkedContainerPublicPaths missing positive containerKeyEpoch",
+                "containerKeyEpoch exceeds u32",
             )?;
             let path = p
                 .get("path")

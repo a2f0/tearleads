@@ -1,21 +1,19 @@
 //! On-demand peer device-chain warmup for container writer projections verified
 //! inside remote container mutations and group-policy rematerialization.
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     get_org_observed_identity_pin, get_trusted_user_identity_pin,
 };
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use crate::sync::runner::executor::projection_org_id;
 use crate::sync::runner::executor_chains::register_synced_chain_signers;
-use crate::sync::runner::executor_peer_collect::collect_missing_projection_device_chain_users;
 use crate::sync::runner::executor_peer_warmup::decode_pin_public_keys;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::device_chain::{
     SyncUserDeviceChainParams, SyncedUserDeviceChain, sync_user_device_chain_for_org,
 };
+pub use crate::sync::trust::parse::device_chain_parse::ProjectionWireSlice;
 use crate::sync::{SyncError, WriterKeyMap};
 
 /// Lazily fetches and verifies device chains for any pinned user whose enrolled
@@ -36,7 +34,7 @@ use crate::sync::{SyncError, WriterKeyMap};
 pub(crate) fn warm_missing_projection_device_signers<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    projections: &[&Value],
+    projections: ProjectionWireSlice<'_>,
     only: Option<&StringSet>,
     signers: &mut WriterKeyMap,
     now_iso: &str,
@@ -46,7 +44,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let org_id = projections.iter().find_map(|p| projection_org_id(p));
+    let org_id = projections.first_org_id();
     warm_missing_projection_device_signers_for_org(
         storage,
         client,
@@ -87,7 +85,7 @@ pub fn warm_missing_projection_device_signers_for_org<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     scope: ProjectionSignerWarmup<'_>,
-    projections: &[&Value],
+    projections: ProjectionWireSlice<'_>,
     signers: &mut WriterKeyMap,
     mut warmed_chains: Option<&mut Vec<WarmedScopedChain>>,
 ) -> Result<(), SyncError>
@@ -96,10 +94,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut missing = StringSet::new();
-    for proj in projections {
-        missing.extend(collect_missing_projection_device_chain_users(proj, signers));
-    }
+    let mut missing = projections.collect_missing_device_chain_users(signers);
     if let Some(trusted) = scope.only {
         missing.retain(|user_id| trusted.contains(user_id));
     }

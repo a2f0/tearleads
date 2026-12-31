@@ -11,7 +11,7 @@ use super::device_enrollment::VerifiedDeviceChainSnapshot;
 use super::device_keys::{open_user_device_descriptor, open_user_device_label};
 use super::device_management::UserDeviceSummary;
 use crate::sync::SyncError;
-use crate::sync::device_chain::open_user_device_keys_response;
+use crate::sync::device_chain::{DeviceKeysResponseWire, open_user_device_keys_response};
 use crate::sync::verified_read::{
     VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, take_read_response,
 };
@@ -132,7 +132,7 @@ fn open_device_summaries<C: BulkCryptoPort + ?Sized>(
     let user_id = read.user_id.as_str();
     let current_device_id = read.current_device_id.as_deref();
     let recovered = open_user_device_keys_response(
-        keys,
+        DeviceKeysResponseWire::from_wire(keys),
         crypto,
         &snap.chain,
         &snap.head_state,
