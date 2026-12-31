@@ -20,6 +20,7 @@ interface DeployWitnessScenario {
   readonly curlFail?: boolean;
   readonly dnsPublished?: boolean;
   readonly existingSecrets?: readonly string[];
+  readonly missingWorkerError?: string;
   readonly secretListError?: string;
   readonly tier: "prod" | "staging";
   readonly trace?: boolean;
@@ -137,7 +138,7 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
         "    exit 1",
         "  fi",
         '  if [ "$WITNESS_TEST_EXISTS" = "false" ] && [ ! -f "$WITNESS_TEST_CREATED" ]; then',
-        '    echo "✘ [ERROR] workers.api.error.script_not_found [code: 10007]" >&2',
+        '    printf "%s\\n" "$WITNESS_TEST_MISSING_ERROR" >&2',
         "    exit 1",
         "  fi",
         `  printf '%s\\n' '${existingListJson}'`,
@@ -165,6 +166,9 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
         WITNESS_TEST_DNS_PUBLISHED: String(scenario.dnsPublished !== false),
         WITNESS_TEST_EXISTS: String(scenario.workerExists),
         WITNESS_TEST_LOG: logPath,
+        WITNESS_TEST_MISSING_ERROR:
+          scenario.missingWorkerError ??
+          `\x1b[31m✘ \x1b[41;31m[\x1b[41;97mERROR\x1b[41;31m]\x1b[0m \x1b[1mWorker "tearleads-witness-${scenario.tier}" (env: ${scenario.tier}) not found.\x1b[0m`,
         ...(scenario.secretListError
           ? { WITNESS_TEST_SECRET_LIST_ERROR: scenario.secretListError }
           : {}),
@@ -212,6 +216,19 @@ describe("deployWitness.sh", () => {
       "dig|+short A witness-staging.fixture.test @ns1.fixture.test. +time=2 +tries=1",
       "curl|--fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 15 --resolve witness-staging.fixture.test:443:192.0.2.42 https://witness-staging.fixture.test/health",
     ]);
+  });
+
+  test("publishes first-time Worker on legacy Cloudflare code 10007 as well", async () => {
+    const result = await runDeployWitnessScenario({
+      missingWorkerError:
+        "✘ [ERROR] workers.api.error.script_not_found [code: 10007]",
+      tier: "prod",
+      workerExists: false,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(result.calls[2]).toBe(
+      "bunx|--no-install wrangler deploy --env prod",
+    );
   });
 
   test("uploads secrets before deploying existing Worker and deletes stale secrets", async () => {

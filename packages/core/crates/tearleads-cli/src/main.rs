@@ -40,6 +40,7 @@ mod online_sync_orgs;
 mod online_sync_policy;
 mod online_sync_refusals;
 mod provenance;
+mod recovery;
 mod runner;
 mod secrets;
 mod seed_assets;

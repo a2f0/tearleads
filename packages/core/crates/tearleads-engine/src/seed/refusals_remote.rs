@@ -8,8 +8,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, UserEncryptionTarget, move_container,
-    share_container,
+    ContainerMutationContext, SyncLanePorts, UserEncryptionTarget, move_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -23,9 +22,11 @@ use super::refusals::{
 };
 use super::refusals_remote_helpers::{
     ensure_remote_refusal_folder, ensure_remote_refusal_note, find_trash_container_id,
-    has_direct_user_read_grant, projection_leaf_parent_id,
+    projection_leaf_parent_id,
 };
 use super::roster::MemberRegistrar;
+use super::roster_commit::share_container_user_with_recovery;
+use super::spec::SeedFolderAccess;
 
 /// Parameters for [`seed_sync_refusals_owner_remote`].
 pub struct SeedSyncRefusalsRemoteInput<'a> {
@@ -348,7 +349,7 @@ where
         SYNC_REFUSALS_NAMESPACE,
         &format!("{collab_root_id}/folder/readonly-shared"),
     )?;
-    let folder_proj = ensure_remote_refusal_folder(
+    let mut folder_proj = ensure_remote_refusal_folder(
         collab_storage,
         collab_sync_client,
         crypto,
@@ -378,27 +379,22 @@ where
         ts,
     )?;
 
-    if !has_direct_user_read_grant(&folder_proj, &owner_target.user_id) {
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            collab_storage,
-            collab_sync_client,
-            crypto,
-            rng,
-            collab_held_citations,
-        );
-        let _ = share_container(
-            &mut lane,
-            &folder_id,
-            folder_proj,
-            &ContainerShareRecipient::User {
-                target: owner_target,
-                access_level: "read",
-            },
-            None,
-            collab_mutation_ctx,
-            collab_known_keks,
-        )?;
-    }
+    let mut lane = SyncLanePorts::new(
+        collab_storage,
+        collab_sync_client,
+        crypto,
+        rng,
+        collab_held_citations,
+    );
+    let _ = share_container_user_with_recovery(
+        &mut lane,
+        &folder_id,
+        &mut folder_proj,
+        owner_target,
+        SeedFolderAccess::Read,
+        collab_mutation_ctx,
+        collab_known_keks,
+    )?;
 
     Ok(SeedReadOnlyCollaboratorResult {
         collaborator_user_id: registered.user_id,
