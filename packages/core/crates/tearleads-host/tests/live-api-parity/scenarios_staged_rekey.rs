@@ -123,13 +123,16 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let out = rekey_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
             &mut alice.rng,
             alice.engine.held_citations_mut(),
-            &fresh_target,
+        );
+        let out = rekey_container(
+            &mut lane,
+            tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(&fresh_target),
             None,
             &ctx,
             &mut known,

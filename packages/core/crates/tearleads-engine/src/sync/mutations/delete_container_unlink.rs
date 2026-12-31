@@ -1,6 +1,5 @@
 //! Taking a document of a confirmed deletion out of one of the selected folders.
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::container_hierarchy::repoint_unlinked_doc_primary;
 use tearleads_client::repos::documents::{
@@ -12,12 +11,10 @@ use super::super::SyncError;
 use super::super::document_link_set::{
     DocumentLinkSetOp, DocumentLinkSetOutcome, mutate_document_link_set,
 };
-use super::super::executor::DefaultSyncLaneExecutor;
-use super::super::http::SyncHttpClient;
 use super::super::purge_placement::PlacementLinks;
 use super::super::purge_run::{PurgeRun, ShownDocument};
 use crate::editing::DOCUMENTS_APP_KIND;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_doc_adopt_move::has_replayable_placement_intent;
 use crate::sync::runner::executor_doc_purge::show_where_head_names;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
@@ -27,11 +24,11 @@ use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 /// document elsewhere and the head says that it would not survive.
 pub(super) fn next_unlink(
     shown: &ShownDocument,
-    head: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<Option<String>, SyncError> {
-    let links = shown
-        .expected
-        .split_links(&crate::sync::deletions::purge_parse::parse_doc_placement_view(head)?);
+    let links = shown.expected.split_links(
+        &crate::sync::deletions::purge_parse::parse_doc_placement_view(head.as_projection())?,
+    );
     let survives = !links.outside.is_empty();
     Ok(if survives || !shown.is_elsewhere {
         links.inside.into_iter().nth(usize::from(!survives))
@@ -47,7 +44,7 @@ fn next_unlink_at<S: StoragePort + ?Sized>(
     run: &PurgeRun,
     requests: usize,
     local_id: &str,
-    head: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<Option<String>, SyncError> {
     match run.document_at(storage, requests, local_id)? {
         Some(shown) if !shown.is_taken_out => next_unlink(&shown, head),
@@ -61,15 +58,9 @@ fn next_unlink_at<S: StoragePort + ?Sized>(
 /// The answer brings the signed links. A move that the user has made meanwhile and
 /// that is not sent yet is in none of them, so this device's own links stay then,
 /// without the folder that the document has left.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn take_out_of<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     run: &PurgeRun,
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
     local_id: &str,
     document_id: &str,
     folder: &str,
@@ -83,18 +74,23 @@ where
     R: RngPort + ?Sized,
 {
     let mut unsent = None;
-    if has_replayable_placement_intent(storage, document_id)? {
-        let mut shown = list_document_container_links(storage, document_id)?;
+    if has_replayable_placement_intent(ports.storage, document_id)? {
+        let mut shown = list_document_container_links(ports.storage, document_id)?;
         shown.retain(|linked| linked != folder);
         unsent = Some(shown);
     }
-    let mut ports = MutationPorts::new(exec, storage, client, crypto, rng, held);
     let outcome = mutate_document_link_set(
-        &mut ports,
+        ports,
         document_id,
         folder,
         DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head| {
-            let next = next_unlink_at(storage, run, requests, local_id, head.as_raw())?;
+            let next = next_unlink_at(
+                storage,
+                run,
+                requests,
+                local_id,
+                VerifiedDocumentHeadRef::from_verified(head.as_raw()),
+            )?;
             Ok(next.as_deref() == Some(folder))
         }),
         now_iso,
@@ -106,10 +102,10 @@ where
             links.clone_from(&outcome.linked_container_ids);
         }
         let refs: Vec<&str> = links.iter().map(String::as_str).collect();
-        replace_document_container_links(storage, document_id, &refs, now_iso)?;
+        replace_document_container_links(ports.storage, document_id, &refs, now_iso)?;
         if let Some(shown) = links.first() {
             let left = StringSet::from([folder.to_owned()]);
-            repoint_unlinked_doc_primary(storage, local_id, &left, shown, now_iso)?;
+            repoint_unlinked_doc_primary(ports.storage, local_id, &left, shown, now_iso)?;
         }
     }
     Ok(outcome)
@@ -124,7 +120,7 @@ pub(super) fn show_where_still_linked<S: StoragePort + ?Sized>(
     local_id: &str,
     document_id: &str,
     links: &PlacementLinks,
-    head: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if has_replayable_placement_intent(storage, document_id)? {
@@ -143,7 +139,7 @@ pub(super) fn show_where_still_linked<S: StoragePort + ?Sized>(
         DOCUMENTS_APP_KIND,
         local_id,
         document_id,
-        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(head),
+        head,
         now_iso,
     )?;
     Ok(())

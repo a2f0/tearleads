@@ -461,11 +461,23 @@ fn child_create_input_debug_redacts_known_keks_and_recite_rejects_malformed() {
     let mut no_cid = root.writer_projection;
     no_cid.as_object_mut().unwrap().remove("containerId");
     assert!(matches!(
-        recite_held_descendants(&mut db, &mut client, &mut rng, &[no_cid], &ctx),
+        recite_held_descendants(
+            &mut db,
+            &mut client,
+            &mut rng,
+            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&[no_cid]),
+            &ctx,
+        ),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        recite_held_descendants(&mut db, &mut client, &mut rng, &[json!({})], &ctx),
+        recite_held_descendants(
+            &mut db,
+            &mut client,
+            &mut rng,
+            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(&[json!({})]),
+            &ctx,
+        ),
         Err(SyncError::Protocol(_))
     ));
 }

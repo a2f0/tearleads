@@ -386,12 +386,14 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
         }
         SyncRepairMode::Rekey => {
             let _ = rekey_container(
-                db,
-                &mut client,
-                &crypto,
-                &mut rng,
-                &mut held,
-                leaf_stale,
+                &mut crate::sync::mutations::SyncLanePorts::new(
+                    db,
+                    &mut client,
+                    &crypto,
+                    &mut rng,
+                    &mut held,
+                ),
+                crate::sync::mutations::ContainerProjectionWire::from_wire(leaf_stale),
                 None,
                 ctx,
                 &mut known_keks,

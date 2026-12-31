@@ -98,12 +98,8 @@ where
             SyncError::Protocol(format!("missing refreshed projection for stale {cid}"))
         })?;
         let rebased = served.rebased_on(&active_paths);
-        let rot_input = ctx.rotation_input(
-            rebased.as_value(),
-            None,
-            &checkpoints,
-            &plan_state.temp_keks,
-        );
+        let rot_input =
+            ctx.rotation_input(rebased.as_wire(), None, &checkpoints, &plan_state.temp_keks);
         let plan = build_container_rekey_plan(ports.crypto, ports.rng, &rot_input)?;
         let verified_projection = VerifiedRotationProjection::from_rotation_plan(&plan);
         let _ = plan_state

@@ -169,9 +169,11 @@ impl World {
             &mut authed_mock_client(&mut http, &clock),
             &mut self.rng,
             &mut HeldProjectionCitations::default(),
-            id,
-            ancestor,
-            SIGNED_AT,
+            &super::workflows_delete::DeleteContainerTarget {
+                container_id: id,
+                required_ancestor_id: ancestor,
+                now_iso: SIGNED_AT,
+            },
         );
         let cached = exec
             .cached_container_projection(&mut db, id)

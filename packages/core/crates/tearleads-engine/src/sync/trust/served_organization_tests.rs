@@ -241,8 +241,14 @@ fn a_folder_change_and_a_heal_refuse_what_is_served_in_another_organization() {
         now_iso: NOW,
     };
     for refused in [
-        ctx.accept(&mut world.db, &world.foreign_folder),
-        ctx.accept_document(&mut world.db, &document),
+        ctx.accept(
+            &mut world.db,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&world.foreign_folder),
+        ),
+        ctx.accept_document(
+            &mut world.db,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&document),
+        ),
     ] {
         assert!(matches!(refused, Err(SyncError::Keying(_))), "{refused:?}");
     }

@@ -66,7 +66,10 @@ impl VerifiedStaleHealProjection {
         projection: Value,
         ctx: &ContainerMutationContext<'_>,
     ) -> Result<Self, SyncError> {
-        ctx.accept_document(storage, &projection)?;
+        ctx.accept_document(
+            storage,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&projection),
+        )?;
         Ok(Self(projection))
     }
 
