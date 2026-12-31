@@ -395,8 +395,12 @@ fn trusted_non_writer_document_link_refused() {
             "targets": [],
         },
     });
-    let err = verify_document_writer_projection(&forged_proj, &signer_keys, &StringMap::new())
-        .unwrap_err();
+    let err = verify_document_writer_projection(
+        crate::sync::mutations::projection_verify::DocumentProjectionWire::from_wire(&forged_proj),
+        &signer_keys,
+        &StringMap::new(),
+    )
+    .unwrap_err();
     assert!(
         matches!(
             &err,

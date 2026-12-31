@@ -337,7 +337,8 @@ fn what_people_say_of_themselves_does_not_count() {
         signer_keys_for(&[&here.alice, &dana.actor]),
         StringMap::new(),
     );
-    let signed = Signatures::of_container(&folder, &signers, &none).unwrap();
+    let wire = crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire;
+    let signed = Signatures::of_container(wire(&folder), &signers, &none).unwrap();
     for user in [ALICE, dana.id()] {
         assert_eq!(signed.named_by_others(user, &none).len(), 1, "{user}");
     }
@@ -345,7 +346,12 @@ fn what_people_say_of_themselves_does_not_count() {
 
     // Whoever makes a folder in another one was named there.
     let below = folder_in(&mut TestRng(8), &folder, "ctr-below", &dana.actor);
-    let signed = Signatures::of_container(&below, &signers, &none).unwrap();
+    let signed = Signatures::of_container(
+        crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire(&below),
+        &signers,
+        &none,
+    )
+    .unwrap();
     assert!(signed.signers().contains(dana.id()) && !signed.made_a_root(dana.id()));
 }
 
@@ -358,7 +364,12 @@ fn somebody_whom_nothing_names_is_refused() {
     let folder = group.folder(FOLDER, &here.alice);
     let folder = rekeyed_in(&group.policies(), &bob, &folder, &[&here.alice]);
     let signers = signer_keys_for(&[&here.alice, &bob]);
-    let signed = [Signatures::of_container(&folder, &signers, &group.policies()).unwrap()];
+    let signed = [Signatures::of_container(
+        crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire(&folder),
+        &signers,
+        &group.policies(),
+    )
+    .unwrap()];
     let served = identity(
         ORIGIN,
         BOB,
@@ -388,7 +399,12 @@ fn somebody_whom_nothing_names_is_refused() {
 
     // Nobody can have named whoever made a root folder, but that says nothing for another one.
     let own = make_root_plan(&mut TestRng(6), ORG, "ctr-own", &bob).writer_projection;
-    let own = [Signatures::of_container(&own, &signers, &silent).unwrap()];
+    let own = [Signatures::of_container(
+        crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire(&own),
+        &signers,
+        &silent,
+    )
+    .unwrap()];
     assert!(VouchedUsers::compared(Some(ORG), &own, &held, &silent).is_ok());
     let both = own.into_iter().chain(signed).collect::<Vec<_>>();
     let refused = VouchedUsers::compared(Some(ORG), &both, &held, &silent).map(drop);

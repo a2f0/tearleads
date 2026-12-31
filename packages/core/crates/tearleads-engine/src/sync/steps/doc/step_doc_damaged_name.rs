@@ -219,7 +219,7 @@ impl DocumentSyncStepMachine {
             .is_some_and(|held| is_signed_name_of(held, &self.local_id, &self.document_id))
     }
 
-    /// Stores the name that was read again. `damage` is returned if it cannot be used.
+    /// Builds verified attribution updates from a completed scratch read.
     pub(in crate::sync) fn build_verified_scratch_attribution<P: StepPorts>(
         &self,
         deps: &StepRuntimeDeps<'_, P>,
@@ -241,6 +241,7 @@ impl DocumentSyncStepMachine {
             .map_err(SyncError::from)
     }
 
+    /// Stores the name that was read again. `damage` is returned if it cannot be used.
     pub(in crate::sync) fn replace_damaged_name<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,

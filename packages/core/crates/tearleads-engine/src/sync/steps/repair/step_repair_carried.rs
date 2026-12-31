@@ -16,6 +16,7 @@ use crate::sync::mutations::carried_rekeys::{
     plan_served_descendant_rekeys, validate_descendant_ids,
 };
 use crate::sync::mutations::projection_signers::Signatures;
+use crate::sync::mutations::projection_verify::ContainerProjectionWire;
 use crate::sync::mutations::wire_types::{
     ContainerMutationAck, ContainerMutationPlanHead, ContainerRotationAck,
     parse_descendant_rekeys_required,
@@ -264,7 +265,11 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             check_served_descendant_placement(served, id, organization_id, &above)?;
-            let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
+            let sigs = Signatures::of_container(
+                ContainerProjectionWire::from_wire(served),
+                &signers,
+                &merged_groups,
+            )?;
             check_group_owners(tx, &staged, served)?;
             check_organization(tx, &founders, served)?;
             enforce_container_projection_checkpoint(tx, served, Some(&sigs), true, now_iso)?;

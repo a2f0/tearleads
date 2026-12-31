@@ -228,10 +228,7 @@ pub(in crate::sync) fn parse_stale_heal_init(
         .and_then(|m| m.get("state"))
         .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
     let organization_id = req_field(doc_state, "organizationId", "documentManifest.state")?;
-    let stale_bundle = proj
-        .get("contentKeyBundle")
-        .map(ContentKeyBundleWire)
-        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    let stale_bundle = ContentKeyBundleWire::require_from_head(head)?;
     let kek_targets = proj
         .get("documentKekTargets")
         .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;

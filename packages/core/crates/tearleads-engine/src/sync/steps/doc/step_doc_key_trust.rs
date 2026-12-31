@@ -6,7 +6,7 @@ use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::projection_verify_doc::verify_content_key_bundle;
 use crate::sync::mutations::projection_verify_doc_key::KeyBundleEvidence;
-use crate::sync::steps::doc::step_doc_parse::ContentKeyBundlesWire;
+use crate::sync::steps::doc::step_doc_parse::{ContentKeyBundleWire, ContentKeyBundlesWire};
 use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::trust::held_people::HeldPeople;
@@ -30,7 +30,7 @@ pub(in crate::sync) fn verify_older_document_keys<P: StepPorts>(
     let doc_projection = doc_head.as_projection();
     let document_id = req_field(doc_projection, "documentId", "document projection")?;
     let organization_id = extract_doc_org_id(doc_projection)?;
-    let evidence = KeyBundleEvidence::of_verified_projection(doc_projection, &organization_id)?;
+    let evidence = KeyBundleEvidence::of_verified_projection(doc_head, &organization_id)?;
     let signers = held.effective_signers_for_org(deps.exec, Some(&organization_id));
     let signers = match extra_held {
         Some(extra) if !extra.is_empty() => extra.signers_for_org(Some(&organization_id), &signers),
@@ -38,7 +38,7 @@ pub(in crate::sync) fn verify_older_document_keys<P: StepPorts>(
     };
     let verdict = older.as_slice().iter().try_for_each(|bundle| {
         verify_content_key_bundle(
-            bundle,
+            ContentKeyBundleWire::from_wire(bundle),
             document_id,
             &evidence,
             &signers,
