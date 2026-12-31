@@ -255,33 +255,14 @@ pub(crate) fn pin_self_identity<S: tearleads_client::ports::StoragePort + ?Sized
     derived: &crate::io_ctx::DerivedIdentity,
     now_iso: &str,
 ) -> Result<String, CliError> {
-    use tearleads_client::repos::identity_pins::{
-        IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
-    };
-    use tearleads_core::hash::sha256_bytes;
-    use tearleads_core::keying::base64::encode_canonical_base64;
-    use tearleads_engine::sync::hex_lower;
-
-    let root_enc_fp = hex_lower(&sha256_bytes(&derived.keys.encapsulation_public_key));
-    let _ = upsert_trusted_user_identity_pin(
+    crate::recovery::pin_known_root_identity(
         storage,
-        &TrustedUserIdentityPin {
-            identity_trust_domain: api_origin.to_owned(),
-            user_id: user_id.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&derived.keys.signing_public_key),
-            signing_key_fingerprint: derived.signing_fingerprint.clone(),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(
-                &derived.keys.encapsulation_public_key,
-            ),
-            encapsulation_key_fingerprint: root_enc_fp.clone(),
-            first_seen_at: now_iso.to_owned(),
-            provenance: IdentityPinProvenance::SelfPin,
-        },
-    )?;
-    Ok(root_enc_fp)
+        api_origin,
+        user_id,
+        &derived.keys.signing_public_key,
+        &derived.keys.encapsulation_public_key,
+        now_iso,
+    )
 }
 
 /// Fetches and cryptographically verifies `user_id`'s device state chain
@@ -442,27 +423,6 @@ where
         crate::io_ctx::load_env_transparency_manifest()?,
     )?;
     work(&mut admin_client)
-}
-
-/// Retries `step` up to [`crate::sync_transfer::MAX_STALE_USER_RETRIES`] times
-/// when it fails with `RecipientBehind(User(uid))`, invoking `on_stale` to
-/// refresh the stale user's verified device chain before the next attempt.
-pub(crate) fn retry_on_stale_user<Ctx, T>(
-    ctx: &mut Ctx,
-    mut step: impl FnMut(&mut Ctx) -> Result<T, CliError>,
-    mut on_stale: impl FnMut(&mut Ctx, &str, usize) -> Result<(), CliError>,
-) -> Result<T, CliError> {
-    for attempt in 0..=crate::sync_transfer::MAX_STALE_USER_RETRIES {
-        match step(ctx) {
-            Ok(out) => return Ok(out),
-            Err(err) if attempt < crate::sync_transfer::MAX_STALE_USER_RETRIES => {
-                let stale_uid = crate::sync_transfer::stale_recipient_user_id(&err).ok_or(err)?;
-                on_stale(ctx, &stale_uid, attempt + 1)?;
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    unreachable!("loop always returns on the final attempt")
 }
 
 impl crate::sync_transfer::PersonalAccountContext {

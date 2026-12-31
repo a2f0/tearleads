@@ -382,13 +382,13 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                     store.db_mut(),
                     client,
                     &crypto,
-                    crate::online_sync_keys::BootstrapSessionParams::new(
+                    crate::online_sync_keys::BootstrapSessionParams {
                         derived,
-                        &auth.session.user_id,
-                        scope.owner_org_id,
-                        member_peer_id,
-                        &now_iso,
-                    ),
+                        own_user_id: &auth.session.user_id,
+                        organization_id: scope.owner_org_id,
+                        own_peer_id: member_peer_id,
+                        now_iso: &now_iso,
+                    },
                 )?;
                 let _ = session.resolve_signer_key(
                     store.db_mut(),

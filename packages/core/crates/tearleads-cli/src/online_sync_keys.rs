@@ -67,25 +67,6 @@ pub(crate) struct BootstrapSessionParams<'a> {
     pub(crate) now_iso: &'a str,
 }
 
-impl<'a> BootstrapSessionParams<'a> {
-    #[must_use]
-    pub(crate) const fn new(
-        derived: &'a DerivedIdentity,
-        own_user_id: &'a str,
-        organization_id: &'a str,
-        own_peer_id: u64,
-        now_iso: &'a str,
-    ) -> Self {
-        Self {
-            derived,
-            own_user_id,
-            organization_id,
-            own_peer_id,
-            now_iso,
-        }
-    }
-}
-
 /// Signer coordinates for [`CliSyncSession::resolve_signer_key`].
 #[derive(Clone, Copy)]
 pub(crate) struct SignerKeyQuery<'a> {
@@ -134,26 +115,40 @@ impl std::fmt::Debug for CliSyncSession {
     }
 }
 
+const UNTRUSTED_SIGNER_PREFIX: &str = "untrusted or unknown signer key for user ";
+
+/// Extracts the user ID from a [`SyncError::Crypto`] returned by
+/// [`CliSyncSession::resolve_signer_key`].
+#[must_use]
+pub(crate) fn untrusted_signer_user_id(err: &SyncError) -> Option<&str> {
+    let SyncError::Crypto(message) = err else {
+        return None;
+    };
+    message
+        .strip_prefix(UNTRUSTED_SIGNER_PREFIX)?
+        .split(" device ")
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
 impl CliSyncSession {
     /// Empty session with no trusted signers or keys, for unit tests.
     #[cfg(test)]
     pub(crate) fn empty_for_test() -> Self {
-        let author = ContainerMutationAuthor {
-            organization_id: String::new(),
-            signer_user_id: "00000000-0000-4000-8000-000000000000".to_owned(),
-            signer_device_id: "root".to_owned(),
-            signer_public_key: Vec::new(),
-            signer_secret_key: Zeroizing::new(Vec::new()),
-        };
-        let executor = DefaultSyncLaneExecutor::new(
-            author,
-            CallerUnwrapKeys::default(),
-            DOCUMENTS_APP_KIND,
-            1,
-        )
-        .with_loro_window_policy(LoroWindowPolicy::Disabled);
         Self {
-            executor,
+            executor: DefaultSyncLaneExecutor::new(
+                ContainerMutationAuthor {
+                    organization_id: String::new(),
+                    signer_user_id: "00000000-0000-4000-8000-000000000000".to_owned(),
+                    signer_device_id: "root".to_owned(),
+                    signer_public_key: Vec::new(),
+                    signer_secret_key: Zeroizing::new(Vec::new()),
+                },
+                CallerUnwrapKeys::default(),
+                DOCUMENTS_APP_KIND,
+                1,
+            )
+            .with_loro_window_policy(LoroWindowPolicy::Disabled),
             held_citations: HeldProjectionCitations::default(),
             own_epoch1_encryption_secret_key: None,
             own_latest_encryption_secret_key: None,
@@ -179,59 +174,64 @@ impl CliSyncSession {
         K: ClockPort + ?Sized,
         C: BulkCryptoPort + ?Sized,
     {
-        let BootstrapSessionParams {
-            derived,
-            own_user_id,
-            organization_id,
-            own_peer_id,
-            now_iso,
-        } = params;
-        let root_enc_fp =
-            pin_self_identity(storage, client.api_origin(), own_user_id, derived, now_iso)?;
-        let synced = sync_own_device_chain(storage, client, derived, own_user_id, now_iso)?;
+        let root_enc_fp = pin_self_identity(
+            storage,
+            client.api_origin(),
+            params.own_user_id,
+            params.derived,
+            params.now_iso,
+        )?;
+        let synced = sync_own_device_chain(
+            storage,
+            client,
+            params.derived,
+            params.own_user_id,
+            params.now_iso,
+        )?;
 
         let mut user_sk_map = StringMap::new();
         let opened = open_own_device_keys(
             storage,
             client,
             crypto,
-            derived,
-            own_user_id,
+            params.derived,
+            params.own_user_id,
             &synced,
             &mut user_sk_map,
         )?;
-        let (own_epoch1_encryption_secret_key, own_latest_encryption_secret_key, own_latest_target) = (
-            opened.epoch1_secret_key,
-            opened.latest_secret_key,
-            opened.latest_target,
+        let _ = user_sk_map.insert(
+            root_enc_fp,
+            params.derived.keys.encapsulation_secret_key.clone(),
         );
-        let _ = user_sk_map.insert(root_enc_fp, derived.keys.encapsulation_secret_key.clone());
 
         let author = ContainerMutationAuthor {
-            organization_id: organization_id.to_owned(),
-            signer_user_id: own_user_id.to_owned(),
-            signer_device_id: format!("signing-key:{}", derived.signing_fingerprint),
-            signer_public_key: derived.keys.signing_public_key.clone(),
-            signer_secret_key: derived.keys.signing_secret_key.clone(),
+            organization_id: params.organization_id.to_owned(),
+            signer_user_id: params.own_user_id.to_owned(),
+            signer_device_id: format!("signing-key:{}", params.derived.signing_fingerprint),
+            signer_public_key: params.derived.keys.signing_public_key.clone(),
+            signer_secret_key: params.derived.keys.signing_secret_key.clone(),
         };
-        let caller_keys = CallerUnwrapKeys {
-            user_secret_keys_by_fingerprint: user_sk_map,
-            group_secret_keys_by_epoch_id: StringMap::new(),
-        };
-        let mut executor =
-            DefaultSyncLaneExecutor::new(author, caller_keys, DOCUMENTS_APP_KIND, own_peer_id)
-                .with_loro_window_policy(LoroWindowPolicy::Disabled);
+        let mut executor = DefaultSyncLaneExecutor::new(
+            author,
+            CallerUnwrapKeys {
+                user_secret_keys_by_fingerprint: user_sk_map,
+                group_secret_keys_by_epoch_id: StringMap::new(),
+            },
+            DOCUMENTS_APP_KIND,
+            params.own_peer_id,
+        )
+        .with_loro_window_policy(LoroWindowPolicy::Disabled);
         executor.set_transparency_manifest(client.transparency_manifest().cloned());
-        executor.register_synced_user_chain(&derived.keys.signing_public_key, &synced)?;
-        if let Some(target) = own_latest_target {
+        executor.register_synced_user_chain(&params.derived.keys.signing_public_key, &synced)?;
+        if let Some(target) = opened.latest_target {
             executor.register_user_target(target);
         }
 
         Ok(Self {
             executor,
             held_citations: HeldProjectionCitations::default(),
-            own_epoch1_encryption_secret_key,
-            own_latest_encryption_secret_key,
+            own_epoch1_encryption_secret_key: opened.epoch1_secret_key,
+            own_latest_encryption_secret_key: opened.latest_secret_key,
             principal_policy_snapshots: BTreeMap::new(),
             verified_policy_bundles: BTreeMap::new(),
             refreshed_user_chains: BTreeSet::new(),
@@ -263,7 +263,10 @@ impl CliSyncSession {
     }
 
     /// Unconditionally refreshes `user_id`'s verified device chain from the API
-    /// (for example after another device pairs concurrently during a long CLI run).
+    /// (for example after another device pairs concurrently during a long CLI run),
+    /// clearing the automatic signer-refresh gate for `(organization_id, user_id)`
+    /// when the verified chain head advances so later devices in the same run can
+    /// also refresh cleanly.
     pub(crate) fn refresh_user_chain<S, H, K>(
         &mut self,
         storage: &mut S,
@@ -277,7 +280,28 @@ impl CliSyncSession {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        self.sync_and_record_user_chain(storage, client, organization_id, user_id, now_iso)
+        let org_opt = (!organization_id.is_empty()).then_some(organization_id);
+        let before = self
+            .executor
+            .user_target_for_org(org_opt, user_id)
+            .map(|t| t.user_device_state_hash.clone());
+        self.sync_and_record_user_chain(storage, client, organization_id, user_id, now_iso)?;
+        let after = self
+            .executor
+            .user_target_for_org(org_opt, user_id)
+            .map(|t| t.user_device_state_hash.clone());
+        if after != before {
+            self.clear_signer_refresh_gate(organization_id, user_id);
+        }
+        Ok(())
+    }
+
+    /// Clears the automatic signer-chain refresh gate for `(organization_id, user_id)`
+    /// after an explicit verified chain refresh advanced the user's device chain.
+    pub(crate) fn clear_signer_refresh_gate(&mut self, organization_id: &str, user_id: &str) {
+        let _ = self
+            .refreshed_user_chains
+            .remove(&(organization_id.to_owned(), user_id.to_owned()));
     }
 
     /// Fetches and pins `user_id`'s root identity (org-scoped when unverified),
@@ -434,48 +458,39 @@ impl CliSyncSession {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        let SignerKeyQuery {
-            organization_id,
-            user_id,
-            device_id,
-            key_fp,
-        } = query;
-        if let Some(pk) = self.lookup_cached_signer(organization_id, user_id, device_id, key_fp) {
+        if let Some(pk) = self.lookup_cached_signer(query) {
             return Ok(pk);
         }
         self.ensure_signer_chain_current(
             storage,
             client,
-            organization_id,
-            user_id,
-            device_id,
+            query.organization_id,
+            query.user_id,
+            query.device_id,
             now_iso,
         )?;
-        self.lookup_cached_signer(organization_id, user_id, device_id, key_fp)
-            .ok_or_else(|| {
-                CliError::Sync(SyncError::Crypto(format!(
-                    "untrusted or unknown signer key for user {user_id} device {device_id}"
-                )))
-            })
+        self.lookup_cached_signer(query).ok_or_else(|| {
+            CliError::Sync(SyncError::Crypto(format!(
+                "{UNTRUSTED_SIGNER_PREFIX}{} device {}",
+                query.user_id, query.device_id
+            )))
+        })
     }
 
-    fn lookup_cached_signer(
-        &self,
-        organization_id: &str,
-        user_id: &str,
-        device_id: &str,
-        key_fp: &str,
-    ) -> Option<Vec<u8>> {
-        let org_opt = (!organization_id.is_empty()).then_some(organization_id);
-        let key_id = WriterKeyIdentity::new(user_id, device_id, key_fp);
+    fn lookup_cached_signer(&self, query: SignerKeyQuery<'_>) -> Option<Vec<u8>> {
+        let org_opt = (!query.organization_id.is_empty()).then_some(query.organization_id);
+        let key_id = WriterKeyIdentity::new(query.user_id, query.device_id, query.key_fp);
         if let Some(pk) = self.executor.signers_for_org(org_opt).get(&key_id) {
             return Some(pk.clone());
         }
-        if parse_artifact_signer(device_id) == ArtifactSigner::Root
-            && let Some(hist) = self.executor.chain_histories_for_org(org_opt).get(user_id)
+        if parse_artifact_signer(query.device_id) == ArtifactSigner::Root
+            && let Some(hist) = self
+                .executor
+                .chain_histories_for_org(org_opt)
+                .get(query.user_id)
         {
             let (root_fp, root_pk) = hist.root_signer();
-            if root_fp == key_fp {
+            if root_fp == query.key_fp {
                 return Some(root_pk.to_vec());
             }
         }

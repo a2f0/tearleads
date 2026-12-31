@@ -87,13 +87,13 @@ fn run_history_verify<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                     store.db_mut(),
                     client,
                     &crypto,
-                    crate::online_sync_keys::BootstrapSessionParams::new(
-                        &cred.derived,
-                        &auth.session.user_id,
-                        "",
+                    crate::online_sync_keys::BootstrapSessionParams {
+                        derived: &cred.derived,
+                        own_user_id: &auth.session.user_id,
+                        organization_id: "",
                         own_peer_id,
-                        &now_iso,
-                    ),
+                        now_iso: &now_iso,
+                    },
                 )
             })?;
             let selected = tracer.span("read memberships", || {

@@ -290,13 +290,13 @@ where
             store.db_mut(),
             client,
             &crypto,
-            BootstrapSessionParams::new(
-                input.params.derived,
-                input.params.user_id,
-                "",
-                input.own_peer_id,
-                input.params.now_iso,
-            ),
+            BootstrapSessionParams {
+                derived: input.params.derived,
+                own_user_id: input.params.user_id,
+                organization_id: "",
+                own_peer_id: input.own_peer_id,
+                now_iso: input.params.now_iso,
+            },
         )
     })?;
     tracer.span("sync principal policies", || {
