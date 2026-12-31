@@ -198,10 +198,12 @@ fn wraps_for_everyone(
             rng,
             epoch_id,
             manifest_hash,
-            parent_level["containerId"].as_str().unwrap(),
-            parent_level["containerKeyEpochId"].as_str().unwrap(),
-            parent_level["keyEpochHash"].as_str().unwrap(),
-            parent["state"]["containerKeyPublicKey"].as_str().unwrap(),
+            &crate::sync::mutations::ParentContainerWrapTarget {
+                container_id: parent_level["containerId"].as_str().unwrap(),
+                key_epoch_id: parent_level["containerKeyEpochId"].as_str().unwrap(),
+                key_epoch_hash: parent_level["keyEpochHash"].as_str().unwrap(),
+                public_key_b64: parent["state"]["containerKeyPublicKey"].as_str().unwrap(),
+            },
             &SERVER_KEY,
         )
         .unwrap()

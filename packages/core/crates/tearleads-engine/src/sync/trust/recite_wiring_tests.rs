@@ -93,17 +93,15 @@ fn run_move_replay_settled<H: HttpPort>(
     let mut client = authed_mock_client(http, &clock);
     let mut rng = SplitMixRng(seed);
     let mut held = HeldProjectionCitations::default();
-    let out = replay_container_move_intent(
+    let mut ports = crate::sync::MutationPorts::new(
         exec,
         &mut world.db,
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
         &mut held,
-        intent,
-        NOW,
-    )
-    .unwrap();
+    );
+    let out = replay_container_move_intent(&mut ports, intent, NOW).unwrap();
     assert_eq!(out, ContainerMoveReplayOutcome::Settled);
 }
 
@@ -337,12 +335,14 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
     with_alice_repair_ctx(&mut fx, |db, leaf_stale, ctx| match mode {
         SyncRepairMode::Wrap => {
             let _ = projection_for_wrapping(
-                db,
-                &mut client,
-                &crypto,
-                &mut rng,
-                &mut held,
-                leaf_stale,
+                &mut crate::sync::mutations::SyncLanePorts::new(
+                    db,
+                    &mut client,
+                    &crypto,
+                    &mut rng,
+                    &mut held,
+                ),
+                crate::sync::mutations::ContainerProjectionWire::from_wire(leaf_stale),
                 ctx,
                 &mut known_keks,
             )
@@ -370,11 +370,13 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
         }
         SyncRepairMode::Share => {
             let _ = projection_with_current_ancestors(
-                db,
-                &mut client,
-                &crypto,
-                &mut rng,
-                &mut held,
+                &mut crate::sync::mutations::SyncLanePorts::new(
+                    db,
+                    &mut client,
+                    &crypto,
+                    &mut rng,
+                    &mut held,
+                ),
                 "ctr-leaf",
                 leaf_stale.clone(),
                 ctx,
@@ -398,11 +400,13 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
         }
         SyncRepairMode::RenewForRotation => {
             let _ = projection_for_rotation(
-                db,
-                &mut client,
-                &crypto,
-                &mut rng,
-                &mut held,
+                &mut crate::sync::mutations::SyncLanePorts::new(
+                    db,
+                    &mut client,
+                    &crypto,
+                    &mut rng,
+                    &mut held,
+                ),
                 Cow::Borrowed(leaf_stale),
                 RotationLeaf::RenewLeaf,
                 ctx,
@@ -446,12 +450,14 @@ fn run_denied_leaf_wrap<H: HttpPort>(fx: &mut StaleTreeFixture, http: &mut H) ->
     let mut known_keks = StringMap::new();
     with_alice_repair_ctx(fx, |db, leaf_stale, ctx| {
         projection_for_wrapping(
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
-            leaf_stale,
+            &mut crate::sync::mutations::SyncLanePorts::new(
+                db,
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut rng,
+                &mut held,
+            ),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(leaf_stale),
             ctx,
             &mut known_keks,
         )

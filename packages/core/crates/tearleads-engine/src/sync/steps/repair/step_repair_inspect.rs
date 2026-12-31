@@ -5,6 +5,7 @@ use serde_json::Value;
 use tearleads_client::ports::HttpRequest;
 
 use crate::sync::SyncError;
+use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
@@ -33,7 +34,11 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         let groups = deps.exec.group_policies();
-        let stale = match StaleLevels::of(deps.storage, &target.projection, groups) {
+        let stale = match StaleLevels::of(
+            deps.storage,
+            ContainerProjectionWire::from_wire(&target.projection),
+            groups,
+        ) {
             Ok(stale) => stale,
             Err(err) => {
                 return self.read_groups_again(deps, err, RepairPhase::InspectTarget(target));

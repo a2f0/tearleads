@@ -203,13 +203,19 @@ impl Device {
                 status_resp(200, &json!({ "attachments": [] }))
             }
         });
-        let result = mutate_document_link_set(
+        let clock = FixedClock(NOW_MS);
+        let mut client = authed_mock_client(&mut http, &clock);
+        let mut rng = SplitMixRng(0x11CC + op as u64);
+        let mut ports = crate::sync::MutationPorts::new(
             &mut self.exec,
             &mut self.storage,
-            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &mut client,
             &PureRustBulkCrypto,
-            &mut SplitMixRng(0x11CC + op as u64),
+            &mut rng,
             &mut self.held,
+        );
+        let result = mutate_document_link_set(
+            &mut ports,
             DOC,
             first["containerId"].as_str().unwrap(),
             op,

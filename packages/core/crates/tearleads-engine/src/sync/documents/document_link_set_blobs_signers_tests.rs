@@ -143,13 +143,18 @@ fn co_linked_public_doc(
     let mut client = authed_mock_client(&mut tmp_http, &clock);
     let mut tmp_world = World::new();
     let mut tmp_lane = tmp_world.lane();
-    mutate_document_link_set(
+    let mut tmp_rng = SplitMixRng(0x55);
+    let mut tmp_held = HeldProjectionCitations::default();
+    let mut tmp_ports = crate::sync::MutationPorts::new(
         &mut tmp_lane,
         &mut tmp_world.db,
         &mut client,
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0x55),
-        &mut HeldProjectionCitations::default(),
+        &mut tmp_rng,
+        &mut tmp_held,
+    );
+    mutate_document_link_set(
+        &mut tmp_ports,
         DOCUMENT,
         public_id,
         DocumentLinkSetOp::Link,
@@ -384,13 +389,16 @@ fn an_unlink_retains_existing_envelope_without_reading_unavailable_file() {
     let mut client = authed_mock_client(&mut http, &clock);
     let mut rng = SplitMixRng(0x4E3);
     let mut held = HeldProjectionCitations::default();
-    let out = mutate_document_link_set(
+    let mut ports = crate::sync::MutationPorts::new(
         &mut case.exec,
         &mut case.world.db,
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
         &mut held,
+    );
+    let out = mutate_document_link_set(
+        &mut ports,
         DOCUMENT,
         OTHER,
         DocumentLinkSetOp::Unlink,

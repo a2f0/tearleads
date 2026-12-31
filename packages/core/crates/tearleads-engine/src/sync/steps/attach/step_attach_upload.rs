@@ -360,7 +360,11 @@ impl UploadPendingAttachmentsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<(), SyncError> {
         let groups = deps.exec.group_policies();
-        let stale = StaleDocumentFolders::of(deps.storage, &self.doc_projection, groups)?;
+        let stale = StaleDocumentFolders::of(
+            deps.storage,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&self.doc_projection),
+            groups,
+        )?;
         let linked_check = parse_linked_folder_keys_check(&self.doc_projection)?;
         assert_linked_folder_keys_current(&linked_check, stale)
     }

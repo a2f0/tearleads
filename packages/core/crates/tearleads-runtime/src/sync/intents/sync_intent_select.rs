@@ -206,15 +206,18 @@ where
         intent: &LocalIntentRecord,
         adopt_hydrated: bool,
     ) -> Result<Value, SyncError> {
+        let mut ports = tearleads_engine::sync::MutationPorts::new(
+            self.exec,
+            self.tx,
+            self.client,
+            &PureRustBulkCrypto,
+            self.rng,
+            self.held,
+        );
         match intent.lane {
             LocalIntentLane::ContainerCreate => {
                 let out = replay_container_create_intent(
-                    self.exec,
-                    self.tx,
-                    self.client,
-                    &PureRustBulkCrypto,
-                    self.rng,
-                    self.held,
+                    &mut ports,
                     intent,
                     adopt_hydrated,
                     self.now_iso,
@@ -224,7 +227,7 @@ where
                         container_id,
                         metadata_document_id,
                     } if has_queued_history_updates(
-                        self.tx,
+                        ports.storage,
                         tearleads_engine::editing::CONTAINER_METADATA_APP_KIND,
                         &container_id,
                     )
@@ -262,27 +265,10 @@ where
                 })
             }
             LocalIntentLane::ContainerMove => {
-                let out = replay_container_move_intent(
-                    self.exec,
-                    self.tx,
-                    self.client,
-                    &PureRustBulkCrypto,
-                    self.rng,
-                    self.held,
-                    intent,
-                    self.now_iso,
-                )?;
+                let out = replay_container_move_intent(&mut ports, intent, self.now_iso)?;
                 Ok(encode_move_replay_outcome(out))
             }
             LocalIntentLane::DocumentPlacement => {
-                let mut ports = tearleads_engine::sync::MutationPorts {
-                    exec: self.exec,
-                    storage: self.tx,
-                    client: self.client,
-                    crypto: &PureRustBulkCrypto,
-                    rng: self.rng,
-                    held: self.held,
-                };
                 let settled = replay_document_placement_intent(&mut ports, intent, self.now_iso)?;
                 Ok(json_obj! { "outcome": if settled { "settled" } else { "parked" } })
             }

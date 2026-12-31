@@ -11,9 +11,10 @@ use crate::sync::crawl::containers::container_roles::{
 };
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::ancestor_repair::is_fetch_inaccessible_error;
-use crate::sync::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
+use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::stale_levels::report_older_group_keys;
 use crate::sync::mutations::wire_types::is_forbidden_error;
+use crate::sync::mutations::{ContainerProjectionWire, DocumentProjectionWire};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::repair::step_recipient_refresh::{
     OutdatedRecipients, RecipientRefreshStep,
@@ -144,7 +145,7 @@ pub(in crate::sync) fn has_outdated_folders<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     doc_projection: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    let projection = doc_projection.as_projection();
+    let projection = DocumentProjectionWire::from_wire(doc_projection.as_projection());
     match StaleDocumentFolders::of(deps.storage, projection, deps.exec.group_policies()) {
         Ok(stale) => Ok(!stale.linked.is_empty()),
         // The repair reads the group again before it compares.
@@ -260,7 +261,11 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         let groups = deps.exec.group_policies();
-        let found = StaleDocumentFolders::of(deps.storage, projection, groups);
+        let found = StaleDocumentFolders::of(
+            deps.storage,
+            DocumentProjectionWire::from_wire(projection),
+            groups,
+        );
         let stale = match found {
             Ok(stale) => stale,
             Err(err) => {
@@ -306,7 +311,8 @@ impl RepairDocumentAncestorsStep {
             }
             SyncStepProgress::Done(projection) => {
                 self.require_own_name(VerifiedDocumentHeadRef::from_verified(&projection))?;
-                for path in linked_paths(&projection) {
+                for path in DocumentProjectionWire::from_wire(&projection).linked_container_paths()
+                {
                     report_older_group_keys(
                         deps.storage,
                         path,
@@ -340,7 +346,7 @@ impl RepairDocumentAncestorsStep {
                     ContainerFetchKind::RefetchFolder { mut target, known } => {
                         report_older_group_keys(
                             deps.storage,
-                            &projection,
+                            ContainerProjectionWire::from_wire(&projection),
                             &known,
                             deps.env.api_origin,
                             deps.env.now_iso,

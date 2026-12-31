@@ -77,14 +77,16 @@ where
     let mut http = DynamicMockHttp::new(handler);
     let clock = FixedClock(2_000);
     let mut client = authed_mock_client(&mut http, &clock);
-    let mut held = HeldProjectionCitations::default();
+    let (mut rng, mut held) = (SplitMixRng(14), HeldProjectionCitations::default());
     replay_container_move_intent(
-        exec,
-        &mut world.db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(14),
-        &mut held,
+        &mut crate::sync::MutationPorts::new(
+            exec,
+            &mut world.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
         intent,
         NOW,
     )

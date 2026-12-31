@@ -2,7 +2,6 @@
 //! container KEK collection, bundle target matching, and prior DEK history
 //! recovery (`dek-log` fallback and inline keyring recovery).
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringMap;
 use zeroize::Zeroizing;
@@ -21,6 +20,7 @@ use crate::sync::keys::crypto_dek::{
     unwrap_document_dek_from_parsed_targets,
 };
 use crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput;
+use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use crate::sync::proj::projections_logs_parse::{
     DocumentDekLogEpochWire, SealedDocumentDekKeyringWire,
@@ -51,16 +51,12 @@ pub(in crate::sync) fn targets_match_verified_heads(
 
 pub(in crate::sync) fn collect_document_container_keks<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    doc_projection: &Value,
+    doc_projection: DocumentProjectionWire<'_>,
     caller_keys: &CallerUnwrapKeys,
     known_keks: &StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<StringMap<Zeroizing<[u8; 32]>>, SyncError> {
     let mut collected = known_keks.clone();
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    for auth_path in paths {
+    for auth_path in doc_projection.authorizing_container_paths()?.iter() {
         match unwrap_container_kek_path_for_mutation(crypto, auth_path, caller_keys, &collected) {
             Ok(unwrapped) => {
                 for (k, v) in unwrapped {

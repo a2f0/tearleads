@@ -285,12 +285,7 @@ where
     for cid in links {
         check_captured_destination_role(ports.storage, chosen_roles, cid)?;
         let out = mutate_document_link_set(
-            ports.exec,
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held,
+            ports,
             &intent.subject_id,
             cid,
             DocumentLinkSetOp::Link,
@@ -305,12 +300,7 @@ where
     }
     for cid in unlinks.difference(links) {
         let _ = mutate_document_link_set(
-            ports.exec,
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held,
+            ports,
             &intent.subject_id,
             cid,
             DocumentLinkSetOp::Unlink,

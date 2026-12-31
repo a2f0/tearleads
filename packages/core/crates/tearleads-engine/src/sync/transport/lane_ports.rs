@@ -37,7 +37,7 @@ where
 {
     /// Bundles borrowed I/O and verification ports for one lane pass.
     #[inline]
-    pub(crate) fn new(
+    pub fn new(
         storage: &'a mut S,
         client: &'a mut SyncHttpClient<'c, H, K>,
         crypto: &'a C,

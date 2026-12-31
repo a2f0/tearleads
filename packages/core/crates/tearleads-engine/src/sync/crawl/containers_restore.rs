@@ -72,7 +72,7 @@ pub(in crate::sync) fn judge_listed_container(
         .cloned()
         .collect();
     let access = resolve_author_access_on_projection(
-        folder.raw(),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(folder.raw()),
         &exec.author().signer_user_id,
         &listed.organization_id,
         ContainerAccessLevel::Read,

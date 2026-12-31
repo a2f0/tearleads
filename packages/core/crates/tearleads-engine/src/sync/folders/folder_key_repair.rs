@@ -7,6 +7,7 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_support::req_field;
+use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
@@ -40,7 +41,11 @@ where
         let people =
             self.exec
                 .people_to_read(self.storage, VerifiedPaths::Folder(proj_ref), now_ms)?;
-        match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
+        match StaleLevels::of(
+            self.storage,
+            ContainerProjectionWire::from_wire(&projection),
+            self.exec.group_policies(),
+        ) {
             Ok(stale)
                 if people.is_empty()
                     && stale.container_ids.is_empty()
