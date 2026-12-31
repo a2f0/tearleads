@@ -20,7 +20,9 @@ use zeroize::Zeroizing;
 #[path = "org/policy_parse.rs"]
 pub(crate) mod parse;
 
-pub use self::parse::{assert_principal_policy_mutation_receipt, compute_authored_policy_head};
+pub use self::parse::{
+    AuthoredPolicyRequestRef, PolicyMutationResponseWire, compute_authored_policy_head,
+};
 pub use super::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
     OrgDirectorySuccessorInput, RemoveGroupMemberInput, build_add_group_member_policy,
@@ -379,6 +381,26 @@ pub(super) fn compute_policy_collection_roots(
         )),
     };
     Ok((proj_json, grants_json, envs_json, roots))
+}
+
+/// Verifies a server `PrincipalPolicyMutationResponse` against the exact
+/// authored `PutPrincipalPolicyRequest`.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the server's acknowledged head disagrees.
+#[inline(never)]
+pub fn assert_principal_policy_mutation_receipt(
+    authored_request: AuthoredPolicyRequestRef<'_>,
+    response: PolicyMutationResponseWire<'_>,
+) -> Result<PrincipalPolicyMutationAck, SyncError> {
+    let expected = authored_request.expected_head()?;
+    let ack = response.parse_ack()?;
+    if ack.head != expected {
+        return Err(SyncError::protocol(
+            "principal policy mutation receipt head disagreed with authored request",
+        ));
+    }
+    Ok(ack)
 }
 
 fn collect_unique_user_ids<'a>(

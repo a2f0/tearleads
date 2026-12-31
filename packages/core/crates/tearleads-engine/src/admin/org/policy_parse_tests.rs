@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::{
-    UnverifiedContainerProjectionWire, compute_authored_policy_head, parse_authored_mutation,
+    OperationReceiptResponseWire, PolicyMutationResponseWire, UnverifiedContainerProjectionWire,
+    compute_authored_policy_head, parse_authored_mutation,
 };
 use crate::admin::policy_journal::PrincipalMutationJournalScope;
 use crate::admin::policy_types::PrincipalHeadRef;
@@ -103,5 +104,26 @@ fn compute_authored_policy_head_rejects_missing_state_and_wire_wrapper_borrows()
     assert_eq!(
         UnverifiedContainerProjectionWire::from_wire(&raw).as_value(),
         &raw
+    );
+    let ack_wire = json!({
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "head": {
+            "principalType": "group",
+            "principalId": GROUP_UUID,
+            "version": 1,
+            "keyEpoch": 1,
+            "stateHash": "a".repeat(64),
+            "keyFingerprint": "b".repeat(64),
+        },
+        "containerMutations": []
+    });
+    let ack = PolicyMutationResponseWire::from_wire(&ack_wire)
+        .parse_ack()
+        .expect("valid ack");
+    assert_eq!(ack.head.principal_id, GROUP_UUID);
+    assert!(
+        OperationReceiptResponseWire::from_wire(&json!([]))
+            .as_object("receipt")
+            .is_err()
     );
 }

@@ -264,6 +264,7 @@ pub(crate) fn parse_pending_blob_deletions_page(
 }
 
 /// Parses one organization membership JSON object.
+#[inline(never)]
 pub(in crate::admin) fn parse_membership(
     value: &Value,
 ) -> Result<OrganizationMembership, SyncError> {

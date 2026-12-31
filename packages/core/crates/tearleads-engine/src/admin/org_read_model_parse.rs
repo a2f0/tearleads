@@ -1,7 +1,6 @@
 //! Strict v6 wire JSON parser for `GET /organizations/{id}/read-model`.
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgContainerGrantSubject, OrgDirectoryUserRow, OrgDirectoryUserStatus,
     OrgGroupMemberRole, OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgReadModelMode,
@@ -9,12 +8,7 @@ use tearleads_client::repos::org_read_model::{
 };
 use tearleads_core::canonical::StringSet;
 
-use super::org_read_model::{
-    ORGANIZATION_READ_MODEL_WIRE_VERSION, OrgReadModelSnapshot, ParsedOrgReadModelPage,
-};
-use super::org_read_model_apply::{
-    apply_committed_read_model_delta_page, apply_provisioned_read_model_page,
-};
+use super::org_read_model::{ORGANIZATION_READ_MODEL_WIRE_VERSION, ParsedOrgReadModelPage};
 use super::wire::{
     JsonObjReader, opt_str, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
 };
@@ -447,49 +441,4 @@ fn parse_org_policy_lane(
         .get("currentState")
         .ok_or_else(|| SyncError::protocol("organizationPolicy missing currentState"))?;
     parse_verified_state(st, true, "org_read_model.organizationPolicy.currentState")
-}
-
-/// Applies a founding full read-model snapshot returned alongside a
-/// provisioning response (`POST /auth/register` or `POST /organizations`),
-/// priming local SQLite and `applied_cursor`.
-///
-/// # Errors
-/// Returns [`SyncError::Keying`] on checkpoint rollback/equivocation or
-/// [`SyncError::Repo`] on unexpected storage failure.
-pub fn apply_provisioned_read_model_snapshot<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    requester_user_id: &str,
-    snapshot_json: &Value,
-    now_iso: &str,
-) -> Result<bool, SyncError> {
-    let Ok(page) = parse_org_read_model_page(snapshot_json, organization_id) else {
-        return Ok(false);
-    };
-    apply_provisioned_read_model_page(storage, requester_user_id, &page, now_iso)
-}
-
-/// Applies a single committed read-model delta returned alongside a mutation
-/// response when the caller held `requested_cursor`.
-///
-/// # Errors
-/// Returns [`SyncError::Repo`] on unexpected storage failure.
-pub fn apply_committed_read_model_delta<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    requester_user_id: &str,
-    requested_cursor: &str,
-    delta_json: &Value,
-    now_iso: &str,
-) -> Result<Option<OrgReadModelSnapshot>, SyncError> {
-    let Ok(page) = parse_org_read_model_page(delta_json, organization_id) else {
-        return Ok(None);
-    };
-    apply_committed_read_model_delta_page(
-        storage,
-        requester_user_id,
-        requested_cursor,
-        &page,
-        now_iso,
-    )
 }

@@ -7,46 +7,18 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use crate::admin::member_key_look::WrappedMember;
 use crate::sync::SyncError;
 
-/// Borrowed container projection JSON (either an unverified server answer or
-/// a rekeyed writer projection) for path/recipient inspection.
+/// Unverified server-returned container projection prior to
+/// [`crate::admin::shared_org_rotation_served_folder::VerifiedFolderProjection::verify`].
+///
+/// Only exposes organization scope validation and error-path recipient extraction;
+/// cannot be passed to verified ancestor-comparison operations.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::admin) struct FolderProjectionView<'a>(&'a Value);
+pub(in crate::admin) struct UnverifiedServedFolderWire<'a>(&'a Value);
 
-impl<'a> FolderProjectionView<'a> {
-    /// Extracts all wrapped direct-share members from the leaf state.
-    pub(in crate::admin) fn wrapped_people(self) -> Result<Vec<WrappedMember>, SyncError> {
-        let heads = leaf_state(self.0)
-            .and_then(|state| state.get("referencedUserDeviceHeads")?.as_array())
-            .ok_or_else(|| {
-                SyncError::protocol("a folder does not say whose keys it is wrapped for")
-            })?;
-        let read = |head: &Value| {
-            Some(WrappedMember {
-                user_id: head.get("userId")?.as_str()?.to_owned(),
-                user_key_epoch: head.get("userKeyEpoch")?.as_u64()?,
-                member_key_fingerprint: head.get("keyFingerprint")?.as_str()?.to_owned(),
-            })
-        };
-        heads
-            .iter()
-            .map(|head| {
-                read(head).ok_or_else(|| SyncError::protocol("a folder names a user without a key"))
-            })
-            .collect()
-    }
-
-    /// Extracts candidate user IDs named in this folder's leaf direct-share heads.
-    #[must_use]
-    pub(in crate::admin) fn named_people(self) -> Vec<String> {
-        self.wrapped_people()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|person| person.user_id)
-            .collect()
-    }
-
-    /// Refuses a folder that is not in `organization_id`.
+impl<'a> UnverifiedServedFolderWire<'a> {
+    /// Refuses a folder that is not in the organization whose directory lists it.
+    /// An honest server lists none, and nothing else may be learned from such a folder.
     pub(in crate::admin) fn check_organization(
         self,
         organization_id: &str,
@@ -65,6 +37,39 @@ impl<'a> FolderProjectionView<'a> {
             )));
         }
         Ok(())
+    }
+
+    /// Candidate user IDs named in this unverified folder's direct-share heads
+    /// (used only to record candidate recipients when verification fails).
+    #[must_use]
+    pub(in crate::admin) fn named_people(self) -> Vec<String> {
+        named_people_raw(self.0)
+    }
+
+    /// Wraps an unverified server container projection JSON value.
+    #[must_use]
+    pub(in crate::admin) const fn from_wire(projection: &'a Value) -> Self {
+        Self(projection)
+    }
+}
+
+/// Verified rekeyed writer projection returned by `rekey_container` (or
+/// borrowed from an already-verified folder projection), suitable for
+/// comparing ancestor manifest hashes after renewal.
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::admin) struct RekeyedFolderProjectionRef<'a>(&'a Value);
+
+impl<'a> RekeyedFolderProjectionRef<'a> {
+    /// Extracts all wrapped direct-share members from the verified leaf state.
+    pub(in crate::admin) fn wrapped_people(self) -> Result<Vec<WrappedMember>, SyncError> {
+        wrapped_people_raw(self.0)
+    }
+
+    /// Extracts user IDs named in this verified folder's direct-share heads.
+    #[must_use]
+    pub(in crate::admin) fn named_people(self) -> Vec<String> {
+        named_people_raw(self.0)
     }
 
     /// Container IDs of all ancestor levels above the leaf.
@@ -88,15 +93,42 @@ impl<'a> FolderProjectionView<'a> {
         )
     }
 
-    /// Wraps a container projection JSON value for path/recipient inspection.
+    /// Wraps a verified rekeyed writer projection JSON value.
     #[must_use]
-    pub(in crate::admin) const fn from_projection(projection: &'a Value) -> Self {
+    pub(in crate::admin) const fn from_rekeyed(projection: &'a Value) -> Self {
         Self(projection)
     }
 }
 
 fn leaf_state(projection: &Value) -> Option<&Value> {
     projection.get("path")?.as_array()?.last()?.get("state")
+}
+
+fn named_people_raw(projection: &Value) -> Vec<String> {
+    wrapped_people_raw(projection)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|person| person.user_id)
+        .collect()
+}
+
+fn wrapped_people_raw(projection: &Value) -> Result<Vec<WrappedMember>, SyncError> {
+    let heads = leaf_state(projection)
+        .and_then(|state| state.get("referencedUserDeviceHeads")?.as_array())
+        .ok_or_else(|| SyncError::protocol("a folder does not say whose keys it is wrapped for"))?;
+    let read = |head: &Value| {
+        Some(WrappedMember {
+            user_id: head.get("userId")?.as_str()?.to_owned(),
+            user_key_epoch: head.get("userKeyEpoch")?.as_u64()?,
+            member_key_fingerprint: head.get("keyFingerprint")?.as_str()?.to_owned(),
+        })
+    };
+    heads
+        .iter()
+        .map(|head| {
+            read(head).ok_or_else(|| SyncError::protocol("a folder names a user without a key"))
+        })
+        .collect()
 }
 
 fn levels_above(folder: &Value) -> &[Value] {

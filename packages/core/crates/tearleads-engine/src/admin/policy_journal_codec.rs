@@ -12,8 +12,14 @@ use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
 use zeroize::Zeroizing;
 
 use super::policy_journal::{AuthoredPrincipalMutation, PrincipalMutationJournalScope};
-pub use super::policy_mutations::parse::assert_authored_principal_operation_receipt;
-use super::policy_mutations::parse::parse_authored_mutation;
+pub use super::policy_mutations::parse::OperationReceiptResponseWire;
+use super::policy_mutations::parse::{
+    AuthoredPolicyRequestRef, PolicyMutationResponseWire, parse_authored_mutation,
+};
+use super::policy_mutations::{
+    assert_principal_policy_mutation_receipt, compute_authored_policy_head,
+};
+use super::wire::{req_bool, req_non_empty_str, req_obj, req_str};
 use crate::sync::{SyncError, hex_lower};
 
 const JOURNAL_DOMAIN: &str = "tearleads.sdk.principal-mutation.v1";
@@ -128,6 +134,124 @@ pub fn open_principal_mutation(
             "authenticated principal mutation has an unsupported or invalid format",
         ))
     })
+}
+
+fn assert_receipt_part(
+    authored: AuthoredPolicyRequestRef<'_>,
+    resp: &serde_json::Map<String, Value>,
+    part: &str,
+    label: &str,
+) -> Result<(), SyncError> {
+    let resp_part = resp
+        .get(part)
+        .ok_or_else(|| SyncError::Protocol(format!("{label} receipt missing {part}")))?;
+    let _ = assert_principal_policy_mutation_receipt(
+        authored,
+        PolicyMutationResponseWire::from_wire(resp_part),
+    )?;
+    Ok(())
+}
+
+/// Verifies a server response against the exact authored principal operation.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if the response shape or committed heads disagree.
+pub fn assert_authored_principal_operation_receipt(
+    mutation: &AuthoredPrincipalMutation,
+    response: OperationReceiptResponseWire<'_>,
+) -> Result<(), SyncError> {
+    let resp = response.as_object("principal_mutation_receipt")?;
+    match mutation {
+        AuthoredPrincipalMutation::Compound { request, .. } => {
+            let req = req_obj(request, "compound_request")?;
+            for part in ["groupPolicy", "organizationPolicy"] {
+                let req_part = req.get(part).ok_or_else(|| {
+                    SyncError::Protocol(format!("compound request missing {part}"))
+                })?;
+                assert_receipt_part(
+                    AuthoredPolicyRequestRef::from_authored(req_part),
+                    resp,
+                    part,
+                    "compound",
+                )?;
+            }
+            let req_member = req.get("memberPolicy").filter(|v| !v.is_null());
+            let resp_member = resp.get("memberPolicy").filter(|v| !v.is_null());
+            match (req_member, resp_member) {
+                (Some(rm), Some(pm)) => {
+                    let _ = assert_principal_policy_mutation_receipt(
+                        AuthoredPolicyRequestRef::from_authored(rm),
+                        PolicyMutationResponseWire::from_wire(pm),
+                    )?;
+                }
+                (None, None) => {}
+                _ => {
+                    return Err(SyncError::protocol(
+                        "principal mutation receipt memberPolicy presence differs",
+                    ));
+                }
+            }
+            Ok(())
+        }
+        AuthoredPrincipalMutation::GroupCreate { group_id, request } => {
+            let req = req_obj(request, "group_create_request")?;
+            let init_policy = req.get("initialGroupPolicy").ok_or_else(|| {
+                SyncError::protocol("group-create request missing initialGroupPolicy")
+            })?;
+            let org_policy = req.get("organizationPolicy").ok_or_else(|| {
+                SyncError::protocol("group-create request missing organizationPolicy")
+            })?;
+            let expected_group = compute_authored_policy_head(init_policy)?;
+            let group_resp = req_obj(
+                resp.get("group")
+                    .ok_or_else(|| SyncError::protocol("group-create receipt missing group"))?,
+                "group_create_receipt.group",
+            )?;
+            if req_non_empty_str(group_resp, "groupId", "group_create_receipt.group")? != *group_id
+            {
+                return Err(SyncError::protocol("group-create receipt groupId differs"));
+            }
+            let cur_state = req_obj(
+                group_resp.get("currentState").ok_or_else(|| {
+                    SyncError::protocol("group-create receipt missing currentState")
+                })?,
+                "group_create_receipt.group.currentState",
+            )?;
+            if req_str(cur_state, "stateHash", "group_create_receipt")? != expected_group.state_hash
+            {
+                return Err(SyncError::Protocol(
+                    "group-create receipt stateHash differs from authored initial policy"
+                        .to_owned(),
+                ));
+            }
+            assert_receipt_part(
+                AuthoredPolicyRequestRef::from_authored(org_policy),
+                resp,
+                "organizationPolicy",
+                "group-create",
+            )
+        }
+        AuthoredPrincipalMutation::GroupDelete { group_id, request } => {
+            let req = req_obj(request, "group_delete_request")?;
+            let org_policy = req.get("organizationPolicy").ok_or_else(|| {
+                SyncError::protocol("group-delete request missing organizationPolicy")
+            })?;
+            let expected_org = compute_authored_policy_head(org_policy)?;
+            if !req_bool(resp, "deleted", "group_delete_receipt")?
+                || req_non_empty_str(resp, "groupId", "group_delete_receipt")? != *group_id
+                || req_non_empty_str(resp, "organizationId", "group_delete_receipt")?
+                    != expected_org.principal_id
+            {
+                return Err(SyncError::protocol("group-delete receipt target differs"));
+            }
+            assert_receipt_part(
+                AuthoredPolicyRequestRef::from_authored(org_policy),
+                resp,
+                "organizationPolicy",
+                "group-delete",
+            )
+        }
+    }
 }
 
 fn scope_json(scope: &PrincipalMutationJournalScope) -> Result<String, SyncError> {

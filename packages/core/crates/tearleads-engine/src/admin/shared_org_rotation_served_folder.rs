@@ -6,7 +6,7 @@ use tearleads_client::ports::StoragePort;
 #[path = "org/served_folder_parse.rs"]
 mod parse;
 
-pub(super) use self::parse::FolderProjectionView;
+pub(super) use self::parse::{RekeyedFolderProjectionRef, UnverifiedServedFolderWire};
 use super::member_key_look::WrappedMember;
 use crate::sync::SyncError;
 use crate::sync::mutations::ContainerMutationContext;
@@ -28,7 +28,7 @@ impl VerifiedFolderProjection {
         ctx: &ContainerMutationContext<'_>,
         projection: Value,
     ) -> Result<Self, (Value, SyncError)> {
-        if let Err(err) = FolderProjectionView::from_projection(&projection)
+        if let Err(err) = UnverifiedServedFolderWire::from_wire(&projection)
             .check_organization(&ctx.author.organization_id)
             .and_then(|()| ctx.accept(storage, &projection))
         {
@@ -43,27 +43,27 @@ impl VerifiedFolderProjection {
 
     /// Whom the key of the verified folder is wrapped for by name, and for which key.
     pub(super) fn wrapped_people(&self) -> Result<Vec<WrappedMember>, SyncError> {
-        FolderProjectionView::from_projection(&self.0).wrapped_people()
+        RekeyedFolderProjectionRef::from_rekeyed(&self.0).wrapped_people()
     }
 
     /// User IDs named in this verified folder's direct-share heads.
     pub(super) fn named_people(&self) -> Vec<String> {
-        FolderProjectionView::from_projection(&self.0).named_people()
+        RekeyedFolderProjectionRef::from_rekeyed(&self.0).named_people()
     }
 
     pub(super) fn folders_above(&self) -> Vec<String> {
-        FolderProjectionView::from_projection(&self.0).folders_above()
+        RekeyedFolderProjectionRef::from_rekeyed(&self.0).folders_above()
     }
 
-    /// The folders above `self` that have changed in `after`, a later copy of the same folder.
-    pub(super) fn changed_above(&self, after: FolderProjectionView<'_>) -> Vec<String> {
-        FolderProjectionView::from_projection(&self.0).changed_above(after)
+    /// The folders above `self` that have changed in `after`, a later verified copy of the same folder.
+    pub(super) fn changed_above(&self, after: RekeyedFolderProjectionRef<'_>) -> Vec<String> {
+        RekeyedFolderProjectionRef::from_rekeyed(&self.0).changed_above(after)
     }
 }
 
 /// The people that an unverified server `projection` names, if it can be read.
 /// Used only to record candidate recipients when verification fails.
-pub(super) fn unverified_named_people(projection: FolderProjectionView<'_>) -> Vec<String> {
+pub(super) fn unverified_named_people(projection: UnverifiedServedFolderWire<'_>) -> Vec<String> {
     projection.named_people()
 }
 
@@ -84,14 +84,14 @@ mod tests {
         let after_mid = folder(["a", "e", "d"]);
         let after_both = folder(["f", "e", "d"]);
         assert_eq!(
-            before.changed_above(FolderProjectionView::from_projection(&after_leaf)),
+            before.changed_above(RekeyedFolderProjectionRef::from_rekeyed(&after_leaf)),
             [""; 0]
         );
         assert_eq!(
-            before.changed_above(FolderProjectionView::from_projection(&after_mid)),
+            before.changed_above(RekeyedFolderProjectionRef::from_rekeyed(&after_mid)),
             ["folder-1"]
         );
-        let both = before.changed_above(FolderProjectionView::from_projection(&after_both));
+        let both = before.changed_above(RekeyedFolderProjectionRef::from_rekeyed(&after_both));
         assert_eq!(both, ["folder-0", "folder-1"]);
         assert_eq!(before.folders_above(), ["folder-0", "folder-1"]);
     }

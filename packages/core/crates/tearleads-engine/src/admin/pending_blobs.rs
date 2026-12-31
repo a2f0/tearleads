@@ -1,4 +1,4 @@
-//! Pending blob deletion types, wire parser, and organization listing
+//! Pending blob deletion types and organization listing
 //! (`GET /organizations/{id}/blobs/pending-deletion`).
 
 use tearleads_client::ports::{ClockPort, HttpPort};

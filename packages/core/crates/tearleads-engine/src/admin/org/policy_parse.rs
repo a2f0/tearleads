@@ -1,7 +1,7 @@
 //! Wire-JSON boundary types and parsers for authored principal policy heads,
 //! mutation receipts, journaled operations, and unverified group-name projections.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::principal::PrincipalState;
 use tearleads_core::keying::read_artifact;
@@ -9,9 +9,7 @@ use tearleads_core::keying::read_artifact;
 use crate::admin::policy_journal::{AuthoredPrincipalMutation, PrincipalMutationJournalScope};
 use crate::admin::policy_mutations::PrincipalPolicyMutationAck;
 use crate::admin::policy_types::PrincipalHeadRef;
-use crate::admin::wire::{
-    is_uuid_v4, req_array, req_bool, req_non_empty_str, req_obj, req_str, req_u64,
-};
+use crate::admin::wire::{is_uuid_v4, req_array, req_non_empty_str, req_obj, req_str, req_u64};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 /// Unverified container projection JSON handed to a container-key opener when
@@ -35,11 +33,90 @@ impl<'a> UnverifiedContainerProjectionWire<'a> {
     }
 }
 
+/// Locally authored `PutPrincipalPolicyRequest` JSON (trusted input authored
+/// by this device) passed into [`crate::admin::policy_mutations::assert_principal_policy_mutation_receipt`].
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub struct AuthoredPolicyRequestRef<'a>(&'a Value);
+
+impl<'a> AuthoredPolicyRequestRef<'a> {
+    /// Computes the expected [`PrincipalHeadRef`] from this authored request.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the authored request state is malformed.
+    pub fn expected_head(self) -> Result<PrincipalHeadRef, SyncError> {
+        compute_authored_policy_head(self.0)
+    }
+
+    /// Wraps a locally authored `PutPrincipalPolicyRequest` JSON value.
+    #[must_use]
+    pub const fn from_authored(request: &'a Value) -> Self {
+        Self(request)
+    }
+}
+
+/// Unverified server `PrincipalPolicyMutationResponse` JSON passed into
+/// [`crate::admin::policy_mutations::assert_principal_policy_mutation_receipt`].
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub struct PolicyMutationResponseWire<'a>(&'a Value);
+
+impl<'a> PolicyMutationResponseWire<'a> {
+    /// Parses the server's acknowledged timestamp, head, and container mutations.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if the wire response is malformed.
+    pub fn parse_ack(self) -> Result<PrincipalPolicyMutationAck, SyncError> {
+        let ctx = "principal_policy_mutation_response";
+        let root = req_obj(self.0, ctx)?;
+        let created_at = req_str(root, "createdAt", ctx)?;
+        let head = PrincipalHeadRef::from_json(
+            root.get("head")
+                .ok_or_else(|| SyncError::protocol("policy mutation response missing head"))?,
+        )?;
+        let container_mutations = req_array(root, "containerMutations", ctx)?.to_vec();
+        Ok(PrincipalPolicyMutationAck {
+            created_at,
+            head,
+            container_mutations,
+        })
+    }
+
+    /// Wraps an unverified server policy mutation response JSON value.
+    #[must_use]
+    pub const fn from_wire(response: &'a Value) -> Self {
+        Self(response)
+    }
+}
+
+/// Unverified server receipt JSON for a journaled principal operation
+/// (compound update, group creation, or group deletion).
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub struct OperationReceiptResponseWire<'a>(&'a Value);
+
+impl<'a> OperationReceiptResponseWire<'a> {
+    /// Validates that the receipt body is a JSON object.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if the receipt is not a JSON object.
+    pub fn as_object(self, ctx: &str) -> Result<&'a Map<String, Value>, SyncError> {
+        req_obj(self.0, ctx)
+    }
+
+    /// Wraps an unverified server operation receipt JSON value.
+    #[must_use]
+    pub const fn from_wire(response: &'a Value) -> Self {
+        Self(response)
+    }
+}
+
 impl PrincipalHeadRef {
     /// Parses wire JSON into [`PrincipalHeadRef`].
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] if fields are missing or invalid.
+    #[inline(never)]
     pub fn from_json(value: &Value) -> Result<Self, SyncError> {
         let ctx = "principal_head_ref";
         let obj = req_obj(value, ctx)?;
@@ -59,6 +136,7 @@ impl PrincipalHeadRef {
 ///
 /// # Errors
 /// Returns [`SyncError`] if the request state is malformed.
+#[inline(never)]
 pub fn compute_authored_policy_head(policy_request: &Value) -> Result<PrincipalHeadRef, SyncError> {
     let obj = req_obj(policy_request, "authored_policy_request")?;
     let state = obj
@@ -77,131 +155,6 @@ pub fn compute_authored_policy_head(policy_request: &Value) -> Result<PrincipalH
         state_hash,
         key_fingerprint: req_non_empty_str(st_obj, "keyFingerprint", "authored_policy.state")?,
     })
-}
-
-/// Verifies a server `PrincipalPolicyMutationResponse` against the exact
-/// authored `PutPrincipalPolicyRequest`.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if the server's acknowledged head disagrees.
-pub fn assert_principal_policy_mutation_receipt(
-    authored_request: &Value,
-    response_json: &Value,
-) -> Result<PrincipalPolicyMutationAck, SyncError> {
-    let expected = compute_authored_policy_head(authored_request)?;
-    let ctx = "principal_policy_mutation_response";
-    let root = req_obj(response_json, ctx)?;
-    let created_at = req_str(root, "createdAt", ctx)?;
-    let head = PrincipalHeadRef::from_json(
-        root.get("head")
-            .ok_or_else(|| SyncError::protocol("policy mutation response missing head"))?,
-    )?;
-    let container_mutations = req_array(root, "containerMutations", ctx)?.to_vec();
-    if head != expected {
-        return Err(SyncError::protocol(
-            "principal policy mutation receipt head disagreed with authored request",
-        ));
-    }
-    Ok(PrincipalPolicyMutationAck {
-        created_at,
-        head,
-        container_mutations,
-    })
-}
-
-/// Verifies a server response against the exact authored principal operation.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if the response shape or committed heads disagree.
-pub fn assert_authored_principal_operation_receipt(
-    mutation: &AuthoredPrincipalMutation,
-    response: &Value,
-) -> Result<(), SyncError> {
-    let resp = req_obj(response, "principal_mutation_receipt")?;
-    match mutation {
-        AuthoredPrincipalMutation::Compound { request, .. } => {
-            let req = req_obj(request, "compound_request")?;
-            for part in ["groupPolicy", "organizationPolicy"] {
-                let req_part = req.get(part).ok_or_else(|| {
-                    SyncError::Protocol(format!("compound request missing {part}"))
-                })?;
-                let resp_part = resp.get(part).ok_or_else(|| {
-                    SyncError::Protocol(format!("compound receipt missing {part}"))
-                })?;
-                let _ = assert_principal_policy_mutation_receipt(req_part, resp_part)?;
-            }
-            let req_member = req.get("memberPolicy").filter(|v| !v.is_null());
-            let resp_member = resp.get("memberPolicy").filter(|v| !v.is_null());
-            match (req_member, resp_member) {
-                (Some(rm), Some(pm)) => {
-                    let _ = assert_principal_policy_mutation_receipt(rm, pm)?;
-                }
-                (None, None) => {}
-                _ => {
-                    return Err(SyncError::protocol(
-                        "principal mutation receipt memberPolicy presence differs",
-                    ));
-                }
-            }
-            Ok(())
-        }
-        AuthoredPrincipalMutation::GroupCreate { group_id, request } => {
-            let req = req_obj(request, "group_create_request")?;
-            let init_policy = req.get("initialGroupPolicy").ok_or_else(|| {
-                SyncError::protocol("group-create request missing initialGroupPolicy")
-            })?;
-            let org_policy = req.get("organizationPolicy").ok_or_else(|| {
-                SyncError::protocol("group-create request missing organizationPolicy")
-            })?;
-            let expected_group = compute_authored_policy_head(init_policy)?;
-            let group_resp = req_obj(
-                resp.get("group")
-                    .ok_or_else(|| SyncError::protocol("group-create receipt missing group"))?,
-                "group_create_receipt.group",
-            )?;
-            if req_non_empty_str(group_resp, "groupId", "group_create_receipt.group")? != *group_id
-            {
-                return Err(SyncError::protocol("group-create receipt groupId differs"));
-            }
-            let cur_state = req_obj(
-                group_resp.get("currentState").ok_or_else(|| {
-                    SyncError::protocol("group-create receipt missing currentState")
-                })?,
-                "group_create_receipt.group.currentState",
-            )?;
-            if req_str(cur_state, "stateHash", "group_create_receipt")? != expected_group.state_hash
-            {
-                return Err(SyncError::Protocol(
-                    "group-create receipt stateHash differs from authored initial policy"
-                        .to_owned(),
-                ));
-            }
-            let resp_org = resp.get("organizationPolicy").ok_or_else(|| {
-                SyncError::protocol("group-create receipt missing organizationPolicy")
-            })?;
-            let _ = assert_principal_policy_mutation_receipt(org_policy, resp_org)?;
-            Ok(())
-        }
-        AuthoredPrincipalMutation::GroupDelete { group_id, request } => {
-            let req = req_obj(request, "group_delete_request")?;
-            let org_policy = req.get("organizationPolicy").ok_or_else(|| {
-                SyncError::protocol("group-delete request missing organizationPolicy")
-            })?;
-            let expected_org = compute_authored_policy_head(org_policy)?;
-            if !req_bool(resp, "deleted", "group_delete_receipt")?
-                || req_non_empty_str(resp, "groupId", "group_delete_receipt")? != *group_id
-                || req_non_empty_str(resp, "organizationId", "group_delete_receipt")?
-                    != expected_org.principal_id
-            {
-                return Err(SyncError::protocol("group-delete receipt target differs"));
-            }
-            let resp_org = resp.get("organizationPolicy").ok_or_else(|| {
-                SyncError::protocol("group-delete receipt missing organizationPolicy")
-            })?;
-            let _ = assert_principal_policy_mutation_receipt(org_policy, resp_org)?;
-            Ok(())
-        }
-    }
 }
 
 /// Parses and validates a journaled principal mutation payload against `scope`.

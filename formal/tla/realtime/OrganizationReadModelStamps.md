@@ -22,7 +22,7 @@ reloads exactly the entities whose stamp exceeds `c`. See the
 | `first` / `WriterStamp` / `WriterVer` | [`transactionOrganizationReadModelStamps`](../../../packages/api/src/workflows/organizations/readModelChanges.ts) records the first and last cursor a transaction stamped, and the transaction reads its own uncommitted stamps and rows |
 | `BuildDelta` / `DeltaAfterLastStamp` | [`loadCommittedReadModelDeltaInTransaction`](../../../packages/api/src/workflows/organizations/readModelMutationDelta.ts) runs after the transaction's last write and serves [`loadOrganizationReadModelDeltaInTransaction`](../../../packages/api/src/workflows/organizations/readModelFeed.ts) only when the held cursor is the head before the first stamp |
 | `Commit` with `sent` | The mutation response carries `readModel`; a rolled-back transaction responds with none |
-| `ApplyDelta` | [`apply_committed_read_model_delta`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_parse.rs) applies that page via `apply_org_read_model_response` only while the projection still holds the cursor the mutation sent |
+| `ApplyDelta` | [`apply_committed_read_model_delta`](../../../packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs) applies that page via `apply_org_read_model_response` only while the projection still holds the cursor the mutation sent |
 | `admin` / `seenAdmin` / `CaughtUpDirectoryMatchesRole` | [`loadOrganizationDirectoryInTransaction`](../../../packages/api/src/workflows/organizations/directory.ts) serves pending leave requests only to administrators and the member, so a reader's directory depends on its role at the time of the read |
 
 Bounds are two writers and one client. Each writer changes the head-row lane,

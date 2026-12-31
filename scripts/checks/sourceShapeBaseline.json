@@ -129,6 +129,7 @@
   },
   "rustNonWireValueParams": {
     "packages/core/crates/tearleads-engine/src/admin/granted_folders.rs": 2,
+    "packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs": 2,
     "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_staged.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs": 5,

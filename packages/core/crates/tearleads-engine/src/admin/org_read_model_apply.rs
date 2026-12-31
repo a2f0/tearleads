@@ -1,6 +1,5 @@
 //! Local SQLite persistence and snapshot readers for the organization read model.
 
-#[cfg(test)]
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
@@ -12,21 +11,32 @@ use tearleads_client::repos::org_read_model::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::org_read_model::{OrgReadModelSnapshot, ParsedOrgReadModelPage};
-pub use super::org_read_model_parse::{
-    apply_committed_read_model_delta, apply_provisioned_read_model_snapshot,
-};
+use super::org_read_model_parse::parse_org_read_model_page;
 use crate::sync::SyncError;
 
-pub(super) fn apply_provisioned_read_model_page<S: StoragePort + ?Sized>(
+/// Applies a founding full read-model snapshot returned alongside a
+/// provisioning response (`POST /auth/register` or `POST /organizations`),
+/// priming local SQLite and `applied_cursor` so bootstrap requires zero extra
+/// `GET /organizations/:id/read-model` calls. Returns `Ok(true)` when applied,
+/// or `Ok(false)` when absent/malformed or not a complete snapshot.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] on checkpoint rollback/equivocation or
+/// [`SyncError::Repo`] on unexpected storage failure.
+pub fn apply_provisioned_read_model_snapshot<S: StoragePort + ?Sized>(
     storage: &mut S,
+    organization_id: &str,
     requester_user_id: &str,
-    page: &ParsedOrgReadModelPage,
+    snapshot_json: &Value,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
+    let Ok(page) = parse_org_read_model_page(snapshot_json, organization_id) else {
+        return Ok(false);
+    };
     if page.mode != OrgReadModelMode::Snapshot || page.has_more {
         return Ok(false);
     }
-    let apply_input = match build_apply_input(storage, page, requester_user_id, None, now_iso) {
+    let apply_input = match build_apply_input(storage, &page, requester_user_id, None, now_iso) {
         Ok(input) => input,
         Err(SyncError::Protocol(_)) => return Ok(false),
         Err(err) => return Err(err),
@@ -38,19 +48,30 @@ pub(super) fn apply_provisioned_read_model_page<S: StoragePort + ?Sized>(
     ))
 }
 
-pub(super) fn apply_committed_read_model_delta_page<S: StoragePort + ?Sized>(
+/// Applies a single committed read-model delta returned alongside a mutation
+/// response when the caller held `requested_cursor`. Returns `Ok(Some(snapshot))`
+/// when applied cleanly, or `Ok(None)` if the local cursor moved or the delta
+/// was malformed.
+///
+/// # Errors
+/// Returns [`SyncError::Repo`] on unexpected storage failure.
+pub fn apply_committed_read_model_delta<S: StoragePort + ?Sized>(
     storage: &mut S,
+    organization_id: &str,
     requester_user_id: &str,
     requested_cursor: &str,
-    page: &ParsedOrgReadModelPage,
+    delta_json: &Value,
     now_iso: &str,
 ) -> Result<Option<OrgReadModelSnapshot>, SyncError> {
+    let Ok(page) = parse_org_read_model_page(delta_json, organization_id) else {
+        return Ok(None);
+    };
     if page.mode != OrgReadModelMode::Delta {
         return Ok(None);
     }
     let apply_input = match build_apply_input(
         storage,
-        page,
+        &page,
         requester_user_id,
         Some(requested_cursor.to_owned()),
         now_iso,
@@ -61,7 +82,7 @@ pub(super) fn apply_committed_read_model_delta_page<S: StoragePort + ?Sized>(
     };
     match apply_org_read_model_response(storage, &apply_input)? {
         ApplyOrgReadModelOutcome::Applied | ApplyOrgReadModelOutcome::AlreadyApplied => Ok(Some(
-            load_org_read_model_snapshot(storage, &page.organization_id)?,
+            load_org_read_model_snapshot(storage, organization_id)?,
         )),
         ApplyOrgReadModelOutcome::Stale => Ok(None),
     }
