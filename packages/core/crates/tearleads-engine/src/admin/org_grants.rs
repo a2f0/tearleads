@@ -5,15 +5,15 @@ use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use super::http::AdminHttpClient;
+pub use super::org_create::parse::ShareContainerRequestWire;
+use super::org_create::parse::{parse_membership, parse_roster_user};
 pub use super::org_leave::{
     OrganizationLeaveMembersHead, OrganizationLeaveRequest, file_organization_leave_request,
     sign_organization_leave_request, verify_organization_leave_request,
     withdraw_organization_leave_request,
 };
 use super::org_read_model::apply_committed_read_model_delta;
-use super::wire::{
-    opt_str, push_query_param, req_array, req_bool, req_non_empty_str, req_obj, req_str,
-};
+use super::wire::{opt_str, push_query_param, req_array, req_non_empty_str, req_obj};
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Organization profile binding response (`PUT /organizations/{id}/profile`).
@@ -103,7 +103,7 @@ pub fn share_container<S, H, K>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     container_id: &str,
-    request_body: &Value,
+    request_body: ShareContainerRequestWire<'_>,
     read_model_ctx: Option<ShareReadModelContext<'_>>,
 ) -> Result<Value, SyncError>
 where
@@ -116,7 +116,7 @@ where
     if let Some(rm_ctx) = read_model_ctx {
         push_query_param(&mut path, "readModelCursor", rm_ctx.held_cursor);
     }
-    let resp = client.post_json_verified(storage, &path, Some(request_body), true)?;
+    let resp = client.post_json_verified(storage, &path, Some(request_body.as_value()), true)?;
     if let (Some(rm_ctx), Some(rm)) = (
         read_model_ctx,
         resp.get("readModel").filter(|v| !v.is_null()),
@@ -228,46 +228,4 @@ pub fn update_organization_membership<H: HttpPort + ?Sized, K: ClockPort + ?Size
     let body = crate::json_obj! { "syncPaused": sync_paused };
     let resp = client.put_json(&path, Some(&body), true)?;
     parse_membership(&resp)
-}
-
-pub(super) fn parse_membership(value: &Value) -> Result<OrganizationMembership, SyncError> {
-    let ctx = "organization_membership";
-    let obj = req_obj(value, ctx)?;
-    Ok(OrganizationMembership {
-        organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-        is_personal_organization_owner: req_bool(obj, "isPersonalOrganizationOwner", ctx)?,
-        sync_paused: req_bool(obj, "syncPaused", ctx)?,
-        leave_requested_at: opt_str(obj, "leaveRequestedAt", ctx)?,
-    })
-}
-
-fn parse_roster_user(value: &Value) -> Result<OrganizationRosterUser, SyncError> {
-    let ctx = "organization_roster_user";
-    let obj = req_obj(value, ctx)?;
-    let status = req_str(obj, "status", ctx)?;
-    if status != "active" && status != "disabled" {
-        return Err(SyncError::Protocol(format!(
-            "invalid roster status '{status}'"
-        )));
-    }
-    let leave_request = match obj.get("leaveRequest") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(OrganizationLeaveRequest::from_json(v)?),
-    };
-    Ok(OrganizationRosterUser {
-        user_id: req_non_empty_str(obj, "userId", ctx)?,
-        status,
-        is_personal_organization_owner: req_bool(obj, "isPersonalOrganizationOwner", ctx)?,
-        is_self: req_bool(obj, "isSelf", ctx)?,
-        two_factor_required: req_bool(obj, "twoFactorRequired", ctx)?,
-        signing_key_fingerprint: req_str(obj, "signingKeyFingerprint", ctx)?,
-        encapsulation_key_fingerprint: req_str(obj, "encapsulationKeyFingerprint", ctx)?,
-        profile_document_id: opt_str(obj, "profileDocumentId", ctx)?,
-        leave_request,
-        created_at: req_str(obj, "createdAt", ctx)?,
-        joined_at: req_str(obj, "joinedAt", ctx)?,
-        updated_at: req_str(obj, "updatedAt", ctx)?,
-        disabled_at: opt_str(obj, "disabledAt", ctx)?,
-        disabled_by_user_id: opt_str(obj, "disabledByUserId", ctx)?,
-    })
 }

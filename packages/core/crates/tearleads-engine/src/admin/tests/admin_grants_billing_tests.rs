@@ -16,9 +16,9 @@ use crate::admin::org_billing::{
     get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
 };
 use crate::admin::org_grants::{
-    ShareReadModelContext, list_organization_memberships, set_organization_roster_two_factor,
-    share_container, update_organization_membership, update_organization_profile,
-    update_organization_roster_profile,
+    ShareContainerRequestWire, ShareReadModelContext, list_organization_memberships,
+    set_organization_roster_two_factor, share_container, update_organization_membership,
+    update_organization_profile, update_organization_roster_profile,
 };
 use crate::admin::org_leave::{
     OrganizationLeaveMembersHead, file_organization_leave_request, sign_organization_leave_request,
@@ -132,11 +132,12 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     ]);
     let mut client = admin_client(&mut http, &clock);
 
+    let share_req = json!({ "event": {} });
     let shared = share_container(
         &mut db,
         &mut client,
         CTR_ID,
-        &json!({ "event": {} }),
+        ShareContainerRequestWire::from_wire(&share_req),
         Some(ShareReadModelContext {
             organization_id: ORG_ID,
             requester_user_id: USER_ID,

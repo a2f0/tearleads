@@ -14,14 +14,17 @@ use tearleads_client::subsystems::identity::{
     transition_organization_creation,
 };
 
+#[path = "org/org_parse.rs"]
+pub(crate) mod parse;
+
+use self::parse::{CreateOrgResponseWire, ProvisioningAttemptBodyWire};
 use super::http::AdminHttpClient;
 use super::org_replacement::resolve_replacement_verifier_key;
 pub use super::org_replacement::{
     OrganizationReplacementAuthorization, pin_organization_replacement_checkpoints,
     sign_organization_replacement_authorization, verify_organization_replacement_response,
 };
-use super::wire::{opt_str, req_non_empty_str, req_obj, req_u64};
-use crate::sync::{SyncError, is_sha256_hex};
+use crate::sync::SyncError;
 
 /// Verified summary of a `POST /organizations` 200 response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +142,9 @@ where
     // a key that the removed device still holds. It is not sent again, although the
     // server may have committed it: a second organization is better than one that
     // the removed device can open.
-    if founder_key(&durable_body) != founder_key(&req.request_body) {
+    if ProvisioningAttemptBodyWire::from_body(&durable_body).founder_key()
+        != ProvisioningAttemptBodyWire::from_body(&req.request_body).founder_key()
+    {
         let _ = delete_org_provisioning_attempt(
             storage,
             &durable.replaced_organization_id,
@@ -203,7 +208,13 @@ where
         },
         OrganizationCreationStatus::Received => {
             let raw = http_result?;
-            handle_received_organization_creation(storage, client, req, &durable, &raw)
+            handle_received_organization_creation(
+                storage,
+                client,
+                req,
+                &durable,
+                CreateOrgResponseWire::from_wire(&raw),
+            )
         }
     }
 }
@@ -213,14 +224,14 @@ fn handle_received_organization_creation<S, H, K>(
     client: &mut AdminHttpClient<'_, H, K>,
     req: &CreateOrganizationSubmitRequest,
     durable: &OrganizationProvisioningAttempt,
-    raw: &Value,
+    raw: CreateOrgResponseWire<'_>,
 ) -> Result<CreateOrganizationOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let response = parse_create_organization_response(raw)?;
+    let response = raw.parse_response()?;
     if let Some(replaces_id) = req.replaces_organization_id.as_deref() {
         let signer_pk = req
             .replacement_signer_public_key
@@ -304,7 +315,7 @@ where
     let mut body: Value = serde_json::from_str(&stored.serialized_artifacts).map_err(|e| {
         SyncError::Protocol(format!("stored replacement attempt invalid JSON: {e}"))
     })?;
-    validate_attempt_body(&body, &stored)?;
+    ProvisioningAttemptBodyWire::from_body(&body).validate_matches(&stored)?;
     let obj = body.as_object_mut().ok_or_else(|| {
         SyncError::protocol("stored replacement attempt body must be a JSON object")
     })?;
@@ -314,7 +325,7 @@ where
         Value::String(replaced_organization_id.to_owned()),
     );
     let raw = client.post_json_verified(storage, "/organizations", Some(&body), true)?;
-    let response = parse_create_organization_response(&raw)?;
+    let response = CreateOrgResponseWire::from_wire(&raw).parse_response()?;
     let verifier_pk = resolve_replacement_verifier_key(
         storage,
         client,
@@ -392,69 +403,6 @@ fn load_or_save_attempt<S: StoragePort + ?Sized>(
     let body: Value = serde_json::from_str(&durable.serialized_artifacts).map_err(|e| {
         SyncError::Protocol(format!("stored provisioning attempt invalid JSON: {e}"))
     })?;
-    validate_attempt_body(&body, &durable)?;
+    ProvisioningAttemptBodyWire::from_body(&body).validate_matches(&durable)?;
     Ok((durable, body))
-}
-
-/// The user key that the Admins group's secret is wrapped for.
-fn founder_key(body: &Value) -> Option<&str> {
-    body.pointer("/initialAdminGroup/initialGroupPolicy/memberEnvelopes/0/memberKeyFingerprint")?
-        .as_str()
-}
-
-fn validate_attempt_body(
-    body: &Value,
-    attempt: &OrganizationProvisioningAttempt,
-) -> Result<(), SyncError> {
-    let obj = req_obj(body, "provisioning_attempt")?;
-    let org_id = req_non_empty_str(obj, "organizationId", "provisioning_attempt")?;
-    let root_id = req_non_empty_str(obj, "rootContainerId", "provisioning_attempt")?;
-    let user_id = req_non_empty_str(obj, "userId", "provisioning_attempt")?;
-    if org_id != attempt.organization_id
-        || root_id != attempt.root_container_id
-        || user_id != attempt.user_id
-    {
-        return Err(SyncError::protocol(
-            "stored organization provisioning attempt is inconsistent",
-        ));
-    }
-    Ok(())
-}
-
-fn parse_create_organization_response(
-    value: &Value,
-) -> Result<CreateOrganizationResponse, SyncError> {
-    let ctx = "create_organization_response";
-    let root = req_obj(value, ctx)?;
-    let root_bundle_digest = req_non_empty_str(root, "rootBundleDigest", ctx)?;
-    if !is_sha256_hex(&root_bundle_digest) {
-        return Err(SyncError::protocol(
-            "create_organization_response rootBundleDigest must be 64-char hex",
-        ));
-    }
-    let replacement_authorization = match root.get("replacementAuthorization") {
-        None | Some(Value::Null) => None,
-        Some(v) => Some(OrganizationReplacementAuthorization::from_json(v)?),
-    };
-    let _ = opt_str(root, "organizationProfileDocumentId", ctx)?;
-    Ok(CreateOrganizationResponse {
-        organization_id: req_non_empty_str(root, "organizationId", ctx)?,
-        user_id: req_non_empty_str(root, "userId", ctx)?,
-        root_container_id: req_non_empty_str(root, "rootContainerId", ctx)?,
-        root_metadata_document_id: req_non_empty_str(root, "rootMetadataDocumentId", ctx)?,
-        root_metadata_access_epoch: req_u64(root, "rootMetadataAccessEpoch", ctx)?,
-        root_metadata_access_state_hash: req_non_empty_str(
-            root,
-            "rootMetadataAccessStateHash",
-            ctx,
-        )?,
-        root_bundle_digest,
-        organization_metadata_container_id: req_non_empty_str(
-            root,
-            "organizationMetadataContainerId",
-            ctx,
-        )?,
-        replacement_authorization,
-        raw: value.clone(),
-    })
 }

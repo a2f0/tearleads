@@ -146,7 +146,13 @@ fn is_the_chosen_one<H: EngineHostCallbacks>(
     })?;
     let keys = merge_caller_keys(&spec.caller_keys, Some(ports.exec.caller_keys()));
     is_chosen_group(ports, group, chosen, |storage, projection| {
-        open_container_keys(storage, None, &spec.scope.organization_id, projection, keys)
+        open_container_keys(
+            storage,
+            None,
+            &spec.scope.organization_id,
+            projection.as_value(),
+            keys,
+        )
     })
 }
 

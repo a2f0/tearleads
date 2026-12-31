@@ -14,9 +14,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 
 use super::http::AdminHttpClient;
 pub use super::policy_journal_codec::{
-    assert_authored_principal_operation_receipt, open_principal_mutation,
-    principal_mutation_journal_record_id, principal_mutation_journal_scope_id,
-    seal_principal_mutation,
+    OperationReceiptResponseWire, assert_authored_principal_operation_receipt,
+    open_principal_mutation, principal_mutation_journal_record_id,
+    principal_mutation_journal_scope_id, seal_principal_mutation,
 };
 use super::wire::push_query_param;
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
@@ -228,7 +228,10 @@ where
         read_model_cursor,
     ) {
         Ok(resp) => {
-            if let Err(err) = assert_authored_principal_operation_receipt(&opened, &resp) {
+            if let Err(err) = assert_authored_principal_operation_receipt(
+                &opened,
+                OperationReceiptResponseWire::from_wire(&resp),
+            ) {
                 return Ok(JournalSubmitOutcome::OutcomeUnknown { error: err });
             }
             let _ = clear_principal_mutation_journal(storage, &row)?;
@@ -275,7 +278,10 @@ where
         read_model_cursor,
     ) {
         Ok(resp) => {
-            if let Err(err) = assert_authored_principal_operation_receipt(&mutation, &resp) {
+            if let Err(err) = assert_authored_principal_operation_receipt(
+                &mutation,
+                OperationReceiptResponseWire::from_wire(&resp),
+            ) {
                 return Ok(JournalRecoveryOutcome::OutcomeUnknown { error: err });
             }
             let _ = clear_principal_mutation_journal(storage, &row)?;
