@@ -8,8 +8,6 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::require_signed_name;
-use crate::sync::documents::document_loro_isolation::claim_foreign_loro_windows_for_exec;
-use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use crate::sync::runner::executor_doc_purge::build_current_frontier;
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
@@ -19,7 +17,9 @@ use crate::sync::steps::doc::step_doc_pull_apply::{
 use crate::sync::steps::doc::step_doc_pull_dek::{
     CommittedFrontierState, DekRecoveryState, PullPageContext, begin_dek_recovery,
 };
-use crate::sync::steps::doc::step_doc_verify::{VerifyScratchState, build_raw_pull_frontier};
+use crate::sync::steps::doc::step_doc_verify::{
+    VerifyScratchState, build_raw_pull_frontier, claim_loro_windows_for_step,
+};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response,
@@ -396,16 +396,7 @@ impl DrainPullPagesStep {
             raw.pull_cursor.clone_from(&verify.page_cursor);
             (raw, None)
         } else {
-            let _ = claim_foreign_loro_windows_for_exec(
-                deps.exec,
-                deps.storage,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                DOCUMENT_VERDICT_JUDGE,
-                deps.env.now_ms,
-                deps.env.now_iso,
-            )?;
+            claim_loro_windows_for_step(deps, &self.app_kind, &self.local_id, &self.document_id)?;
             let doc_peer_id =
                 deps.exec
                     .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;

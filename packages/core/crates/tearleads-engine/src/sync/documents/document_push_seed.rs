@@ -31,6 +31,7 @@ use crate::sync::documents::document_sync_wire::{
 };
 use crate::sync::documents::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::documents::tail_settlement::extract_span_peer_ids;
+use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_records::{DocumentUpdateRecordMeta, encrypt_document_loro_update};
 use crate::sync::mutations::ContainerMutationAuthor;
 use crate::sync::transport::remote_reset_plans::is_recovery_outbox_row_id;
@@ -298,46 +299,75 @@ where
     }))
 }
 
-/// Settles an acknowledged initial seed update in SQLite (`document_sync_progress`,
-/// `document_history_updates`, `document_verified_attribution`, and
-/// `documents.committed_version` / `last_commit_lsn`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    seed_update_id: &str,
-    frontier_vv: &str,
-    commit_lsn: Option<&str>,
-    attribution: Option<&CommittedSeedAttribution>,
-    record_own_peers: bool,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    run_in_savepoint(storage, "settle_initial_seed_update", |tx| {
-        record_committed_seed_progress(
-            tx,
+/// Parameters for settling an acknowledged initial seed update in SQLite.
+pub(crate) struct CommittedSeedSettlement<'a> {
+    pub(crate) app_kind: &'a str,
+    pub(crate) local_id: &'a str,
+    pub(crate) document_id: DocumentId<'a>,
+    pub(crate) seed_update_id: &'a str,
+    pub(crate) frontier_vv: &'a str,
+    pub(crate) commit_lsn: Option<&'a str>,
+    pub(crate) attribution: Option<&'a CommittedSeedAttribution>,
+    pub(crate) record_own_peers: bool,
+    pub(crate) now_iso: &'a str,
+}
+
+impl<'a> CommittedSeedSettlement<'a> {
+    pub(crate) fn for_seed(
+        app_kind: &'a str,
+        local_id: &'a str,
+        document_id: DocumentId<'a>,
+        seed: &'a PreparedInitialSeedUpdate,
+        commit_lsn: Option<&'a str>,
+        attribution: Option<&'a CommittedSeedAttribution>,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
             app_kind,
             local_id,
             document_id,
-            seed_update_id,
-            frontier_vv,
+            seed_update_id: &seed.update_id,
+            frontier_vv: &seed.frontier_vv,
+            commit_lsn,
+            attribution,
+            record_own_peers: !seed.recovery_republish,
+            now_iso,
+        }
+    }
+}
+
+/// Settles an acknowledged initial seed update in SQLite (`document_sync_progress`,
+/// `document_history_updates`, `document_verified_attribution`, and
+/// `documents.committed_version` / `last_commit_lsn`).
+pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    s: &CommittedSeedSettlement<'_>,
+) -> Result<(), SyncError> {
+    let document_id = s.document_id.as_str();
+    run_in_savepoint(storage, "settle_initial_seed_update", |tx| {
+        record_committed_seed_progress(
+            tx,
+            s.app_kind,
+            s.local_id,
+            document_id,
+            s.seed_update_id,
+            s.frontier_vv,
             DOCUMENT_VERDICT_JUDGE,
         )?;
-        if record_own_peers {
-            let seed_peers = extract_span_peer_ids(&empty_version_vector(), frontier_vv);
+        if s.record_own_peers {
+            let seed_peers = extract_span_peer_ids(&empty_version_vector(), s.frontier_vv);
             if !seed_peers.is_empty() {
-                record_document_own_peers(tx, app_kind, local_id, document_id, &seed_peers)?;
+                record_document_own_peers(tx, s.app_kind, s.local_id, document_id, &seed_peers)?;
             }
         }
-        let _ = settle_queued_history_update(tx, app_kind, local_id, seed_update_id)?;
-        if let Some(attr) = attribution {
+        let _ = settle_queued_history_update(tx, s.app_kind, s.local_id, s.seed_update_id)?;
+        if let Some(attr) = s.attribution {
             let verified_claims =
-                resolve_seed_peer_claims(tx, app_kind, local_id, document_id, attr);
+                resolve_seed_peer_claims(tx, s.app_kind, s.local_id, document_id, attr);
             let incoming = build_verified_incoming_update(&VerifiedSpanUpdateInput {
-                update_id: seed_update_id,
+                update_id: s.seed_update_id,
                 partial_start_vv: &attr.partial_start_vv,
-                partial_end_vv: frontier_vv,
+                partial_end_vv: s.frontier_vv,
                 writer_user_id: &attr.writer_user_id,
                 writer_device_id: &attr.writer_device_id,
                 writer_key_fingerprint: &attr.writer_key_fingerprint,
@@ -346,21 +376,21 @@ pub(crate) fn settle_committed_initial_seed_update<S: StoragePort + ?Sized>(
                 transparency: Some(&attr.transparency),
                 peer_claims: verified_claims.as_ref(),
             })?;
-            let _ = record_document_verified_attribution(tx, app_kind, local_id, &[incoming])?;
+            let _ = record_document_verified_attribution(tx, s.app_kind, s.local_id, &[incoming])?;
         }
-        if let Some(mut doc_row) = get_document(tx, app_kind, local_id)? {
-            if let Some(lsn) = commit_lsn {
+        if let Some(mut doc_row) = get_document(tx, s.app_kind, s.local_id)? {
+            if let Some(lsn) = s.commit_lsn {
                 doc_row.last_commit_lsn = Some(lsn.to_owned());
             }
             let merged = if let Some(prev) = doc_row.committed_version.as_deref() {
-                merge_version_vectors(&[prev, frontier_vv]).map_err(|err| {
+                merge_version_vectors(&[prev, s.frontier_vv]).map_err(|err| {
                     RepoError::corrupt_row("documents", "committed_version", err.to_string())
                 })?
             } else {
-                frontier_vv.to_owned()
+                s.frontier_vv.to_owned()
             };
             doc_row.committed_version = Some(merged);
-            now_iso.clone_into(&mut doc_row.updated_at);
+            s.now_iso.clone_into(&mut doc_row.updated_at);
             let _ = upsert_document(tx, &doc_row)?;
         }
         Ok(())

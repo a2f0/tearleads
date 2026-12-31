@@ -335,19 +335,14 @@ fn verify_document_attachments_online_downloads_and_detects_tampering() {
             content_sha256: seed_digest_bytes(&payload),
         },
     }];
-    let auth = DocumentWriteAuthorizationEvidence::single_direct_container(
+    let auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
         "doc-1",
         "org-1",
         &doc_mh,
         &doc_target,
         "ctr-1",
         &ctr_mh,
-        &[json!({
-            "subjectType": "user",
-            "subjectId": "user-test",
-            "accessLevel": "write",
-        })],
-        false,
+        "user-test",
     );
     let mut signers = WriterKeyMap::new();
     signers.insert(

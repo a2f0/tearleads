@@ -403,19 +403,14 @@ fn verify_attachment_binding_enforces_write_authorization_anchor_and_signatures(
         "body": bind_ev.body_json,
         "eventHash": bind_ev.event_hash,
     });
-    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
+    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
         TS_KAT_DOC_ID,
         TS_KAT_ORG_ID,
         &doc_manifest_hash,
         &doc_target_hash,
         TS_KAT_CONTAINER_ID,
         &ctr_manifest_hash,
-        &[json!({
-            "subjectType": "user",
-            "subjectId": "user-kat-1",
-            "accessLevel": "write",
-        })],
-        false,
+        "user-kat-1",
     );
     let mut pub_keys = WriterKeyMap::new();
     let fp = hex_lower(&sha256_bytes(&verify_pk));

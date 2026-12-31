@@ -14,21 +14,21 @@ use super::sync_container_test_helpers::{
     signer_keys_for, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
-    CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, push_stale_heal_bundle,
-    push_stale_heal_bundle_with_http, queue_local_note_update, sync_ok_resp,
+    CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, push_note_with_heal,
+    push_stale_heal_bundle, push_stale_heal_bundle_with_http, queue_local_note_update,
+    sync_ok_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek::{
     DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
     open_document_dek_predecessor_bridge, unwrap_document_dek_from_targets,
 };
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
-use crate::sync::document_stale_heal::{
-    is_content_key_bundle_stale, push_queued_document_updates_with_heal,
-};
+use crate::sync::document_stale_heal::is_content_key_bundle_stale;
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
@@ -411,18 +411,12 @@ fn push_again_after_409(
         processed_through_update_id: None,
         pull_cursor: None,
     };
-    push_queued_document_updates_with_heal(
-        db,
-        &mut c_push,
-        crypto,
-        rng,
-        held,
-        "note",
+    let mut ports = SyncLanePorts::new(db, &mut c_push, crypto, rng, held);
+    push_note_with_heal(
+        &mut ports,
         "local-note-1",
-        &doc_plan.document_id,
-        stale_doc_proj.clone(),
         &frontier,
-        0,
+        stale_doc_proj.clone(),
         ctx,
         known_keks,
     )

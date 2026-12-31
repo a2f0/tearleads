@@ -8,6 +8,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::document_link_set::DocumentLinkSetOp;
+use super::document_link_set::submit::UpdatedDocProjectionInput;
 use super::document_link_set_helpers::carry_existing_doc_target_envelope;
 use super::document_stale_heal::is_content_key_bundle_stale;
 use super::document_stale_heal_seal::{
@@ -385,18 +386,15 @@ fn build_updated_kek_targets(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn build_updated_doc_projection(
-    document_id: &str,
-    target_container_id: &str,
-    op: DocumentLinkSetOp,
+    spec: &UpdatedDocProjectionInput<'_>,
     prev_doc_proj: &Value,
     target_proj: &Value,
     next_manifest_bundle: &Value,
-    next_manifest_hash: &str,
-    next_targets: &[VerifiedDocWrapTarget],
     request_bundle: &Value,
 ) -> Value {
+    let document_id = spec.document_id.as_str();
+    let target_container_id = spec.target_container_id.as_str();
     let mut history: Vec<Value> = prev_doc_proj
         .get("documentManifestHistory")
         .and_then(Value::as_array)
@@ -417,7 +415,7 @@ pub(in crate::sync) fn build_updated_doc_projection(
     // The target may be among these if this user could not open it before.
     let mut public_paths: Vec<Value> = folders("linkedContainerPublicPaths");
     public_paths.retain(|folder| !is_target(folder));
-    match op {
+    match spec.op {
         DocumentLinkSetOp::Link => {
             if !auth_paths.iter().any(is_target) {
                 auth_paths.push(target_proj.clone());
@@ -438,8 +436,8 @@ pub(in crate::sync) fn build_updated_doc_projection(
     let ckb = merge_updated_content_key_bundle(document_id, prev_doc_proj, request_bundle);
     let kek_targets = build_updated_kek_targets(
         document_id,
-        next_manifest_hash,
-        next_targets,
+        spec.next_manifest_hash,
+        spec.next_targets,
         request_bundle,
     );
     let mut updated = prev_doc_proj.clone();

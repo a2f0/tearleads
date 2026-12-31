@@ -365,15 +365,15 @@ fn a_replaced_file_stays_while_another_note_has_not_uploaded_it() {
 fn the_blocking_download_keeps_a_file_that_another_note_names() {
     let (mut world, pending) = two_notes_with_one_file(0x32);
     let served = world.served("a", NEWER_BLOB, NEWER);
-    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
+    let (mh, th, cmh) = ("a".repeat(64), "c".repeat(64), "b".repeat(64));
+    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
         "doc-a",
         "org-1",
-        &"a".repeat(64),
-        &"c".repeat(64),
+        &mh,
+        &th,
         "ctr-1",
-        &"b".repeat(64),
-        &[json!({ "subjectType": "user", "subjectId": "user-test", "accessLevel": "write" })],
-        false,
+        &cmh,
+        "user-test",
     );
     let mut signers = WriterKeyMap::new();
     signers.insert(

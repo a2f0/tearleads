@@ -8,6 +8,7 @@ use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings}
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
+use crate::sync::documents::document_stale_heal_seal::StaleDekLogSpec;
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
 use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_dek::{
@@ -300,9 +301,11 @@ where
     let log_epochs = fetch_document_dek_log(storage, client, document_id, None, Some(stale_epoch))?;
     recover_prior_document_deks_from_log(
         crypto,
-        document_id,
-        stale_epoch,
-        stale_commitment,
+        StaleDekLogSpec {
+            document_id: DocumentId::new(document_id),
+            stale_epoch,
+            stale_commitment,
+        },
         stale_bundle,
         direct_prior,
         &log_epochs,
@@ -310,19 +313,18 @@ where
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    document_id: &str,
-    stale_epoch: u32,
-    stale_commitment: &str,
+    spec: StaleDekLogSpec<'_>,
     stale_bundle: &Value,
     direct_prior: Option<Zeroizing<[u8; 32]>>,
     log_epochs: &[Value],
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError> {
     let parsed_epochs = parse_document_dek_log_epochs(log_epochs)?;
-    let doc_id = DocumentId::new(document_id);
+    let (doc_id, stale_epoch, stale_commitment) =
+        (spec.document_id, spec.stale_epoch, spec.stale_commitment);
+    let document_id = doc_id.as_str();
     let current_dek = if let Some(dek) = direct_prior {
         dek
     } else {

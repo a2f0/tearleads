@@ -198,16 +198,18 @@ pub(in crate::sync) fn build_stale_heal_push_request<P: StepPorts>(
         deps.crypto,
         deps.rng,
         proj,
-        document_id,
-        &state.organization_id,
-        &state.link_set_manifest_hash,
-        &state.expected_target_hash,
-        state.stale_epoch,
-        &state.stale_commitment,
+        &crate::sync::documents::document_stale_heal::StaleHealTarget {
+            document_id: crate::sync::ids::DocumentId::new(document_id),
+            organization_id: crate::sync::ids::OrganizationId::new(&state.organization_id),
+            link_set_manifest_hash: &state.link_set_manifest_hash,
+            expected_target_hash: &state.expected_target_hash,
+            stale_epoch: state.stale_epoch,
+            stale_commitment: &state.stale_commitment,
+            author: deps.exec.author(),
+            signed_at: deps.env.now_iso,
+        },
         prior_entries,
         &state.collected_keks,
-        deps.exec.author(),
-        deps.env.now_iso,
     )?;
     let dek = healed.new_dek.clone();
     let epoch = healed.content_key_epoch;

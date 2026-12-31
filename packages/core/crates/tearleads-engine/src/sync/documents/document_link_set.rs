@@ -11,6 +11,7 @@ pub(in crate::sync) mod submit;
 
 use self::attachments::LinkedAttachments;
 use self::submit::{
+    LinkSetEventInput, LinkSetPinCheck, UpdatedDocProjectionInput,
     check_link_set_pin_before_submit, post_and_commit_link_set, sign_link_set_event,
 };
 use crate::sync::SyncError;
@@ -20,6 +21,7 @@ use crate::sync::crawl::signed_places::cached_place_needs_refresh;
 use crate::sync::documents::document_link_set_authority::{
     Evidence, assert_link_set_author_access,
 };
+use crate::sync::documents::document_link_set_blobs::BlobRewrapTarget;
 use crate::sync::documents::document_link_set_bundle::{
     DocumentLinkSetChange, LinkSetBundleSpec, ParsedDocLinkState,
     build_link_set_content_key_bundle, build_updated_doc_projection, collect_keks_for_link_set,
@@ -36,6 +38,7 @@ use crate::sync::documents::document_link_set_load::{
     unchanged_link_set,
 };
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::ids::{ContainerId, DocumentId, OrganizationId};
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -140,14 +143,12 @@ where
     let mut collected_keks =
         collect_keks_for_link_set(ports.exec, ports.crypto, t.doc_proj, &target_proj)?;
     let blob_rewraps = prepare_blob_rewraps(
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.exec.caller_keys(),
+        ports,
+        BlobRewrapTarget {
+            document_id: DocumentId::new(t.document_id),
+            organization_id: OrganizationId::new(&t.parsed.org_id),
+        },
         t.doc_proj,
-        t.document_id,
-        &t.parsed.org_id,
         &t.parsed.current_linked,
         &next_targets,
         &mut collected_keks,
@@ -158,15 +159,17 @@ where
     let (body, signed_event, next_manifest_hash, next_manifest_bundle) = sign_link_set_event(
         ports.exec,
         ports.rng,
-        t.document_id,
-        t.op,
-        t.parsed,
-        &target_wrap,
+        &LinkSetEventInput {
+            document_id: DocumentId::new(t.document_id),
+            op: t.op,
+            parsed: t.parsed,
+            target_wrap: &target_wrap,
+            auth_hashes: &auth_hashes,
+            next_linked_ids: &next_linked_ids,
+            now_iso: t.now_iso,
+        },
         &target_path_refs,
-        &auth_hashes,
         &blob_rewraps,
-        &next_linked_ids,
-        t.now_iso,
     )?;
     let (request_bundle, final_ck_epoch) = build_link_set_content_key_bundle(
         ports.storage,
@@ -190,14 +193,16 @@ where
         },
     )?;
     let primed_projection = build_updated_doc_projection(
-        t.document_id,
-        t.target_container_id,
-        t.op,
+        &UpdatedDocProjectionInput {
+            document_id: DocumentId::new(t.document_id),
+            target_container_id: ContainerId::new(t.target_container_id),
+            op: t.op,
+            next_manifest_hash: &next_manifest_hash,
+            next_targets: &next_targets,
+        },
         t.doc_proj,
         &target_proj,
         &next_manifest_bundle,
-        &next_manifest_hash,
-        &next_targets,
         &request_bundle,
     );
     let req_body = crate::json_obj! {
@@ -316,13 +321,15 @@ where
         }
         match check_link_set_pin_before_submit(
             ports.storage,
-            ports.client.api_origin(),
-            &app_kind,
-            document_id,
+            &LinkSetPinCheck {
+                api_origin: ports.client.api_origin(),
+                app_kind: &app_kind,
+                document_id: DocumentId::new(document_id),
+                doc_from_cache,
+                now_iso,
+            },
             &doc_proj,
-            doc_from_cache,
             &mut rewind_audited,
-            now_iso,
         ) {
             Ok(true) => {
                 attempts.read_again(ports.exec);

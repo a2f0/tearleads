@@ -16,6 +16,7 @@ use crate::sync::crawl::signed_places::{
     CachedDocPlaceCheck, outgoing_after_moves, waits_for_signed_place,
 };
 use crate::sync::documents::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
+use crate::sync::documents::document_stale_heal_seal::StaleDekLogSpec;
 use crate::sync::documents::document_stale_heal_support::recover_prior_document_deks_from_log;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::peer_rebase::PeerRefusalKind;
@@ -32,9 +33,8 @@ use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
     record_content_key_rewind_incident,
 };
 use crate::sync::steps::doc::step_doc_purge::is_authoritative_doc_not_found;
-use crate::sync::steps::doc::step_doc_push::RewindAuditState;
 use crate::sync::steps::doc::step_doc_push::{
-    StaleHealDekFetchState, build_stale_heal_push_request,
+    RewindAuditState, StaleHealDekFetchState, build_stale_heal_push_request,
 };
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -154,11 +154,11 @@ impl DocumentSyncStepMachine {
                 let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
                     SyncError::protocol("doc projection missing contentKeyBundle")
                 })?;
+                let doc_id = DocumentId::new(&self.document_id);
+                let spec = StaleDekLogSpec::new(doc_id, state.stale_epoch, &state.stale_commitment);
                 let prior_entries = recover_prior_document_deks_from_log(
                     deps.crypto,
-                    &self.document_id,
-                    state.stale_epoch,
-                    &state.stale_commitment,
+                    spec,
                     stale_bundle,
                     state.direct_prior.clone(),
                     &log_epochs,

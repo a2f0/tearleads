@@ -8,31 +8,37 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    BlobContentKeyTargetRef, parse_blob_wrapped_key_targets, unwrap_blob_content_key_from_targets,
-    wrap_blob_content_key_targets,
+    BlobAttachmentSummaryWire, BlobContentKeyTargetRef, parse_blob_wrapped_key_targets,
+    unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
 use crate::sync::documents::document_link_set::attachments::{BoundAttachment, ProvenKeys};
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
-use crate::sync::ids::{BlobId, DocumentId};
-use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::ids::{BlobId, DocumentId, OrganizationId};
+use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 
-#[allow(clippy::too_many_arguments)]
+/// Document and organization scope for attachment blob rewrapping during link-set changes.
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct BlobRewrapTarget<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) organization_id: OrganizationId<'a>,
+}
+
+/// Mutable rewrap caches threaded across attachments in one link-set pass.
+pub(in crate::sync) struct BlobRewrapState<'a> {
+    pub(in crate::sync) proven: &'a mut ProvenKeys,
+    pub(in crate::sync) collected_keks:
+        &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    pub(in crate::sync) hydrated_history: &'a mut bool,
+}
+
 pub(in crate::sync) fn wrap_missing_blob_targets<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    caller_keys: &CallerUnwrapKeys,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    target: BlobRewrapTarget<'_>,
     doc_proj: &Value,
-    document_id: &str,
-    organization_id: &str,
     attachment: &BoundAttachment,
-    proven: &mut ProvenKeys,
     missing_targets: &[&VerifiedDocWrapTarget],
     retained_key: Option<&Zeroizing<[u8; 32]>>,
-    collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    hydrated_history: &mut bool,
+    state: &mut BlobRewrapState<'_>,
 ) -> Result<Vec<Value>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -52,25 +58,26 @@ where
         BlobId::new(&binding.blob_id),
         binding.content_key_epoch,
         &binding.binding_id,
-        DocumentId::new(document_id),
+        target.document_id,
         &wrapped_targets,
-        collected_keks,
+        state.collected_keks,
     ) {
         Ok(dek) => dek,
-        Err(_) if !*hydrated_history => {
-            *hydrated_history = true;
+        Err(_) if !*state.hydrated_history => {
+            *state.hydrated_history = true;
             if let Some(auth_paths) = doc_proj
                 .get("authorizingContainerPaths")
                 .and_then(Value::as_array)
             {
+                let caller_keys = ports.exec.caller_keys();
                 for auth_path in auth_paths {
                     let _ = crate::sync::runner::executor_keys::unwrap_and_cache_container_keks(
-                        storage,
-                        client,
-                        crypto,
+                        ports.storage,
+                        ports.client,
+                        ports.crypto,
                         auth_path,
                         caller_keys,
-                        collected_keks,
+                        state.collected_keks,
                         true,
                     );
                 }
@@ -79,9 +86,9 @@ where
                 BlobId::new(&binding.blob_id),
                 binding.content_key_epoch,
                 &binding.binding_id,
-                DocumentId::new(document_id),
+                target.document_id,
                 &wrapped_targets,
-                collected_keks,
+                state.collected_keks,
             )?
         }
         Err(err) => return Err(err),
@@ -93,7 +100,13 @@ where
             "blob content-key targets unwrap to conflicting keys",
         ));
     }
-    proven.check(client, crypto, organization_id, attachment, &blob_dek)?;
+    state.proven.check(
+        ports.client,
+        ports.crypto,
+        target.organization_id.as_str(),
+        attachment,
+        &blob_dek,
+    )?;
     let mut target_refs = Vec::with_capacity(missing_targets.len());
     let mut pk_map = tearleads_core::canonical::StringMap::new();
     for t in missing_targets {
@@ -108,7 +121,7 @@ where
         let _ = pk_map.insert(t.key_epoch_id.clone(), pk_bytes);
         target_refs.push(BlobContentKeyTargetRef {
             binding_id: binding.binding_id.clone(),
-            document_id: document_id.to_owned(),
+            document_id: target.document_id.as_str().to_owned(),
             container_id: t.id.clone(),
             container_manifest_hash: t.manifest_hash.clone(),
             container_key_epoch_id: t.key_epoch_id.clone(),
@@ -116,13 +129,89 @@ where
         });
     }
     wrap_blob_content_key_targets(
-        rng,
+        ports.rng,
         &binding.blob_id,
         binding.content_key_epoch,
         &blob_dek,
         &target_refs,
         &pk_map,
     )
+}
+
+pub(in crate::sync) struct RetainedBlobTarget {
+    pub(in crate::sync) envelope: Value,
+    pub(in crate::sync) unwrapped: Option<Zeroizing<[u8; 32]>>,
+}
+
+pub(in crate::sync) fn find_retained_blob_target(
+    binding: &BlobAttachmentSummaryWire,
+    document_id: &str,
+    target: &VerifiedDocWrapTarget,
+    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Option<RetainedBlobTarget>, SyncError> {
+    let matches_target = |cand: &Value| {
+        cand.get("bindingId").and_then(Value::as_str) == Some(binding.binding_id.as_str())
+            && cand.get("documentId").and_then(Value::as_str) == Some(document_id)
+            && cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
+            && cand.get("containerKeyEpochId").and_then(Value::as_str)
+                == Some(target.key_epoch_id.as_str())
+    };
+    // Only retain targets committed in the verified `blobKekTargets` projection.
+    let anchored = binding
+        .blob_kek_targets
+        .get("targets")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(matches_target));
+    if !anchored {
+        return Ok(None);
+    }
+    let Some(arr) = binding
+        .content_key_bundle
+        .get("targets")
+        .and_then(Value::as_array)
+    else {
+        return Ok(None);
+    };
+    let mut matched: Option<&Value> = None;
+    for cand in arr.iter().filter(|cand| matches_target(cand)) {
+        if matched.is_some() {
+            return Err(SyncError::crypto(
+                "duplicate attachment content-key target envelope",
+            ));
+        }
+        matched = Some(cand);
+    }
+    let Some(cand) = matched else {
+        return Ok(None);
+    };
+    let unwrapped = if collected_keks.contains_key(&target.key_epoch_id) {
+        let parsed = parse_blob_wrapped_key_targets(std::slice::from_ref(cand));
+        Some(unwrap_blob_content_key_from_targets(
+            BlobId::new(&binding.blob_id),
+            binding.content_key_epoch,
+            &binding.binding_id,
+            DocumentId::new(document_id),
+            &parsed,
+            collected_keks,
+        )?)
+    } else {
+        None
+    };
+    let mut cloned = cand.clone();
+    if let Some(obj) = cloned.as_object_mut() {
+        obj.insert(
+            "containerManifestHash".to_owned(),
+            Value::String(target.manifest_hash.clone()),
+        );
+        obj.insert(
+            "containerKeyEpoch".to_owned(),
+            Value::from(target.key_epoch),
+        );
+    }
+    Ok(Some(RetainedBlobTarget {
+        envelope: cloned,
+        unwrapped,
+    }))
 }
 
 #[cfg(test)]

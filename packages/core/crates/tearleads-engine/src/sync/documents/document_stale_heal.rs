@@ -24,6 +24,7 @@ use crate::sync::documents::document_stale_heal_support::{
 };
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, unwrap_document_dek_from_targets,
 };
@@ -31,8 +32,7 @@ use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
-use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::coordinator_types::SyncLanePorts;
 
 /// Whether the document needs a new key before its next edit: its link set
 /// changed, or a linked folder is not at the state that the key is wrapped for.
@@ -79,12 +79,49 @@ impl fmt::Debug for ResolvedStaleHealMaterial {
     }
 }
 
+/// Scope and stale-bundle coordinates for [`finish_stale_heal_with_prior_entries`].
+pub(in crate::sync) struct StaleHealTarget<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) organization_id: OrganizationId<'a>,
+    pub(in crate::sync) link_set_manifest_hash: &'a str,
+    pub(in crate::sync) expected_target_hash: &'a str,
+    pub(in crate::sync) stale_epoch: u32,
+    pub(in crate::sync) stale_commitment: &'a str,
+    pub(in crate::sync) author: &'a ContainerMutationAuthor,
+    pub(in crate::sync) signed_at: &'a str,
+}
+
+/// Push target coordinates for [`push_queued_document_updates_with_heal`].
+pub(crate) struct StaleHealPushSpec<'a> {
+    pub(crate) app_kind: &'a str,
+    pub(crate) local_id: &'a str,
+    pub(crate) document_id: DocumentId<'a>,
+    pub(crate) base_frontier: &'a DocumentPullFrontier,
+    pub(crate) rekey_only_pass_count: u32,
+}
+
+impl<'a> StaleHealPushSpec<'a> {
+    pub(crate) const fn new(
+        app_kind: &'a str,
+        local_id: &'a str,
+        document_id: DocumentId<'a>,
+        base_frontier: &'a DocumentPullFrontier,
+    ) -> Self {
+        Self {
+            app_kind,
+            local_id,
+            document_id,
+            base_frontier,
+            rekey_only_pass_count: 0,
+        }
+    }
+}
+
 /// Rotates a document's DEK against the repaired, current container KEK targets
 /// in `doc_projection` once the projection and the keys of its folders have been
 /// checked, sealing the rotated DEK predecessor bridge, DEK keyring, and
 /// ML-DSA-87 writer-signed `DocumentContentKeyBundle`, and self-verifying before
 /// returning.
-#[allow(clippy::too_many_arguments)]
 fn plan_stale_document_content_key_heal_verified<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -92,10 +129,7 @@ fn plan_stale_document_content_key_heal_verified<
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 >(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     doc_projection: &Value,
     author: &ContainerMutationAuthor,
     caller_keys: &CallerUnwrapKeys,
@@ -127,34 +161,39 @@ fn plan_stale_document_content_key_heal_verified<
     let expected_target_hash =
         req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
 
-    let collected_keks =
-        collect_document_container_keks(crypto, doc_projection, caller_keys, known_container_keks)?;
+    let collected_keks = collect_document_container_keks(
+        ports.crypto,
+        doc_projection,
+        caller_keys,
+        known_container_keks,
+    )?;
     let prior_entries = recover_prior_document_deks(
-        storage,
-        client,
-        crypto,
+        ports.storage,
+        ports.client,
+        ports.crypto,
         (&document_id, stale_epoch, stale_commitment),
         stale_bundle,
         &collected_keks,
     )?;
     finish_stale_heal_with_prior_entries(
-        crypto,
-        rng,
+        ports.crypto,
+        ports.rng,
         doc_projection,
-        &document_id,
-        organization_id,
-        link_set_manifest_hash,
-        expected_target_hash,
-        stale_epoch,
-        stale_commitment,
+        &StaleHealTarget {
+            document_id: DocumentId::new(&document_id),
+            organization_id: OrganizationId::new(organization_id),
+            link_set_manifest_hash,
+            expected_target_hash,
+            stale_epoch,
+            stale_commitment,
+            author,
+            signed_at,
+        },
         &prior_entries,
         &collected_keks,
-        author,
-        signed_at,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
@@ -162,17 +201,11 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
     crypto: &C,
     rng: &mut R,
     doc_projection: &Value,
-    document_id: &str,
-    organization_id: &str,
-    link_set_manifest_hash: &str,
-    expected_target_hash: &str,
-    stale_epoch: u32,
-    stale_commitment: &str,
+    target: &StaleHealTarget<'_>,
     prior_entries: &[crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput],
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    author: &ContainerMutationAuthor,
-    signed_at: &str,
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
+    let document_id = target.document_id.as_str();
     let doc_state = doc_projection
         .get("documentManifest")
         .and_then(|m| m.get("state"))
@@ -182,12 +215,13 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
         .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
     let prior_dek = prior_entries
         .last()
-        .filter(|e| e.content_key_epoch == stale_epoch)
+        .filter(|e| e.content_key_epoch == target.stale_epoch)
         .map(|e| e.key_material.clone())
         .ok_or_else(|| SyncError::crypto("missing prior document DEK for stale heal"))?;
 
     let verified_targets = resolve_verified_wrap_targets(doc_projection, doc_state, kek_targets)?;
-    let next_epoch = stale_epoch
+    let next_epoch = target
+        .stale_epoch
         .checked_add(1)
         .ok_or_else(|| SyncError::protocol("document contentKeyEpoch overflow"))?;
     let mut new_dek = Zeroizing::new([0_u8; 32]);
@@ -202,7 +236,7 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
         &new_dek,
         &verified_targets,
         collected_keks,
-        expected_target_hash,
+        target.expected_target_hash,
     )?;
     let auth_hashes = collect_authorizing_manifest_hashes(doc_projection)?;
     seal_and_sign_healed_bundle(
@@ -210,10 +244,10 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
         rng,
         SealHealedBundleSpec {
             document_id: document_id.to_owned(),
-            organization_id,
-            link_set_manifest_hash,
-            stale_epoch,
-            stale_commitment,
+            organization_id: target.organization_id.as_str(),
+            link_set_manifest_hash: target.link_set_manifest_hash,
+            stale_epoch: target.stale_epoch,
+            stale_commitment: target.stale_commitment,
             prior_dek: &prior_dek,
             prior_entries,
             next_epoch,
@@ -223,8 +257,8 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
             target_envelopes,
             opening_hashes,
             auth_hashes,
-            author,
-            signed_at,
+            author: target.author,
+            signed_at: target.signed_at,
         },
     )
 }
@@ -242,73 +276,58 @@ enum PushHealPass {
 /// # Errors
 /// Returns [`SyncError`] on repair refusal (`ContainerKekRepairInaccessible`),
 /// crypto/healing failure, HTTP error, or SQLite failure.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn push_queued_document_updates_with_heal<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    initial_doc_projection: Value,
-    base_frontier: &DocumentPullFrontier,
-    rekey_only_pass_count: u32,
-    ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<DocumentPushOutcome, SyncError>
-where
+pub(crate) fn push_queued_document_updates_with_heal<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
-{
-    ctx.accept_document(storage, &initial_doc_projection)?;
+>(
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    spec: &StaleHealPushSpec<'_>,
+    initial_doc_projection: Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<DocumentPushOutcome, SyncError> {
+    let document_id = spec.document_id.as_str();
+    ctx.accept_document(ports.storage, &initial_doc_projection)?;
     let mut doc_projection = initial_doc_projection;
     let mut pass = PushHealPass::Initial;
 
     loop {
-        let stale = StaleDocumentFolders::of(storage, &doc_projection, ctx.group_policies)?;
+        let stale = StaleDocumentFolders::of(ports.storage, &doc_projection, ctx.group_policies)?;
         if !stale.linked.is_empty() {
             doc_projection = repair_and_refresh_document_projection(
-                storage,
-                client,
-                crypto,
-                rng,
-                held,
-                document_id,
+                ports,
+                spec.document_id,
                 doc_projection,
                 ctx,
                 known_keks,
             )?;
         }
 
-        let stale = StaleDocumentFolders::of(storage, &doc_projection, ctx.group_policies)?;
+        let stale = StaleDocumentFolders::of(ports.storage, &doc_projection, ctx.group_policies)?;
         assert_linked_folder_keys_current(&doc_projection, stale)?;
         let active = resolve_active_push_material(
-            storage,
-            client,
-            crypto,
-            rng,
-            (document_id, &doc_projection),
+            ports,
+            spec.document_id,
+            &doc_projection,
             ctx,
             known_keks,
         )?;
         let doc_org_id = extract_doc_org_id(&doc_projection)?;
         let auth_refs = build_authorizing_path_refs(&doc_projection)?;
         let dep_hashes = collect_authorizing_manifest_hashes(&doc_projection)?;
-        let frontier = build_refreshed_frontier(base_frontier, &doc_projection, active.epoch)?;
+        let frontier = build_refreshed_frontier(spec.base_frontier, &doc_projection, active.epoch)?;
         let bundle_ref = active.healed.as_ref().map(|h| &h.request_bundle);
         let outcome = push_queued_document_updates(
-            storage,
-            client,
-            crypto,
-            rng,
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
             &DocumentPushRequest {
-                app_kind,
-                local_id,
+                app_kind: spec.app_kind,
+                local_id: spec.local_id,
                 organization_id: &doc_org_id,
                 frontier: &frontier,
                 current_dek: active.dek,
@@ -322,7 +341,7 @@ where
                 peer_signer_keys: None,
                 // Matches `outgoingUpdateSettlement.ts`: `409` settles nothing so
                 // `rekey_only_pass_count` stays unchanged on the single bounded retry.
-                rekey_only_pass_count,
+                rekey_only_pass_count: spec.rekey_only_pass_count,
                 now_iso: ctx.now_iso,
             },
         )?;
@@ -333,15 +352,16 @@ where
         ) && pass == PushHealPass::Initial
         {
             pass = PushHealPass::After409Repair;
-            let refreshed =
-                fetch_single_document_projection(storage, client, held, document_id, ctx)?;
-            doc_projection = repair_and_refresh_document_projection(
-                storage,
-                client,
-                crypto,
-                rng,
-                held,
+            let refreshed = fetch_single_document_projection(
+                ports.storage,
+                ports.client,
+                ports.held_citations,
                 document_id,
+                ctx,
+            )?;
+            doc_projection = repair_and_refresh_document_projection(
+                ports,
+                spec.document_id,
                 refreshed,
                 ctx,
                 known_keks,
@@ -359,30 +379,24 @@ struct ActivePushMaterial {
     healed: Option<ResolvedStaleHealMaterial>,
 }
 
-fn resolve_active_push_material<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    (document_id, doc_projection): (&str, &Value),
-    ctx: &ContainerMutationContext<'_>,
-    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<ActivePushMaterial, SyncError>
-where
+fn resolve_active_push_material<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
-{
+>(
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    document_id: DocumentId<'_>,
+    doc_projection: &Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<ActivePushMaterial, SyncError> {
     if is_content_key_bundle_stale(doc_projection)? {
         // `doc_projection` was already verified by `push_queued_document_updates_with_heal`
         // (and on every refetch via `fetch_single_document_projection`); skip redundant replay.
         let healed = plan_stale_document_content_key_heal_verified(
-            storage,
-            client,
-            crypto,
-            rng,
+            ports,
             doc_projection,
             ctx.author,
             ctx.caller_keys,
@@ -398,7 +412,7 @@ where
         });
     }
     let collected =
-        collect_document_container_keks(crypto, doc_projection, ctx.caller_keys, known_keks)?;
+        collect_document_container_keks(ports.crypto, doc_projection, ctx.caller_keys, known_keks)?;
     let bundle = doc_projection
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
@@ -412,7 +426,7 @@ where
     .map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
     let comm = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     let dek = unwrap_document_dek_from_targets(
-        document_id,
+        document_id.as_str(),
         epoch,
         comm,
         bundle.get("targets").and_then(Value::as_array),

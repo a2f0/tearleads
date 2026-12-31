@@ -18,11 +18,13 @@ use crate::crdt::{
     get_import_blob_metadata,
 };
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_push::{DocumentPushOutcome, random_uuid_v4};
 use crate::sync::document_stale_heal::{
-    fetch_single_document_projection, push_queued_document_updates_with_heal,
+    StaleHealPushSpec, fetch_single_document_projection, push_queued_document_updates_with_heal,
 };
 use crate::sync::http::SyncHttpClient;
+use crate::sync::ids::DocumentId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -362,18 +364,13 @@ where
         .map(str::to_owned);
     let base_frontier =
         build_frontier_from_doc_projection(document_id, &doc_projection, Some(end_vv.clone()))?;
+    let mut ports = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    let doc_id = DocumentId::new(document_id);
+    let spec = StaleHealPushSpec::new("documents", local_id, doc_id, &base_frontier);
     let pushed = push_queued_document_updates_with_heal(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        "documents",
-        local_id,
-        document_id,
+        &mut ports,
+        &spec,
         doc_projection,
-        &base_frontier,
-        0,
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
