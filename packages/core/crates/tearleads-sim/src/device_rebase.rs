@@ -17,27 +17,31 @@ use tearleads_engine::sync::peer_rebase::{
 };
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
+pub(crate) struct PeerRefusalRebaseTarget<'a> {
+    pub(crate) app_kind: &'a str,
+    pub(crate) local_id: &'a str,
+    pub(crate) kind: PeerRefusalKind,
+    pub(crate) frontiers: &'a [DocumentPeerFrontier],
+    pub(crate) now_iso: &'a str,
+}
+
 /// Runs [`plan_peer_refusal_recovery`] against SQLite durable history and, when
 /// a rebase is planned, atomically writes the forked checkpoint and single
 /// `Outbox` update while updating `*peer_id` to the rotated peer.
 ///
 /// # Errors
 /// Returns [`SyncError`] on Loro, RNG, or SQLite failure.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_peer_refusal_rebase<S, R>(
     storage: &mut S,
     rng: &mut R,
     peer_id: &mut u64,
-    app_kind: &str,
-    local_id: &str,
-    kind: PeerRefusalKind,
-    frontiers: &[DocumentPeerFrontier],
-    now_iso: &str,
+    target: &PeerRefusalRebaseTarget<'_>,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let (app_kind, local_id, now_iso) = (target.app_kind, target.local_id, target.now_iso);
     let recon = reconstruct_document_from_storage(storage, app_kind, local_id, *peer_id)?;
     let Some(mut doc_row) = get_document(storage, app_kind, local_id)? else {
         return Ok(false);
@@ -62,8 +66,8 @@ where
     let plan = plan_peer_refusal_recovery(
         &recon.doc,
         new_peer,
-        kind,
-        frontiers,
+        target.kind,
+        target.frontiers,
         doc_row.committed_version.as_deref(),
         &[doc_row.pending_base_version.as_deref()],
         &queued_bounds,

@@ -35,9 +35,9 @@ use crate::subsystems::documents::{
     transition_removed_slot_detach,
 };
 use crate::subsystems::loro::{
-    LoroIsolation, LoroRuntimeHealth, LoroRuntimeHealthEvent, LoroWindowDrain,
-    LoroWindowDrainEvent, LoroWindowKind, OrphanVerdict, judge_orphan_window,
-    transition_loro_isolation, transition_loro_runtime_health, transition_loro_window_drain,
+    self, LoroIsolation, LoroRuntimeHealth, LoroRuntimeHealthEvent, LoroWindowDrain,
+    LoroWindowDrainEvent, LoroWindowKind, OrphanVerdict, transition_loro_isolation,
+    transition_loro_runtime_health, transition_loro_window_drain,
 };
 
 pub(crate) struct ClientSubsystemsHandler;
@@ -141,33 +141,22 @@ impl proto::ClientSubsystemsServiceHandler for ClientSubsystemsHandler {
             Ok(ProtoWindowKind::History) => LoroWindowKind::History,
             _ => return Err(invalid("invalid LoroWindowKind")),
         };
-        match judge_orphan_window(
-            req.window_counts,
-            &req.window_document_id,
-            &req.window_judge,
-            kind,
-            &req.window_update_ids,
-            &req.context_document_id,
-            req.context_ended_failed,
-            req.context_ended_hidden,
-            &req.context_judge,
-        ) {
-            OrphanVerdict::Count { update_id } => Ok(JudgeLoroOrphanWindowResponse {
-                verdict_kind: ProtoVerdictKind::Count.into(),
-                update_id,
-                suspects: Vec::new(),
-            }),
-            OrphanVerdict::Isolate { suspects } => Ok(JudgeLoroOrphanWindowResponse {
-                verdict_kind: ProtoVerdictKind::Isolate.into(),
-                update_id: String::new(),
-                suspects,
-            }),
-            OrphanVerdict::Discard => Ok(JudgeLoroOrphanWindowResponse {
-                verdict_kind: ProtoVerdictKind::Discard.into(),
-                update_id: String::new(),
-                suspects: Vec::new(),
-            }),
-        }
+        let verdict = loro::judge_orphan_window(
+            &loro::OrphanWindow {
+                counts: req.window_counts,
+                document_id: &req.window_document_id,
+                judge: &req.window_judge,
+                kind,
+                update_ids: &req.window_update_ids,
+            },
+            &loro::OrphanClaimContext {
+                document_id: &req.context_document_id,
+                ended_failed: req.context_ended_failed,
+                ended_hidden: req.context_ended_hidden,
+                judge: &req.context_judge,
+            },
+        );
+        Ok(orphan_verdict_response(verdict))
     }
 
     fn transition_loro_isolation(
@@ -426,5 +415,25 @@ impl proto::ClientSubsystemsServiceHandler for ClientSubsystemsHandler {
         req: TransitionUserEncryptionKeysRequest,
     ) -> Result<TransitionUserEncryptionKeysResponse, Self::Error> {
         subsystems_identity::handle_user_encryption_keys(req)
+    }
+}
+
+fn orphan_verdict_response(verdict: OrphanVerdict) -> JudgeLoroOrphanWindowResponse {
+    match verdict {
+        OrphanVerdict::Count { update_id } => JudgeLoroOrphanWindowResponse {
+            verdict_kind: ProtoVerdictKind::Count.into(),
+            update_id,
+            suspects: Vec::new(),
+        },
+        OrphanVerdict::Isolate { suspects } => JudgeLoroOrphanWindowResponse {
+            verdict_kind: ProtoVerdictKind::Isolate.into(),
+            update_id: String::new(),
+            suspects,
+        },
+        OrphanVerdict::Discard => JudgeLoroOrphanWindowResponse {
+            verdict_kind: ProtoVerdictKind::Discard.into(),
+            update_id: String::new(),
+            suspects: Vec::new(),
+        },
     }
 }

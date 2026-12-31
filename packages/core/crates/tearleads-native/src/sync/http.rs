@@ -56,11 +56,32 @@ fn acquire_http_port(
     Some(Ok(port))
 }
 
-fn parse_http_effect_or_fail(
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
+struct HttpDriverContext<'a> {
+    shared: &'a Arc<Mutex<DriverShared>>,
+    wake: &'a Arc<Condvar>,
+    events: &'a EpochEventSink,
     generation: u64,
+}
+
+struct HttpWorkerLaunch {
+    http_port: Arc<NativeHttpPort>,
+    request: tearleads_client::ports::HttpRequest,
+    max_bytes: usize,
+    req_id: u64,
+    method_label: &'static str,
+    cancel: Arc<AtomicBool>,
+}
+
+struct ImmediateHttpError {
+    request_id: u64,
+    method: HttpMethod,
+    method_label: &'static str,
+    url: String,
+    err: PortError,
+}
+
+fn parse_http_effect_or_fail(
+    ctx: &HttpDriverContext<'_>,
     effect: &pb::SendHttpEffect,
     fallback_method: HttpMethod,
     fallback_label: &'static str,
@@ -68,21 +89,20 @@ fn parse_http_effect_or_fail(
     match build_http_request(effect) {
         Ok(parts) => Some(parts),
         Err(msg) => {
-            events.push(NativePushEvent::HttpMetricStart {
+            ctx.events.push(NativePushEvent::HttpMetricStart {
                 request_id: effect.request_id,
                 method: fallback_label.to_owned(),
                 url: effect.url.clone(),
             });
             enqueue_immediate_http_error(
-                shared,
-                wake,
-                events,
-                generation,
-                effect.request_id,
-                fallback_method,
-                fallback_label,
-                effect.url.clone(),
-                PortError::InvalidInput(msg),
+                ctx,
+                ImmediateHttpError {
+                    request_id: effect.request_id,
+                    method: fallback_method,
+                    method_label: fallback_label,
+                    url: effect.url.clone(),
+                    err: PortError::InvalidInput(msg),
+                },
             );
             None
         }
@@ -97,15 +117,15 @@ pub(crate) fn spawn_http_effect(
     generation: u64,
     effect: &pb::SendHttpEffect,
 ) {
-    let Some((request, max_bytes, method_label)) = parse_http_effect_or_fail(
+    let ctx = HttpDriverContext {
         shared,
         wake,
         events,
         generation,
-        effect,
-        HttpMethod::Get,
-        "GET",
-    ) else {
+    };
+    let Some((request, max_bytes, method_label)) =
+        parse_http_effect_or_fail(&ctx, effect, HttpMethod::Get, "GET")
+    else {
         return;
     };
     let cancel = Arc::new(AtomicBool::new(false));
@@ -121,15 +141,14 @@ pub(crate) fn spawn_http_effect(
         Ok(port) => port,
         Err(err) => {
             enqueue_immediate_http_error(
-                shared,
-                wake,
-                events,
-                generation,
-                effect.request_id,
-                request.method,
-                method_label,
-                request.url,
-                err,
+                &ctx,
+                ImmediateHttpError {
+                    request_id: effect.request_id,
+                    method: request.method,
+                    method_label,
+                    url: request.url,
+                    err,
+                },
             );
             return;
         }
@@ -142,32 +161,29 @@ pub(crate) fn spawn_http_effect(
             guard.in_flight_http.remove(&effect.request_id);
         }
         enqueue_immediate_http_error(
-            shared,
-            wake,
-            events,
-            generation,
-            effect.request_id,
-            request.method,
-            method_label,
-            request.url,
-            PortError::Busy("Native sync HTTP thread pool capacity reached.".to_owned()),
+            &ctx,
+            ImmediateHttpError {
+                request_id: effect.request_id,
+                method: request.method,
+                method_label,
+                url: request.url,
+                err: PortError::Busy("Native sync HTTP thread pool capacity reached.".to_owned()),
+            },
         );
         return;
     }
 
-    let req_id = effect.request_id;
     launch_http_worker_thread(
         &active_counter,
-        shared,
-        wake,
-        events,
-        http_port,
-        request,
-        max_bytes,
-        generation,
-        req_id,
-        method_label,
-        cancel,
+        &ctx,
+        HttpWorkerLaunch {
+            http_port,
+            request,
+            max_bytes,
+            req_id: effect.request_id,
+            method_label,
+            cancel,
+        },
     );
 }
 
@@ -277,15 +293,15 @@ pub(crate) fn spawn_logout_http_detached(
     generation: u64,
     effect: &pb::SendHttpEffect,
 ) {
-    let Some((request, max_bytes, method_label)) = parse_http_effect_or_fail(
+    let ctx = HttpDriverContext {
         shared,
         wake,
         events,
         generation,
-        effect,
-        HttpMethod::Post,
-        "POST",
-    ) else {
+    };
+    let Some((request, max_bytes, method_label)) =
+        parse_http_effect_or_fail(&ctx, effect, HttpMethod::Post, "POST")
+    else {
         return;
     };
     events.push(NativePushEvent::HttpMetricStart {
@@ -295,18 +311,17 @@ pub(crate) fn spawn_logout_http_detached(
     });
     let Some(port) = http_port else {
         enqueue_immediate_http_error(
-            shared,
-            wake,
-            events,
-            generation,
-            effect.request_id,
-            request.method,
-            method_label,
-            request.url,
-            PortError::InvalidInput(
-                "Native sync HTTP origin is not configured; call SyncInit or pass apiOrigin."
-                    .to_owned(),
-            ),
+            &ctx,
+            ImmediateHttpError {
+                request_id: effect.request_id,
+                method: request.method,
+                method_label,
+                url: request.url,
+                err: PortError::InvalidInput(
+                    "Native sync HTTP origin is not configured; call SyncInit or pass apiOrigin."
+                        .to_owned(),
+                ),
+            },
         );
         return;
     };
@@ -338,39 +353,38 @@ pub(crate) fn spawn_logout_http_detached(
         })
     {
         enqueue_immediate_http_error(
-            shared,
-            wake,
-            events,
-            generation,
-            req_id,
-            method_fallback,
-            method_label,
-            url_fallback,
-            PortError::Network(format!("Failed to spawn logout HTTP thread: {err}")),
+            &ctx,
+            ImmediateHttpError {
+                request_id: req_id,
+                method: method_fallback,
+                method_label,
+                url: url_fallback,
+                err: PortError::Network(format!("Failed to spawn logout HTTP thread: {err}")),
+            },
         );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn launch_http_worker_thread(
-    active_counter: &Arc<std::sync::atomic::AtomicUsize>,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    http_port: Arc<NativeHttpPort>,
-    request: tearleads_client::ports::HttpRequest,
-    max_bytes: usize,
-    generation: u64,
-    req_id: u64,
-    method_label: &'static str,
-    cancel: Arc<AtomicBool>,
+    active_counter: &Arc<AtomicUsize>,
+    ctx: &HttpDriverContext<'_>,
+    launch: HttpWorkerLaunch,
 ) {
+    let HttpWorkerLaunch {
+        http_port,
+        request,
+        max_bytes,
+        req_id,
+        method_label,
+        cancel,
+    } = launch;
     let url_fallback = request.url.clone();
     let method_fallback = request.method;
     let counter_guard = WorkerCounterGuard(Arc::clone(active_counter));
-    let worker_shared = Arc::clone(shared);
-    let worker_wake = Arc::clone(wake);
-    let worker_events = events.clone();
+    let worker_shared = Arc::clone(ctx.shared);
+    let worker_wake = Arc::clone(ctx.wake);
+    let worker_events = ctx.events.clone();
+    let generation = ctx.generation;
     let spawn_res = thread::Builder::new()
         .name(format!("tearleads-http-{req_id}"))
         .spawn(move || {
@@ -394,19 +408,18 @@ fn launch_http_worker_thread(
             guard.complete(result);
         });
     if let Err(err) = spawn_res {
-        if let Ok(mut guard) = shared.lock() {
+        if let Ok(mut guard) = ctx.shared.lock() {
             guard.in_flight_http.remove(&req_id);
         }
         enqueue_immediate_http_error(
-            shared,
-            wake,
-            events,
-            generation,
-            req_id,
-            method_fallback,
-            method_label,
-            url_fallback,
-            PortError::Network(format!("Failed to spawn HTTP worker thread: {err}")),
+            ctx,
+            ImmediateHttpError {
+                request_id: req_id,
+                method: method_fallback,
+                method_label,
+                url: url_fallback,
+                err: PortError::Network(format!("Failed to spawn HTTP worker thread: {err}")),
+            },
         );
     }
 }
@@ -427,30 +440,26 @@ pub(crate) fn emit_cancelled_metric(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn enqueue_immediate_http_error(
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    generation: u64,
-    request_id: u64,
-    method: HttpMethod,
-    method_label: &'static str,
-    url: String,
-    err: PortError,
-) {
-    let Ok(mut guard) = shared.lock() else {
-        emit_cancelled_metric(events, request_id, method_label, url);
+fn enqueue_immediate_http_error(ctx: &HttpDriverContext<'_>, failure: ImmediateHttpError) {
+    let ImmediateHttpError {
+        request_id,
+        method,
+        method_label,
+        url,
+        err,
+    } = failure;
+    let Ok(mut guard) = ctx.shared.lock() else {
+        emit_cancelled_metric(ctx.events, request_id, method_label, url);
         return;
     };
-    if guard.shutdown || guard.generation != generation {
-        emit_cancelled_metric(events, request_id, method_label, url);
+    if guard.shutdown || guard.generation != ctx.generation {
+        emit_cancelled_metric(ctx.events, request_id, method_label, url);
         return;
     }
     let cancel = Arc::new(AtomicBool::new(false));
     guard.in_flight_http.insert(request_id, Arc::clone(&cancel));
     guard.completed_http.push_back(CompletedHttp {
-        generation,
+        generation: ctx.generation,
         request_id,
         method,
         method_label,
@@ -458,5 +467,5 @@ fn enqueue_immediate_http_error(
         cancel,
         result: Err(err),
     });
-    wake.notify_all();
+    ctx.wake.notify_all();
 }

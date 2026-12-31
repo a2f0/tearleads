@@ -20,17 +20,28 @@ use super::cold_start::{BgHttpDone, BgInbox, BgWsDialDone, ColdStartParams, Cold
 use super::http::WorkerCounterGuard;
 use super::ws_state::{MAX_WS_FRAMES_PER_POLL, PanicFallback, WsTransportState};
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_bg_http_worker(
-    port: Arc<NativeHttpPort>,
-    cancel: Arc<AtomicBool>,
-    inbox: Arc<Mutex<BgInbox>>,
-    wake: Arc<Condvar>,
-    active_counter: Arc<AtomicUsize>,
-    request: HttpRequest,
-    max_bytes: usize,
-    req_id: u64,
-) {
+pub(crate) struct BgHttpWorkerJob {
+    pub(crate) port: Arc<NativeHttpPort>,
+    pub(crate) cancel: Arc<AtomicBool>,
+    pub(crate) inbox: Arc<Mutex<BgInbox>>,
+    pub(crate) wake: Arc<Condvar>,
+    pub(crate) active_counter: Arc<AtomicUsize>,
+    pub(crate) request: HttpRequest,
+    pub(crate) max_bytes: usize,
+    pub(crate) req_id: u64,
+}
+
+pub(crate) fn spawn_bg_http_worker(job: BgHttpWorkerJob) {
+    let BgHttpWorkerJob {
+        port,
+        cancel,
+        inbox,
+        wake,
+        active_counter,
+        request,
+        max_bytes,
+        req_id,
+    } = job;
     let counter_guard = WorkerCounterGuard(active_counter);
     let err_inbox = Arc::clone(&inbox);
     let err_wake = Arc::clone(&wake);

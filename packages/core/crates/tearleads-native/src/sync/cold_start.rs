@@ -20,8 +20,8 @@ use super::background::{
     has_pending_local_intents, list_revisions, status_is_idle,
 };
 use super::cold_start_pump::{
-    bootstrap_cold_start, deliver_simple_status, pump_cold_start_events, spawn_bg_http_worker,
-    spawn_bg_ws_worker,
+    BgHttpWorkerJob, bootstrap_cold_start, deliver_simple_status, pump_cold_start_events,
+    spawn_bg_http_worker, spawn_bg_ws_worker,
 };
 use super::handle_mode::BackgroundRunGuard;
 use super::http::MAX_CONCURRENT_HTTP_WORKERS;
@@ -250,16 +250,16 @@ impl ColdStartRunner {
             }
             return;
         }
-        spawn_bg_http_worker(
-            Arc::clone(&self.http_port),
-            Arc::clone(&self.cancel),
-            Arc::clone(&self.inbox),
-            Arc::clone(&self.wake),
+        spawn_bg_http_worker(BgHttpWorkerJob {
+            port: Arc::clone(&self.http_port),
+            cancel: Arc::clone(&self.cancel),
+            inbox: Arc::clone(&self.inbox),
+            wake: Arc::clone(&self.wake),
             active_counter,
             request,
             max_bytes,
             req_id,
-        );
+        });
     }
 
     fn spawn_ws(&mut self, url: String) {
