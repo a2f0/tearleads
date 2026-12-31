@@ -43,14 +43,11 @@ export const localNode = (id: string, slot: Slot) =>
   systemNode({ id, slot, status: "local-only" });
 export const accountNode = (id: string, slot: Slot) =>
   systemNode({ id, slot, status: "synced" });
-/** A listed folder whose metadata, and so its name, has not downloaded. */
-export const unnamedAccountNode = (id: string, slot: Slot) =>
-  systemNode({ id, metadataReady: false, name: "", slot, status: "synced" });
 
 /**
  * The Contacts definition of an install. One that holds the root key derives
  * both slots once it has its keys (`current: "v2"`, the default) and only the
- * earlier one before (`"v1"`); a paired install derives v2 alone.
+ * pre-enrollment one before (`"v1"`); a paired install derives v2 alone.
  */
 export function contactsSpec(
   install: "seedBacked" | "paired" = "seedBacked",
@@ -60,7 +57,7 @@ export function contactsSpec(
     icon: "theme:address-book",
     kind: "contacts",
     ...(install === "seedBacked" && current === "v2"
-      ? { legacySystemSlots: [V1_SLOT] }
+      ? { preEnrollmentSystemSlots: [V1_SLOT] }
       : {}),
     name: "Contacts",
     provisionedAtOrganizationCreation: false,

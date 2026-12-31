@@ -228,11 +228,11 @@ under a kept root), a taken slot is never posted twice, and the create settles.
 See the [mapping](./local-trust/SystemSlotFold.md).
 
 [`local-trust/SystemSlotVersions.tla`](./local-trust/SystemSlotVersions.tla)
-models one system folder whose slot an account's installs derive in two
-versions: an install lists the account root before it makes or uploads the
-folder, a paired install waits for a listed folder's name, every install
-uploads the current slot only, and installs that race the account's first
-folder still end in its one folder. See the
+models Contacts across pre-enrollment first launch and enrolled installs: a
+first launch may hold a local-only pre-enrollment copy, every enrolled install
+uploads the current v2 slot only (upgrading any pre-enrollment copy in place),
+and installs that race the account's first folder still converge on its one
+folder. See the
 [mapping](./local-trust/SystemSlotVersions.md).
 
 [`local-trust/authoring/ContainerMoveReplay.tla`](./local-trust/authoring/ContainerMoveReplay.tla)

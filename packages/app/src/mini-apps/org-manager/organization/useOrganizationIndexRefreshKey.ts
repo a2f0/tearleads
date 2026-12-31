@@ -44,19 +44,19 @@ export function useOrganizationIndexRefreshKey(input: {
   );
 
   useEffect(() => {
-    const unsubLegacy = input.tearleads.documents.subscribe((document) => {
+    const unsubDocuments = input.tearleads.documents.subscribe((document) => {
       if (document.documentKind === ORGANIZATION_PROFILE_DOCUMENT_KIND) {
         bumpProfileRevision();
       }
     });
-    if (!engineClient) return unsubLegacy;
+    if (!engineClient) return unsubDocuments;
     const unsubEngine = subscribeEngineSliceUpdates(
       engineClient,
       "explorer",
       bumpProfileRevision,
     );
     return () => {
-      unsubLegacy();
+      unsubDocuments();
       unsubEngine();
     };
   }, [engineClient, input.scopeKey, input.tearleads]);

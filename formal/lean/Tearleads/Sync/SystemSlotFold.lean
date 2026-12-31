@@ -311,16 +311,12 @@ def validateOnlineContactsKeyLen (keyLen : Nat) : Bool :=
   keyLen == mlKem1024SecretKeyBytes
 
 /-- Mirrors `select_contacts_existing_container` in `adopt_decisions.rs`:
-checks legacy v1 first and then current v2 (`allUserSystemContainerSlots` parity). -/
+checks current v2 first and falls back to pre-enrollment v1 (`allUserSystemContainerSlots` parity). -/
 def selectContactsExisting
     (children : List LocalContainerRow) (v1Slot : Nat) (v2Slot : Option Nat) : Option Nat :=
-  match children.find? (fun c => c.systemSlot == some v1Slot) with
+  match v2Slot.bind (fun s2 => children.find? (fun c => c.systemSlot == some s2)) with
   | some c => some c.id
-  | none =>
-    match v2Slot with
-    | none => none
-    | some s2 =>
-      (children.find? (fun c => c.systemSlot == some s2)).map (·.id)
+  | none => (children.find? (fun c => c.systemSlot == some v1Slot)).map (·.id)
 
 /-- Online Contacts seeding accepts only an exact 3168-byte ML-KEM-1024 epoch-1 key. -/
 theorem validateOnlineContactsKeyLen_iff (n : Nat) :
@@ -331,23 +327,24 @@ theorem validateOnlineContactsKeyLen_iff (n : Nat) :
 theorem validateOnlineContactsKeyLen_zero_refused :
     validateOnlineContactsKeyLen 0 = false := rfl
 
-/-- When a legacy v1 Contacts folder already exists under the root, it is reused
-first regardless of whether a v2 slot is provided. -/
-theorem selectContactsExisting_prefers_v1
-    (children : List LocalContainerRow) (c1 : LocalContainerRow)
-    (v1Slot : Nat) (v2Slot : Option Nat)
-    (hV1 : children.find? (fun c => c.systemSlot == some v1Slot) = some c1) :
-    selectContactsExisting children v1Slot v2Slot = some c1.id := by
-  simp [selectContactsExisting, hV1]
-
-/-- When no v1 Contacts folder exists and a v2 folder exists, v2 is selected. -/
-theorem selectContactsExisting_selects_v2
+/-- When a current v2 Contacts folder already exists under the root, it is
+selected first even if a pre-enrollment v1 copy also exists. -/
+theorem selectContactsExisting_prefers_v2
     (children : List LocalContainerRow) (c2 : LocalContainerRow)
     (v1Slot v2Slot : Nat)
-    (hNoV1 : children.find? (fun c => c.systemSlot == some v1Slot) = none)
     (hV2 : children.find? (fun c => c.systemSlot == some v2Slot) = some c2) :
     selectContactsExisting children v1Slot (some v2Slot) = some c2.id := by
-  simp [selectContactsExisting, hNoV1, hV2]
+  simp [selectContactsExisting, hV2]
+
+/-- When no v2 Contacts folder exists (or v2 is absent offline) and a
+pre-enrollment v1 folder exists, v1 is selected. -/
+theorem selectContactsExisting_falls_back_to_v1
+    (children : List LocalContainerRow) (c1 : LocalContainerRow)
+    (v1Slot : Nat) (v2Slot : Option Nat)
+    (hNoV2 : v2Slot.bind (fun s2 => children.find? (fun c => c.systemSlot == some s2)) = none)
+    (hV1 : children.find? (fun c => c.systemSlot == some v1Slot) = some c1) :
+    selectContactsExisting children v1Slot v2Slot = some c1.id := by
+  simp [selectContactsExisting, hNoV2, hV1]
 
 /-- info: 'Tearleads.Sync.verifyRootTarget_wrong_path_len' depends on axioms: [propext] -/
 #guard_msgs in
@@ -417,12 +414,12 @@ theorem selectContactsExisting_selects_v2
 #guard_msgs in
 #print axioms validateOnlineContactsKeyLen_zero_refused
 
-/-- info: 'Tearleads.Sync.selectContactsExisting_prefers_v1' depends on axioms: [propext] -/
+/-- info: 'Tearleads.Sync.selectContactsExisting_prefers_v2' depends on axioms: [propext] -/
 #guard_msgs in
-#print axioms selectContactsExisting_prefers_v1
+#print axioms selectContactsExisting_prefers_v2
 
-/-- info: 'Tearleads.Sync.selectContactsExisting_selects_v2' depends on axioms: [propext] -/
+/-- info: 'Tearleads.Sync.selectContactsExisting_falls_back_to_v1' depends on axioms: [propext] -/
 #guard_msgs in
-#print axioms selectContactsExisting_selects_v2
+#print axioms selectContactsExisting_falls_back_to_v1
 
 end Tearleads.Sync

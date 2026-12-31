@@ -14,36 +14,27 @@ function useExplorerEngineSlice(
 }
 
 /**
- * Projects a ready Rust `"explorer"` slice into `ContainerNode` entries,
- * overlaying metadata from `legacyNodes` when present.
+ * Projects a ready Rust `"explorer"` slice into `ContainerNode` entries.
  */
 export function useProjectEngineExplorerNodes(
   engineSlice: EngineSliceView<"explorer"> | null,
-  legacyNodes: ReadonlyArray<ContainerNode>,
 ): ReadonlyArray<ContainerNode> | null {
-  const legacyNodesById = useMemo(
-    () => new Map(legacyNodes.map((node) => [node.id, node])),
-    [legacyNodes],
-  );
   return useMemo(
     () =>
       engineSlice?.status === "ready"
-        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers, {
-            legacyNodesById,
-          })
+        ? mapEngineContainersToExplorerNodes(engineSlice.state.containers)
         : null,
-    [engineSlice, legacyNodesById],
+    [engineSlice],
   );
 }
 
 /**
  * Subscribes to the cross-organization Rust `"explorer"` slice and projects
- * its ready containers against `legacyNodes`. Shared by `ExplorerProvider` and
+ * its ready containers. Shared by `ExplorerProvider` and
  * `useExplorerVisibleContainerIds` so both read the same container set.
  */
 export function useExplorerEngineNodes(
   containerId: string | null | undefined,
-  legacyNodes: ReadonlyArray<ContainerNode>,
 ): {
   readonly engineNodes: ReadonlyArray<ContainerNode> | null;
   readonly engineSlice: EngineSliceView<"explorer"> | null;
@@ -56,6 +47,6 @@ export function useExplorerEngineNodes(
     [containerId],
   );
   const engineSlice = useExplorerEngineSlice(explorerSliceParams);
-  const engineNodes = useProjectEngineExplorerNodes(engineSlice, legacyNodes);
+  const engineNodes = useProjectEngineExplorerNodes(engineSlice);
   return { engineNodes, engineSlice };
 }

@@ -15,17 +15,24 @@ use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent
 use tearleads_client::repos::documents::{get_document, list_document_container_links};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use tearleads_client::repos::intents::{
+    LocalIntentLane, LocalIntentSyncStatus, upsert_local_intent,
+};
 
 use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{read_raw_structured_fields, read_seed_tag};
 use crate::crdt::{decode_base64, import_update_slice};
+use crate::editing::{
+    EnsureSystemContainerAction, EnsureSystemContainerInput, ensure_system_container,
+};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
-use crate::test_support::{FixedClock, TempTestDir, open_chacha_db, seed_container};
+use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 use super::SeedError;
 use super::deterministic::{
-    derive_organization_trash_system_slot, derive_stable_document_id, seed_folder_id, seed_local_id,
+    CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
+    derive_contacts_system_slot_v2, derive_organization_trash_system_slot,
+    derive_stable_document_id, seed_folder_id, seed_local_id,
 };
 use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity_local};
 use super::spec::{MemoryAssetSource, load_continuity_assets};
@@ -253,14 +260,26 @@ fn assert_device_first_doc_and_placement_state(
 #[test]
 fn device_first_sync_queues_container_creates_unsynced_docs_pending_attachments_and_placements() {
     let (mut h, key) = V9LocalHarness::root_only("seed-device-first", "device-first.db", 104, 62);
+    let epoch1_key = [0x77_u8; 32];
+    let expected_v2_slot = derive_contacts_system_slot_v2(&epoch1_key).unwrap();
 
     let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
     seed_offline_container(&mut h.db, &family_id, "org-1", Some("root-1"), "Family");
 
     let mut src = build_v9_showcase_source();
-    let report = h.seed(&mut src, &v9_local_input(&key, "dev-seed-1"));
+    let mut input = v9_local_input(&key, "dev-seed-1");
+    input.epoch1_user_encryption_secret_key = Some(&epoch1_key);
+    let report = h.seed(&mut src, &input);
     assert_eq!(report.folders_existing, 1);
     assert_eq!(report.folders_created, 1);
+
+    let contacts = get_container(&mut h.db, &report.contacts_container_id)
+        .unwrap()
+        .expect("Contacts container");
+    assert_eq!(
+        contacts.system_slot.as_deref(),
+        Some(expected_v2_slot.as_str())
+    );
 
     let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
     let trash_slot = derive_organization_trash_system_slot("org-1");
@@ -295,9 +314,140 @@ fn device_first_sync_queues_container_creates_unsynced_docs_pending_attachments_
         &mom_id,
     );
 
-    let verified = h.verify(&mut src, &v9_verify_input(&key));
+    let mut verify_in = v9_verify_input(&key);
+    verify_in.epoch1_user_encryption_secret_key = Some(&epoch1_key);
+    let verified = h.verify(&mut src, &verify_in);
     assert_eq!(verified.documents_verified, 9);
     assert_eq!(verified.folders_verified, 2);
+}
+
+#[test]
+fn device_first_sync_upgrades_unqueued_v1_contacts_copy_and_preserves_queued_v1_slot() {
+    for pre_queued in [false, true] {
+        let tag = if pre_queued { "queued" } else { "unqueued" };
+        let (mut h, key) = V9LocalHarness::root_only(
+            &format!("seed-{tag}-v1"),
+            &format!("{tag}-v1.db"),
+            if pre_queued { 110 } else { 108 },
+            if pre_queued { 67 } else { 65 },
+        );
+        let v1_slot = derive_contacts_system_slot_v1(&key).unwrap();
+        let epoch1_key = [0x88_u8; 32];
+        let v2_slot = derive_contacts_system_slot_v2(&epoch1_key).unwrap();
+
+        let copy_id = format!("local-{tag}-v1-contacts");
+        seed_offline_container(&mut h.db, &copy_id, "org-1", Some("root-1"), "Contacts");
+        let _ =
+            h.db.exec(&SqlQuery {
+                sql: r#"UPDATE "containers" SET system_slot = ?2 WHERE id = ?1"#.to_owned(),
+                bindings: vec![
+                    SqlValue::Text(copy_id.clone()),
+                    SqlValue::Text(v1_slot.clone()),
+                ],
+            })
+            .unwrap();
+        if pre_queued {
+            let queued = crate::editing::container_move::build_create_intent(
+                "existing-v1-create".to_owned(),
+                &copy_id,
+                "root-1",
+                false,
+                "2026-04-01T00:00:00.000Z",
+            );
+            upsert_local_intent(&mut h.db, &queued).unwrap();
+        }
+
+        let mut src = minimal_file_with_attachment_source();
+        let peer_seed = format!("dev-{tag}-v1");
+        let mut input = v9_local_input(&key, &peer_seed);
+        input.epoch1_user_encryption_secret_key = Some(&epoch1_key);
+        let report = h.seed(&mut src, &input);
+        assert_eq!(report.contacts_container_id, copy_id);
+
+        let contacts = get_container(&mut h.db, &copy_id)
+            .unwrap()
+            .expect("Contacts container");
+        let expected_slot = if pre_queued { &v1_slot } else { &v2_slot };
+        assert_eq!(
+            contacts.system_slot.as_deref(),
+            Some(expected_slot.as_str())
+        );
+        let intent = get_local_intent(&mut h.db, LocalIntentLane::ContainerCreate, &copy_id)
+            .unwrap()
+            .expect("Contacts must have a pending container.create intent");
+        assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
+    }
+}
+
+#[test]
+fn signed_out_device_first_seed_defers_v1_contacts_create_until_v2_promotion() {
+    let (mut h, key) = V9LocalHarness::root_only("seed-defer-v1", "defer-v1.db", 109, 66);
+    let v1_slot = derive_contacts_system_slot_v1(&key).unwrap();
+    let epoch1_key = [0x99_u8; 32];
+    let v2_slot = derive_contacts_system_slot_v2(&epoch1_key).unwrap();
+
+    let mut src = minimal_file_with_attachment_source();
+    let report = h.seed(&mut src, &v9_local_input(&key, "dev-signed-out"));
+
+    let contacts = get_container(&mut h.db, &report.contacts_container_id)
+        .unwrap()
+        .expect("v1 Contacts container");
+    assert_eq!(contacts.system_slot.as_deref(), Some(v1_slot.as_str()));
+    assert!(
+        get_local_intent(
+            &mut h.db,
+            LocalIntentLane::ContainerCreate,
+            &report.contacts_container_id,
+        )
+        .unwrap()
+        .is_none(),
+        "signed-out v1 Contacts must stay local-only until promoted to v2"
+    );
+    let garage_id = seed_folder_id(&key, "root-1", "Garage").unwrap();
+    assert!(
+        get_local_intent(&mut h.db, LocalIntentLane::ContainerCreate, &garage_id)
+            .unwrap()
+            .is_some(),
+        "ordinary folders still queue container.create intents"
+    );
+
+    // Once enrolled with epoch-1 user encryption key, ensure_system_container
+    // upgrades that exact local v1 copy to v2 in place and queues its upload.
+    let mut rng = TestRng(77);
+    let promoted = ensure_system_container(
+        &mut h.db,
+        &mut rng,
+        &EnsureSystemContainerInput {
+            parent_id: "root-1",
+            organization_id: "org-1",
+            system_slot: &v2_slot,
+            local_copy_id: Some(&report.contacts_container_id),
+            name: CONTACTS_CONTAINER_NAME,
+            icon: Some(CONTACTS_CONTAINER_ICON),
+            defer_remote_sync: false,
+            promote_local_only: true,
+            await_parent_listing: false,
+            runtime_seed: "dev-signed-out",
+            user_id: Some("user-maya"),
+            now_iso: "2026-04-01T00:05:00.000Z",
+        },
+    )
+    .unwrap();
+    assert_eq!(promoted.container.id, report.contacts_container_id);
+    assert_eq!(promoted.action, EnsureSystemContainerAction::Promoted);
+    assert!(promoted.intent_enqueued);
+    let upgraded = get_container(&mut h.db, &report.contacts_container_id)
+        .unwrap()
+        .expect("promoted Contacts container");
+    assert_eq!(upgraded.system_slot.as_deref(), Some(v2_slot.as_str()));
+    let intent = get_local_intent(
+        &mut h.db,
+        LocalIntentLane::ContainerCreate,
+        &report.contacts_container_id,
+    )
+    .unwrap()
+    .expect("promoted v2 Contacts must now queue a container.create intent");
+    assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
 }
 
 #[test]

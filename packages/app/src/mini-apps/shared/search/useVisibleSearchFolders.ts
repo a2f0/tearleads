@@ -55,12 +55,7 @@ export function useVisibleSearchFolders(
   const scopeKey = appData.state.domainScope;
   const { containerStore } = useOptionalDeviceFirstContainerContents();
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
-  const isPersonalOrganization = appData.auth.isAuthenticated
-    ? appData.auth.organizationId !== null &&
-      appData.auth.organizationId === appData.auth.defaultOrganizationId
-    : true;
   const provisioning = useExplorerSystemProvisioning({
-    isPersonalOrganization,
     logError: appData.util.logError,
     nodes: containerSnapshot.nodes,
     organizationId: appData.auth.organizationId,

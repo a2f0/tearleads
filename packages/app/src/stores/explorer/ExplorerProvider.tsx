@@ -42,10 +42,7 @@ import {
   useExplorerEngineNodes,
   useProjectEngineExplorerNodes,
 } from "./useExplorerEngineSlice";
-import {
-  isPersonalOrganizationAuth,
-  useExplorerSystemProvisioning,
-} from "./useExplorerSystemProvisioning";
+import { useExplorerSystemProvisioning } from "./useExplorerSystemProvisioning";
 
 export {
   canProvisionExplorerSystemContainers,
@@ -59,7 +56,6 @@ interface ExplorerContextModel {
   currentOrganizationId: string | null;
   currentRootContainerId: string | null;
   engineSlice?: EngineSliceView<"explorer"> | null | undefined;
-  fallbackNodes?: ReadonlyArray<ContainerNode> | undefined;
   logError: (message: string | Error, cause?: unknown) => void;
   reconciler: ReconciliationService;
   store: ContainerContentsStore;
@@ -76,7 +72,7 @@ interface ExplorerContextValue extends ContainerContentsContextValue {
   contactsSystemSlot: ContainerSystemSlot | null;
   /**
    * Live SQLite-backed Rust `"explorer"` ViewModel slice when `EngineProvider`
-   * has an open `EngineClient`, or `null` when running in legacy mode.
+   * has an open `EngineClient`, or `null` while the engine is closed.
    */
   engineSlice: EngineSliceView<"explorer"> | null;
   ensureTrashContainer: () => Promise<ContainerNode | null>;
@@ -204,19 +200,14 @@ function useExplorerStoreAndSlice() {
     engineClient,
     store,
   ]);
-  const legacySnapshot = useTearleadsExternalStoreSnapshot(
-    deviceFirst.containerStore,
-  );
   const storeSnapshot = useTearleadsExternalStoreSnapshot(store);
   const { engineNodes, engineSlice } = useExplorerEngineNodes(
     deviceFirst.runtime.state.containerId,
-    legacySnapshot.nodes,
   );
   return {
     activeNodes: engineNodes ?? storeSnapshot.nodes,
     deviceFirst,
     engineSlice,
-    fallbackNodes: legacySnapshot.nodes,
     store,
   };
 }
@@ -226,14 +217,12 @@ export function ExplorerProvider({
   showBuiltInSystemContainers = false,
 }: PropsWithChildren<{ showBuiltInSystemContainers?: boolean }>) {
   const tearleads = useTearleads();
-  const { activeNodes, deviceFirst, engineSlice, fallbackNodes, store } =
+  const { activeNodes, deviceFirst, engineSlice, store } =
     useExplorerStoreAndSlice();
   const { reconciler, runtime, view } = deviceFirst;
   // System folders are made under this root, so they are looked up there too.
   const rootContainerId = runtime.state.documentContainerId ?? null;
-  const isPersonalOrganization = isPersonalOrganizationAuth(runtime.auth);
   const provisioning = useExplorerSystemProvisioning({
-    isPersonalOrganization,
     nodes: activeNodes,
     organizationId: runtime.auth.organizationId,
     rootContainerId,
@@ -246,7 +235,6 @@ export function ExplorerProvider({
       currentOrganizationId: runtime.auth.organizationId,
       currentRootContainerId: rootContainerId,
       engineSlice,
-      fallbackNodes,
       logError: tearleads.logError,
       reconciler,
       store,
@@ -254,7 +242,6 @@ export function ExplorerProvider({
     }),
     [
       engineSlice,
-      fallbackNodes,
       provisioning,
       reconciler,
       rootContainerId,
@@ -338,7 +325,6 @@ export function useExplorer(): ExplorerContextValue {
   const snapshot = useTearleadsExternalStoreSnapshot(context.store);
   const engineNodes = useProjectEngineExplorerNodes(
     context.engineSlice ?? null,
-    context.fallbackNodes ?? snapshot.nodes,
   );
   const sourceNodes = engineNodes ?? snapshot.nodes;
   const ready = engineNodes !== null ? true : snapshot.ready;

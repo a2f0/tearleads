@@ -21,10 +21,10 @@ export function useDomainDocumentQueries(
   const engineClient = useIdentityEngineClient();
 
   return useMemo(() => {
-    const legacyQueries = containerContents.documentQueries();
+    const idleQueries = containerContents.documentQueries();
     return engineClient
-      ? createEngineDocumentQueries(engineClient, legacyQueries, logError)
-      : legacyQueries;
+      ? createEngineDocumentQueries(engineClient, logError)
+      : idleQueries;
     // Deliberately narrower than useRuntimeScopedMemo: rebuilding this handle's
     // watcher performs an immediate orphan-visibility scan outside the throttle,
     // so unrelated runtime notifications must not rotate it.

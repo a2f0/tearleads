@@ -39,16 +39,32 @@ function resolvePrecomputedContactsV2Slot(
 function shouldReadEngineEnrollment(input: {
   readonly apiBaseUrl: string | null | undefined;
   readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
-  readonly hasSeedlessEngineIdentity: boolean;
+  readonly epoch1UserEncryptionSecretKey: Uint8Array | null;
   readonly isAuthenticated: boolean;
+  readonly signingFingerprint: string | null | undefined;
+  readonly signingPrivateKey: Uint8Array | null;
   readonly userId: string | null | undefined;
 }): boolean {
-  return Boolean(
-    input.engineClient &&
-      input.apiBaseUrl &&
-      ((input.isAuthenticated && input.userId) ||
-        input.hasSeedlessEngineIdentity),
+  if (!input.engineClient || !input.apiBaseUrl) return false;
+  if (input.isAuthenticated && input.userId) return true;
+  // Seedless paired/recovered installs hold no root private key in JS, so the
+  // persisted engine enrollment is their sole source for Contacts v2 offline.
+  const hasSeedlessEngineIdentity = Boolean(
+    !input.signingPrivateKey &&
+      !input.epoch1UserEncryptionSecretKey &&
+      input.signingFingerprint,
   );
+  // Read persisted enrollment while signed out without a bound userId so
+  // offline/logged-out enrolled installs keep v2 Contacts, while avoiding a
+  // mid-registration (`!isAuthenticated && userId`) pre-read that would fire
+  // Contacts promotion before sign-in commits and realtime ack arrives.
+  const hasUnboundOfflineIdentity = Boolean(
+    !input.userId &&
+      (input.signingFingerprint ||
+        input.signingPrivateKey ||
+        input.epoch1UserEncryptionSecretKey),
+  );
+  return hasSeedlessEngineIdentity || hasUnboundOfflineIdentity;
 }
 
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
@@ -62,24 +78,19 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
     runtime.crypto.userEncryptionSecretKeys?.at(-1) ?? null;
   const signingPrivateKey =
     runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
-  // Seedless paired/recovered devices hold no root private key in JS, so the
-  // persisted engine enrollment is their sole source for Contacts v2 even while
-  // offline or restoring session state.
-  const hasSeedlessEngineIdentity = Boolean(
-    !signingPrivateKey &&
-      !epoch1UserEncryptionSecretKey &&
-      runtime.crypto.signingFingerprint,
-  );
-  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
-    allowAnyUser: hasSeedlessEngineIdentity,
+  const enrollmentEnabled = shouldReadEngineEnrollment({
     apiBaseUrl: hostConfig?.apiBaseUrl,
-    enabled: shouldReadEngineEnrollment({
-      apiBaseUrl: hostConfig?.apiBaseUrl,
-      engineClient,
-      hasSeedlessEngineIdentity,
-      isAuthenticated: runtime.auth.isAuthenticated,
-      userId: runtime.auth.userId,
-    }),
+    engineClient,
+    epoch1UserEncryptionSecretKey,
+    isAuthenticated: runtime.auth.isAuthenticated,
+    signingFingerprint: runtime.crypto.signingFingerprint,
+    signingPrivateKey,
+    userId: runtime.auth.userId,
+  });
+  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
+    allowAnyUser: !runtime.auth.userId,
+    apiBaseUrl: hostConfig?.apiBaseUrl,
+    enabled: enrollmentEnabled,
     engineClient,
     userId: runtime.auth.userId,
   });
@@ -92,13 +103,14 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const effectiveRootContainerId = organizationId
     ? null
     : (runtime.state.documentContainerId ?? null);
-  const awaitingEngineEnrollment =
-    Boolean(
-      engineClient &&
-        hostConfig?.apiBaseUrl &&
-        runtime.auth.isAuthenticated &&
-        runtime.auth.userId,
-    ) && !enrollmentLoaded;
+  const awaitingEngineEnrollment = enrollmentEnabled && !enrollmentLoaded;
+  // Once a v2 source is present, `deriveUserSystemContainers` ignores
+  // `isAuthenticated`, so omit auth flips from the scope to avoid flashing
+  // EMPTY and needlessly re-deriving across login/logout transitions.
+  const effectiveIsAuthenticated =
+    precomputedContactsV2Slot || epoch1UserEncryptionSecretKey
+      ? false
+      : runtime.auth.isAuthenticated;
   const scope = useMemo(
     () =>
       !awaitingEngineEnrollment &&
@@ -107,6 +119,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
         signingPrivateKey)
         ? {
             epoch1UserEncryptionSecretKey,
+            isAuthenticated: effectiveIsAuthenticated,
             organizationId,
             precomputedContactsV2Slot,
             rootContainerId: effectiveRootContainerId,
@@ -115,6 +128,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
         : null,
     [
       awaitingEngineEnrollment,
+      effectiveIsAuthenticated,
       effectiveRootContainerId,
       epoch1UserEncryptionSecretKey,
       organizationId,

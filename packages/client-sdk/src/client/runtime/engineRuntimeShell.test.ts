@@ -310,7 +310,7 @@ describe("createEngineRuntimeShell retired twoFactor facade", () => {
       ];
       for (const [method, invoke] of cases) {
         await expect(invoke()).rejects.toThrow(
-          `Legacy Tearleads.twoFactor.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`,
+          `Tearleads.twoFactor.${method}() is unavailable on the idle runtime shell; dispatch via EngineClient instead.`,
         );
       }
     } finally {

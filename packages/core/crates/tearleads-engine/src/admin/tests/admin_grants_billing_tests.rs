@@ -151,7 +151,7 @@ fn assert_memberships_and_leave_requests(
     user: &TestIdentityKeys,
 ) {
     let list = list_organization_memberships(client).unwrap();
-    assert_eq!(list.revision.as_deref(), Some("rev-9"));
+    assert_eq!(list.revision, "rev-9");
     assert_eq!(list.memberships.len(), 1);
     let updated = update_organization_membership(client, ORG_ID, true).unwrap();
     assert!(updated.sync_paused);
@@ -192,6 +192,25 @@ fn assert_memberships_and_leave_requests(
     assert_eq!(filed.leave_requested_at.as_deref(), Some(NOW_ISO));
     let withdrawn = withdraw_organization_leave_request(client, ORG_ID).unwrap();
     assert!(withdrawn.leave_requested_at.is_none());
+}
+
+#[test]
+fn list_organization_memberships_rejects_missing_or_empty_revision() {
+    let clock = FixedClock(1_765_000_000_000);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &json!({ "memberships": [] })),
+        json_resp(200, &json!({ "memberships": [], "revision": "" })),
+    ]);
+    let mut client = admin_client(&mut http, &clock);
+
+    assert!(matches!(
+        list_organization_memberships(&mut client),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        list_organization_memberships(&mut client),
+        Err(SyncError::Protocol(_))
+    ));
 }
 
 #[cfg(feature = "billing")]

@@ -23,7 +23,7 @@ import type { TwoFactor } from "./client/twoFactor";
 import type { DomainScope } from "./data/shared/domainScope";
 import type { Runtime } from "./workflows/shared/shellRuntimeTypes";
 
-/** Public host surface shared by legacy `Tearleads` and `createEngineRuntimeShell`. */
+/** Public host surface implemented by `createEngineRuntimeShell` and engine harnesses. */
 export interface Tearleads {
   readonly apiRequests: ApiRequestMetrics;
   readonly apiVersion: ApiVersion;

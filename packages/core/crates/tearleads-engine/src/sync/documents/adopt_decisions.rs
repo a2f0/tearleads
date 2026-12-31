@@ -216,23 +216,24 @@ pub fn is_foldable_local_system_copy(
                 && local.parent_id.as_deref() == Some(remote_root_id)))
 }
 
-/// Pure selection over a root's child containers, checking legacy v1 first and
-/// then current v2 (`allUserSystemContainerSlots` parity).
+/// Pure selection over a root's child containers, checking current v2 first
+/// and falling back to pre-enrollment v1 (`allUserSystemContainerSlots` parity).
 #[must_use]
 pub fn select_contacts_existing_container(
     children: &[ContainerRecord],
     v1_slot: &str,
     v2_slot: Option<&str>,
 ) -> Option<String> {
-    children
-        .iter()
-        .find(|c| c.system_slot.as_deref() == Some(v1_slot))
+    v2_slot
+        .and_then(|s2| {
+            children
+                .iter()
+                .find(|c| c.system_slot.as_deref() == Some(s2))
+        })
         .or_else(|| {
-            v2_slot.and_then(|s2| {
-                children
-                    .iter()
-                    .find(|c| c.system_slot.as_deref() == Some(s2))
-            })
+            children
+                .iter()
+                .find(|c| c.system_slot.as_deref() == Some(v1_slot))
         })
         .map(|c| c.id.clone())
 }

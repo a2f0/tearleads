@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::container_hierarchy::cleanup_document_placement_intents_for_deleted_container;
 use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
 use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -360,31 +361,20 @@ pub fn discard_recovery_folder<S: StoragePort + ?Sized>(
                 SqlValue::Text(now_iso.to_owned()),
             ],
         })?;
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_intent_link_targets"
-                    WHERE container_id = ?1
-                       OR intent_id IN (
-                         SELECT id FROM "local_intents"
-                         WHERE lane = ?2 AND target_container_id = ?1
-                       )"#
-            .to_owned(),
-            bindings: vec![
-                SqlValue::Text(container_id.to_owned()),
-                SqlValue::Text(LocalIntentLane::DocumentPlacement.as_str().to_owned()),
-            ],
-        })?;
+        // Scope container-lane deletion to this folder's own intents so
+        // surviving folders' moves or dormant children's creates targeting
+        // `container_id` remain intact for recovery.
         let _ = tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "local_intents"
-                    WHERE (lane IN (?2, ?3) AND subject_id = ?1)
-                       OR (lane = ?4 AND target_container_id = ?1)"#
+                    WHERE lane IN (?2, ?3) AND subject_id = ?1"#
                 .to_owned(),
             bindings: vec![
                 SqlValue::Text(container_id.to_owned()),
                 SqlValue::Text(LocalIntentLane::ContainerCreate.as_str().to_owned()),
                 SqlValue::Text(LocalIntentLane::ContainerMove.as_str().to_owned()),
-                SqlValue::Text(LocalIntentLane::DocumentPlacement.as_str().to_owned()),
             ],
         })?;
+        cleanup_document_placement_intents_for_deleted_container(tx, container_id)?;
         let _ = delete_document_local_records(tx, CONTAINER_METADATA_APP_KIND, container_id)?;
         let _ = tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "dormant_container_metadata" WHERE container_id = ?1"#.to_owned(),

@@ -50,20 +50,21 @@ const EMPTY_DOCUMENT_SEARCH = async () => ({
   unhydratedDocumentCount: 0,
 });
 
-function retiredLegacyMessage(facade: string, method: string): string {
-  return `Legacy Tearleads.${facade}.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`;
+function shellMethodUnavailableMessage(facade: string, method: string): string {
+  return `Tearleads.${facade}.${method}() is unavailable on the idle runtime shell; dispatch via EngineClient instead.`;
 }
 
-function retiredLegacyAsyncMethod(
+function shellMethodUnavailable(
   facade: string,
   method: string,
 ): () => Promise<never> {
-  return () => Promise.reject(new Error(retiredLegacyMessage(facade, method)));
+  return () =>
+    Promise.reject(new Error(shellMethodUnavailableMessage(facade, method)));
 }
 
 /** Plain-object `UserDevices` facade whose own methods fail closed cleanly. */
 export function createRetiredDevicesFacade(): UserDevices {
-  const m = (name: string) => retiredLegacyAsyncMethod("devices", name);
+  const m = (name: string) => shellMethodUnavailable("devices", name);
   return {
     approvePairing: m("approvePairing"),
     cancelPairing: m("cancelPairing"),
@@ -81,7 +82,7 @@ export function createRetiredDevicesFacade(): UserDevices {
 
 /** Plain-object `TwoFactor` facade whose own methods fail closed cleanly. */
 export function createRetiredTwoFactorFacade(): TwoFactor {
-  const m = (name: string) => retiredLegacyAsyncMethod("twoFactor", name);
+  const m = (name: string) => shellMethodUnavailable("twoFactor", name);
   return {
     beginSetup: m("beginSetup"),
     disable: m("disable"),
@@ -95,7 +96,7 @@ export function createRetiredTwoFactorFacade(): TwoFactor {
 
 function createRetiredOrganizationMemberships(): OrganizationMemberships {
   const m = (name: string) =>
-    retiredLegacyAsyncMethod("organizations.memberships", name);
+    shellMethodUnavailable("organizations.memberships", name);
   return {
     appliedRevision: () => undefined,
     loadPausedOrganizationIds: async () => EMPTY_STRING_SET,
@@ -108,7 +109,7 @@ function createRetiredOrganizationMemberships(): OrganizationMemberships {
 }
 
 function createRetiredOrganizationBillingMethods() {
-  const m = (name: string) => retiredLegacyAsyncMethod("organizations", name);
+  const m = (name: string) => shellMethodUnavailable("organizations", name);
   return {
     cancelStripeSubscription: m("cancelStripeSubscription"),
     changeStripePlan: m("changeStripePlan"),
@@ -127,11 +128,11 @@ function createRetiredOrganizationBillingMethods() {
 
 /**
  * Plain-object `Organizations` facade: idle read methods return empty results
- * while `EngineProvider` is opening/closed, and retired legacy methods are own
+ * while `EngineProvider` is opening/closed, and engine-only methods are own
  * properties so spies and callers observe fail-closed behavior cleanly.
  */
 export function createRetiredOrganizationsFacade(): Organizations {
-  const m = (name: string) => retiredLegacyAsyncMethod("organizations", name);
+  const m = (name: string) => shellMethodUnavailable("organizations", name);
   return {
     ...createRetiredOrganizationBillingMethods(),
     abandonPendingPolicyMutation: m("abandonPendingPolicyMutation"),
@@ -206,18 +207,18 @@ export function createShellDocuments(input: {
   readonly getDomainScope: () => DomainScope;
 }): Documents {
   return {
-    createSeeded: retiredLegacyAsyncMethod("documents", "createSeeded"),
-    delete: retiredLegacyAsyncMethod("documents", "delete"),
+    createSeeded: shellMethodUnavailable("documents", "createSeeded"),
+    delete: shellMethodUnavailable("documents", "delete"),
     findLocalIdByDocumentId: RESOLVE_NULL,
     list: RESOLVE_NULL,
     open: (openInput) => createIdleDocumentStore(openInput),
-    openHistory: retiredLegacyAsyncMethod("documents", "openHistory"),
-    readFoundingUpdate: retiredLegacyAsyncMethod(
+    openHistory: shellMethodUnavailable("documents", "openHistory"),
+    readFoundingUpdate: shellMethodUnavailable(
       "documents",
       "readFoundingUpdate",
     ),
     subscribe: NOOP_UNSUBSCRIBE,
-    verifyHistory: retiredLegacyAsyncMethod("documents", "verifyHistory"),
+    verifyHistory: shellMethodUnavailable("documents", "verifyHistory"),
     workflowRuntime: (containerId) => input.documentsRuntime(containerId),
   };
 }
@@ -232,7 +233,7 @@ export function createShellContainerContents(input: {
   const { containerRuntime, documentsRuntime, idleDeviceFirst } = input;
   const idleDocumentQueries = createIdleContainerDocumentQueries();
   return {
-    discoverContainerDocuments: retiredLegacyAsyncMethod(
+    discoverContainerDocuments: shellMethodUnavailable(
       "containerContents",
       "discoverContainerDocuments",
     ),
@@ -241,11 +242,11 @@ export function createShellContainerContents(input: {
         documentsRuntime(containerId),
       ),
     documentQueries: () => idleDocumentQueries,
-    ensureDocumentCalendarIndex: retiredLegacyAsyncMethod(
+    ensureDocumentCalendarIndex: shellMethodUnavailable(
       "containerContents",
       "ensureDocumentCalendarIndex",
     ),
-    ensureDocumentSearchIndex: retiredLegacyAsyncMethod(
+    ensureDocumentSearchIndex: shellMethodUnavailable(
       "containerContents",
       "ensureDocumentSearchIndex",
     ),
@@ -313,6 +314,6 @@ export function createShellUserIdentities(input: {
         userId: validated.userId,
       };
     },
-    verifyLink: retiredLegacyAsyncMethod("userIdentities", "verifyLink"),
+    verifyLink: shellMethodUnavailable("userIdentities", "verifyLink"),
   };
 }

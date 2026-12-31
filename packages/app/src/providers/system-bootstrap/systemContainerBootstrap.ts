@@ -1,4 +1,3 @@
-import { awaitsRootSystemFolderNames } from "@tearleads/app-domain/stores/contactsSlotVersions";
 import { findUserSystemContainerNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
@@ -31,8 +30,6 @@ export function accountListingRetryDelayMs(
 }
 
 interface SystemContainerScope {
-  /** Recognise an earlier-version Contacts folder by name. Defaults to true. */
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   /** Reports a listing that failed outright; it is then asked again. */
@@ -51,7 +48,6 @@ function findExistingSystemContainer(
     scope.systemContainer,
     scope.currentOrganizationId,
     scope.currentRootContainerId,
-    { allowLegacyPersonalContacts: scope.allowLegacyPersonalContacts ?? true },
   );
 }
 
@@ -59,13 +55,10 @@ function findExistingSystemContainer(
  * Lists the account root's folders and returns the copy of a system folder
  * this device should use: the account's own once the listing shows one,
  * otherwise this device's, or null when neither exists. "unknown" means the
- * listing could not answer yet: it failed or was refused, or it shows a
- * folder that may be Contacts and whose name has not downloaded.
+ * listing failed or was refused and could not answer yet.
  *
- * A signed-in device asks this before it creates or uploads a system folder.
- * A fresh install knows only the root, and two installs can derive different
- * slots for one folder, so a folder made from what the device holds alone can
- * give the account a second copy, which the API accepts.
+ * A signed-in device asks this before it creates or uploads a system folder so
+ * it adopts an existing remote folder rather than racing a redundant create.
  */
 export async function resolveAccountSystemContainer(
   scope: SystemContainerScope,
@@ -87,20 +80,7 @@ export async function resolveAccountSystemContainer(
       return false;
     });
   if (!listed || !isCurrent()) return "unknown";
-  const existing = findExistingSystemContainer(scope);
-  if (existing && existing.syncState.status !== "local-only") return existing;
-  // Only Contacts has a slot an install may be unable to derive, and so a
-  // folder it knows by name alone.
-  return scope.systemContainer.kind === "contacts" &&
-    scope.allowLegacyPersonalContacts !== false &&
-    awaitsRootSystemFolderNames(
-      scope.store.getSnapshot().nodes,
-      scope.systemContainer,
-      scope.currentOrganizationId,
-      scope.currentRootContainerId,
-    )
-    ? "unknown"
-    : existing;
+  return findExistingSystemContainer(scope);
 }
 
 export async function ensureSystemBootstrapContainer(

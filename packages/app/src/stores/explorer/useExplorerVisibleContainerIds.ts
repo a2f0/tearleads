@@ -9,10 +9,7 @@ import {
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContextIfMounted } from "../device-first/DeviceFirstProvider";
 import { useExplorerEngineNodes } from "./useExplorerEngineSlice";
-import {
-  isPersonalOrganizationAuth,
-  useOptionalExplorerSystemProvisioning,
-} from "./useExplorerSystemProvisioning";
+import { useOptionalExplorerSystemProvisioning } from "./useExplorerSystemProvisioning";
 
 const EMPTY_NODES: ReadonlyArray<ContainerNode> = [];
 const NOOP_UNSUBSCRIBE = () => undefined;
@@ -43,11 +40,7 @@ export function useExplorerVisibleContainerIds(): ReadonlySet<string> | null {
   );
   const storeSnapshot = useTearleadsExternalValue(subscribe, getSnapshot);
   const runtime = deviceFirst?.runtime ?? optionalRuntime;
-  const legacyNodes = storeSnapshot?.nodes ?? EMPTY_NODES;
-  const { engineNodes } = useExplorerEngineNodes(
-    runtime?.state.containerId,
-    legacyNodes,
-  );
+  const { engineNodes } = useExplorerEngineNodes(runtime?.state.containerId);
   const sourceNodes =
     engineNodes ?? (storeSnapshot ? storeSnapshot.nodes : null);
 
@@ -55,7 +48,6 @@ export function useExplorerVisibleContainerIds(): ReadonlySet<string> | null {
   const currentOrganizationId = auth?.organizationId ?? null;
   const rootContainerId = runtime?.state.documentContainerId ?? null;
   const { visibleSystemSlots } = useOptionalExplorerSystemProvisioning({
-    isPersonalOrganization: isPersonalOrganizationAuth(auth),
     logError: tearleads?.logError ?? NOOP_LOG_ERROR,
     nodes: sourceNodes ?? EMPTY_NODES,
     organizationId: currentOrganizationId,

@@ -13,7 +13,9 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
+use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_client::repos::history::list_queued_history_updates;
+use tearleads_engine::auth::device_enrollment::encode_key_epoch_secrets;
 use tearleads_engine::crdt::document_shape::{list_document_rows, read_document_text};
 use tearleads_engine::crdt::{
     decode_base64, decode_version_vector, encode_version_vector, get_import_blob_metadata,
@@ -29,8 +31,8 @@ use crate::remote::seed::tests_seed_local::{
 };
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
-use crate::test_host::NativeCallbackHost;
+use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, USER_ID, setup_authed_engine};
+use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
 
 use super::cases::{additions_seed_assets, setup_seed_server_with_children};
 use super::mock_server::SeedSyncServer;
@@ -49,6 +51,19 @@ pub(super) struct TwoSeededDevices {
     pub(super) dataset_sha: String,
 }
 
+pub(super) fn enroll_seed_test_device(host: &NativeCallbackHost) {
+    let mut storage = HostStoragePort::new(host);
+    save_test_device_enrollment(
+        &mut storage,
+        "https://api.example",
+        USER_ID,
+        DeviceEnrollmentStatus::Enrolled,
+        DEV_ID,
+        encode_key_epoch_secrets(&[[0x41_u8; 32]]).unwrap(),
+        1,
+    );
+}
+
 pub(super) fn load_doc(host: &NativeCallbackHost, local_id: &str) -> loro::LoroDoc {
     reconstruct_document_from_storage(&mut HostStoragePort::new(host), "documents", local_id, 1)
         .unwrap()
@@ -64,6 +79,7 @@ impl TwoSeededDevices {
         let (host_a, mut state_a, actor) = setup_authed_engine(true);
         install_blob_key(&host_a, &mut state_a, true);
         upsert_root(&host_a, &mut state_a);
+        enroll_seed_test_device(&host_a);
 
         let host_b = NativeCallbackHost::open_memory().unwrap();
         host_b.advance_ms(86_400_000);
@@ -71,6 +87,7 @@ impl TwoSeededDevices {
         let mut state_b = crate::sync::tests_live_sync::start_authed_engine(&host_b, &actor, true);
         install_blob_key(&host_b, &mut state_b, true);
         upsert_root(&host_b, &mut state_b);
+        enroll_seed_test_device(&host_b);
 
         let server = setup_seed_server_with_children(&host_a, &mut state_a, &actor, &[]);
         let signing_sk = actor.author.signer_secret_key.to_vec();

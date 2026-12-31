@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import type { ContainerDocumentQueries } from "@tearleads/client-sdk";
 import {
   createEngineDocumentQueries,
   listEngineAllDocuments,
@@ -313,10 +312,7 @@ test("pending writes, recovery summary, favorites projection, and security incid
     expect(recovery?.retainedFolderCount).toBe(1);
     expect(recovery?.noticeCount).toBe(1);
 
-    const queries = createEngineDocumentQueries(
-      harness.client,
-      {} as ContainerDocumentQueries,
-    );
+    const queries = createEngineDocumentQueries(harness.client);
     expect(
       await queries.hasOrphanedDocuments({ currentOrganizationId: "org-1" }),
     ).toBe(true);

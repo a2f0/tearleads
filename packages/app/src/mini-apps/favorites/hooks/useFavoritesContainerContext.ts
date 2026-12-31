@@ -17,13 +17,8 @@ export function useFavoritesContainerContext(appData: RuntimeSnapshot) {
 
   const { containerStore } = useOptionalDeviceFirstContainerContents();
   const containerSnapshot = useTearleadsExternalStoreSnapshot(containerStore);
-  const isPersonalOrganization = appData.auth.isAuthenticated
-    ? appData.auth.organizationId !== null &&
-      appData.auth.organizationId === appData.auth.defaultOrganizationId
-    : true;
   const { contactsSystemSlot, visibleSystemSlots } =
     useExplorerSystemProvisioning({
-      isPersonalOrganization,
       logError: appData.util.logError,
       nodes: containerSnapshot.nodes,
       organizationId: appData.auth.organizationId,

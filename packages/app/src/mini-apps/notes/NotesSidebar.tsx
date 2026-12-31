@@ -4,7 +4,7 @@ import {
   getUntitledDocumentTitle,
 } from "@tearleads/client-sdk";
 import { focusSiblingPane } from "@tearleads/windowing";
-import { type KeyboardEvent, type MouseEvent, useEffect } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import { AccountBootstrapLoadingPanel } from "../../components/identity/AccountBootstrapLoadingPanel";
 import { useKeyboardListNavigation } from "../../components/mini-app/keyboard/useKeyboardListNavigation";
 import {
@@ -46,7 +46,6 @@ interface NotesSidebarProps {
     noteId: string,
   ) => void;
   notes: ReadonlyArray<DocumentSummary>;
-  primeVisibleNotes: (notes: ReadonlyArray<DocumentSummary>) => void;
   ready: boolean;
   selectNote: (noteId: string) => void;
   selectedNoteId: string | null;
@@ -94,7 +93,6 @@ function NotesList({
   handleAreaContextMenu,
   handleNoteContextMenu,
   notes,
-  primeVisibleNotes,
   ready,
   rowHeight = MINI_APP_VIRTUAL_SIDEBAR_ROW_HEIGHT,
   selectNote,
@@ -117,9 +115,6 @@ function NotesList({
     stickyHeaderSelector: undefined,
     totalCount: virtualNotes.totalCount,
   });
-  useEffect(() => {
-    if (ready) primeVisibleNotes(virtualNotes.rows);
-  }, [primeVisibleNotes, ready, virtualNotes.rows]);
 
   if (!ready) {
     return bleed ? (

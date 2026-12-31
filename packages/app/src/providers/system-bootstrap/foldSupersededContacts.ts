@@ -11,7 +11,6 @@ import type {
 import { useEffect, useRef } from "react";
 
 interface ContactsFoldScope {
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   readonly snapshotNodes: ReadonlyArray<ContainerNode>;
@@ -44,10 +43,9 @@ function findSupersededCopies(
 }
 
 /**
- * The account's Contacts folder and the local-only copies to fold into it, or
- * null while the device does not know one under the current root. Whichever
- * slot the folder is on, and however this install found it (by a slot it
- * derives, or by name), it is the one in use.
+ * The account's Contacts folder and the local-only pre-enrollment copies to
+ * fold into it, or null while the device does not know one under the current
+ * root.
  */
 export function planContactsFolds(scope: ContactsFoldScope): {
   readonly contacts: UserSystemContainer;
@@ -62,7 +60,6 @@ export function planContactsFolds(scope: ContactsFoldScope): {
     contacts,
     scope.currentOrganizationId,
     scope.currentRootContainerId,
-    { allowLegacyPersonalContacts: scope.allowLegacyPersonalContacts },
   );
   if (
     !folder?.systemSlot ||
@@ -95,7 +92,6 @@ export function useFoldSupersededContacts(
   },
 ): void {
   const {
-    allowLegacyPersonalContacts,
     currentOrganizationId,
     currentRootContainerId,
     enabled,
@@ -110,7 +106,6 @@ export function useFoldSupersededContacts(
   useEffect(() => {
     if (!enabled || !isAuthenticated || !snapshotReady) return;
     const plan = planContactsFolds({
-      allowLegacyPersonalContacts,
       currentOrganizationId,
       currentRootContainerId,
       snapshotNodes,
@@ -131,7 +126,6 @@ export function useFoldSupersededContacts(
         .finally(() => folding.delete(copy.id));
     }
   }, [
-    allowLegacyPersonalContacts,
     currentOrganizationId,
     currentRootContainerId,
     enabled,

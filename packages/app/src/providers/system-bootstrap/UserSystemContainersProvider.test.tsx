@@ -144,7 +144,7 @@ test("derives user system containers once per identity and organization for all 
   expect(secondConsumerValues.at(-1)).toEqual([]);
 });
 
-test("derives secret-keyed v2 Contacts for seedless devices and preserves existing v1 Contacts continuity", async () => {
+test("derives secret-keyed v2 Contacts for seedless devices and ignores synced v1 while keeping pre-enrollment v1 copies", async () => {
   const epoch1Secret = new Uint8Array(32).fill(0x22);
   const signingPrivateKey = new Uint8Array(32).fill(0x11);
   const orgId = "11111111-1111-4111-8111-111111111111";
@@ -159,7 +159,7 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
   expect(seedless.map((item) => item.kind)).toEqual(["contacts", "trash"]);
 
   // Seed-backed enrolled device derives the exact same v2 Contacts slot AND
-  // carries the v1 slot as a legacy fallback for existing accounts.
+  // carries the v1 slot as a pre-enrollment fallback for offline local-only copies.
   const seedBacked = await SystemContainers.deriveUserSystemContainers({
     epoch1UserEncryptionSecretKey: epoch1Secret,
     organizationId: orgId,
@@ -175,138 +175,83 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
     "contacts",
   );
   expect(seedlessContacts?.systemSlot).toBe(seedBackedContacts?.systemSlot);
-  expect(seedBackedContacts?.legacySystemSlots).toHaveLength(1);
-  const v1Slot = seedBackedContacts?.legacySystemSlots?.[0] ?? null;
+  expect(seedBackedContacts?.preEnrollmentSystemSlots).toHaveLength(1);
+  const v1Slot = seedBackedContacts?.preEnrollmentSystemSlots?.[0] ?? null;
   expect(v1Slot).not.toBeNull();
   expect(v1Slot).not.toBe(seedBackedContacts?.systemSlot);
 
-  // Existing v1 Contacts container resolves without creating a second Contacts folder.
-  const existingV1Nodes = [
+  // Offline pre-enrollment v1 Contacts container still resolves before promotion.
+  const preEnrollmentV1Nodes = [
     {
-      id: "legacy-contacts-id",
+      id: "offline-local-v1",
       organizationId: orgId,
       parentId: "root-1",
+      syncState: { status: "local-only" as const },
       systemSlot: v1Slot,
     },
   ];
   expect(
     findExplorerSystemNode(
-      existingV1Nodes,
+      preEnrollmentV1Nodes,
       seedBackedContacts
         ? SystemContainers.allUserSystemContainerSlots(seedBackedContacts)
         : null,
       orgId,
       "root-1",
     )?.id,
-  ).toBe("legacy-contacts-id");
+  ).toBe("offline-local-v1");
   expect(
     resolveActiveUserSystemContainerSlot(
-      existingV1Nodes,
+      preEnrollmentV1Nodes,
       seedBackedContacts,
       orgId,
       "root-1",
     ),
   ).toBe(v1Slot);
 
-  // Even if a v2 node also appears alongside an existing v1 Contacts folder,
-  // legacy-first ordering keeps the existing v1 folder active.
-  const bothV1AndV2Nodes = [
+  // Synced v1 folders are never adopted by seed-backed or seedless installs
+  // once v2 is active (TLP-03-R14).
+  const v2Slot = seedBackedContacts?.systemSlot ?? null;
+  expect(v2Slot).not.toBeNull();
+  const syncedV1OnlyNodes = [
     {
-      id: "v2-contacts-id",
-      organizationId: orgId,
-      parentId: "root-1",
-      systemSlot: seedBackedContacts?.systemSlot ?? null,
-    },
-    ...existingV1Nodes,
-  ];
-  expect(
-    findExplorerSystemNode(
-      bothV1AndV2Nodes,
-      seedBackedContacts
-        ? SystemContainers.allUserSystemContainerSlots(seedBackedContacts)
-        : null,
-      orgId,
-      "root-1",
-    )?.id,
-  ).toBe("legacy-contacts-id");
-  expect(
-    resolveActiveUserSystemContainerSlot(
-      bothV1AndV2Nodes,
-      seedBackedContacts,
-      orgId,
-      "root-1",
-    ),
-  ).toBe(v1Slot);
-
-  // Seedless install (no signingPrivateKey, only v2 slot) joining an existing
-  // v1 account in its personal org resolves the existing v1 Contacts folder
-  // instead of creating a second v2 Contacts folder — zero split across devices.
-  const existingV1NamedNodes = [
-    {
-      id: "legacy-contacts-id",
+      id: "remote-synced-v1",
       name: SystemContainers.CONTACTS_CONTAINER_NAME,
       organizationId: orgId,
       parentId: "root-1",
+      syncState: { status: "synced" as const },
       systemSlot: v1Slot,
     },
   ];
   expect(
     findUserSystemContainerNode(
-      existingV1NamedNodes,
-      seedlessContacts,
+      syncedV1OnlyNodes,
+      seedBackedContacts,
       orgId,
       "root-1",
-      { allowLegacyPersonalContacts: true },
-    )?.id,
-  ).toBe("legacy-contacts-id");
-  expect(
-    resolveActiveUserSystemContainerSlot(
-      existingV1NamedNodes,
-      seedlessContacts,
-      orgId,
-      "root-1",
-      { allowLegacyPersonalContacts: true },
-    ),
-  ).toBe(v1Slot);
-
-  // Even if both v2 and legacy v1 nodes exist in the personal org, seedless
-  // and seed-backed installs converge on the same legacy v1 Contacts folder.
-  expect(
-    findUserSystemContainerNode(
-      [
-        {
-          id: "v2-contacts-id",
-          name: SystemContainers.CONTACTS_CONTAINER_NAME,
-          organizationId: orgId,
-          parentId: "root-1",
-          systemSlot: seedlessContacts?.systemSlot ?? null,
-        },
-        ...existingV1NamedNodes,
-      ],
-      seedlessContacts,
-      orgId,
-      "root-1",
-      { allowLegacyPersonalContacts: true },
-    )?.id,
-  ).toBe("legacy-contacts-id");
-
-  // In a shared/non-personal org, legacy name fallback is disabled so a
-  // co-admin cannot spoof a Contacts folder under another system slot.
-  expect(
-    findUserSystemContainerNode(
-      existingV1NamedNodes,
-      seedlessContacts,
-      orgId,
-      "root-1",
-      { allowLegacyPersonalContacts: false },
     ),
   ).toBeNull();
+  expect(
+    resolveActiveUserSystemContainerSlot(
+      syncedV1OnlyNodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    ),
+  ).toBe(v2Slot);
 
-  // An offline local-only v1 Contacts node must never shadow a synced v2
-  // Contacts folder from the server, and visible slots hide the inactive v1 slot.
-  const v2Slot = seedBackedContacts?.systemSlot ?? null;
-  expect(v2Slot).not.toBeNull();
-  const localV1WithSyncedV2 = [
+  // Current v2 slot always takes precedence over the pre-enrollment v1 slot,
+  // and an offline local-only v1 Contacts node never shadows a synced v2
+  // Contacts folder from the server.
+  const bothV1AndV2Nodes = [
+    {
+      id: "remote-synced-v2",
+      name: SystemContainers.CONTACTS_CONTAINER_NAME,
+      organizationId: orgId,
+      parentId: "root-1",
+      syncState: { status: "synced" as const },
+      systemSlot: v2Slot,
+    },
     {
       id: "offline-local-v1",
       name: SystemContainers.CONTACTS_CONTAINER_NAME,
@@ -315,8 +260,55 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
       syncState: { status: "local-only" as const },
       systemSlot: v1Slot,
     },
+  ];
+  expect(
+    findUserSystemContainerNode(
+      bothV1AndV2Nodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    )?.id,
+  ).toBe("remote-synced-v2");
+  expect(
+    findUserSystemContainerNode(
+      bothV1AndV2Nodes,
+      seedlessContacts,
+      orgId,
+      "root-1",
+    )?.id,
+  ).toBe("remote-synced-v2");
+  expect(
+    resolveActiveUserSystemContainerSlot(
+      bothV1AndV2Nodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    ),
+  ).toBe(v2Slot);
+  const visibleSlots = getExplorerVisibleSystemSlots(seedBacked, [], {
+    contacts: v2Slot,
+  });
+  expect(v2Slot && visibleSlots.has(v2Slot)).toBe(true);
+  expect(v1Slot && visibleSlots.has(v1Slot)).toBe(false);
+
+  // Signed-out device without epoch-1 keys (for example after restoring a
+  // backup offline on a new device) recognizes a restored synced v2 Contacts
+  // folder under the verified root, but never across a different root.
+  const signedOut = await SystemContainers.deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey: null,
+    organizationId: orgId,
+    rootContainerId: "root-1",
+    signingPrivateKey,
+  });
+  const signedOutContacts = SystemContainers.findUserSystemContainer(
+    signedOut,
+    "contacts",
+  );
+  expect(signedOutContacts?.awaitingEnrolledSlot).toBe(true);
+  expect(signedOutContacts?.allowOfflineRestoredContactsLookup).toBe(true);
+  const restoredSyncedV2 = [
     {
-      id: "remote-synced-v2",
+      id: "restored-synced-v2",
       name: SystemContainers.CONTACTS_CONTAINER_NAME,
       organizationId: orgId,
       parentId: "root-1",
@@ -326,27 +318,55 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
   ];
   expect(
     findUserSystemContainerNode(
-      localV1WithSyncedV2,
-      seedBackedContacts,
+      restoredSyncedV2,
+      signedOutContacts,
       orgId,
       "root-1",
-      { allowLegacyPersonalContacts: true },
     )?.id,
-  ).toBe("remote-synced-v2");
+  ).toBe("restored-synced-v2");
   expect(
     findUserSystemContainerNode(
-      localV1WithSyncedV2,
-      seedlessContacts,
+      restoredSyncedV2,
+      signedOutContacts,
       orgId,
-      "root-1",
-      { allowLegacyPersonalContacts: true },
-    )?.id,
-  ).toBe("remote-synced-v2");
-  const visibleSlots = getExplorerVisibleSystemSlots(seedBacked, [], {
-    contacts: v2Slot,
+      "other-local-root",
+    ),
+  ).toBeNull();
+
+  // Signed-in sessions without epoch-1 keys never fall back to name matching,
+  // so a co-admin in a shared organization cannot spoof Contacts by name.
+  const signedInUnenrolled = await SystemContainers.deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey: null,
+    isAuthenticated: true,
+    organizationId: "shared-org-id",
+    rootContainerId: "shared-root",
+    signingPrivateKey,
   });
-  expect(v2Slot && visibleSlots.has(v2Slot)).toBe(true);
-  expect(v1Slot && visibleSlots.has(v1Slot)).toBe(false);
+  const signedInUnenrolledContacts = SystemContainers.findUserSystemContainer(
+    signedInUnenrolled,
+    "contacts",
+  );
+  expect(signedInUnenrolledContacts?.awaitingEnrolledSlot).toBe(true);
+  expect(
+    signedInUnenrolledContacts?.allowOfflineRestoredContactsLookup,
+  ).toBeUndefined();
+  expect(
+    findUserSystemContainerNode(
+      [
+        {
+          id: "spoofed-shared-contacts",
+          name: SystemContainers.CONTACTS_CONTAINER_NAME,
+          organizationId: "shared-org-id",
+          parentId: "shared-root",
+          syncState: { status: "synced" as const },
+          systemSlot: v2Slot,
+        },
+      ],
+      signedInUnenrolledContacts,
+      "shared-org-id",
+      "shared-root",
+    ),
+  ).toBeNull();
 });
 
 test("derives identical v2 Contacts slot before and after key-epoch rotation (newest-first keyring)", async () => {

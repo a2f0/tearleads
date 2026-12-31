@@ -232,7 +232,7 @@ fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
     });
     let memberships =
         crate::test_host::sync_on_ws_frame_proto(&sync.host, &mut sync.state, &ack.to_string());
-    let no_memberships = json!({ "memberships": [] });
+    let no_memberships = json!({ "memberships": [], "revision": "rev-0" });
     let mem_id = crate::test_host::find_send_http_effect(&memberships)
         .expect("memberships request")
         .request_id;

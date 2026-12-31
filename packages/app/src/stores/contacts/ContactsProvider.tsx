@@ -147,7 +147,6 @@ function useContactsSystemContainerResolution(input: {
     contactsSystemContainer,
     projectionOrganizationId,
     resolvedRootContainerId,
-    { allowLegacyPersonalContacts: true },
   );
   // Hold the displayed slot while the derived slot transitions; folder creation
   // belongs solely to SystemBootstrapProvider (`TLP-03-R14`).

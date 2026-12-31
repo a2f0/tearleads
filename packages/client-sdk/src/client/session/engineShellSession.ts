@@ -49,9 +49,9 @@ export type EngineShellSessionRenewalResult =
 export type EngineShellSessionRenewer =
   () => Promise<EngineShellSessionRenewalResult | null>;
 
-function legacySessionMethodUnavailable(method: string): never {
+function shellSessionMethodUnavailable(method: string): never {
   throw new Error(
-    `Legacy Tearleads session.${method}() is unavailable in rust-engine mode; dispatch via EngineClient instead.`,
+    `Tearleads session.${method}() is unavailable on the idle runtime shell; dispatch via EngineClient instead.`,
   );
 }
 
@@ -59,8 +59,7 @@ function legacySessionMethodUnavailable(method: string): never {
  * In-memory `Session` state holder for the Rust-engine app shell. Preserves
  * exact `SessionContext`, `captureSignIn`, `userIdAcknowledged`,
  * `deviceSignInRemoved`, `syncEnabled`, and session-boundary epoch rotation
- * semantics without pulling legacy SQLite or `@tearleads/loro` bootstrap code
- * into browser/host bundles.
+ * semantics without pulling SQLite or `@tearleads/loro` into host bundles.
  */
 export class EngineShellSession implements Session {
   private readonly identityAcknowledgments =
@@ -144,17 +143,17 @@ export class EngineShellSession implements Session {
   }> {
     return Promise.reject(
       new Error(
-        "Legacy Tearleads session.bootstrapLocalRootContainer() is unavailable in rust-engine mode; dispatch via EngineClient instead.",
+        "Tearleads session.bootstrapLocalRootContainer() is unavailable on the idle runtime shell; dispatch via EngineClient instead.",
       ),
     );
   }
 
   clearRemoteSyncState(): never {
-    return legacySessionMethodUnavailable("clearRemoteSyncState");
+    return shellSessionMethodUnavailable("clearRemoteSyncState");
   }
 
   createOrganization(): never {
-    return legacySessionMethodUnavailable("createOrganization");
+    return shellSessionMethodUnavailable("createOrganization");
   }
 
   async listSessions(): Promise<UserSession[]> {
@@ -187,7 +186,7 @@ export class EngineShellSession implements Session {
   }
 
   login(): never {
-    return legacySessionMethodUnavailable("login");
+    return shellSessionMethodUnavailable("login");
   }
 
   renewExpired = (): Promise<boolean> => {
@@ -245,11 +244,11 @@ export class EngineShellSession implements Session {
   }
 
   registerIdentity(): never {
-    return legacySessionMethodUnavailable("registerIdentity");
+    return shellSessionMethodUnavailable("registerIdentity");
   }
 
   recoverPurgedOrganization(): never {
-    return legacySessionMethodUnavailable("recoverPurgedOrganization");
+    return shellSessionMethodUnavailable("recoverPurgedOrganization");
   }
 
   setAuthToken(authToken: string | null): void {
