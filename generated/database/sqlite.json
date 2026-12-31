@@ -1193,7 +1193,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "Sync lane category, such as `container_parent` or\n`container_documents`. `container_organization` stores the organization\nof a folder whose row was removed, with the time that row was made. Earlier\nbuilds also wrote `container_restoration` and `container_quarantine_parent`\nrows, which nothing reads any more."
+          "description": "Sync lane category, such as `container_parent`,\n`container_documents`, or `container_organization` (which stores the\norganization of a folder whose row was removed, with the time that row was\nmade)."
         },
         {
           "name": "lane_id",
@@ -1233,7 +1233,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "SDK format that applied the saved watermark."
+          "description": "Write-only format marker (`2` for commit-ordered watermarks)."
         },
         {
           "name": "updated_at",

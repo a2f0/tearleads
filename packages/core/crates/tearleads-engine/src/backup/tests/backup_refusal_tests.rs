@@ -248,12 +248,14 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     let dir = TempTestDir::new("backup-blob-undo");
     let mut conn = open_chacha_db(&dir, "db.db", 0x44);
 
-    let encode_case = |seed, table, blobs: &[crate::backup::BackupArchiveBlob]| {
+    let encode_case = |seed,
+                       tables: &[tearleads_client::backup::table::BackupTable],
+                       blobs: &[crate::backup::BackupArchiveBlob]| {
         encode_backup_archive(
             &PureRustBulkCrypto,
             &mut TestRng(seed),
             BackupEncodeInput {
-                tables: &[table],
+                tables,
                 indexes: &[],
                 missing_blob_storage_keys: &[],
                 source: &BackupSourceMetadata {
@@ -278,7 +280,7 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     };
     let bad_archive = encode_case(
         7,
-        bad_table,
+        &[bad_table],
         &[crate::backup::BackupArchiveBlob {
             storage_key: "att/never-written".to_owned(),
             bytes: b"should-not-write".to_vec(),
@@ -312,7 +314,7 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     };
     let ok_archive = encode_case(
         8,
-        ok_table,
+        &[ok_table, super::baseline_ledger_table()],
         &[
             crate::backup::BackupArchiveBlob {
                 storage_key: "att/existing".to_owned(),

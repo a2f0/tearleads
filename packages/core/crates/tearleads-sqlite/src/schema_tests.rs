@@ -231,8 +231,8 @@ fn step_15_refusal_and_obsolete_columns_roll_back_cleanly() {
 }
 
 #[test]
-fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
-    // 3. Behind -> incremental upgrade from v14 -> latest, including v30 blob_thumbnails columns.
+fn behind_and_uppercase_table_migrations() {
+    // Behind -> incremental upgrade from v14 -> latest, including v30 blob_thumbnails columns.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         let prefix = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..13];
@@ -275,7 +275,7 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         assert_eq!(migrated.next_retry_at_ms, None);
     }
 
-    // 4. Case-insensitive uppercase "DOCUMENTS" table migrates cleanly.
+    // Case-insensitive uppercase "DOCUMENTS" table migrates cleanly.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         exec_plain(
@@ -300,8 +300,11 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         assert!(cols.contains(&"restored_from_backup".to_owned()));
         assert!(cols.contains(&"create_target_container_ids".to_owned()));
     }
+}
 
-    // 5. Ahead (latest + 1) refusal and Diverged (renamed step) refusal.
+#[test]
+fn ahead_diverged_and_non_prefix_migrations() {
+    // Ahead (latest + 1) refusal and Diverged (renamed step) refusal.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         ensure_all_client_tables(&mut conn, 1000).unwrap();
@@ -330,7 +333,7 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         );
     }
 
-    // 6. Non-canonical migration subset spec is refused before touching storage.
+    // Non-canonical migration subset spec is refused before touching storage.
     {
         use tearleads_client::schema::LocalMigrationSpec;
 

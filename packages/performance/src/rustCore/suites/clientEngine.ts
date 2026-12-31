@@ -87,7 +87,6 @@ function collectWebCapabilityIssues(
 
 function collectWebViewWarnings(
   storage: StorageBackend,
-  _keyMaterial: KeyMaterialStorage,
   reuseDatabaseWorker: boolean,
   warnings: string[],
 ): void {
@@ -133,7 +132,6 @@ function jsEvaluateCapabilities(
   if (isWebViewPlatform(matrix.targetPlatform)) {
     collectWebViewWarnings(
       resolvedStorageBackend,
-      resolvedKeyMaterial,
       matrix.reuseDatabaseWorker ?? false,
       warnings,
     );

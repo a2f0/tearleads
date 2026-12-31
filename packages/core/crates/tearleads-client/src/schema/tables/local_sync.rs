@@ -17,18 +17,17 @@ use super::super::{TableCategory, TableDefinition, TableKind};
 /// - `(laneKind, laneId)` is the primary key and stores one row per lane.
 ///
 /// Columns:
-/// - `lane_kind`: Sync lane category, such as `container_parent` or
-///   `container_documents`. `container_organization` stores the organization
-///   of a folder whose row was removed, with the time that row was made. Earlier
-///   builds also wrote `container_restoration` and `container_quarantine_parent`
-///   rows, which nothing reads any more.
+/// - `lane_kind`: Sync lane category, such as `container_parent`,
+///   `container_documents`, or `container_organization` (which stores the
+///   organization of a folder whose row was removed, with the time that row was
+///   made).
 /// - `lane_id`: Lane identity. Root parent sync uses `root`, child sync uses a
 ///   parent-prefixed container id, and document lanes use the container id.
 /// - `watermark_updated_at`: Server `updatedAt` value for the stored watermark;
 ///   null until a watermark is saved.
 /// - `watermark_id`: Server id tie-breaker for the stored watermark; null
 ///   exactly when `watermarkUpdatedAt` is.
-/// - `cursor_format`: SDK format that applied the saved watermark.
+/// - `cursor_format`: Write-only format marker (`2` for commit-ordered watermarks).
 /// - `updated_at`: Local timestamp for when the cursor was saved.
 /// - `checked_at`: Local timestamp for the most recent fully drained lane check;
 ///   null until one completes. On a `container_documents` lane it marks the

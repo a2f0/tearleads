@@ -236,19 +236,15 @@ pub(super) fn apply_page_one_resume(
     resume_mode: &mut WalkResumeMode,
     page: &mut VerifiedPageSlice,
 ) -> PageOneResumeAction {
-    if state.pages_fetched > 0 {
+    if state.pages_fetched > 0 || !matches!(resume_mode, WalkResumeMode::UnpinnedOverlap(_)) {
         return PageOneResumeAction::VerifyPage;
     }
-    match std::mem::replace(resume_mode, WalkResumeMode::Fresh) {
-        WalkResumeMode::Fresh => PageOneResumeAction::VerifyPage,
-        WalkResumeMode::ResumedDelta { from_version } => {
-            *resume_mode = WalkResumeMode::ResumedDelta { from_version };
-            PageOneResumeAction::VerifyPage
-        }
-        WalkResumeMode::UnpinnedOverlap(resumed) => {
-            apply_unpinned_page_one_overlap(state, after_version, resume_mode, *resumed, page)
-        }
-    }
+    let WalkResumeMode::UnpinnedOverlap(resumed) =
+        std::mem::replace(resume_mode, WalkResumeMode::Fresh)
+    else {
+        return PageOneResumeAction::VerifyPage;
+    };
+    apply_unpinned_page_one_overlap(state, after_version, resume_mode, *resumed, page)
 }
 
 fn apply_unpinned_page_one_overlap(

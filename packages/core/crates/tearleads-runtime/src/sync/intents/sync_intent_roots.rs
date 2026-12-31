@@ -74,7 +74,7 @@ pub(crate) fn is_local_only_root(ctr: &ContainerRecord) -> bool {
         && ctr.organization_id.is_empty()
 }
 
-pub(super) fn is_remote_root(ctr: &ContainerRecord) -> bool {
+fn is_remote_root(ctr: &ContainerRecord) -> bool {
     ctr.parent_id.is_none()
         && has_no_slot(ctr)
         && ctr.server_created_at.is_some()
@@ -182,7 +182,7 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
     Ok(None)
 }
 
-pub(super) fn waits_retry_cooldown(
+fn waits_retry_cooldown(
     runtime: &WasmSyncRuntime,
     root_id: &str,
     now_ms: u64,

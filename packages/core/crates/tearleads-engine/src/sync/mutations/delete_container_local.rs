@@ -395,3 +395,17 @@ pub fn purge_container_tree_local<S: StoragePort + ?Sized>(
         not_reached: None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_trash_slot;
+    use crate::seed::deterministic::derive_organization_trash_system_slot;
+
+    #[test]
+    fn is_trash_slot_accepts_only_canonical_org_slot_and_rejects_literal_trash() {
+        let canonical = derive_organization_trash_system_slot("org-1");
+        assert!(is_trash_slot(&canonical, "org-1"));
+        assert!(!is_trash_slot(&canonical, "org-2"));
+        assert!(!is_trash_slot("trash", "org-1"));
+    }
+}

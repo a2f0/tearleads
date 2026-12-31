@@ -28,8 +28,8 @@ Both `createDocumentWithHistoryCheckpoint` and `commitDocumentMutation` can
 receive an `attachmentNames` string. Store the supplied value with the document
 projection in the same transaction. It replaces the complete filename map,
 including when the value is `"{}"`. When the field is omitted, preserve any
-existing map. Leave new rows without a supplied value eligible for backfill.
-The SDK matches each filename to the attachment's content digest and slot.
+existing map. The SDK matches each filename to the attachment's content digest
+and slot.
 
 `enqueuePendingUpdate(...)` returns a boolean and atomically writes the outgoing
 queue entry with the matching local durable-history tail entry. The built-in
