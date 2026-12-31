@@ -45,5 +45,5 @@ so the wait has to grow. It is longer if no administrator's client runs.
 A look that fails or is interrupted does not count for the day. It is tried
 again after 30 seconds, then after longer pauses of up to 30 minutes.
 
-[`sharedOrgKeyLook.test.ts`](../../../packages/bob-and-alice/src/scenarios/sharedOrgKeyLook.test.ts)
+[`sharedOrgKeyLook.test.ts`](../../../packages/bob-and-alice/src/scenarios/organizations/sharedOrgKeyLook.test.ts)
 pins that a second start on the same day reads no member's keys.

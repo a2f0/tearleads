@@ -9,7 +9,7 @@ import {
   leftOutNotices,
   memberOf,
   writesOf,
-} from "./deletedFolder.testUtils";
+} from "./purge/deletedFolder.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
