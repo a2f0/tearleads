@@ -18,7 +18,7 @@ import {
   StructuredDocument,
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import { CalendarDocumentEventsSection } from "./CalendarDocumentEventsSection";
 import {
   CalendarDeleteDialog,

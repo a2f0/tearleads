@@ -9,7 +9,7 @@ import {
   todoRepeatLabel,
 } from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { resolveTrackerCellWriter } from "../shared/trackerRows";
+import { resolveTrackerCellWriter } from "../shared/tracker/trackerRows";
 import type { TodoItem } from "./todoItems";
 
 export type TodoChipKind =

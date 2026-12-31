@@ -13,8 +13,8 @@ import {
   StructuredDocumentFields,
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
-} from "../shared/StructuredDocument";
-import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
+} from "../shared/structured/StructuredDocument";
+import { useAttachedStructuredDocument } from "../shared/structured/useAttachedStructuredDocument";
 import {
   CREDIT_CARD_CVV_REVEAL_LABEL,
   CREDIT_CARD_NUMBER_REVEAL_LABEL,

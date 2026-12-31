@@ -1,15 +1,15 @@
 import { isValidBloodPressureMeasurement } from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { TrackerIndexTable } from "../shared/TrackerIndexTable";
-import type { TrackerReadColumn } from "../shared/TrackerReadTable";
+import { TrackerIndexTable } from "../shared/tracker/TrackerIndexTable";
+import type { TrackerReadColumn } from "../shared/tracker/TrackerReadTable";
 import {
   type TrackerIndexRow,
   trackerMeasuredAtColumn,
   trackerNotesColumn,
   trackerOrdinalColumn,
   trackerUpdatedColumn,
-} from "../shared/trackerIndexColumns";
-import { compareTrackerNumbers } from "../shared/trackerValues";
+} from "../shared/tracker/trackerIndexColumns";
+import { compareTrackerNumbers } from "../shared/tracker/trackerValues";
 import {
   type BloodPressureReadingRow,
   formatMeasurementPair,

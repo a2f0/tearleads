@@ -30,7 +30,7 @@ import {
 import {
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
-} from "../../../document-types/shared/StructuredDocument";
+} from "../../../document-types/shared/structured/StructuredDocument";
 import { chromeOwnsRouteBackedDetailBack } from "../../../navigation/routeBackedDetailBack";
 import { getViewerRelativeContactLabel } from "../../../stores/contacts/contactLabels";
 import type { ContactsStore } from "../../../stores/contacts/contactStore";

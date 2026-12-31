@@ -26,8 +26,8 @@ import {
   StructuredDocumentFields,
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
-} from "./StructuredDocument";
-import { useAttachedStructuredDocument } from "./useAttachedStructuredDocument";
+} from "./structured/StructuredDocument";
+import { useAttachedStructuredDocument } from "./structured/useAttachedStructuredDocument";
 
 type EquipmentStructuredFieldSetter = ReturnType<
   typeof useDocument

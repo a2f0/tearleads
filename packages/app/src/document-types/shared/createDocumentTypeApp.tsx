@@ -3,8 +3,8 @@ import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import type { ComponentType } from "react";
 import { DocumentsProvider } from "../../stores/documents/DocumentsProvider";
 import { useDocumentDraft } from "../../stores/documents/useDocumentDraft";
-import { FileDocument } from "./FileDocument";
-import type { FileDocumentExtraField } from "./fileDocumentReadFields";
+import { FileDocument } from "./file/FileDocument";
+import type { FileDocumentExtraField } from "./file/fileDocumentReadFields";
 
 interface DocumentTypeContentProps {
   containerId: string | null;

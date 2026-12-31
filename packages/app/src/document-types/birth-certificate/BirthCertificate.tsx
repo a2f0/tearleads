@@ -15,8 +15,8 @@ import {
   StructuredDocumentFields,
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
-} from "../shared/StructuredDocument";
-import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
+} from "../shared/structured/StructuredDocument";
+import { useAttachedStructuredDocument } from "../shared/structured/useAttachedStructuredDocument";
 
 const FIELDS: ReadonlyArray<{
   key: keyof BirthCertificateDocumentFields;

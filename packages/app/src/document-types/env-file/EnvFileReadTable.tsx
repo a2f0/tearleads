@@ -1,12 +1,12 @@
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { TrackerIndexTable } from "../shared/TrackerIndexTable";
-import type { TrackerReadColumn } from "../shared/TrackerReadTable";
+import { TrackerIndexTable } from "../shared/tracker/TrackerIndexTable";
+import type { TrackerReadColumn } from "../shared/tracker/TrackerReadTable";
 import {
   type TrackerIndexRow,
   trackerOrdinalColumn,
   trackerUpdatedColumn,
-} from "../shared/trackerIndexColumns";
-import { compareTrackerText } from "../shared/trackerValues";
+} from "../shared/tracker/trackerIndexColumns";
+import { compareTrackerText } from "../shared/tracker/trackerValues";
 import { EnvFileVariableReadValue } from "./EnvFileVariableReadValue";
 import {
   type EnvVariableRow,

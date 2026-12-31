@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
-import { useTargetedTrackerEditing } from "../shared/useTargetedTrackerEditing";
+import { useTargetedTrackerEditing } from "../shared/tracker/useTargetedTrackerEditing";
 import { WeightFields } from "./Weight";
 import type { WeightEntryRow } from "./weightEntries";
 

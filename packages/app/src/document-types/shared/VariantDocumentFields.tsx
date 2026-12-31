@@ -12,7 +12,7 @@ import {
   StructuredDocumentField,
   StructuredDocumentFields,
   StructuredDocumentReadFields,
-} from "./StructuredDocument";
+} from "./structured/StructuredDocument";
 
 /** The picker that chooses a document's type, shown above its fields. */
 export interface VariantDocumentTypeField<Key extends string = string> {

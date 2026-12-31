@@ -15,12 +15,12 @@ import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWri
 import {
   StructuredDocument,
   StructuredDocumentField,
-} from "../shared/StructuredDocument";
-import { TrackerDocument } from "../shared/TrackerDocument";
-import { TrackerNameEditFields } from "../shared/TrackerNameEditFields";
-import { readStructuredTrackerField } from "../shared/trackerRows";
-import type { AddTrackerRow } from "../shared/useSavedTrackerRows";
-import { useTrackerDocument } from "../shared/useTrackerDocument";
+} from "../shared/structured/StructuredDocument";
+import { TrackerDocument } from "../shared/tracker/TrackerDocument";
+import { TrackerNameEditFields } from "../shared/tracker/TrackerNameEditFields";
+import { readStructuredTrackerField } from "../shared/tracker/trackerRows";
+import type { AddTrackerRow } from "../shared/tracker/useSavedTrackerRows";
+import { useTrackerDocument } from "../shared/tracker/useTrackerDocument";
 import { type UpdateEntry, WeightEntryEditRow } from "./WeightEditRow";
 import { WeightGraph } from "./WeightGraph";
 import { WeightQuickAdd, type WeightQuickEntry } from "./WeightQuickAdd";

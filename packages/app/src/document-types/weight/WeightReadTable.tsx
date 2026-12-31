@@ -1,14 +1,14 @@
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { TrackerIndexTable } from "../shared/TrackerIndexTable";
-import type { TrackerReadColumn } from "../shared/TrackerReadTable";
+import { TrackerIndexTable } from "../shared/tracker/TrackerIndexTable";
+import type { TrackerReadColumn } from "../shared/tracker/TrackerReadTable";
 import {
   type TrackerIndexRow,
   trackerMeasuredAtColumn,
   trackerNotesColumn,
   trackerOrdinalColumn,
   trackerUpdatedColumn,
-} from "../shared/trackerIndexColumns";
-import { TRACKER_ABSENT_VALUE } from "../shared/trackerValues";
+} from "../shared/tracker/trackerIndexColumns";
+import { TRACKER_ABSENT_VALUE } from "../shared/tracker/trackerValues";
 import {
   formatWeight,
   formatWeightChange,

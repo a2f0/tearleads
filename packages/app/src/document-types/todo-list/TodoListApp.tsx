@@ -1,6 +1,6 @@
 import { TODO_LIST_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/todo-list/todoListDocumentDefinition";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
-import { StructuredDocument } from "../shared/StructuredDocument";
+import { StructuredDocument } from "../shared/structured/StructuredDocument";
 import type { TodoRowContext } from "./TodoItemRow";
 import {
   TodoItemEditorPanel,

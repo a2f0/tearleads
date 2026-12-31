@@ -1,6 +1,6 @@
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { TrackerReadCard } from "../shared/TrackerReadCard";
-import { formatTrackerMeasuredAt } from "../shared/trackerValues";
+import { TrackerReadCard } from "../shared/tracker/TrackerReadCard";
+import { formatTrackerMeasuredAt } from "../shared/tracker/trackerValues";
 import {
   formatWeight,
   formatWeightChange,

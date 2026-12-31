@@ -15,9 +15,9 @@ import {
   StructuredDocumentField,
   StructuredDocumentFields,
   StructuredDocumentReadFields,
-} from "../shared/StructuredDocument";
-import { useStructuredDocumentAttachments } from "../shared/useAttachedStructuredDocument";
-import { useTrackerDocument } from "../shared/useTrackerDocument";
+} from "../shared/structured/StructuredDocument";
+import { useStructuredDocumentAttachments } from "../shared/structured/useAttachedStructuredDocument";
+import { useTrackerDocument } from "../shared/tracker/useTrackerDocument";
 
 /** What was prescribed, read or edited. */
 function MedicationFields(params: {

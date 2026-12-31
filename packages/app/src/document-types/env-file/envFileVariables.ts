@@ -11,7 +11,7 @@ import {
   type TrackerRow,
   toTrackerRows,
   trackerDetailFields,
-} from "../shared/trackerRows";
+} from "../shared/tracker/trackerRows";
 
 export interface EnvVariableRow extends TrackerRow {
   key: string;

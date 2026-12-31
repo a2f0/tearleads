@@ -21,7 +21,7 @@ import { classNames } from "../../components/shared/classNames";
 import {
   StructuredDocumentField,
   StructuredDocumentFields,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import { TodoConfirmDialog } from "./TodoConfirmDialog";
 import { TodoItemEditor } from "./TodoItemEditor";
 import { TodoItemRow, type TodoRowContext } from "./TodoItemRow";
