@@ -7,17 +7,20 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::mutations::{CODE_CARRIED_REKEY_STAGE_STALE, GroupPrincipalPolicyRef};
-use crate::sync::runner::executor::{DefaultSyncLaneExecutor, projection_org_id};
+use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::runner::executor_principals::{
     StagedGroupPolicyWarmup, commit_warmed_group_policies,
 };
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
+use crate::sync::steps::repair::step_repair_parse::{
+    ContainerProjectionRef, VerifiedContainerProjectionRef, parse_group_head,
+};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, as_contradiction};
 use crate::sync::trust::held_people::HeldPeople;
-use crate::sync::trust::named_identity::{have_had, named_devices};
+use crate::sync::trust::named_identity::have_had;
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 use crate::sync::trust::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
@@ -28,24 +31,30 @@ const MAX_ROUNDS_OF_UNREAD: u8 = 4;
 
 #[inline(never)]
 fn recipient_key(recipient: &Recipient) -> String {
-    match recipient {
-        Recipient::User(id) => format!("u:{id}"),
-        Recipient::Group(id) => format!("g:{id}"),
-        Recipient::CitedGroup(head) => format!(
-            "c:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-            head.principal_type.len(),
-            head.principal_type,
-            head.principal_id.len(),
-            head.principal_id,
-            head.version,
-            head.key_epoch,
-            head.key_fingerprint.len(),
-            head.key_fingerprint,
-            head.state_hash
-        ),
-        Recipient::Organization(id) => format!("o:{id}"),
-        Recipient::Folder(id) => format!("f:{id}"),
-    }
+    let (prefix, id) = match recipient {
+        Recipient::User(id) => ("u:", id.as_str()),
+        Recipient::Group(id) => ("g:", id.as_str()),
+        Recipient::Organization(id) => ("o:", id.as_str()),
+        Recipient::Folder(id) => ("f:", id.as_str()),
+        Recipient::CitedGroup(head) => {
+            return format!(
+                "c:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                head.principal_type.len(),
+                head.principal_type,
+                head.principal_id.len(),
+                head.principal_id,
+                head.version,
+                head.key_epoch,
+                head.key_fingerprint.len(),
+                head.key_fingerprint,
+                head.state_hash
+            );
+        }
+    };
+    let mut out = String::with_capacity(prefix.len() + id.len());
+    out.push_str(prefix);
+    out.push_str(id);
+    out
 }
 
 /// How often an operation has read each user and group again. It stops after a
@@ -101,20 +110,22 @@ impl OutdatedRecipients {
     /// Whom to read before the verified folder of `projection` gets a new key.
     pub(in crate::sync) fn of_folder<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
-        projection: &Value,
+        projection: VerifiedContainerProjectionRef<'_>,
     ) -> Result<Self, SyncError> {
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-        let mut outdated = Self::for_org(projection_org_id(projection));
-        outdated.add_groups(projection, deps.exec, &checkpoints);
-        outdated.add_people(projection, deps.exec, &checkpoints);
+        let raw = projection.as_projection();
+        let mut outdated = Self::for_org(raw.organization_id());
+        outdated.add_groups(raw, deps.exec, &checkpoints);
+        outdated.add_people(raw, deps.exec, &checkpoints);
         Ok(outdated)
     }
 
     /// Everybody whom the verified folder of `projection` is shared with directly.
-    pub(in crate::sync) fn people_of(projection: &Value) -> Self {
-        let mut everybody = Self::for_org(projection_org_id(projection));
-        for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
-            let named = named_devices(projection, id).map(str::to_owned);
+    pub(in crate::sync) fn people_of(projection: VerifiedContainerProjectionRef<'_>) -> Self {
+        let raw = projection.as_projection();
+        let mut everybody = Self::for_org(raw.organization_id());
+        for id in raw.direct_grant_ids("user").filter(|id| !id.is_empty()) {
+            let named = raw.named_devices_for(id).map(str::to_owned);
             everybody.add_person(id, Vec::from_iter(named));
         }
         everybody
@@ -129,20 +140,24 @@ impl OutdatedRecipients {
 
     /// Adds the people whom the container of `projection` is shared with directly, if the
     /// executor holds no state of them or an older one than it has verified, or if it has
-    /// not seen the devices that the container names. The container has to be verified.
+    /// not seen the devices that the container names. Callers passing an unverified batch
+    /// projection must verify its signatures and checkpoints before accepting refreshed keys.
     pub(in crate::sync) fn add_people(
         &mut self,
-        projection: &Value,
+        projection: ContainerProjectionRef<'_>,
         exec: &DefaultSyncLaneExecutor,
         checkpoints: &RecipientCheckpoints,
     ) {
-        let org = projection_org_id(projection);
+        let org = projection.organization_id();
         if self.organization_id.is_none() {
             self.organization_id = org.map(str::to_owned);
         }
         let histories = exec.chain_histories_for_org(org);
-        for id in direct_grants(projection, "user").filter(|id| !id.is_empty()) {
-            let named = Vec::from_iter(named_devices(projection, id).map(str::to_owned));
+        for id in projection
+            .direct_grant_ids("user")
+            .filter(|id| !id.is_empty())
+        {
+            let named = Vec::from_iter(projection.named_devices_for(id).map(str::to_owned));
             let held = exec.user_target_for_org(org, id);
             let is_current = held.is_some_and(|held| checkpoints.check_target(held).is_ok());
             let is_theirs =
@@ -157,14 +172,14 @@ impl OutdatedRecipients {
     /// executor holds an older state of than it has verified.
     pub(in crate::sync) fn add_groups(
         &mut self,
-        projection: &Value,
+        projection: ContainerProjectionRef<'_>,
         exec: &DefaultSyncLaneExecutor,
         checkpoints: &RecipientCheckpoints,
     ) {
-        for id in direct_grants(projection, "group") {
+        for id in projection.direct_grant_ids("group") {
             if let Some(held) = exec.group_policies().get(id)
                 && checkpoints.check_group(held).is_err()
-                && let Some(org) = projection.get("organizationId").and_then(Value::as_str)
+                && let Some(org) = projection.top_organization_id()
             {
                 self.groups.push(held_group(held, org));
             }
@@ -292,23 +307,6 @@ impl OutdatedRecipients {
     }
 }
 
-/// Whom of `subject_type` the container of `projection` is shared with directly.
-pub(in crate::sync) fn direct_grants<'p>(
-    projection: &'p Value,
-    subject_type: &str,
-) -> impl Iterator<Item = &'p str> {
-    let grants = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|path| path.last())
-        .and_then(|bundle| bundle.pointer("/state/directGrants"))
-        .and_then(Value::as_array);
-    grants.into_iter().flatten().filter_map(move |grant| {
-        let field = |name| grant.get(name).and_then(Value::as_str);
-        (field("subjectType") == Some(subject_type)).then(|| field("subjectId"))?
-    })
-}
-
 pub(in crate::sync) fn held_group(
     held: &GroupPrincipalPolicyRef,
     organization_id: &str,
@@ -324,19 +322,6 @@ pub(in crate::sync) fn held_group(
             state_hash: held.state_hash.clone(),
         },
     }
-}
-
-pub(in crate::sync) fn parse_group_head(head: &Value) -> Option<ExpectedPrincipalHead> {
-    let text = |name| head.get(name).and_then(Value::as_str).map(str::to_owned);
-    let number = |name| head.get(name).and_then(Value::as_u64);
-    Some(ExpectedPrincipalHead {
-        principal_type: text("principalType").filter(|kind| kind == "group")?,
-        principal_id: text("principalId")?,
-        version: number("version")?,
-        key_epoch: number("keyEpoch")?,
-        key_fingerprint: text("keyFingerprint")?,
-        state_hash: text("stateHash")?,
-    })
 }
 
 enum RefreshPhase {

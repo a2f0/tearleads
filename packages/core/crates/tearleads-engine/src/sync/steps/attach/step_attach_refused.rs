@@ -229,7 +229,7 @@ impl AttachmentSyncStepMachine {
         // While something holds the files back, nothing needs a new key.
         if uploads
             && folders == FolderKeys::AsServed
-            && needs_repair(deps, &doc_projection)?
+            && needs_repair(deps, head)?
             && outgoing_attachments(deps, &self.local_id, &self.document_id, head)?
                 == OutgoingWrites::Send
         {

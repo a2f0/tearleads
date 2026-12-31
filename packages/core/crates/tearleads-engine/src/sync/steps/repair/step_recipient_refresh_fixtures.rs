@@ -52,9 +52,9 @@ use crate::sync::transport::verified_read::run_verified_read;
 use crate::sync::trust::organization_admins::build_external_authority_json;
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
-#[path = "step_recipient_refresh_repairs.rs"]
+#[path = "step_recipient_refresh_repairs_fixture.rs"]
 mod repairs;
-#[path = "step_recipient_refresh_report.rs"]
+#[path = "step_recipient_refresh_report_fixture.rs"]
 mod report;
 
 pub(in crate::sync) use self::repairs::{
