@@ -96,11 +96,19 @@ fn a_half_sent_move_that_is_moved_back_is_taken_back_on_the_server() {
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
 
+fn cancel_doc_pl(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let _ = crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_req("doc-pl"),
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_half_sent_move_that_is_cancelled_is_checked_on_the_server() {
     let (host, mut state) = half_sent_move();
-    let cancel = json!({ "localId": "doc-pl" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    cancel_doc_pl(&host, &mut state);
     assert_f2_is_taken_back(&host);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
@@ -178,8 +186,7 @@ fn deliver_unsigned_listing_for_f1(
 #[test]
 fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
     let (host, mut state) = half_sent_move();
-    let cancel = json!({ "localId": "doc-pl" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    cancel_doc_pl(&host, &mut state);
     host.advance_ms(60_000);
     let step = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (read, _, _, _) = find_http_effect(&step).expect("the check");
@@ -206,7 +213,7 @@ fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
         [MOVE_F1]
     );
     // It is not taken for checked, so "Cancel" checks it once more.
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    cancel_doc_pl(&host, &mut state);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
 
@@ -225,7 +232,7 @@ fn one_of_two_links_that_the_server_has_is_taken_back_there() {
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "addContainerIds": [MOVE_F2, MOVE_F3] }),
+        &crate::test_host::relink_links_req("doc-pl", &[MOVE_F2, MOVE_F3], &[]),
         MOVE_F2,
         META_DOC_ID,
     );
@@ -235,8 +242,8 @@ fn one_of_two_links_that_the_server_has_is_taken_back_there() {
     let (folder, _, _, _) = find_http_effect(&step).expect("F2");
     let step = deliver_container_batch(&host, &mut state, folder, &target, MOVE_F2);
     accept_the_link_only(&host, &mut state, &step);
-    let remove = json!({ "localId": "doc-pl", "removeContainerIds": [MOVE_F2] });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &remove);
+    let remove = crate::test_host::relink_links_req("doc-pl", &[], &[MOVE_F2]);
+    let _ = crate::test_host::relink_document_proto(&host, &mut state, &remove).unwrap();
     assert_f2_is_taken_back(&host);
 }
 
@@ -262,11 +269,13 @@ fn a_legacy_targetless_move_that_is_moved_back_takes_back_on_the_server() {
 #[test]
 fn a_legacy_targetless_link_that_is_cancelled_takes_back_the_link() {
     use tearleads_client::ports::{SqlQuery, StoragePort as _};
+    let mut link_req = crate::test_host::relink_links_req("doc-pl", &[MOVE_F2], &[]);
+    link_req.target_container_id = Some(MOVE_F2.to_owned());
     let (host, mut state, _, _) = setup_placement_doc_and_folders(
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2] }),
+        &link_req,
         MOVE_F2,
         META_DOC_ID,
     );
@@ -280,12 +289,7 @@ fn a_legacy_targetless_link_that_is_cancelled_takes_back_the_link() {
             })
             .unwrap();
     }
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl" }),
-    );
+    cancel_doc_pl(&host, &mut state);
     assert_eq!(
         list_document_container_links(&mut HostStoragePort::new(&host), MOVE_DOC_ID).unwrap(),
         [MOVE_F1]
@@ -319,12 +323,7 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
     );
     state.sync = saved_sync;
     let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl" }),
-    );
+    cancel_doc_pl(&host, &mut state);
     let step = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (read, _, url, _) = find_http_effect(&step).expect("cancelled head check");
     assert!(url.ends_with(HEAD_READ), "{url}");

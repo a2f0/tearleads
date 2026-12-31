@@ -27,7 +27,6 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::ORG_ID;
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
 
 #[test]
@@ -74,11 +73,15 @@ pub(crate) fn add_home(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 const NEW_FOLDER: &str = "20000000-0000-4000-8000-0000000000b4";
 
 fn put_new_folder_in(host: &NativeCallbackHost, state: &mut WasmEngineState, parent: &str) {
-    let input = json!({
-        "id": NEW_FOLDER, "organizationId": ORG_ID, "parentId": parent, "displayName": "New",
-        "effectiveAccessLevel": "admin",
-    });
-    let _ = call_ok(host, state, "upsertContainer", &input);
+    crate::test_host::upsert_synced_container_proto(
+        host,
+        state,
+        NEW_FOLDER,
+        ORG_ID,
+        Some(parent),
+        Some("New"),
+        None,
+    );
 }
 
 /// Puts `HOME` outside the Trash, and empties the Trash while the user does
@@ -401,10 +404,10 @@ fn an_unsent_document_put_into_a_folder_that_was_not_checked_is_kept() {
     let (data, _) = run_with_an_edit(&mut trash, read, |host, state| {
         // It stays in the Trash, but another device can have restored PARENT.
         let saved_sync = state.sync.take();
-        let input = json!({
-            "localId": "c-unsent", "targetContainerId": PARENT, "sourceContainerId": CHILD,
-        });
-        let _ = call_ok(host, state, "relinkDocument", &input);
+        let mut req = crate::test_host::relink_req("c-unsent");
+        req.source_container_id = Some(CHILD.to_owned());
+        req.target_container_id = Some(PARENT.to_owned());
+        let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
         state.sync = saved_sync;
     });
     assert_eq!(data["keptDocumentCount"], 1);

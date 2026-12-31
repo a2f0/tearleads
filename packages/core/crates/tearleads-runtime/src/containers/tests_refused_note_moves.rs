@@ -43,9 +43,14 @@ impl Device {
 
     /// "Cancel move" in the app.
     fn end_refused_move(&mut self) {
-        let ended = self.call("relinkDocument", &json!({ "localId": NOTE }));
-        assert_eq!(ended["changed"], true, "{ended}");
-        assert_eq!(ended["intentEnqueued"], false, "{ended}");
+        let ended = crate::test_host::relink_document_proto(
+            &self.host,
+            &mut self.state,
+            &crate::test_host::relink_req(NOTE),
+        )
+        .unwrap();
+        assert!(ended.changed, "{ended:?}");
+        assert!(!ended.intent_enqueued, "{ended:?}");
     }
 }
 
@@ -80,8 +85,12 @@ fn text_goes_out_while_a_second_folder_waits_or_was_refused() {
         }
         device.refusal = refusal;
         device.refuse_note_read = !was_read;
-        let second = json!({ "localId": NOTE, "addContainerIds": [ARCHIVE] });
-        assert_eq!(device.call("relinkDocument", &second)["changed"], true);
+        let second = crate::test_host::relink_links_req(NOTE, &[ARCHIVE], &[]);
+        assert!(
+            crate::test_host::relink_document_proto(&device.host, &mut device.state, &second)
+                .unwrap()
+                .changed
+        );
         device.edit("for the readers of both");
         let asked = device.sync();
         let case = format!("{refusal} {was_read} {asked:?}");

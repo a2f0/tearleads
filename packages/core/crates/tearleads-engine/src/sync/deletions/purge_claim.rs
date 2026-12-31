@@ -1,18 +1,20 @@
 //! What a purge proof claims: the document's head, its folder path, who deleted it,
 //! and the signed history that leads there from what this device has verified.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::deletions::purge::{
     CommittedDocumentPurge, DirtyPurgeFlush, DocumentPurgeLocalMode, fetch_document_purge_proof,
-    verify_and_commit_document_purge_proof_with_mode,
+    verify_and_commit_parsed_purge_proof,
 };
-use crate::sync::deletions::purge_path::{
-    PathStanding, compare_path, current_folder_for, path_of, projection_folder_history,
+use crate::sync::deletions::purge_parse::{
+    VerifiedCurrentFolder, VerifiedPurgePath, parse_proof_authorizing_path,
+    parse_purge_claim_signer, raw_proof_authorizing_path,
 };
+use crate::sync::deletions::purge_path::{PathStanding, compare_path};
 use crate::sync::deletions::purge_standing::{
     PurgeGrounds, PurgeStanding, compare_with_verified, contradiction, refused_as_contradiction,
 };
@@ -20,12 +22,13 @@ use crate::sync::deletions::purge_types::{
     DocumentPurgeCommitContext, FetchPurgeClaimContext, PurgeClaimCommitContext,
     VerifiedContainerPath,
 };
-use crate::sync::documents::document_stale_heal_support::req_field;
+use crate::sync::deletions::purge_wire::{
+    ParsedPurgeProof, PurgeHistoryEvidence, PurgeStandingInput,
+};
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
-use crate::sync::ids::OrganizationId;
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::projection_verify_doc_changes::verify_purge_history;
 use crate::sync::runner::executor_authz::build_optional_policies;
-use crate::sync::runner::executor_peer_collect::collect_missing_projection_signer_users;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::{SyncError, WriterKeyMap};
 
@@ -38,11 +41,10 @@ pub(in crate::sync) struct PurgeClaim {
     signer_fp: String,
     pub(in crate::sync) head: PurgeStanding,
     pub(in crate::sync) path: PathStanding,
-    /// `{ path }` with the path that the purge names, and all of the history that
-    /// has to be verified, with the names that a writer projection gives its parts.
-    pub(in crate::sync) evidence: Value,
-    /// `{ path }` as read now, if this device had verified a later state.
-    pub(in crate::sync) current_path: Option<Value>,
+    /// Projection-shaped history evidence that has to be verified.
+    pub(in crate::sync) evidence: PurgeHistoryEvidence,
+    /// Verified folder state as read now, if this device had verified a later state.
+    pub(in crate::sync) current_path: Option<VerifiedCurrentFolder>,
 }
 
 impl PurgeClaim {
@@ -55,31 +57,27 @@ impl PurgeClaim {
     pub(in crate::sync) fn read<S: StoragePort + ?Sized>(
         storage: &mut S,
         proof: Value,
-        document_id: &str,
+        document_id: DocumentId<'_>,
     ) -> Result<Self, SyncError> {
-        let served = proof.get("authorizingContainerPath");
-        let served = served
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let (doc_org_id, head, _) = compare_with_verified(storage, &proof, served, document_id)?;
-        let path = compare_path(storage, served, &doc_org_id)?;
-        let event = proof
-            .pointer("/purgeEvent/event")
-            .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
-        let event = |field| req_field(event, field, "purge event").map(str::to_owned);
-        let organization_id = event("organizationId")?;
-        if organization_id != doc_org_id {
+        let standing_input =
+            PurgeStandingInput::from_wire(&proof, raw_proof_authorizing_path(&proof))?;
+        let (doc_org_id, head, _) = compare_with_verified(storage, &standing_input, document_id)?;
+        let served_heads = parse_proof_authorizing_path(&proof)?;
+        let path = compare_path(storage, &served_heads, OrganizationId::new(&doc_org_id))?;
+        let signer = parse_purge_claim_signer(&proof)?;
+        if signer.organization_id != doc_org_id {
             return Err(contradiction(
                 KeyingVerificationCode::ObjectMismatch,
                 "purge event organization disagrees with document",
             ));
         }
+        let evidence = PurgeHistoryEvidence::from_wire(&proof, &head, &path);
         Ok(Self {
-            organization_id,
-            signer_user_id: event("signerUserId")?,
-            signer_device_id: event("signerDeviceId")?,
-            signer_fp: event("signerKeyFingerprint")?,
-            evidence: evidence_of(&proof, &head, &path),
+            organization_id: signer.organization_id,
+            signer_user_id: signer.signer_user_id,
+            signer_device_id: signer.signer_device_id,
+            signer_fp: signer.signer_fp,
+            evidence,
             current_path: None,
             proof,
             head,
@@ -96,7 +94,7 @@ impl PurgeClaim {
     /// whose key is not in `signers`.
     pub(in crate::sync) fn missing_signers(&self, signers: &WriterKeyMap) -> Vec<String> {
         let mut people = if self.needs_history() {
-            collect_missing_projection_signer_users(&self.evidence, signers)
+            self.evidence.missing_signer_users(signers)
         } else {
             Vec::new()
         };
@@ -115,11 +113,13 @@ impl PurgeClaim {
         )
     }
 
-    /// `{ path }` with the folder states that this device has verified itself.
-    pub(in crate::sync) fn verified_path(&self) -> Value {
-        let current = self.current_path.as_ref().map_or(&[][..], path_of);
-        let path = [&self.path.verified, current].concat();
-        crate::json_obj! { "path": path }
+    /// Folder states that this device has verified itself along the path.
+    pub(in crate::sync) fn verified_path(&self) -> VerifiedPurgePath {
+        let current = self
+            .current_path
+            .as_ref()
+            .map_or(&[][..], |folder| folder.heads.as_slice());
+        VerifiedPurgePath::from_heads([&self.path.verified, current].concat())
     }
 
     /// Verifies what is new here, and commits the purge. The people who signed it and
@@ -147,9 +147,9 @@ impl PurgeClaim {
             let extra_history = self
                 .current_path
                 .as_ref()
-                .map_or_else(Vec::new, projection_folder_history);
+                .map_or_else(Vec::new, VerifiedCurrentFolder::history_bundle_refs);
             verify_purge_history(
-                &self.evidence,
+                self.evidence.as_value(),
                 since,
                 &extra_history,
                 ctx.signers,
@@ -158,16 +158,18 @@ impl PurgeClaim {
         }
         if let Some(current) = &self.current_path {
             self.path.check_older_ancestry(current)?;
-            let signer = &self.signer_user_id;
             if !self
                 .path
-                .still_allows(path_of(current), signer, ctx.groups)?
+                .still_allows(current, &self.signer_user_id, ctx.groups)?
             {
                 return Err(SyncError::MissingPurgeProof);
             }
         }
-        let named = VerifiedContainerPath::from_verified_projection(
-            &crate::json_obj! { "path": self.path.named },
+        let named = VerifiedContainerPath::from_canonical_heads(&self.path.named)?;
+        let parsed_proof = ParsedPurgeProof::parse_for_commit(
+            &self.proof,
+            ctx.document_id,
+            OrganizationId::new(&self.organization_id),
         )?;
         let policies = build_optional_policies(ctx.groups);
         let grounds = PurgeGrounds {
@@ -185,9 +187,9 @@ impl PurgeClaim {
             app_kind: ctx.app_kind,
             now_iso: ctx.now_iso,
         };
-        verify_and_commit_document_purge_proof_with_mode(
+        verify_and_commit_parsed_purge_proof(
             storage,
-            &self.proof,
+            &parsed_proof,
             &commit_ctx,
             ctx.local_mode,
             &grounds,
@@ -214,7 +216,8 @@ where
 {
     let doc_id = ctx.document_id.as_str();
     let proof = fetch_document_purge_proof(storage, client, doc_id, ctx.verified_head)?;
-    let mut claim = PurgeClaim::read(storage, proof, doc_id).map_err(refused_as_contradiction)?;
+    let mut claim =
+        PurgeClaim::read(storage, proof, ctx.document_id).map_err(refused_as_contradiction)?;
     if claim.organization_id != ctx.organization_id.as_str() {
         return Err(contradiction(
             KeyingVerificationCode::ObjectMismatch,
@@ -222,7 +225,10 @@ where
         ));
     }
     if let Some(later) = claim.path.later_folder() {
-        claim.current_path = Some(current_folder_for(ctx.folder, later));
+        claim.current_path = Some(VerifiedCurrentFolder::from_verified_projection(
+            ctx.folder,
+            Some(later),
+        )?);
     }
     let commit_ctx = PurgeClaimCommitContext {
         signers: ctx.signers,
@@ -235,31 +241,6 @@ where
     claim
         .commit(storage, &commit_ctx, None)
         .map_err(refused_as_contradiction)
-}
-
-/// What `proof` shows of the changes that this device has not verified.
-fn evidence_of(proof: &Value, head: &PurgeStanding, path: &PathStanding) -> Value {
-    let mut evidence = Map::new();
-    let mut take = |name: &str, field: &str| {
-        let part = proof.get(field).cloned().unwrap_or(Value::Null);
-        let _ = evidence.insert(name.to_owned(), part);
-    };
-    if *head != PurgeStanding::VerifiedHead {
-        take("documentManifest", "documentManifest");
-        take("documentManifestHistory", "documentManifestPredecessors");
-        take(
-            "documentManifestContainerPaths",
-            "documentManifestContainerPaths",
-        );
-    } else if !path.has_news() && !path.has_older() {
-        return crate::json_obj! { "path": &path.named };
-    }
-    take(
-        "documentContainerManifestHistory",
-        "documentContainerManifestHistory",
-    );
-    take("path", "authorizingContainerPath");
-    Value::Object(evidence)
 }
 
 pub(in crate::sync) fn find_purge_signer_pk<'a>(

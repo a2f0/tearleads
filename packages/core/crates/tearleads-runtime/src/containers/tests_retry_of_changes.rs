@@ -56,11 +56,13 @@ fn so_does_a_moved_note() {
             "runtimePeerSeed": RUNTIME_SEED,
         });
         let _ = device.call("saveDocument", &note);
-        let moved = json!({
-            "localId": "other-note", "sourceContainerId": INNER, "targetContainerId": ARCHIVE,
-            "replaceLinkedContainers": true,
-        });
-        assert_eq!(device.call("relinkDocument", &moved)["changed"], true);
+        let moved = crate::test_host::relink_document_proto(
+            &device.host,
+            &mut device.state,
+            &crate::test_host::relink_replace_req("other-note", Some(INNER), ARCHIVE),
+        )
+        .unwrap();
+        assert!(moved.changed);
         device.host.advance_ms(1);
         device.move_note(CTR_ID, ARCHIVE);
         device.assert_goes_first_if_asked_for(DocumentPlacement, [other, DOC_ID], asked_for);

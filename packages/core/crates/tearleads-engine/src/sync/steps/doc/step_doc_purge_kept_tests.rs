@@ -392,7 +392,8 @@ fn an_older_folder_head_in_a_proof_must_be_signed_and_an_ancestor_of_the_pinned_
 fn a_missing_purge_signer_key_defers_as_remote_not_found_uncoded() {
     let mut world = deleted_in(TRASH);
     let proof = world.proof.clone().unwrap();
-    let claim = PurgeClaim::read(&mut world.db, proof, DOC).unwrap();
+    let claim =
+        PurgeClaim::read(&mut world.db, proof, crate::sync::ids::DocumentId::new(DOC)).unwrap();
     let signers = WriterKeyMap::new();
     let groups = StringMap::new();
     let err = claim

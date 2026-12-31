@@ -106,8 +106,8 @@ fn type_more(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 }
 
 fn relink(host: &NativeCallbackHost, state: &mut WasmEngineState, added: &[&str]) {
-    let input = json!({ "localId": LOCAL_ID, "addContainerIds": added });
-    let _ = call_ok(host, state, "relinkDocument", &input);
+    let req = crate::test_host::relink_links_req(LOCAL_ID, added, &[]);
+    let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
 }
 
 /// Moves the note and takes that back, which ends in the folders that it was in before.

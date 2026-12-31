@@ -306,16 +306,15 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
     let signing_sk = &actor.author.signer_secret_key;
     let contacts_slot = derive_contacts_system_slot_v1(signing_sk).unwrap();
     let contacts_id = seed_system_container_id(signing_sk, ROOT_ID, "contacts").unwrap();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": contacts_id, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "systemSlot": contacts_slot, "displayName": "Contacts",
-            "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+    let mut contacts_req = crate::test_host::upsert_synced_ctr_req(
+        &contacts_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Contacts"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
+    contacts_req.system_slot = Some(contacts_slot.clone());
+    crate::test_host::upsert_container_req_proto(&host, &mut state, &contacts_req);
     let open_id = sample_open_root_identity();
     let self_local = format!("self_contact_v1_{}", open_id.signing_fingerprint());
     state.open_root_identity = Some(open_id);

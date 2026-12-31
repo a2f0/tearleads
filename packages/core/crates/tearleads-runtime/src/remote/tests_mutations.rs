@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
@@ -12,27 +11,24 @@ use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{
     NativeCallbackHost, create_child_container_proto, create_child_id_proto, create_child_req,
-    explorer_folder_hits,
+    explorer_folder_hits, upsert_container_req_proto, upsert_synced_container_proto,
+    upsert_synced_ctr_req,
 };
 
 pub(crate) const ROOT_ID: &str = "10000000-0000-4000-8000-000000000001";
 const OTHER_ORG_ID: &str = "99999999-0000-4000-8000-000000000099";
 
 pub(crate) fn upsert_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let _ = call_ok(
+    upsert_synced_container_proto(
         host,
         state,
-        "upsertContainer",
-        &json!({
-            "id": ROOT_ID,
-            "organizationId": ORG_ID,
-            "displayName": "Root",
-            "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z"
-        }),
+        ROOT_ID,
+        ORG_ID,
+        None,
+        Some("Root"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
 }
 
@@ -166,20 +162,15 @@ fn ensure_system_container_converges_and_promotes_without_duplicates() {
 
     // If a synced folder exists for the same slot, lookup prefers the synced one (#3946).
     let synced_id = "20000000-0000-4000-8000-000000000002";
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": synced_id,
-            "organizationId": ORG_ID,
-            "parentId": ROOT_ID,
-            "systemSlot": "contacts",
-            "displayName": "Contacts",
-            "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:05.000Z"
-        }),
+    let mut synced_req = upsert_synced_ctr_req(
+        synced_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Contacts"),
+        Some("2026-04-07T00:00:05.000Z"),
     );
+    synced_req.system_slot = Some("contacts".to_owned());
+    upsert_container_req_proto(&host, &mut state, &synced_req);
     let prefer_req = ensure_contacts_req(ROOT_ID, ORG_ID, false);
     let preferred =
         crate::test_host::ensure_system_container_proto(&host, &mut state, &prefer_req).unwrap();

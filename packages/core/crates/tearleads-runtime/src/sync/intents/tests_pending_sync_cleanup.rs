@@ -197,10 +197,13 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
 
     // Multi-org: an unrelated org's in-flight unhydrated MetadataDocumentSync
     // is preserved across clearRemoteSyncState on ORG_ID.
-    let _ = h.call(
-        "upsertContainer",
-        &json!({ "id": "ctr-other", "organizationId": "org-other", "metadataDocumentId": DOC_ID_3 }),
-    );
+    let other_ctr = tearleads_proto::engine::v1::UpsertContainerRequest {
+        id: "ctr-other".to_owned(),
+        organization_id: "org-other".to_owned(),
+        metadata_document_id: Some(DOC_ID_3.to_owned()),
+        ..Default::default()
+    };
+    crate::test_host::upsert_container_req_proto(&h.host, &mut h.state, &other_ctr);
     h.state
         .sync
         .as_mut()

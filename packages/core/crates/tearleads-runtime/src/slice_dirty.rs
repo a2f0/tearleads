@@ -129,22 +129,6 @@ fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId
     dirty_slices_for_document_write(kind, calendar_touched, contact_touched)
 }
 
-#[cfg(test)]
-fn dirty_slices_for_mutation_command(method: &str) -> Option<Vec<SliceId>> {
-    match method {
-        "relinkDocument" => Some(vec![
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::Calendar,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ]),
-        _ => None,
-    }
-}
-
 /// Computes the exact set of [`SliceId`] values affected by a succeeded command.
 #[cfg(test)]
 #[must_use]
@@ -154,17 +138,8 @@ pub(crate) fn dirty_slices_for_command(
     result: &Value,
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
-    if let Some(slices) = dirty_slices_for_mutation_command(method) {
-        return slices;
-    }
     match method {
         "saveDocument" => dirty_slices_for_save_document(params, result),
-        "upsertContainer" => vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::OrgManager,
-            SliceId::SystemMonitor,
-        ],
         _ => dirty_slices_for_sync_command(method, result, sync_status_changed),
     }
 }

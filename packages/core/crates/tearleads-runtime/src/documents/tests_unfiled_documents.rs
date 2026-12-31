@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{DocumentProjectionRecord, get_document_projection};
 
@@ -15,8 +15,11 @@ use crate::backup::tests_session_root_answers::{BOBS_ORG, SHARED, engine_that_li
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, setup_local_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
-use crate::test_host::{NativeCallbackHost, bootstrap_local_root_proto};
+use crate::sync::tests_live_sync_fixtures::call_ok;
+use crate::test_host::{
+    NativeCallbackHost, bootstrap_local_root_proto, relink_document_proto, relink_replace_req,
+    relink_req,
+};
 
 const NOTE: &str = "note-1";
 const OTHER_ORG: &str = "99999999-0000-4000-8000-000000000099";
@@ -29,9 +32,15 @@ fn save(host: &NativeCallbackHost, state: &mut WasmEngineState, kind: &str, orga
     let _ = call_ok(host, state, "saveDocument", &note);
 }
 
-fn file(host: &NativeCallbackHost, state: &mut WasmEngineState, container_id: &str) -> Value {
-    let target = json!({ "localId": NOTE, "targetContainerId": container_id });
-    call_cmd(host, state, "relinkDocument", &target)
+fn file(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> Result<tearleads_proto::engine::v1::RelinkDocumentResponse, tearleads_proto::v1::ErrorResponse>
+{
+    let mut req = relink_req(NOTE);
+    req.target_container_id = Some(container_id.to_owned());
+    relink_document_proto(host, state, &req)
 }
 
 fn local_root(host: &NativeCallbackHost, state: &mut WasmEngineState) -> String {
@@ -50,7 +59,7 @@ fn a_document_without_a_folder_goes_into_the_root_of_this_device() {
     save(&host, &mut state, "note", ORG_ID);
     let root = local_root(&host, &mut state);
     let filed = file(&host, &mut state, &root);
-    assert_eq!(filed["ok"], true, "{filed}");
+    assert!(filed.is_ok(), "{filed:?}");
     assert_eq!(stored(&host).container_id.as_deref(), Some(root.as_str()));
     assert_eq!(stored(&host).organization_id.as_deref(), Some(ORG_ID));
 }
@@ -59,13 +68,10 @@ fn a_document_without_a_folder_goes_into_the_root_of_this_device() {
 fn a_document_with_a_folder_does_not_leave_its_organization_for_that_root() {
     let (host, mut state) = setup_local_root();
     save(&host, &mut state, "note", ORG_ID);
-    assert_eq!(file(&host, &mut state, ROOT_ID)["ok"], true);
+    assert!(file(&host, &mut state, ROOT_ID).is_ok());
     let root = local_root(&host, &mut state);
-    let target = json!({
-        "localId": NOTE, "targetContainerId": root, "replaceLinkedContainers": true,
-    });
-    let refused = call_cmd(&host, &mut state, "relinkDocument", &target);
-    assert_eq!(refused["ok"], false, "{refused}");
+    let refused = relink_document_proto(&host, &mut state, &relink_replace_req(NOTE, None, &root));
+    assert!(refused.is_err(), "{refused:?}");
     assert_eq!(stored(&host).container_id.as_deref(), Some(ROOT_ID));
 }
 
@@ -80,7 +86,7 @@ fn an_uploaded_document_without_a_folder_stays_out_of_that_root() {
     let _ = call_ok(&host, &mut state, "saveDocument", &note);
     let root = local_root(&host, &mut state);
     let refused = file(&host, &mut state, &root);
-    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused.is_err(), "{refused:?}");
     assert_eq!(stored(&host).container_id, None);
 }
 
@@ -111,5 +117,5 @@ fn a_save_without_a_folder_keeps_the_organization_of_the_document() {
     assert_eq!(stored(&host).organization_id.as_deref(), Some(ORG_ID));
     assert_eq!(stored(&host).container_id, None);
     let filed = file(&host, &mut state, ROOT_ID);
-    assert_eq!(filed["ok"], true, "{filed}");
+    assert!(filed.is_ok(), "{filed:?}");
 }

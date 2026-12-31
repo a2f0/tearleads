@@ -70,9 +70,12 @@ impl PurgeFixture {
             served,
             valid_proof,
         };
-        let _ = fixture.ok(
-            "upsertContainer",
-            &json!({ "id": CTR_ID, "organizationId": ORG_ID, "displayName": "Notes" }),
+        crate::test_host::upsert_container_proto(
+            &fixture.host,
+            &mut fixture.state,
+            CTR_ID,
+            ORG_ID,
+            Some("Notes"),
         );
         let _ = fixture.ok(
             "saveDocument",

@@ -312,7 +312,9 @@ fn a_note_that_is_not_purged_is_shown_where_its_head_names_it() {
         // What the user selects now is what the head says.
         let db = &mut device.world.db;
         let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
-        let links = selected.split_links(note.head()).unwrap();
+        let links = selected.split_links(
+            &crate::sync::deletions::purge_parse::parse_doc_placement_view(note.head()).unwrap(),
+        );
         assert_eq!(
             (links.inside, links.outside),
             (vec![HOME.to_owned()], Vec::new())

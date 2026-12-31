@@ -226,15 +226,14 @@ pub(super) fn customize_bootstrapped_you_on_b(
     owner_local: &str,
     custom_slot: &str,
 ) {
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         host_b,
         state_b,
-        "upsertContainer",
-        &json!({
-            "id": contacts_id, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Contacts", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+        contacts_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Contacts"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     let mut open_req =
         crate::test_host::open_session_req(owner_local, RUNTIME_SEED_B, Some(contacts_id), true);

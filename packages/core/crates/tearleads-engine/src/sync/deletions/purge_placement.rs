@@ -7,7 +7,6 @@
 
 use std::sync::OnceLock;
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
@@ -21,11 +20,13 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge::CommittedDocumentPurge;
+use crate::sync::deletions::purge_parse::{
+    DocPlacementView, PathContainerNode, parse_container_projection_nodes,
+};
 pub(in crate::sync) use crate::sync::deletions::purge_settle::settle_document_reported_gone;
 pub(in crate::sync) use crate::sync::deletions::purge_types::{
     PurgeFolderCheck, PurgeGoneDocument,
 };
-use crate::sync::documents::document_link_set_bundle::parse_doc_link_state;
 use crate::sync::mutations::{is_trash_container, is_trash_slot};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -249,31 +250,27 @@ impl ExpectedPurgePlacement {
     /// Splits the links of a verified head. A folder counts as inside only if
     /// its signed path still runs through the selection, so a folder that was
     /// restored, or only listed here, keeps its documents.
-    pub(in crate::sync) fn split_links(
-        &self,
-        projection: &Value,
-    ) -> Result<PlacementLinks, SyncError> {
-        let (inside, outside) = parse_doc_link_state(projection)?
-            .current_linked
-            .into_iter()
-            .partition(|folder| {
-                self.folders.contains(folder)
-                    && signed_path(projection, folder).is_some_and(|path| self.holds(path))
-            });
-        Ok(PlacementLinks { inside, outside })
+    pub(in crate::sync) fn split_links(&self, view: &DocPlacementView) -> PlacementLinks {
+        let (inside, outside) = view.current_linked.iter().cloned().partition(|folder| {
+            self.folders.contains(folder)
+                && view
+                    .signed_paths
+                    .get(folder)
+                    .is_some_and(|path| self.holds(path))
+        });
+        PlacementLinks { inside, outside }
     }
 
-    fn holds(&self, path: &[Value]) -> bool {
-        let passes = |id: &str, is_expected: &dyn Fn(&Value) -> bool| {
+    fn holds(&self, path: &[PathContainerNode]) -> bool {
+        let passes = |id: &str, is_expected: &dyn Fn(&PathContainerNode) -> bool| {
             path.iter()
-                .filter_map(|bundle| bundle.get("state"))
-                .any(|state| text(state, "containerId") == Some(id) && is_expected(state))
+                .any(|node| node.container_id == id && is_expected(node))
         };
         let (expects_root, root_matches) = match &self.root {
             Some((id, parent)) => (
                 true,
-                passes(id, &|state| {
-                    text(state, "parentContainerId") == parent.as_deref()
+                passes(id, &|node| {
+                    node.parent_container_id.as_deref() == parent.as_deref()
                 }),
             ),
             None => (false, false),
@@ -341,7 +338,10 @@ impl ExpectedPurgePlacement {
                     check.folder_id,
                     check.now_iso,
                 )?;
-                Ok(self.holds_projection(&current))
+                Ok(
+                    parse_container_projection_nodes(&current)
+                        .is_some_and(|path| self.holds(&path)),
+                )
             }
         }
     }
@@ -377,9 +377,9 @@ impl ExpectedPurgePlacement {
             cached.is_some(),
         ) {
             RootTrashCheckPlan::NoTrashConstraint => Ok(true),
-            RootTrashCheckPlan::UseCachedTrashProjection => {
-                Ok(cached.is_some_and(|known| self.holds_projection(known)))
-            }
+            RootTrashCheckPlan::UseCachedTrashProjection => Ok(cached
+                .and_then(parse_container_projection_nodes)
+                .is_some_and(|path| self.holds(&path))),
             RootTrashCheckPlan::FetchAndVerifyRoot => {
                 let Some(root) = root_id else {
                     return Ok(false);
@@ -398,38 +398,14 @@ impl ExpectedPurgePlacement {
             }
         }
     }
-
-    fn holds_projection(&self, container_projection: &Value) -> bool {
-        container_projection
-            .get("path")
-            .and_then(Value::as_array)
-            .is_some_and(|path| self.holds(path))
-    }
 }
 
 /// The stored slot comes from an unsigned listing, so it cannot say this.
-fn is_signed_trash(state: &Value) -> bool {
-    text(state, "systemSlot")
-        .zip(text(state, "organizationId"))
+fn is_signed_trash(node: &PathContainerNode) -> bool {
+    node.system_slot
+        .as_deref()
+        .zip(node.organization_id.as_deref())
         .is_some_and(|(slot, organization_id)| is_trash_slot(slot, organization_id))
-}
-
-fn text<'a>(state: &'a Value, field: &str) -> Option<&'a str> {
-    state.get(field).and_then(Value::as_str)
-}
-
-fn signed_path<'a>(projection: &'a Value, folder: &str) -> Option<&'a [Value]> {
-    projection
-        .get("authorizingContainerPaths")?
-        .as_array()?
-        .iter()
-        .filter_map(|entry| entry.get("path")?.as_array())
-        .find(|path| {
-            path.last()
-                .and_then(|leaf| text(leaf.get("state")?, "containerId"))
-                == Some(folder)
-        })
-        .map(Vec::as_slice)
 }
 
 pub(in crate::sync) fn enclosing_trash<S: StoragePort + ?Sized>(

@@ -117,7 +117,10 @@ fn assert_warmup_enforces(
 pub(super) fn setup_purge_vouch_step(
     exec: &mut DefaultSyncLaneExecutor,
     target: &IdentityProofFixture,
-) -> (VouchForSignersStep, Value) {
+) -> (
+    VouchForSignersStep,
+    crate::sync::deletions::purge_parse::VerifiedPurgePath,
+) {
     let mut member_ids = StringMap::new();
     let _ = member_ids.insert(target.user_id.clone(), target.bundle_fingerprint());
     let _ = exec.split_trust_mut().3.insert(
@@ -134,26 +137,35 @@ pub(super) fn setup_purge_vouch_step(
             historical_heads: Vec::new(),
         },
     );
-    let verified_path = json!({
-        "path": [{
-            "manifest": { "organizationId": "org-1" },
-            "state": {
-                "referencedPrincipalHeads": [{
-                    "principalType": "group",
-                    "principalId": "grp-purge",
-                    "version": 1,
-                    "keyEpoch": 1,
-                    "stateHash": "a".repeat(64),
-                    "keyFingerprint": "b".repeat(64),
-                }]
-            }
-        }]
+    let verified_entry = json!({
+        "manifestHash": "c".repeat(64),
+        "manifest": { "organizationId": "org-1" },
+        "state": {
+            "containerId": "ctr-purge",
+            "organizationId": "org-1",
+            "epoch": 1,
+            "referencedPrincipalHeads": [{
+                "principalType": "group",
+                "principalId": "grp-purge",
+                "version": 1,
+                "keyEpoch": 1,
+                "stateHash": "a".repeat(64),
+                "keyFingerprint": "b".repeat(64),
+            }]
+        }
     });
+    let head =
+        crate::sync::deletions::purge_wire::CanonicalContainerHead::from_verified_entry_for_test(
+            &verified_entry,
+        )
+        .expect("test verified container head");
+    let verified_path =
+        crate::sync::deletions::purge_parse::VerifiedPurgePath::from_heads(vec![head]);
     let step = VouchForSignersStep::new(
         "org-1".to_owned(),
         vec![target.user_id.clone()],
         verified_path.clone(),
-        json!({}),
+        crate::sync::deletions::purge_wire::PurgeHistoryEvidence::empty_for_test(),
     );
     (step, verified_path)
 }
@@ -260,7 +272,7 @@ fn unpinned_peer_warmup_and_purge_signers_enforce_transparency() {
         "org-1".to_owned(),
         vec![u4.user_id.clone()],
         verified_path,
-        json!({}),
+        crate::sync::deletions::purge_wire::PurgeHistoryEvidence::empty_for_test(),
     );
     let _ = ok_vouch.step(&mut deps, None).unwrap();
     let SyncStepProgress::Done(()) = ok_vouch

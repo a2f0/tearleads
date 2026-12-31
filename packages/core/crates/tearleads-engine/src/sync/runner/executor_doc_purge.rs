@@ -296,7 +296,9 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let links = expected.split_links(doc_projection)?;
+    let links = expected.split_links(
+        &crate::sync::deletions::purge_parse::parse_doc_placement_view(doc_projection)?,
+    );
     if links.inside.len() != 1 || !links.outside.is_empty() {
         show_where_head_names(
             storage,

@@ -125,12 +125,13 @@ impl Device {
         let sync = device.state.sync.take();
         let _ = device.call("saveDocument", &note);
         device.state.sync = sync;
-        let to_archive = json!({
-            "localId": NOTE, "targetContainerId": ARCHIVE,
-            "addContainerIds": [ARCHIVE], "removeContainerIds": [DRAFTS],
-        });
-        let moved = device.call("relinkDocument", &to_archive);
-        assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+        let moved = crate::test_host::relink_document_proto(
+            &device.host,
+            &mut device.state,
+            &crate::test_host::relink_move_req(NOTE, DRAFTS, ARCHIVE),
+        )
+        .unwrap();
+        assert!(moved.intent_enqueued, "{moved:?}");
         device
     }
 
@@ -151,11 +152,15 @@ impl Device {
     }
 
     fn put_archive(&mut self, since: Option<&str>) {
-        let folder = json!({
-            "id": ARCHIVE, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
-        });
-        let _ = self.call("upsertContainer", &folder);
+        crate::test_host::upsert_synced_container_proto(
+            &self.host,
+            &mut self.state,
+            ARCHIVE,
+            ORG_ID,
+            Some(ROOT_ID),
+            Some("Archive"),
+            since,
+        );
     }
 
     /// The server gets the folder. As after the folder's own create, the move that waited

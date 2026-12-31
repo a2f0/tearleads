@@ -36,7 +36,7 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::ORG_ID;
-use crate::sync::tests_live_sync_fixtures::{ContainerFixture, LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::{ContainerFixture, LiveActor};
 use crate::test_host::NativeCallbackHost;
 
 /// Empties a Trash with `SHARED` in two of its folders, `CHILD` and `KEEP`, while
@@ -136,10 +136,8 @@ fn a_document_that_the_user_puts_elsewhere_during_its_unlink_is_not_purged() {
     for (left, shown) in [(&[CHILD][..], vec![HOME]), (&[][..], vec![CHILD, HOME])] {
         let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
             let saved_sync = state.sync.take();
-            let input = json!({
-                "localId": "l-shared", "addContainerIds": [HOME], "removeContainerIds": left,
-            });
-            let _ = call_ok(host, state, "relinkDocument", &input);
+            let req = crate::test_host::relink_links_req("l-shared", &[HOME], left);
+            let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
             state.sync = saved_sync;
         });
         assert_eq!(asked.len(), 1, "{asked:?}");
@@ -163,8 +161,8 @@ fn a_folder_restored_before_its_unlink_is_signed_keeps_its_local_link() {
     let (host, data, asked) = empty_two_folders(read, |host, state| {
         move_folder_here(host, state, KEEP, HOME);
         let saved_sync = state.sync.take();
-        let input = json!({ "localId": "l-shared", "addContainerIds": [HOME] });
-        let _ = call_ok(host, state, "relinkDocument", &input);
+        let req = crate::test_host::relink_links_req("l-shared", &[HOME], &[]);
+        let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
         state.sync = saved_sync;
     });
     assert_eq!(asked.len(), 1, "{asked:?}");
@@ -186,8 +184,8 @@ fn a_document_left_only_in_the_folder_of_its_unlink_is_shown_where_it_stays() {
     let (host, data, asked) = empty_two_folders(read, |host, state| {
         move_folder_here(host, state, KEEP, HOME);
         let saved_sync = state.sync.take();
-        let input = json!({ "localId": "l-shared", "removeContainerIds": [KEEP] });
-        let _ = call_ok(host, state, "relinkDocument", &input);
+        let req = crate::test_host::relink_links_req("l-shared", &[], &[KEEP]);
+        let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
         state.sync = saved_sync;
     });
     assert_eq!(asked.len(), 1, "{asked:?}");
@@ -204,11 +202,8 @@ fn a_document_put_into_a_folder_restored_during_its_unlink_is_shown_there() {
     let (host, data, asked) = empty_two_folders("/unlink", |host, state| {
         move_folder_here(host, state, PARENT, HOME);
         let saved_sync = state.sync.take();
-        let input = json!({
-            "localId": "l-shared", "addContainerIds": [PARENT],
-            "removeContainerIds": [CHILD, KEEP],
-        });
-        let _ = call_ok(host, state, "relinkDocument", &input);
+        let req = crate::test_host::relink_links_req("l-shared", &[PARENT], &[CHILD, KEEP]);
+        let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
         state.sync = saved_sync;
     });
     assert_eq!(asked.len(), 1, "{asked:?}");

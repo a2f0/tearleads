@@ -140,12 +140,13 @@ impl Device {
     }
 
     fn move_note(&mut self, folder_id: &str) {
-        let moved = json!({
-            "localId": NOTE, "targetContainerId": folder_id,
-            "addContainerIds": [folder_id], "removeContainerIds": [CTR_ID],
-        });
-        let moved = self.call("relinkDocument", &moved);
-        assert_eq!(moved["intentEnqueued"], true, "{moved}");
+        let moved = crate::test_host::relink_document_proto(
+            &self.host,
+            &mut self.state,
+            &crate::test_host::relink_move_req(NOTE, CTR_ID, folder_id),
+        )
+        .unwrap();
+        assert!(moved.intent_enqueued, "{moved:?}");
     }
 
     fn folders_asked_for(&self, body: &Value) -> Value {
@@ -334,8 +335,13 @@ fn such_a_note_move_names_its_reason_until_it_is_cancelled() {
     let reason = move_entry(DOC_ID, Some(REASON));
     assert!(device.moves().contains(&reason), "{:?}", device.moves());
 
-    let cancelled = device.call("relinkDocument", &json!({ "localId": NOTE }));
-    assert_eq!(cancelled["changed"], true, "{cancelled}");
+    let cancelled = crate::test_host::relink_document_proto(
+        &device.host,
+        &mut device.state,
+        &crate::test_host::relink_req(NOTE),
+    )
+    .unwrap();
+    assert!(cancelled.changed, "{cancelled:?}");
     let mut storage = HostStoragePort::new(&device.host);
     let links = list_document_container_links(&mut storage, DOC_ID).unwrap();
     assert_eq!(links, [CTR_ID]);
@@ -455,10 +461,11 @@ fn nothing_is_put_into_such_a_folder_until_its_move_is_cancelled() {
         RUNTIME_SEED,
     );
     device.move_folder(OTHER, STUCK);
-    let linked = json!({ "localId": NOTE, "addContainerIds": [STUCK] });
-    assert_eq!(
-        device.call("relinkDocument", &linked)["intentEnqueued"],
-        true
+    let linked = crate::test_host::relink_links_req(NOTE, &[STUCK], &[]);
+    assert!(
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &linked)
+            .unwrap()
+            .intent_enqueued
     );
     assert_eq!(device.sync(), [""; 0]);
     device.host.advance_ms(60_000);
