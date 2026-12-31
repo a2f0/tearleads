@@ -8,7 +8,7 @@ import {
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
 import { type Dispatch, useEffect, useMemo, useReducer, useRef } from "react";
-import { queryEngineCalendarData } from "../../../providers/engine/engineSearchAndCalendar";
+import { queryEngineCalendarData } from "../../../providers/engine/search/engineSearchAndCalendar";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,

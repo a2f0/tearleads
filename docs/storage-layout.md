@@ -149,7 +149,7 @@ data binds the namespace, the storage key, the chunk index, and the header, so
 a file moved to another key, or a chunk moved within a file, fails to decrypt.
 The app derives the 32-byte blob key from the local keyring's blob-store scope
 for the purpose `blob-store:<scopeKey>`
-([`appRuntimeEngineKeys.ts`](../packages/app/src/providers/engine/appRuntimeEngineKeys.ts)).
+([`appRuntimeEngineKeys.ts`](../packages/app/src/providers/engine/runtime/appRuntimeEngineKeys.ts)).
 
 ### Thumbnail storage
 

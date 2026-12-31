@@ -10,18 +10,18 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   BackgroundSyncController,
   BackgroundSyncProfile,
-} from "../../host/BackgroundSyncController";
-import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
-import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
-import { peerSeedScopeForNamespace } from "./appRuntimeEngineEffects";
-import { deriveKeysFromKeyring } from "./appRuntimeEngineKeys";
+} from "../../../host/BackgroundSyncController";
+import { sqliteDbNameForSigningFingerprint } from "../../db/sqliteDbName";
+import type { LocalKeyringFactory } from "../../local-keyring/localKeyringLockSupport";
+import { scopeKeyForIdentity } from "../engineProviderTeardown";
+import { peerSeedScopeForNamespace } from "../runtime/appRuntimeEngineEffects";
+import { deriveKeysFromKeyring } from "../runtime/appRuntimeEngineKeys";
 import {
   type BackgroundSyncBridgeEffect,
   type BackgroundSyncBridgeEvent,
   type BackgroundSyncBridgeState,
   transitionBackgroundSyncBridgeState,
 } from "./backgroundSyncBridgeMachine";
-import { scopeKeyForIdentity } from "./engineProviderTeardown";
 
 export interface ReadyBackgroundSyncProfileInputs {
   readonly apiOrigin: string;

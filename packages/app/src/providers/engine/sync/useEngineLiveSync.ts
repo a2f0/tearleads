@@ -15,8 +15,9 @@ import {
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useEffect, useMemo, useRef } from "react";
-import type { SubscribeHostConnectionFn } from "../../host/AppHostConfig";
-import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
+import type { SubscribeHostConnectionFn } from "../../../host/AppHostConfig";
+import type { RuntimeSnapshot } from "../../sdk/TearleadsProvider";
+import { useEngineDeviceEnrollment } from "../useEngineDeviceEnrollment";
 import {
   applyLiveSyncInputs,
   clearPendingRetryTimer,
@@ -24,7 +25,6 @@ import {
   type LiveSyncRunnerRefs,
   restartLiveSync,
 } from "./engineLiveSyncEffects";
-import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 
 export { resolveCanonicalApiOrigin };
 

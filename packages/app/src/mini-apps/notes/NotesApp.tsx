@@ -7,7 +7,7 @@ import { listEngineLocalOrganizations } from "@tearleads/client-sdk/engine-workf
 import { useWindowFileMenuItem, useWindowSidebar } from "@tearleads/windowing";
 import { useCallback } from "react";
 import { MiniAppRoot } from "../../components/mini-app/MiniAppLayout";
-import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
+import { listEngineBlobInfo } from "../../providers/engine/thumbnails/engineThumbnails";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,

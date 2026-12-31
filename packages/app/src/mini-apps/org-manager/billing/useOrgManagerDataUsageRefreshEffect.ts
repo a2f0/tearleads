@@ -1,6 +1,6 @@
 import type { EngineWasmSyncStatus } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
-import { hasBackgroundHttpInFlight } from "../../../providers/engine/engineSyncWork";
+import { hasBackgroundHttpInFlight } from "../../../providers/engine/sync/engineSyncWork";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import type { DataUsageRefreshOptions } from "../refresh";
 

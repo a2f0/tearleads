@@ -1,7 +1,7 @@
 import type { PropsWithChildren } from "react";
 import type { AppHostConfig } from "../host/AppHostConfig";
-import { AppRuntimeSessionProvider } from "./engine/AppRuntimeSessionProvider";
 import { EngineProvider } from "./engine/EngineProvider";
+import { AppRuntimeSessionProvider } from "./engine/runtime/AppRuntimeSessionProvider";
 import { AppHostEnvironmentProvider } from "./host/AppHostEnvironmentProvider";
 
 interface AppRuntimeProviderProps extends PropsWithChildren {

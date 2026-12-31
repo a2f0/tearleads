@@ -5,7 +5,7 @@ import {
   type StoragePersistencePolicy,
 } from "@tearleads/client-sdk/sqlite";
 import { useEffect } from "react";
-import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
+import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
 
 async function logRustEnginePreSchemaCharacteristics(
   client: EngineClient,

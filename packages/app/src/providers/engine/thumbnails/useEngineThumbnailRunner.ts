@@ -1,6 +1,6 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import { useEffect } from "react";
-import { useOptionalTearleads } from "../sdk/TearleadsProvider";
+import { useOptionalTearleads } from "../../sdk/TearleadsProvider";
 import { bindEngineThumbnails } from "./engineThumbnailBackfill";
 
 /**

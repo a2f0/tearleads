@@ -10,8 +10,8 @@ import {
   LiveSyncHarness,
   makeLiveSyncFixture,
   makeTarget,
-} from "../../../test/helpers/engineLiveSyncFixtures";
-import type { HostConnectionEvent } from "../../host/AppHostConfig";
+} from "../../../../test/helpers/engineLiveSyncFixtures";
+import type { HostConnectionEvent } from "../../../host/AppHostConfig";
 import type { UseEngineLiveSyncInput } from "./useEngineLiveSync";
 
 afterEach(cleanup);

@@ -1,19 +1,19 @@
 import type { PropsWithChildren } from "react";
-import { DemoPeerBootstrap } from "../../demo/DemoPeerBootstrap";
-import { DemoSeedRunnerProvider } from "../../demo/DemoSeedRunnerProvider";
-import { IdentityAutopilot } from "../../identity/IdentityAutopilot";
-import { DeviceFirstProvider } from "../../stores/device-first/DeviceFirstProvider";
-import { FavoritesProvider } from "../../stores/favorites/FavoritesProvider";
-import { SecurityIncidentsProvider } from "../../stores/security-incidents/SecurityIncidentsProvider";
-import { BillingProvider } from "../billing/BillingProvider";
-import { CryptoSessionProvider } from "../crypto/CryptoSessionProvider";
-import { useAppHostConfig } from "../host/AppHostConfigProvider";
-import { BackgroundAudioSessionReset } from "../host/BackgroundAudioSessionReset";
-import { IdentityProvider } from "../identity/IdentityProvider";
-import { DiagnosticsIdentityReset } from "../logging/DiagnosticsIdentityReset";
-import { SeedRunnerProvider } from "../seed/SeedRunnerProvider";
-import { SystemBootstrapProvider } from "../system-bootstrap/SystemBootstrapProvider";
-import { UserSystemContainersProvider } from "../system-bootstrap/UserSystemContainersProvider";
+import { DemoPeerBootstrap } from "../../../demo/DemoPeerBootstrap";
+import { DemoSeedRunnerProvider } from "../../../demo/DemoSeedRunnerProvider";
+import { IdentityAutopilot } from "../../../identity/IdentityAutopilot";
+import { DeviceFirstProvider } from "../../../stores/device-first/DeviceFirstProvider";
+import { FavoritesProvider } from "../../../stores/favorites/FavoritesProvider";
+import { SecurityIncidentsProvider } from "../../../stores/security-incidents/SecurityIncidentsProvider";
+import { BillingProvider } from "../../billing/BillingProvider";
+import { CryptoSessionProvider } from "../../crypto/CryptoSessionProvider";
+import { useAppHostConfig } from "../../host/AppHostConfigProvider";
+import { BackgroundAudioSessionReset } from "../../host/BackgroundAudioSessionReset";
+import { IdentityProvider } from "../../identity/IdentityProvider";
+import { DiagnosticsIdentityReset } from "../../logging/DiagnosticsIdentityReset";
+import { SeedRunnerProvider } from "../../seed/SeedRunnerProvider";
+import { SystemBootstrapProvider } from "../../system-bootstrap/SystemBootstrapProvider";
+import { UserSystemContainersProvider } from "../../system-bootstrap/UserSystemContainersProvider";
 import { AppRuntimeLifecycleProvider } from "./AppRuntimeLifecycleProvider";
 
 interface AppRuntimeSessionProviderProps extends PropsWithChildren {

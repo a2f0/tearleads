@@ -28,7 +28,7 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
 } from "../../../../test/helpers/paneTestUtils";
 import { hasPendingPageDocumentWrites } from "../../../providers/db/pageDocumentWrites";
-import * as engineCalendarSearch from "../../../providers/engine/engineCalendarSearch";
+import * as engineCalendarSearch from "../../../providers/engine/search/engineCalendarSearch";
 import { formatCalendarHeading } from "../model/calendarViewModel";
 
 afterEach(resetCalendarPaneEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

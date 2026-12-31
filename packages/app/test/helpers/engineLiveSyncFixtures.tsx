@@ -8,7 +8,7 @@ import {
 import {
   type UseEngineLiveSyncInput,
   useEngineLiveSync,
-} from "../../src/providers/engine/useEngineLiveSync";
+} from "../../src/providers/engine/sync/useEngineLiveSync";
 import { createMockIdentityOpenedResult } from "./engineIntegrationHarness";
 import { createFakeEngineClient } from "./fakeEngineClient";
 

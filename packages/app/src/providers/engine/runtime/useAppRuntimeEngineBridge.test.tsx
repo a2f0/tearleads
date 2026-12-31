@@ -5,16 +5,19 @@ import {
   type LocalKeyring,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createDeferred, type Deferred } from "../../../test/helpers/deferred";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
-import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
-import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
+import {
+  createDeferred,
+  type Deferred,
+} from "../../../../test/helpers/deferred";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
+import type { CreateEngineClientOptions } from "../../../host/AppHostConfig";
+import { AppHostConfigProvider } from "../../host/AppHostConfigProvider";
+import type { LocalKeyringFactory } from "../../local-keyring/localKeyringLockSupport";
 import {
   type EngineHostContextValue,
   EngineProvider,
   useOptionalEngineHost,
-} from "./EngineProvider";
+} from "../EngineProvider";
 import {
   type AppRuntimeLifecycleContextValue,
   useAppRuntimeEngineBridge,

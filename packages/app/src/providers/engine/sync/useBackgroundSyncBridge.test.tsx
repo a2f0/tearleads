@@ -15,8 +15,8 @@ import {
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createStubBackgroundSyncController } from "../../../test/helpers/backgroundSyncControllerStub";
-import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
+import { createStubBackgroundSyncController } from "../../../../test/helpers/backgroundSyncControllerStub";
+import type { RuntimeSnapshot } from "../../sdk/TearleadsProvider";
 import {
   type UseBackgroundSyncBridgeInput,
   useBackgroundSyncBridge,

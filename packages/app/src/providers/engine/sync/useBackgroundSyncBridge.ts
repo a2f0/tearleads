@@ -2,12 +2,14 @@ import type { EngineClient } from "@tearleads/client-sdk";
 import { resolveCanonicalApiOrigin } from "@tearleads/client-sdk/engine-workflows";
 import type { DatabasePersistenceMode } from "@tearleads/client-sdk/sqlite";
 import { useEffect, useMemo, useRef } from "react";
-import type { SubscribeHostConnectionFn } from "../../host/AppHostConfig";
-import type { BackgroundSyncController } from "../../host/BackgroundSyncController";
-import { deriveBackgroundSyncState } from "../../host/BackgroundSyncState";
-import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
-import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
-import { useTearleadsExternalValue } from "../sdk/useTearleadsSubscription";
+import type { SubscribeHostConnectionFn } from "../../../host/AppHostConfig";
+import type { BackgroundSyncController } from "../../../host/BackgroundSyncController";
+import { deriveBackgroundSyncState } from "../../../host/BackgroundSyncState";
+import type { LocalKeyringFactory } from "../../local-keyring/localKeyringLockSupport";
+import type { RuntimeSnapshot } from "../../sdk/TearleadsProvider";
+import { useTearleadsExternalValue } from "../../sdk/useTearleadsSubscription";
+import { useEngineDeviceEnrollment } from "../useEngineDeviceEnrollment";
+import { subscribeEngineSliceUpdates } from "../useEngineSlice";
 import {
   assembleReadyProfileInputs,
   type BackgroundSyncBridgeRunner,
@@ -18,9 +20,7 @@ import {
   DEFAULT_CLEAR_RETRY_BASE_DELAY_MS,
   INITIAL_BACKGROUND_SYNC_BRIDGE_STATE,
 } from "./backgroundSyncBridgeMachine";
-import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 import { useLiveSyncCredentialsMeta } from "./useEngineLiveSync";
-import { subscribeEngineSliceUpdates } from "./useEngineSlice";
 
 const NOOP_SUBSCRIBE = () => () => undefined;
 const FALSE_SNAPSHOT = () => false;
