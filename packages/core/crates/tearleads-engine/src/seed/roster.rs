@@ -25,10 +25,11 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::documents::ContinuityGroup;
 use super::roster_admins::{
-    AddGroupMemberTarget, add_member_to_group_policy, ensure_contact_registered_and_admitted,
+    AddGroupMemberTarget, RosterSeedState, add_member_to_group_policy,
+    ensure_contact_registered_and_admitted,
 };
 pub use super::roster_admins::{
-    folder_user_grant_already_held, grant_folder_user_online,
+    FolderUserGrantRequest, folder_user_grant_already_held, grant_folder_user_online,
     member_target_to_user_encryption_target, projection_already_grants_user,
 };
 pub use super::roster_commit::{
@@ -340,6 +341,10 @@ where
     for group in groups {
         let mut group_member_refs = Vec::with_capacity(group.members.len());
         for member in &group.members {
+            let mut seed_state = RosterSeedState {
+                ctx,
+                report: &mut report,
+            };
             let registered = ensure_contact_registered_and_admitted(
                 client,
                 remat_opt.as_deref_mut(),
@@ -347,8 +352,7 @@ where
                 rng,
                 registrar,
                 &member.contact_id,
-                ctx,
-                &mut report,
+                &mut seed_state,
             )?;
             group_member_refs.push(registered);
         }

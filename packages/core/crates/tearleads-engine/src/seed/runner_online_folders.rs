@@ -20,8 +20,13 @@ use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local
 use super::documents::{ContinuityFolder, resolve_seed_document_for_account};
 use super::held_containers::current_container_projection;
 use super::roster::RosterProvisioningContext;
-use super::roster_admins::{grant_folder_user_online, member_target_to_user_encryption_target};
-use super::roster_commit::grant_folder_groups_with_policy_commit;
+use super::roster_admins::{
+    FolderUserGrantRequest, grant_folder_user_online, member_target_to_user_encryption_target,
+};
+use super::roster_commit::{
+    FolderGroupPolicyCommitTarget, RosterOnlineMutationState,
+    grant_folder_groups_with_policy_commit,
+};
 use super::roster_rematerialize::{RosterRematContext, merge_group_policies_with_named};
 use super::runner_online::{
     OnlineAccountResolver, OnlineSeedCtx, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
@@ -256,16 +261,19 @@ where
             &mut input.container_projections,
             &mut input.known_keks,
         );
+        let mut commit_target = FolderGroupPolicyCommitTarget {
+            folder_id: target.folder_id,
+            folder_projection: target.projection,
+            grants: &owner_group_grants,
+            existing_grants: &input.existing_grants,
+        };
         let added = grant_folder_groups_with_policy_commit(
             *admin_client,
             &mut remat,
             lane.crypto,
             lane.rng,
-            target.folder_id,
-            target.projection,
-            &owner_group_grants,
+            &mut commit_target,
             grants.group_policies_by_name,
-            &input.existing_grants,
             roster_ctx,
         )?;
         report.grants_created += added;
@@ -321,22 +329,19 @@ where
             group_policies: &merged_policies,
             ..input.mutation_ctx
         };
-        let added = grant_folder_user_online(
-            lane.storage,
-            lane.client,
-            lane.crypto,
-            lane.rng,
-            lane.held_citations,
-            target.folder_id,
-            target.projection,
-            &recipient,
+        let mut state = RosterOnlineMutationState {
+            mutation_ctx: &user_grant_ctx,
+            container_projections: &mut input.container_projections,
+            known_keks: &mut input.known_keks,
+        };
+        let request = FolderUserGrantRequest {
+            folder_id: target.folder_id,
+            recipient: &recipient,
             access,
-            &input.existing_grants,
-            &user_grant_ctx,
-            roster_ctx,
-            &mut input.container_projections,
-            &mut input.known_keks,
-        )?;
+            existing_grants: &input.existing_grants,
+        };
+        let added =
+            grant_folder_user_online(lane, &mut state, &request, target.projection, roster_ctx)?;
         if added {
             report.user_grants_created += 1;
         }

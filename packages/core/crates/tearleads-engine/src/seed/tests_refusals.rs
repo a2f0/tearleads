@@ -17,6 +17,7 @@ use tearleads_core::canonical::{
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{create_document, decode_base64, import_updates};
 use crate::sync::hex_lower;
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
@@ -29,8 +30,8 @@ use super::deterministic::{
     TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, derive_organization_trash_system_slot,
 };
 use super::refusals::{
-    OUTBOUND_DOCUMENT_REFUSALS, REFUSED_DOCUMENT_MOVES, SeedSyncRefusalsLocalInput,
-    SeedSyncRefusalsRemoteInput, default_sync_refusals_guide_text,
+    OUTBOUND_DOCUMENT_REFUSALS, REFUSED_DOCUMENT_MOVES, SeedReadOnlyCollaboratorInput,
+    SeedSyncRefusalsLocalInput, SeedSyncRefusalsRemoteInput, default_sync_refusals_guide_text,
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_local,
     seed_sync_refusals_owner_remote,
 };
@@ -363,21 +364,21 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
     };
     let mut collab_held = HeldProjectionCitations::default();
     let mut collaborator_known_keks = StringMap::new();
+    let collab_input = SeedReadOnlyCollaboratorInput {
+        owner_signing_private_key: &[21_u8; 32],
+        owner_target: &owner.target,
+        collab_root_id: "ctr-collab-root",
+        collab_root_projection: &collab_root.writer_projection,
+        collab_signing_private_key: &[22_u8; 32],
+        collab_mutation_ctx: &collab_ctx,
+    };
     // Passing the owner's DB instead of a collaborator-scoped DB must be refused.
+    let mut wrong_lane = SyncLanePorts::new(owner_db, client, &crypto, rng, &mut collab_held);
     assert!(matches!(
         seed_read_only_collaborator_refusal_share(
-            owner_db,
-            client,
-            &crypto,
-            rng,
+            &mut wrong_lane,
             &mut registrar,
-            &mut collab_held,
-            &[21_u8; 32],
-            &owner.target,
-            "ctr-collab-root",
-            &collab_root.writer_projection,
-            &[22_u8; 32],
-            &collab_ctx,
+            &collab_input,
             &mut collaborator_known_keks,
         ),
         Err(SeedError::InvalidSpec(_))
@@ -385,19 +386,12 @@ fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPo
 
     let mut collab_db = open_chacha_db(dir, "collab.db", 75);
     seed_container(&mut collab_db, "ctr-collab-root", "org-collab", None, true);
+    let mut collab_lane =
+        SyncLanePorts::new(&mut collab_db, client, &crypto, rng, &mut collab_held);
     let collab_res = seed_read_only_collaborator_refusal_share(
-        &mut collab_db,
-        client,
-        &crypto,
-        rng,
+        &mut collab_lane,
         &mut registrar,
-        &mut collab_held,
-        &[21_u8; 32],
-        &owner.target,
-        "ctr-collab-root",
-        &collab_root.writer_projection,
-        &[22_u8; 32],
-        &collab_ctx,
+        &collab_input,
         &mut collaborator_known_keks,
     )
     .unwrap();

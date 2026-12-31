@@ -18,7 +18,8 @@ use super::roster::{
     provision_roster_groups_with_remat,
 };
 use super::roster_admins::{
-    collect_roster_members, ensure_contact_registered_and_admitted, promote_admins_online,
+    RosterSeedState, collect_roster_members, ensure_contact_registered_and_admitted,
+    promote_admins_online,
 };
 use super::roster_profiles::seed_roster_profiles_online;
 use super::roster_rematerialize::RosterRematContext;
@@ -128,6 +129,10 @@ where
             roster_ctx,
         )?;
         for member in &roster_members {
+            let mut seed_state = RosterSeedState {
+                ctx: roster_ctx,
+                report: &mut report,
+            };
             let _ = ensure_contact_registered_and_admitted(
                 admin_client,
                 Some(&mut remat),
@@ -135,8 +140,7 @@ where
                 ctx.exec.lane.rng,
                 registrar,
                 &member.contact_id,
-                roster_ctx,
-                &mut report,
+                &mut seed_state,
             )?;
         }
         report.members = report.registered_members.len();
@@ -161,14 +165,17 @@ where
                 &mut ctx.exec.input.container_projections,
                 &mut ctx.exec.input.known_keks,
             );
+            let mut seed_state = RosterSeedState {
+                ctx: roster_ctx,
+                report: &mut report,
+            };
             promote_admins_online(
                 admin_client,
                 Some(&mut remat),
                 ctx.exec.lane.crypto,
                 ctx.exec.lane.rng,
                 &ctx.assets.spec.admins,
-                roster_ctx,
-                &mut report,
+                &mut seed_state,
                 on_progress,
             )?
         };

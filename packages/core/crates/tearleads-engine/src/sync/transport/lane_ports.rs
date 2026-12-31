@@ -52,6 +52,18 @@ where
             held_citations,
         }
     }
+
+    /// Reborrows every port handle for a shorter nested call without consuming `self`.
+    #[inline]
+    pub fn reborrow(&mut self) -> SyncLanePorts<'_, 'c, S, H, C, K, R> {
+        SyncLanePorts {
+            storage: self.storage,
+            client: self.client,
+            crypto: self.crypto,
+            rng: self.rng,
+            held_citations: self.held_citations,
+        }
+    }
 }
 
 impl<S, H, C, K, R> std::fmt::Debug for SyncLanePorts<'_, '_, S, H, C, K, R>
