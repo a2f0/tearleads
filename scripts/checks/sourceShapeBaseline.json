@@ -235,11 +235,6 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_refused.rs": 7,
     "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_authority.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_founders.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_pages.rs": 9,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_verify.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": 15,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_codec.rs": 8,
@@ -677,12 +672,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_seed_reconcile.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_pages.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_policy_warmup_verify.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": {
       "rustTooManyArguments": 1

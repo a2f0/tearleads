@@ -2,6 +2,9 @@
 //! (`GroupPolicyWarmupStep`) with on-demand peer chain warming for policy signers
 //! and historical member-envelope ML-KEM unwrapping.
 
+#[path = "step_policy_warmup_parse.rs"]
+pub(in crate::sync) mod parse;
+
 use std::collections::VecDeque;
 use std::fmt;
 
@@ -14,6 +17,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use self::parse::{PolicyBundleWire, ServedProjectionsWire, VerifiedPolicyBundleRef};
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -22,12 +26,12 @@ use crate::sync::runner::executor_principal_signers::{
     ReferencedGroupTarget, collect_projection_group_refs,
 };
 use crate::sync::runner::executor_principals::{
-    StagedGroupPolicyWarmup, extract_projection_user_ids, group_epoch_id, policy_satisfies_target,
+    StagedGroupPolicyWarmup, group_epoch_id, policy_satisfies_target,
 };
 use crate::sync::steps::policy::step_policy_warmup_authority::OrganizationAuthority;
 use crate::sync::steps::policy::step_policy_warmup_founders::FounderReads;
 use crate::sync::steps::policy::step_policy_warmup_pages::{
-    LocalPrefix, PolicyRead, verify_group_bundle_core,
+    GroupBundleVerifyContext, LocalPrefix, PolicyRead, verify_group_bundle_core,
 };
 use crate::sync::steps::policy::step_self_keys::SelfKeyEpochRefreshStep;
 use crate::sync::steps::step_http::{
@@ -56,6 +60,17 @@ pub(in crate::sync) enum BundleTargetKind {
     },
 }
 
+/// Unboxed state carried while fetching or unwrapping historical group
+/// member envelopes for a verified policy bundle.
+pub(in crate::sync) struct HistoricalEnvelopeState {
+    pub(in crate::sync) target: ReferencedGroupTarget,
+    pub(in crate::sync) ver_i64: i64,
+    pub(in crate::sync) head_state_hash: String,
+    pub(in crate::sync) policy_ref: GroupPrincipalPolicyRef,
+    pub(in crate::sync) epoch_id: String,
+    pub(in crate::sync) enc_pk_b64: String,
+}
+
 pub(in crate::sync) enum PolicyWarmupSubPhase {
     NextTarget,
     AwaitPolicyBundle(Box<PolicyRead>),
@@ -72,21 +87,11 @@ pub(in crate::sync) enum PolicyWarmupSubPhase {
         refresh: Box<SelfKeyEpochRefreshStep>,
     },
     AwaitHistoricalEnvelopes {
-        target: ReferencedGroupTarget,
-        ver_i64: i64,
-        head_state_hash: String,
-        policy_ref: GroupPrincipalPolicyRef,
-        epoch_id: String,
-        enc_pk_b64: String,
+        state: HistoricalEnvelopeState,
         expected_root: String,
     },
     RefreshSelfKeysHistorical {
-        target: ReferencedGroupTarget,
-        ver_i64: i64,
-        head_state_hash: String,
-        policy_ref: GroupPrincipalPolicyRef,
-        epoch_id: String,
-        enc_pk_b64: String,
+        state: HistoricalEnvelopeState,
         envelopes: Vec<Value>,
         refresh: Box<SelfKeyEpochRefreshStep>,
     },
@@ -134,15 +139,15 @@ impl GroupPolicyWarmupStep {
         deps: &StepRuntimeDeps<'_, P>,
         projection: &Value,
     ) -> Self {
-        Self::for_projections(deps, &[projection])
+        Self::for_projections(deps, ServedProjectionsWire::from_wire(&[projection]))
     }
 
     pub(in crate::sync) fn for_projections<P: StepPorts>(
         deps: &StepRuntimeDeps<'_, P>,
-        projections: &[&Value],
+        projections: ServedProjectionsWire<'_>,
     ) -> Self {
         let mut targets = Vec::new();
-        for projection in projections {
+        for projection in projections.as_slice() {
             collect_projection_group_refs(projection, &mut targets);
         }
         Self::for_targets(deps, targets)
@@ -273,50 +278,20 @@ impl GroupPolicyWarmupStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         match phase {
             PolicyWarmupSubPhase::AwaitHistoricalEnvelopes {
-                target,
-                ver_i64,
-                head_state_hash,
-                policy_ref,
-                epoch_id,
-                enc_pk_b64,
+                state,
                 expected_root,
             } => {
                 let raw = require_incoming_response(incoming, "group_historical_envelopes")?;
-                self.handle_historical_envelopes_response(
-                    author_uid,
-                    target,
-                    ver_i64,
-                    head_state_hash,
-                    policy_ref,
-                    epoch_id,
-                    enc_pk_b64,
-                    &expected_root,
-                    raw,
-                )?;
+                self.handle_historical_envelopes_response(author_uid, state, &expected_root, raw)?;
                 Ok(None)
             }
             PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
-                target,
-                ver_i64,
-                head_state_hash,
-                policy_ref,
-                epoch_id,
-                enc_pk_b64,
+                state,
                 envelopes,
                 refresh,
-            } => self.step_refresh_historical(
-                deps,
-                author_uid,
-                target,
-                ver_i64,
-                head_state_hash,
-                policy_ref,
-                epoch_id,
-                enc_pk_b64,
-                envelopes,
-                refresh,
-                incoming,
-            ),
+            } => {
+                self.step_refresh_historical(deps, author_uid, state, envelopes, refresh, incoming)
+            }
             _ => Ok(None),
         }
     }
@@ -419,32 +394,36 @@ impl GroupPolicyWarmupStep {
             && let Some(local_bundle) = Self::try_load_local_group_bundle(deps, pid, hash)?
         {
             let existing_cp = Self::load_checkpoint(deps, "group", pid, org_id)?;
-            if let Ok(signers) = self.resolve_policy_signers(deps.exec, org_id, &local_bundle)
+            let bundle_wire = PolicyBundleWire::from_wire(&local_bundle);
+            if let Ok(signers) = self.resolve_policy_signers(deps.exec, org_id, bundle_wire)
                 && let Ok((ver_i64, head_state_hash, policy_ref)) = verify_group_bundle_core(
-                    &local_bundle,
-                    &signers,
-                    None,
-                    Some(&target.head),
-                    &existing_cp,
-                    None,
-                    author_uid,
+                    bundle_wire,
+                    &GroupBundleVerifyContext {
+                        signers: &signers,
+                        admins: None,
+                        expected_head: Some(&target.head),
+                        existing_cp: &existing_cp,
+                        resumed: None,
+                        author_uid,
+                    },
                     &mut self.working_caller,
                 )
-                && self
-                    .check_policy_signer_identities(org_id, &local_bundle, None)
-                    .is_ok()
-                && (policy_ref.key_epoch == target.head.key_epoch
-                    || !extract_projection_user_ids(local_bundle.get("currentProjection"))
-                        .iter()
-                        .any(|uid| uid == author_uid)
-                    || self
-                        .working_caller
-                        .group_secret_keys_by_epoch_id
-                        .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
             {
-                self.record_policy_signers("group", org_id, pid, &local_bundle);
-                self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
-                return Ok(None);
+                let verified_bundle = VerifiedPolicyBundleRef::from_verified(bundle_wire);
+                if self
+                    .check_policy_signer_identities(org_id, verified_bundle, None)
+                    .is_ok()
+                    && (policy_ref.key_epoch == target.head.key_epoch
+                        || !bundle_wire.current_projection_includes_user(author_uid)
+                        || self
+                            .working_caller
+                            .group_secret_keys_by_epoch_id
+                            .contains_key(&group_epoch_id(pid, target.head.key_epoch, hash)))
+                {
+                    self.record_policy_signers("group", org_id, pid, verified_bundle);
+                    self.record_staged_group(pid, org_id, ver_i64, head_state_hash, policy_ref)?;
+                    return Ok(None);
+                }
             }
         }
         self.fetch_authority(deps, BundleTargetKind::Referenced(target))

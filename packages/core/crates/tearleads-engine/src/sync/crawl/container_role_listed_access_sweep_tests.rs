@@ -142,7 +142,14 @@ fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
             storage: db,
             exec,
         };
-        GroupPolicyWarmupStep::for_served(&mut deps, &[&proj], HeldPeople::default()).unwrap()
+        GroupPolicyWarmupStep::for_served(
+            &mut deps,
+            crate::sync::steps::policy::step_policy_warmup::parse::ServedProjectionsWire::from_wire(
+                &[&proj],
+            ),
+            HeldPeople::default(),
+        )
+        .unwrap()
     };
 
     let warm = make_step(&mut db, &mut exec, &mut rng, &mut held);
