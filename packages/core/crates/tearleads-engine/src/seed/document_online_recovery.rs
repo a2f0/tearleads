@@ -157,13 +157,9 @@ where
         )?;
         let version_vector = encode_version_vector(&remote_doc);
         let snapshot_b64 = encode_base64(&export_full_history_snapshot(&remote_doc)?);
-        let primary_container = linked_container_ids
-            .first()
-            .map_or(target.fallback_container_id, String::as_str)
-            .to_owned();
         let link_refs: Vec<&str> = linked_container_ids.iter().map(String::as_str).collect();
 
-        persist_recovered_document_rows(
+        let primary_container = persist_recovered_document_rows(
             tx,
             target,
             &remote_doc,
@@ -347,7 +343,7 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
     snapshot_b64: &str,
     meta: &RecoveredDocMeta<'_>,
     now_iso: &str,
-) -> Result<(), SeedError> {
+) -> Result<String, SeedError> {
     let primary_container_id = meta
         .linked_container_ids
         .first()
@@ -413,5 +409,5 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
             updated_at: now_iso,
         },
     )?;
-    Ok(())
+    Ok(primary_container_id.to_owned())
 }

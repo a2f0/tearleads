@@ -223,25 +223,7 @@
       "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/runner.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_local_additions.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_local_containers.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_local_docs.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_local_links.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_local_owner.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_local_v9.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/seed/runner_online.rs": {
       "rustTooManyArguments": 2

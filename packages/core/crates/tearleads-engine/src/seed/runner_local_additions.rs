@@ -25,9 +25,24 @@ use super::document_builder::{
 };
 use super::document_local_persist::build_queued_history_row;
 use super::documents::resolve_file_addition_for_account;
-use super::runner::LocalSeedSyncMode;
+use super::runner::{LocalSeedRun, LocalSeedSyncMode, SeedContinuityLocalInput};
 use super::runner_local_v9::SeedDeterministicRng;
 use super::spec::{SeedFileAddition, SeedNoteAddition};
+
+/// Target document identity and row-key metadata for local file additions.
+pub(super) struct LocalFileAdditionTarget<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) doc_kind: &'a str,
+    pub(super) folder_id: &'a str,
+    pub(super) relative_row_keys: &'a [String],
+}
+
+struct LocalDocUpdateState<'a> {
+    doc: &'a LoroDoc,
+    before_vv: &'a str,
+    cp: &'a DocumentHistoryCheckpoint,
+}
 
 fn load_doc_for_local_addition<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -53,20 +68,20 @@ fn load_doc_for_local_addition<S: StoragePort + ?Sized>(
     Ok(Some((cp, doc, before_vv)))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
     folder_id: &str,
-    organization_id: &str,
     additions: &[SeedNoteAddition],
-    signing_private_key: &[u8],
-    runtime_peer_seed: Option<&str>,
-    sync_mode: LocalSeedSyncMode,
+    input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError> {
-    let Some((cp, doc, before_vv)) =
-        load_doc_for_local_addition(storage, local_id, "local-note-addition", runtime_peer_seed)?
+    let Some((cp, doc, before_vv)) = load_doc_for_local_addition(
+        storage,
+        local_id,
+        "local-note-addition",
+        input.runtime_peer_seed,
+    )?
     else {
         return Ok(0);
     };
@@ -82,50 +97,42 @@ pub(super) fn apply_local_note_additions<S: StoragePort + ?Sized>(
             storage,
             local_id,
             folder_id,
-            organization_id,
-            &doc,
-            &before_vv,
-            &cp,
-            signing_private_key,
-            runtime_peer_seed,
-            sync_mode,
+            &LocalDocUpdateState {
+                doc: &doc,
+                before_vv: &before_vv,
+                cp: &cp,
+            },
+            input,
             timestamp_iso,
         )?;
     }
     Ok(applied)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     storage: &mut S,
-    local_id: &str,
-    document_id: &str,
-    doc_kind: &str,
-    folder_id: &str,
-    organization_id: &str,
+    target: &LocalFileAdditionTarget<'_>,
     additions: &[SeedFileAddition],
-    relative_row_keys: &[String],
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
-    sync_mode: LocalSeedSyncMode,
-    timestamp_iso: &str,
+    run: &LocalSeedRun<'_>,
 ) -> Result<usize, SeedError> {
-    let Some((cp, doc, before_vv)) =
-        load_doc_for_local_addition(storage, local_id, "local-file-addition", runtime_peer_seed)?
+    let input = run.input;
+    let Some((cp, doc, before_vv)) = load_doc_for_local_addition(
+        storage,
+        target.local_id,
+        "local-file-addition",
+        input.runtime_peer_seed,
+    )?
     else {
         return Ok(0);
     };
     let mut resolved = Vec::with_capacity(additions.len());
     for add in additions {
         resolved.push(resolve_file_addition_for_account(
-            doc_kind,
+            target.doc_kind,
             add,
-            document_id,
-            reference_date,
-            resolve_assignee,
+            target.document_id,
+            run.reference_date,
+            run.resolve_assignee,
         )?);
     }
     let resolved_additions: Vec<SeedFileAddition> =
@@ -134,8 +141,8 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
     for (idx, (add, row_ids)) in resolved.iter().enumerate() {
         let later = resolved_additions.get(idx + 1..).unwrap_or(&[]);
         let attr = DocumentRowAttribution {
-            user_id: writer_user_id.to_owned(),
-            at: timestamp_iso.to_owned(),
+            user_id: input.writer_user_id.to_owned(),
+            at: run.timestamp_iso.to_owned(),
         };
         if apply_file_addition_to_doc_with_options(
             &doc,
@@ -143,10 +150,10 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
             later,
             &FileAdditionApplyOptions {
                 row_ids,
-                relative_row_keys,
-                local_id,
+                relative_row_keys: target.relative_row_keys,
+                local_id: target.local_id,
                 addition_index: idx,
-                signing_private_key,
+                signing_private_key: input.signing_private_key,
             },
             &attr,
         )? {
@@ -157,80 +164,74 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
         doc.commit();
         persist_updated_local_doc(
             storage,
-            local_id,
-            folder_id,
-            organization_id,
-            &doc,
-            &before_vv,
-            &cp,
-            signing_private_key,
-            runtime_peer_seed,
-            sync_mode,
-            timestamp_iso,
+            target.local_id,
+            target.folder_id,
+            &LocalDocUpdateState {
+                doc: &doc,
+                before_vv: &before_vv,
+                cp: &cp,
+            },
+            input,
+            run.timestamp_iso,
         )?;
     }
     Ok(applied)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn persist_updated_local_doc<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
     container_id: &str,
-    organization_id: &str,
-    doc: &LoroDoc,
-    before_vv: &str,
-    cp: &DocumentHistoryCheckpoint,
-    signing_private_key: &[u8],
-    runtime_peer_seed: Option<&str>,
-    sync_mode: LocalSeedSyncMode,
+    update: &LocalDocUpdateState<'_>,
+    input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
-    let vv = encode_version_vector(doc);
+    let vv = encode_version_vector(update.doc);
     let existing_row = get_document(storage, "documents", local_id)?;
     let document_id = existing_row.as_ref().and_then(|d| d.document_id.clone());
     let has_uncompacted_tail =
-        !version_vectors_equal(Some(before_vv), Some(&cp.end_version_vector))?;
-    let queued_delta = if sync_mode == LocalSeedSyncMode::DeviceFirstSync && before_vv != vv {
-        let delta = export_updates_since(doc, Some(before_vv))?;
-        if delta.is_empty() {
-            None
+        !version_vectors_equal(Some(update.before_vv), Some(&update.cp.end_version_vector))?;
+    let queued_delta =
+        if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync && update.before_vv != vv {
+            let delta = export_updates_since(update.doc, Some(update.before_vv))?;
+            if delta.is_empty() {
+                None
+            } else {
+                let salt = match input.runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
+                    Some(rt) => format!("{timestamp_iso}:{rt}"),
+                    None => timestamp_iso.to_owned(),
+                };
+                let mut rng = SeedDeterministicRng::new(
+                    input.signing_private_key,
+                    "seed-doc-addition",
+                    local_id,
+                    &salt,
+                );
+                Some(build_queued_history_row(
+                    &mut rng,
+                    Some(super::deterministic::SeedProvenance::Addition),
+                    local_id,
+                    &delta,
+                    timestamp_iso,
+                )?)
+            }
         } else {
-            let salt = match runtime_peer_seed.filter(|s| !s.trim().is_empty()) {
-                Some(rt) => format!("{timestamp_iso}:{rt}"),
-                None => timestamp_iso.to_owned(),
-            };
-            let mut rng = SeedDeterministicRng::new(
-                signing_private_key,
-                "seed-doc-addition",
-                local_id,
-                &salt,
-            );
-            Some(build_queued_history_row(
-                &mut rng,
-                Some(super::deterministic::SeedProvenance::Addition),
-                local_id,
-                &delta,
-                timestamp_iso,
-            )?)
-        }
-    } else {
-        None
-    };
+            None
+        };
     // When device-first sync queues the delta and uncompacted local edits exist,
     // keep the founding checkpoint intact so `cp.end_version_vector` still
     // cleanly separates seed ops from post-seed tail edits.
     let rewrite_checkpoint =
-        !(sync_mode == LocalSeedSyncMode::DeviceFirstSync && has_uncompacted_tail);
+        !(input.sync_mode == LocalSeedSyncMode::DeviceFirstSync && has_uncompacted_tail);
     let snapshot = if rewrite_checkpoint {
-        crate::crdt::export_full_history_snapshot(doc)?
+        crate::crdt::export_full_history_snapshot(update.doc)?
     } else {
         Vec::new()
     };
     let next_revision = if has_uncompacted_tail {
-        format!("local-add-{}", cp.revision)
+        format!("local-add-{}", update.cp.revision)
     } else {
-        format!("{}+add", cp.revision)
+        format!("{}+add", update.cp.revision)
     };
     run_in_savepoint(storage, "seed_update_local_doc", |tx| {
         if rewrite_checkpoint {
@@ -244,7 +245,7 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
                     revision: next_revision.clone(),
                     updated_at: timestamp_iso.to_owned(),
                 },
-                Some(&cp.revision),
+                Some(&update.cp.revision),
             )?;
             if !saved {
                 return Err(RepoError::Conflict(format!(
@@ -263,12 +264,12 @@ fn persist_updated_local_doc<S: StoragePort + ?Sized>(
         }
         let _ = materialize_document_projections(
             tx,
-            doc,
+            update.doc,
             &DocumentMaterializationInput {
                 local_id,
                 document_id: document_id.as_deref(),
                 container_id: Some(container_id),
-                organization_id: Some(organization_id),
+                organization_id: Some(input.organization_id),
                 icon: None,
                 updated_at: timestamp_iso,
             },
