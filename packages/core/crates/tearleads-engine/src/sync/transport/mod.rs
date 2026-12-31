@@ -16,6 +16,7 @@ pub mod http;
 /// When a preparation-pending answer is asked for again.
 pub mod http_preparation;
 pub(in crate::sync) mod http_session;
+pub(in crate::sync) mod lane_ports;
 pub(crate) mod manifest_epoch;
 pub(in crate::sync) mod origin;
 pub(in crate::sync) mod primitives;

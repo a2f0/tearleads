@@ -10,12 +10,16 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::tests::{incidents, ok_json, run_read};
 use super::view::{
-    ProjectionSummaryOutcome, map_attachment_verification_incident,
-    projection_has_document_manifest, show_document_access, verify_projection_summary_fields,
+    ProjectionSummaryOutcome, map_attachment_verification_incident, show_document_access,
+    verify_projection_summary_fields,
 };
 use crate::sync::SyncError;
 use crate::sync::attachments::BlobAttachmentSummaryWire;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
+use crate::sync::documents::document_access_parse::{
+    parse_document_access_display, parse_projection_summary_inputs,
+    projection_has_document_manifest,
+};
 use crate::sync::keys::content_key_signer_fixture::{
     BundleSpec, content_key_bundle, document_projection, link_document,
 };
@@ -287,13 +291,15 @@ fn show_document_access_projects_verified_fields_and_sorts_bindings() {
             "targets": [target],
         },
     });
+    let inputs = parse_projection_summary_inputs(&proj).unwrap();
     let ProjectionSummaryOutcome::Verified(summary) =
-        verify_projection_summary_fields(&proj).unwrap()
+        verify_projection_summary_fields(&inputs).unwrap()
     else {
         panic!("expected verified summary");
     };
+    let display = parse_document_access_display(&proj);
     let shown = show_document_access(
-        &proj,
+        &display,
         &summary,
         &[
             dummy_binding("z-slot", "bind-z", "blob-z"),

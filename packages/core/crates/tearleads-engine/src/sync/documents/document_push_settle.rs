@@ -1,7 +1,6 @@
 //! Push-ack settlement, verified attribution persistence, bounded `409`
 //! rekeying, and structured conflict handling for [`crate::sync::documents::document_push`].
 
-use serde_json::Value;
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::document_attribution::LocalUncommittedAuthor;
 use tearleads_client::repos::documents::{get_document, upsert_document};
@@ -22,7 +21,7 @@ use crate::sync::documents::document_push::{
     DocumentPushOutcome, DocumentPushRequest, MAX_PENDING_UPDATE_REKEY_COUNT, SentUpdateMeta,
 };
 use crate::sync::documents::document_sync_wire::{
-    DocumentSyncConflictKind, parse_document_sync_conflict, parse_document_sync_response,
+    DocumentSyncConflictKind, DocumentSyncResponseWire,
 };
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::{PeerRefusalKind, record_accepted_queued_own_peers};
@@ -31,16 +30,11 @@ use crate::transparency::VerifiedTransparencyCoordsCache;
 pub(in crate::sync) fn settle_push_success<S: StoragePort + ?Sized>(
     storage: &mut S,
     req: &DocumentPushRequest<'_>,
-    resp_val: &Value,
+    response: DocumentSyncResponseWire,
     sent_meta: &[SentUpdateMeta],
     total_queued: usize,
     transparency_coords: Option<&VerifiedTransparencyCoordsCache>,
 ) -> Result<DocumentPushOutcome, SyncError> {
-    let response = parse_document_sync_response(
-        resp_val,
-        &req.frontier.document_id,
-        req.frontier.content_key_epoch,
-    )?;
     let sent_set: tearleads_core::canonical::StringSet =
         tearleads_core::canonical::StringSet::from_iter(
             sent_meta.iter().map(|meta| meta.update_id.clone()),
@@ -303,10 +297,9 @@ pub(in crate::sync) fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort 
     req: &DocumentPushRequest<'_>,
     sent_meta: &[SentUpdateMeta],
     total_queued: usize,
-    code: Option<&str>,
-    body: Option<&Value>,
+    conflict: DocumentSyncConflictKind,
 ) -> Result<DocumentPushOutcome, SyncError> {
-    match parse_document_sync_conflict(code, body)? {
+    match conflict {
         DocumentSyncConflictKind::UpdateIdConflict => {
             let (rekeyed, settlement) = rekey_sent_updates_after_conflict(
                 storage,
@@ -436,7 +429,11 @@ mod tests {
                 json!({ "u-1": ts }),
             );
         }
-        let _ = settle_push_success(&mut db, &req, &resp, &sent_meta, 1, None).unwrap();
+        let response = crate::sync::documents::document_sync_wire::parse_document_sync_response(
+            &resp, "doc-1", 1,
+        )
+        .unwrap();
+        let _ = settle_push_success(&mut db, &req, response, &sent_meta, 1, None).unwrap();
         list_document_verified_attribution(&mut db, "documents", "loc-1").unwrap()
     }
 

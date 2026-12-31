@@ -39,7 +39,7 @@ use crate::sync::documents::document_link_set_load::{
 };
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
-use crate::sync::ids::{ContainerId, DocumentId, OrganizationId};
+use crate::sync::ids::{ContainerId, DocumentId, ManifestHash, OrganizationId};
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -199,7 +199,7 @@ where
             document_id: DocumentId::new(t.document_id),
             target_container_id: ContainerId::new(t.target_container_id),
             op: t.op,
-            next_manifest_hash: &next_manifest_hash,
+            next_manifest_hash: ManifestHash::new(&next_manifest_hash),
             next_targets: &next_targets,
         },
         t.doc_proj,

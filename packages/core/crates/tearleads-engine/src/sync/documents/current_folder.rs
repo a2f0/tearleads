@@ -5,7 +5,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
-use crate::sync::mutations::stale_levels::path_states;
+use crate::sync::documents::document_access_parse::folder_direct_grant_access;
 use crate::sync::mutations::{
     CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
     CODE_CONTAINER_MUTATION_STATE_STALE, UserEncryptionTarget,
@@ -43,22 +43,34 @@ pub fn is_overtaken(err: &SyncError) -> bool {
         || crate::sync::mutations::is_stage_overtaken_conflict(err)
 }
 
-/// The access that a user or a group has to the verified folder of `projection` by name. They
-/// may have some through another group or a folder above as well, which does not count here.
-#[must_use]
-pub fn access_by_name<'p>(
-    projection: &'p Value,
-    subject_type: &str,
-    subject_id: &str,
-) -> Option<&'p str> {
-    let folder = path_states(projection).last()?;
-    let mut grants = folder.get("directGrants")?.as_array()?.iter();
-    grants.find_map(|grant| {
-        let field = |name| grant.get(name).and_then(Value::as_str);
-        let is_theirs =
-            field("subjectType") == Some(subject_type) && field("subjectId") == Some(subject_id);
-        is_theirs.then(|| field("accessLevel"))?
-    })
+/// Verified container projection returned by [`MutationPorts::current_folder`].
+///
+/// The inner [`Value`] is private to this module so callers cannot wrap
+/// unverified JSON as a current folder projection.
+#[derive(Debug, Clone)]
+#[repr(transparent)]
+pub struct VerifiedFolderProjection(Value);
+
+impl VerifiedFolderProjection {
+    /// Returns the underlying verified projection JSON for mutation builders.
+    #[must_use]
+    pub const fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// Consumes the wrapper and returns the underlying verified projection JSON.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+
+    /// The access that a user or a group has to this verified folder by name.
+    /// They may have some through another group or a folder above as well,
+    /// which does not count here.
+    #[must_use]
+    pub fn access_by_name(&self, subject_type: &str, subject_id: &str) -> Option<&str> {
+        folder_direct_grant_access(&self.0, subject_type, subject_id)
+    }
 }
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
@@ -78,7 +90,7 @@ where
         &mut self,
         container_id: &str,
         now_iso: &str,
-    ) -> Result<Value, SyncError> {
+    ) -> Result<VerifiedFolderProjection, SyncError> {
         fetch_and_verify_container_projection(
             self.exec,
             self.storage,
@@ -87,6 +99,7 @@ where
             container_id,
             now_iso,
         )
+        .map(VerifiedFolderProjection)
     }
 
     /// Runs `change` with the folder `container_id` as the server has it now, verified with
@@ -99,7 +112,7 @@ where
         &mut self,
         container_id: &str,
         now_iso: &str,
-        mut change: impl FnMut(&mut Self, &Value) -> Result<T, SyncError>,
+        mut change: impl FnMut(&mut Self, &VerifiedFolderProjection) -> Result<T, SyncError>,
     ) -> Result<T, SyncError> {
         let mut output: Option<T> = None;
         self.change_current_folder_loop(container_id, now_iso, &mut |ports, folder| {
@@ -114,7 +127,7 @@ where
         &mut self,
         container_id: &str,
         now_iso: &str,
-        change: &mut dyn FnMut(&mut Self, &Value) -> Result<(), SyncError>,
+        change: &mut dyn FnMut(&mut Self, &VerifiedFolderProjection) -> Result<(), SyncError>,
     ) -> Result<(), SyncError> {
         let mut conflicts = 0;
         loop {
@@ -125,7 +138,7 @@ where
                     Ok(folder) => folder,
                     Err(err) => break Err(err),
                 };
-                let org_id = projection_org_id(&folder).map(str::to_owned);
+                let org_id = projection_org_id(folder.as_value()).map(str::to_owned);
                 match change(self, &folder) {
                     Ok(()) => break Ok(()),
                     Err(err) => {
