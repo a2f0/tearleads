@@ -278,27 +278,37 @@ pub(in crate::sync) fn extract_target_container(
     })
 }
 
-/// Typed summary of a folder projection inspected before sharing it with a user.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FolderShareProjection {
+/// Typed summary of a folder projection inspected before sharing it with `user`.
+///
+/// Binds `user` alongside the inspected flags so `folder_for_share` cannot be
+/// called with a projection inspected for a different user.
+#[derive(Debug, Clone)]
+pub struct FolderShareProjection<'a> {
+    user: &'a UserEncryptionTarget,
     organization_id: Option<String>,
     leaf_names_older_key: bool,
     lowers_access: bool,
 }
 
-impl FolderShareProjection {
+impl<'a> FolderShareProjection<'a> {
     /// Inspects the leaf state of `projection` against `user` and `access_level`.
     #[must_use]
-    pub fn inspect(projection: &Value, user: &UserEncryptionTarget, access_level: &str) -> Self {
+    pub fn inspect(projection: &Value, user: &'a UserEncryptionTarget, access_level: &str) -> Self {
         let leaf = path_states(projection).last();
-        let leaf_names_older_key = leaf.is_some_and(|state| names_older_key(state, user));
+        let leaf_names_older_key = projection_leaf_names_older_key(projection, user);
         let lowers_access =
             leaf.is_some_and(|state| lowers_access(state, &user.user_id, access_level));
         Self {
+            user,
             organization_id: projection_org_id(projection).map(str::to_owned),
             leaf_names_older_key,
             lowers_access,
         }
+    }
+
+    #[must_use]
+    pub(in crate::sync) const fn user(&self) -> &'a UserEncryptionTarget {
+        self.user
     }
 
     #[must_use]

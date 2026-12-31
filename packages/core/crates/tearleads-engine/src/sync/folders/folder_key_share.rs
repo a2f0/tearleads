@@ -85,8 +85,7 @@ where
     pub fn folder_for_share(
         &mut self,
         container_id: &str,
-        projection: &FolderShareProjection,
-        user: &UserEncryptionTarget,
+        projection: &FolderShareProjection<'_>,
         now_iso: &str,
     ) -> Result<FolderForShare, SyncError> {
         if !projection.leaf_names_older_key() {
@@ -95,7 +94,7 @@ where
         let org_id = projection
             .organization_id()
             .map(|id| id.as_str().to_owned());
-        self.renewed_for(org_id.as_deref(), container_id, user, now_iso)
+        self.renewed_for(org_id.as_deref(), container_id, projection.user(), now_iso)
             .map(FolderForShare::Renewed)
             .or_else(|reason| without_a_key(container_id, projection.lowers_access(), reason))
     }

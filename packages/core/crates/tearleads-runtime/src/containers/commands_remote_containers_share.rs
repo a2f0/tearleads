@@ -105,7 +105,7 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
                 .cloned();
             let user = user.as_ref().unwrap_or(&person);
             let share_view = FolderShareProjection::inspect(folder, user, access_level);
-            let renewed = match ports.folder_for_share(container_id, &share_view, user, now_iso)? {
+            let renewed = match ports.folder_for_share(container_id, &share_view, now_iso)? {
                 FolderForShare::Renewed(folder) => Some(folder),
                 FolderForShare::AsGiven { refusal } => {
                     refused.set(refusal);

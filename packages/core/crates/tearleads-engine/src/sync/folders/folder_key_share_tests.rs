@@ -35,7 +35,7 @@ fn share(
     access_level: &str,
 ) -> Result<(), SyncError> {
     let share_view = FolderShareProjection::inspect(held, user, access_level);
-    let folder = match ports_of(l).folder_for_share(SUB, &share_view, user, NOW)? {
+    let folder = match ports_of(l).folder_for_share(SUB, &share_view, NOW)? {
         FolderForShare::Renewed(folder) => folder,
         FolderForShare::AsGiven { refusal: None } => held.clone(),
         FolderForShare::AsGiven { refusal } => panic!("{refusal:?}"),

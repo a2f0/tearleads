@@ -93,6 +93,16 @@ fn folder_public_key_of_path_rejects_length_and_epoch_mismatch() {
         empty_err,
         SyncError::Protocol(ref msg) if msg.contains("empty")
     ));
+
+    let longer_keks = vec![
+        json!({ "containerKeyEpochId": "ep-root" }),
+        json!({ "containerKeyEpochId": "ep-state" }),
+    ];
+    let len_err = FolderPublicKey::of_path(&path, &longer_keks).unwrap_err();
+    assert!(
+        matches!(len_err, SyncError::Protocol(ref msg) if msg.contains("length must match path")),
+        "got {len_err:?}"
+    );
 }
 
 #[test]
