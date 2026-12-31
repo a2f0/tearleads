@@ -246,25 +246,27 @@ pub(in crate::sync) fn finalize_dek_log_recovery<P: StepPorts>(
         .as_ref()
         .ok_or_else(|| SyncError::crypto("missing current document DEK"))?;
     let keyring = parse_optional_document_dek_keyring(bundle.get("sealedKeyring"));
-    let parsed_epochs = parse_document_dek_log_epochs(log_epochs)?;
-    let recovered = recover_document_dek_epochs(
-        deps.crypto,
-        &DocumentDekRecoveryInput {
-            document_id: DocumentId::new(document_id),
-            current_epoch,
-            current_dek,
-            current_commitment: &current_comm,
-            current_keyring: keyring.as_ref(),
-            log_epochs: &parsed_epochs,
-            container_keks_by_epoch_id: deps.exec.known_container_keks(),
-        },
-    )
-    .map_err(|dek_err| match kek_log_err {
-        Some(kek_err) => SyncError::Crypto(format!(
-            "{dek_err} (while container KEK-log hydration also failed: {kek_err})"
-        )),
-        None => dek_err,
-    })?;
+    let recovered = parse_document_dek_log_epochs(log_epochs)
+        .and_then(|parsed_epochs| {
+            recover_document_dek_epochs(
+                deps.crypto,
+                &DocumentDekRecoveryInput {
+                    document_id: DocumentId::new(document_id),
+                    current_epoch,
+                    current_dek,
+                    current_commitment: &current_comm,
+                    current_keyring: keyring.as_ref(),
+                    log_epochs: &parsed_epochs,
+                    container_keks_by_epoch_id: deps.exec.known_container_keks(),
+                },
+            )
+        })
+        .map_err(|dek_err| match kek_log_err {
+            Some(kek_err) => SyncError::Crypto(format!(
+                "{dek_err} (while container KEK-log hydration also failed: {kek_err})"
+            )),
+            None => dek_err,
+        })?;
     Ok((page, recovered))
 }
 

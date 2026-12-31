@@ -176,36 +176,40 @@ pub(crate) fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
         .by_epoch
         .insert(input.current_epoch, Zeroizing::new(*input.current_kek));
 
-    let by_ep = index_kek_log_epochs(input)?;
+    let by_ep = index_log_epoch_positions(
+        &input
+            .log_epochs
+            .iter()
+            .map(|e| (e.container_key_epoch, e.container_key_epoch_id.as_deref()))
+            .collect::<Vec<_>>(),
+        input.current_epoch,
+        input.current_epoch_id,
+        "current container KEK log epoch containerKeyEpochId disagrees with log entry",
+    )?;
 
     if let Some(wire) = input.current_keyring
         && let Ok(entries) =
             open_container_kek_keyring(crypto, wire, input.current_epoch, input.current_kek)
     {
         for entry in entries {
-            let computed_id =
+            let computed =
                 compute_container_kek_material_id(cid, entry.key_epoch, &entry.key_material)?;
-            let matches_log = by_ep
-                .iter()
-                .find(|&&(ep, _)| ep == entry.key_epoch)
-                .is_none_or(|&(_, log_ep)| {
-                    log_ep.container_key_epoch_id.as_deref() == Some(computed_id.as_str())
-                });
-            if computed_id == entry.container_key_epoch_id
-                && matches_log
-                && !recovered.by_epoch.contains_key(&entry.key_epoch)
-            {
-                let _ = recovered
-                    .by_epoch
-                    .insert(entry.key_epoch, entry.key_material);
-            }
+            insert_verified_keyring_key(
+                &mut recovered.by_epoch,
+                &by_ep,
+                entry.key_epoch,
+                &computed,
+                &entry.container_key_epoch_id,
+                entry.key_material,
+            );
         }
     }
 
-    for &(ep, entry) in by_ep.iter().rev() {
-        let epoch_id = entry
-            .container_key_epoch_id
-            .as_deref()
+    for &(ep, epoch_id_opt, idx) in by_ep.iter().rev() {
+        let Some(entry) = input.log_epochs.get(idx) else {
+            continue;
+        };
+        let epoch_id = epoch_id_opt
             .ok_or_else(|| SyncError::protocol("KEK log epoch missing containerKeyEpochId"))?;
         if !recovered.by_epoch.contains_key(&ep)
             && let Some(unwrapped) = try_unwrap_container_kek_backstop(
@@ -223,15 +227,12 @@ pub(crate) fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
             && ep > 1
             && !recovered.by_epoch.contains_key(&(ep - 1))
         {
-            if let Some(&(_, pred_entry)) = by_ep.iter().find(|&&(e, _)| e == ep - 1)
-                && pred_entry.container_key_epoch_id.as_deref()
-                    != Some(bridge.predecessor_epoch_id.as_str())
-            {
-                return Err(SyncError::Crypto(format!(
-                    "container KEK bridge predecessor epoch id disagrees with log epoch {}",
-                    ep - 1
-                )));
-            }
+            assert_predecessor_tag_matches(
+                &by_ep,
+                ep - 1,
+                &bridge.predecessor_epoch_id,
+                "container KEK bridge predecessor epoch id disagrees with log epoch",
+            )?;
             if let Ok(pred_kek) = open_container_kek_predecessor_bridge(
                 crypto,
                 &ContainerKekPredecessorBridgeInput {
@@ -279,13 +280,23 @@ pub(crate) fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
         .by_epoch
         .insert(input.current_epoch, Zeroizing::new(*input.current_dek));
 
-    let by_ep = index_dek_log_epochs(input)?;
+    let by_ep = index_log_epoch_positions(
+        &input
+            .log_epochs
+            .iter()
+            .map(|e| (e.content_key_epoch, e.content_key_commitment.as_deref()))
+            .collect::<Vec<_>>(),
+        input.current_epoch,
+        input.current_commitment,
+        "current document DEK log epoch contentKeyCommitment disagrees with log entry",
+    )?;
     merge_document_dek_keyring(crypto, input, &by_ep, &mut recovered)?;
 
-    for &(ep, entry) in by_ep.iter().rev() {
-        let commitment = entry
-            .content_key_commitment
-            .as_deref()
+    for &(ep, commitment_opt, idx) in by_ep.iter().rev() {
+        let Some(entry) = input.log_epochs.get(idx) else {
+            continue;
+        };
+        let commitment = commitment_opt
             .ok_or_else(|| SyncError::protocol("DEK log epoch missing contentKeyCommitment"))?;
         if !recovered.by_epoch.contains_key(&ep)
             && let Some(targets) = entry.targets.as_deref()
@@ -304,15 +315,12 @@ pub(crate) fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
             && ep > 1
             && !recovered.by_epoch.contains_key(&(ep - 1))
         {
-            if let Some(&(_, pred_entry)) = by_ep.iter().find(|&&(e, _)| e == ep - 1)
-                && pred_entry.content_key_commitment.as_deref()
-                    != Some(bridge.predecessor_commitment.as_str())
-            {
-                return Err(SyncError::Crypto(format!(
-                    "document DEK bridge predecessor commitment disagrees with log epoch {}",
-                    ep - 1
-                )));
-            }
+            assert_predecessor_tag_matches(
+                &by_ep,
+                ep - 1,
+                &bridge.predecessor_commitment,
+                "document DEK bridge predecessor commitment disagrees with log epoch",
+            )?;
             if let Ok(pred_dek) = open_document_dek_predecessor_bridge(
                 crypto,
                 &DocumentDekPredecessorBridgeInput {
@@ -362,75 +370,63 @@ fn try_unwrap_container_kek_backstop(
     Ok(None)
 }
 
-fn index_log_epoch_positions(
-    keys: &[(u32, Option<&str>)],
+type IndexedLogEpoch<'a> = (u32, Option<&'a str>, usize);
+
+fn index_log_epoch_positions<'a>(
+    keys: &[(u32, Option<&'a str>)],
     current_epoch: u32,
     current_tag: &str,
     mismatch_prefix: &str,
-) -> Result<Vec<(u32, usize)>, SyncError> {
-    let mut by_ep: Vec<(u32, usize)> = Vec::with_capacity(keys.len());
-    for (idx, &(ep, _)) in keys.iter().enumerate() {
-        if let Some(slot) = by_ep.iter_mut().find(|(e, _)| *e == ep) {
-            slot.1 = idx;
+) -> Result<Vec<IndexedLogEpoch<'a>>, SyncError> {
+    let mut by_ep: Vec<IndexedLogEpoch<'a>> = Vec::with_capacity(keys.len());
+    for (idx, &(ep, tag)) in keys.iter().enumerate() {
+        if let Some(slot) = by_ep.iter_mut().find(|(e, _, _)| *e == ep) {
+            slot.1 = tag;
+            slot.2 = idx;
         } else {
-            by_ep.push((ep, idx));
+            by_ep.push((ep, tag, idx));
         }
     }
-    tearleads_core::canonical::sort_stable_by_key(&mut by_ep, |&(ep, _)| ep);
-    if let Some(&(_, idx)) = by_ep.iter().find(|&&(ep, _)| ep == current_epoch)
-        && keys.get(idx).and_then(|&(_, tag)| tag) != Some(current_tag)
-    {
-        return Err(SyncError::Crypto(format!(
-            "{mismatch_prefix} {current_epoch}"
-        )));
-    }
+    tearleads_core::canonical::sort_stable_by_key(&mut by_ep, |&(ep, _, _)| ep);
+    assert_predecessor_tag_matches(&by_ep, current_epoch, current_tag, mismatch_prefix)?;
     Ok(by_ep)
 }
 
-fn index_kek_log_epochs<'a>(
-    input: &'a ContainerKekRecoveryInput<'a>,
-) -> Result<Vec<(u32, &'a ContainerKekLogEpochWire)>, SyncError> {
-    let keys: Vec<_> = input
-        .log_epochs
-        .iter()
-        .map(|e| (e.container_key_epoch, e.container_key_epoch_id.as_deref()))
-        .collect();
-    let positions = index_log_epoch_positions(
-        &keys,
-        input.current_epoch,
-        input.current_epoch_id,
-        "current container KEK log epoch containerKeyEpochId disagrees with log entry",
-    )?;
-    Ok(positions
-        .into_iter()
-        .filter_map(|(ep, idx)| input.log_epochs.get(idx).map(|e| (ep, e)))
-        .collect())
+fn assert_predecessor_tag_matches(
+    by_ep: &[IndexedLogEpoch<'_>],
+    epoch: u32,
+    expected: &str,
+    prefix: &str,
+) -> Result<(), SyncError> {
+    if let Some(&(_, actual, _)) = by_ep.iter().find(|&&(ep, _, _)| ep == epoch)
+        && actual != Some(expected)
+    {
+        return Err(SyncError::Crypto(format!("{prefix} {epoch}")));
+    }
+    Ok(())
 }
 
-fn index_dek_log_epochs<'a>(
-    input: &'a DocumentDekRecoveryInput<'a>,
-) -> Result<Vec<(u32, &'a DocumentDekLogEpochWire)>, SyncError> {
-    let keys: Vec<_> = input
-        .log_epochs
+fn insert_verified_keyring_key(
+    by_epoch: &mut EpochSecretMap,
+    by_ep: &[IndexedLogEpoch<'_>],
+    epoch: u32,
+    computed: &str,
+    claimed: &str,
+    key_material: Zeroizing<[u8; 32]>,
+) {
+    let matches_log = by_ep
         .iter()
-        .map(|e| (e.content_key_epoch, e.content_key_commitment.as_deref()))
-        .collect();
-    let positions = index_log_epoch_positions(
-        &keys,
-        input.current_epoch,
-        input.current_commitment,
-        "current document DEK log epoch contentKeyCommitment disagrees with log entry",
-    )?;
-    Ok(positions
-        .into_iter()
-        .filter_map(|(ep, idx)| input.log_epochs.get(idx).map(|e| (ep, e)))
-        .collect())
+        .find(|&&(ep, _, _)| ep == epoch)
+        .is_none_or(|&(_, tag, _)| tag == Some(computed));
+    if computed == claimed && matches_log && !by_epoch.contains_key(&epoch) {
+        let _ = by_epoch.insert(epoch, key_material);
+    }
 }
 
 fn merge_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     input: &DocumentDekRecoveryInput<'_>,
-    by_ep: &[(u32, &DocumentDekLogEpochWire)],
+    by_ep: &[IndexedLogEpoch<'_>],
     recovered: &mut RecoveredDocumentDeks,
 ) -> Result<(), SyncError> {
     let Some(kr) = input.current_keyring else {
@@ -454,20 +450,14 @@ fn merge_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
             entry.content_key_epoch,
             &entry.key_material,
         )?;
-        let matches_log = by_ep
-            .iter()
-            .find(|&&(ep, _)| ep == entry.content_key_epoch)
-            .is_none_or(|&(_, log_ep)| {
-                log_ep.content_key_commitment.as_deref() == Some(computed.as_str())
-            });
-        if computed == entry.content_key_commitment
-            && matches_log
-            && !recovered.by_epoch.contains_key(&entry.content_key_epoch)
-        {
-            let _ = recovered
-                .by_epoch
-                .insert(entry.content_key_epoch, entry.key_material);
-        }
+        insert_verified_keyring_key(
+            &mut recovered.by_epoch,
+            by_ep,
+            entry.content_key_epoch,
+            &computed,
+            &entry.content_key_commitment,
+            entry.key_material,
+        );
     }
     Ok(())
 }

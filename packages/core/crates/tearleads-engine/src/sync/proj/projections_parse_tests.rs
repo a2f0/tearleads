@@ -18,6 +18,14 @@ fn parse_document_dek_targets_enforces_limit_and_skips_incomplete_entries() {
         .map(|_| json!({}))
         .collect();
     assert!(parse_document_dek_targets(&overflow).is_err());
+    assert!(
+        parse_document_dek_log_epochs(&[json!({
+            "contentKeyEpoch": 1,
+            "contentKeyCommitment": "c1",
+            "targets": overflow
+        })])
+        .is_err()
+    );
 
     let targets = vec![
         json!({ "containerId": "ctr-incomplete" }),
@@ -80,6 +88,28 @@ fn parse_kek_and_dek_log_epochs_reject_missing_or_overflowing_epoch() {
             .and_then(|v| v.first())
             .and_then(|e| e.bridge.as_ref())
             .is_some()
+    );
+
+    let dek_ok = parse_document_dek_log_epochs(&[
+        json!({ "contentKeyEpoch": 1, "contentKeyCommitment": "c1" }),
+        json!({
+            "contentKeyEpoch": 2,
+            "contentKeyCommitment": "c2",
+            "targets": [],
+            "predecessorBridge": { "predecessorCommitment": "c1", "iv": "only-iv" }
+        }),
+    ])
+    .ok();
+    assert_eq!(
+        dek_ok.as_deref().map(|items| (
+            items.first().and_then(|e| e.targets.as_ref()).is_none(),
+            items.get(1).and_then(|e| e.targets.as_deref()),
+            items
+                .get(1)
+                .and_then(|e| e.predecessor_bridge.as_ref())
+                .is_none(),
+        )),
+        Some((true, Some(&[][..]), true))
     );
 }
 

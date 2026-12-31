@@ -6,9 +6,7 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::ids::{DocumentId, ManifestHash};
-use crate::sync::proj::projections_citations::{
-    HeldProjectionCitations, ProjectionBatchFailure, UsedHeldCitations,
-};
+use crate::sync::proj::projections_citations::{ProjectionBatchFailure, UsedHeldCitations};
 
 /// Parsed wire slices extracted from a completed container or document access-manifest
 /// bundle prior to `tearleads-core::keying` cryptographic verification.
@@ -165,9 +163,9 @@ pub(in crate::sync) fn req_non_empty_str<'a>(
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
-/// Evicts any held citations referenced by a failed projection batch response,
-/// or clears the held cache if no specific citations were parsed.
-pub(in crate::sync) fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitations) {
+/// Extracts all held citation identifiers referenced by a projection batch
+/// response so callers can evict cited entries on decode failure.
+pub(in crate::sync) fn extract_cited_held_citations(resp: &Value) -> UsedHeldCitations {
     let mut cited = UsedHeldCitations::default();
     if let Some(omitted) = resp.get("omittedBundles").and_then(Value::as_array) {
         for h in omitted.iter().filter_map(Value::as_str) {
@@ -194,16 +192,7 @@ pub(in crate::sync) fn evict_cited_or_clear(resp: &Value, held: &mut HeldProject
         }
     }
     collect_kek_level_digests(resp, &mut cited.kek_level_digests);
-    if cited.bundle_hashes.is_empty()
-        && cited.kek_level_digests.is_empty()
-        && cited.directory_state_hashes.is_empty()
-    {
-        held.bundles.clear();
-        held.kek_levels.clear();
-        held.directories.clear();
-    } else {
-        held.evict_used(&cited);
-    }
+    cited
 }
 
 fn collect_kek_level_digests(resp: &Value, out: &mut StringSet) {

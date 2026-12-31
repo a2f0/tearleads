@@ -7,7 +7,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use super::http::SyncHttpClient;
-pub(in crate::sync) use super::proj::projections_bundle_parse::evict_cited_or_clear;
+pub(in crate::sync) use super::proj::projections_bundle_parse::extract_cited_held_citations;
 pub(crate) use super::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 pub(in crate::sync) use super::proj::projections_logs_parse::{
     KeyLogSpec, build_key_log_path, parse_key_log_page,
@@ -122,13 +122,14 @@ fn query_containers(
         let batch = match decode_container_writer_projections_batch(&resp, chunk, held) {
             Ok(batch) => batch,
             Err(_) if has_citations => {
-                evict_cited_or_clear(&resp, held);
-                let _ = body.remove("knownCitations");
-                let retry_resp = client.post_json_verified(
+                let cited = extract_cited_held_citations(&resp);
+                let retry_resp = retry_query_without_citations(
                     storage,
+                    client,
                     "/containers/writer-projections/query",
-                    Some(&Value::Object(body)),
-                    true,
+                    body,
+                    &cited,
+                    held,
                 )?;
                 decode_container_writer_projections_batch(&retry_resp, chunk, held)?
             }
@@ -182,13 +183,14 @@ pub fn query_document_writer_projections(
         let batch = match decode_document_writer_projections_batch(&resp, chunk, held) {
             Ok(batch) => batch,
             Err(_) if has_citations => {
-                evict_cited_or_clear(&resp, held);
-                let _ = body.remove("knownCitations");
-                let retry_resp = client.post_json_verified(
+                let cited = extract_cited_held_citations(&resp);
+                let retry_resp = retry_query_without_citations(
                     storage,
+                    client,
                     "/documents/writer-projections/query",
-                    Some(&Value::Object(body)),
-                    true,
+                    body,
+                    &cited,
+                    held,
                 )?;
                 decode_document_writer_projections_batch(&retry_resp, chunk, held)?
             }
@@ -201,6 +203,19 @@ pub fn query_document_writer_projections(
         results: all,
         used_citations: used,
     })
+}
+
+fn retry_query_without_citations(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
+    endpoint: &str,
+    mut body: Map<String, Value>,
+    cited: &UsedHeldCitations,
+    held: &mut HeldProjectionCitations,
+) -> Result<Value, SyncError> {
+    held.evict_or_clear(cited);
+    let _ = body.remove("knownCitations");
+    client.post_json_verified(storage, endpoint, Some(&Value::Object(body)), true)
 }
 
 fn merge_used_citations(dst: &mut UsedHeldCitations, src: UsedHeldCitations) {

@@ -192,16 +192,13 @@ pub(crate) fn parse_container_kek_log_epochs(
                     .collect()
             })
             .unwrap_or_default();
-        let bridge = entry.get("bridge").filter(|v| !v.is_null()).and_then(|b| {
-            Some(ContainerKekBridgeWire {
-                predecessor_epoch_id: b
-                    .get("predecessorContainerKeyEpochId")
-                    .and_then(Value::as_str)?
-                    .to_owned(),
-                iv_b64: b.get("iv").and_then(Value::as_str)?.to_owned(),
-                wrapped_key_b64: b.get("wrappedKey").and_then(Value::as_str)?.to_owned(),
-            })
-        });
+        let bridge = parse_bridge_fields(entry, "bridge", "predecessorContainerKeyEpochId").map(
+            |(predecessor_epoch_id, iv_b64, wrapped_key_b64)| ContainerKekBridgeWire {
+                predecessor_epoch_id,
+                iv_b64,
+                wrapped_key_b64,
+            },
+        );
         out.push(ContainerKekLogEpochWire {
             container_key_epoch: epoch,
             container_key_epoch_id: entry
@@ -234,19 +231,14 @@ pub(crate) fn parse_document_dek_log_epochs(
             Some(raw_targets) => Some(parse_document_dek_targets(raw_targets)?),
             None => None,
         };
-        let predecessor_bridge = entry
-            .get("predecessorBridge")
-            .filter(|v| !v.is_null())
-            .and_then(|b| {
-                Some(DocumentDekBridgeWire {
-                    predecessor_commitment: b
-                        .get("predecessorCommitment")
-                        .and_then(Value::as_str)?
-                        .to_owned(),
-                    iv_b64: b.get("iv").and_then(Value::as_str)?.to_owned(),
-                    wrapped_key_b64: b.get("wrappedKey").and_then(Value::as_str)?.to_owned(),
-                })
-            });
+        let predecessor_bridge =
+            parse_bridge_fields(entry, "predecessorBridge", "predecessorCommitment").map(
+                |(predecessor_commitment, iv_b64, wrapped_key_b64)| DocumentDekBridgeWire {
+                    predecessor_commitment,
+                    iv_b64,
+                    wrapped_key_b64,
+                },
+            );
         out.push(DocumentDekLogEpochWire {
             content_key_epoch: epoch,
             content_key_commitment: entry
@@ -258,6 +250,19 @@ pub(crate) fn parse_document_dek_log_epochs(
         });
     }
     Ok(out)
+}
+
+fn parse_bridge_fields(
+    entry: &Value,
+    bridge_field: &str,
+    pred_field: &str,
+) -> Option<(String, String, String)> {
+    let b = entry.get(bridge_field).filter(|v| !v.is_null())?;
+    Some((
+        b.get(pred_field)?.as_str()?.to_owned(),
+        b.get("iv")?.as_str()?.to_owned(),
+        b.get("wrappedKey")?.as_str()?.to_owned(),
+    ))
 }
 
 fn parse_u32_field(obj: &Value, field: &str, label: &str) -> Result<u32, SyncError> {

@@ -260,6 +260,18 @@ impl HeldProjectionCitations {
         }
     }
 
+    /// Evicts cited entries extracted from a failed batch response, or clears
+    /// the entire held-citation cache if no specific citations were parsed.
+    pub(in crate::sync) fn evict_or_clear(&mut self, cited: &UsedHeldCitations) {
+        if cited.is_empty() {
+            self.bundles.clear();
+            self.kek_levels.clear();
+            self.directories.clear();
+        } else {
+            self.evict_used(cited);
+        }
+    }
+
     /// Serializes the `knownCitations` request field, or `None` when empty.
     #[must_use]
     pub fn to_request_json(&self) -> Option<Value> {
@@ -304,6 +316,14 @@ pub struct UsedHeldCitations {
     pub kek_level_digests: StringSet,
     /// Held organization directory state hashes consumed for `null` payloads.
     pub directory_state_hashes: StringSet,
+}
+
+impl UsedHeldCitations {
+    pub(in crate::sync) fn is_empty(&self) -> bool {
+        self.bundle_hashes.is_empty()
+            && self.kek_level_digests.is_empty()
+            && self.directory_state_hashes.is_empty()
+    }
 }
 
 /// Per-item failure inside a container or document writer-projection batch.
