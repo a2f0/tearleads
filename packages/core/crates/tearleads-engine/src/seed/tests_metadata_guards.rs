@@ -14,7 +14,7 @@ use tearleads_core::canonical::{
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
-use crate::sync::mutations::derive_document_link_set_manifest_from_state;
+use crate::sync::mutations::{SyncLanePorts, derive_document_link_set_manifest_from_state};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
@@ -231,15 +231,12 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
     let signers = signer_keys_for(&[&alice]);
     let mut run_pass = |db: &mut dyn tearleads_client::ports::StoragePort,
                         blobs: &mut MemoryBlobStore| {
+        let mut lane = SyncLanePorts::new(db, &mut sync_client, &crypto, &mut rng, &mut held);
         seed_continuity_online(
-            db,
+            &mut lane,
             blobs,
-            &mut sync_client,
-            &crypto,
-            &mut rng,
             &clock,
             &mut source,
-            &mut held,
             SeedContinuityOnlineInput {
                 organization_id: "org-1",
                 root_id: "ctr-root",
@@ -353,15 +350,18 @@ fn assert_local_online_db_mixing_rejected(
     user_targets.insert("user-alice".to_owned(), alice.target.clone());
     let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[alice]);
-    let err = seed_continuity_online(
+    let mut mixed_lane = SyncLanePorts::new(
         &mut mixed_db,
-        &mut mixed_blobs,
         &mut no_http_client,
         &crypto,
         rng,
+        &mut mixed_held,
+    );
+    let err = seed_continuity_online(
+        &mut mixed_lane,
+        &mut mixed_blobs,
         clock,
         source,
-        &mut mixed_held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",

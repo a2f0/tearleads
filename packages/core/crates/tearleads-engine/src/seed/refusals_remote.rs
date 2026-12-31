@@ -240,37 +240,56 @@ pub struct SeedReadOnlyCollaboratorResult {
     pub read_only_shared_document_id: String,
 }
 
+/// Account credentials, root projection, and target owner for
+/// [`seed_read_only_collaborator_refusal_share`].
+pub struct SeedReadOnlyCollaboratorInput<'a> {
+    /// Owner root ML-DSA-87 signing private key (derives collaborator recovery key).
+    pub owner_signing_private_key: &'a [u8],
+    /// Primary owner encryption target receiving the read-only folder grant.
+    pub owner_target: &'a UserEncryptionTarget,
+    /// Collaborator personal root container ID.
+    pub collab_root_id: &'a str,
+    /// Verified writer projection of the collaborator's personal root container.
+    pub collab_root_projection: &'a Value,
+    /// Collaborator root ML-DSA-87 signing private key.
+    pub collab_signing_private_key: &'a [u8],
+    /// Collaborator container mutation context.
+    pub collab_mutation_ctx: &'a ContainerMutationContext<'a>,
+}
+
+impl std::fmt::Debug for SeedReadOnlyCollaboratorInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SeedReadOnlyCollaboratorInput")
+            .field("owner_user_id", &self.owner_target.user_id)
+            .field("collab_root_id", &self.collab_root_id)
+            .field("collab_mutation_ctx", &self.collab_mutation_ctx)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Idempotently provisions the derived read-only collaborator account via
 /// `registrar` and shares `"Read-Only Shared Refusals"` (holding `"Read-Only
-/// Shared Spec"`) read-only with `owner_target` via `sync::mutations::share_container`.
+/// Shared Spec"`) read-only with `input.owner_target` via
+/// `sync::mutations::share_container`.
 ///
-/// **Account isolation requirement:** `collab_storage`, `collab_sync_client`,
-/// and `collab_held_citations` MUST belong exclusively to the derived
-/// collaborator account (never the owner's local database, authenticated
-/// session, or citation cache), matching the separate collaborator host in
-/// `browserSyncRefusalsSeed.ts`. `collab_storage` must already hold
-/// `collab_root_id` under `collab_mutation_ctx.author.organization_id`, and
-/// `owner_target.user_id` must differ from
-/// `collab_mutation_ctx.author.signer_user_id`; otherwise this function refuses
-/// before writing any rows.
+/// **Account isolation requirement:** `collab_lane` (`storage`, `client`, and
+/// `held_citations`) MUST belong exclusively to the derived collaborator
+/// account (never the owner's local database, authenticated session, or
+/// citation cache), matching the separate collaborator host in
+/// `browserSyncRefusalsSeed.ts`. `collab_lane.storage` must already hold
+/// `input.collab_root_id` under
+/// `input.collab_mutation_ctx.author.organization_id`, and
+/// `input.owner_target.user_id` must differ from
+/// `input.collab_mutation_ctx.author.signer_user_id`; otherwise this function
+/// refuses before writing any rows.
 ///
 /// # Errors
 /// Returns [`SeedError`] on owner/collaborator database isolation violations,
 /// registration, container create, note create, or share failure.
-#[allow(clippy::too_many_arguments)]
 pub fn seed_read_only_collaborator_refusal_share<S, H, K, C, R, M>(
-    collab_storage: &mut S,
-    collab_sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+    collab_lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     registrar: &mut M,
-    collab_held_citations: &mut HeldProjectionCitations,
-    owner_signing_private_key: &[u8],
-    owner_target: &UserEncryptionTarget,
-    collab_root_id: &str,
-    collab_root_projection: &Value,
-    collab_signing_private_key: &[u8],
-    collab_mutation_ctx: &ContainerMutationContext<'_>,
+    input: &SeedReadOnlyCollaboratorInput<'_>,
     collab_known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<SeedReadOnlyCollaboratorResult, SeedError>
 where
@@ -281,84 +300,78 @@ where
     R: RngPort + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
-    if owner_target.user_id == collab_mutation_ctx.author.signer_user_id {
+    if input.owner_target.user_id == input.collab_mutation_ctx.author.signer_user_id {
         return Err(SeedError::InvalidSpec(
             "read-only collaborator author must differ from owner_target.user_id".to_owned(),
         ));
     }
-    let collab_root = get_container(collab_storage, collab_root_id)?.ok_or_else(|| {
+    let collab_root = get_container(collab_lane.storage, input.collab_root_id)?.ok_or_else(|| {
         SeedError::InvalidSpec(format!(
-            "collab_storage must be a collaborator-scoped database containing root container {collab_root_id}"
+            "collab_storage must be a collaborator-scoped database containing root container {}",
+            input.collab_root_id
         ))
     })?;
-    if collab_root.organization_id != collab_mutation_ctx.author.organization_id
+    if collab_root.organization_id != input.collab_mutation_ctx.author.organization_id
         || collab_root.parent_id.is_some()
     {
         return Err(SeedError::InvalidSpec(format!(
-            "collab_storage root {collab_root_id} does not match collaborator organization {}",
-            collab_mutation_ctx.author.organization_id
+            "collab_storage root {} does not match collaborator organization {}",
+            input.collab_root_id, input.collab_mutation_ctx.author.organization_id
         )));
     }
-    let collab_recovery_key = derive_collaborator_recovery_key(owner_signing_private_key)?;
+    let collab_recovery_key = derive_collaborator_recovery_key(input.owner_signing_private_key)?;
     let registered = registrar.register_member(&collab_recovery_key)?;
-    if registered.user_id != collab_mutation_ctx.author.signer_user_id
-        || registered.organization_id != collab_mutation_ctx.author.organization_id
+    if registered.user_id != input.collab_mutation_ctx.author.signer_user_id
+        || registered.organization_id != input.collab_mutation_ctx.author.organization_id
     {
         return Err(SeedError::InvalidSpec(format!(
             "collaborator registrar returned user={} org={}, but mutation_ctx author is user={} org={}",
             registered.user_id,
             registered.organization_id,
-            collab_mutation_ctx.author.signer_user_id,
-            collab_mutation_ctx.author.organization_id,
+            input.collab_mutation_ctx.author.signer_user_id,
+            input.collab_mutation_ctx.author.organization_id,
         )));
     }
-    let ts = collab_mutation_ctx.now_iso;
+    let ts = input.collab_mutation_ctx.now_iso;
     let folder_id = derive_seed_uuid(
-        collab_signing_private_key,
+        input.collab_signing_private_key,
         SYNC_REFUSALS_NAMESPACE,
-        &format!("{collab_root_id}/folder/readonly-shared"),
+        &format!("{}/folder/readonly-shared", input.collab_root_id),
     )?;
-    let mut collab_root_proj = collab_root_projection.clone();
-    let mut lane = SyncLanePorts::new(
-        collab_storage,
-        collab_sync_client,
-        crypto,
-        rng,
-        collab_held_citations,
-    );
+    let mut collab_root_proj = input.collab_root_projection.clone();
     let mut folder_proj = ensure_remote_refusal_folder(
-        &mut lane,
+        collab_lane,
         &mut RemoteRefusalFolderTarget {
             parent_projection: &mut collab_root_proj,
             folder_id: &folder_id,
             desired_name: READ_ONLY_SHARED_FOLDER_NAME,
             allow_moved_on_409: false,
         },
-        collab_mutation_ctx,
+        input.collab_mutation_ctx,
         collab_known_keks,
     )?;
 
     let doc_id = ensure_remote_refusal_note(
-        &mut lane,
+        collab_lane,
         &RemoteRefusalNoteTarget {
             container_projection: &folder_proj,
             key: "readonly-shared-spec",
             text: "Read-Only Shared Spec\n\nThis folder is owned by a derived collaborator account and shared\nread-only with your account. Open it in Explorer to verify read-only\nbadges, disabled edits, and the \"Save a copy to...\" escape hatch.",
-            root_id: collab_root_id,
-            signing_private_key: collab_signing_private_key,
+            root_id: input.collab_root_id,
+            signing_private_key: input.collab_signing_private_key,
             ts,
         },
-        collab_mutation_ctx,
+        input.collab_mutation_ctx,
         collab_known_keks,
     )?;
 
     let _ = share_container_user_with_recovery(
-        &mut lane,
+        collab_lane,
         &folder_id,
         &mut folder_proj,
-        owner_target,
+        input.owner_target,
         SeedFolderAccess::Read,
-        collab_mutation_ctx,
+        input.collab_mutation_ctx,
         collab_known_keks,
     )?;
 

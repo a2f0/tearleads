@@ -5,7 +5,9 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_member_recovery_key;
-use tearleads_engine::seed::external_shares::seed_external_share_folders_online;
+use tearleads_engine::seed::external_shares::{
+    ExternalShareOnlineTarget, seed_external_share_folders_online,
+};
 use tearleads_engine::seed::roster::{
     MemberRegistrar, RegisteredSeedMember, RosterOnlineMutationState,
     admit_member_to_roster_online, member_target_to_user_encryption_target,
@@ -345,9 +347,16 @@ fn admit_owner_and_seed_peer_folders<H: HttpPort + ?Sized, HA: HttpPort + ?Sized
     );
 
     let step_res = (|| -> Result<(usize, usize), CliError> {
+        let (db, blobs) = clients.store.split_mut();
+        let mut lane = SyncLanePorts::new(
+            db,
+            clients.client,
+            &crypto,
+            clients.rng,
+            &mut held_citations,
+        );
         {
-            let checkpoints =
-                load_roster_recipient_checkpoints(clients.store.db_mut(), ctx.peer_org_id)?;
+            let checkpoints = load_roster_recipient_checkpoints(lane.storage, ctx.peer_org_id)?;
             let mut roster_ctx = ctx.prepared_roster.as_context(
                 ctx.peer_org_id,
                 ctx.params.api_origin,
@@ -355,13 +364,6 @@ fn admit_owner_and_seed_peer_folders<H: HttpPort + ?Sized, HA: HttpPort + ?Sized
                 clients.derived,
                 checkpoints,
                 ctx.params.now_iso,
-            );
-            let mut lane = SyncLanePorts::new(
-                clients.store.db_mut(),
-                clients.client,
-                &crypto,
-                clients.rng,
-                &mut held_citations,
             );
             let mut mutation_state = RosterOnlineMutationState {
                 mutation_ctx: &mutation_ctx,
@@ -409,20 +411,18 @@ fn admit_owner_and_seed_peer_folders<H: HttpPort + ?Sized, HA: HttpPort + ?Sized
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
         };
-        let (db, blobs) = clients.store.split_mut();
+        let target = ExternalShareOnlineTarget {
+            assets: ctx.params.assets,
+            share: ctx.target.share,
+            share_index: ctx.target.share_index,
+            recipient: ctx.owner_target,
+            reference_date: ctx.params.reference_date,
+        };
         let share_report = seed_external_share_folders_online(
-            db,
+            &mut lane,
             blobs,
-            clients.client,
-            &crypto,
-            clients.rng,
             asset_source,
-            &mut held_citations,
-            ctx.params.assets,
-            ctx.target.share,
-            ctx.target.share_index,
-            ctx.owner_target,
-            ctx.params.reference_date,
+            &target,
             &mut peer_input,
         )?;
         Ok((share_report.folders_created, share_report.grants_created))

@@ -7,7 +7,8 @@
 
 pub use super::refusals_local::seed_sync_refusals_local;
 pub use super::refusals_remote::{
-    SeedReadOnlyCollaboratorResult, SeedSyncRefusalsOwnerRemoteResult, SeedSyncRefusalsRemoteInput,
+    SeedReadOnlyCollaboratorInput, SeedReadOnlyCollaboratorResult,
+    SeedSyncRefusalsOwnerRemoteResult, SeedSyncRefusalsRemoteInput,
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
 };
 

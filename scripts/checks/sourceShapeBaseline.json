@@ -145,24 +145,6 @@
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
       "biomeIgnore": 1
     },
-    "packages/core/crates/tearleads-engine/src/seed/external_shares.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_admins.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_commit.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-native/src/core_abi.rs": {
       "rustTooManyArguments": 2
     },

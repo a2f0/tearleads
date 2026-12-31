@@ -14,6 +14,7 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::share_container_with_writer;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -214,15 +215,18 @@ fn run_founding_refusal_case(case: &str) {
     let (caller_keys, empty_groups) = (alice.caller_keys(), StringMap::new());
     let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
     let signers = signer_keys_for(&[&alice, &bob]);
-    let err = seed_continuity_online(
+    let mut lane = SyncLanePorts::new(
         &mut db2,
-        &mut blobs2,
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
+        &mut held,
+    );
+    let err = seed_continuity_online(
+        &mut lane,
+        &mut blobs2,
         &clock,
         &mut source,
-        &mut held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",

@@ -27,6 +27,7 @@ use tearleads_engine::seed::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online_with_progress,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::SyncLanePorts;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_host::account_store::NativeAccountStore;
@@ -473,15 +474,12 @@ pub(crate) fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
         let roster = roster_ctx
             .as_mut()
             .map(|ctx| (&mut *clients.admin_client, &mut registrar, ctx));
+        let mut lane = SyncLanePorts::new(db, clients.client, &crypto, clients.rng, held_citations);
         seed_continuity_online_with_progress(
-            db,
+            &mut lane,
             blobs,
-            clients.client,
-            &crypto,
-            clients.rng,
             &admin_clock,
             clients.asset_source,
-            held_citations,
             online_input,
             roster,
             &mut on_progress,
