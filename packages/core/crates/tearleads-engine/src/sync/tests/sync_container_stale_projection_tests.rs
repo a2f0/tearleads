@@ -44,7 +44,15 @@ fn a_device_that_never_saw_the_container_cannot_tell_an_older_state() {
     let signers = signer_keys_for(&[&world.alice]);
     let (author, none) = (world.alice.author, StringMap::new());
     let accept = |db: &mut _| {
-        accept_container_projection(db, &fork, &author, &signers, &none, NOW).map(drop)
+        accept_container_projection(
+            db,
+            crate::sync::ServedProjectionRef::from_wire(&fork),
+            &author,
+            &signers,
+            &none,
+            NOW,
+        )
+        .map(drop)
     };
     accept(&mut World::new().db).unwrap();
     assert_refused(
@@ -211,7 +219,8 @@ fn a_held_copy_behind_the_verified_state_is_not_revoked_from() {
     let (current, _) = share_container_at(rng, &with_bob, alice, &world.carol, "read", NOW);
     let signers = signer_keys_for(&[&world.alice]);
     let (author, none) = (&world.alice.author, StringMap::new());
-    accept_container_projection(&mut world.db, &current, author, &signers, &none, NOW).unwrap();
+    let cur = crate::sync::ServedProjectionRef::from_wire(&current);
+    accept_container_projection(&mut world.db, cur, author, &signers, &none, NOW).unwrap();
     let sent = run(&mut world, Op::Revoke(&with_bob), &[&current], None);
     assert_eq!((sent.queries, sent.writes.len()), (1, 0));
     // Whoever asked reads the folder again then.
@@ -230,7 +239,8 @@ fn a_held_copy_below_an_older_parent_is_fetched_again() {
     let current = world.behind_its_parent(&held);
     let signers = signer_keys_for(&[&world.alice]);
     let (author, none) = (&world.alice.author, StringMap::new());
-    accept_container_projection(&mut world.db, &current, author, &signers, &none, NOW).unwrap();
+    let cur = crate::sync::ServedProjectionRef::from_wire(&current);
+    accept_container_projection(&mut world.db, cur, author, &signers, &none, NOW).unwrap();
     let sent = run(&mut world, Op::Share(&held), &[&current], None);
     assert_eq!((sent.queries, sent.writes.len()), (1, 1));
     assert!(

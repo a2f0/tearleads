@@ -24,7 +24,9 @@ use crate::sync::steps::policy::step_policy_warmup::{
 use crate::sync::steps::policy::step_policy_warmup_pages::{
     GroupBundleVerifyContext, resumed_in, verify_group_bundle_core,
 };
-use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 use crate::sync::trust::organization_admins::{
@@ -96,16 +98,14 @@ impl GroupPolicyWarmupStep {
             Some((org_id, principal_id)) => (org_id.as_str(), principal_id.as_str()),
             None => (fallback_organization_id, fallback_organization_id),
         };
-        record_keying_security_incident(
-            deps.storage,
-            Some(deps.env.api_origin),
-            "principal.policy.recover",
-            "principal",
-            Some(principal_id),
-            Some(organization_id),
-            err,
-            deps.env.now_iso,
-        );
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(deps.env.api_origin),
+            operation: "principal.policy.recover",
+            object_kind: "principal",
+            object_id: Some(principal_id),
+            organization_id: Some(organization_id),
+        };
+        record_keying_security_incident(deps.storage, &subject, err, deps.env.now_iso);
     }
 
     /// The policy still to read before `cited` can vouch for `target`'s signers.

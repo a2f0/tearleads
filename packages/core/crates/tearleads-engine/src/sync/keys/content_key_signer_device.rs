@@ -152,8 +152,14 @@ impl Device {
 
     /// Another operation of the device verifies the document as `seen`.
     pub(in crate::sync) fn records(&mut self, seen: &Value) {
-        advance_document_manifest_checkpoint(&mut self.storage, seen, None, true, SIGNED_AT)
-            .unwrap();
+        advance_document_manifest_checkpoint(
+            &mut self.storage,
+            crate::sync::ServedProjectionRef::from_wire(seen),
+            None,
+            true,
+            SIGNED_AT,
+        )
+        .unwrap();
         self.exec.note_trust_commit();
     }
 

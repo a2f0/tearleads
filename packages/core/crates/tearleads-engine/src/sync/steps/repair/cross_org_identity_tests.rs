@@ -39,7 +39,7 @@ fn accept_genesis(here: &mut Here, alice: &UserActor, folder: &Value) {
     let (signers, none) = (signer_keys_for(&[alice]), StringMap::new());
     accept_container_projection(
         &mut here.org.storage,
-        folder,
+        crate::sync::ServedProjectionRef::from_wire(folder),
         &alice.author,
         &signers,
         &none,

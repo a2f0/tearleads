@@ -468,7 +468,8 @@ impl RepairDocumentAncestorsStep {
         };
         self.tried
             .extend(kept.folders.iter().map(|f| f.container_id.clone()));
-        let is_current = container_projection_is_current(deps.storage, &target.projection)?;
+        let target_ref = crate::sync::ServedProjectionRef::from_wire(&target.projection);
+        let is_current = container_projection_is_current(deps.storage, target_ref)?;
         self.phase = if is_current && !may_have_key {
             RepairPhase::InspectTarget(Box::new(target.clone()))
         } else {
@@ -485,11 +486,13 @@ impl RepairDocumentAncestorsStep {
         level: &Level,
         stale_proj: ContainerProjRef<'_>,
     ) -> Result<bool, SyncError> {
-        if !container_projection_is_current(deps.storage, stale_proj.as_value())? {
+        let stale_ref = crate::sync::ServedProjectionRef::from_wire(stale_proj.as_value());
+        if !container_projection_is_current(deps.storage, stale_ref)? {
             return Ok(true);
         }
         // The level may have been read after the target, and have its key by now.
+        let target_ref = crate::sync::ServedProjectionRef::from_wire(&target.projection);
         Ok(matches!(level.needed_by, NeededBy::People(_))
-            && !container_projection_is_current(deps.storage, &target.projection)?)
+            && !container_projection_is_current(deps.storage, target_ref)?)
     }
 }

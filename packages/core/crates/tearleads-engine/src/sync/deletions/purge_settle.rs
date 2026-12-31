@@ -9,7 +9,9 @@ use crate::sync::deletions::purge_types::PurgeGoneDocument;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc_purge::RecoverDocumentPurgeStep;
-use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -67,16 +69,14 @@ where
                         )
                 ) =>
         {
-            record_keying_security_incident(
-                storage,
-                Some(client.api_origin()),
-                "document.sync",
-                "document",
-                Some(document_id),
-                None,
-                err,
-                target.now_iso,
-            );
+            let subject = KeyingIncidentSubject {
+                trust_domain: Some(client.api_origin()),
+                operation: "document.sync",
+                object_kind: "document",
+                object_id: Some(document_id),
+                organization_id: None,
+            };
+            record_keying_security_incident(storage, &subject, err, target.now_iso);
             Ok(false)
         }
         Err(err) => Err(err),

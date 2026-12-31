@@ -189,7 +189,8 @@ where
     let author = ports.exec.author_for_organization(parent_org_id);
     ports.retry_with_current_in(Some(parent_org_id), now_iso, |ports| {
         // The attempt before may have shown that the parent has changed.
-        let parent_proj = if container_projection_is_current(ports.storage, parent_proj.as_raw())? {
+        let parent_ref = crate::sync::ServedProjectionRef::from_wire(parent_proj.as_raw());
+        let parent_proj = if container_projection_is_current(ports.storage, parent_ref)? {
             parent_proj.as_raw().clone()
         } else {
             let id = parent_proj.require_container_id("parent projection")?;

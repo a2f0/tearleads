@@ -157,11 +157,7 @@ fn tape_swallowed_security_violation_yields_and_replays_single_durable_incident(
     mark_transparency_incident_rolled_back(&mut captured_refusal);
     record_keying_security_incident(
         &mut HostStoragePort::new(&env.host),
-        Some(RUNTIME_ORIGIN),
-        "containers.share",
-        "principal",
-        None,
-        None,
+        &KeyingIncidentSubject::principal(Some(RUNTIME_ORIGIN), "containers.share"),
         &captured_refusal,
         &env.now_iso,
     );
@@ -410,11 +406,7 @@ fn taped_violation_retries_after_failed_incident_write_and_never_double_counts()
         ));
         let _ = record_keying_security_incident(
             &mut ok_storage,
-            Some(RUNTIME_ORIGIN),
-            "principal.group.rotate",
-            "principal",
-            None,
-            None,
+            &KeyingIncidentSubject::principal(Some(RUNTIME_ORIGIN), "principal.group.rotate"),
             &err,
             &env.now_iso,
         );
@@ -468,11 +460,7 @@ fn taped_violations_with_distinct_evidence_hashes_do_not_collide() {
     let mut storage = HostStoragePort::new(&env.host);
     let _ = record_keying_security_incident(
         &mut storage,
-        Some(RUNTIME_ORIGIN),
-        "principal.group.rotate",
-        "principal",
-        None,
-        None,
+        &KeyingIncidentSubject::principal(Some(RUNTIME_ORIGIN), "principal.group.rotate"),
         &distinct_err,
         &env.now_iso,
     );

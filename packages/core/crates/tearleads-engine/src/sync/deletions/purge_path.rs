@@ -25,7 +25,9 @@ use crate::sync::deletions::purge_types::VerifiedContainerPath;
 use crate::sync::deletions::purge_wire::CanonicalContainerHead;
 use crate::sync::ids::{ContainerId, OrganizationId};
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
-use crate::sync::steps::policy::step_projection_checkpoints::advance_container_path_checkpoints;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    ContainerPathSliceWire, advance_container_path_checkpoints,
+};
 
 /// How the path that a purge names stands to what this device has verified.
 #[derive(Debug, Default)]
@@ -264,7 +266,14 @@ pub(in crate::sync) fn settle_path<S: StoragePort + ?Sized>(
             .collect();
         // The folders as they were at the deletion, which the server can be far beyond.
         let is_newest = false;
-        advance_container_path_checkpoints(storage, &news, &links, None, is_newest, now_iso)?;
+        advance_container_path_checkpoints(
+            storage,
+            ContainerPathSliceWire::from_wire(&news),
+            &links,
+            None,
+            is_newest,
+            now_iso,
+        )?;
     }
     Ok(())
 }

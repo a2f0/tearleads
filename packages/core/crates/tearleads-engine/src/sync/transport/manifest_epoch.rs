@@ -1,9 +1,9 @@
 //! The number in `documents.access_epoch`.
 
-use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
-use crate::sync::SyncError;
+#[path = "manifest_epoch_parse.rs"]
+mod parse;
 
 /// Epoch of a document's access manifest, which is the one that a listing
 /// names and that decides whether a listing is older than the local row.
@@ -15,22 +15,9 @@ use crate::sync::SyncError;
 pub(crate) struct ManifestEpoch(i64);
 
 impl ManifestEpoch {
-    /// The epoch of the access manifest in a document's verified projection.
-    pub(crate) fn of_projection(projection: &Value) -> Result<Self, SyncError> {
-        projection
-            .pointer("/documentManifest/state")
-            .ok_or_else(|| SyncError::protocol("documentManifest missing state"))
-            .and_then(Self::of_state)
-    }
-
-    /// The epoch in the `state` of a document's access manifest.
-    pub(crate) fn of_state(state: &Value) -> Result<Self, SyncError> {
-        state
-            .get("epoch")
-            .and_then(Value::as_i64)
-            .filter(|epoch| *epoch >= 1)
-            .map(Self)
-            .ok_or_else(|| SyncError::protocol("documentManifest state missing positive epoch"))
+    /// Wraps a positive (`>= 1`) manifest epoch parsed from a wire state object.
+    pub(super) const fn from_positive(epoch: i64) -> Option<Self> {
+        if epoch >= 1 { Some(Self(epoch)) } else { None }
     }
 
     /// The plain number, for a database row.

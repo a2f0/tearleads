@@ -462,6 +462,9 @@ impl WasmSyncRuntime {
         now_ms: u64,
         err: &SyncError,
     ) {
+        use tearleads_engine::sync::step_projection_checkpoints::{
+            KeyingIncidentSubject, record_keying_security_incident,
+        };
         let (mut storage, now_iso) = (HostStoragePort::new(host), format_epoch_ms_iso(now_ms));
         let (op_name, kind, id) = match op {
             LiveSyncOp::Document(d) if d.machine.app_kind() == CONTAINER_METADATA_APP_KIND => (
@@ -473,15 +476,13 @@ impl WasmSyncRuntime {
             LiveSyncOp::Attachment(a) => ("hydrate_attachment", "blob", a.document_id.as_str()),
         };
         let origin = self.engine.config().api_origin.clone();
-        tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-            &mut storage,
-            Some(&origin),
-            op_name,
-            kind,
-            Some(id),
-            None,
-            err,
-            &now_iso,
-        );
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(&origin),
+            operation: op_name,
+            object_kind: kind,
+            object_id: Some(id),
+            organization_id: None,
+        };
+        record_keying_security_incident(&mut storage, &subject, err, &now_iso);
     }
 }
