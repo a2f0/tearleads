@@ -157,7 +157,9 @@ impl<'a> ProjectionWireSlice<'a> {
     #[inline]
     #[must_use]
     pub(crate) fn first_org_id(self) -> Option<&'a str> {
-        self.0.iter().find_map(|p| projection_org_id(p))
+        self.0
+            .iter()
+            .find_map(|p| projection_org_id(crate::sync::ServedProjectionRef::from_wire(p)))
     }
 
     /// Collects user IDs whose cited enrolled device signers are not yet present
@@ -167,7 +169,10 @@ impl<'a> ProjectionWireSlice<'a> {
     pub(crate) fn collect_missing_device_chain_users(self, signers: &WriterKeyMap) -> StringSet {
         let mut missing = StringSet::new();
         for proj in self.0 {
-            missing.extend(collect_missing_projection_device_chain_users(proj, signers));
+            missing.extend(collect_missing_projection_device_chain_users(
+                crate::sync::ServedProjectionRef::from_wire(proj),
+                signers,
+            ));
         }
         missing
     }

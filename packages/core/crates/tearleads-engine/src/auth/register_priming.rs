@@ -86,10 +86,16 @@ impl PrimedBootstrapProjections {
     /// compact `knownCitations`.
     pub fn apply_to_held_citations(&self, held: &mut HeldProjectionCitations) {
         for (_, proj) in &self.container_projections {
-            cache_verified_container_projection(held, proj);
+            cache_verified_container_projection(
+                held,
+                crate::sync::executor::VerifiedContainerProjectionRef::from_verified(proj),
+            );
         }
         for (_, proj) in &self.document_projections {
-            cache_verified_document_projection(held, proj);
+            cache_verified_document_projection(
+                held,
+                crate::sync::executor::VerifiedDocumentHeadRef::from_verified(proj),
+            );
         }
     }
 }

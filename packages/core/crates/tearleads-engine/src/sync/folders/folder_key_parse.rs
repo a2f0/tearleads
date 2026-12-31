@@ -306,7 +306,10 @@ impl<'a> FolderShareProjection<'a> {
         });
         Self {
             user,
-            organization_id: projection_org_id(projection).map(str::to_owned),
+            organization_id: projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+                projection,
+            ))
+            .map(str::to_owned),
             leaf_names_older_key,
             lowers_access,
         }

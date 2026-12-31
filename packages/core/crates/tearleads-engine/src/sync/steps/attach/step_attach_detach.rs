@@ -238,25 +238,26 @@ impl DetachRemovedSlotsStep {
                     self.mode = DetachMode::AccessLost;
                     return Ok(None);
                 }
-                let new_access =
-                    match build_attachment_access_material(&refreshed, &self.document_id).and_then(
-                        |access| {
-                            (access.organization_id == state.initial_org)
+                let new_access = match build_attachment_access_material(
+                    crate::sync::executor::VerifiedDocumentHeadRef::from_verified(&refreshed),
+                    &self.document_id,
+                )
+                .and_then(|access| {
+                    (access.organization_id == state.initial_org)
                         .then_some(access)
                         .ok_or_else(|| {
                             SyncError::crypto(
                                 "detach document organization changed across projection refresh",
                             )
                         })
-                        },
-                    ) {
-                        Ok(a) => a,
-                        Err(err) => {
-                            deps.exec
-                                .restore_removed_slot_states(&self.document_id, state.slot_states);
-                            return Err(err);
-                        }
-                    };
+                }) {
+                    Ok(a) => a,
+                    Err(err) => {
+                        deps.exec
+                            .restore_removed_slot_states(&self.document_id, state.slot_states);
+                        return Err(err);
+                    }
+                };
                 self.doc_projection = refreshed;
                 if let DetachMode::Write { ref mut access, .. } = self.mode {
                     *access = new_access;

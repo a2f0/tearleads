@@ -9,12 +9,15 @@ use super::executor_cache_eviction::EvictionReplayBatch;
 pub(in crate::sync) use super::executor_cache_eviction::ProjectionCacheState;
 use super::executor_chains::register_local_self_enrolled_device_chain;
 use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use super::parse::keys_parse::container_projection_touches_any;
+use super::parse::{PolicyBundleWireRef, VerifiedContainerProjectionRef};
 use crate::sync::SyncError;
 use crate::sync::attachments::forget_fetched_again;
 use crate::sync::documents::document_sync_types::DocumentSyncResponseWire;
 use crate::sync::placements::held_placements::{
     VerifiedDocumentHeadRef as DocHead, owes_newer_head,
 };
+use crate::sync::trust::parse::principal_policy_parse::VerifiedPolicyBundleRef;
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
 /// Adds what only `prev` has.
@@ -188,7 +191,10 @@ impl DefaultSyncLaneExecutor {
         self.remove_verified_doc_projection(document_id);
     }
 
-    /// Snapshots a cached verified document projection if still current, else evicts it.
+    /// Snapshots a cached verified document projection if it is still current
+    /// (manifest epoch and hash against the local `documents` row, plus no newer
+    /// head owed on disk), otherwise evicts the stale cached head and returns
+    /// `None`.
     pub fn snapshot_fresh_doc_projection<S: tearleads_client::ports::StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -252,22 +258,11 @@ impl DefaultSyncLaneExecutor {
 
     fn evict_containers_without_recording(&mut self, container_ids: &StringSet) {
         self.verified_container_projections.retain(|cid, proj| {
-            if container_ids.contains(cid) {
-                return false;
-            }
-            let touches_evicted = proj
-                .get("path")
-                .and_then(Value::as_array)
-                .is_some_and(|path| {
-                    path.iter().any(|bundle| {
-                        bundle
-                            .get("state")
-                            .and_then(|s| s.get("containerId"))
-                            .and_then(Value::as_str)
-                            .is_some_and(|ancestor| container_ids.contains(ancestor))
-                    })
-                });
-            !touches_evicted
+            !container_ids.contains(cid)
+                && !container_projection_touches_any(
+                    VerifiedContainerProjectionRef::from_verified(proj),
+                    container_ids,
+                )
         });
         self.clear_document_heads();
     }
@@ -377,7 +372,7 @@ impl DefaultSyncLaneExecutor {
     /// Returns [`SyncError`] if any signer is unknown, revoked, or non-monotonic.
     pub fn resolve_policy_signers_for_bundle(
         &self,
-        bundle: &Value,
+        bundle: PolicyBundleWireRef<'_>,
     ) -> Result<Vec<PrincipalPolicySignerKey>, SyncError> {
         self.resolve_policy_signers_for_bundle_in(None, bundle)
     }
@@ -389,12 +384,12 @@ impl DefaultSyncLaneExecutor {
     pub fn resolve_policy_signers_for_bundle_in(
         &self,
         organization_id: Option<&str>,
-        bundle: &Value,
+        bundle: PolicyBundleWireRef<'_>,
     ) -> Result<Vec<PrincipalPolicySignerKey>, SyncError> {
         let signers = self.signers_for_org(organization_id);
         let histories = self.chain_histories_for_org(organization_id);
         super::executor_principal_signers::resolve_policy_signers_for_bundle(
-            bundle,
+            bundle.as_policy_wire(),
             signers.as_ref(),
             histories.as_ref(),
         )
@@ -407,7 +402,7 @@ impl DefaultSyncLaneExecutor {
     pub fn ingest_verified_group_policy_bundle(
         &mut self,
         principal_id: &str,
-        bundle: &Value,
+        bundle: VerifiedPolicyBundleRef<'_>,
     ) -> Result<(), SyncError> {
         let policy =
             super::executor_principals::parse_verified_group_policy_ref(bundle, principal_id)?;

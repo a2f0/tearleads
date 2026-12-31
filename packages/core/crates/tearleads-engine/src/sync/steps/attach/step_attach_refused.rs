@@ -238,7 +238,10 @@ impl AttachmentSyncStepMachine {
                 doc_projection,
             )));
         } else {
-            let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
+            let access = build_attachment_access_material(
+                crate::sync::executor::VerifiedDocumentHeadRef::from_verified(&doc_projection),
+                &self.document_id,
+            )?;
             self.phase = AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::new(
                 self.local_id.clone(),
                 self.document_id.clone(),

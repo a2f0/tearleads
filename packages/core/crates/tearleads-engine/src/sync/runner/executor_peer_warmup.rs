@@ -22,6 +22,7 @@ use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::runner::executor::scoped_user_key;
+use crate::sync::runner::executor_trust::with_noop_rng_deps;
 use crate::sync::runner::parse::UnverifiedPeerIdentityResponseWire;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -78,12 +79,6 @@ impl fmt::Debug for PeerChainWarmupStep {
     }
 }
 
-fn normalize_org(organization_id: Option<&str>) -> Option<String> {
-    organization_id
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-}
-
 impl PeerChainWarmupStep {
     #[must_use]
     pub(in crate::sync) fn new_in(
@@ -103,11 +98,10 @@ impl PeerChainWarmupStep {
         attempted_claim_users: &StringSet,
         per_page_limit: usize,
     ) -> Self {
-        let pass_left =
-            MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS.saturating_sub(attempted_claim_users.len());
+        let left = MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS.saturating_sub(attempted_claim_users.len());
         candidates.retain(|uid| tearleads_core::keying::device::fields::is_uuid_v4(uid));
         Self::up_to_org(
-            per_page_limit.min(pass_left),
+            per_page_limit.min(left),
             organization_id,
             candidates,
             attempted_claim_users,
@@ -142,7 +136,9 @@ impl PeerChainWarmupStep {
         candidates: Vec<String>,
         attempted_users: &StringSet,
     ) -> Self {
-        let org = normalize_org(organization_id);
+        let org = organization_id
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
         let scoped = candidates
             .into_iter()
             .map(|uid| (org.clone(), uid))
@@ -275,8 +271,19 @@ impl PeerChainWarmupStep {
         }
     }
 
-    #[inline(never)]
     pub(in crate::sync) fn step<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        incoming: Option<Result<HttpResponse, PortError>>,
+        attempted_users: &mut StringSet,
+    ) -> Result<SyncStepProgress<()>, SyncError> {
+        with_noop_rng_deps(deps, |norm| {
+            self.step_inner(norm, incoming, attempted_users)
+        })
+    }
+
+    #[inline(never)]
+    fn step_inner<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut incoming: Option<Result<HttpResponse, PortError>>,

@@ -132,7 +132,10 @@ where
                     Ok(folder) => folder,
                     Err(err) => break Err(err),
                 };
-                let org_id = projection_org_id(folder.as_value()).map(str::to_owned);
+                let org_id = projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+                    folder.as_value(),
+                ))
+                .map(str::to_owned);
                 match change(self, &folder) {
                     Ok(()) => break Ok(()),
                     Err(err) => {
