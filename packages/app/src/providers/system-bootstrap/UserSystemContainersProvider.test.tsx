@@ -331,6 +331,38 @@ test("derives secret-keyed v2 Contacts for seedless devices and ignores synced v
       "other-local-root",
     ),
   ).toBeNull();
+
+  // Signed-in sessions without epoch-1 keys never fall back to name matching,
+  // so a co-admin in a shared organization cannot spoof Contacts by name.
+  const signedInUnenrolled = await SystemContainers.deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey: null,
+    isAuthenticated: true,
+    organizationId: "shared-org-id",
+    rootContainerId: "shared-root",
+    signingPrivateKey,
+  });
+  const signedInUnenrolledContacts = SystemContainers.findUserSystemContainer(
+    signedInUnenrolled,
+    "contacts",
+  );
+  expect(signedInUnenrolledContacts?.awaitingEnrolledSlot).toBeUndefined();
+  expect(
+    findUserSystemContainerNode(
+      [
+        {
+          id: "spoofed-shared-contacts",
+          name: SystemContainers.CONTACTS_CONTAINER_NAME,
+          organizationId: "shared-org-id",
+          parentId: "shared-root",
+          syncState: { status: "synced" as const },
+          systemSlot: v2Slot,
+        },
+      ],
+      signedInUnenrolledContacts,
+      "shared-org-id",
+      "shared-root",
+    ),
+  ).toBeNull();
 });
 
 test("derives identical v2 Contacts slot before and after key-epoch rotation (newest-first keyring)", async () => {

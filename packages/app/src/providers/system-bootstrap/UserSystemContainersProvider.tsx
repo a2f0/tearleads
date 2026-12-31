@@ -99,6 +99,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
         signingPrivateKey)
         ? {
             epoch1UserEncryptionSecretKey,
+            isAuthenticated: runtime.auth.isAuthenticated,
             organizationId,
             precomputedContactsV2Slot,
             rootContainerId: effectiveRootContainerId,
@@ -111,6 +112,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
       epoch1UserEncryptionSecretKey,
       organizationId,
       precomputedContactsV2Slot,
+      runtime.auth.isAuthenticated,
       signingPrivateKey,
     ],
   );

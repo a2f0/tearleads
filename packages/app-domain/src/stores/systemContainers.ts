@@ -306,6 +306,7 @@ export function getUserSystemContainerRulesByKind(
 
 export interface SystemContainerScope {
   epoch1UserEncryptionSecretKey?: Uint8Array | null | undefined;
+  isAuthenticated?: boolean | undefined;
   precomputedContactsV2Slot?: ContainerSystemSlot | null | undefined;
   signingPrivateKey: Uint8Array | null;
   organizationId: string | null;
@@ -314,6 +315,7 @@ export interface SystemContainerScope {
 
 export async function deriveUserSystemContainers({
   epoch1UserEncryptionSecretKey = null,
+  isAuthenticated = false,
   precomputedContactsV2Slot = null,
   signingPrivateKey,
   organizationId,
@@ -350,7 +352,7 @@ export async function deriveUserSystemContainers({
       const preEnrollmentSystemSlots =
         kind === "contacts" ? preEnrollmentContactsSlots : undefined;
       const awaitingEnrolledSlot =
-        kind === "contacts" && contactsV2Slot === null;
+        kind === "contacts" && contactsV2Slot === null && !isAuthenticated;
       return [
         {
           ...(awaitingEnrolledSlot ? { awaitingEnrolledSlot: true } : {}),
