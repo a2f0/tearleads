@@ -14,17 +14,15 @@ fn a_held_import_keeps_the_place_that_was_shown_when_it_began() {
         let (host, mut state, mut server) = device_showing_plans(SignedUnder::Private, ROOT_ID);
         let (_, _, other_server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
         let moved = other_server.folders[1].1.clone();
-        let opened = call_ok(
-            &host,
-            &mut state,
-            "openDocumentSession",
-            &json!({
-                "localId": NEW_NOTE, "runtimePeerSeed": RUNTIME_SEED, "userId": USER_ID,
-                "containerId": PLANS_ID, "organizationId": ORG_ID, "documentKind": "file",
-                "createIfMissing": true, "deferInitialUpdate": true, "initialText": "my private text",
-            }),
-        );
-        assert_eq!(opened["deferInitialUpdate"], true);
+        let mut open_req =
+            crate::test_host::open_session_req(NEW_NOTE, RUNTIME_SEED, Some(PLANS_ID), true);
+        open_req.user_id = Some(USER_ID.to_owned());
+        open_req.organization_id = Some(ORG_ID.to_owned());
+        open_req.document_kind = Some("file".to_owned());
+        open_req.defer_initial_update = true;
+        open_req.initial_text = Some("my private text".to_owned());
+        let opened = crate::test_host::open_session_proto(&host, &mut state, &open_req);
+        assert!(opened.defer_initial_update);
         server.serve(&host, &mut state);
         assert_eq!(server.sent_to("/documents"), 0, "{is_moved}");
 
@@ -33,29 +31,22 @@ fn a_held_import_keeps_the_place_that_was_shown_when_it_began() {
         if is_moved {
             move_plans_to_shared(&host, &mut state, &mut server, &moved);
         }
-        let _ = call_ok(
+        let mut reopen_req =
+            crate::test_host::open_session_req(NEW_NOTE, RUNTIME_SEED, None, false);
+        reopen_req.user_id = Some(USER_ID.to_owned());
+        let _ = crate::test_host::open_session_proto(&host, &mut state, &reopen_req);
+        let _ = crate::test_host::apply_session_edit_proto(
             &host,
             &mut state,
-            "openDocumentSession",
-            &json!({
-                "localId": NEW_NOTE, "runtimePeerSeed": RUNTIME_SEED, "userId": USER_ID,
-            }),
+            NEW_NOTE,
+            crate::test_host::set_text_edit("my private text, longer"),
+            tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
         );
-        let _ = call_ok(
+        let _ = crate::test_host::apply_session_action_proto(
             &host,
             &mut state,
-            "applyDocumentSessionEdit",
-            &json!({
-                "localId": NEW_NOTE, "edit": { "kind": "setText", "text": "my private text, longer" },
-            }),
-        );
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "applyDocumentSessionEdit",
-            &json!({
-                "localId": NEW_NOTE, "action": "settleDeferredInitialUpdate",
-            }),
+            NEW_NOTE,
+            tearleads_proto::engine::v1::DocumentSessionAction::SettleDeferredInitialUpdate,
         );
         state
             .sync
@@ -419,15 +410,12 @@ fn assert_held_child_intent_and_confirm(
 fn new_subfolder_in_spoofed_parent_holds_and_sends_after_confirm() {
     for signed in [SignedUnder::Shared, SignedUnder::Private] {
         let (host, mut state, mut server) = device_showing_plans(signed, ROOT_ID);
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "createChildContainer",
-            &json!({
-                "containerId": SUB_ID, "parentId": PLANS_ID, "organizationId": ORG_ID,
-                "name": "Secret Sub", "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-            }),
-        );
+        let mut create_req =
+            crate::test_host::create_child_req(PLANS_ID, Some(ORG_ID), "Secret Sub", RUNTIME_SEED);
+        create_req.container_id = Some(SUB_ID.to_owned());
+        create_req.user_id = Some(USER_ID.to_owned());
+        let _ =
+            crate::test_host::create_child_container_proto(&host, &mut state, &create_req).unwrap();
         assert_held_child_intent_and_confirm(
             &host,
             &mut state,

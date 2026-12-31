@@ -1,38 +1,17 @@
 //! Document history/blame inspection and bounded index backfill command
 //! handlers for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::Value;
-#[cfg(test)]
-use tearleads_engine::editing::DOCUMENTS_APP_KIND;
 use tearleads_engine::editing::{
     DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
     DocumentHistoryView, DocumentHistoryViewer, DocumentSessionManager, HistoryVersionEntry,
     IndexBackfillBatchResult, compute_document_blame_report,
     read_local_founding_update_from_storage, run_index_backfill_batch_with_cursor,
 };
-#[cfg(test)]
-use zeroize::Zeroizing;
 
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_str, req_str};
-#[cfg(test)]
-use crate::documents::commands_sessions::{
-    ApplySessionEditCoreInput, OpenDocumentSessionCoreInput, SessionActionKind,
-    apply_session_action_core, apply_session_edit_core, open_document_session_core,
-};
-#[cfg(test)]
-use crate::documents::commands_sessions_encode::encode_session_snapshot;
 use crate::documents::commands_sessions_parse::map_editing_error;
-#[cfg(test)]
-use crate::documents::commands_sessions_parse::{
-    parse_commit_mode, parse_session_edit_with_attachments, parse_string_map,
-};
 use crate::documents::proto_documents_attribution::{
     read_runtime_document_attribution_context, spans_to_attribution_intervals,
 };
-#[cfg(test)]
-use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 
@@ -211,104 +190,4 @@ pub(crate) fn run_index_backfill_batch_core<H: EngineHostCallbacks>(
     .map_err(|err| map_editing_error(&err))?;
     result.processed_documents = result.processed_documents.saturating_add(flushed);
     Ok(result)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_open_document_session<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let out = open_document_session_core(
-        host,
-        state,
-        OpenDocumentSessionCoreInput {
-            local_id: req_str(params, "localId")?,
-            runtime_seed: req_str(params, "runtimePeerSeed")?,
-            user_id: opt_str(params, "userId")?,
-            app_kind: opt_str(params, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND),
-            document_id: opt_str(params, "documentId")?.map(str::to_owned),
-            container_id: opt_str(params, "containerId")?.map(str::to_owned),
-            organization_id: opt_str(params, "organizationId")?.map(str::to_owned),
-            document_kind: opt_str(params, "documentKind")?,
-            effective_access_level: opt_str(params, "effectiveAccessLevel")?,
-            create_if_missing: opt_bool(params, "createIfMissing", false)?,
-            defer_initial_update: opt_bool(params, "deferInitialUpdate", false)?,
-            initial_text: params
-                .get("initialText")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            initial_fields: parse_string_map(params.get("initialFields"), "initialFields")?,
-            initial_icon: opt_str(params, "initialIcon")?.map(str::to_owned),
-            initial_seed_tag: opt_str(params, "initialSeedTag")?.map(str::to_owned),
-        },
-    )?;
-    let mut encoded = encode_session_snapshot(&out.snapshot, &out.files);
-    if let Some(obj) = encoded.as_object_mut() {
-        obj.insert("created".to_owned(), Value::Bool(out.created));
-    }
-    Ok(encoded)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_apply_document_session_edit<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let out = if let Some(action_str) = opt_str(params, "action")? {
-        let action = match action_str {
-            "flush" => SessionActionKind::Flush,
-            "settleDeferredInitialUpdate" => SessionActionKind::SettleDeferredInitialUpdate,
-            "markRelinkedElsewhere" => SessionActionKind::MarkRelinkedElsewhere,
-            other => {
-                return Err((
-                    "invalid_params",
-                    format!("unknown session action '{other}'"),
-                ));
-            }
-        };
-        apply_session_action_core(host, state, local_id, action)?
-    } else {
-        let now_iso = format_epoch_ms_iso(host.now_ms());
-        let edit_val = params.get("edit").ok_or_else(|| {
-            (
-                "invalid_params",
-                "missing required 'edit' object".to_owned(),
-            )
-        })?;
-        let default_user_id = opt_str(params, "userId")?.unwrap_or("local");
-        let (edit, attachment_projections) =
-            parse_session_edit_with_attachments(local_id, edit_val, default_user_id, &now_iso)?;
-        let commit_mode = parse_commit_mode(params)?;
-        let enc = if !attachment_projections.is_empty() && state.blob_encryption.is_none() {
-            let resolved = state.resolve_blob_encryption(params)?;
-            Some((
-                Zeroizing::new(*resolved.key_bytes()),
-                resolved.namespace().to_owned(),
-            ))
-        } else {
-            None
-        };
-        let enc_ref = enc.as_ref().map(|(k, ns)| (k.as_slice(), ns.as_str()));
-        apply_session_edit_core(
-            host,
-            state,
-            &ApplySessionEditCoreInput {
-                local_id,
-                edit: &edit,
-                attachment_projections: &attachment_projections,
-                commit_mode,
-                encryption: enc_ref,
-                base_version: None,
-                now_iso: &now_iso,
-            },
-        )?
-    };
-    let mut encoded = encode_session_snapshot(&out.snapshot, &out.files);
-    if let Some(obj) = encoded.as_object_mut() {
-        obj.insert("persisted".to_owned(), Value::Bool(out.persisted));
-    }
-    Ok(encoded)
 }

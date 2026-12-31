@@ -367,26 +367,19 @@ fn edits_of_a_known_note_go_out_while_the_users_own_root_keeps_failing() {
     let mut step = replay_step(&check.host, &mut check.state);
     check.save_note(CTR_ID, ORG_ID);
     seed_synced_note(&check.host, &mut check.state, KNOWN_NOTE, "first");
-    let session = json!({
-        "appKind": "documents", "localId": KNOWN_NOTE, "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         &check.host,
         &mut check.state,
-        "openDocumentSession",
-        &session,
+        &crate::test_host::open_session_req(KNOWN_NOTE, RUNTIME_SEED, None, false),
     );
 
     for text in ["second", "third", "fourth"] {
-        let edit = json!({
-            "localId": KNOWN_NOTE, "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": text },
-        });
-        let _ = call_ok(
+        let _ = crate::test_host::apply_session_edit_proto(
             &check.host,
             &mut check.state,
-            "applyDocumentSessionEdit",
-            &edit,
+            KNOWN_NOTE,
+            crate::test_host::set_text_edit(text),
+            tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
         );
         let later = json!({ "error": "later" });
         let failed = answer_projection(&check.host, &mut check.state, &step, 503, &later);

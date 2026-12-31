@@ -312,23 +312,24 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-doc-1", "Hello from Alice");
 
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         &host,
         &mut state,
-        "openDocumentSession",
-        &json!({ "appKind": "documents", "localId": "local-doc-1", "runtimePeerSeed": RUNTIME_SEED }),
+        &crate::test_host::open_session_req("local-doc-1", RUNTIME_SEED, None, false),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": "local-doc-1", "commitMode": "stageOnly", "edit": { "kind": "setText", "text": "Staged draft" } }),
+        "local-doc-1",
+        crate::test_host::set_text_edit("Staged draft"),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::StageOnly,
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": "local-doc-1", "commitMode": "immediate", "edit": { "kind": "setText", "text": "Committed edit" } }),
+        "local-doc-1",
+        crate::test_host::set_text_edit("Committed edit"),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
 
     let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));

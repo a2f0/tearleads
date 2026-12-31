@@ -9,10 +9,11 @@ use crate::remote::tests_mutations::{
     ROOT_ID, create_folder_id, mark_container_synced, setup_local_root, upsert_root,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
+use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{
-    assert_proto_err_tag, cancel_container_move_proto, delete_document_proto,
-    discard_blocked_container_create_proto, get_container_proto, rename_container_proto,
+    assert_proto_err_tag, cancel_container_move_proto, create_child_container_proto,
+    create_child_req, delete_document_proto, discard_blocked_container_create_proto,
+    get_container_proto, open_session_req, open_session_res_proto, rename_container_proto,
     set_container_icon_proto, set_container_primary_doc_proto,
 };
 
@@ -20,18 +21,13 @@ use crate::test_host::{
 fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_root(&host, &mut state);
-    let child = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID,
-            "name": "Alpha",
-            "deferRemoteSync": true,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    let cid = child["container"]["id"].as_str().unwrap().to_owned();
+    let mut create_req = create_child_req(ROOT_ID, None, "Alpha", RUNTIME_SEED);
+    create_req.defer_remote_sync = true;
+    let cid = create_child_container_proto(&host, &mut state, &create_req)
+        .unwrap()
+        .container
+        .unwrap()
+        .id;
     mark_container_synced(&host, &cid, "meta-doc-alpha");
 
     // Root rename is refused.
@@ -67,17 +63,9 @@ fn rename_icon_and_primary_doc_update_metadata_without_relaxing_session_guard() 
     assert!(icon_cleared.icon.is_none());
 
     // openDocumentSession MUST still reject container-metadata!
-    let bad_session = call_cmd(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({
-            "localId": cid,
-            "appKind": "container-metadata",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
-    assert_eq!(bad_session["ok"], false);
+    let mut bad_req = open_session_req(&cid, RUNTIME_SEED, None, false);
+    bad_req.app_kind = Some("container-metadata".to_owned());
+    assert!(open_session_res_proto(&host, &mut state, &bad_req).is_err());
 
     // setContainerPrimaryDocument also auto-enqueues metadata sync.
     state.sync.as_mut().unwrap().pending_metadata_syncs.clear();

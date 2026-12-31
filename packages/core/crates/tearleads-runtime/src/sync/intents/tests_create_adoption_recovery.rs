@@ -32,18 +32,14 @@ pub(crate) fn create_child_id(
     parent_id: &str,
     name: &str,
 ) -> String {
-    call_ok(
+    crate::test_host::create_child_id_proto(
         host,
         state,
-        "createChildContainer",
-        &json!({
-            "parentId": parent_id, "organizationId": ORG_ID,
-            "name": name, "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+        parent_id,
+        Some(ORG_ID),
+        name,
+        RUNTIME_SEED,
+    )
 }
 
 #[test]

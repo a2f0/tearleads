@@ -9,18 +9,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, PendingAttachmentRecord, upsert_attachment_blob_projection,
-    upsert_pending_attachment,
-};
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_engine::blobs::BlobStorePort as _;
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, list_document_attachments, list_document_rows, read_raw_structured_fields,
 };
 use tearleads_engine::seed::deterministic::derive_stable_document_id;
-use tearleads_engine::sync::attachments::seed_file_key;
-use tearleads_proto::engine::v1::{SeedLocalContinuityRequest, SeedLocalContinuityResponse};
+use tearleads_proto::engine::v1::{
+    AddAttachmentsSessionEdit, DocumentAttachmentEditInput, DocumentSessionCommitMode,
+    SeedLocalContinuityRequest, SeedLocalContinuityResponse, document_session_edit,
+};
 
 use crate::auth::tests_remote_auth_parse::sample_open_root_identity;
 use crate::documents::tests_child_projection_fixtures::{
@@ -38,8 +35,8 @@ use crate::test_host::NativeCallbackHost;
 
 use super::cases::pack_seed_assets_with_files;
 use super::mock_server::SeedSyncServer;
+use super::pump_until_idle;
 use super::reconcile_409::{RUNTIME_SEED_B, load_doc};
-use super::{pump_until_idle, sha256_hex};
 
 pub(super) fn owner_seed_assets(email: &str, include_extra_photo_and_row: bool) -> Value {
     let rows = if include_extra_photo_and_row {
@@ -154,6 +151,26 @@ impl OwnerTwoDeviceHarness {
         seed_local_continuity_proto(&self.host_b, &mut self.state_b, &req).unwrap()
     }
 
+    pub(super) fn edit_a(&mut self, edit: document_session_edit::Edit) {
+        edit_open_doc(
+            &self.host_a,
+            &mut self.state_a,
+            &self.self_local,
+            RUNTIME_SEED,
+            edit,
+        );
+    }
+
+    pub(super) fn edit_b(&mut self, edit: document_session_edit::Edit) {
+        edit_open_doc(
+            &self.host_b,
+            &mut self.state_b,
+            &self.self_local,
+            RUNTIME_SEED_B,
+            edit,
+        );
+    }
+
     pub(super) fn sync_b_and_pull_a(&mut self) {
         pump_until_idle(&self.host_b, &mut self.state_b, &mut self.server);
         assert!(
@@ -187,19 +204,17 @@ pub(super) fn edit_open_doc(
     state: &mut WasmEngineState,
     local_id: &str,
     peer_seed: &str,
-    edit: &Value,
+    edit: document_session_edit::Edit,
 ) {
-    let _ = call_ok(
+    let mut open_req = crate::test_host::open_session_req(local_id, peer_seed, None, false);
+    open_req.user_id = Some(USER_ID.to_owned());
+    let _ = crate::test_host::open_session_proto(host, state, &open_req);
+    let _ = crate::test_host::apply_session_edit_proto(
         host,
         state,
-        "openDocumentSession",
-        &json!({ "localId": local_id, "runtimePeerSeed": peer_seed, "userId": USER_ID }),
-    );
-    let _ = call_ok(
-        host,
-        state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": local_id, "commitMode": "immediate", "edit": edit }),
+        local_id,
+        edit,
+        DocumentSessionCommitMode::Immediate,
     );
     let _ = crate::test_host::close_session_proto(host, state, local_id, false);
 }
@@ -221,76 +236,50 @@ pub(super) fn customize_bootstrapped_you_on_b(
             "serverCreatedAt": "2026-04-07T00:00:00.000Z",
         }),
     );
-    let _ = call_ok(
+    let mut open_req =
+        crate::test_host::open_session_req(owner_local, RUNTIME_SEED_B, Some(contacts_id), true);
+    open_req.user_id = Some(USER_ID.to_owned());
+    open_req.organization_id = Some(ORG_ID.to_owned());
+    open_req.document_kind = Some("contact".to_owned());
+    open_req.defer_initial_update = true;
+    let _ = open_req
+        .initial_fields
+        .insert("firstName".to_owned(), "You".to_owned());
+    let _ = open_req
+        .initial_fields
+        .insert("isSelf".to_owned(), "1".to_owned());
+    let _ = crate::test_host::open_session_proto(host_b, state_b, &open_req);
+    let _ = crate::test_host::apply_session_edit_proto(
         host_b,
         state_b,
-        "openDocumentSession",
-        &json!({
-            "localId": owner_local, "runtimePeerSeed": RUNTIME_SEED_B, "userId": USER_ID,
-            "containerId": contacts_id, "organizationId": ORG_ID, "documentKind": "contact",
-            "createIfMissing": true, "deferInitialUpdate": true,
-            "initialFields": { "firstName": "You", "isSelf": "1" },
-        }),
-    );
-    let sha = sha256_hex(b"ALEXJPEG");
-    let _ = call_ok(
-        host_b,
-        state_b,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": owner_local,
-            "commitMode": "immediate",
-            "edit": {
-                "kind": "batch",
-                "edits": [
-                    { "kind": "patchFields", "patch": { "firstName": "Alex", "jobTitle": "Engineer" } },
-                    { "kind": "upsertRow", "rowId": "row-custom-work", "fields": { "recordType": "phone", "label": "Work", "value": "555-0199" } },
-                    { "kind": "addAttachments", "attachments": [{ "slotId": custom_slot, "name": "alex.jpg", "mimeType": "image/jpeg", "byteLength": 8, "contentSha256": sha }] },
+        owner_local,
+        crate::test_host::batch_edit(vec![
+            crate::test_host::patch_fields_edit(&[
+                ("firstName", Some("Alex")),
+                ("jobTitle", Some("Engineer")),
+            ]),
+            crate::test_host::upsert_row_edit(
+                "row-custom-work",
+                &[
+                    ("recordType", "phone"),
+                    ("label", "Work"),
+                    ("value", "555-0199"),
                 ],
-            },
-        }),
+                false,
+            ),
+            document_session_edit::Edit::AddAttachments(AddAttachmentsSessionEdit {
+                attachments: vec![DocumentAttachmentEditInput {
+                    slot_id: custom_slot.to_owned(),
+                    name: "alex.jpg".to_owned(),
+                    mime_type: Some("image/jpeg".to_owned()),
+                    data: b"ALEXJPEG".to_vec(),
+                }],
+                settle_deferred_initial_update: false,
+            }),
+        ]),
+        DocumentSessionCommitMode::Immediate,
     );
     let _ = crate::test_host::close_session_proto(host_b, state_b, owner_local, false);
-    let storage_key = seed_file_key(&sha);
-    state_b
-        .resolve_blob_encryption_raw(None)
-        .unwrap()
-        .open_store(host_b)
-        .unwrap()
-        .write_blob(&storage_key, b"ALEXJPEG")
-        .unwrap();
-    let mut storage = HostStoragePort::new(host_b);
-    upsert_attachment_blob_projection(
-        &mut storage,
-        &AttachmentBlobProjectionRecord {
-            local_id: owner_local.to_owned(),
-            slot_id: custom_slot.to_owned(),
-            blob_id: None,
-            storage_key: storage_key.clone(),
-            mime_type: Some("image/jpeg".to_owned()),
-            byte_length: 8,
-            content_sha256: sha.clone(),
-            updated_at: "2026-04-07T00:00:00.000Z".to_owned(),
-            detached_at: None,
-        },
-    )
-    .unwrap();
-    upsert_pending_attachment(
-        &mut storage,
-        &PendingAttachmentRecord {
-            local_id: owner_local.to_owned(),
-            slot_id: custom_slot.to_owned(),
-            name: "alex.jpg".to_owned(),
-            mime_type: Some("image/jpeg".to_owned()),
-            storage_key,
-            byte_length: 8,
-            content_sha256: sha,
-            created_at: "2026-04-07T00:00:00.000Z".to_owned(),
-            requeued: false,
-            upload: None,
-        },
-    )
-    .unwrap();
 }
 
 #[test]
@@ -313,21 +302,15 @@ fn owner_self_contact_bootstrapped_pre_between_and_post_merge_edits_survive_409(
         custom_slot,
     );
     let _ = env.seed_b("maya@v1.example", false);
-    edit_open_doc(
-        &env.host_b,
-        &mut env.state_b,
-        &env.self_local,
-        RUNTIME_SEED_B,
-        &json!({ "kind": "patchFields", "patch": { "bio": "Between merges" } }),
-    );
+    env.edit_b(crate::test_host::patch_fields_edit(&[(
+        "bio",
+        Some("Between merges"),
+    )]));
     let _ = env.seed_b("maya@v2.example", false);
-    edit_open_doc(
-        &env.host_b,
-        &mut env.state_b,
-        &env.self_local,
-        RUNTIME_SEED_B,
-        &json!({ "kind": "patchFields", "patch": { "nickname": "Al" } }),
-    );
+    env.edit_b(crate::test_host::patch_fields_edit(&[(
+        "nickname",
+        Some("Al"),
+    )]));
     env.sync_b_and_pull_a();
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {
@@ -393,16 +376,11 @@ fn seeded_owner_remerge_preserves_deletions_and_per_field_row_edits_on_409() {
         .unwrap()
         .id
         .clone();
-    edit_open_doc(
-        &env.host_a,
-        &mut env.state_a,
-        &env.self_local,
-        RUNTIME_SEED,
-        &json!({
-            "kind": "upsertRow", "rowId": home_row_id,
-            "fields": { "label": "Primary Home" }, "replaceAllFields": false,
-        }),
-    );
+    env.edit_a(crate::test_host::upsert_row_edit(
+        &home_row_id,
+        &[("label", "Primary Home")],
+        false,
+    ));
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
 
     // Device B seeds v1 (`seed-init:`), clears `company`, deletes Mobile row, edits Home row's
@@ -414,29 +392,17 @@ fn seeded_owner_remerge_preserves_deletions_and_per_field_row_edits_on_409() {
         .find(|a| a.slot_id != "contact-photos:portrait")
         .unwrap()
         .slot_id;
-    edit_open_doc(
-        &env.host_b,
-        &mut env.state_b,
-        &env.self_local,
-        RUNTIME_SEED_B,
-        &json!({
-            "kind": "batch",
-            "edits": [
-                { "kind": "patchFields", "patch": { "company": null } },
-                { "kind": "deleteRow", "rowId": mobile_row_id },
-                { "kind": "upsertRow", "rowId": home_row_id, "fields": { "value": "555-9999" }, "replaceAllFields": false },
-                { "kind": "removeAttachments", "slotIds": [extra_slot] },
-            ],
-        }),
-    );
+    env.edit_b(crate::test_host::batch_edit(vec![
+        crate::test_host::patch_fields_edit(&[("company", None)]),
+        crate::test_host::delete_row_edit(&mobile_row_id),
+        crate::test_host::upsert_row_edit(&home_row_id, &[("value", "555-9999")], false),
+        crate::test_host::remove_attachments_edit(&[&extra_slot]),
+    ]));
     let _ = env.seed_b("maya@v2.example", true);
-    edit_open_doc(
-        &env.host_b,
-        &mut env.state_b,
-        &env.self_local,
-        RUNTIME_SEED_B,
-        &json!({ "kind": "patchFields", "patch": { "nickname": "May" } }),
-    );
+    env.edit_b(crate::test_host::patch_fields_edit(&[(
+        "nickname",
+        Some("May"),
+    )]));
     env.sync_b_and_pull_a();
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {

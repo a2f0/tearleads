@@ -4,8 +4,6 @@
 
 use tearleads_core::canonical::StringMap;
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections, list_pending_attachments,
@@ -17,16 +15,10 @@ use tearleads_engine::editing::{
     DocumentSessionSnapshot, OpenDocumentSessionOptions, SessionEditOutcome,
 };
 use tearleads_engine::materializer::ProjectionSliceChanges;
-#[cfg(test)]
-use tearleads_viewmodels::slice::SliceId;
 
 use crate::documents::commands_doc_mutations::verify_attachment_blobs_raw;
 use crate::documents::commands_documents::{
     auto_enqueue_document_sync, has_durable_attachment_work,
-};
-#[cfg(test)]
-pub(crate) use crate::documents::commands_sessions_history::{
-    cmd_apply_document_session_edit, cmd_open_document_session,
 };
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
@@ -464,21 +456,4 @@ pub(crate) fn close_document_session_core<H: EngineHostCallbacks>(
         closed,
         discarded_unsaved_edits: had_unsaved,
     })
-}
-
-#[cfg(test)]
-pub(crate) fn dirty_slices_for_session_command(method: &str, result: &Value) -> Vec<SliceId> {
-    match method {
-        "openDocumentSession" if result.get("created").and_then(Value::as_bool) == Some(true) => {
-            crate::commands_slices::dirty_slices_for_save_document(&Value::Null, result)
-        }
-        "applyDocumentSessionEdit" => {
-            if result.get("persisted").and_then(Value::as_bool) == Some(true) {
-                crate::commands_slices::dirty_slices_for_save_document(&Value::Null, result)
-            } else {
-                vec![SliceId::DocumentSession]
-            }
-        }
-        _ => Vec::new(),
-    }
 }

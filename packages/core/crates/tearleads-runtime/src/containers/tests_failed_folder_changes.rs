@@ -87,9 +87,8 @@ impl Device {
             actor,
         };
         device.sign_folder_below(&[(ROOT_ID, &root)]);
-        let session =
-            json!({ "appKind": "documents", "localId": NOTE, "runtimePeerSeed": RUNTIME_SEED });
-        let _ = device.call("openDocumentSession", &session);
+        let req = crate::test_host::open_session_req(NOTE, RUNTIME_SEED, None, false);
+        let _ = crate::test_host::open_session_proto(&device.host, &mut device.state, &req);
         device
     }
 
@@ -110,19 +109,24 @@ impl Device {
     }
 
     fn edit(&mut self, text: &str) {
-        let edit = json!({
-            "localId": NOTE, "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": text },
-        });
-        let _ = self.call("applyDocumentSessionEdit", &edit);
+        let _ = crate::test_host::apply_session_edit_proto(
+            &self.host,
+            &mut self.state,
+            NOTE,
+            crate::test_host::set_text_edit(text),
+            tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
+        );
     }
 
     fn create_folder(&mut self) -> Value {
-        let folder = json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Planned",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        self.call("createChildContainer", &folder)["container"]["id"].clone()
+        json!(crate::test_host::create_child_id_proto(
+            &self.host,
+            &mut self.state,
+            ROOT_ID,
+            Some(ORG_ID),
+            "Planned",
+            RUNTIME_SEED,
+        ))
     }
 
     fn save_new_note(&mut self, container_id: &Value) {

@@ -28,7 +28,6 @@ use tearleads_proto::engine::v1::{
 use tearleads_proto::v1::ErrorCode;
 
 use crate::containers::tests_proto_containers::{TestRes, boot_root, create_child};
-use crate::documents::commands_sessions_encode::encode_rows;
 use crate::documents::proto_documents_encode::encode_row_data;
 use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync_fixtures::LiveActor;
@@ -422,24 +421,20 @@ fn a_row_is_sent_with_the_peers_that_wrote_it() {
     };
     let last_peer = "18446744073709551615";
 
-    assert_eq!(
-        encode_rows(std::slice::from_ref(&row)),
-        [json!({
-            "id": "home",
-            "fields": { "city": "typed", "label": "typed" },
-            "createdBy": "user-ada",
-            "createdAt": "2026-01-01T00:00:00.000Z",
-            "createdByPeer": "7",
-            "updatedBy": "user-ben",
-            "updatedAt": "2026-01-02T00:00:00.000Z",
-            "updatedByPeer": last_peer,
-            "fieldEditors": { "city": last_peer },
-        })]
-    );
     let sent = encode_row_data(row);
+    assert_eq!(sent.id, "home");
+    assert_eq!(
+        sent.fields,
+        HashMap::from([
+            ("city".to_owned(), "typed".to_owned()),
+            ("label".to_owned(), "typed".to_owned()),
+        ])
+    );
     assert_eq!(sent.created_by.as_deref(), Some("user-ada"));
+    assert_eq!(sent.created_at.as_deref(), Some("2026-01-01T00:00:00.000Z"));
     assert_eq!(sent.created_by_peer.as_deref(), Some("7"));
     assert_eq!(sent.updated_by.as_deref(), Some("user-ben"));
+    assert_eq!(sent.updated_at.as_deref(), Some("2026-01-02T00:00:00.000Z"));
     assert_eq!(sent.updated_by_peer.as_deref(), Some(last_peer));
     let editors = HashMap::from([("city".to_owned(), last_peer.to_owned())]);
     assert_eq!(sent.field_editors, editors);

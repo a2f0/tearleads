@@ -259,16 +259,13 @@ fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
 
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let _ = call_ok(
+    let _ = crate::test_host::create_child_id_proto(
         &host,
         &mut state,
-        "createChildContainer",
-        &serde_json::json!({
-            "parentId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "name": "FullSavepoint",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        ROOT_ID,
+        Some(ORG_ID),
+        "FullSavepoint",
+        RUNTIME_SEED,
     );
 
     let step1 = call_ok(&host, &mut state, "syncStep", &serde_json::json!({}));
