@@ -15,6 +15,7 @@ import {
 } from "./epochMetricHelpers";
 import {
   matchingCanaryAggregatePair,
+  type PairPickerByKey,
   sharedCanaryMaxPair,
   sharedCanarySumPair,
   sharedScenarioSumPair,
@@ -22,12 +23,6 @@ import {
 import { PROBE_METRIC_SPECS } from "./probeMetricSpecs";
 
 export { DIMENSION_ORDER, type MetricDirection, type MetricSpec };
-
-type PairPickerByKey = (
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  key: string,
-) => readonly [number, number] | undefined;
 
 type CanaryRow = readonly [
   fieldKey: string,

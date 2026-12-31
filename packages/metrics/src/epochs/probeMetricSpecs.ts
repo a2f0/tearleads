@@ -14,6 +14,7 @@ import {
   settledReloadRow,
 } from "./epochMetricHelpers";
 import {
+  type PairPickerByKey,
   sharedBaselinePair,
   sharedHydrationPair,
   sharedRealtimePair,
@@ -24,11 +25,6 @@ import {
 type RowPicker = (
   snapshot: Record<string, unknown>,
 ) => Record<string, unknown> | undefined;
-type PairPickerByField = (
-  before: Record<string, unknown>,
-  after: Record<string, unknown>,
-  fieldKey: string,
-) => readonly [number, number] | undefined;
 
 type ProbeFieldRow = readonly [
   key: string,
@@ -43,7 +39,7 @@ type ProbeFieldRow = readonly [
 function buildSingleProbeSpec(
   dimension: DimensionName,
   pickRow: RowPicker,
-  pickPair: PairPickerByField,
+  pickPair: PairPickerByKey,
   row: ProbeFieldRow,
 ): MetricSpec {
   const [key, fieldKey, label, shortLabel, unit, noiseThresholdPct, headline] =
@@ -65,7 +61,7 @@ function buildSingleProbeSpec(
 function buildProbeFamily(
   dimension: DimensionName,
   pickRow: RowPicker,
-  pickPair: PairPickerByField,
+  pickPair: PairPickerByKey,
   rows: readonly ProbeFieldRow[],
 ): MetricSpec[] {
   return rows.map((row) =>

@@ -10,6 +10,12 @@ import { field, fieldNum, isRecord } from "./epochMetricHelpers";
 type SnapshotRow = Record<string, unknown>;
 type NumPair = readonly [number, number];
 
+export type PairPickerByKey = (
+  before: SnapshotRow,
+  after: SnapshotRow,
+  key: string,
+) => NumPair | undefined;
+
 function asRecords(value: unknown): SnapshotRow[] {
   if (!Array.isArray(value)) return [];
   return value.filter(isRecord);
