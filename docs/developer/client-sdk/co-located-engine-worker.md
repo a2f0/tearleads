@@ -478,7 +478,7 @@ bun run perf:engine-worker -- \
 ```
 
 The harness
-([`benchmarkEngineWorker.ts`](../../../packages/app-web/scripts/benchmarkEngineWorker.ts))
+([`benchmarkEngineWorker.ts`](../../../packages/app-web/scripts/benchmark/benchmarkEngineWorker.ts))
 measures fresh-profile cold-init (`open` + schema migration), warm reads
 (`getContainer`, `listDocuments`, `searchDocuments`, `readDocument`),
 multi-statement document save transactions, post-workload WASM linear memory

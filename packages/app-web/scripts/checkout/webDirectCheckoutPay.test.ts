@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
-import { stripStripeRedirectParams } from "../src/stripeRedirectParams";
-import { createWebDirectCheckout } from "../src/webDirectCheckout";
+import { stripStripeRedirectParams } from "../../src/stripeRedirectParams";
+import { createWebDirectCheckout } from "../../src/webDirectCheckout";
 import {
   APPEARANCE,
   fakeStripe,

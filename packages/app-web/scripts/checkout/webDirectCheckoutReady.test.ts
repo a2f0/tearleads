@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createWebDirectCheckout } from "../src/webDirectCheckout";
+import { createWebDirectCheckout } from "../../src/webDirectCheckout";
 import {
   APPEARANCE,
   fakeStripe,

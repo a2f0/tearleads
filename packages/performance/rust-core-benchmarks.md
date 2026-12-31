@@ -40,7 +40,7 @@ and crate/function code size against the `540,000 B` (`2,528,000 B` for
 
 For browser OPFS-SAHPool benchmarking of `/engine-worker.js` across Chromium,
 Firefox, and WebKit, run `bun run perf:engine-worker`
-([`benchmarkEngineWorker.ts`](../app-web/scripts/benchmarkEngineWorker.ts));
+([`benchmarkEngineWorker.ts`](../app-web/scripts/benchmark/benchmarkEngineWorker.ts));
 its committed baseline lives in
 [`results/engine-worker/cross-browser-baseline.md`](results/engine-worker/cross-browser-baseline.md),
 and `bun run perf:engine-worker:record` appends checkpoints to the

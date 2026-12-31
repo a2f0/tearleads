@@ -87,8 +87,8 @@ const baseConfig = {
         "e2e/fixtures/sqliteRuntime.ts",
         // Loaded by the co-located Rust engine fixture HTML on the E2E server.
         "e2e/fixtures/rustEngineWorkerFixture.ts",
-        // Bundled dynamically by scripts/benchmarkEngineWorkerServer.ts.
-        "scripts/benchClientEngine.ts",
+        // Bundled dynamically by scripts/benchmark/benchmarkEngineWorkerServer.ts.
+        "scripts/benchmark/benchClientEngine.ts",
         "screenshots/**/*.spec.ts",
         "videos/**/*.spec.ts",
       ],
