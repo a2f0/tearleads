@@ -11,20 +11,6 @@ use super::projection_replay::{VerificationMemo, VerifiedContainerNode, path_ent
 use super::projection_verify::MAX_HISTORY_CHAIN_STEPS;
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 
-pub(super) fn extract_event_dependency_hashes(raw_event: &Value) -> Vec<String> {
-    raw_event
-        .get("dependencyManifestHashes")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub(super) fn collect_ancestor_path_entries(
     leaf_parent_hash: &str,
     memo: &VerificationMemo,

@@ -37,7 +37,7 @@ use crate::sync::tests_live_sync::{
     ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine, start_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
+    ContainerFixture, LiveActor, deliver_http_json, find_http_effect,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -200,12 +200,13 @@ fn send_new_note(
     [root, shared]: &[ContainerFixture; 2],
 ) -> Value {
     let place = ask_root(host, ORG_ID, Some(USER_ID)).root_container_id;
-    let note = json!({
-        "localId": "note-1", "containerId": place, "organizationId": ORG_ID,
-        "documentKind": "note", "title": "note", "text": "note", "userId": USER_ID,
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(host, state, "saveDocument", &note);
+    crate::test_host::save_user_note_proto(
+        host,
+        state,
+        "note-1",
+        (place.as_deref(), Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "note"),
+    );
     let mut step = replay_step(host, state);
     for _ in 0..6 {
         let (id, _, url, body) = find_http_effect(&step).expect("a request");

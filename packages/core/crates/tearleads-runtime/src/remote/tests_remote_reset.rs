@@ -10,7 +10,7 @@ use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_rep
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_proto::{engine::v1::RemoteSyncStateReplacement, v1::ErrorCode};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, setup_sync};
+use crate::auth::tests_remote_auth_ops::setup_sync;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
     assert_proto_err_tag, clear_remote_sync_state_proto, get_container_proto,
@@ -81,10 +81,13 @@ fn replacement_target() -> RemoteSyncStateReplacement {
 fn local_data_moves_only_to_a_replacement_that_the_user_is_known_to_have_founded() {
     for founder in [None, Some("another-user")] {
         let (host, mut state) = setup_sync(true);
-        let root = json!({
-            "id": OLD_ROOT, "organizationId": OLD_ORG, "displayName": "Old Root",
-        });
-        let _ = call_ok(&host, &mut state, "upsertContainer", &root);
+        crate::test_host::upsert_container_proto(
+            &host,
+            &mut state,
+            OLD_ROOT,
+            OLD_ORG,
+            Some("Old Root"),
+        );
         enroll_test_device(&host, USER_ID, &[0x42_u8; 32]);
         if let Some(founder) = founder {
             pin_founder(&host, NEW_ORG, founder);
@@ -110,29 +113,19 @@ fn local_data_moves_only_to_a_replacement_that_the_user_is_known_to_have_founded
 #[test]
 fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enrolled() {
     let (host, mut state) = setup_sync(true);
-    let _ = call_ok(
+    crate::test_host::upsert_container_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": OLD_ROOT,
-            "organizationId": OLD_ORG,
-            "displayName": "Old Root",
-        }),
+        OLD_ROOT,
+        OLD_ORG,
+        Some("Old Root"),
     );
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "note-1",
-            "documentKind": "note",
-            "containerId": OLD_ROOT,
-            "organizationId": OLD_ORG,
-            "runtimePeerSeed": "seed-1",
-            "title": "Surviving Note",
-            "text": "Preserved across purge",
-        }),
+        "note-1",
+        (None, Some(OLD_ROOT), Some(OLD_ORG)),
+        ("seed-1", "Preserved across purge"),
     );
 
     // 1) Replacement fails closed when the user has no enrolled device key epoch secret.

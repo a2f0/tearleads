@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::{
@@ -19,10 +18,9 @@ use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, set_container_access, setup_local_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::{call_cmd, call_ok};
 use crate::test_host::{
     NativeCallbackHost, assert_proto_err_tag, call_proto_ok, get_container_proto,
-    restore_document_content_proto,
+    relink_document_proto, relink_links_req, relink_req, restore_document_content_proto,
 };
 
 fn create_deferred_child(
@@ -65,11 +63,12 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
         .unwrap()
         .id;
     let trashed_child = create_deferred_child(&host, &mut state, &trash_id, "OldStuff");
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-trash-1", "containerId": trashed_child, "runtimePeerSeed": RUNTIME_SEED, "text": "Bye" }),
+        "doc-trash-1",
+        (None, Some(&trashed_child), None),
+        (RUNTIME_SEED, "Bye"),
     );
 
     let emptied = crate::test_host::expect_local_empty_trash(
@@ -91,21 +90,21 @@ fn seed_two_revision_doc(
     state: &mut WasmEngineState,
     container_id: &str,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-rr",
-            "documentId": "srv-doc-rr",
-            "containerId": container_id,
-            "organizationId": ORG_ID,
-            "documentKind": "todo_list",
-            "text": "V1 notes",
-            "rows": [{ "id": "row-orig-1", "fields": { "title": "Buy milk", "status": "open" } }],
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        "doc-rr",
+        RUNTIME_SEED,
+        Some(container_id),
+        Some(ORG_ID),
+        Some("todo_list"),
+        Some("V1 notes"),
     );
+    req.document_id = Some("srv-doc-rr".to_owned());
+    let mut row = pb::DocumentRowInput::default();
+    "row-orig-1".clone_into(&mut row.id);
+    let _ = row.fields.insert("title".to_owned(), "Buy milk".to_owned());
+    let _ = row.fields.insert("status".to_owned(), "open".to_owned());
+    req.rows = vec![row];
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     let _ = crate::test_host::open_session_proto(
         host,
         state,
@@ -131,39 +130,21 @@ fn relink_document_updates_links_and_enforces_guards() {
     let f2 = create_deferred_child(&host, &mut state, ROOT_ID, "F2");
     seed_two_revision_doc(&host, &mut state, &f1);
 
-    let relinked = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({
-            "localId": "doc-rr",
-            "sourceContainerId": f1,
-            "targetContainerId": f2,
-        }),
-    );
-    assert_eq!(relinked["changed"], true);
-    assert_eq!(relinked["intentEnqueued"], true);
-    assert_eq!(relinked["linkedContainerIds"], json!([f2]));
+    let mut move_req = relink_req("doc-rr");
+    move_req.source_container_id = Some(f1.clone());
+    move_req.target_container_id = Some(f2.clone());
+    let relinked = relink_document_proto(&host, &mut state, &move_req).unwrap();
+    assert!(relinked.changed);
+    assert!(relinked.intent_enqueued);
+    assert_eq!(relinked.linked_container_ids, vec![f2.clone()]);
 
-    assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "relinkDocument",
-            &json!({ "localId": "doc-rr", "removeContainerIds": [f2] })
-        )["ok"],
-        false
+    assert!(
+        relink_document_proto(&host, &mut state, &relink_links_req("doc-rr", &[], &[&f2])).is_err()
     );
 
     set_container_access(&host, &f1, "read");
-    assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "relinkDocument",
-            &json!({ "localId": "doc-rr", "addContainerIds": [f1] })
-        )["ok"],
-        false
+    assert!(
+        relink_document_proto(&host, &mut state, &relink_links_req("doc-rr", &[&f1], &[])).is_err()
     );
 }
 
@@ -247,11 +228,12 @@ fn restore_rejects_invalid_source_and_local_relink_rejects_multi_container() {
     let (host, mut state) = setup_local_root();
     let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "L1");
     let f2 = create_deferred_child(&host, &mut state, ROOT_ID, "L2");
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "local-only-doc", "containerId": f1, "runtimePeerSeed": RUNTIME_SEED, "text": "Keep body" }),
+        "local-only-doc",
+        (None, Some(&f1), None),
+        (RUNTIME_SEED, "Keep body"),
     );
     let mut no_source_req = pb::RestoreDocumentContentRequest::default();
     no_source_req.local_id = "local-only-doc".to_owned();
@@ -292,24 +274,21 @@ fn restore_rejects_invalid_source_and_local_relink_rejects_multi_container() {
         "unexpected message: {}",
         bad_row_id.message
     );
-    assert_eq!(
-        call_cmd(
+    assert!(
+        relink_document_proto(
             &host,
             &mut state,
-            "relinkDocument",
-            &json!({ "localId": "local-only-doc", "addContainerIds": [f2] })
-        )["ok"],
-        false
+            &relink_links_req("local-only-doc", &[&f2], &[])
+        )
+        .is_err()
     );
-    let moved = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "local-only-doc", "sourceContainerId": f1, "targetContainerId": f2 }),
-    );
-    assert_eq!(moved["changed"], true);
-    assert_eq!(moved["intentEnqueued"], false);
-    assert_eq!(moved["primaryContainerId"], f2);
+    let mut local_move = relink_req("local-only-doc");
+    local_move.source_container_id = Some(f1);
+    local_move.target_container_id = Some(f2.clone());
+    let moved = relink_document_proto(&host, &mut state, &local_move).unwrap();
+    assert!(moved.changed);
+    assert!(!moved.intent_enqueued);
+    assert_eq!(moved.primary_container_id, f2);
     let mut storage = HostStoragePort::new(&host);
     assert_eq!(
         list_document_container_links(&mut storage, "local-only-doc")
@@ -326,18 +305,16 @@ fn teardown_container_repoints_and_cleans_document_placement_intents() {
     let c1 = create_deferred_child(&host, &mut state, ROOT_ID, "C1");
     let c2 = create_deferred_child(&host, &mut state, ROOT_ID, "C2");
     let doc_id = "30000000-0000-4000-8000-000000000099";
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-td", "documentId": doc_id, "containerId": f_keep, "runtimePeerSeed": RUNTIME_SEED, "text": "TD" }),
+        "doc-td",
+        (Some(doc_id), Some(&f_keep), None),
+        (RUNTIME_SEED, "TD"),
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-td", "addContainerIds": [c1, c2], "targetContainerId": c1 }),
-    );
+    let mut td_req = relink_links_req("doc-td", &[&c1, &c2], &[]);
+    td_req.target_container_id = Some(c1.clone());
+    let _ = relink_document_proto(&host, &mut state, &td_req).unwrap();
     {
         let mut storage = HostStoragePort::new(&host);
         replace_document_container_links(

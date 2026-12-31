@@ -16,8 +16,8 @@ use crate::admin::org_billing::{
     get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
 };
 use crate::admin::org_grants::{
-    ShareReadModelContext, list_organization_memberships, set_organization_roster_two_factor,
-    share_container, update_organization_membership, update_organization_profile,
+    list_organization_memberships, set_organization_roster_two_factor,
+    update_organization_membership, update_organization_profile,
     update_organization_roster_profile,
 };
 use crate::admin::org_leave::{
@@ -27,12 +27,11 @@ use crate::admin::org_leave::{
 use crate::sync::SyncError;
 use crate::sync::http::SessionContext;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{FixedClock, TestRng};
 
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const USER_ID: &str = "22222222-2222-4222-8222-222222222222";
 const MEMBERS_GRP: &str = "33333333-3333-4333-8333-333333333333";
-const CTR_ID: &str = "44444444-4444-4444-8444-444444444444";
 const NOW_ISO: &str = "2026-04-01T12:00:00.000Z";
 
 fn admin_client<'a>(
@@ -93,9 +92,7 @@ fn sample_billing_json(status: &str, seat_count: u64, has_seat: bool) -> Value {
 }
 
 #[test]
-fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
-    let dir = TempTestDir::new("admin-grants");
-    let mut db = open_chacha_db(&dir, "grants.db", 51);
+fn profile_roster_two_factor_memberships_and_signed_leave_requests() {
     let clock = FixedClock(1_765_000_000_000);
     let mut rng = TestRng(77);
     let user = TestIdentityKeys::generate(&mut rng, USER_ID);
@@ -107,7 +104,6 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
         "leaveRequestedAt": NOW_ISO,
     });
     let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &json!({ "containerId": CTR_ID, "accessEpoch": 2 })),
         json_resp(
             200,
             &json!({ "organizationId": ORG_ID, "profileDocumentId": "doc-org-1" }),
@@ -132,21 +128,6 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     ]);
     let mut client = admin_client(&mut http, &clock);
 
-    let shared = share_container(
-        &mut db,
-        &mut client,
-        CTR_ID,
-        &json!({ "event": {} }),
-        Some(ShareReadModelContext {
-            organization_id: ORG_ID,
-            requester_user_id: USER_ID,
-            held_cursor: "cur-1",
-            now_iso: NOW_ISO,
-        }),
-    )
-    .unwrap();
-    assert_eq!(shared["accessEpoch"], 2);
-
     // Profile, roster profile, and 2FA toggle.
     let prof = update_organization_profile(&mut client, ORG_ID, Some("doc-org-1")).unwrap();
     assert_eq!(prof.profile_document_id.as_deref(), Some("doc-org-1"));
@@ -160,9 +141,8 @@ fn grants_profile_roster_two_factor_memberships_and_signed_leave_requests() {
     // Memberships & syncPaused toggle + signed leave requests.
     assert_memberships_and_leave_requests(&mut client, &mut rng, &user);
     drop(client);
-    assert!(http.seen[0].url.contains("readModelCursor=cur-1"));
-    assert!(http.seen[3].url.ends_with("/two-factor"));
-    assert_eq!(http.seen[7].method, HttpMethod::Delete);
+    assert!(http.seen[2].url.ends_with("/two-factor"));
+    assert_eq!(http.seen[6].method, HttpMethod::Delete);
 }
 
 fn assert_memberships_and_leave_requests(

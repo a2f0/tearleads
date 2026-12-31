@@ -9,7 +9,7 @@ use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode as Code};
 
-use super::{FolderDeletions, ProvenDeletions};
+use super::{FolderDeletionProvePorts, FolderDeletions, ProvenDeletions};
 use crate::admin::tests::admin_roster_vouching_fixtures::{
     ALICE, CAROL, EVE, MEMBER_GRP as TEAM, ORG_ID as ORG,
 };
@@ -87,16 +87,19 @@ fn check_unless_proven(
         assert_eq!(body["containerIds"], json!([last]), "{body}");
         again.expect("a proof that nobody asked for").clone()
     });
-    let checked = FolderDeletions::new(proofs.collect(), used).prove(
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &FixedClock(1_775_200_000_000)),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xDE2),
-        &mut HeldProjectionCitations::default(),
-        &ctx,
-        None,
-        proven,
-    );
+    let clock = FixedClock(1_775_200_000_000);
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut rng = SplitMixRng(0xDE2);
+    let mut held = HeldProjectionCitations::default();
+    let mut del_ports = FolderDeletionProvePorts {
+        storage: &mut world.db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
+    let checked =
+        FolderDeletions::new(proofs.collect(), used).prove(&mut del_ports, &ctx, None, proven);
     let asked = http.requests.into_iter().map(|request| request.url);
     (checked, asked.collect())
 }

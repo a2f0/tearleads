@@ -146,12 +146,18 @@ fn build_personal_resign_plan_state(
             ),
         ]),
         authored_paths: vec![
-            VerifiedRotationProjection::from_test_value(root_plan.writer_projection),
-            VerifiedRotationProjection::from_test_value(parent_plan.writer_projection),
-            VerifiedRotationProjection::from_test_value(child_plan.writer_projection),
+            VerifiedRotationProjection::from_rotation_plan(&root_plan),
+            VerifiedRotationProjection::from_rotation_plan(&parent_plan),
+            VerifiedRotationProjection::from_rotation_plan(&child_plan),
         ],
-        heads: vec![root_plan.head, parent_plan.head, child_plan.head],
-        requests: vec![root_plan.request, parent_plan.request, child_plan.request],
+        mutations: [root_plan, parent_plan, child_plan]
+            .into_iter()
+            .map(|p| {
+                crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation::new(
+                    p.head, p.request,
+                )
+            })
+            .collect(),
         carried_container_ids: ["ctr-parent".to_owned(), "ctr-child".to_owned()]
             .into_iter()
             .collect(),
@@ -159,8 +165,12 @@ fn build_personal_resign_plan_state(
     };
     for i in 0..(MAX_ROTATION_CONTAINER_REKEYS - 1) {
         let cid = format!("ctr-extra-{i:03}");
-        plan_state.heads.push(dummy_head(&cid));
-        plan_state.requests.push(json!({ "id": cid }));
+        plan_state.mutations.push(
+            crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation::new(
+                dummy_head(&cid),
+                json!({ "id": cid }),
+            ),
+        );
         plan_state
             .authored_paths
             .push(VerifiedRotationProjection::from_test_value(json!({
@@ -367,26 +377,30 @@ fn personal_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
         trace.uploaded_batches.last().unwrap(),
         &vec!["ctr-parent".to_owned(), "ctr-child".to_owned()]
     );
-    assert_eq!(plan_state.heads[1].epoch, 4);
+    assert_eq!(plan_state.mutations[1].head.epoch, 4);
     assert_eq!(
-        plan_state.requests[1]
+        plan_state.mutations[1]
+            .request
             .pointer("/event/previousManifestHash")
             .and_then(Value::as_str),
         Some(parent_v2_hash.as_str())
     );
     assert_eq!(
-        plan_state.heads[2]
+        plan_state.mutations[2]
+            .head
             .state
             .get("parentManifestHash")
             .and_then(Value::as_str),
-        Some(plan_state.heads[1].manifest_hash.as_str())
+        Some(plan_state.mutations[1].head.manifest_hash.as_str())
     );
-    let new_parent_kek_id = plan_state.requests[1]
+    let new_parent_kek_id = plan_state.mutations[1]
+        .request
         .pointer("/keyEpoch/id")
         .and_then(Value::as_str)
         .unwrap();
     assert_eq!(
-        plan_state.requests[2]
+        plan_state.mutations[2]
+            .request
             .pointer("/parentKekRef/containerKeyEpochId")
             .and_then(Value::as_str),
         Some(new_parent_kek_id)

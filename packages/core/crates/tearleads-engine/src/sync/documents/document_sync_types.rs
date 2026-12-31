@@ -405,41 +405,39 @@ impl DocumentWriteAuthorizationEvidence {
     /// `chains = [[0]]`, `authorizing_container_paths = [0, 1]`).
     #[cfg(test)]
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
-    pub fn single_direct_container(
-        document_id: &str,
-        organization_id: &str,
-        document_manifest_hash: &str,
-        document_target_hash: &str,
-        container_id: &str,
-        container_manifest_hash: &str,
+    pub(crate) fn single_direct_container(
+        spec: &super::document_sync_wire::DirectContainerAuthFixture<'_>,
         direct_grants: &[Value],
-        historical: bool,
     ) -> Self {
+        let (doc_id, org_id, ctr_id) = (
+            spec.document_id.as_str(),
+            spec.organization_id.as_str(),
+            spec.container_id.as_str(),
+        );
         Self {
             document_manifest: serde_json::json!({
-                "manifestHash": document_manifest_hash,
+                "manifestHash": spec.document_manifest_hash,
                 "state": {
-                    "documentId": document_id,
-                    "organizationId": organization_id,
+                    "documentId": doc_id,
+                    "organizationId": org_id,
                     "epoch": 1,
-                    "linkedContainerIds": [container_id],
+                    "linkedContainerIds": [ctr_id],
                 },
             }),
             document_kek_targets: serde_json::json!({
-                "documentId": document_id,
-                "linkSetManifestHash": document_manifest_hash,
-                "documentKeyTargetHash": document_target_hash,
+                "documentId": doc_id,
+                "linkSetManifestHash": spec.document_manifest_hash,
+                "documentKeyTargetHash": spec.document_target_hash,
                 "targets": [{
-                    "containerId": container_id,
-                    "containerManifestHash": container_manifest_hash,
+                    "containerId": ctr_id,
+                    "containerManifestHash": spec.container_manifest_hash,
                 }],
             }),
             containers: vec![serde_json::json!({
-                "manifestHash": container_manifest_hash,
+                "manifestHash": spec.container_manifest_hash,
                 "state": {
-                    "containerId": container_id,
-                    "organizationId": organization_id,
+                    "containerId": ctr_id,
+                    "organizationId": org_id,
                     "parentContainerId": Value::Null,
                     "parentManifestHash": Value::Null,
                     "systemSlot": Value::Null,
@@ -449,51 +447,12 @@ impl DocumentWriteAuthorizationEvidence {
             })],
             chains: vec![vec![0]],
             authorizing_container_paths: vec![0, 1],
+            historical: false,
             principal_policies: None,
-            historical,
             floor_manifest_hashes: Vec::new(),
             container_event_dependencies: tearleads_core::canonical::StringMap::new(),
         }
     }
 }
 
-pub(in crate::sync) fn serialize_authorization_json(
-    document_manifest: &Value,
-    document_kek_targets: &Value,
-    containers: &[Value],
-    chains: &[Vec<usize>],
-    authorizing_container_paths: &[usize],
-    principal_policies: Option<&Value>,
-) -> Value {
-    let mut obj = Map::new();
-    obj.insert("documentManifest".to_owned(), document_manifest.clone());
-    obj.insert(
-        "documentKekTargets".to_owned(),
-        document_kek_targets.clone(),
-    );
-    obj.insert("containers".to_owned(), Value::Array(containers.to_vec()));
-    obj.insert(
-        "chains".to_owned(),
-        Value::Array(
-            chains
-                .iter()
-                .map(|chain| {
-                    Value::Array(chain.iter().map(|&idx| Value::Number(idx.into())).collect())
-                })
-                .collect(),
-        ),
-    );
-    obj.insert(
-        "authorizingContainerPaths".to_owned(),
-        Value::Array(
-            authorizing_container_paths
-                .iter()
-                .map(|&n| Value::Number(n.into()))
-                .collect(),
-        ),
-    );
-    if let Some(policies) = principal_policies {
-        obj.insert("principalPolicies".to_owned(), policies.clone());
-    }
-    Value::Object(obj)
-}
+pub(in crate::sync) use super::document_sync_wire::serialize_authorization_json;

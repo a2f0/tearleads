@@ -220,3 +220,65 @@ pub(crate) fn build_signed_attachment_summary_json(
         plan,
     )
 }
+
+/// Test-only specification for [`crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence::single_direct_container`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DirectContainerAuthFixture<'a> {
+    pub(crate) document_id: crate::sync::ids::DocumentId<'a>,
+    pub(crate) organization_id: crate::sync::ids::OrganizationId<'a>,
+    pub(crate) document_manifest_hash: &'a str,
+    pub(crate) document_target_hash: &'a str,
+    pub(crate) container_id: crate::sync::ids::ContainerId<'a>,
+    pub(crate) container_manifest_hash: &'a str,
+}
+
+impl<'a> DirectContainerAuthFixture<'a> {
+    #[must_use]
+    pub(crate) const fn new(
+        document_id: &'a str,
+        organization_id: &'a str,
+        document_manifest_hash: &'a str,
+        document_target_hash: &'a str,
+        container_id: &'a str,
+        container_manifest_hash: &'a str,
+    ) -> Self {
+        Self {
+            document_id: crate::sync::ids::DocumentId::new(document_id),
+            organization_id: crate::sync::ids::OrganizationId::new(organization_id),
+            document_manifest_hash,
+            document_target_hash,
+            container_id: crate::sync::ids::ContainerId::new(container_id),
+            container_manifest_hash,
+        }
+    }
+}
+
+impl crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence {
+    #[must_use]
+    pub(crate) fn single_direct_write_user(
+        document_id: &str,
+        organization_id: &str,
+        document_manifest_hash: &str,
+        document_target_hash: &str,
+        container_id: &str,
+        container_manifest_hash: &str,
+        user_id: &str,
+    ) -> Self {
+        let spec = DirectContainerAuthFixture::new(
+            document_id,
+            organization_id,
+            document_manifest_hash,
+            document_target_hash,
+            container_id,
+            container_manifest_hash,
+        );
+        Self::single_direct_container(
+            &spec,
+            &[json!({
+                "subjectType": "user",
+                "subjectId": user_id,
+                "accessLevel": "write",
+            })],
+        )
+    }
+}

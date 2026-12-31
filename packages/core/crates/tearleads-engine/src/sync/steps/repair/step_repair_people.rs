@@ -1,7 +1,6 @@
 //! Optional folder rekeys for people who replaced their keys. See [`crate::sync::trust::people_with_newer_keys`].
 use std::sync::Arc;
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -12,13 +11,14 @@ use super::super::{
 };
 use super::step_recipient_refresh::{OutdatedRecipients, RecipientRefreshStep};
 use super::step_repair::{RepairDocumentAncestorsStep, RepairPhase, TargetRepairState};
+use super::step_repair_parse::VerifiedContainerProjectionRef as ContainerProjRef;
 use super::step_repair_staged::StageRetryState;
 use super::step_repair_targets::{RepairStepError, read_target};
 use crate::sync::SyncError;
-use crate::sync::mutations::stale_levels::{container_id, path_states};
-use crate::sync::runner::{executor::projection_org_id, executor_peer_warmup::record_refusal};
+use crate::sync::runner::executor_peer_warmup::record_refusal;
 use crate::sync::transport::verified_read::is_rollback_refusal;
 use crate::sync::trust::{
+    parse::trust_projection_parse::VerifiedPaths,
     people_with_newer_keys::{AskedPeopleEvent, Outcome, OwedFolderKey, PersonToRead, Question},
     recipient_checkpoints::RecipientCheckpoints,
     vouched_users::refused_devices,
@@ -123,11 +123,9 @@ pub(in crate::sync) enum OnFailure {
     Stop,
     /// The folders keep their keys, wherever this device writes.
     KeepKeys(Arc<KeptKeys>),
-    /// The folders keep their keys while this device writes in this target. Another one may
-    /// not have what is in the way here.
+    /// Folders keep their keys for this target; another target may not share the blocker.
     KeepKeysHere(Arc<KeptKeys>),
-    /// The server may have taken the key although it answered with an error. Nothing may be
-    /// written before that is known.
+    /// The server may have taken the key despite the error; re-read before writing.
     ReadAgain(Arc<KeptKeys>),
 }
 
@@ -135,14 +133,10 @@ impl RepairPhase {
     /// What it means if this phase fails. Only what is done for people alone may fail.
     pub(super) fn on_failure(&self) -> OnFailure {
         match self {
-            Self::FetchTargetContainer { needed_by, .. } => {
-                needed_by.on_failure(OnFailure::KeepKeysHere)
-            }
-            Self::FetchStaleLevelContainer { level, .. } => {
-                level.needed_by.on_failure(OnFailure::KeepKeys)
-            }
-            Self::PlanRekey { level, .. } | Self::RefreshRecipients { level, .. } => {
-                level.needed_by.on_failure(OnFailure::KeepKeysHere)
+            Self::FetchContainer(fetch) => fetch.kind.on_failure(),
+            Self::PlanRekey { level, .. } => level.needed_by.on_failure(OnFailure::KeepKeysHere),
+            Self::RefreshRecipients(state) => {
+                state.level.needed_by.on_failure(OnFailure::KeepKeysHere)
             }
             // The server refused the key so far, and said why.
             Self::AwaitCarriedDescendantProjections { ctx, .. }
@@ -156,7 +150,6 @@ impl RepairPhase {
             }
             Self::FindTargets { .. }
             | Self::RefetchDocument { .. }
-            | Self::RefetchFolder { .. }
             | Self::RefreshGroups { .. }
             | Self::AskPerson { .. }
             | Self::NextTarget
@@ -188,28 +181,35 @@ fn read_person(org_id: &str, user_id: &str, named_states: Vec<String>) -> Recipi
 }
 
 impl TargetRepairState {
+    pub(super) const fn projection_ref(&self) -> ContainerProjRef<'_> {
+        ContainerProjRef::from_verified(&self.projection)
+    }
+
     /// How many folders need a key after `container_id` on this path got one, with that.
     fn folders_from(&self, folder_id: &str) -> usize {
-        let from =
-            path_states(&self.projection).skip_while(|it| container_id(it) != Some(folder_id));
-        from.count()
+        self.projection_ref()
+            .container_ids()
+            .skip_while(|&id| id != folder_id)
+            .count()
     }
 }
 
 impl RepairDocumentAncestorsStep {
-    /// Whom to read next before the folders of the verified `paths` are compared. Nobody once
-    /// the write has asked enough.
-    pub(super) fn person_to_ask<'p, P: StepPorts>(
+    /// Whom to read next before comparing a single verified container `target`.
+    pub(super) fn person_to_ask_target<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        paths: impl IntoIterator<Item = &'p Value>,
+        target: ContainerProjRef<'_>,
     ) -> Result<Option<PersonToRead>, SyncError> {
         let now_ms = deps.env.now_ms;
         if !self.spent.may_ask(now_ms) {
             return Ok(None);
         }
-        let people = deps.exec.people_to_read(deps.storage, paths, now_ms)?;
-        Ok(people.into_iter().next())
+        Ok(deps
+            .exec
+            .people_to_read(deps.storage, VerifiedPaths::Folder(target), now_ms)?
+            .into_iter()
+            .next())
     }
 
     /// Reads `person`, and goes on with `then`, which looks for the next one.
@@ -304,7 +304,9 @@ impl RepairDocumentAncestorsStep {
         deps: &StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
     ) -> Vec<OwedFolderKey> {
-        let mut owed = deps.exec.folder_keys_owed_to_people(&target.projection);
+        let mut owed = deps
+            .exec
+            .folder_keys_owed_to_people(target.projection_ref());
         owed.retain(|folder| {
             let folders = target.folders_from(&folder.container_id);
             !self.tried.contains(&folder.container_id) && self.left_for_people(folders) > 0
@@ -321,7 +323,7 @@ impl RepairDocumentAncestorsStep {
         outdated: &[String],
     ) -> Option<Level> {
         let mut owed = self.owed_folders(deps, target);
-        for id in path_states(&target.projection).filter_map(container_id) {
+        for id in target.projection_ref().container_ids() {
             if outdated.iter().any(|it| it == id) {
                 return Some(Level::new(id, NeededBy::TheWrite));
             }
@@ -350,10 +352,8 @@ impl RepairDocumentAncestorsStep {
         self.phase = read_target(container_id, NeededBy::people_in(target, owed));
     }
 
-    /// Adds the people of the folders below `level` before that gets a key that nobody
-    /// depends on. It leaves those folders outdated, and nothing could be written there if
-    /// one of these people cannot be verified. The other folders of a document need no such
-    /// check: the server takes the key only together with one for each of them.
+    /// Adds people below `level` before an optional rekey so writes there stay verifiable;
+    /// mandatory document rekeys already rekey every descendant atomically.
     pub(super) fn add_people_below<P: StepPorts>(
         deps: &mut StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
@@ -364,15 +364,10 @@ impl RepairDocumentAncestorsStep {
             return Ok(());
         }
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-        let levels = target.projection.get("path").and_then(Value::as_array);
-        let levels = levels.map_or(&[][..], Vec::as_slice);
-        let is_level = |state: &Value| container_id(state) == Some(level.id.as_str());
-        let level = path_states(&target.projection).position(is_level);
-        for depth in level.map_or(levels.len(), |at| at + 2)..=levels.len() {
-            let path = levels.get(..depth).unwrap_or(levels);
-            let folder = crate::json_obj! { "path": path };
-            outdated.add_people(&folder, deps.exec, &checkpoints);
-        }
+        let proj = target.projection_ref();
+        proj.for_each_prefix_below(&level.id, |p| {
+            outdated.add_people(p.as_projection(), deps.exec, &checkpoints);
+        });
         Ok(())
     }
 
@@ -388,7 +383,7 @@ impl RepairDocumentAncestorsStep {
         let org_id = outdated
             .organization_id
             .clone()
-            .or_else(|| projection_org_id(&target.projection).map(str::to_owned));
+            .or_else(|| target.projection_ref().organization_id().map(str::to_owned));
         outdated.organization_id.clone_from(&org_id);
         let org = org_id.as_deref();
         if matches!(level.needed_by, NeededBy::People(_)) {
@@ -488,9 +483,9 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
         level: &Level,
-        stale_proj: &Value,
+        stale_proj: ContainerProjRef<'_>,
     ) -> Result<bool, SyncError> {
-        if !container_projection_is_current(deps.storage, stale_proj)? {
+        if !container_projection_is_current(deps.storage, stale_proj.as_value())? {
             return Ok(true);
         }
         // The level may have been read after the target, and have its key by now.

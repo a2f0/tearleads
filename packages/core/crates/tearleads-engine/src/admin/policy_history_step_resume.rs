@@ -11,12 +11,15 @@ use tearleads_core::keying::principal::policy::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
 use tearleads_core::transparency::digest_from_hex;
 
+use super::policy_history::parse::{
+    StoredHistoryEntryRef, WireHistoryEntriesRef, WireHistoryEntryRef,
+};
 use super::policy_history_resume::{
     ResumeHistoryOutcome, ResumeHistoryRequest, ResumedVerifiedHistory, try_resume_verified_history,
 };
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_history_walk::{
-    HistoryWalkState, PrefixBase, VerifiedPageSlice, extract_state_hash, validate_principal_kind,
+    HistoryWalkState, PrefixBase, VerifiedPageSlice, validate_principal_kind,
 };
 use super::wire::push_query_param;
 use crate::sync::{SyncError, artifact_from_json, is_sha256_hex, validate_path_segment};
@@ -78,12 +81,12 @@ pub(super) fn build_history_page_path(
     }
 }
 
-/// Pins `active_pin` to `current_state.stateHash` or refuses a mismatch.
+/// Pins `active_pin` to `page.current_state.stateHash` or refuses a mismatch.
 pub(super) fn assert_or_pin_page_state_hash(
     active_pin: &mut Option<String>,
-    current_state: &Value,
+    page: &VerifiedPageSlice,
 ) -> Result<(), SyncError> {
-    let page_hash = extract_state_hash(current_state)?;
+    let page_hash = page.state_hash()?;
     match active_pin.as_deref() {
         Some(expected) if expected != page_hash => {
             Err(SyncError::Keying(KeyingRefusal::verification(
@@ -232,7 +235,7 @@ pub(super) fn apply_page_one_resume(
     state: &mut HistoryWalkState,
     after_version: &mut u64,
     resume_mode: &mut WalkResumeMode,
-    body: &Value,
+    has_history_page: bool,
     page: &mut VerifiedPageSlice,
 ) -> PageOneResumeAction {
     if state.pages_fetched > 0 {
@@ -241,16 +244,17 @@ pub(super) fn apply_page_one_resume(
     match std::mem::replace(resume_mode, WalkResumeMode::Fresh) {
         WalkResumeMode::Fresh => PageOneResumeAction::VerifyPage,
         WalkResumeMode::ResumedDelta { from_version } => {
-            if *after_version > 0 && body.get("historyPage").is_none_or(Value::is_null) {
+            if *after_version > 0 && !has_history_page {
                 let k = state.leaf_entries.len();
+                let wire_entries = WireHistoryEntriesRef::from_wire(&page.entries);
                 if page.entries.len() == k
-                    && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)
+                    && wire_prefix_matches_slice(&state.leaf_entries, wire_entries, k)
                 {
                     state.pages_fetched = 1;
                     return PageOneResumeAction::FinishUnchanged;
                 }
                 if page.entries.len() > k
-                    && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)
+                    && wire_prefix_matches_slice(&state.leaf_entries, wire_entries, k)
                 {
                     page.entries = page.entries.split_off(k);
                     *resume_mode = WalkResumeMode::ResumedDelta { from_version };
@@ -278,9 +282,10 @@ fn apply_unpinned_page_one_overlap(
 ) -> PageOneResumeAction {
     let k = resumed.leaf_entries.len();
     let k_u64 = resumed.head.version;
+    let wire_entries = WireHistoryEntriesRef::from_wire(&page.entries);
     if page.next_after_version.is_none()
         && page.entries.len() == k
-        && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, k)
+        && wire_prefix_matches_slice(&resumed.leaf_entries, wire_entries, k)
     {
         *state = HistoryWalkState::resumed_from(resumed);
         state.pages_fetched = 1;
@@ -288,7 +293,7 @@ fn apply_unpinned_page_one_overlap(
     }
     if page.next_after_version.is_none()
         && page.entries.len() > k
-        && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, k)
+        && wire_prefix_matches_slice(&resumed.leaf_entries, wire_entries, k)
     {
         *state = HistoryWalkState::resumed_from(resumed);
         *after_version = k_u64;
@@ -297,7 +302,7 @@ fn apply_unpinned_page_one_overlap(
     }
     if let Some(next) = page.next_after_version
         && next <= k_u64
-        && wire_prefix_matches_slice(&resumed.leaf_entries, &page.entries, page.entries.len())
+        && wire_prefix_matches_slice(&resumed.leaf_entries, wire_entries, page.entries.len())
     {
         let head_ver = page
             .current_state
@@ -315,7 +320,11 @@ fn apply_unpinned_page_one_overlap(
                 .leaf_entries
                 .last()
                 .is_some_and(|(leaf_hex, stored)| {
-                    wire_entry_matches_stored(&current_entry, leaf_hex, stored)
+                    wire_entry_matches_stored(
+                        WireHistoryEntryRef::from_wire(&current_entry),
+                        leaf_hex,
+                        StoredHistoryEntryRef::from_resumed(stored),
+                    )
                 })
             {
                 *state = HistoryWalkState::resumed_from(resumed);
@@ -343,7 +352,7 @@ fn apply_unpinned_page_one_overlap(
 #[must_use]
 pub(crate) fn wire_prefix_matches_slice(
     stored_entries: &[(String, Value)],
-    wire_entries: &[Value],
+    wire_entries: WireHistoryEntriesRef<'_>,
     check_len: usize,
 ) -> bool {
     if check_len == 0 || check_len > stored_entries.len() || check_len > wire_entries.len() {
@@ -356,7 +365,11 @@ pub(crate) fn wire_prefix_matches_slice(
         let Some(wire_entry) = wire_entries.get(idx) else {
             return false;
         };
-        if !wire_entry_matches_stored(wire_entry, stored_leaf_hex, stored_entry) {
+        if !wire_entry_matches_stored(
+            wire_entry,
+            stored_leaf_hex,
+            StoredHistoryEntryRef::from_resumed(stored_entry),
+        ) {
             return false;
         }
     }
@@ -364,20 +377,17 @@ pub(crate) fn wire_prefix_matches_slice(
 }
 
 fn wire_entry_matches_stored(
-    wire_entry: &Value,
+    wire_entry: WireHistoryEntryRef<'_>,
     stored_leaf_hex: &str,
-    stored_entry: &Value,
+    stored_entry: StoredHistoryEntryRef<'_>,
 ) -> bool {
     let Some(expected_leaf) = digest_from_hex(stored_leaf_hex) else {
         return false;
     };
-    let Some(expected_state_hash) = stored_entry
-        .pointer("/state/stateHash")
-        .and_then(Value::as_str)
-    else {
+    let Some(expected_state_hash) = stored_entry.state_hash() else {
         return false;
     };
-    let Ok(entry_art) = artifact_from_json(wire_entry) else {
+    let Ok(entry_art) = artifact_from_json(wire_entry.as_value()) else {
         return false;
     };
     read_artifact(Some(&entry_art), "wireEntry", |entry_js| {

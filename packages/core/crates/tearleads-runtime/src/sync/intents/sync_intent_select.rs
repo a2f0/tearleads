@@ -23,7 +23,8 @@ use tearleads_engine::sync::mutations::{
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::refused_moves::wake_refused_folder_moves;
 use tearleads_engine::sync::session_root::{
-    RootAuthority, RootCheck, root_refusal_code, verify_organization_root,
+    RootAuthority, RootCheck, VerifyOrganizationRootTarget, root_refusal_code,
+    verify_organization_root,
 };
 
 use crate::host_bridge::EngineHostCallbacks;
@@ -183,10 +184,12 @@ where
             self.tx,
             self.client,
             self.held,
-            root_id,
-            organization_id,
-            authority,
-            self.now_iso,
+            VerifyOrganizationRootTarget {
+                root_id: ContainerId::new(root_id),
+                organization_id: OrganizationId::new(organization_id),
+                authority,
+                now_iso: self.now_iso,
+            },
         ) {
             Ok(RootCheck::Verified) => Ok(json_obj! { "outcome": "verified_root" }),
             Ok(RootCheck::Unavailable) => Ok(json_obj! {
@@ -272,16 +275,15 @@ where
                 Ok(encode_move_replay_outcome(out))
             }
             LocalIntentLane::DocumentPlacement => {
-                let settled = replay_document_placement_intent(
-                    self.exec,
-                    self.tx,
-                    self.client,
-                    &PureRustBulkCrypto,
-                    self.rng,
-                    self.held,
-                    intent,
-                    self.now_iso,
-                )?;
+                let mut ports = tearleads_engine::sync::MutationPorts {
+                    exec: self.exec,
+                    storage: self.tx,
+                    client: self.client,
+                    crypto: &PureRustBulkCrypto,
+                    rng: self.rng,
+                    held: self.held,
+                };
+                let settled = replay_document_placement_intent(&mut ports, intent, self.now_iso)?;
                 Ok(json_obj! { "outcome": if settled { "settled" } else { "parked" } })
             }
         }

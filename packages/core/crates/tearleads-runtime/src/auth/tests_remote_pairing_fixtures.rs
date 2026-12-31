@@ -14,7 +14,7 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{artifact_from_json, hex_lower};
 use zeroize::Zeroizing;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
@@ -50,6 +50,65 @@ impl RootKeys {
             recovery_public_key: decode_canonical_base64(&self.encap).unwrap(),
             recovery_secret_key: Zeroizing::new(decode_canonical_base64(&self.decap).unwrap()),
         }
+    }
+
+    pub(crate) fn pub_bytes(&self) -> (Vec<u8>, Vec<u8>) {
+        (
+            decode_canonical_base64(&self.verify).unwrap(),
+            decode_canonical_base64(&self.encap).unwrap(),
+        )
+    }
+
+    pub(crate) fn open_identity(
+        &self,
+        host: &NativeCallbackHost,
+        state: &mut WasmEngineState,
+    ) -> String {
+        let m = self.to_material();
+        crate::test_host::open_identity_proto(
+            host,
+            state,
+            &m.signing_public_key,
+            &m.signing_secret_key,
+            &m.recovery_public_key,
+            &m.recovery_secret_key,
+        )
+        .signing_fingerprint
+    }
+
+    pub(crate) fn remove_device_req(
+        &self,
+        target_device_id: &str,
+        organization_id: Option<&str>,
+        actor: tearleads_proto::engine::v1::RemoteDeviceActor,
+    ) -> tearleads_proto::engine::v1::RemoteAuthWorkflowRequest {
+        let (v, e) = self.pub_bytes();
+        let mut req = crate::test_host::auth_device_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RemoveDevice,
+            TEST_USER_ID,
+            (&v, &e),
+        );
+        req.target_device_id = Some(target_device_id.to_owned());
+        req.organization_id = organization_id.map(str::to_owned);
+        req.actor = Some(actor);
+        req
+    }
+
+    pub(crate) fn list_devices_req(
+        &self,
+        open_fp: Option<&str>,
+    ) -> tearleads_proto::engine::v1::RemoteAuthWorkflowRequest {
+        let (v, e) = self.pub_bytes();
+        let mut req = crate::test_host::auth_device_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListDevices,
+            TEST_USER_ID,
+            (&v, &e),
+        );
+        if let Some(fp) = open_fp {
+            req.use_open_root_identity = true;
+            req.root_signing_key_fingerprint = Some(fp.to_owned());
+        }
+        req
     }
 }
 
@@ -133,17 +192,34 @@ pub(crate) fn enroll_root(
     (host, state)
 }
 
-/// Builds the `remoteAuthWorkflow` payload for enrolling a device with `keys`.
-pub(crate) fn enroll_device_payload(keys: &RootKeys, label: &str) -> Value {
-    json!({
-        "operation": "enrollDevice",
-        "userId": TEST_USER_ID,
-        "signingPublicKeyBase64": keys.verify,
-        "signingSecretKeyBase64": keys.sign,
-        "recoveryPublicKeyBase64": keys.encap,
-        "recoverySecretKeyBase64": keys.decap,
-        "label": label,
-    })
+/// Starts the internal `EnrollDevice` auth workflow directly via `start_auth_spec_raw`
+/// (mirroring RPC lifecycle hooks `begin_command` and `finalize_sync_workflow_slices`,
+/// since `EnrollDevice` is intentionally omitted from the public Protobuf enum).
+pub(crate) fn start_enroll_device_proto<H: crate::host_bridge::EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    keys: &RootKeys,
+    label: &str,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    state.begin_command();
+    let spec = crate::auth::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice(Box::new(
+        crate::auth::commands_remote_auth_parse::EnrollDeviceSpec {
+            user_id: TEST_USER_ID.to_owned(),
+            root_keys: keys.to_material(),
+            label: Some(label.to_owned()),
+            descriptor: None,
+            from_retry: false,
+        },
+    ));
+    let (effects, wf) =
+        crate::remote::commands_remote::start_auth_spec_raw(host, state, spec, None, None).unwrap();
+    let mut ctx = crate::proto_dispatch::EngineDispatchCtx { host, state };
+    crate::sync::proto_sync_helpers::finalize_sync_workflow_slices(&mut ctx, &effects, false);
+    crate::sync::proto_sync_status::encode_sync_status_proto(
+        state.sync.as_ref().unwrap(),
+        &effects,
+        wf.as_ref(),
+    )
 }
 
 /// Enrolls the install with the root keys, as its first device or a new one.
@@ -153,14 +229,12 @@ pub(crate) fn enroll_device(
     server: &mut MockAuthServer,
     keys: &RootKeys,
 ) {
-    let started = call_ok(
-        host,
-        state,
-        "remoteAuthWorkflow",
-        &enroll_device_payload(keys, "Founder Root"),
+    let started = start_enroll_device_proto(host, state, keys, "Founder Root");
+    let enrolled = drive_workflow_proto(host, state, server, started);
+    assert!(
+        crate::test_host::last_remote_workflow_result(&enrolled).ok,
+        "{enrolled:?}"
     );
-    let enrolled = drive_workflow(host, state, server, started);
-    assert_eq!(enrolled["lastWorkflowResult"]["ok"], true);
 }
 
 pub(crate) fn setup_host(
@@ -182,28 +256,22 @@ pub(crate) fn start_sync(
     device_id: &str,
     authenticated: bool,
 ) {
-    let _ = call_ok(
+    let _ = crate::test_host::sync_init_origin_proto(
         host,
         state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.tearleads.test",
-            "userId": user_id,
-            "deviceId": device_id,
-            "runtimePeerSeed": "peer-seed-pair"
-        }),
+        "https://api.tearleads.test",
+        None,
+        user_id,
+        device_id,
     );
     if authenticated {
-        let _ = call_ok(
+        let _ = crate::test_host::sync_set_session_proto(
             host,
             state,
-            "syncSetSession",
-            &json!({
-                "userId": user_id,
-                "token": "tok-initial",
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-init", "issuedAtMs": 1_775_044_800_000_u64 }
-            }),
+            user_id,
+            "tok-initial",
+            1_775_044_800_000_u64,
+            Some("ws-init"),
         );
     }
 }
@@ -440,6 +508,39 @@ pub(crate) fn drive_workflow(
             return status;
         };
         status = answer_request(host, state, server, &status, req_id);
+    }
+    panic!("workflow exceeded 32 HTTP steps");
+}
+
+pub(crate) fn drive_workflow_proto(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    mut status: tearleads_proto::engine::v1::SyncStatus,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    let mut captured_wf = None;
+    for _ in 0..32 {
+        if captured_wf.is_none() && status.last_workflow_result.is_some() {
+            captured_wf = status.last_workflow_result.clone();
+        }
+        let Some((req_id, method, url, body)) = crate::test_host::find_proto_http(&status) else {
+            assert_eq!(
+                status.pending_http_request_id, None,
+                "workflow stalled with pending_http_request_id and no SendHttp effect: {status:?}"
+            );
+            if let Some(wf) = captured_wf {
+                status.last_workflow_result = Some(wf);
+            }
+            return status;
+        };
+        let (code, resp_json) = server.handle(&method, &url, &body);
+        status = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req_id,
+            u32::from(code),
+            &resp_json,
+        );
     }
     panic!("workflow exceeded 32 HTTP steps");
 }

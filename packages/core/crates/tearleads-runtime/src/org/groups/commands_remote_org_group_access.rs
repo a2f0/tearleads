@@ -11,7 +11,6 @@ use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::current_folder::access_by_name;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -101,7 +100,7 @@ pub(super) fn answer_without_commit<H: EngineHostCallbacks>(
         {
             // A folder can name a group whose policy does not list it any more.
             let folder = ports.current_folder(container_id, now_iso)?;
-            let access = access_by_name(&folder, "group", &spec.group_id);
+            let access = folder.access_by_name("group", &spec.group_id);
             Ok(access.is_none().then(already_so))
         }
         RequestedGroupChange::AddUser { user_id } => {
@@ -147,7 +146,13 @@ fn is_the_chosen_one<H: EngineHostCallbacks>(
     })?;
     let keys = merge_caller_keys(&spec.caller_keys, Some(ports.exec.caller_keys()));
     is_chosen_group(ports, group, chosen, |storage, projection| {
-        open_container_keys(storage, None, &spec.scope.organization_id, projection, keys)
+        open_container_keys(
+            storage,
+            None,
+            &spec.scope.organization_id,
+            projection.as_value(),
+            keys,
+        )
     })
 }
 

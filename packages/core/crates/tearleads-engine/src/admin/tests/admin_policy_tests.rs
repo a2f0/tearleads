@@ -6,8 +6,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 
 use crate::admin::policy_mutations::{
-    assert_principal_policy_mutation_receipt, compute_authored_policy_head,
-    unwrap_principal_secret_with_key,
+    AuthoredPolicyRequestRef, PolicyMutationResponseWire, assert_principal_policy_mutation_receipt,
+    compute_authored_policy_head, unwrap_principal_secret_with_key,
 };
 use crate::admin::policy_mutations_grants::{
     OrgDirectorySuccessorInput, build_organization_directory_successor_policy,
@@ -364,17 +364,22 @@ fn assert_org_directory_and_receipt(
         "containerMutations": [],
     });
     assert_eq!(
-        assert_principal_policy_mutation_receipt(&org2.request_json, &ack)
-            .unwrap()
-            .head,
+        assert_principal_policy_mutation_receipt(
+            AuthoredPolicyRequestRef::from_authored(&org2.request_json),
+            PolicyMutationResponseWire::from_wire(&ack),
+        )
+        .unwrap()
+        .head,
         org2.head
     );
     let mut forged = org2.head.clone();
     forged.version = 99;
+    let forged_ack =
+        json!({ "createdAt": SIGNED_AT, "head": forged.to_json(), "containerMutations": [] });
     assert!(matches!(
         assert_principal_policy_mutation_receipt(
-            &org2.request_json,
-            &json!({ "createdAt": SIGNED_AT, "head": forged.to_json(), "containerMutations": [] }),
+            AuthoredPolicyRequestRef::from_authored(&org2.request_json),
+            PolicyMutationResponseWire::from_wire(&forged_ack),
         ),
         Err(SyncError::Protocol(_))
     ));

@@ -87,6 +87,16 @@ impl DocumentDekPredecessorBridgeWire {
             "wrappedKey": &self.wrapped_key,
         }
     }
+
+    /// Serializes this bridge to wire JSON and computes its canonical hash in one pass.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if normalization or hashing fails.
+    pub(crate) fn to_json_with_hash(&self) -> Result<(Value, String), SyncError> {
+        let json = self.to_json();
+        let hash = crate::sync::keys::crypto_wire::compute_document_dek_bridge_hash(&json)?;
+        Ok((json, hash))
+    }
 }
 
 /// Wire representation of a sealed document DEK keyring.
@@ -121,6 +131,16 @@ impl DocumentDekKeyringWire {
             "iv": &self.iv,
             "sealed": &self.sealed,
         }
+    }
+
+    /// Serializes this keyring to wire JSON and computes its canonical hash in one pass.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if normalization or hashing fails.
+    pub(crate) fn to_json_with_hash(&self) -> Result<(Value, String), SyncError> {
+        let json = self.to_json();
+        let hash = crate::sync::keys::crypto_wire::compute_document_dek_keyring_hash(&json)?;
+        Ok((json, hash))
     }
 }
 

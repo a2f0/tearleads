@@ -18,8 +18,9 @@ use tearleads_client::repos::tombstone_holds::{
 use tearleads_core::canonical::StringSet;
 
 use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
-use super::known::{list_known_holds, may_answer};
+use super::known::list_known_holds;
 use super::listing::has_refused_move;
+use super::parse::VerifiedDocumentHeadRef;
 use super::places::{
     evidence_of, is_in_recovery, show_in_a_shown_folder, store_evidence, wait_for_next_read_ms,
 };
@@ -28,9 +29,7 @@ use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::document_relink_intent::is_replayable_placement_intent;
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set_helpers::persist_link_set_local_ack;
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::remote_reset::run_sync_savepoint;
 use crate::sync::runner::executor_doc_purge::sync_document_access_metadata;
@@ -114,9 +113,10 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
     document_id: &str,
-    projection: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
+    let projection = head.as_projection();
     run_sync_savepoint(storage, "settle_verified_head", |tx| {
         if forget_deleted_note(tx, app_kind, local_id, document_id)?
             || !document_manifest_is_current(tx, projection)?
@@ -131,7 +131,7 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
             tx,
             local_id,
             document_id,
-            projection,
+            head,
             now_iso,
         )?)
     })
@@ -146,20 +146,17 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
     document_id: &str,
-    head: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     if waits_for_own_move(tx, document_id)? {
         return Ok(false);
     }
-    let folders = head
-        .pointer("/documentManifest/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    if !folders.is_empty() {
+    if head.has_linked_containers() {
+        let known = head.known_holds();
         for hold in list_tombstone_holds_of_document(tx, document_id)? {
-            if may_answer(head, &hold) {
-                decide_hold(tx, &hold, folders, now_iso)?;
+            if known.may_answer(&hold) {
+                decide_hold(tx, &hold, head, now_iso)?;
             }
         }
     }
@@ -171,12 +168,10 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
 fn decide_hold<S: StoragePort + ?Sized>(
     tx: &mut S,
     hold: &ContainerDocumentTombstoneHold,
-    folders: &[Value],
+    head: VerifiedDocumentHeadRef<'_>,
     now_iso: &str,
 ) -> Result<(), RepoError> {
-    let is_named = folders
-        .iter()
-        .any(|folder| folder.as_str() == Some(hold.container_id.as_str()));
+    let is_named = head.links_container(&hold.container_id);
     let evidence = evidence_of(Some(hold));
     let event = if is_named {
         PlacementEvent::HeadNamesFolder
@@ -221,21 +216,19 @@ pub(super) fn count_refused_read<S: StoragePort + ?Sized>(
 /// of one cannot refuse what the server has accepted.
 ///
 /// # Errors
-/// Returns [`SyncError`] if `projection`, the head after the change, does not
+/// Returns [`SyncError`] if `head`, the head after the change, does not
 /// follow the verified one, or if storage fails.
 pub(in crate::sync) fn store_own_link_set<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     document_id: &str,
     linked_ids: &[String],
-    projection: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let manifest = projection
-        .get("documentManifest")
-        .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
-    let manifest_hash = req_field(manifest, "manifestHash", "documentManifest")?;
-    let epoch = ManifestEpoch::of_projection(projection)?;
+    let manifest_hash = head.manifest_hash()?;
+    let epoch = head.manifest_epoch()?;
+    let projection = head.as_projection();
     run_sync_savepoint(storage, "own_link_set", |tx| {
         if !document_manifest_is_current(tx, projection)? {
             return Ok(());
@@ -282,7 +275,8 @@ pub(in crate::sync) fn cached_head_for_sync<S: StoragePort + ?Sized>(
     let Some(head) = exec.verified_doc_projections.get(document_id) else {
         return Ok(None);
     };
-    let is_current = is_held_head_current(storage, exec.default_app_kind(), document_id, head)?;
+    let head_ref = VerifiedDocumentHeadRef::from_verified(head);
+    let is_current = is_held_head_current(storage, exec.default_app_kind(), document_id, head_ref)?;
     Ok(is_current.then(|| head.clone()))
 }
 
@@ -293,18 +287,15 @@ pub(in crate::sync) fn is_held_head_current<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     document_id: &str,
-    head: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    if !document_projection_is_current(storage, head)? {
+    if !document_projection_is_current(storage, head.as_projection())? {
         return Ok(false);
     }
     let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
         return Ok(true);
     };
-    let epoch = head
-        .pointer("/documentManifest/state/epoch")
-        .and_then(Value::as_i64);
-    Ok(!owes_newer_head(storage, &doc, epoch)?)
+    Ok(!owes_newer_head(storage, &doc, head.epoch())?)
 }
 
 /// Whether `doc` owes a read that a head in memory of `held_epoch` cannot pay: a

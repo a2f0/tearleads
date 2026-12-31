@@ -86,18 +86,8 @@ fn a_place_that_was_read_earlier_does_not_let_text_go_to_a_new_one() {
                 .unwrap();
             server.document = other_server.document.clone();
         }
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "syncSetOnline",
-            &json!({ "online": false }),
-        );
-        let online_step = call_ok(
-            &host,
-            &mut state,
-            "syncSetOnline",
-            &json!({ "online": true }),
-        );
+        let _ = crate::test_host::sync_set_online_proto(&host, &mut state, false);
+        let online_step = crate::test_host::sync_set_online_proto(&host, &mut state, true);
         ask_for_sync(
             &host,
             &mut state,
@@ -153,15 +143,12 @@ fn new_note_in_a_new_folder_under_shared_does_not_wait() {
         sent: Vec::new(),
         asked: Vec::new(),
     };
-    let _ = call_ok(
+    crate::test_host::save_user_note_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": NEW_NOTE, "containerId": SUB_ID, "organizationId": ORG_ID,
-            "documentKind": "note", "title": "team note", "text": "shared text",
-            "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        NEW_NOTE,
+        (Some(SUB_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "shared text"),
     );
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 1);
@@ -172,16 +159,15 @@ fn deliver_single_item_crawl(
     state: &mut WasmEngineState,
     crawl_parent: Option<&str>,
     item: &Value,
-) -> Value {
-    let params = crawl_parent.map_or_else(|| json!({}), |pid| json!({ "parentId": pid }));
-    let _ = call_ok(host, state, "syncRequestCrawl", &params);
-    let crawl = call_ok(host, state, "syncStep", &json!({}));
-    let (req_id, _, url, _) = find_http_effect(&crawl).expect("crawl request");
-    assert!(url.ends_with("/containers/parent-lanes/query"));
-    deliver_http_json(
+) -> tearleads_proto::engine::v1::SyncStatus {
+    let _ = crate::test_host::sync_request_crawl_proto(host, state, crawl_parent, None);
+    let crawl = crate::test_host::sync_step_proto(host, state);
+    let http = crate::test_host::find_send_http_effect(&crawl).expect("crawl request");
+    assert!(http.url.ends_with("/containers/parent-lanes/query"));
+    crate::test_host::deliver_http_json_proto(
         host,
         state,
-        req_id,
+        http.request_id,
         200,
         &json!({
             "results": [{

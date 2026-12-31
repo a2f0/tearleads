@@ -25,12 +25,14 @@ use crate::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
 };
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek_wrap::{
     compute_document_dek_keyring_hash, sign_document_content_key_bundle,
 };
 use crate::sync::document_push::DocumentPushOutcome;
-use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
+use crate::sync::document_stale_heal::{StaleHealPushSpec, push_queued_document_updates_with_heal};
 use crate::sync::document_sync_wire::{DocumentPullFrontier, WriterKeyMap};
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlan, MetadataDocumentCreatePlan,
 };
@@ -178,18 +180,12 @@ where
     let mut client = authed_mock_client(&mut http, clock);
     let mut held = HeldProjectionCitations::default();
     let mut keks = known_keks.clone();
-    let outcome = match push_queued_document_updates_with_heal(
-        &mut db,
-        &mut client,
-        &PureRustBulkCrypto,
-        rng,
-        &mut held,
-        "note",
+    let mut ports = SyncLanePorts::new(&mut db, &mut client, &PureRustBulkCrypto, rng, &mut held);
+    let outcome = match push_note_with_heal(
+        &mut ports,
         "local-stale-heal",
-        &document_id,
-        doc_projection.clone(),
         &frontier,
-        0,
+        doc_projection.clone(),
         ctx,
         &mut keks,
     ) {
@@ -352,4 +348,44 @@ pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
         "got {err:?}"
     );
     assert_eq!(dek_log_calls.get(), 1);
+}
+
+pub(super) fn test_pull_frontier(
+    document_id: &str,
+    manifest_hash: &str,
+    target_hash: &str,
+) -> DocumentPullFrontier {
+    DocumentPullFrontier {
+        document_id: document_id.to_owned(),
+        expected_link_set_manifest_hash: manifest_hash.to_owned(),
+        content_key_epoch: 1,
+        expected_target_hash: target_hash.to_owned(),
+        local_version_vector: None,
+        max_page_updates: Some(64),
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    }
+}
+
+pub(super) fn push_note_with_heal<H, K, R>(
+    ports: &mut SyncLanePorts<'_, '_, NativeSqliteConnection, H, PureRustBulkCrypto, K, R>,
+    local_id: &str,
+    frontier: &DocumentPullFrontier,
+    doc_projection: Value,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<DocumentPushOutcome, SyncError>
+where
+    H: tearleads_client::ports::HttpPort + ?Sized,
+    K: tearleads_client::ports::ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let spec = StaleHealPushSpec::new(
+        "note",
+        local_id,
+        DocumentId::new(&frontier.document_id),
+        frontier,
+    );
+    push_queued_document_updates_with_heal(ports, &spec, doc_projection, ctx, known_keks)
 }

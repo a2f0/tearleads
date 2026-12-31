@@ -9,12 +9,12 @@ use tearleads_proto::v1::{ErrorResponse, IdentityKeyPairs};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host_proto::{
-    call_proto_ok, call_proto_result, deliver_http_json_proto, find_send_http_effect,
-    sync_step_proto,
+    call_proto_ok, call_proto_result, deliver_http_json_proto, deliver_http_with_headers_proto,
+    find_send_http_effect, sync_step_proto,
 };
 
-const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
-const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
+pub(crate) const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
+pub(crate) const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
 pub(crate) const CTR_SVC: &str = "tearleads.engine.v1.EngineContainerService";
 pub(crate) const DOC_SVC: &str = "tearleads.engine.v1.EngineDocumentService";
 
@@ -28,7 +28,7 @@ pub(crate) fn rpc_res<Req: tearleads_proto::Message, Resp: tearleads_proto::Mess
     call_proto_result(host, state, &format!("{svc}/{rpc}"), req)
 }
 
-fn status_rpc<Req, Resp>(
+pub(crate) fn status_rpc<Req, Resp>(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
     svc: &str,
@@ -149,21 +149,17 @@ pub(crate) fn sync_set_session_proto(
     token: &str,
     issued_at_ms: u64,
     ws_ticket: Option<&str>,
-) {
-    let _: pb::SyncSetSessionResponse = call_proto_ok(
-        host,
-        state,
-        &format!("{SYNC_SVC}/SyncSetSession"),
-        &pb::SyncSetSessionRequest {
-            user_id: user_id.to_owned(),
-            token: token.to_owned(),
+) -> pb::SyncStatus {
+    let req = pb::SyncSetSessionRequest {
+        user_id: user_id.to_owned(),
+        token: token.to_owned(),
+        issued_at_ms,
+        login_ws_ticket: ws_ticket.map(|t| pb::SyncLoginWsTicket {
+            ticket: t.to_owned(),
             issued_at_ms,
-            login_ws_ticket: ws_ticket.map(|t| pb::SyncLoginWsTicket {
-                ticket: t.to_owned(),
-                issued_at_ms,
-            }),
-        },
-    );
+        }),
+    };
+    crate::test_host_mutations::sync_set_session_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_status_proto(
@@ -198,14 +194,7 @@ pub(crate) fn sync_request_crawl_proto(
         container_id: container_id.map(str::to_owned),
         ..Default::default()
     };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncRequestCrawl",
-        &req,
-        |r: pb::SyncRequestCrawlResponse| r.status,
-    )
+    crate::test_host_mutations::sync_request_crawl_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_on_ws_open_proto(
@@ -295,20 +284,7 @@ pub(crate) fn deliver_http_raw_proto(
     status: u32,
     body: Vec<u8>,
 ) -> pb::SyncStatus {
-    let req = pb::SyncDeliverHttpResponseRequest {
-        request_id,
-        status,
-        headers: Vec::new(),
-        body,
-    };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncDeliverHttpResponse",
-        &req,
-        |r: pb::SyncDeliverHttpResponseResponse| r.status,
-    )
+    deliver_http_with_headers_proto(host, state, request_id, status, &[], body)
 }
 
 pub(crate) fn sync_deliver_http_error_proto(
@@ -322,14 +298,7 @@ pub(crate) fn sync_deliver_http_error_proto(
         message: message.to_owned(),
         response_rejected: false,
     };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncDeliverHttpError",
-        &req,
-        |r: pb::SyncDeliverHttpErrorResponse| r.status,
-    )
+    crate::test_host_mutations::sync_deliver_http_error_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_install_basic_author_proto(

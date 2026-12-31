@@ -5,7 +5,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use serde_json::json;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_proto::engine::v1::{
     IdentityPinProvenance as ProtoPinProvenance, PolicyJournalScope, RemoteOrgWorkflowOperation,
@@ -14,8 +13,7 @@ use tearleads_proto::engine::v1::{
 
 use crate::auth::tests_remote_auth_parse::sample_open_root_identity;
 use crate::containers::tests_remote_container_proto::{HEX64_A, HEX64_B};
-use crate::org::commands_remote_org_local::OrgWorkflowSpec;
-use crate::org::commands_remote_org_parse::{LeaveOrgPayload, parse_extended_org_workflow_spec};
+use crate::org::commands_remote_org_local::{LeaveOrgPayload, OrgWorkflowSpec};
 use crate::org::proto_remote_org::{DecodedRemoteOrgWorkflow, decode_remote_org_workflow_request};
 
 pub(crate) fn org_req(
@@ -386,16 +384,4 @@ fn create_organization_creates_nothing() {
     );
     proto.finalize_replacement = true;
     assert!(decode_remote_org_workflow_request(&proto, None).is_ok());
-
-    let json_err = parse_extended_org_workflow_spec(
-        "createOrganization",
-        &json!({ "userId": "u-1", "replacesOrganizationId": "org-purged" }),
-    )
-    .err()
-    .expect("only a replacement or a store restore can be finished");
-    assert!(
-        json_err.1.contains("requires 'finalizeReplacement'"),
-        "unexpected json error: {}",
-        json_err.1
-    );
 }

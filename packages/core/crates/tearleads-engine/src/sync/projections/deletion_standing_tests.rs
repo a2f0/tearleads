@@ -21,7 +21,9 @@ use crate::sync::deletions::purge_world::{
 use crate::sync::deletions::purge_world_people::people_and_team;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
-use crate::sync::projections::deletion::{FolderDeletions, GroupsNow, ProvenDeletions};
+use crate::sync::projections::deletion::{
+    FolderDeletionProvePorts, FolderDeletions, GroupsNow, ProvenDeletions,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -98,12 +100,19 @@ fn check(
     });
     let mut proven = ProvenDeletions::default();
     let proofs = vec![(SUB.to_owned(), proof.clone())];
+    let clock = FixedClock(1_775_200_000_000);
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut rng = SplitMixRng(0xDE2);
+    let mut held = HeldProjectionCitations::default();
+    let mut del_ports = FolderDeletionProvePorts {
+        storage: &mut world.db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
     let checked = FolderDeletions::new(proofs, UsedHeldCitations::default()).prove(
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &FixedClock(1_775_200_000_000)),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xDE2),
-        &mut HeldProjectionCitations::default(),
+        &mut del_ports,
         &ctx,
         groups.map(|policies| GroupsNow {
             policies,
@@ -111,6 +120,7 @@ fn check(
         }),
         &mut proven,
     );
+    drop(client);
     drop(http);
     (checked.map(|()| proven.without_grant.contains(SUB)), asked)
 }

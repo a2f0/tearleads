@@ -221,14 +221,16 @@ pub(crate) fn share_container_to(
     let plan = build_container_share_plan(
         &PureRustBulkCrypto,
         rng,
-        owner_proj,
-        recipient,
-        &owner.author,
-        &owner.caller_keys(),
-        &tearleads_core::canonical::StringMap::new(),
-        &RecipientCheckpoints::none(),
-        &tearleads_core::canonical::StringMap::new(),
-        signed_at,
+        &crate::sync::mutations::ContainerSharePlanInput {
+            projection: crate::sync::mutations::ContainerProjectionWire::from_wire(owner_proj),
+            recipient,
+            author: &owner.author,
+            caller_keys: &owner.caller_keys(),
+            group_policies: &tearleads_core::canonical::StringMap::new(),
+            checkpoints: &RecipientCheckpoints::none(),
+            known_keks: &tearleads_core::canonical::StringMap::new(),
+            signed_at,
+        },
     )
     .unwrap();
     let prev_bundle = owner_proj["path"]

@@ -22,6 +22,8 @@ use crate::sync::attachments::{
     BlobAttachmentSummaryWire, download_encrypted_blob_bytes, list_document_attachments,
     open_blob_v2_chunks,
 };
+use crate::sync::documents::document_link_set_load::VerifiedLinkSetDocument;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::hex_lower;
 use crate::sync::runner::executor_authz::build_attachment_document_authorization;
 use crate::sync::runner::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -57,12 +59,12 @@ impl LinkedAttachments {
     ///
     /// # Errors
     /// Those of [`check_bindings`].
-    pub(in crate::sync) fn read<S, H, K, C, R>(
+    pub(in crate::sync::documents) fn read<S, H, K, C, R>(
         &mut self,
         ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
         document_id: &str,
         organization_id: &str,
-        document: &Value,
+        document: &VerifiedLinkSetDocument,
         ask_again: bool,
         now_iso: &str,
     ) -> Result<(), SyncError>
@@ -127,7 +129,7 @@ fn check_bindings<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     document_id: &str,
     organization_id: &str,
-    document: &Value,
+    document: &VerifiedLinkSetDocument,
     listed: Vec<BlobAttachmentSummaryWire>,
     now_iso: &str,
 ) -> Result<Vec<BoundAttachment>, SyncError>
@@ -138,12 +140,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let raw_doc = document.as_raw();
     let held = load_signers(ports, organization_id, &listed, now_iso)?;
     let vouched = if held.is_empty() {
         None
     } else {
         Some(VouchedUsers::compared_for_document(
-            document,
+            VerifiedDocumentHeadRef::from_verified(raw_doc),
             organization_id,
             &held,
             ports.exec.group_policies(),
@@ -154,7 +157,7 @@ where
     let mut bound = Vec::with_capacity(listed.len());
     for binding in listed {
         let authorization = build_attachment_document_authorization(
-            document,
+            raw_doc,
             &binding.document_manifest_hash,
             ports.exec.group_policies(),
         )?;

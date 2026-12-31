@@ -2,7 +2,6 @@
 //! `authorizingContainerPaths`, `linkedContainerPublicPaths`, and signed
 //! `contentKeyBundle`) against trusted `WriterKeyIdentity` ML-DSA-87 keys.
 
-use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::SyncError;
@@ -13,20 +12,32 @@ use super::super::projections_verify::verify_content_key_bundle_signature;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
+use super::projection_verify::parse::doc_parse::{
+    OwnedVerifiedDocumentMap, PublicPathEntryWire, bundle_document_id, require_signed_bundle,
+};
+use super::projection_verify::parse::{
+    BundleMapWire, ContainerProjectionWire, DocumentProjectionWire, ManifestBundleWire,
+    ProjectionVerifyTrust,
+};
 use super::projection_verify::{
-    collect_history_by_hash, resolve_signer_pk, verify_container_manifest_path,
-    verify_container_writer_projection_with_memo,
+    resolve_signer_pk, verify_container_manifest_path, verify_container_writer_projection_with_memo,
 };
 use super::projection_verify_doc_chain::{
-    assert_document_head_matches_targets, assert_folders_follow_document_history,
-    assert_served_folders_are_linked, ensure_cited_containers_verified,
-    verify_document_manifest_chain_with_core,
+    DocumentChainVerifyInput, assert_document_head_matches_targets,
+    assert_folders_follow_document_history, assert_served_folders_are_linked,
+    ensure_cited_containers_verified, verify_document_manifest_chain_with_core,
 };
 use super::projection_verify_doc_key::{
     KeyBundleEvidence, cited_folder_hashes, current_document, opening_document,
     verify_content_key_bundle_authority,
 };
-use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
+
+struct VerifiedAuthorizingPaths<'a> {
+    seen_containers: StringSet,
+    cited_hashes: StringMap<String>,
+    history_by_hash: BundleMapWire<'a>,
+}
 
 /// Cryptographically verifies a `DocumentWriterProjection` (`documentManifest`,
 /// `authorizingContainerPaths`, `linkedContainerPublicPaths`, and signed
@@ -37,99 +48,69 @@ use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
 /// duplicate public-path container, organization boundary, or `contentKeyBundle`
 /// signature fails verification.
 pub fn verify_document_writer_projection(
-    doc_projection: &Value,
+    doc_projection: DocumentProjectionWire<'_>,
     signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    verify_document_writer_projection_with_memo(doc_projection, signer_public_keys, group_policies)
-        .map(drop)
+    let trust = ProjectionVerifyTrust {
+        signer_public_keys,
+        group_policies,
+    };
+    verify_document_writer_projection_with_memo(doc_projection, trust).map(drop)
 }
 
 pub(super) fn verify_document_writer_projection_with_memo(
-    doc_projection: &Value,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    doc_projection: DocumentProjectionWire<'_>,
+    trust: ProjectionVerifyTrust<'_>,
 ) -> Result<(StringSet, VerificationMemo), SyncError> {
-    let document_id = req_str(doc_projection, "documentId", "document projection")?;
-    let doc_manifest = doc_projection
-        .get("documentManifest")
-        .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
-    let doc_history = doc_projection
-        .get("documentManifestHistory")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let doc_org_id = doc_manifest
-        .get("state")
-        .and_then(|s| s.get("organizationId"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("documentManifest missing state.organizationId"))?
-        .to_owned();
-
+    let header = doc_projection.parse_header()?;
     let mut memo = VerificationMemo::new();
-    let (seen_containers, cited_hashes, mut history_by_hash) = verify_authorizing_paths(
-        doc_projection,
-        &doc_org_id,
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
-    let served_folders = verify_public_paths(
-        doc_projection,
-        &doc_org_id,
-        seen_containers,
-        cited_hashes,
-        &mut history_by_hash,
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
-    verify_dependency_container_paths(
-        doc_projection,
-        &mut history_by_hash,
-        signer_public_keys,
-        group_policies,
-        &mut memo,
-    )?;
+    let auth = verify_authorizing_paths(doc_projection, header.doc_org_id, trust, &mut memo)?;
+    let (served_folders, mut history_by_hash) =
+        verify_public_paths(doc_projection, header.doc_org_id, auth, trust, &mut memo)?;
+    verify_dependency_container_paths(doc_projection, &mut history_by_hash, trust, &mut memo)?;
 
     let (verified_doc_hashes, cited_folders) = verify_document_manifest_chain_with_core(
-        doc_manifest,
-        document_id,
-        &doc_org_id,
-        doc_history,
+        &DocumentChainVerifyInput {
+            head_bundle: header.doc_manifest,
+            expected_document_id: header.document_id,
+            expected_org_id: header.doc_org_id,
+            doc_history: header.doc_history,
+            since: None,
+        },
         &history_by_hash,
-        signer_public_keys,
-        group_policies,
+        trust,
         &mut memo,
-        None,
     )?;
-    assert_served_folders_are_linked(doc_projection, doc_manifest)?;
-    assert_document_head_matches_targets(doc_projection, doc_manifest)?;
-    let documents = StringMap::from_pairs(
-        std::iter::once(doc_manifest)
-            .chain(doc_history)
-            .filter_map(|manifest| Some((manifest.get("manifestHash")?.as_str()?, manifest)))
+    assert_served_folders_are_linked(doc_projection, header.doc_manifest)?;
+    assert_document_head_matches_targets(doc_projection, header.doc_manifest)?;
+    let documents = OwnedVerifiedDocumentMap::from_verified(StringMap::from_pairs(
+        std::iter::once(header.doc_manifest.as_raw())
+            .chain(header.doc_history.as_slice())
+            .filter_map(|manifest| {
+                Some((
+                    ManifestBundleWire::from_wire(manifest).manifest_hash()?,
+                    manifest,
+                ))
+            })
             .filter(|(hash, _)| verified_doc_hashes.contains(hash))
             .map(|(hash, manifest)| (hash.to_owned(), manifest)),
-    );
-    let bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+    ));
+    let bundle = doc_projection.require_content_key_bundle()?;
     verify_key_bundle_signature(
         bundle,
-        document_id,
-        &doc_org_id,
+        header.document_id,
+        header.doc_org_id,
         &documents,
-        signer_public_keys,
+        trust.signer_public_keys,
     )?;
     let bundle_cited = cited_folder_hashes(bundle)?;
     let bundle_floors: Vec<String> = bundle_cited.iter().map(|&h| h.to_owned()).collect();
     ensure_cited_containers_verified(
         "document content-key bundle",
-        bundle_cited,
+        &bundle_cited,
         &history_by_hash,
-        signer_public_keys,
-        group_policies,
+        trust,
         &mut memo,
     )?;
     let evidence = KeyBundleEvidence {
@@ -138,10 +119,10 @@ pub(super) fn verify_document_writer_projection_with_memo(
             .iter()
             .map(|(hash, node)| (hash.clone(), path_entry_json(node)))
             .collect(),
-        citations: collect_container_event_dependencies(&history_by_hash),
-        organization_id: &doc_org_id,
+        citations: collect_container_event_dependencies(history_by_hash.as_raw_map()),
+        organization_id: header.doc_org_id,
     };
-    verify_content_key_bundle_authority(bundle, &evidence, group_policies)?;
+    verify_content_key_bundle_authority(bundle, &evidence, trust.group_policies)?;
     assert_folders_follow_document_history(
         &served_folders,
         &cited_folders,
@@ -151,58 +132,30 @@ pub(super) fn verify_document_writer_projection_with_memo(
     Ok((verified_doc_hashes, memo))
 }
 
-#[allow(clippy::type_complexity)]
 #[inline(never)]
 fn verify_authorizing_paths<'a>(
-    doc_projection: &'a Value,
+    doc_projection: DocumentProjectionWire<'a>,
     doc_org_id: &str,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    trust: ProjectionVerifyTrust<'_>,
     memo: &mut VerificationMemo,
-) -> Result<
-    (
-        StringSet,
-        StringMap<String>,
-        tearleads_core::canonical::StringMap<&'a Value>,
-    ),
-    SyncError,
-> {
-    let extra_ctr_history = doc_projection
-        .get("documentContainerManifestHistory")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let mut history_by_hash = collect_history_by_hash(extra_ctr_history);
-    let auth_paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            SyncError::protocol("document projection missing authorizingContainerPaths")
-        })?;
+) -> Result<VerifiedAuthorizingPaths<'a>, SyncError> {
+    let extra_ctr_history = doc_projection.extra_container_history();
+    let mut history_by_hash = extra_ctr_history.collect_by_hash();
+    let auth_paths = doc_projection.require_authorizing_paths()?;
     let mut seen_containers = StringSet::new();
     let mut cited_hashes: StringMap<String> = StringMap::new();
-    for auth in auth_paths {
-        verify_container_writer_projection_with_memo(
-            auth,
-            extra_ctr_history,
-            signer_public_keys,
-            group_policies,
-            memo,
-        )?;
-        let path_arr = auth
-            .get("path")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::protocol("authorizing path missing path"))?;
-        for node in path_arr {
-            if let Some(mh) = node.get("manifestHash").and_then(Value::as_str) {
+    for raw_auth in auth_paths.as_slice() {
+        let auth = ContainerProjectionWire::from_wire(raw_auth);
+        verify_container_writer_projection_with_memo(auth, extra_ctr_history, trust, memo)?;
+        let path_slice = auth
+            .require_valid_path()
+            .map_err(|_| SyncError::protocol("authorizing path missing path"))?;
+        for raw_node in path_slice.as_slice() {
+            let node = ManifestBundleWire::from_wire(raw_node);
+            if let Some(mh) = node.manifest_hash() {
                 let _ = history_by_hash.insert(mh.to_owned(), node);
             }
-            if let (Some(cid), Some(mh)) = (
-                node.get("state")
-                    .and_then(|s| s.get("containerId"))
-                    .and_then(Value::as_str),
-                node.get("manifestHash").and_then(Value::as_str),
-            ) {
+            if let Some((cid, mh)) = node.container_id_and_hash() {
                 if let Some(prev_mh) = cited_hashes.get(cid)
                     && prev_mh != mh
                 {
@@ -213,127 +166,73 @@ fn verify_authorizing_paths<'a>(
                 let _ = cited_hashes.insert(cid.to_owned(), mh.to_owned());
             }
         }
-        let leaf_state = path_arr.last().and_then(|b| b.get("state"));
-        if leaf_state
-            .and_then(|s| s.get("organizationId"))
-            .and_then(Value::as_str)
-            != Some(doc_org_id)
-        {
+        let (leaf_org, leaf_cid) = path_slice
+            .last()
+            .map_or((None, None), ManifestBundleWire::state_org_and_container_id);
+        if leaf_org != Some(doc_org_id) {
             return Err(SyncError::crypto(
                 "authorizing container path organization disagrees with document",
             ));
         }
-        if let Some(cid) = leaf_state
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-        {
+        if let Some(cid) = leaf_cid {
             let _ = seen_containers.insert(cid.to_owned());
         }
-        if let Some(keks) = auth.get("containerKeks").and_then(Value::as_array) {
-            for level in keks {
-                if let Some(hist) = level
-                    .get("containerManifestHistory")
-                    .and_then(Value::as_array)
-                {
-                    for b in hist {
-                        if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
-                            let _ = history_by_hash.insert(mh.to_owned(), b);
-                        }
-                    }
-                }
-            }
-        }
+        auth.index_bundles_into(&mut history_by_hash);
     }
-    Ok((seen_containers, cited_hashes, history_by_hash))
+    Ok(VerifiedAuthorizingPaths {
+        seen_containers,
+        cited_hashes,
+        history_by_hash,
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn verify_public_paths<'a>(
-    doc_projection: &'a Value,
+    doc_projection: DocumentProjectionWire<'a>,
     doc_org_id: &str,
-    mut seen_containers: StringSet,
-    mut cited_hashes: StringMap<String>,
-    history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    mut auth: VerifiedAuthorizingPaths<'a>,
+    trust: ProjectionVerifyTrust<'_>,
     memo: &mut VerificationMemo,
-) -> Result<StringMap<String>, SyncError> {
-    let Some(public_paths) = doc_projection
-        .get("linkedContainerPublicPaths")
-        .and_then(Value::as_array)
-    else {
-        return Ok(cited_hashes);
+) -> Result<(StringMap<String>, BundleMapWire<'a>), SyncError> {
+    let Some(public_paths) = doc_projection.linked_public_paths() else {
+        return Ok((auth.cited_hashes, auth.history_by_hash));
     };
-    for entry in public_paths {
-        if let Some(path) = entry.get("path").and_then(Value::as_array) {
-            for b in path {
-                if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
-                    let _ = history_by_hash.insert(mh.to_owned(), b);
-                }
-            }
-        }
-    }
-    for entry in public_paths {
-        let cid = req_str(entry, "containerId", "linkedContainerPublicPaths entry")?;
-        if !seen_containers.insert(cid.to_owned()) {
-            return Err(SyncError::Crypto(format!(
-                "linkedContainerPublicPaths duplicates container {cid}"
-            )));
-        }
+    public_paths.index_paths_into(&mut auth.history_by_hash);
+    for raw_entry in public_paths.as_slice() {
+        let entry = PublicPathEntryWire::from_wire(raw_entry);
         verify_linked_container_public_path(
             entry,
             doc_org_id,
-            &mut cited_hashes,
-            history_by_hash,
-            signer_public_keys,
-            group_policies,
+            &mut auth.seen_containers,
+            &mut auth.cited_hashes,
+            &auth.history_by_hash,
+            trust,
             memo,
         )?;
     }
-    Ok(cited_hashes)
+    Ok((auth.cited_hashes, auth.history_by_hash))
 }
 
 #[inline(never)]
 pub(super) fn verify_dependency_container_paths<'a>(
-    doc_projection: &'a Value,
-    history_by_hash: &mut tearleads_core::canonical::StringMap<&'a Value>,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    doc_projection: DocumentProjectionWire<'a>,
+    history_by_hash: &mut BundleMapWire<'a>,
+    trust: ProjectionVerifyTrust<'_>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
-    let Some(dep_paths) = doc_projection
-        .get("documentManifestContainerPaths")
-        .and_then(Value::as_array)
-    else {
+    let Some(dep_paths) = doc_projection.dependency_container_paths() else {
         return Ok(());
     };
-    for path_val in dep_paths {
-        if let Some(path) = path_val.as_array() {
-            for b in path {
-                if let Some(mh) = b.get("manifestHash").and_then(Value::as_str) {
-                    let _ = history_by_hash.insert(mh.to_owned(), b);
-                }
-            }
-        }
-    }
-    for path_val in dep_paths {
-        let path = path_val.as_array().ok_or_else(|| {
-            SyncError::protocol("documentManifestContainerPaths entry must be array")
-        })?;
+    dep_paths.index_paths_into(history_by_hash);
+    for path_val in dep_paths.as_slice() {
+        let path =
+            super::projection_verify::parse::doc_parse::DependencyPathsWire::parse_entry(path_val)?;
         if !path.is_empty() {
             // Historical `documentManifestContainerPaths` entries are creation-pin
             // evidence bundles (`servedAsCurrent: false` in the TS verifier); current
             // ancestor descent is enforced on `authorizingContainerPaths` and
             // `linkedContainerPublicPaths`.
-            let _ = verify_container_manifest_path(
-                path,
-                history_by_hash,
-                false,
-                signer_public_keys,
-                group_policies,
-                memo,
-            )?;
+            let _ = verify_container_manifest_path(path, history_by_hash, false, trust, memo)?;
         }
     }
     Ok(())
@@ -346,7 +245,7 @@ pub(super) fn verify_dependency_container_paths<'a>(
 /// Returns [`SyncError`] if the bundle is not one that a writer of the document
 /// made for the folders it cites.
 pub(in crate::sync) fn verify_content_key_bundle(
-    bundle: &Value,
+    bundle: ContentKeyBundleWire<'_>,
     document_id: &str,
     evidence: &KeyBundleEvidence<'_>,
     signer_public_keys: &super::super::WriterKeyMap,
@@ -364,13 +263,13 @@ pub(in crate::sync) fn verify_content_key_bundle(
 
 #[inline(never)]
 fn verify_key_bundle_signature(
-    bundle: &Value,
+    bundle: ContentKeyBundleWire<'_>,
     document_id: &str,
     organization_id: &str,
-    documents: &StringMap<&Value>,
+    documents: &OwnedVerifiedDocumentMap<'_>,
     signer_public_keys: &super::super::WriterKeyMap,
 ) -> Result<(), SyncError> {
-    if req_str(bundle, "documentId", "contentKeyBundle")? != document_id {
+    if bundle_document_id(bundle)? != document_id {
         return Err(SyncError::Keying(
             tearleads_core::keying::KeyingRefusal::verification(
                 tearleads_core::keying::KeyingVerificationCode::ObjectMismatch,
@@ -378,62 +277,38 @@ fn verify_key_bundle_signature(
             ),
         ));
     }
-    let signed = bundle
-        .get("signedBundle")
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
+    let signed = require_signed_bundle(bundle)?;
     let _ = current_document(bundle, documents)?;
     let _ = opening_document(signed, documents)?;
-    let bundle_wire = parse_document_content_key_bundle_wire(bundle)?;
+    let bundle_wire = parse_document_content_key_bundle_wire(bundle.as_raw())?;
     let _ = verify_content_key_bundle_signature(
         &bundle_wire,
         resolve_signer_pk(signed, signer_public_keys)?,
         OrganizationId::new(organization_id),
-        Some(ManifestHash::new(req_str(
-            signed,
-            "linkSetManifestHash",
-            "signedBundle",
-        )?)),
+        Some(ManifestHash::new(signed.link_set_manifest_hash()?)),
         false,
     )?;
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn verify_linked_container_public_path(
-    entry: &Value,
+pub(super) fn verify_linked_container_public_path(
+    entry: PublicPathEntryWire<'_>,
     expected_org_id: &str,
+    seen_containers: &mut StringSet,
     cited_hashes: &mut StringMap<String>,
-    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    bundles_by_hash: &BundleMapWire<'_>,
+    trust: ProjectionVerifyTrust<'_>,
     memo: &mut VerificationMemo,
 ) -> Result<(), SyncError> {
-    let cid = req_str(entry, "containerId", "linkedContainerPublicPaths entry")?;
-    let claimed_key_epoch = entry
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::protocol(
-                "linkedContainerPublicPaths entry missing positive containerKeyEpoch",
-            )
-        })?;
-    let path = entry
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty() && a.len() <= MAX_CONTAINER_PATH_LENGTH)
-        .ok_or_else(|| {
-            SyncError::protocol("linkedContainerPublicPaths entry missing valid path")
-        })?;
-    let verified_path = verify_container_manifest_path(
-        path,
-        bundles_by_hash,
-        true,
-        signer_public_keys,
-        group_policies,
-        memo,
-    )?;
+    let cid = entry.require_container_id()?;
+    if !seen_containers.insert(cid.to_owned()) {
+        return Err(SyncError::Crypto(format!(
+            "linkedContainerPublicPaths duplicates container {cid}"
+        )));
+    }
+    let (path, claimed_key_epoch) = entry.parse_path_and_epoch()?;
+    let verified_path = verify_container_manifest_path(path, bundles_by_hash, true, trust, memo)?;
     for node in &verified_path {
         if node.organization_id != expected_org_id {
             return Err(SyncError::Crypto(format!(
@@ -460,8 +335,8 @@ fn verify_linked_container_public_path(
     }
     if claimed_key_epoch != u64::from(leaf.key_epoch) {
         return Err(SyncError::Crypto(format!(
-            "linkedContainerPublicPaths containerKeyEpoch {claimed_key_epoch} disagrees with verified leaf epoch {} for {cid}",
-            leaf.key_epoch
+            "linkedContainerPublicPaths containerKeyEpoch {} disagrees with verified leaf epoch {} for {cid}",
+            claimed_key_epoch, leaf.key_epoch
         )));
     }
     let _ = req_str(&leaf.state, "containerKeyEpochId", "public path leaf")?;

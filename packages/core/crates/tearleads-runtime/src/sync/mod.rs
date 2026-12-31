@@ -1,8 +1,6 @@
 pub(crate) mod intents;
 pub(crate) mod recovery;
 
-#[cfg(test)]
-pub(crate) mod commands_sync;
 pub(crate) mod commands_sync_creds;
 pub(crate) mod proto_sync;
 pub(crate) mod proto_sync_creds;

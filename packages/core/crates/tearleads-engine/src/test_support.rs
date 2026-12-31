@@ -36,7 +36,9 @@ use crate::sync::attachments::{
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::folder_key_currency::FolderPublicKey;
-use crate::sync::held_placements::{note_known_holds, settle_document_by_verified_head};
+use crate::sync::held_placements::{
+    VerifiedDocumentHeadRef, note_known_holds, settle_document_by_verified_head,
+};
 use crate::sync::hex_lower;
 
 #[path = "test_support_attachments.rs"]
@@ -45,7 +47,8 @@ mod attachments;
 mod identity;
 
 pub(crate) use self::attachments::{
-    AttachmentPlace, blob_kek_targets_json, build_signed_attachment_summary_json,
+    AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,
+    build_signed_attachment_summary_json,
 };
 pub(crate) use self::identity::{
     test_signed_root_identity_json, test_signed_root_identity_pop, test_signed_user_identity_json,
@@ -387,7 +390,8 @@ pub(crate) fn read_document_head(
     let known = list_tombstone_holds_of_document(db, document_id).unwrap();
     note_known_holds(&mut head, &known);
     let id = document_id;
-    let _ = settle_document_by_verified_head(db, app_kind, &local_id, id, &head, now).unwrap();
+    let head = VerifiedDocumentHeadRef::from_verified(&head);
+    let _ = settle_document_by_verified_head(db, app_kind, &local_id, id, head, now).unwrap();
 }
 
 /// Registration has just signed the root, so this device trusts it at once.

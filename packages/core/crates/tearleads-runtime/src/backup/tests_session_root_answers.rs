@@ -13,11 +13,12 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_proto::engine::v1::{
     GetOrganizationRootRequest, GetOrganizationRootResponse, RemoteSyncStateReplacement,
+    SyncStatus, host_effect::Effect,
 };
 
 use crate::WasmEngineState;
 use crate::auth::commands_session_root::get_organization_root_core;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{setup_sync, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::RootKeys;
 use crate::auth::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
@@ -32,53 +33,38 @@ use crate::sync::tests_live_sync::{
     DEV_ID, ORG_ID as LIVE_ORG, USER_ID, acknowledge_open_ws, setup_authed_engine,
     start_authed_engine,
 };
-use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, deliver_http_json, find_http_effect, know_founder,
-};
-use crate::test_host::NativeCallbackHost;
+use crate::sync::tests_live_sync_fixtures::{LiveActor, find_http_effect, know_founder};
+use crate::test_host::{self, NativeCallbackHost};
 
 const ORIGIN: &str = "https://api.example";
 const USER: &str = "u-1";
 /// The user's personal organization: its id is derived from `ROOT`.
 const ORG: &str = "401c6dfa-0072-4f03-b8ea-af33d7e612b0";
-/// What replaces it after a purge: the id is derived from `NEW_ROOT`.
-const NEW_ORG: &str = "7fa328ff-0ec2-40e0-8484-c165ff3fe660";
-/// Another one that the user founded. Its id is random.
-const CLUB: &str = "22222222-2222-4222-8222-222222222222";
 const ROOT: &str = "33333333-3333-4333-8333-333333333333";
-const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
-pub(crate) const SHARED: &str = "77777777-7777-4777-8777-777777777777";
-pub(crate) const BOBS_ORG: &str = "org-founded-by-bob";
 const NOW: &str = "2026-04-02T12:00:00.000Z";
-const CLAIM_TOKEN: &str = "claim-session-root-0123456789abcdef";
 
 /// Signs in; the server names `served_root`. Returns what the page is told.
 fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: &str) -> Value {
+    const CLAIM_TOKEN: &str = "claim-session-root-0123456789abcdef";
     let keys = RootKeys::new();
-    let started = call_ok(
+    let fp = keys.open_identity(host, state);
+    let mut req =
+        test_host::auth_op_req(tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Login);
+    req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    req.install_session = Some(true);
+    req.sign_in_only = true;
+    req.use_open_root_identity = true;
+    req.root_signing_key_fingerprint = Some(fp);
+    let started = test_host::remote_auth_proto(host, state, &req);
+    let verifying = test_host::deliver_http_json_proto(
         host,
         state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": CLAIM_TOKEN,
-            "installSession": true,
-            "signInOnly": true,
-            "signingPublicKeyBase64": keys.verify,
-            "signingSecretKeyBase64": keys.sign,
-            "recoveryPublicKeyBase64": keys.encap,
-            "recoverySecretKeyBase64": keys.decap,
-        }),
-    );
-    let verifying = deliver_json(
-        host,
-        state,
-        first_http(&started).0,
+        test_host::find_proto_http(&started).unwrap().0,
         200,
         &json!({ "challenge": "a".repeat(64) }),
     );
-    let (verify, _, _, _) = first_http(&verifying);
-    let done = deliver_json(
+    let (verify, _, _, _) = test_host::find_proto_http(&verifying).unwrap();
+    let done = test_host::deliver_http_json_proto(
         host,
         state,
         verify,
@@ -88,8 +74,10 @@ fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: 
             "organizationId": ORG, "rootContainerId": served_root, "isRoot": false
         }),
     );
-    let wf_id = done["lastWorkflowResult"]["requestId"].as_u64().unwrap();
-    crate::test_host::take_remote_data_proto(host, state, wf_id, CLAIM_TOKEN)
+    let wf_id = test_host::last_remote_workflow_result(&done)
+        .request_id
+        .unwrap();
+    test_host::take_remote_data_proto(host, state, wf_id, CLAIM_TOKEN)
 }
 
 fn bound_root(state: &WasmEngineState) -> Option<&str> {
@@ -181,6 +169,12 @@ fn a_page_without_a_session_gets_only_the_personal_root() {
     assert_eq!(without_session(NEW_ORG, NEW_ROOT), None);
 }
 
+/// Another organization that the user founded. Its id is random.
+const CLUB: &str = "22222222-2222-4222-8222-222222222222";
+/// What replaces `ORG` after a purge: its id is derived from `NEW_ROOT`.
+const NEW_ORG: &str = "7fa328ff-0ec2-40e0-8484-c165ff3fe660";
+const NEW_ROOT: &str = "55555555-5555-4555-8555-555555555555";
+
 #[test]
 fn a_replaced_organization_takes_its_root_with_it() {
     let (host, mut state) = setup_sync(true);
@@ -213,6 +207,9 @@ fn a_replaced_organization_takes_its_root_with_it() {
         Some(NEW_ROOT)
     );
 }
+
+pub(crate) const SHARED: &str = "77777777-7777-4777-8777-777777777777";
+pub(crate) const BOBS_ORG: &str = "org-founded-by-bob";
 
 /// Bob founded `BOBS_ORG`; the user is signed in to `declared`.
 pub(crate) fn engine_that_lists_bobs_root(
@@ -277,10 +274,13 @@ fn a_listed_root_is_verified_before_the_user_switches_to_it() {
 }
 
 /// Ends the request in `step` without an answer, as a dead connection does.
-fn lose_connection(host: &NativeCallbackHost, state: &mut WasmEngineState, step: &Value) -> Value {
+fn lose_connection(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    step: &Value,
+) -> SyncStatus {
     let (request_id, _, _, _) = find_http_effect(step).unwrap();
-    let lost = json!({ "requestId": request_id, "message": "Failed to fetch" });
-    call_ok(host, state, "syncDeliverHttpError", &lost)
+    test_host::sync_deliver_http_error_proto(host, state, request_id, "Failed to fetch")
 }
 
 /// Whether Bob's root is asked for without any time passing. A reconnect has
@@ -288,21 +288,26 @@ fn lose_connection(host: &NativeCallbackHost, state: &mut WasmEngineState, step:
 fn checks_bobs_root(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    mut step: Value,
+    mut step: SyncStatus,
 ) -> bool {
     for _ in 0..10 {
-        let effects = step["effects"].as_array().cloned().unwrap_or_default();
-        if effects.iter().any(|effect| {
-            find_http_effect(&json!({ "effects": [effect] }))
-                .is_some_and(|(_, _, _, asked)| asked.to_string().contains(SHARED))
+        if step.effects.iter().any(|e| match &e.effect {
+            Some(Effect::SendHttp(h)) => test_host::decode_send_http_body(h)
+                .to_string()
+                .contains(SHARED),
+            _ => false,
         }) {
             return true;
         }
-        step = match find_http_effect(&step) {
-            Some((id, _, _, _)) => {
-                deliver_http_json(host, state, id, 503, &json!({ "error": "later" }))
-            }
-            None => call_ok(host, state, "syncStep", &json!({})),
+        step = match test_host::find_send_http_effect(&step) {
+            Some(h) => test_host::deliver_http_json_proto(
+                host,
+                state,
+                h.request_id,
+                503,
+                &json!({ "error": "later" }),
+            ),
+            None => test_host::sync_step_proto(host, state),
         };
     }
     false
@@ -344,15 +349,17 @@ fn a_check_without_a_verdict_is_repeated_by_itself() {
         let mut step = replay_step(&host, &mut state);
         // Ten minutes without a usable answer.
         for _ in 0..10 {
-            let failed = match &fault {
-                Some((status, body)) => answer_projection(&host, &mut state, &step, *status, body),
-                None => lose_connection(&host, &mut state, &step),
-            };
-            assert_eq!(failed["lastLaneErrors"], json!({}), "{fault:?}");
-            let early = call_ok(&host, &mut state, "syncStep", &json!({}));
+            if let Some((status, body)) = &fault {
+                let failed = answer_projection(&host, &mut state, &step, *status, body);
+                assert_eq!(failed["lastLaneErrors"], json!({}), "{fault:?}");
+            } else {
+                let failed = lose_connection(&host, &mut state, &step);
+                assert!(failed.last_lane_errors.is_empty(), "{fault:?}");
+            }
+            let early = sync_step_json(&host, &mut state);
             assert_eq!(find_http_effect(&early), None, "{fault:?}: it waits");
             host.advance_ms(60_000);
-            step = call_ok(&host, &mut state, "syncStep", &json!({}));
+            step = sync_step_json(&host, &mut state);
         }
         let _ = answer_projection(&host, &mut state, &step, 200, &batch);
         assert_eq!(root_of_bobs_org(&host, None).as_deref(), Some(SHARED));
@@ -367,10 +374,8 @@ fn a_reconnect_or_a_switch_repeats_a_lost_check_at_once() {
         let _ = lose_connection(&host, &mut state, &step);
         assert_eq!(selected_root(&host, &state), None);
         if reconnects {
-            let offline = json!({ "online": false });
-            let _ = call_ok(&host, &mut state, "syncSetOnline", &offline);
-            let online = json!({ "online": true });
-            let back = call_ok(&host, &mut state, "syncSetOnline", &online);
+            let _ = test_host::sync_set_online_proto(&host, &mut state, false);
+            let back = test_host::sync_set_online_proto(&host, &mut state, true);
             assert!(checks_bobs_root(&host, &mut state, back));
         } else {
             switch_to_bobs_org(&host, &mut state, &founder);
@@ -391,7 +396,8 @@ fn a_lost_check_does_not_hold_up_the_rest_of_its_lane() {
     let batch = root_batch(&host, "org-that-comes-later", other, &founder);
     let step = replay_step(&host, &mut state);
     let next = lose_connection(&host, &mut state, &step);
-    let _ = answer_projection(&host, &mut state, &next, 200, &batch);
+    let req_id = test_host::find_send_http_effect(&next).unwrap().request_id;
+    let _ = test_host::deliver_http_json_proto(&host, &mut state, req_id, 200, &batch);
     let known = ask_root_for(&host, "org-that-comes-later", None).root_container_id;
     assert_eq!(known.as_deref(), Some(other));
 }

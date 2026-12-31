@@ -37,7 +37,7 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, empty_sync_ok_response, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_for_container, call_ok,
+    DocProjectionFixture, LiveActor, build_doc_projection_for_container,
 };
 use crate::test_host::{
     NativeCallbackHost, apply_session_edit_proto, apply_session_edit_req,
@@ -70,17 +70,19 @@ impl PurgeFixture {
             served,
             valid_proof,
         };
-        let _ = fixture.ok(
-            "upsertContainer",
-            &json!({ "id": CTR_ID, "organizationId": ORG_ID, "displayName": "Notes" }),
+        crate::test_host::upsert_container_proto(
+            &fixture.host,
+            &mut fixture.state,
+            CTR_ID,
+            ORG_ID,
+            Some("Notes"),
         );
-        let _ = fixture.ok(
-            "saveDocument",
-            &json!({
-                "appKind": "documents", "localId": NOTE, "documentId": DOC_ID,
-                "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
-                "title": initial_text, "text": initial_text, "runtimePeerSeed": RUNTIME_SEED,
-            }),
+        crate::test_host::save_doc_proto(
+            &fixture.host,
+            &mut fixture.state,
+            NOTE,
+            (Some(DOC_ID), Some(CTR_ID), Some(ORG_ID)),
+            (RUNTIME_SEED, initial_text),
         );
         let proj = fixture.served.projection.clone();
         fixture.drive_doc_sync_proto(&|path, body| {
@@ -115,10 +117,6 @@ impl PurgeFixture {
         assert_eq!(opened.text, initial_text);
         assert!(!opened.unsaved_local_edits);
         fixture
-    }
-
-    fn ok(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
     }
 
     fn open_session(&mut self) -> DocumentSessionSnapshot {

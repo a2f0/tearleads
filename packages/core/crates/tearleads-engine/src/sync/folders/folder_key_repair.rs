@@ -10,7 +10,9 @@ use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::step_http::run_step_machine_blocking_with_recite_tape;
+use crate::sync::trust::parse::trust_projection_parse::VerifiedPaths;
 use crate::sync::trust::people_with_newer_keys::MAX_WORKFLOW_HTTP_STEPS;
 
 impl<S, H, K, C, R> MutationPorts<'_, '_, S, H, K, C, R>
@@ -34,14 +36,15 @@ where
         now_iso: &str,
     ) -> Result<Value, SyncError> {
         let now_ms = self.client.answered_at_ms();
-        let people = self
-            .exec
-            .people_to_read(self.storage, [&projection], now_ms)?;
+        let proj_ref = VerifiedContainerProjectionRef::from_verified(&projection);
+        let people =
+            self.exec
+                .people_to_read(self.storage, VerifiedPaths::Folder(proj_ref), now_ms)?;
         match StaleLevels::of(self.storage, &projection, self.exec.group_policies()) {
             Ok(stale)
                 if people.is_empty()
                     && stale.container_ids.is_empty()
-                    && self.exec.folder_keys_owed_to_people(&projection).is_empty() =>
+                    && self.exec.folder_keys_owed_to_people(proj_ref).is_empty() =>
             {
                 return Ok(projection);
             }

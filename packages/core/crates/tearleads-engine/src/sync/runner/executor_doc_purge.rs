@@ -34,7 +34,9 @@ use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::author::{AccessEventSignInput, sign_access_event};
 use crate::sync::mutations::wire_types::is_already_purged_or_missing_doc_error;
-use crate::sync::placements::held_placements::{decide_places_by_head, forget_deleted_note};
+use crate::sync::placements::held_placements::{
+    VerifiedDocumentHeadRef, decide_places_by_head, forget_deleted_note,
+};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::runner::executor_doc_adopt_move::{
@@ -214,7 +216,8 @@ pub(in crate::sync) fn show_where_head_names<S: StoragePort + ?Sized>(
             return Ok(());
         }
         store_links_of_head(tx, local_id, document_id, doc_projection, now_iso)?;
-        let _ = decide_places_by_head(tx, local_id, document_id, doc_projection, now_iso)?;
+        let head = VerifiedDocumentHeadRef::from_verified(doc_projection);
+        let _ = decide_places_by_head(tx, local_id, document_id, head, now_iso)?;
         Ok(())
     })
 }
@@ -296,7 +299,9 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let links = expected.split_links(doc_projection)?;
+    let links = expected.split_links(
+        &crate::sync::deletions::purge_parse::parse_doc_placement_view(doc_projection)?,
+    );
     if links.inside.len() != 1 || !links.outside.is_empty() {
         show_where_head_names(
             storage,

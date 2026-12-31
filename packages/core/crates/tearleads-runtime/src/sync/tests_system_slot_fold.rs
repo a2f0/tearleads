@@ -7,7 +7,6 @@
 
 use std::collections::VecDeque;
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, upsert_container, upsert_verified_session_root,
@@ -41,7 +40,7 @@ use crate::sync::intents::sync_intent_reconcile::tests::{QueueHttp, seed_create_
 use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -150,17 +149,12 @@ fn seed_local_copy_with_doc(
     }
     let saved_sync = state.sync.take();
     let doc_org = (!local_org.is_empty()).then_some(local_org);
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "localId": doc_local_id,
-            "containerId": LOCAL_CONTACTS_ID,
-            "organizationId": doc_org,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "Alice Example",
-        }),
+        doc_local_id,
+        (None, Some(LOCAL_CONTACTS_ID), doc_org),
+        (RUNTIME_SEED, "Alice Example"),
     );
     state.sync = saved_sync;
 }
@@ -177,7 +171,7 @@ fn drive_reconcile_projection_fetch(
         .unwrap()
         .engine
         .request_local_intents_replay();
-    let st1 = call_ok(host, state, "syncStep", &json!({}));
+    let st1 = sync_step_json(host, state);
     let (req_id, method, url, _) = find_http_effect(&st1)
         .unwrap_or_else(|| panic!("case {label}: expected projection fetch, got {st1}"));
     assert_eq!(method, "POST", "case {label}");

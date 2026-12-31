@@ -8,7 +8,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::engine::v1 as pb;
 
 use crate::auth::enrollment_retry::EnrollmentRetry;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_org_removed_device::{go_live, live_key_epoch};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, new_install,
@@ -23,6 +23,7 @@ pub(crate) const LIST: &str = "/auth/device-states/";
 pub(crate) const KEYS: &str = "/auth/device-state/keys";
 pub(crate) const CHANGE: &str = "/auth/device-state";
 pub(crate) const NOTHING: [&str; 0] = [];
+const SIGN_IN_CLAIM_TOKEN: &str = "a-token-for-this-sign-in";
 /// What the server says to anything about folders.
 pub(crate) const CROWDED: Option<(&str, Fault)> = Some(("/containers/", Fault::Answer(503)));
 
@@ -81,25 +82,31 @@ impl World {
         }
     }
 
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.laptop.host, &mut self.laptop.state, method, params)
+    pub(crate) fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.laptop.host, &mut self.laptop.state)
     }
 
-    pub(crate) fn offer(&self) -> Value {
-        json!({
-            "operation": "login",
-            "claimToken": "a-token-for-this-sign-in",
-            "addDevice": true,
-            "signingPublicKeyBase64": self.keys.verify,
-            "signingSecretKeyBase64": self.keys.sign,
-            "recoveryPublicKeyBase64": self.keys.encap,
-            "recoverySecretKeyBase64": self.keys.decap,
-        })
+    pub(crate) fn login_req(&mut self) -> pb::RemoteAuthWorkflowRequest {
+        let fp = self
+            .keys
+            .open_identity(&self.laptop.host, &mut self.laptop.state);
+        let mut req = crate::test_host::auth_op_req(pb::RemoteAuthWorkflowOperation::Login);
+        req.claim_token = Some(SIGN_IN_CLAIM_TOKEN.to_owned());
+        req.add_device = true;
+        req.use_open_root_identity = true;
+        req.root_signing_key_fingerprint = Some(fp);
+        req
+    }
+
+    pub(crate) fn start_login_req(&mut self, req: &pb::RemoteAuthWorkflowRequest) -> Value {
+        let status =
+            crate::test_host::remote_auth_proto(&self.laptop.host, &mut self.laptop.state, req);
+        crate::test_host::proto_status_to_test_json(&status)
     }
 
     pub(crate) fn start_sign_in(&mut self) -> Value {
-        let asked = self.offer();
-        self.call("remoteAuthWorkflow", &asked)
+        let req = self.login_req();
+        self.start_login_req(&req)
     }
 
     /// Answers what `status` asks for, and what follows from it.
@@ -143,7 +150,8 @@ impl World {
                 }
                 Some((_, Fault::Lost)) => {
                     let _ = serve_request(&mut self.server, &status, request.id);
-                    deliver_network_drop(host, state, request.id)
+                    let dropped = deliver_network_drop(host, state, request.id);
+                    crate::test_host::proto_status_to_test_json(&dropped)
                 }
                 Some((_, Fault::UnknownKey)) => {
                     let unknown = json!({ "error": "Unknown fingerprint" });
@@ -217,7 +225,7 @@ impl World {
     /// Lets `ms` pass, and answers what the engine does by itself then.
     pub(crate) fn wait(&mut self, ms: u64, fault: Option<(&str, Fault)>) -> Ended {
         self.laptop.host.advance_ms(ms);
-        let status = self.call("syncStep", &json!({}));
+        let status = self.sync_step();
         self.run(status, fault)
     }
 
@@ -305,9 +313,9 @@ fn a_sign_in_stands_and_the_engine_adds_the_install_later() {
 #[test]
 fn a_sign_in_can_leave_the_devices_alone() {
     let mut world = World::new();
-    let mut asked = world.offer();
-    asked["signInOnly"] = json!(true);
-    let started = world.call("remoteAuthWorkflow", &asked);
+    let mut req = world.login_req();
+    req.sign_in_only = true;
+    let started = world.start_login_req(&req);
     let done = world.run(started, None);
     assert_eq!(done.result["ok"], true, "{}", done.result);
     assert_eq!(done.paths, ["/auth/challenge", "/auth/verify"]);
@@ -373,9 +381,9 @@ fn a_sign_in_after_a_registration_does_not_look_for_its_device() {
     let mut world = World::new();
     let _ = world.sign_in(None);
     world.expect_added();
-    let mut asked = world.offer();
-    asked["challengeHex"] = json!("a".repeat(64));
-    let started = world.call("remoteAuthWorkflow", &asked);
+    let mut req = world.login_req();
+    req.challenge_hex = Some("a".repeat(64));
+    let started = world.start_login_req(&req);
     let done = world.run(started, None);
     assert_eq!(done.result["ok"], true, "{}", done.result);
     let listed = done.paths.iter().filter(|path| at(path, LIST)).count();
@@ -402,12 +410,11 @@ fn a_sign_in_as_the_device_keeps_the_trust_that_the_root_key_got() {
     let done = world.sign_in(Some(("/auth/verify", Fault::Trusts)));
     assert_eq!(done.result["ok"], true, "{}", done.result);
     let workflow_id = done.result["requestId"].as_u64().unwrap();
-    let offer = world.offer();
     let claimed_data = crate::test_host::take_remote_data_proto(
         &world.laptop.host,
         &mut world.laptop.state,
         workflow_id,
-        offer["claimToken"].as_str().unwrap(),
+        SIGN_IN_CLAIM_TOKEN,
     );
     assert_eq!(claimed_data["twoFactorDeviceToken"], "trust-1");
     assert_eq!(world.trusted, 1);
@@ -501,12 +508,12 @@ fn a_sign_out_ends_the_tries() {
         let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
         if is_sending {
             world.laptop.host.advance_ms(5_000);
-            let status = world.call("syncStep", &json!({}));
+            let status = world.sync_step();
             assert!(pending(&status).unwrap().url.contains(LIST));
         }
-        let left = world.call("syncLogout", &json!({}));
+        let left = crate::test_host::sync_logout_proto(&world.laptop.host, &mut world.laptop.state);
         assert!(!world.is_open());
-        assert!(left["lastWorkflowResult"].is_null(), "{left}");
+        assert!(left.last_workflow_result.is_none(), "{left:?}");
         assert_eq!(world.stored(), None);
     }
 }
@@ -516,28 +523,40 @@ fn a_lost_network_puts_the_try_off_until_it_is_back() {
     let mut world = World::new();
     let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
     world.laptop.host.advance_ms(5_000);
-    let status = world.call("syncStep", &json!({}));
+    let status = world.sync_step();
     assert!(pending(&status).unwrap().url.contains(LIST));
 
-    let offline = world.call("syncSetOnline", &json!({ "online": false }));
-    assert!(offline["lastWorkflowResult"].is_null(), "{offline}");
+    let offline =
+        crate::test_host::sync_set_online_proto(&world.laptop.host, &mut world.laptop.state, false);
+    assert_eq!(offline.last_workflow_result, None, "{offline:?}");
     assert_eq!(world.wait(60_000, None).paths, NOTHING);
-    let online = world.call("syncSetOnline", &json!({ "online": true }));
-    let _ = world.run(online, None);
+    let online =
+        crate::test_host::sync_set_online_proto(&world.laptop.host, &mut world.laptop.state, true);
+    world.drain_proto(&online, None);
     world.expect_added();
 }
 
 #[test]
 fn the_network_or_a_person_can_end_the_wait() {
-    for ask in ["syncSetOnline", "syncRequestCrawl"] {
+    for is_online_toggle in [true, false] {
         let mut world = World::new();
         let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
-        if ask == "syncSetOnline" {
-            let _ = world.call(ask, &json!({ "online": false }));
-        }
-        let status = world.call(ask, &json!({ "online": true, "resetBackoff": true }));
+        let status = if is_online_toggle {
+            let _ = crate::test_host::sync_set_online_proto(
+                &world.laptop.host,
+                &mut world.laptop.state,
+                false,
+            );
+            crate::test_host::sync_set_online_proto(
+                &world.laptop.host,
+                &mut world.laptop.state,
+                true,
+            )
+        } else {
+            crate::test_host::sync_reset_crawl_proto(&world.laptop.host, &mut world.laptop.state)
+        };
         // It also asks for the folders, which this server does not have.
-        let _ = world.run(status, CROWDED);
+        world.drain_proto(&status, CROWDED);
         let _ = world.wait(0, CROWDED);
         world.expect_added();
     }

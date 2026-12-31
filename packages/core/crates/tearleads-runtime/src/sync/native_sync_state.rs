@@ -73,7 +73,7 @@ mod tests {
     fn retry_cooldown_beyond_remaining_budget_is_not_runnable() {
         let host = NativeCallbackHost::open_memory().expect("open");
         let mut state = WasmEngineState::new();
-        crate::commands::migrate_schema_core(&host, &mut state).expect("migrate");
+        crate::proto_system::migrate_schema_core(&host, &mut state).expect("migrate");
         let mut rt = WasmSyncRuntime::new(SyncEngineConfig {
             api_origin: "https://api.example.com".to_owned(),
             app_kind: "documents".to_owned(),

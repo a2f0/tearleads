@@ -12,7 +12,7 @@ use super::author::{
     SignedAccessEventResult, derive_container_manifest_from_state, sign_access_event,
 };
 use super::plan_create::ContainerCreatePlan;
-use super::plan_helpers::build_speculative_kek_level;
+use super::plan_helpers::{SpeculativeKekLevelInput, build_speculative_kek_level};
 use super::wire_types::ContainerMutationPlanHead;
 
 pub(super) struct CreateSignSpec<'a> {
@@ -115,17 +115,17 @@ pub(super) fn assemble_create_plan(
         "manifestHash": &parts.derived.manifest_hash,
         "state": &parts.derived.state,
     };
-    let next_kek = build_speculative_kek_level(
-        &parts.container_id,
-        &parts.derived.manifest_hash,
-        &parts.key_epoch,
-        1,
-        &parts.container_key_epoch_id,
-        parts.parent_key_epoch_id.as_deref(),
-        None,
-        &parts.wraps,
-        &[],
-    )?;
+    let next_kek = build_speculative_kek_level(&SpeculativeKekLevelInput {
+        container_id: &parts.container_id,
+        manifest_hash: &parts.derived.manifest_hash,
+        key_epoch: &parts.key_epoch,
+        key_epoch_num: 1,
+        key_epoch_id: &parts.container_key_epoch_id,
+        parent_key_epoch_id: parts.parent_key_epoch_id.as_deref(),
+        keyring: None,
+        wraps: &parts.wraps,
+        history: &[],
+    })?;
     let (mut path, mut keks) = (parts.ancestor_path.to_vec(), parts.ancestor_keks.to_vec());
     path.push(next_bundle);
     keks.push(next_kek);

@@ -18,9 +18,9 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    build_container_rekey_plan, build_container_share_plan, fetch_single_container_projection,
-    parse_and_verify_container_mutation_ack, persist_acknowledged_container_mutations_atomically,
-    rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
+    VerifiedWriterProjection, build_container_rekey_plan, build_container_share_plan,
+    fetch_single_container_projection, parse_and_verify_container_mutation_ack,
+    persist_acknowledged_container_mutations_atomically,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -291,9 +291,10 @@ where
     R: RngPort + ?Sized,
 {
     let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
-    let mut targets: Vec<(usize, String, String, Value)> = Vec::with_capacity(grants.len());
+    let mut targets: Vec<(usize, String, String, VerifiedWriterProjection)> =
+        Vec::with_capacity(grants.len());
     for grant in grants {
-        let proj = current_container_projection(
+        let raw_proj = current_container_projection(
             remat.storage,
             remat.sync_client,
             remat.held,
@@ -301,10 +302,8 @@ where
             &grant.container_id,
             &verify_ctx,
         )?;
-        let depth = proj
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
+        let proj = VerifiedWriterProjection::accept(remat.storage, &verify_ctx, raw_proj)?;
+        let depth = proj.path_depth();
         targets.push((
             depth,
             grant.container_id.clone(),
@@ -318,29 +317,34 @@ where
 
     let checkpoints = verify_ctx.load_checkpoints(remat.storage)?;
     let mut temp_keks = remat.known_keks.clone();
-    let mut authored_paths: Vec<Value> = Vec::with_capacity(targets.len());
+    let mut authored_paths: Vec<VerifiedWriterProjection> = Vec::with_capacity(targets.len());
     let mut planned: Vec<PlannedRematMutation> = Vec::with_capacity(targets.len());
     let mut requests: Vec<Value> = Vec::with_capacity(targets.len());
 
     for (_, cid, access_level, served_proj) in targets {
-        let proj = rebase_on_deepest_ancestor(&served_proj, &authored_paths).unwrap_or(served_proj);
+        let proj = served_proj.rebased_on(&authored_paths);
         if next_policy_ref.key_epoch == prev_key_epoch {
+            let recipient = ContainerShareRecipient::Group {
+                policy: next_policy_ref,
+                access_level: &access_level,
+            };
             let plan = build_container_share_plan(
                 crypto,
                 rng,
-                &proj,
-                &ContainerShareRecipient::Group {
-                    policy: next_policy_ref,
-                    access_level: &access_level,
+                &crate::sync::mutations::ContainerSharePlanInput {
+                    projection: crate::sync::mutations::ContainerProjectionWire::from_wire(
+                        proj.as_value(),
+                    ),
+                    recipient: &recipient,
+                    author: remat.mutation_ctx.author,
+                    caller_keys: remat.mutation_ctx.caller_keys,
+                    group_policies: merged_policies,
+                    checkpoints: &checkpoints,
+                    known_keks: &temp_keks,
+                    signed_at: remat.mutation_ctx.now_iso,
                 },
-                remat.mutation_ctx.author,
-                remat.mutation_ctx.caller_keys,
-                merged_policies,
-                &checkpoints,
-                &temp_keks,
-                remat.mutation_ctx.now_iso,
             )?;
-            let spec_proj = speculative_share_projection(&proj, &plan.head)?;
+            let spec_proj = proj.with_share_applied(&plan.head)?;
             authored_paths.push(spec_proj);
             requests.push(plan.request);
             planned.push(PlannedRematMutation {
@@ -353,7 +357,7 @@ where
                 crypto,
                 rng,
                 &ContainerRotationPlanInput {
-                    projection: &proj,
+                    projection: proj.as_value(),
                     keyring_entries_override: None,
                     author: remat.mutation_ctx.author,
                     caller_keys: remat.mutation_ctx.caller_keys,
@@ -368,7 +372,7 @@ where
                 plan.container_key_epoch_id.clone(),
                 plan.container_kek.clone(),
             );
-            authored_paths.push(plan.writer_projection);
+            authored_paths.push(VerifiedWriterProjection::from_rotation_plan(&plan));
             requests.push(plan.request);
             planned.push(PlannedRematMutation {
                 container_id: cid,
@@ -378,44 +382,6 @@ where
         }
     }
     Ok((planned, requests))
-}
-
-fn speculative_share_projection(
-    previous_projection: &Value,
-    head: &ContainerMutationPlanHead,
-) -> Result<Value, SeedError> {
-    let prev_kek = previous_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .ok_or_else(|| SyncError::protocol("projection missing leaf containerKek"))?;
-    let ep_u64 = prev_kek
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpoch"))?;
-    let key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::protocol("leaf containerKeyEpoch exceeds u32"))?;
-    let key_epoch_id = prev_kek
-        .get("containerKeyEpochId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpochId"))?;
-    let mut spec = speculative_projection_from_rotation_plan(
-        previous_projection,
-        head,
-        key_epoch,
-        key_epoch_id,
-        None,
-    )?;
-    if let Some(prev_kr) = &head.previous_keyring
-        && let Some(leaf_kek) = spec
-            .get_mut("containerKeks")
-            .and_then(Value::as_array_mut)
-            .and_then(|arr| arr.last_mut())
-            .and_then(Value::as_object_mut)
-    {
-        let _ = leaf_kek.insert("keyring".to_owned(), prev_kr.clone());
-    }
-    Ok(spec)
 }
 
 fn acknowledge_rematerialized_mutations<S, H, K>(
@@ -455,7 +421,8 @@ where
     let mut acks: Vec<ContainerMutationAck> = Vec::with_capacity(planned.len());
     for (item, ack_json) in planned.iter().zip(ack_items.iter()) {
         acks.push(parse_and_verify_container_mutation_ack(
-            &item.head, ack_json,
+            &item.head,
+            crate::sync::mutations::ContainerMutationAckWire::from_wire(ack_json),
         )?);
     }
     let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> = planned

@@ -15,16 +15,18 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::auth::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
-    new_install, serve_request, start_sync,
+    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, drive_workflow_proto,
+    enroll_root, new_install, serve_request, start_enroll_device_proto, start_sync,
 };
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_unanswered_rotation::{Request, pending};
 use crate::session_state::WasmEngineState;
-use crate::test_host::{FaultySqlHost, NativeCallbackHost};
+use crate::test_host::{
+    FaultySqlHost, NativeCallbackHost, deliver_http_json_proto, enrolled_device_actor,
+    find_proto_http, last_remote_workflow_result, proto_status_to_test_json, remote_auth_proto,
+};
 
 pub(crate) const ENROLL_ORIGIN: &str = "https://api.tearleads.test";
 
@@ -37,13 +39,8 @@ pub(crate) fn deliver_network_drop(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     request_id: u64,
-) -> Value {
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": request_id, "message": "connection reset" }),
-    )
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_deliver_http_error_proto(host, state, request_id, "connection reset")
 }
 
 pub(crate) fn active_chain_device_ids(server: &MockAuthServer) -> Vec<String> {
@@ -65,20 +62,7 @@ pub(crate) fn start_enroll(
     state: &mut WasmEngineState,
     keys: &RootKeys,
 ) -> Value {
-    call_ok(
-        host,
-        state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "enrollDevice",
-            "userId": TEST_USER_ID,
-            "signingPublicKeyBase64": keys.verify,
-            "signingSecretKeyBase64": keys.sign,
-            "recoveryPublicKeyBase64": keys.encap,
-            "recoverySecretKeyBase64": keys.decap,
-            "label": "Laptop",
-        }),
-    )
+    proto_status_to_test_json(&start_enroll_device_proto(host, state, keys, "Laptop"))
 }
 
 pub(crate) fn advance_to_device_state_put(
@@ -209,7 +193,10 @@ fn an_enrollment_whose_answer_is_lost_after_server_commit_adopts_without_a_secon
             state = reopen_unrolled(&host);
         } else {
             let failed = deliver_network_drop(&host, &mut state, put_req.id);
-            assert_eq!(failed["lastWorkflowResult"]["ok"], false, "{failed}");
+            assert!(
+                !crate::test_host::last_remote_workflow_result(&failed).ok,
+                "{failed:?}"
+            );
         }
         assert_eq!(
             read_enrollment(&host).map(|r| (r.status, r.device_id)),
@@ -350,21 +337,10 @@ fn a_refused_re_enrollment_restores_the_prior_removed_row_without_keys() {
     let laptop_id = read_enrollment(&laptop_host).unwrap().device_id;
 
     // Phone removes laptop, then laptop syncs its own removal so its local row is Removed.
-    let remove = call_ok(
-        &phone_host,
-        &mut phone_state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "removeDevice",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "targetDeviceId": laptop_id,
-            "actor": { "kind": "enrolledDevice" },
-        }),
-    );
-    let removed = drive_workflow(&phone_host, &mut phone_state, &mut server, remove);
-    assert_eq!(removed["lastWorkflowResult"]["ok"], true, "{removed}");
+    let rem_req = keys.remove_device_req(&laptop_id, None, enrolled_device_actor());
+    let remove = remote_auth_proto(&phone_host, &mut phone_state, &rem_req);
+    let removed = drive_workflow_proto(&phone_host, &mut phone_state, &mut server, remove);
+    assert!(last_remote_workflow_result(&removed).ok, "{removed:?}");
     let sync_removed = start_enroll(&laptop_host, &mut laptop_state, &keys);
     let sync_done = drive_workflow(&laptop_host, &mut laptop_state, &mut server, sync_removed);
     assert_eq!(
@@ -408,45 +384,20 @@ fn storage_failure_during_precommit_refuses_to_send_device_state_put() {
         statements: RefCell::new(Vec::new()),
         locks_per_statement: Cell::new(false),
     };
-    let call = |state: &mut WasmEngineState, method: &str, params: &Value| -> Value {
-        let req = serde_json::to_vec(&json!({ "method": method, "params": params })).unwrap();
-        let resp = dispatch_engine_command_with_state(&host, state, &req);
-        let val: Value = serde_json::from_slice(&resp).unwrap();
-        assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-        val["result"].clone()
-    };
-
-    let mut status = call(
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "enrollDevice",
-            "userId": TEST_USER_ID,
-            "signingPublicKeyBase64": keys.verify,
-            "signingSecretKeyBase64": keys.sign,
-            "recoveryPublicKeyBase64": keys.encap,
-            "recoverySecretKeyBase64": keys.decap,
-            "label": "Laptop",
-        }),
-    );
+    let mut status = start_enroll_device_proto(&host, &mut state, &keys, "Laptop");
     for _ in 0..8 {
-        let Some(req) = pending(&status) else {
+        let Some((req_id, method, url, req_body)) = find_proto_http(&status) else {
             break;
         };
         assert_ne!(
-            req.method, "PUT",
+            method, "PUT",
             "PUT /auth/device-state must not leave after precommit storage failure"
         );
-        let (code, body) = serve_request(&mut server, &status, req.id);
-        let encoded = serde_json::to_string(&body).unwrap();
-        status = call(
-            &mut state,
-            "syncDeliverHttpResponse",
-            &json!({ "requestId": req.id, "status": code, "headers": [], "body": encoded }),
-        );
+        let (code, body) = server.handle(&method, &url, &req_body);
+        status = deliver_http_json_proto(&host, &mut state, req_id, u32::from(code), &body);
     }
-    assert!(pending(&status).is_none(), "{status}");
-    assert_eq!(status["lastWorkflowResult"]["ok"], false, "{status}");
+    assert!(find_proto_http(&status).is_none(), "{status:?}");
+    assert!(!last_remote_workflow_result(&status).ok, "{status:?}");
     assert_eq!(read_enrollment(&host.inner), None);
     assert_eq!(active_chain_device_ids(&server).len(), 1);
 }

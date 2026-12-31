@@ -7,7 +7,7 @@ use super::admin_org_read_model_tests::{
     GROUP_ADMINS, NOW_ISO, ORG_ID, USER_ID, admin_client, read_model_snapshot_page,
 };
 use crate::admin::org_read_model::{
-    OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
+    OrgReadModelPageWire, OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
     reconcile_organization_read_model,
 };
 use crate::sync::SyncError;
@@ -163,8 +163,14 @@ fn committed_read_model_delta_propagates_storage_errors() {
         "lanes": { "grants": snap["lanes"]["grants"] },
     });
     let mut failing = AlwaysFailStorage;
-    let err =
-        apply_committed_read_model_delta(&mut failing, ORG_ID, USER_ID, "cur-1", &delta, NOW_ISO)
-            .unwrap_err();
+    let err = apply_committed_read_model_delta(
+        &mut failing,
+        ORG_ID,
+        USER_ID,
+        "cur-1",
+        OrgReadModelPageWire::from_wire(&delta),
+        NOW_ISO,
+    )
+    .unwrap_err();
     assert!(matches!(err, SyncError::Repo(_)));
 }

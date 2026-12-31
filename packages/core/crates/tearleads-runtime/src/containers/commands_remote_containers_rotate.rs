@@ -3,7 +3,6 @@
 use serde_json::Value;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::current_folder::access_by_name;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerRotationAck, recite_pinned_descendants_best_effort,
     revoke_container, rotation_changed_ids,
@@ -39,10 +38,10 @@ pub(crate) fn revoke_person<H: EngineHostCallbacks>(
         return Err(SyncError::protocol("expected revoke container op"));
     };
     ports.change_current_folder(container_id, now_iso, |ports, folder| {
-        if access_by_name(folder, "user", user_id).is_none() {
+        if folder.access_by_name("user", user_id).is_none() {
             return Ok(already_so());
         }
-        attempt_container_mutation(ports, spec, folder, now_iso)
+        attempt_container_mutation(ports, spec, folder.as_value(), now_iso)
     })
 }
 

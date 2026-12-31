@@ -4,8 +4,6 @@
 use tearleads_core::canonical::StringMap;
 
 use loro::LoroDoc;
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_pending_attachments,
 };
@@ -32,10 +30,6 @@ use tearleads_engine::sync::peer_claim::{
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroize as _;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
-#[cfg(test)]
-use crate::documents::commands_doc_mutations::parse_json_save_mutations;
 use crate::documents::commands_doc_mutations::{
     PersistSavedDocumentInput, SaveDocumentMutations, apply_document_mutations_core,
     build_doc_record_core, build_queued_history_update, persist_saved_document,
@@ -140,26 +134,6 @@ fn resolve_save_place<'a, H: EngineHostCallbacks>(
         chosen: container_id,
         links,
         organization_id,
-    })
-}
-
-#[cfg(test)]
-fn encode_save_document_response(
-    local_id: &str,
-    update_id: &str,
-    summary: &DocumentMaterializationSummary,
-) -> Value {
-    json!({
-        "localId": local_id,
-        "documentKind": summary.document_kind,
-        "title": summary.title,
-        "snapshotEndVersion": summary.snapshot_end_version,
-        "queuedUpdateId": update_id,
-        "searchIndexed": summary.search_indexed,
-        "calendarItemCount": summary.calendar_item_count,
-        "calendarChanged": summary.slice_changes.calendar,
-        "contactProjected": summary.contact_projected,
-        "contactChanged": summary.slice_changes.contact,
     })
 }
 
@@ -365,53 +339,6 @@ pub(crate) fn save_document_core<H: EngineHostCallbacks>(
         !input.attachments_meta.is_empty(),
     );
     Ok((update_id, summary))
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    ensure_no_unsaved_session_edits(state, local_id)?;
-    let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let parsed = parse_json_save_mutations(local_id, params, &now_iso)?;
-    let enc = if !parsed.attachments_meta.is_empty() && state.blob_encryption.is_none() {
-        let resolved = state.resolve_blob_encryption(params)?;
-        Some((
-            zeroize::Zeroizing::new(*resolved.key_bytes()),
-            resolved.namespace().to_owned(),
-        ))
-    } else {
-        None
-    };
-    let enc_ref = enc.as_ref().map(|(k, ns)| (k.as_slice(), ns.as_str()));
-    let (update_id, summary) = save_document_core(
-        host,
-        state,
-        &SaveDocumentCoreInput {
-            local_id,
-            runtime_seed,
-            user_id: opt_str(params, "userId")?,
-            document_id: opt_str(params, "documentId")?,
-            container_id: opt_str(params, "containerId")?,
-            organization_id: opt_str(params, "organizationId")?,
-            document_kind: opt_str(params, "documentKind")?.unwrap_or("note"),
-            icon: opt_str(params, "icon")?,
-            effective_access_level: opt_str(params, "effectiveAccessLevel")?,
-            text: parsed.text.as_deref(),
-            fields: parsed.fields.as_ref(),
-            rows: &parsed.rows,
-            attachments: &parsed.attachments,
-            attachments_meta: &parsed.attachments_meta,
-            encryption: enc_ref,
-        },
-    )?;
-    Ok(encode_save_document_response(
-        local_id, &update_id, &summary,
-    ))
 }
 
 /// Derives from durable SQLite + current Loro attachment slots whether

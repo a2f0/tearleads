@@ -10,7 +10,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_attach::seed_doc_with_pending_attachment;
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 
 use super::mock_server::SeedSyncServer;
@@ -44,7 +44,7 @@ fn completed_document_sync_wakes_pending_attachments_unless_refused() {
         "blob-wake-1",
     );
 
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc projection");
     assert!(url1.ends_with("/documents/writer-projections/query"));
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &fixture.projection);
@@ -67,7 +67,7 @@ fn completed_document_sync_wakes_pending_attachments_unless_refused() {
     server.register_doc_from_batch(&fixture.projection);
     let mut initial_effects = super::collect_http_effects(&s3_done);
     if initial_effects.is_empty() {
-        let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let s3 = sync_step_json(&host, &mut state);
         initial_effects = super::collect_http_effects(&s3);
     }
     assert!(
@@ -87,13 +87,8 @@ fn completed_document_sync_skips_attachment_wake_when_refused() {
 
     let (host, mut state, fix) = read_only_refused_device("read");
     clear_queued_updates(&host, LOCAL_ID);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
-    );
-    let r_s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, LOCAL_ID, DOC_ID);
+    let r_s1 = sync_step_json(&host, &mut state);
     let (r_id1, _, _, _) = find_http_effect(&r_s1).expect("refused doc projection");
     let r_s2 = deliver_http_json(&host, &mut state, r_id1, 200, &fix.projection);
     let (r_id2, _, _, _) = find_http_effect(&r_s2).expect("refused doc read-only pull");
@@ -124,7 +119,7 @@ fn completed_document_sync_skips_attachment_wake_when_refused() {
         find_http_effect(&r_done).is_none(),
         "write_access_denied doc must not immediately wake outbound AttachmentSync: {r_done}"
     );
-    let r_s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let r_s3 = sync_step_json(&host, &mut state);
     assert!(
         find_http_effect(&r_s3).is_none(),
         "write_access_denied doc must not wake outbound AttachmentSync: {r_s3}"
@@ -146,22 +141,17 @@ fn manual_sync_now_wakes_durable_pending_attachments() {
     state.sync = saved_sync;
     clear_queued_updates(&host, "local-manual-1");
 
-    assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
+    assert!(find_http_effect(&sync_step_json(&host, &mut state)).is_none());
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state);
     let mut server = SeedSyncServer::new();
     server.register_doc_from_batch(&fixture.projection);
     pump_until_idle(&host, &mut state, &mut server);
-    let st = call_ok(&host, &mut state, "syncStatus", &json!({}));
+    let st = crate::test_host::sync_status_proto(&host, &mut state);
     assert_eq!(
         server.bound_attachments,
         vec![(DOC_ID.to_owned(), "slot-1".to_owned())],
-        "status={st}"
+        "status={st:?}"
     );
     let mut storage = HostStoragePort::new(&host);
     let remaining = storage
@@ -255,15 +245,14 @@ fn setup_shared_root_and_target(
     use crate::host_bridge::HostRng;
     use crate::remote::tests_mutations::ROOT_ID;
 
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         host,
         state,
-        "upsertContainer",
-        &json!({
-            "id": target_id, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "SharedTarget", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+        target_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("SharedTarget"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     // ROOT_ID grants Bob; SharedTarget child grants Carol (a reader not on ROOT_ID).
     let mut server = SeedSyncServer::new();
@@ -413,8 +402,8 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
             .contains(&(note_doc_id.clone(), target_id.clone())),
         "shared-target folder link must sync without stalling on signed-place consent"
     );
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert!(status["primaryAttention"].is_null(), "status={status}");
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    assert_eq!(status.primary_attention, None, "status={status:?}");
 }
 
 #[test]
@@ -457,13 +446,13 @@ fn cancelling_unsynced_folder_link_narrows_document_typed_places() {
     );
 
     // Pure-cancel the unsynced placement intent (`relinkDocument` with empty targets).
-    let cancelled = call_ok(
+    let cancelled = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": note_local }),
-    );
-    assert_eq!(cancelled["changed"], true, "{cancelled}");
+        &crate::test_host::relink_req(&note_local),
+    )
+    .unwrap();
+    assert!(cancelled.changed, "{cancelled:?}");
     assert_eq!(
         read_typed_places(&host, &note_local),
         vec![ROOT_ID.to_owned()],

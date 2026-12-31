@@ -7,11 +7,13 @@ use zeroize::Zeroizing;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_doc::DocumentSyncStepMachine;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::doc::step_doc_push::RewindAuditState;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_document_stub};
 
@@ -114,14 +116,24 @@ fn writer_signed_replacement_at_same_epoch_refreshes_pin_without_incident() {
 
     // Same epoch and commitment is a no-op.
     assert!(
-        !persist_content_key_bundle_if_current_or_newer(&mut db, "documents", "loc-1", &ep2_a)
-            .unwrap()
+        !persist_content_key_bundle_if_current_or_newer(
+            &mut db,
+            "documents",
+            "loc-1",
+            ContentKeyBundleWire::from_wire(&ep2_a),
+        )
+        .unwrap()
     );
     // Writer-signed replacement at the same epoch updates the stored bundle
     // with zero security incidents (`#4140`).
     assert!(
-        persist_content_key_bundle_if_current_or_newer(&mut db, "documents", "loc-1", &ep2_b)
-            .unwrap()
+        persist_content_key_bundle_if_current_or_newer(
+            &mut db,
+            "documents",
+            "loc-1",
+            ContentKeyBundleWire::from_wire(&ep2_b),
+        )
+        .unwrap()
     );
     assert_eq!(
         load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
@@ -141,24 +153,32 @@ fn epoch_rewind_keeps_pin_until_writer_heal_replaces_even_multi_rotation_pin() {
 
     // Rewound epoch-1 bundle must NOT overwrite the higher local epoch-3 pin.
     assert!(
-        !persist_content_key_bundle_if_current_or_newer(&mut db, "documents", "loc-1", &ep1)
-            .unwrap()
+        !persist_content_key_bundle_if_current_or_newer(
+            &mut db,
+            "documents",
+            "loc-1",
+            ContentKeyBundleWire::from_wire(&ep1),
+        )
+        .unwrap()
     );
     assert_eq!(
         load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
         Some(ep3)
     );
 
+    let ep1_proj = doc_projection_with_bundle(&ep1);
     assert_eq!(
         audit_pinned_content_key_rewind(
             &mut db,
-            "https://api.tearleads.test",
-            "documents",
-            "loc-1",
-            "doc-1",
-            &doc_projection_with_bundle(&ep1),
+            &RewindAuditTarget {
+                api_origin: "https://api.tearleads.test",
+                app_kind: "documents",
+                local_id: "loc-1",
+                document_id: "doc-1",
+                doc_head: VerifiedDocumentHeadRef::from_verified(&ep1_proj),
+                now_iso: "2026-04-01T00:06:00.000Z",
+            },
             None,
-            "2026-04-01T00:06:00.000Z",
         )
         .unwrap(),
         Some((3, 1))
@@ -169,7 +189,13 @@ fn epoch_rewind_keeps_pin_until_writer_heal_replaces_even_multi_rotation_pin() {
     assert_eq!(incidents[0].operation, DOCUMENT_CONTENT_KEY_REWIND_OP);
 
     // Writer heal `1 -> 2` replaces the stale epoch-3 pin cleanly.
-    persist_healed_content_key_bundle(&mut db, "documents", "loc-1", &ep2_healed).unwrap();
+    persist_healed_content_key_bundle(
+        &mut db,
+        "documents",
+        "loc-1",
+        ContentKeyBundleWire::from_wire(&ep2_healed),
+    )
+    .unwrap();
     assert_eq!(
         load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
         Some(ep2_healed)
@@ -190,7 +216,12 @@ fn cached_lower_epoch_projection_skips_false_rollback_and_live_rewind_audits_onc
     let mut cached_machine = DocumentSyncStepMachine::new("documents", "loc-1", "doc-1");
     let dropped = with_step_deps(&mut exec, &mut db, |deps| {
         cached_machine
-            .should_drop_held_projection(deps, true, false, &epoch1_proj)
+            .should_drop_held_projection(
+                deps,
+                true,
+                false,
+                VerifiedDocumentHeadRef::from_verified(&epoch1_proj),
+            )
             .unwrap()
     });
     assert!(dropped);
@@ -243,11 +274,21 @@ fn pin_storage_write_errors_propagate_instead_of_silently_succeeding() {
     let mut failing = FailPinUpdate(db);
 
     assert!(matches!(
-        persist_content_key_bundle_if_current_or_newer(&mut failing, "documents", "loc-1", &ep3),
+        persist_content_key_bundle_if_current_or_newer(
+            &mut failing,
+            "documents",
+            "loc-1",
+            ContentKeyBundleWire::from_wire(&ep3),
+        ),
         Err(SyncError::Port(_))
     ));
     assert!(matches!(
-        persist_healed_content_key_bundle(&mut failing, "documents", "loc-1", &ep2),
+        persist_healed_content_key_bundle(
+            &mut failing,
+            "documents",
+            "loc-1",
+            ContentKeyBundleWire::from_wire(&ep2),
+        ),
         Err(SyncError::Port(_))
     ));
 }

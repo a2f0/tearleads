@@ -8,7 +8,7 @@ use tearleads_proto::engine::v1::{
     ExportBackupRequest, ExportBackupResponse, RestoreBackupRequest, RestoreBackupResponse,
 };
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync, sync_step_json};
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_org_identities::live_actor;
 use crate::org::tests_remote_org_mutations::gen_keys;
@@ -78,7 +78,7 @@ fn listed() -> Value {
 fn next_request(app: &mut ProtoHarness, step: Value) -> (u64, String) {
     let idle = step["pendingHttpRequestId"].is_null();
     let step = if idle {
-        call_ok(&app.host, &mut app.state, "syncStep", &json!({}))
+        sync_step_json(&app.host, &mut app.state)
     } else {
         step
     };
@@ -98,7 +98,7 @@ fn mark(app: &ProtoHarness) -> Option<String> {
 #[test]
 fn a_listing_from_before_a_restore_leaves_no_mark() {
     let mut app = signed_in();
-    let _ = call_ok(&app.host, &mut app.state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&app.host, &mut app.state, None, None);
     let (before, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
     assert!(url.ends_with(LISTING), "{url}");
     restore_own_backup(&mut app);
@@ -123,7 +123,7 @@ fn held_folder_states(app: &mut ProtoHarness) -> &mut HeldProjectionCitations {
 #[test]
 fn the_engine_lists_everything_again_after_a_restore() {
     let mut app = signed_in();
-    let _ = call_ok(&app.host, &mut app.state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&app.host, &mut app.state, None, None);
     let (id, ..) = step_until_parent_lanes_request(&app.host, &mut app.state);
     let _ = deliver_json(&app.host, &mut app.state, id, 200, &listed());
     assert_eq!(mark(&app).as_deref(), Some(READ_TO));
@@ -149,16 +149,16 @@ fn sends_files_of(app: &ProtoHarness, document_id: &str) -> bool {
 #[test]
 fn a_file_that_waits_in_the_backup_is_sent_after_a_restore() {
     let mut app = signed_in();
-    let mut keys = live_actor(&gen_keys(0x81), ORG_ID).credentials_json("seed");
-    keys["author"]["signerDeviceId"] = json!("dev-1");
-    let _ = call_ok(&app.host, &mut app.state, "syncInstallCredentials", &keys);
-    let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+    let mut keys = live_actor(&gen_keys(0x81), ORG_ID).credentials_proto("seed");
+    keys.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+    let _ = crate::test_host::sync_install_credentials_proto(&app.host, &mut app.state, &keys);
+    let _ = sync_step_json(&app.host, &mut app.state);
     seed_doc_row(&app.host, "note-1", "doc-1", "vv-1");
     let waiting = r#"INSERT INTO "document_pending_attachments"
         (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
         VALUES ('note-1', 'slot-1', 'photo.png', 'blob-1', 3, 'aa', '2026-12-20T00:00:00.000Z')"#;
     run_sql(&app.host, waiting);
-    let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&app.host, &mut app.state);
     assert!(!sends_files_of(&app, "doc-1"));
 
     restore_own_backup(&mut app);
@@ -171,7 +171,7 @@ fn a_file_that_waits_in_the_backup_is_sent_after_a_restore() {
 fn a_restore_brings_the_pauses_of_the_file() {
     for in_file in [true, false] {
         let mut app = signed_in();
-        let _ = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+        let _ = sync_step_json(&app.host, &mut app.state);
         pause(&mut app, in_file);
         let archive = export(&mut app);
         pause(&mut app, !in_file);
@@ -179,7 +179,7 @@ fn a_restore_brings_the_pauses_of_the_file() {
         restore(&mut app, archive);
 
         assert!(is_blocked(&app), "nobody has read the pauses");
-        let next = call_ok(&app.host, &mut app.state, "syncStep", &json!({}));
+        let next = sync_step_json(&app.host, &mut app.state);
         assert_eq!(is_blocked(&app), in_file);
         let (_, _, url, _) = first_http(&next);
         assert!(url.ends_with(MEMBERSHIPS), "{url}");
@@ -208,7 +208,7 @@ fn the_page_hears_that_the_server_has_corrected_the_pauses_of_the_file() {
         let step = match on_its_way {
             // This one counts no more.
             Some(id) => deliver_json(&app.host, &mut app.state, id, 200, &listed()),
-            None => call_ok(&app.host, &mut app.state, "syncStep", &json!({})),
+            None => sync_step_json(&app.host, &mut app.state),
         };
         assert!(is_blocked(&app), "{time}: as in the file");
         let (asked, url) = next_request(&mut app, step);
@@ -233,45 +233,56 @@ fn the_page_hears_that_the_server_has_corrected_the_pauses_of_the_file() {
 fn a_sign_out_from_before_a_restore_ends_the_session() {
     for status in [200, 500] {
         let mut app = signed_in();
-        let logout = json!({ "operation": "logout" });
-        let sent = call_ok(&app.host, &mut app.state, "remoteAuthWorkflow", &logout);
-        let (id, _, url, _) = first_http(&sent);
+        let sent = crate::test_host::auth_op_proto(
+            &app.host,
+            &mut app.state,
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout,
+        );
+        let (id, _, url, _) = crate::test_host::find_proto_http(&sent).unwrap();
         assert!(url.ends_with("/auth/logout"), "{url}");
         restore_own_backup(&mut app);
 
-        let ended = deliver_json(&app.host, &mut app.state, id, status, &json!({}));
-        assert_eq!(ended["authenticated"], false, "{status}: {ended}");
+        let ended = crate::test_host::deliver_http_json_proto(
+            &app.host,
+            &mut app.state,
+            id,
+            status,
+            &json!({}),
+        );
+        assert!(!ended.authenticated, "{status}: {ended:?}");
     }
 }
 
 /// Whoever waits for the answer hears that it will not come.
 #[test]
 fn a_workflow_from_before_a_restore_ends_without_its_answer() {
-    let read = json!({
-        "operation": "syncReadModel",
-        "organizationId": ORG_ID,
-        "requesterUserId": "u-1",
-    });
-    let change = json!({
-        "operation": "leaveOrganization",
-        "organizationId": ORG_ID,
-        "withdraw": true,
-    });
+    let read = crate::test_host::org_sync_read_model_req(ORG_ID, "u-1");
+    let mut change = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::LeaveOrganization,
+    );
+    change.organization_id = Some(ORG_ID.to_owned());
+    change.withdraw = true;
     for (asked, code) in [
         (read, "replay_diverged"),
         // The server may have made the change.
         (change, "replay_diverged_outcome_unknown"),
     ] {
         let mut app = signed_in();
-        let sent = call_ok(&app.host, &mut app.state, "remoteOrgWorkflow", &asked);
-        let (id, ..) = first_http(&sent);
+        let sent = crate::test_host::remote_org_proto(&app.host, &mut app.state, &asked);
+        let (id, ..) = crate::test_host::find_proto_http(&sent).unwrap();
         restore_own_backup(&mut app);
 
-        let ended = deliver_json(&app.host, &mut app.state, id, 200, &json!({}));
-        let result = &ended["lastWorkflowResult"];
-        assert_eq!(result["ok"], false, "{ended}");
-        assert_eq!(result["errorCode"], code, "{ended}");
-        let may_have = result["serverMayHaveCommitted"] == true;
-        assert_eq!(may_have, code.ends_with("unknown"), "{ended}");
+        let ended = crate::test_host::deliver_http_json_proto(
+            &app.host,
+            &mut app.state,
+            id,
+            200,
+            &json!({}),
+        );
+        let result = crate::test_host::last_remote_workflow_result(&ended);
+        assert!(!result.ok, "{ended:?}");
+        assert_eq!(result.error_code.as_deref(), Some(code), "{ended:?}");
+        let may_have = result.server_may_have_committed == Some(true);
+        assert_eq!(may_have, code.ends_with("unknown"), "{ended:?}");
     }
 }

@@ -40,12 +40,37 @@ impl Groups {
 
     /// Starts a session that has the keys `people`, and those of `signers`.
     pub(super) fn install_keys(&mut self, people: &Value, signers: &Value) {
-        let mut params = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
-        params["author"]["signerDeviceId"] = json!("dev-1");
-        params["userTargets"] = people.clone();
-        params["signerPublicKeys"] = signers.clone();
-        let method = "syncInstallCredentials";
-        let _ = call_ok(&self.host, &mut self.state, method, &params);
+        use tearleads_core::keying::base64::decode_canonical_base64;
+        use tearleads_proto::engine::v1::{SyncTrustedSignerPublicKey, SyncUserEncryptionTarget};
+
+        let mut req = live_actor(&self.fx.alice, ORG_ID).credentials_proto("seed");
+        req.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+        req.user_targets = people
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| SyncUserEncryptionTarget {
+                user_id: p["userId"].as_str().unwrap().to_owned(),
+                user_device_state_hash: p["userDeviceStateHash"].as_str().unwrap().to_owned(),
+                user_key_epoch: u32::try_from(p["userKeyEpoch"].as_u64().unwrap()).unwrap(),
+                public_key: decode_canonical_base64(p["publicKeyBase64"].as_str().unwrap())
+                    .unwrap(),
+                key_fingerprint: p["keyFingerprint"].as_str().unwrap().to_owned(),
+            })
+            .collect();
+        req.signer_public_keys = signers
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| SyncTrustedSignerPublicKey {
+                user_id: s["userId"].as_str().unwrap().to_owned(),
+                device_id: s["deviceId"].as_str().unwrap().to_owned(),
+                key_fingerprint: s["keyFingerprint"].as_str().unwrap().to_owned(),
+                public_key: decode_canonical_base64(s["publicKeyBase64"].as_str().unwrap())
+                    .unwrap(),
+            })
+            .collect();
+        let _ = crate::test_host::sync_install_credentials_proto(&self.host, &mut self.state, &req);
     }
 
     /// Asks for a change, and answers what the engine reads to plan it. The server has the
@@ -62,8 +87,9 @@ impl Groups {
     }
 
     pub(super) fn ask_plainly(&mut self, operation: &str, change: &Value) -> Value {
-        let params = self.request(operation, change);
-        call_ok(&self.host, &mut self.state, "remoteOrgWorkflow", &params)
+        let req = self.request_proto(operation, change);
+        let status = crate::test_host::remote_org_proto(&self.host, &mut self.state, &req);
+        crate::test_host::proto_status_to_test_json(&status)
     }
 
     /// This device knows `folder` as the one that keeps the names of the groups. Returns how
@@ -98,32 +124,153 @@ impl Groups {
         step
     }
 
-    pub(super) fn request(&self, operation: &str, change: &Value) -> Value {
+    pub(super) fn request_proto(
+        &self,
+        operation: &str,
+        change: &Value,
+    ) -> tearleads_proto::engine::v1::RemoteOrgWorkflowRequest {
+        use tearleads_core::keying::base64::decode_canonical_base64;
+        use tearleads_proto::engine::v1::{RemoteGroupCommit, RemoteOrgWorkflowOperation as Op};
+
         let alice = &self.fx.alice;
-        let mut params = json!({
-            "operation": operation,
-            "identityTrustDomain": API,
-            "organizationId": ORG_ID,
-            "userId": USER_ID,
-            "signingFingerprint": alice.signing_fp,
-            "groupId": GROUP_ID,
-            "author": {
-                "organizationId": ORG_ID,
-                "signerUserId": USER_ID,
-                "signerDeviceId": format!("signing-key:{}", alice.signing_fp),
-                "signerPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-                "signerSecretKeyBase64": encode_canonical_base64(&alice.sign_key),
-            },
-        });
-        // The scope names its user apart from the user that changes.
-        params["scope"] = params.clone();
-        for (field, value) in change.as_object().unwrap() {
-            params[field] = value.clone();
+        let scope = group_scope_from_json(change, &alice.signing_fp);
+        let read_model_cursor = change
+            .get("readModelCursor")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if operation == "policyJournalRecover" {
+            let mut req = crate::test_host::org_op_req(Op::PolicyJournalRecover);
+            req.scope = Some(scope);
+            req.signing_public_key = Some(
+                decode_canonical_base64(change["signingPublicKeyBase64"].as_str().unwrap())
+                    .unwrap(),
+            );
+            req.read_model_cursor = read_model_cursor;
+            return req;
         }
-        if change.get("chosenGroupName").is_none() {
-            let group_id = params["groupId"].as_str().unwrap();
-            params["chosenGroupName"] = json!(name_of(group_id));
-        }
-        params
+        let author = group_author_from_json(change, alice);
+        let group_id = change
+            .get("groupId")
+            .and_then(Value::as_str)
+            .unwrap_or(GROUP_ID);
+        let chosen_group_name = match change.get("chosenGroupName") {
+            None => Some(name_of(group_id).to_owned()),
+            Some(Value::Null) => None,
+            Some(v) => v.as_str().map(str::to_owned),
+        };
+        let mut commit = RemoteGroupCommit::default();
+        commit.scope = Some(scope);
+        group_id.clone_into(&mut commit.group_id);
+        commit.read_model_cursor = read_model_cursor;
+        commit.author = Some(author);
+        commit.chosen_group_name = chosen_group_name;
+        let op = match operation {
+            "createGroup" => {
+                commit.name = change
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Op::CreateGroup
+            }
+            "deleteGroup" => Op::DeleteGroup,
+            "addUserToGroup" => {
+                commit.user_id = change
+                    .get("userId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Op::AddUserToGroup
+            }
+            "removeUserFromGroup" => {
+                commit.user_id = change
+                    .get("userId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Op::RemoveUserFromGroup
+            }
+            "setGrant" => {
+                commit.container_id = change
+                    .get("containerId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                commit.access_level = change
+                    .get("accessLevel")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Op::SetGrant
+            }
+            "revokeGrant" => {
+                commit.container_id = change
+                    .get("containerId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Op::RevokeGrant
+            }
+            other => panic!("unexpected group workflow operation: {other}"),
+        };
+        let mut req = crate::test_host::org_op_req(op);
+        req.group_commit = Some(commit);
+        req
     }
+}
+
+fn group_scope_from_json(
+    change: &Value,
+    default_signing_fp: &str,
+) -> tearleads_proto::engine::v1::PolicyJournalScope {
+    use tearleads_proto::engine::v1::PolicyJournalScope;
+
+    let scope_src = change.get("scope").filter(|v| v.is_object());
+    let scope_str = |k: &str, default: &str| {
+        scope_src
+            .and_then(|s| s.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or(default)
+            .to_owned()
+    };
+    PolicyJournalScope {
+        identity_trust_domain: scope_str("identityTrustDomain", API),
+        organization_id: scope_str("organizationId", ORG_ID),
+        user_id: scope_str("userId", USER_ID),
+        signing_fingerprint: scope_str("signingFingerprint", default_signing_fp),
+        device_signer: None,
+    }
+}
+
+fn group_author_from_json(
+    change: &Value,
+    alice: &TestKeys,
+) -> tearleads_proto::engine::v1::SyncAuthorCredentials {
+    use tearleads_core::keying::base64::decode_canonical_base64;
+    use tearleads_proto::engine::v1::SyncAuthorCredentials;
+
+    let mut a = SyncAuthorCredentials::default();
+    if let Some(obj) = change.get("author").filter(|v| v.is_object()) {
+        a.organization_id = obj["organizationId"].as_str().unwrap_or(ORG_ID).to_owned();
+        a.signer_user_id = obj["signerUserId"].as_str().unwrap_or(USER_ID).to_owned();
+        a.signer_device_id = obj
+            .get("signerDeviceId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if obj
+            .get("useEnrolledDeviceSigner")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            a.use_enrolled_device_signer = true;
+        } else {
+            a.signer_public_key = Some(
+                decode_canonical_base64(obj["signerPublicKeyBase64"].as_str().unwrap()).unwrap(),
+            );
+            a.signer_secret_key = Some(
+                decode_canonical_base64(obj["signerSecretKeyBase64"].as_str().unwrap()).unwrap(),
+            );
+        }
+    } else {
+        ORG_ID.clone_into(&mut a.organization_id);
+        USER_ID.clone_into(&mut a.signer_user_id);
+        a.signer_device_id = Some(format!("signing-key:{}", alice.signing_fp));
+        a.signer_public_key = Some(alice.verify_key.clone());
+        a.signer_secret_key = Some(alice.sign_key.clone());
+    }
+    a
 }

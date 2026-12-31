@@ -187,14 +187,15 @@ fn a_metadata_document_sync_respects_paused_and_unsettled_orgs() {
     let meta_doc = "66666666-7777-4888-8999-aaaaaaaaaaaa";
     for is_kept in [false, true] {
         let mut device = Device::with_synced_note();
-        let _ = device.call(
-            "upsertContainer",
-            &json!({
-                "id": CTR_ID, "organizationId": ORG_ID, "parentId": null, "displayName": "Folder",
-                "effectiveAccessLevel": "admin", "serverCreatedAt": NOW,
-                "metadataDocumentId": meta_doc,
-            }),
+        let mut ctr = crate::test_host::upsert_synced_ctr_req(
+            CTR_ID,
+            ORG_ID,
+            None,
+            Some("Folder"),
+            Some(NOW),
         );
+        ctr.metadata_document_id = Some(meta_doc.to_owned());
+        crate::test_host::upsert_container_req_proto(&device.host, &mut device.state, &ctr);
         // Seed a hydrated metadata row so post-reversal sync depends on
         // parking and re-queuing `MetadataDocumentSync`, not unhydrated scan.
         seed_paused_metadata_contradiction(&device, meta_doc);
@@ -354,14 +355,10 @@ fn a_synthetic_check_for_a_reversed_metadata_doc_never_materializes_a_note() {
     // whose purge checkpoint was already cleared by an earlier lane for the same org.
     let _ = delete_document_local_records(&mut device.storage(), "documents", NOTE).unwrap();
     delete_document_projection(&mut device.storage(), NOTE).unwrap();
-    let _ = device.call(
-        "upsertContainer",
-        &json!({
-            "id": CTR_ID, "organizationId": ORG_ID, "parentId": null, "displayName": "Folder",
-            "effectiveAccessLevel": "admin", "serverCreatedAt": NOW,
-            "metadataDocumentId": DOC_ID,
-        }),
-    );
+    let mut ctr =
+        crate::test_host::upsert_synced_ctr_req(CTR_ID, ORG_ID, None, Some("Folder"), Some(NOW));
+    ctr.metadata_document_id = Some(DOC_ID.to_owned());
+    crate::test_host::upsert_container_req_proto(&device.host, &mut device.state, &ctr);
 
     device.start();
     let sync = device.state.sync.as_mut().unwrap();

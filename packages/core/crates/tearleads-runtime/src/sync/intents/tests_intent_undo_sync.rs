@@ -23,7 +23,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 #[path = "tests_unlink_after_new_key.rs"]
@@ -59,10 +59,16 @@ fn private_note() -> (NativeCallbackHost, WasmEngineState, TrashPurgeProjections
 }
 
 fn relink(host: &NativeCallbackHost, state: &mut WasmEngineState, to: &[&str], from: &[&str]) {
-    let input = json!({
-        "localId": "l-shared", "addContainerIds": to, "removeContainerIds": from,
-    });
-    let _ = call_ok(host, state, "relinkDocument", &input);
+    let req = crate::test_host::relink_links_req("l-shared", to, from);
+    let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
+}
+
+fn cancel_relink(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+) -> tearleads_proto::engine::v1::RelinkDocumentResponse {
+    crate::test_host::relink_document_proto(host, state, &crate::test_host::relink_req("l-shared"))
+        .unwrap()
 }
 
 /// Syncs the queued move with a server that shows the note at `head`, and returns
@@ -74,7 +80,7 @@ fn sync(
     refused: &str,
 ) -> Vec<String> {
     let mut asked = Vec::new();
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    let mut step = sync_step_json(host, state);
     for _ in 0..20 {
         let Some((request, _, url, _)) = find_http_effect(&step) else {
             break;
@@ -150,8 +156,7 @@ fn a_refused_way_back_stays_visible_and_shows_where_the_note_is() {
     assert_eq!(refused.sync_status, LocalIntentSyncStatus::Denied);
     assert_eq!(shown_in(&host), [TEAM, PRIVATE]);
     // Nothing is sent for it once more after "Cancel".
-    let cancel = json!({ "localId": "l-shared" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    let _ = cancel_relink(&host, &mut state);
     assert_eq!(queued(&host), None);
     assert_eq!(shown_in(&host), [TEAM, PRIVATE]);
 }
@@ -164,9 +169,8 @@ fn a_cancelled_move_only_asks_where_the_note_is() {
         if is_way_back {
             relink(&host, &mut state, &[PRIVATE], &[TEAM]);
         }
-        let cancel = json!({ "localId": "l-shared" });
-        let cancelled = call_ok(&host, &mut state, "relinkDocument", &cancel);
-        assert_eq!(cancelled["changed"], true);
+        let cancelled = cancel_relink(&host, &mut state);
+        assert!(cancelled.changed);
         // It stays in the list until the server has answered.
         assert!(queued(&host).is_some());
         assert_eq!(shown_in(&host), [PRIVATE]);
@@ -181,13 +185,12 @@ fn a_cancelled_move_only_asks_where_the_note_is() {
 fn a_cancelled_move_that_cannot_be_checked_stays_and_is_checked_again() {
     let (host, mut state, signed) = private_note();
     relink(&host, &mut state, &[TEAM], &[PRIVATE]);
-    let cancel = json!({ "localId": "l-shared" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    let _ = cancel_relink(&host, &mut state);
     let asked = sync(&host, &mut state, (&signed.shared_proj, &signed), HEAD_READ);
     assert_eq!(asked, [HEAD_READ]);
     let refused = queued(&host).expect("the check that was refused");
     assert_eq!(refused.sync_status, LocalIntentSyncStatus::Denied);
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    let _ = cancel_relink(&host, &mut state);
     let again = queued(&host).expect("one more check");
     assert_eq!(again.sync_status, LocalIntentSyncStatus::Pending);
     assert_eq!(again.failure_code, None);
@@ -199,8 +202,7 @@ fn edits_wait_after_a_cancelled_link_until_the_read_settles() {
     use tearleads_client::repos::waiting_moves::document_waits_for_move;
     let (host, mut state, signed) = private_note();
     relink(&host, &mut state, &[TEAM], &[]);
-    let cancel = json!({ "localId": "l-shared" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    let _ = cancel_relink(&host, &mut state);
     let mut storage = HostStoragePort::new(&host);
     assert!(
         document_waits_for_move(&mut storage, "l-shared", NOTE).unwrap(),

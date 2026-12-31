@@ -11,8 +11,12 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::sync::crawl::containers::container_roles::confirm_signed_projection_access;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::{Signatures, named_in_verified_document};
+use crate::sync::mutations::projection_verify::{
+    ContainerProjectionWire, DocumentProjectionWire as VerifyDocumentWire,
+};
 use crate::sync::runner::executor::{scoped_user_id, scoped_user_key};
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
 use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
@@ -27,11 +31,15 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 use crate::sync::steps::policy::step_projection_codec::{
     VerifiedServedBatch, is_served_document, projection_org_id_for,
 };
+use crate::sync::steps::repair::step_repair_parse::ContainerProjectionRef;
 use crate::sync::steps::step_http::StepHttpEnv;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::group_owners::check_stored_group_owners;
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::named_identity::have_had;
+use crate::sync::trust::parse::trust_projection_parse::{
+    DocumentProjectionWire, VerifiedSignedProjectionRef,
+};
 use crate::sync::trust::root_founders::{Founders, check_organization};
 use crate::sync::{SyncError, WriterKeyMap};
 
@@ -137,7 +145,7 @@ impl VouchedUsers {
     /// # Errors
     /// Returns [`SyncError::Keying`] if nobody names one of them, or names somebody else.
     pub(in crate::sync) fn compared_for_document(
-        document: &Value,
+        document: VerifiedDocumentHeadRef<'_>,
         organization_id: &str,
         held: &HeldPeople,
         groups: &StringMap<GroupPrincipalPolicyRef>,
@@ -232,11 +240,12 @@ impl VouchedUsers {
 fn check_projection_authority<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
-    projection: &Value,
+    projection: VerifiedSignedProjectionRef<'_>,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    check_stored_group_owners(storage, projection, group_policies)?;
-    check_organization(storage, founders, projection)
+    let raw = projection.as_raw();
+    check_stored_group_owners(storage, raw, group_policies)?;
+    check_organization(storage, founders, raw)
 }
 
 /// Accepts a container as [`crate::sync::steps::policy::step_projection_checkpoints::accept_container_projection`]
@@ -244,22 +253,19 @@ fn check_projection_authority<S: StoragePort + ?Sized>(
 pub(in crate::sync) fn accept_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
-    projection: &Value,
+    projection: ContainerProjectionRef<'_>,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<Signatures, SyncError> {
-    let signatures = Signatures::of_container(projection, signer_public_keys, group_policies)?;
-    check_projection_authority(storage, founders, projection, group_policies)?;
+    let raw = projection.as_raw();
+    let ctr = ContainerProjectionWire::from_wire(raw);
+    let signatures = Signatures::of_container(ctr, signer_public_keys, group_policies)?;
+    let verified = VerifiedSignedProjectionRef::from_container(projection, &signatures);
+    check_projection_authority(storage, founders, verified, group_policies)?;
     // The caller can have held it for a while.
     let is_newest = false;
-    enforce_container_projection_checkpoint(
-        storage,
-        projection,
-        Some(&signatures),
-        is_newest,
-        now_iso,
-    )?;
+    enforce_container_projection_checkpoint(storage, raw, Some(&signatures), is_newest, now_iso)?;
     Ok(signatures)
 }
 
@@ -268,17 +274,20 @@ pub(in crate::sync) fn accept_signed_container<S: StoragePort + ?Sized>(
 pub(in crate::sync) fn accept_signed_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     founders: &Founders,
-    projection: &Value,
+    projection: DocumentProjectionWire<'_>,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let signatures = Signatures::of_document(projection, signer_public_keys, group_policies)?;
-    check_projection_authority(storage, founders, projection, group_policies)?;
+    let raw = projection.as_raw();
+    let doc = VerifyDocumentWire::from_wire(raw);
+    let signatures = Signatures::of_document(doc, signer_public_keys, group_policies)?;
+    let verified = VerifiedSignedProjectionRef::from_document(projection, &signatures);
+    check_projection_authority(storage, founders, verified, group_policies)?;
     // The caller can have held it for a while.
     let is_newest = false;
     let folders = Some(&signatures);
-    advance_document_manifest_checkpoint(storage, projection, folders, is_newest, now_iso)
+    advance_document_manifest_checkpoint(storage, raw, folders, is_newest, now_iso)
 }
 
 /// Outcome of accepting a verified primary projection and its batch extras.
@@ -307,12 +316,13 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
     storage: &mut S,
     env: &StepHttpEnv<'_>,
     caller_user_id: &str,
-    primary_target: (&ProjectionTarget, &Value),
+    primary_target: (&ProjectionTarget, VerifiedSignedProjectionRef<'_>),
     verified: VerifiedServedBatch,
     held: &HeldPeople,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<AcceptedServed, SyncError> {
-    let (target, projection) = primary_target;
+    let (target, primary_projection) = primary_target;
+    let projection = primary_projection.as_raw();
     let VerifiedServedBatch { primary, extras } = verified;
     enforce_and_advance_projection_checkpoints(
         storage,

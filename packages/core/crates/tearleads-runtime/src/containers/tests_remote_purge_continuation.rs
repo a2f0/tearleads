@@ -23,7 +23,6 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{
     NativeCallbackHost, PurgeRpc, assert_proto_err_tag, deliver_http_json_proto,
     find_send_http_effect, last_remote_workflow_result, parse_workflow_data_json,
@@ -192,11 +191,13 @@ pub(crate) fn save_in(
     document_id: Option<&str>,
 ) {
     let saved_sync = state.sync.take();
-    let mut input = json!({ "localId": local_id, "containerId": folder, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": local_id });
-    if let Some(id) = document_id {
-        input["documentId"] = json!(id);
-    }
-    let _ = call_ok(host, state, "saveDocument", &input);
+    crate::test_host::save_doc_proto(
+        host,
+        state,
+        local_id,
+        (document_id, Some(folder), Some(ORG_ID)),
+        (RUNTIME_SEED, local_id),
+    );
     state.sync = saved_sync;
     if let Some(id) = document_id {
         let mut storage = HostStoragePort::new(host);
@@ -217,9 +218,13 @@ pub(crate) fn move_between(
     [from, to]: [&str; 2],
 ) {
     let saved_sync = state.sync.take();
-    let input = json!({ "localId": local_id, "targetContainerId": to, "addContainerIds": [to], "removeContainerIds": [from] });
-    let moved = call_ok(host, state, "relinkDocument", &input);
-    assert_eq!(moved["changed"], true);
+    let moved = crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_move_req(local_id, from, to),
+    )
+    .unwrap();
+    assert!(moved.changed);
     state.sync = saved_sync;
 }
 

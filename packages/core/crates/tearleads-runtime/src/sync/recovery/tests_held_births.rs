@@ -21,7 +21,7 @@ use crate::sync::tests_live_sync::{
     DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::sync::tests_proto_sync_unwrap::sync_rpc;
 use crate::test_host::NativeCallbackHost;
@@ -44,34 +44,25 @@ fn start_after_a_kill(
     let mut state = WasmEngineState::new();
     let now = host.now_ms();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    for (method, params) in [
-        (
-            "syncInit",
-            json!({
-                "apiOrigin": "https://api.example",
-                "appKind": "documents",
-                "userId": USER_ID,
-                "deviceId": DEV_ID,
-            }),
-        ),
-        (
-            "syncSetSession",
-            json!({
-                "userId": USER_ID,
-                "token": "bearer-live-2",
-                "issuedAtMs": now,
-                "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": now },
-            }),
-        ),
-        ("syncStep", json!({})),
-        ("syncOnWsOpen", json!({})),
-        (
-            "syncInstallCredentials",
-            actor.credentials_json(RUNTIME_SEED),
-        ),
-    ] {
-        call_ok(host, &mut state, method, &params);
-    }
+    let _ = crate::test_host::sync_init_origin_proto(
+        host,
+        &mut state,
+        "https://api.example",
+        Some("documents"),
+        USER_ID,
+        DEV_ID,
+    );
+    let _ = crate::test_host::sync_set_session_proto(
+        host,
+        &mut state,
+        USER_ID,
+        "bearer-live-2",
+        now,
+        Some("ws-live-2"),
+    );
+    let _ = crate::test_host::sync_step_proto(host, &mut state);
+    let _ = crate::test_host::sync_on_ws_open_proto(host, &mut state);
+    let _ = actor.install_creds(host, &mut state, RUNTIME_SEED);
     state
 }
 
@@ -93,7 +84,7 @@ fn replay(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
         .unwrap()
         .engine
         .request_local_intents_replay();
-    call_ok(host, state, "syncStep", &json!({}))
+    sync_step_json(host, state)
 }
 
 fn exec(host: &NativeCallbackHost, sql: &str, texts: &[&str]) -> u64 {
@@ -168,10 +159,10 @@ fn an_import_whose_tab_closed_is_released_by_the_engine_that_goes_on() {
 
     // From here on nothing but the time asks for a pass.
     host.advance_ms(due_at - host.now_ms() - 1);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 0, "the import may still run");
     host.advance_ms(1);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 1);
 }
 
@@ -235,7 +226,7 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
     for event in ["timer", "connected", "online"] {
         let (host, mut state, _) = setup();
         open_import(&host, &mut state, "doc-import");
-        let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let planned = sync_step_json(&host, &mut state);
         let (timer_id, delay_ms) = timer(&planned);
         let mut engine = ProtoHarness { host, state };
         let go_online = |engine: &mut ProtoHarness, online| {
@@ -250,13 +241,14 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
         if event == "online" {
             // With the ticket of a new session nothing has to be fetched first.
             let now = engine.host.now_ms();
-            let session = json!({
-                "userId": USER_ID,
-                "token": "bearer-live-2",
-                "issuedAtMs": now,
-                "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": now },
-            });
-            call_ok(&engine.host, &mut engine.state, "syncSetSession", &session);
+            let _ = crate::test_host::sync_set_session_proto(
+                &engine.host,
+                &mut engine.state,
+                USER_ID,
+                "bearer-live-2",
+                now,
+                Some("ws-live-2"),
+            );
         }
         assert_eq!(queued(&engine.host, "doc-import"), 0, "{event}");
 
@@ -291,8 +283,14 @@ fn assert_open_document_knows(engine: &ProtoHarness, event: &str) {
 fn an_open_document_knows_of_its_release_by_a_root_refresh() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    let listing = call_ok(&host, &mut state, "syncRefreshRootLane", &json!({}));
-    let (request, ..) = find_http_effect(&listing).expect("the listing is asked for");
+    let listing = crate::test_host::sync_refresh_root_lane_proto(
+        &host,
+        &mut state,
+        &crate::test_host::sync_refresh_root_req(false, None),
+    );
+    let request = crate::test_host::find_send_http_effect(&listing)
+        .expect("the listing is asked for")
+        .request_id;
     host.advance_ms(MAX_BIRTH_HOLD_MS - 1);
     deliver_http_json(&host, &mut state, request, 503, &json!({}));
     assert_eq!(queued(&host, "doc-import"), 0);
@@ -316,9 +314,12 @@ fn an_open_document_knows_of_its_release_by_a_root_refresh() {
 fn an_open_document_knows_of_its_release_after_a_failed_request() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    let read = json!({ "operation": "listSessions" });
-    let sent = call_ok(&host, &mut state, "remoteAuthWorkflow", &read);
-    let (request_id, ..) = find_http_effect(&sent).expect("a request on its way");
+    let sent = crate::test_host::auth_op_proto(
+        &host,
+        &mut state,
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+    );
+    let (request_id, ..) = crate::test_host::find_proto_http(&sent).expect("a request on its way");
     host.advance_ms(MAX_BIRTH_HOLD_MS);
     let mut engine = ProtoHarness { host, state };
 
@@ -389,7 +390,7 @@ fn a_hold_that_a_killed_app_left_is_released_after_the_next_start() {
     // The start itself looks for what is due; nobody asks for a pass.
     host.advance_ms(MAX_BIRTH_HOLD_MS);
     let mut state = start_after_a_kill(&host, state, &actor);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 1);
 }
 
@@ -444,7 +445,7 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     let (request, _, _, _) = find_http_effect(&sent).unwrap();
     deliver_http_json(&host, &mut state, request, 503, &json!({}));
     host.advance_ms(MAX_BIRTH_HOLD_MS);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     let reported = failures(&mut state);
     assert!(!reported.iter().any(|text| text.contains("doc-broken")));
 }

@@ -13,7 +13,7 @@ use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 use tearleads_proto::v1::ErrorCode;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync};
 use crate::containers::tests_remote_container_proto::HEX64_A;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::org::commands_remote_org_local::OrgWorkflowSpec;
@@ -111,14 +111,8 @@ pub(crate) fn hold_directory_with(
     .unwrap();
 }
 
-fn read_page(head: &SignedPrincipalPolicyOutput) -> Value {
-    json!({
-        "operation": "loadPolicyHistoryPage",
-        "organizationId": ORG_ID,
-        "principalType": "group",
-        "principalId": GROUP_ID,
-        "pinnedStateHash": head.head.state_hash,
-    })
+fn read_page(head: &SignedPrincipalPolicyOutput) -> RemoteOrgWorkflowRequest {
+    crate::test_host::org_load_history_page_req(ORG_ID, "group", GROUP_ID, &head.head.state_hash)
 }
 
 #[test]
@@ -130,19 +124,22 @@ fn a_page_names_the_signer_and_the_change_of_every_version() {
     let read = read_page(&g2);
 
     // A lost connection is no refusal: the page is only not there yet.
-    let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
-    let lost = call_ok(
+    let started = crate::test_host::remote_org_proto(&host, &mut state, &read);
+    let lost = crate::test_host::sync_deliver_http_error_proto(
         &host,
         &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": first_http(&started).0, "message": "connection lost" }),
+        crate::test_host::find_proto_http(&started).unwrap().0,
+        "connection lost",
     );
-    let result = &lost["lastWorkflowResult"];
-    assert_eq!(result["ok"], true, "{lost}");
-    assert_eq!(result["data"]["entries"], Value::Null);
+    let result = crate::test_host::last_remote_workflow_result(&lost);
+    assert!(result.ok, "{lost:?}");
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(result)["entries"],
+        Value::Null
+    );
 
-    let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
-    let (request, method, url, _) = first_http(&started);
+    let started = crate::test_host::remote_org_proto(&host, &mut state, &read);
+    let (request, method, url, _) = crate::test_host::find_proto_http(&started).unwrap();
     assert_eq!(method, "GET");
     assert!(url.contains(&format!("/principals/group/{GROUP_ID}/policy")));
     let answer = two_version_history(&g1, &g2);
@@ -184,10 +181,10 @@ fn a_page_whose_signature_does_not_verify_is_refused() {
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
     hold_directory_with(&host, &alice, &g2.head);
-    let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read_page(&g2));
+    let started = crate::test_host::remote_org_proto(&host, &mut state, &read_page(&g2));
     let mut answer = two_version_history(&g1, &g2);
     answer["currentState"]["signature"] = answer["previousStates"][0]["state"]["signature"].clone();
-    let request = first_http(&started).0;
+    let request = crate::test_host::find_proto_http(&started).unwrap().0;
     let done = deliver_json(&host, &mut state, request, 200, &answer);
     assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
 }
@@ -229,19 +226,17 @@ fn pump_parallel_policy_reads_tops_up_queued_group_and_guards_restore_and_user_s
         let fix = parallel::build_six_group_org(&h, &alice);
         (h, st, fix)
     };
-    let start_un = call_ok(
+    let start_un = crate::test_host::remote_org_proto(
         &h_un,
         &mut st_un,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistoryPage",
-            "organizationId": ORG_ID,
-            "principalType": "organization",
-            "principalId": ORG_ID,
-            "pinnedStateHash": fix_un.org.head.state_hash,
-        }),
+        &crate::test_host::org_load_history_page_req(
+            ORG_ID,
+            "organization",
+            ORG_ID,
+            &fix_un.org.head.state_hash,
+        ),
     );
-    let org_req = first_http(&start_un).0;
+    let org_req = crate::test_host::find_proto_http(&start_un).unwrap().0;
     let after_org = deliver_json(
         &h_un,
         &mut st_un,

@@ -5,7 +5,7 @@ use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{get_document, replace_document_container_links};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync, sync_step_json};
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::tests_root_membership_sweep::{
@@ -25,23 +25,14 @@ pub(crate) fn seed_synced_ctr(
     root_member: bool,
     system_slot: Option<&str>,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "upsertContainer",
-        &json!({
-            "id": id,
-            "organizationId": "org-1",
-            "parentId": parent_id,
-            "metadataDocumentId": format!("meta-{id}"),
-            "systemSlot": system_slot,
-            "displayName": id,
-            "effectiveAccessLevel": level,
-            "rootLaneMember": root_member,
-            "serverCreatedAt": T0,
-            "serverUpdatedAt": T0,
-        }),
-    );
+    let mut req =
+        crate::test_host::upsert_synced_ctr_req(id, "org-1", parent_id, Some(id), Some(T0));
+    req.metadata_document_id = Some(format!("meta-{id}"));
+    req.system_slot = system_slot.map(str::to_owned);
+    req.effective_access_level = Some(level.to_owned());
+    req.root_lane_member = Some(root_member);
+    req.server_updated_at = Some(T0.to_owned());
+    crate::test_host::upsert_container_req_proto(host, state, &req);
 }
 
 pub(crate) fn seed_synced_doc(
@@ -73,7 +64,7 @@ pub(crate) fn step_until_parent_lanes_request(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
 ) -> (u64, String, Value) {
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    let mut step = sync_step_json(host, state);
     let (req_id, _m, url, body) = first_http(&step);
     if !url.contains("/organization-memberships") {
         return (req_id, url, body);
@@ -86,7 +77,7 @@ pub(crate) fn step_until_parent_lanes_request(
         &json!({ "memberships": [], "revision": "rev-0" }),
     );
     if step["pendingHttpRequestId"].is_null() {
-        step = call_ok(host, state, "syncStep", &json!({}));
+        step = sync_step_json(host, state);
     }
     let (next_id, _m2, next_url, next_body) = first_http(&step);
     (next_id, next_url, next_body)
@@ -152,7 +143,7 @@ fn wasm_parent_lane_access_change_evicts_citations_and_invalidates_docs() {
         .bundles
         .insert("b".repeat(64), json!({ "manifestHash": "b".repeat(64) }));
 
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
     let (root_req_id, root_url, root_body) = step_until_parent_lanes_request(&host, &mut state);
     assert!(root_url.ends_with("/containers/parent-lanes/query"));
     let completed = deliver_json(
@@ -245,7 +236,7 @@ fn drain_fallback_followups(
             .as_array()
             .is_some_and(|es| es.iter().any(|e| e["type"] == "sendHttp"))
         {
-            step = call_ok(host, state, "syncStep", &json!({}));
+            step = sync_step_json(host, state);
             if !step["effects"]
                 .as_array()
                 .is_some_and(|es| es.iter().any(|e| e["type"] == "sendHttp"))
@@ -290,7 +281,7 @@ fn wasm_root_page2_failure_still_flushes_committed_fallback_metadata_and_child_c
 
     // Round 1: `"root"` returns page 1 (`hasMore: true`) while `"root:membership"`
     // discovers missing `"fb-child-root"` and starts `"root:membership-full"`.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
     assert!(
         body1["lanes"]

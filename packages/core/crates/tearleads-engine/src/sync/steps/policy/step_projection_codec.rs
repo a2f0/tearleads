@@ -9,6 +9,7 @@ use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::signed_metadata_document_id;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::Signatures;
+use crate::sync::mutations::projection_verify::parse as pv;
 use crate::sync::proj::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, ProjectionBatchFailure,
     UsedHeldCitations,
@@ -460,11 +461,11 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
     let verify = |extra, p: &Value| {
         let signers = signers_for(projection_org_id_for(target, extra, p));
         if is_served_document(target, extra, p) {
-            Signatures::of_document(p, &signers, groups)
+            Signatures::of_document(pv::DocumentProjectionWire::from_wire(p), &signers, groups)
         } else if matches!(target, ProjectionTarget::DeletedContainer(_)) {
-            Signatures::of_deletion(p, &signers, groups)
+            Signatures::of_deletion(pv::DeletionProjectionWire::from_wire(p), &signers, groups)
         } else {
-            Signatures::of_container(p, &signers, groups)
+            Signatures::of_container(pv::ContainerProjectionWire::from_wire(p), &signers, groups)
         }
     };
     let mut hold = |p: &Value| check_organization(storage, &staged.founders, p);

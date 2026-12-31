@@ -86,33 +86,25 @@ fn proto_rpcs_surface_resource_exhausted_with_storage_full_tag() {
     // Create a root container and a local-only child container before toggling SQL
     // full so DeleteContainer/PurgeContainer pass root-container validation and
     // reach the local delete/purge SQL write paths.
-    let _: UpsertContainerResponse = h
-        .call(
-            "tearleads.engine.v1.EngineContainerService/UpsertContainer",
-            &UpsertContainerRequest {
-                id: "ctr-root".to_owned(),
-                organization_id: "org-1".to_owned(),
-                display_name: Some("Root".to_owned()),
-                effective_access_level: Some("admin".to_owned()),
-                root_lane_member: Some(true),
-                ..UpsertContainerRequest::default()
-            },
-        )
-        .unwrap();
-    let _: UpsertContainerResponse = h
-        .call(
-            "tearleads.engine.v1.EngineContainerService/UpsertContainer",
-            &UpsertContainerRequest {
-                id: "ctr-local".to_owned(),
-                organization_id: "org-1".to_owned(),
-                parent_id: Some("ctr-root".to_owned()),
-                display_name: Some("Local".to_owned()),
-                effective_access_level: Some("admin".to_owned()),
-                root_lane_member: Some(false),
-                ..UpsertContainerRequest::default()
-            },
-        )
-        .unwrap();
+    for (id, parent_id, display_name, root_lane_member) in [
+        ("ctr-root", None, "Root", true),
+        ("ctr-local", Some("ctr-root"), "Local", false),
+    ] {
+        let _: UpsertContainerResponse = h
+            .call(
+                "tearleads.engine.v1.EngineContainerService/UpsertContainer",
+                &UpsertContainerRequest {
+                    id: id.to_owned(),
+                    organization_id: "org-1".to_owned(),
+                    parent_id: parent_id.map(str::to_owned),
+                    display_name: Some(display_name.to_owned()),
+                    effective_access_level: Some("admin".to_owned()),
+                    root_lane_member: Some(root_lane_member),
+                    ..UpsertContainerRequest::default()
+                },
+            )
+            .unwrap();
+    }
 
     // Fail only SQL writes so DeleteContainer/PurgeContainer pass initial reads
     // and actually reach delete_local_only_container / purge_container_tree_local.
@@ -211,21 +203,16 @@ fn remote_savepoint_release_storage_full_emits_storage_full_error_code() {
 #[test]
 fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed() {
     use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-    use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 
     let (host, mut state, _) = setup_authed_engine(true);
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &serde_json::json!({
-            "operation": "updateOrgProfile",
-            "organizationId": ORG_ID,
-            "profileDocumentId": serde_json::Value::Null,
-        }),
+    let mut req = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::UpdateOrgProfile,
     );
-    let (req_id, method, url, _) =
-        find_http_effect(&started).expect("expected remote updateOrgProfile HTTP effect");
+    req.organization_id = Some(ORG_ID.to_owned());
+    req.clear_profile_document_id = true;
+    let started = crate::test_host::remote_org_proto(&host, &mut state, &req);
+    let (req_id, method, url, _) = crate::test_host::find_proto_http(&started)
+        .expect("expected remote updateOrgProfile HTTP effect");
     assert_eq!(method, "PUT");
     assert!(
         url.ends_with(&format!("/organizations/{ORG_ID}/profile")),
@@ -234,7 +221,7 @@ fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed
 
     // Server commits the mutating PUT, then SQLite hits SQLITE_FULL on RELEASE SAVEPOINT.
     host.set_release_savepoint_full(true);
-    let finished = deliver_http_json(
+    let finished = crate::test_host::deliver_http_json_proto(
         &host,
         &mut state,
         req_id,
@@ -244,10 +231,14 @@ fn mutating_remote_workflow_release_storage_full_marks_server_may_have_committed
             "profileDocumentId": serde_json::Value::Null,
         }),
     );
-    let wf = &finished["lastWorkflowResult"];
-    assert_eq!(wf["ok"], false, "{finished}");
-    assert_eq!(wf["errorCode"], "storage_full", "{finished}");
-    assert_eq!(wf["serverMayHaveCommitted"], true, "{finished}");
+    let wf = crate::test_host::last_remote_workflow_result(&finished);
+    assert!(!wf.ok, "{finished:?}");
+    assert_eq!(
+        wf.error_code.as_deref(),
+        Some("storage_full"),
+        "{finished:?}"
+    );
+    assert_eq!(wf.server_may_have_committed, Some(true), "{finished:?}");
 }
 
 #[test]
@@ -255,7 +246,9 @@ fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
     use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-    use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+    use crate::sync::tests_live_sync_fixtures::{
+        deliver_http_json, find_http_effect, sync_step_json,
+    };
 
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
@@ -268,7 +261,7 @@ fn intent_replay_savepoint_storage_full_does_not_record_server_rejected() {
         RUNTIME_SEED,
     );
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &serde_json::json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (req_id, _, url, _) = find_http_effect(&step1).expect("parent projection fetch");
     assert!(
         url.contains("/containers/writer-projections/query"),

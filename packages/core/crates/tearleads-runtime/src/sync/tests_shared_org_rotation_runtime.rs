@@ -14,7 +14,7 @@ use tearleads_proto::engine::v1::{
 use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 
 use super::super::SharedKeyRotationTimingMs;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, start_sync,
 };
@@ -22,8 +22,9 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync_fixtures::acknowledge_ws;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, acknowledge_ws_proto, find_send_http_effect, sync_logout_with_revoke_proto,
+};
 
 pub(super) const TEAM_ORG: &str = "org-team";
 pub(super) const CLUB_ORG: &str = "org-club";
@@ -181,19 +182,15 @@ pub(super) fn drain_root_crawl(install: &mut Install, mut status: Value) -> Valu
     status
 }
 
-pub(super) fn install_enrolled_credentials(install: &mut Install) -> Value {
-    call_ok(
+pub(super) fn install_enrolled_credentials(
+    install: &mut Install,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_install_enrolled_creds_proto(
         &install.host,
         &mut install.state,
-        "syncInstallCredentials",
-        &json!({
-            "author": {
-                "useEnrolledDeviceSigner": true,
-                "organizationId": TEAM_ORG,
-                "signerUserId": TEST_USER_ID,
-            },
-            "runtimePeerSeed": "seed",
-        }),
+        TEAM_ORG,
+        TEST_USER_ID,
+        "seed",
     )
 }
 
@@ -235,10 +232,10 @@ pub(super) fn seed_due_org(host: &NativeCallbackHost, org_id: &str) {
 }
 
 pub(super) fn connect_with_orgs(install: &mut Install, orgs: &[(&str, bool)]) {
-    let acked = acknowledge_ws(&install.host, &mut install.state);
-    let mem_req = pending(&acked).expect("memberships refresh on ack");
+    let acked = acknowledge_ws_proto(&install.host, &mut install.state);
+    let mem_req = find_send_http_effect(&acked).expect("memberships refresh on ack");
     assert!(mem_req.url.contains("/organization-memberships"));
-    let after_mem = deliver_memberships(install, mem_req.id, orgs);
+    let after_mem = deliver_memberships(install, mem_req.request_id, orgs);
     let _ = drain_root_crawl(install, after_mem);
     let _ = install_enrolled_credentials(install);
 }
@@ -299,7 +296,7 @@ fn idle_look_surfaces_cached_refusals_on_system_monitor_and_clears_on_pause_or_l
 
     // Advancing after_connect_ms runs synchronous idle looks (zero HTTP) for both orgs in one pump.
     laptop.host.advance_ms(50);
-    let step1 = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(
         pending(&step1).is_none(),
         "idle look must send zero HTTP: {step1}"
@@ -344,12 +341,7 @@ fn idle_look_surfaces_cached_refusals_on_system_monitor_and_clears_on_pause_or_l
     );
 
     // Logging out clears all remaining refusals.
-    let _ = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncLogout",
-        &json!({ "revokeSession": false }),
-    );
+    let _ = sync_logout_with_revoke_proto(&laptop.host, &mut laptop.state, Some(false));
     assert_eq!(
         read_system_monitor_refusals(&laptop.host, &mut laptop.state),
         Vec::new()
@@ -369,7 +361,7 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
 
     // After after_connect_ms, the shared look starts reading device states over HTTP.
     laptop.host.advance_ms(50);
-    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let started = sync_step_json(&laptop.host, &mut laptop.state);
     let first_req = pending(&started).expect("expected shared look HTTP request");
     assert!(
         first_req.url.contains("/auth/device-states/"),
@@ -397,11 +389,11 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
     );
 
     laptop.host.advance_ms(249);
-    let too_soon = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let too_soon = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(pending(&too_soon).is_none(), "{too_soon}");
 
     laptop.host.advance_ms(1);
-    let retried = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let retried = sync_step_json(&laptop.host, &mut laptop.state);
     let retry_req = pending(&retried).expect("expected retry HTTP request after 250ms");
     assert!(
         retry_req.url.contains("/auth/device-states/"),

@@ -29,8 +29,8 @@ const READ_WRITTEN_TEXT = [
   "tearleads-engine/src/sync/attachments/sign.rs",
   "tearleads-engine/src/sync/attachments/verify_anchor.rs",
   "tearleads-engine/src/sync/mutations/author.rs",
-  "tearleads-engine/src/sync/mutations/projection_replay.rs",
-  "tearleads-engine/src/sync/proj/projections_citations.rs",
+  "tearleads-engine/src/sync/mutations/verify/projection_verify_parse.rs",
+  "tearleads-engine/src/sync/proj/projections_citations_wire.rs",
   "tearleads-engine/src/sync/transport/primitives.rs",
 ];
 /** `artifact_from_json` and the artifact that stands for `undefined`. */

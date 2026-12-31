@@ -19,7 +19,6 @@ use crate::remote::seed::tests_seed_local::{
     seed_local_continuity_proto, seed_local_continuity_req,
 };
 use crate::sync::tests_live_sync::RUNTIME_SEED;
-use crate::sync::tests_live_sync_fixtures::call_ok;
 
 use super::cases::pack_seed_assets_with_files;
 use super::pump_until_idle;
@@ -53,16 +52,12 @@ fn ambiguous_push_committed_before_503_does_not_duplicate_own_post_seed_edit() {
 
     // Device A seeds & edits note/0 offline (2 queued rows -> POST /documents sends no initialSync).
     let expected = "Standalone note\nKeep synced.\nOwn offline edit";
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &env.host_a,
         &mut env.state_a,
-        "saveDocument",
-        &json!({
-            "localId": note_local,
-            "documentKind": "note",
-            "text": expected,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        &note_local,
+        (None, None, None),
+        (RUNTIME_SEED, expected),
     );
 
     // Server COMMITS Device A's /sync push, then returns 503 (simulating lost HTTP response).
@@ -77,12 +72,7 @@ fn ambiguous_push_committed_before_503_does_not_duplicate_own_post_seed_edit() {
     );
 
     // Retry on Device A (committed_version and last_commit_lsn are still None!).
-    let _ = call_ok(
-        &env.host_a,
-        &mut env.state_a,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_a, &mut env.state_a);
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     assert_eq!(
         list_queued_history_updates(
@@ -118,16 +108,12 @@ fn apply_divergent_edits(
     state: &mut crate::session_state::WasmEngineState,
     edit: &DivergentEdit<'_>,
 ) {
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "localId": edit.note_local,
-            "documentKind": "note",
-            "text": edit.note_text,
-            "runtimePeerSeed": edit.runtime_seed,
-        }),
+        edit.note_local,
+        (None, None, None),
+        (edit.runtime_seed, edit.note_text),
     );
     let _ = crate::test_host::open_session_proto(
         host,
@@ -262,12 +248,7 @@ fn empty_shell_first_push_failure_preserves_seed_additions_when_base_arrives_bef
 
     // Device A's base founding update lands on server before Device B retries.
     env.server.docs.get_mut(&note_doc_id).unwrap().updates = base_updates;
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     env.pull_on_a(&[(&note_local, &note_doc_id)]);
 

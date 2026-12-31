@@ -95,8 +95,11 @@ fn expect_stopped(install: &mut Install, keys: &RootKeys, device_id: &str) {
 }
 
 fn expect_no_live_sync(install: &mut Install, keys: &RootKeys) {
-    let refused = install_root_key(&install.host, &mut install.state, keys);
-    assert_eq!(refused["code"], "device_removed", "{refused}");
+    let refused = install_root_key(&install.host, &mut install.state, keys).unwrap_err();
+    assert!(
+        refused.message.starts_with("[device_removed]"),
+        "{refused:?}"
+    );
     assert!(!is_live(&install.state), "live sync holds no keys");
 }
 
@@ -152,7 +155,7 @@ fn an_install_can_enroll_again_after_a_refused_enrollment() {
     assert_ne!(again.device_id, row.device_id);
     let phone_id = enrollment(&phone).device_id;
     let own_id = Some(again.device_id.as_str());
-    install.expect_signed(&mut server, &keys, root_key, own_id, &phone_id);
+    install.expect_signed(&mut server, &keys, Offer::Root, own_id, &phone_id);
 }
 
 /// The recovery reads that the first enrollment went through and was removed again.
@@ -211,7 +214,13 @@ fn live_sync_stops_after_a_removal_that_cannot_be_stored() {
     let (mut server, keys, mut install, _) = removed_live_install();
     fail_changes(&install.host, "TRUE");
     let phone_id = &active_chain_device_ids(&server)[0];
-    let (_, refused) = install.ask(&mut server, &keys, no_root_key, "renameDevice", phone_id);
+    let (_, refused) = install.ask(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        "renameDevice",
+        phone_id,
+    );
     assert_eq!(refused["errorCode"], "device_removed", "{refused}");
     assert_eq!(
         enrollment(&install.host).status,
@@ -230,9 +239,15 @@ fn a_recovery_that_is_cancelled_keeps_the_removal_that_it_found() {
     let body = json!({ "code": FORBIDDEN.1, "error": "refused" });
     let refused = deliver_json(host, state, put.id, FORBIDDEN.0, &body);
     assert!(pending(&refused).is_some(), "it signs out: {refused}");
-    let offline = call_ok(host, state, "syncSetOnline", &json!({ "online": false }));
-    let told = offline["effects"].to_string();
-    assert!(told.contains("\"runtime\""), "the page looks again: {told}");
+    let offline = crate::test_host::sync_set_online_proto(host, state, false);
+    assert!(
+        offline.effects.iter().any(|eff| matches!(
+            &eff.effect,
+            Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
+                if s.slice_keys.iter().any(|k| k == "runtime")
+        )),
+        "the page looks again: {offline:?}"
+    );
     let row = enrollment(host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(row.device_id, device_id);
@@ -248,7 +263,12 @@ fn a_recovery_without_an_answer_keeps_its_keys_after_it_found_a_removal() {
     let (at_put, put) = advance_to_device_state_put(host, state, &mut server, started, false);
     let _ = serve_request(&mut server, &at_put, put.id);
     let dropped = deliver_network_drop(host, state, put.id);
-    let _ = drive_workflow(host, state, &mut server, dropped);
+    let _ = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+        host,
+        state,
+        &mut server,
+        dropped,
+    );
     let row = enrollment(host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Pending);
     assert_ne!(row.device_id, removed_id);
@@ -334,7 +354,12 @@ fn a_new_install_recovers_at_the_next_try_after_a_refused_one() {
     let started = start_recovery(host, state, false);
     let (_, put) = advance_to_device_state_put(host, state, &mut server, started, true);
     let dropped = deliver_network_drop(host, state, put.id);
-    let _ = drive_workflow(host, state, &mut server, dropped);
+    let _ = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+        host,
+        state,
+        &mut server,
+        dropped,
+    );
     let first_id = enrollment(host).device_id;
 
     let again = start_recovery(&install.host, &mut install.state, false);

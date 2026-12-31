@@ -17,18 +17,23 @@ use tearleads_core::canonical::{ArtifactSigner, StringSet, parse_artifact_signer
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::transparency::TransparencyTrustManifest;
 
-use super::policy_history_walk::VerifiedPageSlice;
+use super::policy_history::VerifiedPolicyAuthority;
+use super::policy_history_walk::{HistoryWalkState, VerifiedPageSlice};
 use super::policy_signer_identities::{
     add_device_signers, authorizing_projection, device_signed_users, knows_signer,
-    pinned_chain_target, projection_member, push_signer,
+    pinned_chain_target, push_signer,
 };
-use crate::sync::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_with_pop};
-use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep};
+use crate::sync::auth::{
+    ExpectedUserIdentityFingerprints, UserIdentityResponseWire,
+    verify_user_identity_response_with_pop,
+};
+use crate::sync::device_chain_step::{DeviceChainPageWire, DeviceChainPager, DeviceChainSyncStep};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::transparency_gate::{
-    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
-    capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
+    advance_concurrent_pin_retry, capture_global_transparency_request_with_tape,
+    enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::verified_read::{
     VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
@@ -79,39 +84,39 @@ pub(super) struct SignerWarmup {
     active: Option<ActiveWarmup>,
 }
 
+/// Context inputs for starting a [`SignerWarmup`] pass over a fetched page.
+pub(super) struct SignerWarmupInput<'a> {
+    pub(super) api_origin: &'a str,
+    pub(super) organization_id: &'a str,
+    pub(super) walk: &'a HistoryWalkState,
+    pub(super) held: &'a [UnstoredIdentity],
+    pub(super) warmed_users: &'a StringSet,
+    pub(super) external_authority: Option<&'a VerifiedPolicyAuthority>,
+    pub(super) transparency_manifest: Option<TransparencyTrustManifest>,
+}
+
 impl SignerWarmup {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn begin<S: StoragePort + ?Sized>(
         storage: &mut S,
-        api_origin: &str,
-        organization_id: &str,
-        prior_entries: &[(String, Value)],
+        input: &SignerWarmupInput<'_>,
         page: VerifiedPageSlice,
         signers: &mut Vec<PrincipalPolicySignerKey>,
-        held: &[UnstoredIdentity],
-        warmed_users: &StringSet,
-        external_authority: Option<&Value>,
-        transparency_manifest: Option<TransparencyTrustManifest>,
     ) -> Self {
-        add_pinned_root_signers(storage, api_origin, organization_id, &page.entries, signers);
-        let remaining = collect_page_signer_candidates(
+        add_pinned_root_signers(
             storage,
-            api_origin,
-            organization_id,
-            prior_entries,
-            &page.entries,
+            input.api_origin,
+            input.organization_id,
+            &page,
             signers,
-            held,
-            warmed_users,
-            external_authority,
         );
-        let needs_devices = device_signed_users(prior_entries, &page.entries);
+        let remaining = collect_page_signer_candidates(storage, input, &page, signers);
+        let needs_devices = device_signed_users(input.walk, &page);
         Self {
-            organization_id: organization_id.to_owned(),
+            organization_id: input.organization_id.to_owned(),
             page,
             remaining,
             needs_devices,
-            transparency_manifest,
+            transparency_manifest: input.transparency_manifest.clone(),
             active: None,
         }
     }
@@ -224,7 +229,7 @@ impl SignerWarmup {
                 api_origin,
                 Some(self.organization_id.clone()),
                 &user_id,
-                &body,
+                UserIdentityResponseWire::from_wire(&body),
                 now_iso,
             )?,
             HeldIdentityGate::Enforced {
@@ -235,7 +240,7 @@ impl SignerWarmup {
                 let (pin, verified_pop) = verify_user_identity_response_with_pop(
                     api_origin,
                     &user_id,
-                    &body,
+                    UserIdentityResponseWire::from_wire(&body),
                     IdentityPinProvenance::Observed,
                     now_iso,
                     ExpectedUserIdentityFingerprints::default(),
@@ -255,7 +260,7 @@ impl SignerWarmup {
                     &captured,
                     tape.as_deref_mut(),
                     &check,
-                    &body,
+                    TransparencyResponseWire::from_response(&body),
                     |_| Ok(()),
                 )? {
                     TransparencyEnforcementOutcome::Committed { .. } => {
@@ -357,7 +362,7 @@ impl SignerWarmup {
                     mut pager,
                 }) => {
                     let is_last = match take_read_response(incoming.take()) {
-                        Ok(body) => pager.add_page(&body)?,
+                        Ok(body) => pager.add_page(DeviceChainPageWire::from_wire(&body))?,
                         Err(SyncError::HttpStatus(http))
                             if http.status == 404 && pager.is_at_first_page() =>
                         {
@@ -387,15 +392,15 @@ impl SignerWarmup {
     }
 }
 
-/// Adds the pinned root key of every user who signed one of `entries` with it.
+/// Adds the pinned root key of every user who signed one of `page.entries` with it.
 fn add_pinned_root_signers<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     organization_id: &str,
-    entries: &[Value],
+    page: &VerifiedPageSlice,
     signers: &mut Vec<PrincipalPolicySignerKey>,
 ) {
-    for state in entries.iter().filter_map(|entry| entry.get("state")) {
+    for state in page.entries.iter().filter_map(|entry| entry.get("state")) {
         let text = |field| state.get(field).and_then(Value::as_str);
         let (Some(user_id), Some(device_id), Some(fingerprint)) = (
             text("signerUserId"),
@@ -423,18 +428,17 @@ fn add_pinned_root_signers<S: StoragePort + ?Sized>(
 
 /// Collects pinned signers needing device chains plus unpinned signers that are
 /// inductively named by an anchored prior state or verified `externalAuthority`.
-#[allow(clippy::too_many_arguments)]
 fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
     storage: &mut S,
-    api_origin: &str,
-    organization_id: &str,
-    prior_entries: &[(String, Value)],
-    entries: &[Value],
+    input: &SignerWarmupInput<'_>,
+    page: &VerifiedPageSlice,
     signers: &[PrincipalPolicySignerKey],
-    held: &[UnstoredIdentity],
-    warmed_users: &StringSet,
-    external_authority: Option<&Value>,
 ) -> VecDeque<String> {
+    let prior_entries = &input.walk.leaf_entries;
+    let entries = &page.entries;
+    let (api_origin, organization_id) = (input.api_origin, input.organization_id);
+    let (held, warmed_users, external_authority) =
+        (input.held, input.warmed_users, input.external_authority);
     let mut anchored: StringSet = signers.iter().map(|s| s.user_id.clone()).collect();
     for state in entries.iter().filter_map(|entry| entry.get("state")) {
         if let Some(uid) = state.get("signerUserId").and_then(Value::as_str)
@@ -471,8 +475,8 @@ fn collect_page_signer_candidates<S: StoragePort + ?Sized>(
             true
         } else if !unanchored_unpinned.contains(uid)
             && (has_ea || prev_anchored)
-            && authorizing_projection(prior_entries, entries, idx, external_authority)
-                .is_some_and(|proj| projection_member(proj, uid).is_some())
+            && authorizing_projection(input.walk, page, idx, external_authority)
+                .is_some_and(|proj| proj.has_member(uid))
         {
             let _ = anchored.insert(uid.to_owned());
             true

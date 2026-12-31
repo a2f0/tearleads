@@ -411,15 +411,19 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
         tearleads_host::clock_rng::NativeRng,
     >>::sync_document(
         &mut bob.executor,
-        bob.store.db_mut(),
-        &mut client,
-        &bob.crypto,
-        &mut bob.rng,
-        bob.engine.held_citations_mut(),
-        APP_KIND,
-        &local_id_bob,
-        &doc_id,
-        &NOW_ISO,
+        tearleads_engine::sync::coordinator::SyncLanePorts {
+            storage: bob.store.db_mut(),
+            client: &mut client,
+            crypto: &bob.crypto,
+            rng: &mut bob.rng,
+            held_citations: bob.engine.held_citations_mut(),
+        },
+        tearleads_engine::sync::coordinator::DocumentSyncTarget {
+            app_kind: APP_KIND,
+            local_id: &local_id_bob,
+            document_id: tearleads_engine::sync::ids::DocumentId::new(&doc_id),
+            now_iso: &NOW_ISO,
+        },
     );
     assert!(refused.is_err());
 }

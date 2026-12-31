@@ -1,5 +1,4 @@
-//! Document DEK ML-KEM wrapping, writer-signed `DocumentContentKeyBundle`
-//! authoring, and canonical DEK part hashing via `tearleads-core`.
+//! Document DEK ML-KEM wrapping and typed `DocumentContentKeyBundle` authoring.
 
 use serde_json::Value;
 use tearleads_client::ports::RngPort;
@@ -7,20 +6,18 @@ use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::envelope::content_key::wrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::container::kek::document_content_key_target_hash;
-use tearleads_core::keying::document::{
-    DocumentContentKeyBundle, document_content_key_keyring_hash,
-    document_content_key_predecessor_bridge_hash,
-};
-use tearleads_core::keying::{KeyingRefusal, read_artifact};
-use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
 use crate::sync::keys::crypto_dek::{
     CONTENT_KEY_KEM_WRAP_AAD_DOMAIN, DOCUMENT_CONTENT_KEY_WRAP_SUITE,
 };
-use crate::sync::{SyncError, artifact_from_json, hex_lower};
+pub use crate::sync::keys::crypto_wire::{
+    compute_document_content_key_target_hash, compute_document_dek_bridge_hash,
+    compute_document_dek_keyring_hash, sign_document_content_key_bundle,
+};
+use crate::sync::{SyncError, hex_lower};
 
 /// One wrapped target envelope in `DocumentContentKeyBundleRequest.targets`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +60,16 @@ impl DocumentContentKeyTargetEnvelopeWire {
             "containerKeyEpoch": self.container_key_epoch,
         }
     }
+
+    /// Computes canonical `computeDocumentContentKeyTargetHash` for a slice of
+    /// wrapped target envelopes.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if targets fail normalization or contain duplicates.
+    pub fn compute_target_hash(envelopes: &[Self]) -> Result<String, SyncError> {
+        let refs: Vec<Value> = envelopes.iter().map(Self::target_ref_json).collect();
+        compute_document_content_key_target_hash(&Value::Array(refs))
+    }
 }
 
 /// Signed `DocumentContentKeyBundle` JSON and its canonical 64-hex hash.
@@ -72,6 +79,73 @@ pub struct SignedDocumentContentKeyBundleResult {
     pub signed_bundle: Value,
     /// Canonical 64-hex `computeDocumentContentKeyBundleHash`.
     pub bundle_hash: String,
+}
+
+/// Typed unsigned `DocumentContentKeyBundle` authoring payload.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UnsignedDocumentContentKeyBundle<'a> {
+    /// Target document ID.
+    pub(crate) document_id: DocumentId<'a>,
+    /// Owning organization ID.
+    pub(crate) organization_id: OrganizationId<'a>,
+    /// Linked document manifest hash.
+    pub(crate) link_set_manifest_hash: ManifestHash<'a>,
+    /// Manifest hashes of containers that open this content key.
+    pub(crate) opening_container_manifest_hashes: &'a [String],
+    /// Authorizing container path manifest hashes.
+    pub(crate) authorizing_manifest_hashes: &'a [String],
+    /// Positive content-key epoch (`>= 1`).
+    pub(crate) content_key_epoch: u32,
+    /// 64-hex `contentKeyCommitment`.
+    pub(crate) content_key_commitment: &'a str,
+    /// Optional 64-hex `predecessorBridgeHash` (required for epochs >= 2).
+    pub(crate) predecessor_bridge_hash: Option<&'a str>,
+    /// Optional 64-hex `sealedKeyringHash` (required for epochs >= 2).
+    pub(crate) sealed_keyring_hash: Option<&'a str>,
+    /// Signer user ID.
+    pub(crate) signer_user_id: &'a str,
+    /// Signer device ID.
+    pub(crate) signer_device_id: &'a str,
+    /// Signer ML-DSA-87 key fingerprint.
+    pub(crate) signer_key_fingerprint: &'a str,
+    /// RFC 3339 signing timestamp.
+    pub(crate) signed_at: &'a str,
+}
+
+impl UnsignedDocumentContentKeyBundle<'_> {
+    /// Serializes this unsigned bundle into canonical wire JSON.
+    #[must_use]
+    pub(crate) fn to_json(self) -> Value {
+        crate::json_obj! {
+            "version": 1,
+            "documentId": self.document_id.as_str(),
+            "organizationId": self.organization_id.as_str(),
+            "linkSetManifestHash": self.link_set_manifest_hash.as_str(),
+            "openingContainerManifestHashes": self.opening_container_manifest_hashes,
+            "authorizingManifestHashes": self.authorizing_manifest_hashes,
+            "contentKeyEpoch": self.content_key_epoch,
+            "contentKeyCommitment": self.content_key_commitment,
+            "predecessorBridgeHash": self.predecessor_bridge_hash,
+            "sealedKeyringHash": self.sealed_keyring_hash,
+            "signerUserId": self.signer_user_id,
+            "signerDeviceId": self.signer_device_id,
+            "signerKeyFingerprint": self.signer_key_fingerprint,
+            "signedAt": self.signed_at,
+        }
+    }
+
+    /// Normalizes and ML-DSA-87 signs this bundle, returning the signed JSON
+    /// and its canonical 64-hex hash.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on invalid bundle fields, RNG failure, or signing failure.
+    pub(crate) fn sign<R: RngPort + ?Sized>(
+        &self,
+        rng: &mut R,
+        signer_secret_key: &[u8],
+    ) -> Result<SignedDocumentContentKeyBundleResult, SyncError> {
+        sign_document_content_key_bundle(rng, &self.to_json(), signer_secret_key)
+    }
 }
 
 /// Target descriptor for [`wrap_document_dek_for_container`].
@@ -145,84 +219,4 @@ pub fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
             "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
         },
     })
-}
-
-/// Normalizes and ML-DSA-87 signs an unsigned `DocumentContentKeyBundle` JSON
-/// object, returning the signed bundle JSON and its canonical 64-hex hash.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid bundle fields, RNG failure, or signing failure.
-pub fn sign_document_content_key_bundle<R: RngPort + ?Sized>(
-    rng: &mut R,
-    unsigned_bundle_json: &Value,
-    signer_secret_key: &[u8],
-) -> Result<SignedDocumentContentKeyBundleResult, SyncError> {
-    let unsigned_art = artifact_from_json(unsigned_bundle_json)?;
-    let signing_bytes = read_artifact(Some(&unsigned_art), "unsignedContentKeyBundle", |v| {
-        let bundle = DocumentContentKeyBundle::normalize_unsigned(v)?;
-        bundle.signing_bytes()
-    })??;
-    let mut hedge = Zeroizing::new([0_u8; 32]);
-    rng.fill_bytes(&mut *hedge)?;
-    let sig = ml_dsa87_sign(&signing_bytes, signer_secret_key, &*hedge, &[], false)?;
-    let mut obj = unsigned_bundle_json
-        .as_object()
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("unsigned content-key bundle must be object"))?;
-    obj.insert(
-        "signature".to_owned(),
-        Value::String(encode_canonical_base64(&sig)),
-    );
-    let signed_bundle = Value::Object(obj);
-    let signed_art = artifact_from_json(&signed_bundle)?;
-    let bundle_hash = read_artifact(Some(&signed_art), "signedContentKeyBundle", |v| {
-        let bundle = DocumentContentKeyBundle::normalize_signed(v)?;
-        Ok::<_, KeyingRefusal>(hex_lower(&bundle.hash()?))
-    })??;
-    Ok(SignedDocumentContentKeyBundleResult {
-        signed_bundle,
-        bundle_hash,
-    })
-}
-
-/// Computes `computeDocumentContentKeyPredecessorBridgeHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the bridge fails normalization or hashing.
-pub fn compute_document_dek_bridge_hash(bridge: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(bridge)?;
-    let digest = read_artifact(
-        Some(&art),
-        "documentDekBridge",
-        document_content_key_predecessor_bridge_hash,
-    )??;
-    Ok(hex_lower(&digest))
-}
-
-/// Computes `computeDocumentContentKeyKeyringHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the keyring fails normalization or hashing.
-pub fn compute_document_dek_keyring_hash(keyring: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(keyring)?;
-    let digest = read_artifact(
-        Some(&art),
-        "documentDekKeyring",
-        document_content_key_keyring_hash,
-    )??;
-    Ok(hex_lower(&digest))
-}
-
-/// Computes `computeDocumentContentKeyTargetHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if targets fail normalization or contain duplicates.
-pub fn compute_document_content_key_target_hash(targets: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(targets)?;
-    let digest = read_artifact(
-        Some(&art),
-        "documentContentKeyTargets",
-        document_content_key_target_hash,
-    )??;
-    Ok(hex_lower(&digest))
 }

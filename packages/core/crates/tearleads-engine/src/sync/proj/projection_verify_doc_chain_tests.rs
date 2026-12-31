@@ -335,8 +335,12 @@ fn verify_document_writer_projection_enforces_multi_step_chain_floors_and_refuse
         let decoded =
             decode_document_writer_projections_batch(&batch, &[DOC_ID.to_owned()], &held).unwrap();
         let proj = extract_document_projection_item(decoded.results, DOC_ID).unwrap();
-        let direct_err = verify_document_writer_projection(&proj, &signers, &groups)
-            .expect_err(&format!("{label} must be refused directly"));
+        let direct_err = verify_document_writer_projection(
+            crate::sync::mutations::projection_verify::DocumentProjectionWire::from_wire(&proj),
+            &signers,
+            &groups,
+        )
+        .expect_err(&format!("{label} must be refused directly"));
         if let Some(expected) = needle {
             assert!(
                 direct_err.to_string().contains(expected),

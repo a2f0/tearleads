@@ -11,7 +11,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 pub(crate) fn upsert_synced_ctr(
@@ -22,15 +22,15 @@ pub(crate) fn upsert_synced_ctr(
     name: &str,
     slot: Option<&str>,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "upsertContainer",
-        &json!({
-            "id": id, "organizationId": ORG_ID, "parentId": parent_id, "displayName": name,
-            "systemSlot": slot, "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z"
-        }),
+    let mut req = crate::test_host::upsert_synced_ctr_req(
+        id,
+        ORG_ID,
+        parent_id,
+        Some(name),
+        Some("2026-04-07T00:00:00.000Z"),
     );
+    req.system_slot = slot.map(str::to_owned);
+    crate::test_host::upsert_container_req_proto(host, state, &req);
 }
 
 fn empty_parent_page(lane: &str) -> Value {
@@ -82,16 +82,15 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
 
     // 1. Known root + root lane batch together into one request when already in SQLite,
     //    and a newly discovered root from `root` still waits for its follow-up child crawl.
-    let s1 = call_ok(
+    let s1 = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": true, "organizationId": ORG_ID }),
+        &crate::test_host::sync_refresh_root_req(true, Some(ORG_ID)),
     );
-    assert_eq!(s1["rootRefreshInProgress"], true);
-    let (req1, _, _, _) = find_http_effect(&s1).expect("batched root + known root child crawl");
+    assert!(s1.root_refresh_in_progress);
+    let (req1, _, _, body1) =
+        crate::test_host::find_proto_http(&s1).expect("batched root + known root child crawl");
     let new_root_id = "10000000-0000-4000-8000-000000000099";
-    let body1: Value = serde_json::from_str(&first_http_body_utf8(&s1)).unwrap();
     let lane_ids: Vec<&str> = body1["lanes"]
         .as_array()
         .unwrap()
@@ -163,23 +162,24 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
         );
     }
 
-    let s4 = call_ok(
+    let s4 = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": false }),
+        &crate::test_host::sync_refresh_root_req(false, None),
     );
-    assert_eq!(s4["rootRefreshInProgress"], true);
-    let (req3, _, _, _) = find_http_effect(&s4).expect("failing root lane");
+    assert!(s4.root_refresh_in_progress);
+    let req3 = crate::test_host::find_send_http_effect(&s4)
+        .expect("failing root lane")
+        .request_id;
     let s5 = deliver_http_json(&host, &mut state, req3, 500, &json!({ "error": "boom" }));
     assert_eq!(s5["rootRefreshInProgress"], false);
     assert_eq!(s5["rootListingConfirmedGeneration"], 1);
 
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
-    assert_eq!(logged_out["rootListingConfirmed"], false);
-    assert_eq!(logged_out["rootListingConfirmedGeneration"], 0);
-    assert!(logged_out["rootListingConfirmedAt"].is_null());
-    assert_eq!(logged_out["rootRefreshInProgress"], false);
+    let logged_out = crate::test_host::sync_logout_proto(&host, &mut state);
+    assert!(!logged_out.root_listing_confirmed);
+    assert_eq!(logged_out.root_listing_confirmed_generation, 0);
+    assert_eq!(logged_out.root_listing_confirmed_at, None);
+    assert!(!logged_out.root_refresh_in_progress);
 }
 
 #[test]
@@ -187,15 +187,16 @@ fn fresh_device_root_refresh_discovers_root_and_crawls_child_listing() {
     let (host, mut state, _actor) = setup_authed_engine(false);
     let fresh_root = "20000000-0000-4000-8000-000000000077";
 
-    let s1 = call_ok(
+    let s1 = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": true, "organizationId": ORG_ID }),
+        &crate::test_host::sync_refresh_root_req(true, Some(ORG_ID)),
     );
-    assert_eq!(s1["rootRefreshInProgress"], true);
-    assert_eq!(s1["rootListingConfirmed"], false);
-    let (req1, _, _, _) = find_http_effect(&s1).expect("fresh-device root lane crawl");
+    assert!(s1.root_refresh_in_progress);
+    assert!(!s1.root_listing_confirmed);
+    let req1 = crate::test_host::find_send_http_effect(&s1)
+        .expect("fresh-device root lane crawl")
+        .request_id;
 
     let s2 = deliver_http_json(
         &host,
@@ -254,16 +255,15 @@ fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
     for (stale_fails, confirm_child) in [(true, true), (false, false)] {
         let (host, mut state, _actor) = setup_authed_engine(false);
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-        let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
-        let stale_step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
+        let stale_step = sync_step_json(&host, &mut state);
         let (stale_req, _, _, _) = find_http_effect(&stale_step).expect("epoch-0 root crawl");
-        let started = call_ok(
+        let started = crate::test_host::sync_refresh_root_lane_proto(
             &host,
             &mut state,
-            "syncRefreshRootLane",
-            &json!({ "confirmRootChildListing": confirm_child, "organizationId": ORG_ID }),
+            &crate::test_host::sync_refresh_root_req(confirm_child, Some(ORG_ID)),
         );
-        assert_eq!(started["rootRefreshInProgress"], true);
+        assert!(started.root_refresh_in_progress);
         let (code, body) = if stale_fails {
             (500, json!({ "error": "stale" }))
         } else {
@@ -294,7 +294,7 @@ fn step_and_refuse_create(
 ) -> Value {
     use crate::sync::intents::sync_intent_reconcile::tests_backoff::read_create;
     use tearleads_client::repos::intents::LocalIntentSyncStatus;
-    let step = call_ok(host, state, "syncStep", &json!({}));
+    let step = sync_step_json(host, state);
     let (req, _, url, _) = find_http_effect(&step).expect("child projection query");
     assert!(
         url.contains("/containers/writer-projections/query")
@@ -330,11 +330,14 @@ pub(crate) fn hydrated_child(
 pub(crate) const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
 
 pub(crate) fn upsert_other_org_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         host,
         state,
-        "upsertContainer",
-        &json!({ "id": OTHER_ROOT, "organizationId": "org-other", "parentId": null, "displayName": "OtherRoot", "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z" }),
+        OTHER_ROOT,
+        "org-other",
+        None,
+        Some("OtherRoot"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
 }
 
@@ -416,7 +419,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "FreshDuringCooldown",
         "peer-fresh",
     );
-    let fresh_step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let fresh_step = sync_step_json(&host, &mut state);
     assert_other_org_runs_and_parks(&host, &mut state, &fresh_step, &child_id);
 
     // 3. Fresh child_b preempts expired child_id; once both are in retry state, a slow
@@ -436,7 +439,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "expired retry child_id must be paced after child_b refuses"
     );
     host.advance_ms(2_500);
-    let step_a = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step_a = sync_step_json(&host, &mut state);
     let (req_a, _, url_a, _) = find_http_effect(&step_a).expect("child_id runs after cooldown");
     assert!(
         url_a.contains("/containers/writer-projections/query")
@@ -457,7 +460,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     );
 
     host.advance_ms(60_000);
-    let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s3 = sync_step_json(&host, &mut state);
     let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
     assert!(url3.contains("/containers/writer-projections/query"));
 }

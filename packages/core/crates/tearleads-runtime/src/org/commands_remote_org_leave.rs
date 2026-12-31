@@ -17,7 +17,7 @@ use tearleads_engine::sync::{MutationPorts, SyncError};
 use super::encode_membership;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::org::commands_remote_org::founder::{has_read_policy, not_ready, reads_who_founded};
-use crate::org::commands_remote_org_parse::LeaveOrgPayload;
+use crate::org::commands_remote_org_local::LeaveOrgPayload;
 use crate::sync::sync_effects::StepHttpPort;
 
 /// Files or withdraws the request to leave. The engine reads which state of Members the

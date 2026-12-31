@@ -22,10 +22,12 @@ use crate::sync::crawl::containers::{
 use crate::sync::crawl::containers_docs::{DocumentLaneCrawlInput, crawl_document_lane_pages};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::ids::ContainerId;
+use crate::sync::ids::DocumentId;
 use crate::sync::transport::coordinator::SyncEngine;
 use crate::sync::transport::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use crate::sync::transport::coordinator_types::{
-    SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, load_interest_nodes,
+    AttachmentSyncTarget, DocumentSyncTarget, SyncEngineDeps, SyncEngineLifecycle,
+    SyncLaneExecutor, SyncLanePorts, load_interest_nodes,
 };
 use crate::sync::trust::auth::{
     AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
@@ -189,15 +191,13 @@ impl SyncEngine {
                 if self.is_container_org_blocked(deps.storage, container_id)? {
                     return Ok(false);
                 }
-                if !self.run_document_or_doubtful(
-                    deps,
-                    executor,
-                    crate::editing::CONTAINER_METADATA_APP_KIND,
-                    container_id,
-                    document_id,
-                    false,
+                let target = DocumentSyncTarget {
+                    app_kind: crate::editing::CONTAINER_METADATA_APP_KIND,
+                    local_id: container_id,
+                    document_id: DocumentId::new(document_id),
                     now_iso,
-                )? {
+                };
+                if !self.run_document_or_doubtful(deps, executor, target, false)? {
                     return Ok(false);
                 }
                 self.request_corrected_name(deps.storage, container_id, document_id)?;
@@ -213,15 +213,13 @@ impl SyncEngine {
                         r.sync_failure.is_write_access_denied()
                             || r.sync_failure.is_blob_bytes_missing()
                     });
-                let ran = self.run_document_or_doubtful(
-                    deps,
-                    executor,
-                    &app_kind,
+                let target = DocumentSyncTarget {
+                    app_kind: &app_kind,
                     local_id,
-                    document_id,
-                    true,
+                    document_id: DocumentId::new(document_id),
                     now_iso,
-                )?;
+                };
+                let ran = self.run_document_or_doubtful(deps, executor, target, true)?;
                 if ran && should_wake_attach {
                     self.wake_recovered_attachments(
                         deps.storage,
@@ -265,17 +263,19 @@ impl SyncEngine {
             executor.mark_attachment_repair(document_id);
         }
         let mut client = self.http_client(deps.http, deps.clock)?;
-        let res = executor.sync_attachments(
-            deps.storage,
-            &mut client,
-            deps.blob_store,
-            deps.crypto,
-            deps.rng,
-            self.held_citations_mut(),
+        let ports = SyncLanePorts {
+            storage: deps.storage,
+            client: &mut client,
+            crypto: deps.crypto,
+            rng: deps.rng,
+            held_citations: self.held_citations_mut(),
+        };
+        let target = AttachmentSyncTarget {
             local_id,
-            document_id,
+            document_id: DocumentId::new(document_id),
             now_iso,
-        );
+        };
+        let res = executor.sync_attachments(ports, deps.blob_store, target);
         if executor.take_attachment_repair_retry(document_id) {
             self.mark_attachment_repair_check(document_id.to_owned());
         }

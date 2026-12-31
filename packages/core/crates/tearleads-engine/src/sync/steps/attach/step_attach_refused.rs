@@ -20,6 +20,7 @@ use super::step_attach::{AttachPhase, AttachmentSyncStepMachine, FolderKeys};
 use super::step_attach_detach::DetachRemovedSlotsStep;
 use super::step_attach_upload::{UploadPendingAttachmentsStep, outgoing_attachments};
 use crate::sync::SyncError;
+use crate::sync::held_placements::VerifiedDocumentHeadRef as HeadRef;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::runner::executor_keys::build_attachment_access_material;
 use crate::sync::steps::doc::step_doc_refused::{
@@ -224,11 +225,12 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
     ) -> Result<(), SyncError> {
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
+        let head = HeadRef::from_verified(&doc_projection);
         // While something holds the files back, nothing needs a new key.
         if uploads
             && folders == FolderKeys::AsServed
-            && needs_repair(deps, &doc_projection)?
-            && outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?
+            && needs_repair(deps, head)?
+            && outgoing_attachments(deps, &self.local_id, &self.document_id, head)?
                 == OutgoingWrites::Send
         {
             self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
@@ -255,8 +257,9 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
         from_cache: bool,
     ) -> Result<(), SyncError> {
+        let head = HeadRef::from_verified(&doc_projection);
         if !self.pending_repairs.is_empty() {
-            if !may_write_with_complete_links(deps.exec, &doc_projection)? {
+            if !may_write_with_complete_links(deps.exec, head)? {
                 self.check_refreshed_projection(doc_projection, folders, true);
             } else if !self.enter_repair_upload(deps, doc_projection, folders)? {
                 deps.exec.stats_mut().incr_attachment_sync();
@@ -268,7 +271,7 @@ impl AttachmentSyncStepMachine {
             self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
         }
-        if may_write_with_complete_links(deps.exec, &doc_projection)? {
+        if may_write_with_complete_links(deps.exec, head)? {
             return self.enter_writable_upload(deps, doc_projection, folders);
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
@@ -286,8 +289,7 @@ impl AttachmentSyncStepMachine {
             );
             return Ok(());
         }
-        let outgoing =
-            outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?;
+        let outgoing = outgoing_attachments(deps, &self.local_id, &self.document_id, head)?;
         if outgoing != OutgoingWrites::Send {
             self.outgoing = outgoing;
             self.phase = self.hydrate_missing(doc_projection, None);
@@ -314,7 +316,8 @@ impl AttachmentSyncStepMachine {
             }));
             return Ok(());
         }
-        let groups = write_groups_to_refresh(deps.exec, &doc_projection, false)?;
+        let groups =
+            write_groups_to_refresh(deps.exec, HeadRef::from_verified(&doc_projection), false)?;
         if !groups.is_empty() {
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
@@ -354,7 +357,8 @@ impl AttachmentSyncStepMachine {
                             return Ok(Some(SyncStepProgress::NeedHttp(req)));
                         }
                         SyncStepProgress::Done(doc_projection) => {
-                            if self.leave_foreign_if_needed(deps, &doc_projection)? {
+                            let head = HeadRef::from_verified(&doc_projection);
+                            if self.leave_foreign_if_needed(deps, head)? {
                                 return Ok(None);
                             }
                             let sub = Box::new(HydrateContainerKeksStep::new(
@@ -383,11 +387,9 @@ impl AttachmentSyncStepMachine {
                         return Ok(Some(SyncStepProgress::NeedHttp(req)));
                     }
                     SyncStepProgress::Done(()) => {
-                        let groups = write_groups_to_refresh(
-                            deps.exec,
-                            &doc_projection,
-                            check.refusal.is_some(),
-                        )?;
+                        let head = HeadRef::from_verified(&doc_projection);
+                        let groups =
+                            write_groups_to_refresh(deps.exec, head, check.refusal.is_some())?;
                         if !groups.is_empty() {
                             check.evidence = AttachEvidenceRead::Groups {
                                 doc_projection,
@@ -395,7 +397,7 @@ impl AttachmentSyncStepMachine {
                             };
                             continue;
                         }
-                        let access = if may_write(deps.exec, &doc_projection)? {
+                        let access = if may_write(deps.exec, head)? {
                             AttachWriteAccess::Held
                         } else {
                             AttachWriteAccess::Lost
@@ -416,11 +418,12 @@ impl AttachmentSyncStepMachine {
                         return Ok(Some(SyncStepProgress::NeedHttp(req)));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        let access = if may_write(deps.exec, &doc_projection)? {
-                            AttachWriteAccess::Held
-                        } else {
-                            AttachWriteAccess::Lost
-                        };
+                        let access =
+                            if may_write(deps.exec, HeadRef::from_verified(&doc_projection))? {
+                                AttachWriteAccess::Held
+                            } else {
+                                AttachWriteAccess::Lost
+                            };
                         (access, doc_projection)
                     }
                     Err(err) if is_unread_group_error(&err) => {
@@ -456,6 +459,7 @@ impl AttachmentSyncStepMachine {
         }
         let app_kind = deps.exec.default_app_kind().to_owned();
         let has_uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
+        let (lid, now) = (&self.local_id, deps.env.now_iso);
         match (access, refusal) {
             (AttachWriteAccess::Held, None) => {
                 self.outgoing = OutgoingWrites::Send;
@@ -464,24 +468,14 @@ impl AttachmentSyncStepMachine {
             (AttachWriteAccess::Lost, _) => {
                 self.outgoing = OutgoingWrites::ReadOnly;
                 if has_uploads {
-                    record_attach_write_access_denied(
-                        deps.storage,
-                        &app_kind,
-                        &self.local_id,
-                        deps.env.now_iso,
-                    )?;
+                    record_attach_write_access_denied(deps.storage, &app_kind, lid, now)?;
                     self.phase = self.prune_then_hydrate(doc_projection, DetachAfterPrune::Hydrate);
                 } else {
                     self.phase = self.hydrate_missing(doc_projection, None);
                 }
             }
             (AttachWriteAccess::Held, Some(refusal)) => {
-                forget_lost_attach_access(
-                    deps.storage,
-                    &app_kind,
-                    &self.local_id,
-                    deps.env.now_iso,
-                )?;
+                forget_lost_attach_access(deps.storage, &app_kind, lid, now)?;
                 self.outgoing = OutgoingWrites::ReadOnly;
                 self.phase = self.hydrate_missing(doc_projection, Some(refusal));
             }

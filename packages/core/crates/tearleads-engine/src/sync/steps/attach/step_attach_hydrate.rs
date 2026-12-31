@@ -12,6 +12,7 @@ use crate::sync::attachments::{
     BlobAttachmentSummaryWire, BlobDownloadDescriptorWire, BlobDownloadSourceWire,
     DocumentAttachmentSlotIntent, HeldSlots, parse_download_descriptor,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_peer_collect::collect_missing_attachment_signer_users;
 use crate::sync::runner::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
@@ -42,6 +43,13 @@ pub(in crate::sync) struct HydrateWorkState {
         VecDeque<(DocumentAttachmentSlotIntent, BlobAttachmentSummaryWire)>,
 }
 
+pub(in crate::sync) struct ActiveHydrateDownload {
+    pub(in crate::sync) slot: DocumentAttachmentSlotIntent,
+    pub(in crate::sync) binding: Box<BlobAttachmentSummaryWire>,
+    pub(in crate::sync) desc: BlobDownloadDescriptorWire,
+    pub(in crate::sync) mode: BlobDownloadMode,
+}
+
 pub(in crate::sync) enum HydratePhase {
     Init,
     HydrateHistoryKeks {
@@ -65,10 +73,7 @@ pub(in crate::sync) enum HydratePhase {
     },
     AwaitDownloadBytes {
         state: Box<HydrateWorkState>,
-        slot: DocumentAttachmentSlotIntent,
-        binding: Box<BlobAttachmentSummaryWire>,
-        desc: BlobDownloadDescriptorWire,
-        mode: BlobDownloadMode,
+        download: ActiveHydrateDownload,
     },
     AwaitReportMissing {
         state: Box<HydrateWorkState>,
@@ -242,22 +247,10 @@ impl HydrateAttachmentsStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
-                HydratePhase::AwaitDownloadBytes {
-                    state,
-                    slot,
-                    binding,
-                    desc,
-                    mode,
-                } => {
-                    if let Some(req) = self.step_download_bytes(
-                        deps,
-                        state,
-                        slot,
-                        binding,
-                        desc,
-                        mode,
-                        incoming.take(),
-                    )? {
+                HydratePhase::AwaitDownloadBytes { state, download } => {
+                    if let Some(req) =
+                        self.step_download_bytes(deps, state, download, incoming.take())?
+                    {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                 }
@@ -290,17 +283,19 @@ impl HydrateAttachmentsStep {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn step_download_bytes<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         state: Box<HydrateWorkState>,
-        slot: DocumentAttachmentSlotIntent,
-        binding: Box<BlobAttachmentSummaryWire>,
-        desc: BlobDownloadDescriptorWire,
-        mode: BlobDownloadMode,
+        download: ActiveHydrateDownload,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, SyncError> {
+        let ActiveHydrateDownload {
+            slot,
+            binding,
+            desc,
+            mode,
+        } = download;
         let raw = require_incoming_response(incoming, "hydrate_download_bytes")?;
         let resp = match decode_step_raw_response(raw) {
             Ok(resp) => resp,
@@ -339,10 +334,12 @@ impl HydrateAttachmentsStep {
             BlobDownloadStep::NeedNextChunk { req, mode } => {
                 self.phase = HydratePhase::AwaitDownloadBytes {
                     state,
-                    slot,
-                    binding,
-                    desc,
-                    mode,
+                    download: ActiveHydrateDownload {
+                        slot,
+                        binding,
+                        desc,
+                        mode,
+                    },
                 };
                 Ok(Some(req))
             }
@@ -355,9 +352,10 @@ impl HydrateAttachmentsStep {
                     held: &state.held,
                     slot_names: &self.slot_names,
                 };
+                let head = VerifiedDocumentHeadRef::from_verified(&self.doc_projection);
                 if let Some(downloaded) = persist_hydrated_attachment_slot(
                     deps,
-                    &self.doc_projection,
+                    head,
                     &target,
                     &slot,
                     &binding,
@@ -432,7 +430,7 @@ impl HydrateAttachmentsStep {
         verify_attachment_binding_and_request_download(
             deps,
             &self.document_id,
-            &self.doc_projection,
+            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
             &state.organization_id,
             slot,
             binding,

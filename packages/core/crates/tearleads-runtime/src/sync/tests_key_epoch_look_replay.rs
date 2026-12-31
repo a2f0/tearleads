@@ -18,7 +18,7 @@ use super::trigger_tests::{
     advance_and_expect_device_state_look, connect_settled_org, enrolled_sync_install,
     send_key_epoch_hint, shared_rotation_due_at,
 };
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::TEST_USER_ID;
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
@@ -69,7 +69,7 @@ fn mid_flight_key_epoch_hint_during_look_is_not_swallowed_and_wakes_followup_loo
 
     // Start the initial look (before any key-epoch hint arrived).
     laptop.host.advance_ms(50);
-    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let started = sync_step_json(&laptop.host, &mut laptop.state);
     let req1 = pending(&started).expect("step 1 must read own device states");
     assert!(req1.url.contains("/auth/device-states/"), "{}", req1.url);
 

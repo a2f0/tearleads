@@ -39,6 +39,7 @@ use super::{SyncError, validate_path_segment};
 
 /// The signed proofs that containers were deleted.
 pub mod deletion;
+pub(in crate::sync) mod deletion_parse;
 mod deletion_standing;
 
 /// Asks for the proof of every container that was deleted.

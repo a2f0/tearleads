@@ -11,12 +11,11 @@ use tearleads_engine::admin::policy_snapshot::{load_cached_group_policy, opened_
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    build_container_rekey_plan, build_container_share_plan,
+    build_container_rekey_plan,
 };
 
 use super::super::names::{cached_group, metadata_folder};
 use super::super::*;
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::queries::tests_query_ops::exec_sql;
 
 const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
@@ -230,22 +229,11 @@ impl Office {
         let host = &self.elsewhere;
         let Person { actor, keys, .. } = &self.people[ALICE];
         let policies = self.policies();
-        let plan = build_container_share_plan(
-            &PureRustBulkCrypto,
-            &mut HostRng::new(host),
-            folder,
-            &ContainerShareRecipient::Group {
-                policy: policies.get(joined).unwrap(),
-                access_level: level,
-            },
-            &actor.author,
-            keys,
-            &policies,
-            &RecipientCheckpoints::load(&mut HostStoragePort::new(host)).unwrap(),
-            &StringMap::new(),
-            NOW_ISO,
-        );
-        speculative_share_projection(folder, &plan.unwrap().head).unwrap()
+        let recipient = ContainerShareRecipient::Group {
+            policy: policies.get(joined).unwrap(),
+            access_level: level,
+        };
+        share_container_fixture(host, folder, &recipient, actor, keys, &policies)
     }
 
     /// Asks for a new group, while the server shows `folder` as the container.

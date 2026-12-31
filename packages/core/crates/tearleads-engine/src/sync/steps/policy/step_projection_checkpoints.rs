@@ -14,19 +14,15 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::backup::IncidentRecordingOutcome;
-use crate::sync::crawl::containers::container_roles::{
-    confirm_signed_container, confirm_signed_projection_access, parse_signed_container_state,
-};
+use crate::sync::crawl::containers::container_roles as roles;
 pub use crate::sync::documents::document_link_set::submit::record_link_set_rewind_for_document;
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
-use crate::sync::projections::deletion::compare_deletion;
-use crate::sync::provenance::access_records::{
-    record_verified_bundle_event, record_verified_document_projection_events,
-    record_verified_signature_folders,
-};
+use crate::sync::projections::{deletion, deletion_parse};
+use crate::sync::provenance::access_records as provenance;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
+use crate::sync::steps::repair::step_repair_parse::ContainerProjectionRef;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::root_founders::{Founders, refused_root};
 use crate::sync::trust::served_organization::{
@@ -136,9 +132,14 @@ pub(in crate::sync) fn advance_container_path_checkpoints<S: StoragePort + ?Size
             links,
             is_newest,
         )?;
-        parse_signed_container_state(state)
-            .map_or(Ok(()), |s| confirm_signed_container(storage, &s, now_iso))?;
-        record_verified_bundle_event(storage, bundle, VerifiedAccessObjectKind::Container)?;
+        roles::parse_signed_container_state(state).map_or(Ok(()), |s| {
+            roles::confirm_signed_container(storage, &s, now_iso)
+        })?;
+        let ev = provenance::extract_access_event_from_bundle(
+            bundle,
+            VerifiedAccessObjectKind::Container,
+        );
+        provenance::record_verified_access_event(storage, ev)?;
     }
     Ok(())
 }
@@ -208,7 +209,8 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
                 )?;
             }
         }
-        record_verified_document_projection_events(tx, doc_projection, only_folders)?;
+        let events = provenance::extract_document_projection_events(doc_projection, only_folders);
+        provenance::record_verified_document_events(tx, &events)?;
         settle_false_records(tx, false_records, now_iso)
     })
 }
@@ -224,9 +226,8 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
 /// opened, wrapped or rotated.
 ///
 /// # Errors
-/// Returns [`SyncError::RecipientBehind`] if nothing tells who founded the
-/// organization of a new root. A sync pass over the folder finds out. Returns
-/// another [`SyncError`] if verification or a comparison fails.
+/// Returns [`SyncError::RecipientBehind`] if nothing tells who founded the organization of a new
+/// root (a sync pass over the folder finds out), or another [`SyncError`] on failure.
 pub fn accept_container_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
@@ -238,12 +239,12 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     crate::sync::trust::vouched_users::accept_signed_container(
         storage,
         &Founders::known_to(author, false),
-        projection,
+        ContainerProjectionRef::from_wire(projection),
         signer_public_keys,
         group_policies,
         now_iso,
     )?;
-    confirm_signed_projection_access(
+    roles::confirm_signed_projection_access(
         storage,
         projection,
         &author.signer_user_id,
@@ -377,7 +378,7 @@ pub(in crate::sync) fn enforce_container_projection_checkpoint<S: StoragePort + 
         run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
             advance_container_path_checkpoints(tx, path, &links, only_folders, is_newest, now_iso)?;
-            record_verified_signature_folders(tx, only_folders)?;
+            provenance::record_verified_signature_folders(tx, only_folders)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }
@@ -404,7 +405,8 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
             )?;
         }
         ProjectionTarget::DeletedContainer(folder) => {
-            compare_deletion(storage, folder, projection, only_folders)?;
+            let parsed = deletion_parse::VerifiedFolderDeletionRef::from_verified(projection);
+            deletion::compare_deletion(storage, folder, parsed, only_folders)?;
         }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }

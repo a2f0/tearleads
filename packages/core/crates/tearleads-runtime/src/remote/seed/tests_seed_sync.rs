@@ -47,7 +47,7 @@ use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_for_container, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -132,7 +132,7 @@ pub(super) fn pump_from_effects(
     let mut idle_steps = 0;
     for _ in 0..400 {
         if queue.is_empty() {
-            let step = call_ok(host, state, "syncStep", &json!({}));
+            let step = sync_step_json(host, state);
             queue.extend(collect_http_effects(&step));
             if queue.is_empty() {
                 idle_steps += 1;
@@ -148,20 +148,13 @@ pub(super) fn pump_from_effects(
         let next = if headers.is_empty() {
             deliver_http_json(host, state, rid, status, &resp)
         } else {
-            let hdrs: Vec<Value> = headers
-                .into_iter()
-                .map(|(n, v)| json!({ "name": n, "value": v }))
-                .collect();
-            call_ok(
+            crate::test_host::deliver_http_with_headers_json(
                 host,
                 state,
-                "syncDeliverHttpResponse",
-                &json!({
-                    "requestId": rid,
-                    "status": status,
-                    "headers": hdrs,
-                    "bodyBase64": "",
-                }),
+                rid,
+                status,
+                &headers,
+                Vec::new(),
             )
         };
         queue.extend(collect_http_effects(&next));
@@ -186,17 +179,21 @@ fn seed_bootstrapped_synced_you_contact(
 ) -> String {
     let doc_id = derive_stable_document_id(local_id);
     let saved_sync = state.sync.take();
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": local_id, "documentId": doc_id, "containerId": contacts_id,
-            "organizationId": ORG_ID, "documentKind": "contact",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "fields": { "firstName": "You", "isSelf": "1", "userId": USER_ID },
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(contacts_id),
+        Some(ORG_ID),
+        Some("contact"),
+        None,
     );
+    req.document_id = Some(doc_id.clone());
+    req.fields = crate::test_host::nullable_fields(&[
+        ("firstName", "You"),
+        ("isSelf", "1"),
+        ("userId", USER_ID),
+    ]);
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     state.sync = saved_sync;
     let mut storage = HostStoragePort::new(host);
     for sql in [
@@ -306,16 +303,15 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
     let signing_sk = &actor.author.signer_secret_key;
     let contacts_slot = derive_contacts_system_slot_v1(signing_sk).unwrap();
     let contacts_id = seed_system_container_id(signing_sk, ROOT_ID, "contacts").unwrap();
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": contacts_id, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "systemSlot": contacts_slot, "displayName": "Contacts",
-            "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+    let mut contacts_req = crate::test_host::upsert_synced_ctr_req(
+        &contacts_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Contacts"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
+    contacts_req.system_slot = Some(contacts_slot.clone());
+    crate::test_host::upsert_container_req_proto(&host, &mut state, &contacts_req);
     let open_id = sample_open_root_identity();
     let self_local = format!("self_contact_v1_{}", open_id.signing_fingerprint());
     state.open_root_identity = Some(open_id);
@@ -344,8 +340,8 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
 
     pump_until_idle(&host, &mut state, &mut server);
     assert!(server.purge_probes.is_empty(), "must never probe /purge");
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert!(status["primaryAttention"].is_null(), "{status}");
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    assert_eq!(status.primary_attention, None, "{status:?}");
 
     let family_id = seed_folder_id(signing_sk, ROOT_ID, "Family").unwrap();
     let mom_id = seed_folder_id(signing_sk, &family_id, "Mom").unwrap();
@@ -374,12 +370,7 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
 
     let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "folder/0/note/0").unwrap();
     let note_doc_id = derive_stable_document_id(&note_local);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": note_local, "documentId": note_doc_id }),
-    );
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, &note_local, &note_doc_id);
     pump_until_idle(&host, &mut state, &mut server);
     assert_eq!(server.purge_probes.len(), 0);
     assert!(

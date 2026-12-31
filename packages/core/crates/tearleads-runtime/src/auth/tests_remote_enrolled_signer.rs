@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -17,7 +17,7 @@ use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
 use tearleads_engine::sync::hex_lower;
 
 use crate::auth::commands_enrolled_signer::add_enrolled_user_keys;
-use crate::auth::tests_remote_auth_ops::{call_ok, first_http};
+use crate::auth::tests_remote_auth_ops::first_http;
 use crate::auth::tests_remote_org_removed_device::go_live;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
@@ -72,39 +72,37 @@ impl Install {
         .unwrap();
     }
 
-    fn call(&mut self, operation: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, operation, params)
-    }
-
     /// Removes another device of the user.
     fn remove(&mut self, server: &mut MockAuthServer, keys: &RootKeys, device_id: &str) {
-        let started = self.call(
-            "remoteAuthWorkflow",
-            &json!({
-                "operation": "removeDevice",
-                "userId": TEST_USER_ID,
-                "targetDeviceId": device_id,
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "actor": { "kind": "enrolledDevice" },
-            }),
+        let req =
+            keys.remove_device_req(device_id, None, crate::test_host::enrolled_device_actor());
+        let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        let removed = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+            &self.host,
+            &mut self.state,
+            server,
+            started,
         );
-        let removed = drive_workflow(&self.host, &mut self.state, server, started);
-        assert_eq!(removed["lastWorkflowResult"]["ok"], true, "{removed}");
+        assert!(
+            crate::test_host::last_remote_workflow_result(&removed).ok,
+            "{removed:?}"
+        );
     }
 
     /// Asks the enrolled device to sign a request to leave an organization.
     fn ask_to_leave(&mut self) -> Value {
-        self.call(
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "leaveOrganization",
-                "organizationId": ORG_ID,
-                "userId": TEST_USER_ID,
-                "actor": { "kind": "enrolledDevice" },
-                "nowIso": NOW_ISO,
-            }),
-        )
+        let mut req = crate::test_host::org_op_req(
+            tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::LeaveOrganization,
+        );
+        req.organization_id = Some(ORG_ID.to_owned());
+        req.user_id = Some(TEST_USER_ID.to_owned());
+        req.actor = Some(crate::test_host::enrolled_device_actor());
+        req.now_iso = Some(NOW_ISO.to_owned());
+        crate::test_host::proto_status_to_test_json(&crate::test_host::remote_org_proto(
+            &self.host,
+            &mut self.state,
+            &req,
+        ))
     }
 
     fn leave(&mut self, server: &mut MockAuthServer) -> Value {
@@ -189,11 +187,15 @@ fn live_sync_signs_nothing_once_the_device_is_found_removed() {
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let mut phone = Install::enroll(&mut server, &keys);
         go_live(&phone.host, &mut phone.state);
-        let root = json!({
-            "id": ROOT_ID, "organizationId": "org-1", "displayName": "Root",
-            "effectiveAccessLevel": "admin", "serverCreatedAt": NOW_ISO,
-        });
-        let _ = phone.call("upsertContainer", &root);
+        crate::test_host::upsert_synced_container_proto(
+            &phone.host,
+            &mut phone.state,
+            ROOT_ID,
+            "org-1",
+            None,
+            Some("Root"),
+            Some(NOW_ISO),
+        );
         let mut laptop = Install::enroll(&mut server, &keys);
         if removed {
             laptop.remove(&mut server, &keys, &phone.row().device_id);
@@ -283,21 +285,17 @@ fn a_share_is_signed_only_by_the_device_that_it_names() {
     let own = phone.row().device_id;
     // This install's own device may sign. Then live sync is what a share lacks here.
     for (device_id, why) in [("laptop-1", "another device"), (&own, "installed sync")] {
-        let share = json!({
-            "operation": "share",
-            "author": {
-                "organizationId": ORG_ID,
-                "signerUserId": TEST_USER_ID,
-                "signerDeviceId": device_id,
-                "useEnrolledDeviceSigner": true,
-            },
-            "containerId": "ctr-root",
-            "subjectId": TEST_USER_ID,
-            "accessLevel": "read",
-        });
-        let refused = phone.call("remoteContainerMutation", &share);
-        assert_eq!(refused["effects"], json!([]), "{refused}");
-        let error = refused["lastWorkflowResult"]["error"].as_str().unwrap();
+        let mut author = tearleads_proto::engine::v1::SyncAuthorCredentials::default();
+        ORG_ID.clone_into(&mut author.organization_id);
+        TEST_USER_ID.clone_into(&mut author.signer_user_id);
+        author.signer_device_id = Some(device_id.to_owned());
+        author.use_enrolled_device_signer = true;
+        let req = crate::test_host::share_container_req(author, "ctr-root", TEST_USER_ID, "read");
+        let refused =
+            crate::test_host::remote_container_mutation_proto(&phone.host, &mut phone.state, &req);
+        assert!(refused.effects.is_empty(), "{refused:?}");
+        let res = crate::test_host::last_remote_workflow_result(&refused);
+        let error = res.error.as_deref().unwrap();
         assert!(error.contains(why), "{device_id}: {error}");
         assert_eq!(phone.incidents(), 0);
     }

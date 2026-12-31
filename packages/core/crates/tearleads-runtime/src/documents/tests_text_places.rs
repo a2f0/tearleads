@@ -141,31 +141,26 @@ impl Server {
         (503, json!({ "error": "offline" }))
     }
 
-    fn collect_effects(
-        step: &Value,
+    fn collect_proto_effects(
+        step: &tearleads_proto::engine::v1::SyncStatus,
         queue: &mut std::collections::VecDeque<(u64, String, Value)>,
         open_ws: &mut bool,
     ) {
-        if let Some(effects) = step["effects"].as_array() {
-            for eff in effects {
-                if eff["type"] == "sendHttp" {
-                    let id = eff["requestId"].as_u64().unwrap();
-                    let url = eff["url"].as_str().unwrap().to_owned();
-                    let body = eff["bodyBase64"].as_str().map_or(Value::Null, |b64| {
-                        let raw = tearleads_core::keying::base64::decode_canonical_base64(b64)
-                            .unwrap_or_default();
-                        serde_json::from_slice(&raw).unwrap_or(Value::Null)
-                    });
-                    queue.push_back((id, url, body));
-                } else if eff["type"] == "connectWebSocket" {
-                    *open_ws = true;
+        use tearleads_proto::engine::v1::host_effect::Effect;
+        for eff in &step.effects {
+            match &eff.effect {
+                Some(Effect::SendHttp(req)) => {
+                    let body = crate::test_host::decode_send_http_body(req);
+                    queue.push_back((req.request_id, req.url.clone(), body));
                 }
+                Some(Effect::ConnectWebSocket(_)) => *open_ws = true,
+                _ => {}
             }
         }
     }
 
     fn serve(&mut self, host: &NativeCallbackHost, state: &mut WasmEngineState) {
-        let step = call_ok(host, state, "syncStep", &json!({}));
+        let step = crate::test_host::sync_step_proto(host, state);
         self.serve_from(host, state, &step);
     }
 
@@ -173,21 +168,21 @@ impl Server {
         &mut self,
         host: &NativeCallbackHost,
         state: &mut WasmEngineState,
-        initial: &Value,
+        initial: &tearleads_proto::engine::v1::SyncStatus,
     ) {
         let mut queue = std::collections::VecDeque::new();
         let mut open_ws = false;
-        Self::collect_effects(initial, &mut queue, &mut open_ws);
+        Self::collect_proto_effects(initial, &mut queue, &mut open_ws);
         for _ in 0..80 {
             if open_ws {
                 open_ws = false;
-                let ws_step = call_ok(host, state, "syncOnWsOpen", &json!({}));
-                Self::collect_effects(&ws_step, &mut queue, &mut open_ws);
+                let ws_step = crate::test_host::sync_on_ws_open_proto(host, state);
+                Self::collect_proto_effects(&ws_step, &mut queue, &mut open_ws);
                 continue;
             }
             if queue.is_empty() {
-                let step = call_ok(host, state, "syncStep", &json!({}));
-                Self::collect_effects(&step, &mut queue, &mut open_ws);
+                let step = crate::test_host::sync_step_proto(host, state);
+                Self::collect_proto_effects(&step, &mut queue, &mut open_ws);
                 if open_ws {
                     continue;
                 }
@@ -196,8 +191,14 @@ impl Server {
                 return;
             };
             let (status, answer) = self.answer(&url, &body);
-            let step = deliver_http_json(host, state, id, status, &answer);
-            Self::collect_effects(&step, &mut queue, &mut open_ws);
+            let step = crate::test_host::deliver_http_json_proto(
+                host,
+                state,
+                id,
+                u32::from(status),
+                &answer,
+            );
+            Self::collect_proto_effects(&step, &mut queue, &mut open_ws);
         }
         panic!("the device does not come to rest: {:?}", self.sent);
     }
@@ -251,12 +252,7 @@ fn device_showing_plans(
         sent: Vec::new(),
         asked: Vec::new(),
     };
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "parentId": ROOT_ID }),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, Some(ROOT_ID), None);
     server.serve(&host, &mut state);
     assert_eq!(server.sent, Vec::new());
     (host, state, server)
@@ -268,29 +264,31 @@ fn save_diary_note(
     local_id: &str,
     with_server_id: bool,
     folder: &str,
-    attachments: Option<Value>,
+    attachments: Vec<tearleads_proto::engine::v1::DocumentAttachmentInput>,
 ) {
-    let mut payload = json!({
-        "localId": local_id, "containerId": folder, "organizationId": ORG_ID,
-        "documentKind": "note", "title": "diary", "text": "my private text",
-        "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-    });
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(folder),
+        Some(ORG_ID),
+        Some("note"),
+        Some("my private text"),
+    );
+    req.user_id = Some(USER_ID.to_owned());
     if with_server_id {
-        payload["documentId"] = json!(derive_stable_document_id(local_id));
+        req.document_id = Some(derive_stable_document_id(local_id));
     }
-    if let Some(files) = attachments {
-        payload["attachments"] = files;
-    }
-    let _ = call_ok(host, state, "saveDocument", &payload);
+    req.attachments = attachments;
+    let _ = crate::test_host::save_document_proto(host, state, &req);
 }
 
 fn type_a_new_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    save_diary_note(host, state, NEW_NOTE, false, PLANS_ID, None);
+    save_diary_note(host, state, NEW_NOTE, false, PLANS_ID, Vec::new());
 }
 
 /// A note that the server has, in `folder`, with text that waits to be sent.
 fn type_in_a_known_note(host: &NativeCallbackHost, state: &mut WasmEngineState, folder: &str) {
-    save_diary_note(host, state, LOCAL_ID, true, folder, None);
+    save_diary_note(host, state, LOCAL_ID, true, folder, Vec::new());
 }
 
 fn type_in_plans(host: &NativeCallbackHost, state: &mut WasmEngineState) {
@@ -317,10 +315,15 @@ fn attach_file_in(
         LOCAL_ID,
         true,
         folder,
-        Some(json!([{
-            "slotId": slot_id, "name": "scan.pdf", "mimeType": "application/pdf",
-            "byteLength": payload.len(), "contentSha256": digest,
-        }])),
+        vec![crate::test_host::attachment_input_proto(
+            slot_id,
+            None,
+            None,
+            "scan.pdf",
+            Some("application/pdf"),
+            u64::try_from(payload.len()).unwrap(),
+            &digest,
+        )],
     );
     if settle_history {
         // Mark the seed history as settled so Loro retains the attachment slot without queued edits.
@@ -357,29 +360,23 @@ fn attach_a_file(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 
 fn move_a_plain_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     type_in_a_known_note(host, state, ROOT_ID);
-    let moved = call_ok(
+    let moved = crate::test_host::relink_document_proto(
         host,
         state,
-        "relinkDocument",
-        &json!({
-            "localId": LOCAL_ID, "targetContainerId": PLANS_ID,
-            "addContainerIds": [PLANS_ID], "removeContainerIds": [ROOT_ID],
-        }),
-    );
-    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, PLANS_ID),
+    )
+    .unwrap();
+    assert!(moved.intent_enqueued, "{moved:?}");
 }
 
 fn move_a_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     bind_note(host, state, LOCAL_ID, &derive_stable_document_id(LOCAL_ID));
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         host,
         state,
-        "relinkDocument",
-        &json!({
-            "localId": LOCAL_ID, "targetContainerId": PLANS_ID,
-            "addContainerIds": [PLANS_ID], "removeContainerIds": [ROOT_ID],
-        }),
-    );
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, PLANS_ID),
+    )
+    .unwrap();
 }
 
 type Act = fn(&NativeCallbackHost, &mut WasmEngineState);
@@ -456,27 +453,15 @@ fn restart_authed_engine(host: &NativeCallbackHost, server: &mut Server) -> Wasm
     let other = LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev");
     let mut state = WasmEngineState::new();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_start_session_proto(
         host,
         &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example",
-            "appKind": "documents",
-            "userId": USER_ID,
-            "deviceId": crate::sync::tests_live_sync::DEV_ID,
-        }),
-    );
-    let _ = call_ok(
-        host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": USER_ID,
-            "token": "bearer-live-1",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
-        }),
+        (
+            "https://api.example",
+            USER_ID,
+            crate::sync::tests_live_sync::DEV_ID,
+        ),
+        ("bearer-live-1", host.now_ms(), Some("ws-live-1")),
     );
     // Open WS and drain any credential-free startup effects before installing credentials.
     server.serve(host, &mut state);

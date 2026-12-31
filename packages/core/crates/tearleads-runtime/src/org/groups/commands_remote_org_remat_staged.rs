@@ -5,20 +5,16 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringSet, collect_btree_map};
 use tearleads_engine::admin::granted_folders::query_folders_to_rewrite;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
+use tearleads_engine::admin::policy_journal_settlement::staged_policy_outcome_of;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::carried_rekey_stages::{
-    parse_carried_rekey_stage_conflict, should_skip_stage_abandon,
-};
 use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
-    PolicyStageDriver, StagedPolicySubmitOutcome, any_stale_manifest_head_changed,
-    carried_rekey_stage_stale_error_with_citations, collect_missing_carried_entries,
-    expand_policy_staged_resign_targets, extract_stage_stale_citations,
-    partition_carried_mutations, run_staged_policy_commit,
+    PolicyStageDriver, StagedPolicySubmitOutcome, collect_missing_carried_entries,
+    expand_policy_staged_resign_targets, partition_carried_mutations,
+    require_stale_policy_mutations_changed, run_staged_policy_commit,
 };
 use tearleads_engine::sync::mutations::{
-    ContainerRotationPlanInput, build_container_rekey_plan, check_unread_people_of_folders,
-    path_container_ids, rebase_on_deepest_ancestor,
+    VerifiedWriterProjection, build_container_rekey_plan, check_unread_people_of_folders,
 };
 use tearleads_engine::sync::{SyncError, check_known_organization};
 
@@ -30,7 +26,7 @@ use crate::org::groups::commands_remote_org_remat::{
 };
 use crate::org::groups::commands_remote_org_remat_plan::{
     PlannedGroupBatch, RematBatchState, RematClientPorts, RematMutationInputs,
-    verify_projections_batch_for_stage,
+    verify_projections_batch_owned,
 };
 use crate::sync::sync_effects::StepHttpPort;
 
@@ -39,10 +35,9 @@ use crate::sync::sync_effects::StepHttpPort;
 pub(crate) fn partition_group_batch_mutations(
     batch: &PlannedGroupBatch,
 ) -> (Vec<Value>, Vec<(String, Value)>) {
-    partition_carried_mutations(&batch.heads, &batch.requests, &batch.carried_container_ids)
+    partition_carried_mutations(&batch.mutations, &batch.carried_container_ids)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resign_stale_group_entries<H: EngineHostCallbacks>(
     ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
     inputs: &RematMutationInputs<'_>,
@@ -65,41 +60,23 @@ fn resign_stale_group_entries<H: EngineHostCallbacks>(
         })?;
         check_known_organization(ports.storage, served)?;
     }
-    verify_projections_batch_for_stage(ports, inputs, to_resign, &fetched)?;
-    let prev_req = |cid: &str| {
-        batch
-            .heads
-            .iter()
-            .zip(batch.requests.iter())
-            .find(|(h, _)| h.container_id == cid)
-            .map(|(_, req)| req)
-    };
-    if !any_stale_manifest_head_changed(to_resign, prev_req, &fetched) {
-        let (principal_heads, user_ids) =
-            extract_stage_stale_citations(to_resign.iter().filter_map(|cid| prev_req(cid)));
-        return Err(carried_rekey_stage_stale_error_with_citations(
-            "carried-rekey stage stale due to updated cited policy or user key",
-            to_resign,
-            &principal_heads,
-            &user_ids,
-        ));
-    }
-    let checkpoints = inputs
-        .as_ctx(ports.signers)
-        .load_checkpoints(ports.storage)?;
+    let verified = verify_projections_batch_owned(ports, inputs, to_resign, fetched)?;
+    require_stale_policy_mutations_changed(to_resign, &batch.mutations, &verified)?;
+    let ctx = inputs.as_ctx(ports.signers);
+    let checkpoints = ctx.load_checkpoints(ports.storage)?;
     check_unread_people_of_folders(
-        to_resign.iter().filter_map(|cid| fetched.get(cid)),
+        to_resign.iter().filter_map(|cid| verified.get(cid)),
         &inputs.author.signer_user_id,
         inputs.user_targets,
         &checkpoints,
     )?;
 
     let resign_set: StringSet = to_resign.iter().cloned().collect();
-    let mut active_paths: Vec<Value> = state
+    let mut active_paths: Vec<VerifiedWriterProjection> = state
         .authored_paths
         .iter()
         .filter(|proj| {
-            path_container_ids(proj)
+            proj.path_container_ids()
                 .last()
                 .is_none_or(|leaf| !resign_set.contains(leaf))
         })
@@ -108,40 +85,28 @@ fn resign_stale_group_entries<H: EngineHostCallbacks>(
     let crypto = &PureRustBulkCrypto;
     let mut to_upload = Vec::with_capacity(to_resign.len());
 
-    for (head, request) in batch.heads.iter_mut().zip(batch.requests.iter_mut()) {
-        let cid = head.container_id.clone();
+    for mutation in &mut batch.mutations {
+        let cid = mutation.head.container_id.clone();
         if !resign_set.contains(&cid) {
             continue;
         }
-        let served = fetched.get(&cid).ok_or_else(|| {
+        let served = verified.get(&cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing refreshed projection for stale '{cid}'"))
         })?;
-        let rebased =
-            rebase_on_deepest_ancestor(served, &active_paths).unwrap_or_else(|| served.clone());
-        let plan = build_container_rekey_plan(
-            crypto,
-            ports.rng,
-            &ContainerRotationPlanInput {
-                projection: &rebased,
-                keyring_entries_override: None,
-                author: inputs.author,
-                caller_keys: inputs.caller_keys,
-                user_targets: inputs.user_targets,
-                group_policies: inputs.group_policies,
-                checkpoints: &checkpoints,
-                known_keks: &state.temp_keks,
-                signed_at: inputs.now_iso,
-            },
-        )?;
+        let rebased = served.rebased_on(&active_paths);
+        let rot_input =
+            ctx.rotation_input(rebased.as_value(), None, &checkpoints, &state.temp_keks);
+        let plan = build_container_rekey_plan(crypto, ports.rng, &rot_input)?;
+        let verified_proj = VerifiedWriterProjection::from_rotation_plan(&plan);
         let _ = state
             .temp_keks
             .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
         let _ = state
             .projections_by_id
-            .insert(cid.clone(), plan.writer_projection.clone());
-        active_paths.push(plan.writer_projection);
-        *request = plan.request.clone();
-        *head = plan.head;
+            .insert(cid.clone(), verified_proj.clone());
+        active_paths.push(verified_proj);
+        mutation.request = plan.request.clone();
+        mutation.head = plan.head;
         to_upload.push((cid, plan.request));
     }
     state.authored_paths = active_paths;
@@ -154,6 +119,7 @@ struct GroupPolicyStageDriver<'a, 'b, 's, 'c, 'r, H: EngineHostCallbacks> {
     rewrite: &'a mut ContainerRewrite,
     spec: &'a GroupCommitSpec,
     mutation: &'a mut AuthoredPrincipalMutation,
+    inline_requests: Vec<Value>,
 }
 
 impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
@@ -171,9 +137,11 @@ impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
         &mut self,
         stale_ids: &[String],
     ) -> Result<Option<Vec<(String, Value)>>, SyncError> {
+        let authored_path_ids =
+            VerifiedWriterProjection::collect_path_ids(&self.rewrite.state.authored_paths);
         let Some(to_resign) = expand_policy_staged_resign_targets(
-            &self.rewrite.group_batch.heads,
-            &self.rewrite.state.authored_paths,
+            &self.rewrite.group_batch.mutations,
+            &authored_path_ids,
             &self.rewrite.group_batch.carried_container_ids,
             stale_ids,
         )?
@@ -192,8 +160,7 @@ impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
 
     fn collect_missing(&self, missing_ids: &[String]) -> Option<Vec<(String, Value)>> {
         collect_missing_carried_entries(
-            &self.rewrite.group_batch.heads,
-            &self.rewrite.group_batch.requests,
+            &self.rewrite.group_batch.mutations,
             &self.rewrite.group_batch.carried_container_ids,
             missing_ids,
         )
@@ -202,9 +169,8 @@ impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
     fn submit(
         &mut self,
         stage_id: &str,
-        inline_requests: &[Value],
     ) -> Result<StagedPolicySubmitOutcome<JournalSubmitOutcome>, SyncError> {
-        set_container_mutations(self.mutation, "groupPolicy", inline_requests.to_vec())?;
+        set_container_mutations(self.mutation, "groupPolicy", self.inline_requests.clone())?;
         set_carried_rekey_stage_id(self.mutation, "groupPolicy", Some(stage_id))?;
         let outcome = submit_group_commit(
             self.ports.storage,
@@ -213,21 +179,7 @@ impl<'c, H: EngineHostCallbacks> PolicyStageDriver<'c>
             self.spec,
             self.mutation,
         )?;
-        Ok(match outcome {
-            JournalSubmitOutcome::Committed { .. } => StagedPolicySubmitOutcome::Committed(outcome),
-            JournalSubmitOutcome::OutcomeUnknown { .. } => {
-                StagedPolicySubmitOutcome::OutcomeUnknown(outcome)
-            }
-            JournalSubmitOutcome::InitialRefusal { ref error } => {
-                let conflict = parse_carried_rekey_stage_conflict(error).ok().flatten();
-                let skip_abandon = should_skip_stage_abandon(error);
-                StagedPolicySubmitOutcome::InitialRefusal {
-                    outcome,
-                    conflict,
-                    skip_abandon,
-                }
-            }
-        })
+        Ok(staged_policy_outcome_of(outcome))
     }
 }
 
@@ -249,12 +201,12 @@ pub(crate) fn submit_staged_group_commit<H: EngineHostCallbacks>(
         rewrite,
         spec,
         mutation,
+        inline_requests,
     };
     run_staged_policy_commit(
         &mut driver,
         &spec.scope.organization_id,
         &spec.group_id,
-        &inline_requests,
         &carried_entries,
     )
 }

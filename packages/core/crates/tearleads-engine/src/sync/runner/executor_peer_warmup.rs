@@ -27,7 +27,7 @@ use crate::sync::steps::step_http::{
     require_incoming_response,
 };
 use crate::sync::trust::device_chain_step::{
-    ChainSyncProgress, DeviceChainPager, DeviceChainSyncStep,
+    ChainSyncProgress, DeviceChainPageWire, DeviceChainPager, DeviceChainSyncStep,
 };
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::named_identity::UnstoredIdentity;
@@ -367,7 +367,7 @@ impl PeerChainWarmupStep {
                     {
                         true
                     }
-                    page => pages.add_page(&page?)?,
+                    page => pages.add_page(DeviceChainPageWire::from_wire(&page?))?,
                 };
                 if !is_last {
                     return self.read_devices(deps, read).map(Some);

@@ -23,7 +23,7 @@ use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upse
 use crate::sync::tests_live_sync::{
     CTR_ID as BELOW, DOC_ID as NOTE, ORG_ID, RUNTIME_SEED, setup_authed_engine,
 };
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 const NOTE_READ: &str = "/documents/writer-projections/query";
@@ -85,18 +85,20 @@ impl World {
         upsert_synced_ctr(&host, &mut state, ABOVE, None, "Above", None);
         upsert_synced_ctr(&host, &mut state, BELOW, Some(ABOVE), "Below", None);
         let sync = state.sync.take();
-        let saved = json!({
-            "localId": "note", "documentId": NOTE, "containerId": BELOW,
-            "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "secret",
-        });
-        let _ = call_ok(&host, &mut state, "saveDocument", &saved);
+        crate::test_host::save_doc_proto(
+            &host,
+            &mut state,
+            "note",
+            (Some(NOTE), Some(BELOW), Some(ORG_ID)),
+            (RUNTIME_SEED, "secret"),
+        );
         state.sync = sync;
         let at = "2026-04-07T00:00:00.000Z";
         let mut storage = HostStoragePort::new(&host);
         replace_document_container_links(&mut storage, NOTE, &[ABOVE, BELOW], at).unwrap();
-        let left = json!({ "localId": "note", "removeContainerIds": [BELOW] });
-        let queued = call_ok(&host, &mut state, "relinkDocument", &left);
-        assert_eq!(queued["intentEnqueued"], true);
+        let left = crate::test_host::relink_links_req("note", &[], &[BELOW]);
+        let queued = crate::test_host::relink_document_proto(&host, &mut state, &left).unwrap();
+        assert!(queued.intent_enqueued);
 
         let mut rng = HostRng::new(&host);
         let above = build_container_fixture(&mut rng, ORG_ID, ABOVE, &actor);
@@ -131,7 +133,7 @@ impl World {
     /// what it was asked, and the change.
     fn sync(&mut self, later: usize) -> (Vec<String>, Option<Value>) {
         let mut asked: Vec<String> = Vec::new();
-        let mut step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let mut step = sync_step_json(&self.host, &mut self.state);
         while let Some((request, _, url, _)) = find_http_effect(&step) {
             let path = url.trim_start_matches("https://api.example").to_owned();
             let is_first = !asked.contains(&path);

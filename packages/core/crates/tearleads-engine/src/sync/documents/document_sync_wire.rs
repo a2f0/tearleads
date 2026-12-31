@@ -12,7 +12,11 @@ pub use crate::sync::documents::document_sync_types::{
     MAX_DOCUMENT_PEER_FRONTIERS, MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES, WriterKeyIdentity,
 };
+use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_str;
 pub use crate::sync::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
+
+#[cfg(test)]
+pub(crate) use crate::test_support::DirectContainerAuthFixture;
 
 /// Parses and strictly validates a `DocumentSyncResponse` JSON payload against
 /// `expected_document_id` and `planned_content_key_epoch`.
@@ -469,10 +473,23 @@ pub fn parse_pull_item_failure(val: &Value) -> Result<DocumentPullItemFailure, S
     }
 }
 
-#[inline(never)]
-fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
+pub(in crate::sync) fn serialize_authorization_json(
+    document_manifest: &Value,
+    document_kek_targets: &Value,
+    containers: &[Value],
+    chains: &[Vec<usize>],
+    authorizing_container_paths: &[usize],
+    principal_policies: Option<&Value>,
+) -> Value {
+    let mut val = crate::json_obj! {
+        "authorizingContainerPaths": authorizing_container_paths.iter().map(|&n| Value::from(n)).collect::<Vec<_>>(),
+        "chains": chains.iter().map(|c| Value::Array(c.iter().map(|&i| Value::from(i)).collect())).collect::<Vec<_>>(),
+        "containers": containers,
+        "documentKekTargets": document_kek_targets,
+        "documentManifest": document_manifest,
+    };
+    if let (Some(policies), Some(obj)) = (principal_policies, val.as_object_mut()) {
+        let _ = obj.insert("principalPolicies".to_owned(), policies.clone());
+    }
+    val
 }

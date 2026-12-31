@@ -8,14 +8,18 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::sync::hex_lower;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
-use crate::test_host::{NativeCallbackHost, init_sync_session};
-pub(crate) use crate::test_host::{
-    call_state_ok_result as call_ok, call_state_raw as call_raw,
-    deliver_json_result as deliver_json,
+use crate::test_host::{
+    NativeCallbackHost, assert_proto_err_tag, auth_op_proto, auth_op_req, auth_pairing_req,
+    deliver_http_json_proto, find_proto_http, init_sync_session, last_remote_workflow_result,
+    open_identity_proto, parse_workflow_data_json, remote_auth_proto, remote_auth_res_proto,
+    take_remote_data_proto,
 };
+pub(crate) use crate::test_host::{deliver_json_result as deliver_json, sync_step_json};
 
 const CLAIM_TOKEN: &str = "claim-nonce-auth-ops-0123456789abcdef";
 
@@ -63,60 +67,49 @@ pub(crate) fn first_http(result: &Value) -> (u64, String, String, Value) {
     )
 }
 
+pub(super) fn open_seeded_identity(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    sign_seed: u8,
+    rec_seed: u8,
+) -> String {
+    let (verify, sign) = ml_dsa87_keygen(&[sign_seed; 32]).unwrap();
+    let (encap, decap) = ml_kem1024_keygen(&[rec_seed; 64]).unwrap();
+    open_identity_proto(host, state, &verify, &sign, &encap, &decap).signing_fingerprint
+}
+
 #[test]
 fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_device() {
     let (host, mut state) = setup_sync(false);
-    let (root_pub, root_priv) = ml_dsa87_keygen(&[0x31_u8; 32]).unwrap();
-    let (recovery_pub, recovery_priv) = ml_kem1024_keygen(&[0x32_u8; 64]).unwrap();
-    let root_fp = hex_lower(&sha256_bytes(&root_pub));
+    let root_fp = open_seeded_identity(&host, &mut state, 0x31, 0x32);
 
     // Security check: login MUST reject missing claimToken before emitting HTTP.
-    let no_token = call_raw(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "signingPublicKeyBase64": encode_canonical_base64(&root_pub),
-            "signingSecretKeyBase64": encode_canonical_base64(&root_priv),
-            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
-            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_priv),
-        }),
-    );
-    assert_eq!(no_token["ok"], false);
-    assert_eq!(no_token["code"], "invalid_params");
+    let mut req = auth_op_req(pb::RemoteAuthWorkflowOperation::Login);
+    req.use_open_root_identity = true;
+    req.root_signing_key_fingerprint = Some(root_fp.clone());
+    let no_token = remote_auth_res_proto(&host, &mut state, &req).unwrap_err();
+    assert_proto_err_tag(&no_token, ErrorCode::InvalidArgument, "invalid_params");
 
     // 1) Root key login with claimToken redacts token/wsTicket/twoFactorDeviceToken in broadcast.
-    let step1 = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "addDevice": true,
-            "claimToken": CLAIM_TOKEN,
-            "signingPublicKeyBase64": encode_canonical_base64(&root_pub),
-            "signingSecretKeyBase64": encode_canonical_base64(&root_priv),
-            "recoveryPublicKeyBase64": encode_canonical_base64(&recovery_pub),
-            "recoverySecretKeyBase64": encode_canonical_base64(&recovery_priv),
-        }),
-    );
-    let (req1, m1, u1, _) = first_http(&step1);
+    req.add_device = true;
+    req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    let step1 = remote_auth_proto(&host, &mut state, &req);
+    let (req1, m1, u1, _) = find_proto_http(&step1).unwrap();
     assert_eq!(m1, "POST");
     assert!(u1.ends_with("/auth/challenge"));
-    let step2 = deliver_json(
+    let step2 = deliver_http_json_proto(
         &host,
         &mut state,
         req1,
         200,
         &json!({ "challenge": "a".repeat(64) }),
     );
-    let (req2, m2, u2, verify_body) = first_http(&step2);
+    let (req2, m2, u2, verify_body) = find_proto_http(&step2).unwrap();
     assert_eq!(m2, "POST");
     assert!(u2.ends_with("/auth/verify"));
     assert_eq!(verify_body["fingerprint"], root_fp);
 
-    let done = deliver_json(
+    let done = deliver_http_json_proto(
         &host,
         &mut state,
         req2,
@@ -133,34 +126,33 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
         }),
     );
     let done = refuse_enrollment(&host, &mut state, &done);
-    assert_eq!(done["authenticated"], true);
-    let wf = &done["lastWorkflowResult"];
-    assert_eq!(wf["ok"], true);
-    assert_eq!(wf["sensitiveResultAvailable"], true);
-    assert!(wf["data"].get("token").is_none());
-    assert!(wf["data"].get("wsTicket").is_none());
-    assert!(wf["data"].get("twoFactorDeviceToken").is_none());
+    assert!(done.authenticated);
+    let wf = last_remote_workflow_result(&done);
+    assert!(wf.ok);
+    assert_eq!(wf.sensitive_result_available, Some(true));
+    let wf_data = parse_workflow_data_json(wf);
+    assert!(wf_data.get("token").is_none());
+    assert!(wf_data.get("wsTicket").is_none());
+    assert!(wf_data.get("twoFactorDeviceToken").is_none());
 
-    let wf_id = wf["requestId"].as_u64().unwrap();
     let claimed_data =
-        crate::test_host::take_remote_data_proto(&host, &mut state, wf_id, CLAIM_TOKEN);
+        take_remote_data_proto(&host, &mut state, wf.request_id.unwrap(), CLAIM_TOKEN);
     assert_eq!(claimed_data["token"], "secret-session-tok-1");
     assert_eq!(claimed_data["wsTicket"], "secret-ws-ticket-1");
     assert_eq!(claimed_data["twoFactorDeviceToken"], "secret-tf-dev-1");
 
     // 2) Logout clears session on runtime.
-    let logout_step = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "logout" }),
-    );
-    let (lreq, lm, lu, _) = first_http(&logout_step);
+    let logout_step = auth_op_proto(&host, &mut state, pb::RemoteAuthWorkflowOperation::Logout);
+    let (lreq, lm, lu, _) = find_proto_http(&logout_step).unwrap();
     assert_eq!(lm, "POST");
     assert!(lu.ends_with("/auth/logout"));
-    let logout_done = deliver_json(&host, &mut state, lreq, 200, &json!({ "loggedOut": true }));
-    assert_eq!(logout_done["authenticated"], false);
-    assert_eq!(logout_done["lastWorkflowResult"]["data"]["loggedOut"], true);
+    let logout_done =
+        deliver_http_json_proto(&host, &mut state, lreq, 200, &json!({ "loggedOut": true }));
+    assert!(!logout_done.authenticated);
+    assert_eq!(
+        parse_workflow_data_json(last_remote_workflow_result(&logout_done))["loggedOut"],
+        true
+    );
 }
 
 /// Refuses to add the install to the account that the root key has just opened. The sign-in
@@ -168,12 +160,11 @@ fn remote_auth_login_enforces_claim_token_redacts_secrets_and_supports_enrolled_
 pub(super) fn refuse_enrollment(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    signed_in: &Value,
-) -> Value {
-    let (request_id, _, url, _) = first_http(signed_in);
+    signed_in: &pb::SyncStatus,
+) -> pb::SyncStatus {
+    let (request_id, _, url, _) = find_proto_http(signed_in).unwrap();
     assert!(url.contains("/auth/device-states/"), "{url}");
-    let refusal = json!({ "error": "refused" });
-    deliver_json(host, state, request_id, 403, &refusal)
+    deliver_http_json_proto(host, state, request_id, 403, &json!({ "error": "refused" }))
 }
 
 /// Saves an active enrollment for `u-1` with real device keys, returning the
@@ -215,39 +206,33 @@ fn remote_auth_login_with_enrolled_device_key() {
         "https://api.example",
         "u-1",
         (&root_pub, &root_kem_pub),
-        tearleads_proto::engine::v1::IdentityPinProvenance::Self_,
+        pb::IdentityPinProvenance::Self_,
     );
     let dev_fp = enroll_signing_device(&host, "dev-enrolled-9");
 
-    let dstep1 = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": CLAIM_TOKEN,
-            "rootSigningKeyFingerprint": root_fp,
-        }),
-    );
-    let (dreq1, _, _, dbody1) = first_http(&dstep1);
+    let mut req = auth_op_req(pb::RemoteAuthWorkflowOperation::Login);
+    req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    req.root_signing_key_fingerprint = Some(root_fp);
+    let dstep1 = remote_auth_proto(&host, &mut state, &req);
+    let (dreq1, _, _, dbody1) = find_proto_http(&dstep1).unwrap();
     assert_eq!(dbody1["fingerprint"], dev_fp);
-    let dstep2 = deliver_json(
+    let dstep2 = deliver_http_json_proto(
         &host,
         &mut state,
         dreq1,
         200,
         &json!({ "challenge": "b".repeat(64) }),
     );
-    let (dreq2, _, _, dbody2) = first_http(&dstep2);
+    let (dreq2, _, _, dbody2) = find_proto_http(&dstep2).unwrap();
     assert_eq!(dbody2["fingerprint"], dev_fp);
-    let device_done = deliver_json(
+    let device_done = deliver_http_json_proto(
         &host,
         &mut state,
         dreq2,
         200,
         &json!({ "authenticated": true, "userId": "u-1", "token": "tok-dev-9" }),
     );
-    assert_eq!(device_done["lastWorkflowResult"]["ok"], true);
+    assert!(last_remote_workflow_result(&device_done).ok);
 }
 
 #[test]
@@ -255,52 +240,35 @@ fn remote_auth_seed_phrase_invalid_refuses_locally_and_pairing_start_cancel() {
     let (host, mut state) = setup_sync(false);
 
     // Invalid seed phrase must fail locally with zero HTTP requests (and requires claimToken).
-    let bad = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "recoverWithSeedPhrase",
-            "claimToken": CLAIM_TOKEN,
-            "seedPhrase": "not a valid bip39 phrase"
-        }),
-    );
+    let mut bad_req = auth_op_req(pb::RemoteAuthWorkflowOperation::RecoverWithSeedPhrase);
+    bad_req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    bad_req.seed_phrase = Some("not a valid bip39 phrase".to_owned());
+    let bad = remote_auth_proto(&host, &mut state, &bad_req);
+    assert_eq!(bad.effects, [] as [pb::HostEffect; 0]);
+    let bad_wf = last_remote_workflow_result(&bad);
+    assert!(bad_wf.ok);
     assert_eq!(
-        bad["effects"].as_array().unwrap().as_slice(),
-        &[] as &[Value]
-    );
-    assert_eq!(bad["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        bad["lastWorkflowResult"]["data"]["status"],
+        parse_workflow_data_json(bad_wf)["status"],
         "invalid_seed_phrase"
     );
 
     // Start device pairing requires claimToken and redacts pairingToken from broadcast.
-    let no_tok = call_raw(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "startDevicePairing" }),
-    );
-    assert_eq!(no_tok["ok"], false);
-    assert_eq!(no_tok["code"], "invalid_params");
+    let mut pair_req = auth_op_req(pb::RemoteAuthWorkflowOperation::StartDevicePairing);
+    let no_tok = remote_auth_res_proto(&host, &mut state, &pair_req).unwrap_err();
+    assert_proto_err_tag(&no_tok, ErrorCode::InvalidArgument, "invalid_params");
 
-    let start = call_ok(
-        &host,
-        &mut state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "startDevicePairing",
-            "claimToken": CLAIM_TOKEN,
-            "descriptor": { "platform": "web", "os": "macOS" }
-        }),
-    );
+    pair_req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    pair_req.descriptor = Some(pb::RemoteDeviceDescriptor {
+        platform: pb::RemoteDevicePlatform::Web as i32,
+        os: Some("macOS".to_owned()),
+    });
+    let start = remote_auth_proto(&host, &mut state, &pair_req);
     let pairing_id = "a".repeat(32);
     let status_token = "b".repeat(64);
-    let (sreq, sm, su, _) = first_http(&start);
+    let (sreq, sm, su, _) = find_proto_http(&start).unwrap();
     assert_eq!(sm, "POST");
     assert!(su.ends_with("/auth/device-pairing"));
-    let started = deliver_json(
+    let started = deliver_http_json_proto(
         &host,
         &mut state,
         sreq,
@@ -311,16 +279,12 @@ fn remote_auth_seed_phrase_invalid_refuses_locally_and_pairing_start_cancel() {
             "expiresAt": "2026-04-01T01:00:00.000Z"
         }),
     );
-    let swf = &started["lastWorkflowResult"];
-    assert_eq!(swf["ok"], true);
-    assert_eq!(swf["sensitiveResultAvailable"], true);
-    assert!(swf["data"].get("pairingToken").is_none());
-    let claimed_data = crate::test_host::take_remote_data_proto(
-        &host,
-        &mut state,
-        swf["requestId"].as_u64().unwrap(),
-        CLAIM_TOKEN,
-    );
+    let swf = last_remote_workflow_result(&started);
+    assert!(swf.ok);
+    assert_eq!(swf.sensitive_result_available, Some(true));
+    assert!(parse_workflow_data_json(swf).get("pairingToken").is_none());
+    let claimed_data =
+        take_remote_data_proto(&host, &mut state, swf.request_id.unwrap(), CLAIM_TOKEN);
     assert!(
         claimed_data["pairingToken"]
             .as_str()
@@ -329,31 +293,44 @@ fn remote_auth_seed_phrase_invalid_refuses_locally_and_pairing_start_cancel() {
     );
 
     // Poll pending then cancel cleanly.
-    let poll = call_ok(
+    let poll = remote_auth_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "pollDevicePairingStatus", "pairingId": pairing_id }),
+        &auth_pairing_req(
+            pb::RemoteAuthWorkflowOperation::PollDevicePairingStatus,
+            &pairing_id,
+            None,
+        ),
     );
-    let (preq, pm, _, _) = first_http(&poll);
+    let (preq, pm, _, _) = find_proto_http(&poll).unwrap();
     assert_eq!(pm, "GET");
-    let polled = deliver_json(
+    let polled = deliver_http_json_proto(
         &host,
         &mut state,
         preq,
         200,
         &json!({ "pairingId": pairing_id, "status": "pending", "expiresAt": "2026-04-01T01:00:00.000Z" }),
     );
-    assert_eq!(polled["lastWorkflowResult"]["data"]["status"], "pending");
+    assert_eq!(
+        parse_workflow_data_json(last_remote_workflow_result(&polled))["status"],
+        "pending"
+    );
 
-    let cancel = call_ok(
+    let cancel = remote_auth_proto(
         &host,
         &mut state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "cancelDevicePairing", "pairingId": pairing_id }),
+        &auth_pairing_req(
+            pb::RemoteAuthWorkflowOperation::CancelDevicePairing,
+            &pairing_id,
+            None,
+        ),
     );
-    let (creq, cm, _, _) = first_http(&cancel);
+    let (creq, cm, _, _) = find_proto_http(&cancel).unwrap();
     assert_eq!(cm, "DELETE");
-    let cancelled = deliver_json(&host, &mut state, creq, 200, &json!({ "cancelled": true }));
-    assert_eq!(cancelled["lastWorkflowResult"]["data"]["cancelled"], true);
+    let cancelled =
+        deliver_http_json_proto(&host, &mut state, creq, 200, &json!({ "cancelled": true }));
+    assert_eq!(
+        parse_workflow_data_json(last_remote_workflow_result(&cancelled))["cancelled"],
+        true
+    );
 }

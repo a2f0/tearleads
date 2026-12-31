@@ -715,7 +715,9 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
     use crate::host_bridge::{EngineHostCallbacks as _, HostRng, format_epoch_ms_iso};
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-    use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+    use crate::sync::tests_live_sync_fixtures::{
+        deliver_http_json, find_http_effect, sync_step_json,
+    };
     use tearleads_core::transparency::{AccessManifestHeadLeaf, TransparencyManifestObjectKind};
 
     let (host, mut state, actor) = setup_authed_engine(true);
@@ -751,13 +753,8 @@ fn doc_lane_404_on_transparency_followup_is_not_classified_as_access_loss() {
     let (i0, i1, i_root) = (fx.append(&l0), fx.append(&l1), fx.append(&l_root));
     commit_doc_lane_pin(&host, &fx, &manifest, (1, 0, i0), &l0, (now_unix, &now_iso));
 
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "local-404", "documentId": "doc-404" }),
-    );
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, "local-404", "doc-404");
+    let step = sync_step_json(&host, &mut state);
     let (proj_req_id, _, url, _) = find_http_effect(&step).expect("doc writer-projections query");
     assert!(url.contains("/documents/writer-projections/query"));
     commit_doc_lane_pin(&host, &fx, &manifest, (2, 1, i1), &l1, (now_unix, &now_iso));

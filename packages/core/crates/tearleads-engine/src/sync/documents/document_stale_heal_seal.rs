@@ -9,19 +9,20 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal::ResolvedStaleHealMaterial;
-use crate::sync::documents::document_stale_heal_support::{
-    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash, verified_targets,
+pub(crate) use crate::sync::documents::document_stale_heal_parse::extract_doc_org_id;
+pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
+    ParsedRefreshedFrontier, VerifiedDocWrapTarget, VerifiedTargetEntry,
+    build_authorizing_path_refs, collect_authorizing_manifest_hashes,
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
-use crate::sync::ids::OrganizationId;
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek_seal::{
     DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
     seal_document_dek_predecessor_bridge,
 };
 use crate::sync::keys::crypto_dek_wrap::{
-    DocumentDekWrapTarget, compute_document_content_key_target_hash,
-    compute_document_dek_bridge_hash, compute_document_dek_keyring_hash,
-    sign_document_content_key_bundle, wrap_document_dek_for_container,
+    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
+    compute_document_content_key_target_hash, wrap_document_dek_for_container,
 };
 use crate::sync::keys::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::mutations::ancestor_repair::repair_document_ancestors_standalone;
@@ -34,7 +35,31 @@ use crate::sync::projections::{
     parse_document_content_key_bundle_wire, query_document_writer_projections,
     verify_signed_document_content_key_bundle,
 };
+use crate::sync::transport::coordinator_types::SyncLanePorts;
 use crate::sync::transport::http::SyncHttpClient;
+
+/// Identifies the stale DEK epoch being recovered from a document's DEK log.
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct StaleDekLogSpec<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) stale_epoch: u32,
+    pub(in crate::sync) stale_commitment: &'a str,
+}
+
+impl<'a> StaleDekLogSpec<'a> {
+    #[inline]
+    pub(in crate::sync) const fn new(
+        document_id: DocumentId<'a>,
+        stale_epoch: u32,
+        stale_commitment: &'a str,
+    ) -> Self {
+        Self {
+            document_id,
+            stale_epoch,
+            stale_commitment,
+        }
+    }
+}
 
 pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     rng: &mut R,
@@ -45,8 +70,7 @@ pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     expected_target_hash: &str,
 ) -> Result<(Vec<Value>, Vec<String>, String), SyncError> {
-    let mut target_envelopes = Vec::with_capacity(verified_targets.len());
-    let mut target_refs = Vec::with_capacity(verified_targets.len());
+    let mut envelopes = Vec::with_capacity(verified_targets.len());
     let mut opening_hashes = StringSet::new();
     for target in verified_targets {
         let public_key = target.public_key.for_wrapping()?;
@@ -73,11 +97,14 @@ pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
             new_dek,
         )?;
         let _ = opening_hashes.insert(target.manifest_hash.clone());
-        target_refs.push(env.target_ref_json());
-        target_envelopes.push(env.to_json());
+        envelopes.push(env);
     }
     let computed_target_hash =
-        compute_document_content_key_target_hash(&Value::Array(target_refs))?;
+        DocumentContentKeyTargetEnvelopeWire::compute_target_hash(&envelopes)?;
+    let target_envelopes = envelopes
+        .iter()
+        .map(DocumentContentKeyTargetEnvelopeWire::to_json)
+        .collect();
     if computed_target_hash != expected_target_hash {
         return Err(SyncError::crypto(
             "document stale-heal targetHash disagrees with documentKekTargets",
@@ -130,8 +157,7 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
             successor_dek: &spec.new_dek,
         },
     )?;
-    let bridge_json = bridge.to_json();
-    let bridge_hash = compute_document_dek_bridge_hash(&bridge_json)?;
+    let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;
 
     let keyring = seal_document_dek_keyring(
         crypto,
@@ -142,29 +168,24 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
         &spec.new_dek,
         spec.prior_entries,
     )?;
-    let keyring_json = keyring.to_json();
-    let keyring_hash = compute_document_dek_keyring_hash(&keyring_json)?;
+    let (keyring_json, keyring_hash) = keyring.to_json_with_hash()?;
 
-    let signed_bundle = sign_document_content_key_bundle(
-        rng,
-        &crate::json_obj! {
-            "version": 1,
-            "documentId": &spec.document_id,
-            "organizationId": spec.organization_id,
-            "linkSetManifestHash": spec.link_set_manifest_hash,
-            "openingContainerManifestHashes": spec.opening_hashes,
-            "authorizingManifestHashes": spec.auth_hashes,
-            "contentKeyEpoch": spec.next_epoch,
-            "contentKeyCommitment": &spec.next_commitment,
-            "predecessorBridgeHash": bridge_hash,
-            "sealedKeyringHash": keyring_hash,
-            "signerUserId": &spec.author.signer_user_id,
-            "signerDeviceId": &spec.author.signer_device_id,
-            "signerKeyFingerprint": spec.author.signer_key_fingerprint(),
-            "signedAt": spec.signed_at,
-        },
-        &spec.author.signer_secret_key,
-    )?;
+    let signed_bundle = UnsignedDocumentContentKeyBundle {
+        document_id: DocumentId::new(&spec.document_id),
+        organization_id: OrganizationId::new(spec.organization_id),
+        link_set_manifest_hash: ManifestHash::new(spec.link_set_manifest_hash),
+        opening_container_manifest_hashes: &spec.opening_hashes,
+        authorizing_manifest_hashes: &spec.auth_hashes,
+        content_key_epoch: spec.next_epoch,
+        content_key_commitment: &spec.next_commitment,
+        predecessor_bridge_hash: Some(&bridge_hash),
+        sealed_keyring_hash: Some(&keyring_hash),
+        signer_user_id: &spec.author.signer_user_id,
+        signer_device_id: &spec.author.signer_device_id,
+        signer_key_fingerprint: &spec.author.signer_key_fingerprint(),
+        signed_at: spec.signed_at,
+    }
+    .sign(rng, &spec.author.signer_secret_key)?;
     let request_bundle = crate::json_obj! {
         "contentKeyCommitment": &spec.next_commitment,
         "contentKeyEpoch": spec.next_epoch,
@@ -236,54 +257,6 @@ where
     )))
 }
 
-pub(in crate::sync) fn build_authorizing_path_refs(
-    doc_projection: &Value,
-) -> Result<Value, SyncError> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    let mut all_refs = Vec::with_capacity(paths.len());
-    for auth in paths {
-        let arr = auth
-            .get("path")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::protocol("authorizing path missing path"))?;
-        let mut refs = Vec::with_capacity(arr.len());
-        for b in arr {
-            let cid = b
-                .get("state")
-                .and_then(|s| s.get("containerId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("auth path bundle missing containerId"))?;
-            let mh = req_field(b, "manifestHash", "auth path bundle")?;
-            refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
-        }
-        all_refs.push(Value::Array(refs));
-    }
-    Ok(Value::Array(all_refs))
-}
-
-pub(in crate::sync) fn collect_authorizing_manifest_hashes(
-    doc_projection: &Value,
-) -> Result<Vec<String>, SyncError> {
-    let mut set = StringSet::new();
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    for auth in paths {
-        if let Some(arr) = auth.get("path").and_then(Value::as_array) {
-            for b in arr {
-                let mh = req_field(b, "manifestHash", "auth path bundle")?;
-                let _ = set.insert(mh.to_owned());
-            }
-        }
-    }
-    Ok(set.into_iter().collect())
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn repair_and_refresh_document_projection<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -291,34 +264,37 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 >(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    document_id: &str,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    document_id: DocumentId<'_>,
     mut current_projection: Value,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError> {
-    let mut stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
+    let document_id = document_id.as_str();
+    let mut stale =
+        StaleDocumentFolders::of(ports.storage, &current_projection, ctx.group_policies)?;
     if !stale.newer_group_keys.is_empty() {
         // The copy held here may be from before the group's key change.
-        current_projection =
-            fetch_single_document_projection(storage, client, held, document_id, ctx)?;
-        let (origin, known) = (client.api_origin(), &stale.newer_group_keys);
+        current_projection = fetch_single_document_projection(
+            ports.storage,
+            ports.client,
+            ports.held_citations,
+            document_id,
+            ctx,
+        )?;
+        let (origin, known) = (ports.client.api_origin(), &stale.newer_group_keys);
         for path in linked_paths(&current_projection) {
-            report_older_group_keys(storage, path, known, origin, ctx.now_iso);
+            report_older_group_keys(ports.storage, path, known, origin, ctx.now_iso);
         }
-        stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
+        stale = StaleDocumentFolders::of(ports.storage, &current_projection, ctx.group_policies)?;
     }
     let was_stale = !stale.linked.is_empty();
     let newly = repair_document_ancestors_standalone(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
+        ports.storage,
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.held_citations,
         &current_projection,
         None,
         ctx,
@@ -327,37 +303,33 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     if newly.is_empty() && !was_stale {
         return Ok(current_projection);
     }
-    fetch_single_document_projection(storage, client, held, document_id, ctx)
-}
-
-pub(crate) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
-    doc_projection
-        .get("documentManifest")
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| SyncError::protocol("doc projection missing organizationId"))
+    fetch_single_document_projection(
+        ports.storage,
+        ports.client,
+        ports.held_citations,
+        document_id,
+        ctx,
+    )
 }
 
 pub(in crate::sync) fn build_refreshed_frontier(
     base_frontier: &DocumentPullFrontier,
-    doc_projection: &Value,
+    input: &ParsedRefreshedFrontier<'_>,
     content_key_epoch: u32,
 ) -> Result<DocumentPullFrontier, SyncError> {
-    let kek_targets = doc_projection
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
     let mut frontier = base_frontier.clone();
     frontier.content_key_epoch = content_key_epoch;
-    verified_link_set_manifest_hash(doc_projection, kek_targets)?
+    input
+        .link_set_manifest_hash
+        .as_str()
         .clone_into(&mut frontier.expected_link_set_manifest_hash);
-    frontier.expected_target_hash = verified_target_hash(doc_projection)?;
+    frontier.expected_target_hash = verified_target_hash(&input.verified_targets)?;
     Ok(frontier)
 }
 
 /// The hash of the folder keys that the document's key has to be wrapped for, as
 /// a write header signs it. The one in `documentKekTargets` is the server's word.
-fn verified_target_hash(doc_projection: &Value) -> Result<String, SyncError> {
-    compute_document_content_key_target_hash(&Value::Array(verified_targets(doc_projection)?))
+fn verified_target_hash(targets: &[VerifiedTargetEntry<'_>]) -> Result<String, SyncError> {
+    let json_targets = targets.iter().map(VerifiedTargetEntry::to_json).collect();
+    compute_document_content_key_target_hash(&Value::Array(json_targets))
 }

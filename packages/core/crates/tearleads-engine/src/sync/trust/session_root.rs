@@ -25,6 +25,7 @@ use crate::sync::crawl::local_root_reconcile::{
     parse_lineage_bundle_map, require_personal_root, root_creator_in_history,
     verify_root_projection, verify_root_reconciliation_target,
 };
+use crate::sync::ids::{ContainerId, OrganizationId};
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_trust::fetch_and_verify_available_container_projection;
@@ -347,28 +348,45 @@ pub enum RootCheck {
     Unavailable,
 }
 
-/// Fetches and verifies `root_id` and records it as the root of
-/// `organization_id` when `authority` is satisfied.
+/// Target scope and authority for [`verify_organization_root`].
+#[derive(Debug, Clone, Copy)]
+pub struct VerifyOrganizationRootTarget<'a> {
+    /// Candidate root container identifier to fetch and verify.
+    pub root_id: ContainerId<'a>,
+    /// Owning organization identifier.
+    pub organization_id: OrganizationId<'a>,
+    /// Required signature authority for the root container.
+    pub authority: RootAuthority<'a>,
+    /// Current ISO-8601 wall-clock timestamp.
+    pub now_iso: &'a str,
+}
+
+/// Fetches and verifies `target.root_id` and records it as the root of
+/// `target.organization_id` when `target.authority` is satisfied.
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] or [`SyncError::Keying`] when the folder is not
 /// that root, or another [`SyncError`] on transport or storage failure.
-#[allow(clippy::too_many_arguments)]
 pub fn verify_organization_root<S, H, K>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
-    root_id: &str,
-    organization_id: &str,
-    authority: RootAuthority<'_>,
-    now_iso: &str,
+    target: VerifyOrganizationRootTarget<'_>,
 ) -> Result<RootCheck, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let VerifyOrganizationRootTarget {
+        root_id,
+        organization_id,
+        authority,
+        now_iso,
+    } = target;
+    let root_id = root_id.as_str();
+    let organization_id = organization_id.as_str();
     let signer_user_id = exec.author().signer_user_id.clone();
     require_own_identity_pin(storage, client.api_origin(), &signer_user_id)?;
     if let RootAuthority::Owner(user_id) = authority
@@ -413,7 +431,9 @@ mod tests {
     use tearleads_client::schema::ensure_full_database_schema;
     use tearleads_sqlite::NativeSqliteConnection;
 
-    use super::{RootAuthority, root_refusal_code, verify_organization_root};
+    use super::{
+        RootAuthority, VerifyOrganizationRootTarget, root_refusal_code, verify_organization_root,
+    };
     use crate::sync::SyncError;
     use crate::sync::executor::DefaultSyncLaneExecutor;
     use crate::sync::http::SyncHttpClient;
@@ -455,10 +475,12 @@ mod tests {
             &mut storage,
             &mut client,
             &mut held,
-            "root-other",
-            "org-other",
-            RootAuthority::FirstVerified,
-            "2026-04-01T00:00:00.000Z",
+            VerifyOrganizationRootTarget {
+                root_id: super::ContainerId::new("root-other"),
+                organization_id: super::OrganizationId::new("org-other"),
+                authority: RootAuthority::FirstVerified,
+                now_iso: "2026-04-01T00:00:00.000Z",
+            },
         )
         .unwrap_err();
         assert!(

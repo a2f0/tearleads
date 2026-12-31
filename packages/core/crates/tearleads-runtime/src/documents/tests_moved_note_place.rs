@@ -28,7 +28,7 @@ use crate::sync::intents::tests_intent_replay_holds::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -116,21 +116,23 @@ impl Device {
             reads: 0,
         };
         device.put_archive(archive_since);
-        let note = json!({
-            "localId": NOTE, "documentId": DOC_ID, "containerId": DRAFTS,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
         // Without its sync, so that nothing is read before the move.
         let sync = device.state.sync.take();
-        let _ = device.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &device.host,
+            &mut device.state,
+            NOTE,
+            (Some(DOC_ID), Some(DRAFTS), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
         device.state.sync = sync;
-        let to_archive = json!({
-            "localId": NOTE, "targetContainerId": ARCHIVE,
-            "addContainerIds": [ARCHIVE], "removeContainerIds": [DRAFTS],
-        });
-        let moved = device.call("relinkDocument", &to_archive);
-        assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+        let moved = crate::test_host::relink_document_proto(
+            &device.host,
+            &mut device.state,
+            &crate::test_host::relink_move_req(NOTE, DRAFTS, ARCHIVE),
+        )
+        .unwrap();
+        assert!(moved.intent_enqueued, "{moved:?}");
         device
     }
 
@@ -151,11 +153,15 @@ impl Device {
     }
 
     fn put_archive(&mut self, since: Option<&str>) {
-        let folder = json!({
-            "id": ARCHIVE, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
-        });
-        let _ = self.call("upsertContainer", &folder);
+        crate::test_host::upsert_synced_container_proto(
+            &self.host,
+            &mut self.state,
+            ARCHIVE,
+            ORG_ID,
+            Some(ROOT_ID),
+            Some("Archive"),
+            since,
+        );
     }
 
     /// The server gets the folder. As after the folder's own create, the move that waited
@@ -178,8 +184,8 @@ impl Device {
         self.serve();
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn answer(&mut self, url: &str, body: &Value) -> (u16, Value) {
@@ -238,7 +244,7 @@ impl Device {
 
     /// Answers until the device asks for nothing more. No time passes.
     fn serve(&mut self) {
-        let mut step = self.call("syncStep", &json!({}));
+        let mut step = self.sync_step();
         for _ in 0..40 {
             let Some((id, _, url, body)) = find_http_effect(&step) else {
                 return;
@@ -257,8 +263,7 @@ impl Device {
     /// Reads the note from the server.
     fn read(&mut self) {
         let reads = self.reads;
-        let note = json!({ "localId": NOTE, "documentId": DOC_ID });
-        let _ = self.call("syncRequestDocumentSync", &note);
+        crate::test_host::queue_doc_sync_proto(&self.host, &mut self.state, NOTE, DOC_ID);
         self.serve();
         assert!(self.reads > reads, "the note was read");
     }
@@ -370,7 +375,7 @@ fn such_an_entry_does_not_pull_back_a_note_that_somebody_else_moved() {
 fn a_listing_does_not_break_off_an_own_move_that_is_on_its_way() {
     let (host, mut state, home, next) =
         setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (read, ..) = find_http_effect(&step).unwrap();
     let step = deliver_container_batch(&host, &mut state, read, &next, MOVE_F2);
     let (link, ..) = find_http_effect(&step).unwrap();

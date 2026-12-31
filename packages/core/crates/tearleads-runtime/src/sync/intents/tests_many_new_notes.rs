@@ -2,7 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::ports::SqlValue;
 
 use super::*;
@@ -12,7 +11,6 @@ use crate::queries::tests_query_ops::exec_sql;
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
 
 const NEWEST: &str = "newest";
@@ -29,12 +27,15 @@ fn old_note(number: usize) -> String {
 fn device_with_old_notes_in(folder: &str) -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state, _) = setup_authed_engine(true);
     upsert_root(&host, &mut state);
-    let unpaid = json!({
-        "id": UNPAID, "organizationId": "org-unpaid", "parentId": null,
-        "displayName": "Unpaid", "effectiveAccessLevel": "admin",
-        "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-    });
-    let _ = call_ok(&host, &mut state, "upsertContainer", &unpaid);
+    crate::test_host::upsert_synced_container_proto(
+        &host,
+        &mut state,
+        UNPAID,
+        "org-unpaid",
+        None,
+        Some("Unpaid"),
+        Some("2026-04-07T00:00:00.000Z"),
+    );
     for (organization, paused) in [(ORG_ID, false), ("org-unpaid", true)] {
         crate::test_host::set_org_sync_pause_proto(&host, &mut state, organization, paused);
     }
@@ -121,12 +122,15 @@ fn nor_do_notes_that_failed_and_the_first_of_them_is_tried_again_first() {
 #[test]
 fn notes_in_a_moving_folder_hold_up_no_note_elsewhere_across_pages() {
     let (host, mut state) = device_with_old_notes_in(MOVING);
-    let moving = json!({
-        "id": MOVING, "organizationId": ORG_ID, "parentId": ROOT_ID,
-        "displayName": "Moving", "effectiveAccessLevel": "admin",
-        "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-    });
-    let _ = call_ok(&host, &mut state, "upsertContainer", &moving);
+    crate::test_host::upsert_synced_container_proto(
+        &host,
+        &mut state,
+        MOVING,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Moving"),
+        Some("2026-04-07T00:00:00.000Z"),
+    );
     exec_sql(
         &host,
         r#"INSERT INTO "local_intents"

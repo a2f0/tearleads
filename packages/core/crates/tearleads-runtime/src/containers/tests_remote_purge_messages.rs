@@ -9,7 +9,6 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 
 use super::*;
 use crate::containers::tests_remote_purge::{KEEP, SHARED};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 
 fn executor(trash: &LargeTrash) -> &DefaultSyncLaneExecutor {
     let sync = trash.state.sync.as_ref().unwrap();
@@ -40,8 +39,7 @@ fn trash_of_held_folders() -> (LargeTrash, Value, Vec<String>) {
 /// The message that the folders `ids` are not where or what they were.
 fn tell_of_change(host: &NativeCallbackHost, state: &mut WasmEngineState, ids: &[String]) {
     let message = json!({ "type": "container_path_changed", "containerIds": ids });
-    let frame = json!({ "text": message.to_string() });
-    let _ = call_ok(host, state, "syncOnWsFrame", &frame);
+    let _ = crate::test_host::sync_on_ws_frame_proto(host, state, &message.to_string());
 }
 
 #[test]

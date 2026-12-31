@@ -20,9 +20,9 @@ use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_standing::is_refused_deletion;
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
+use crate::sync::ids::DocumentId;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
-use crate::sync::transport::http::SyncHttpClient;
+pub use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::transport::realtime_interest::InterestContainerNode;
 use crate::sync::transport::signed_reads::{SignedReadOutcome, SignedReadStep};
 
@@ -120,6 +120,30 @@ where
     }
 }
 
+/// Target scope for one [`SyncLaneExecutor::sync_document`] pass.
+#[derive(Debug, Clone, Copy)]
+pub struct DocumentSyncTarget<'a> {
+    /// Local document `app_kind` scope key.
+    pub app_kind: &'a str,
+    /// Local document or container identifier.
+    pub local_id: &'a str,
+    /// Server document identifier.
+    pub document_id: DocumentId<'a>,
+    /// Current ISO-8601 wall-clock timestamp.
+    pub now_iso: &'a str,
+}
+
+/// Target scope for one [`SyncLaneExecutor::sync_attachments`] pass.
+#[derive(Debug, Clone, Copy)]
+pub struct AttachmentSyncTarget<'a> {
+    /// Local document identifier.
+    pub local_id: &'a str,
+    /// Server document identifier.
+    pub document_id: DocumentId<'a>,
+    /// Current ISO-8601 wall-clock timestamp.
+    pub now_iso: &'a str,
+}
+
 /// Callback interface executed when [`crate::sync::transport::coordinator::SyncEngine::step`]
 /// admits a `DocumentSync` or `AttachmentSync` lane.
 pub trait SyncLaneExecutor<S, H, B, C, K, R>
@@ -131,22 +155,14 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    /// Executes one pull/push/tail-settlement pass for `(local_id, document_id)`.
+    /// Executes one pull/push/tail-settlement pass for `target`.
     ///
     /// # Errors
     /// Returns [`SyncError`] on sync failure (triggers lane-local backoff & attention code).
-    #[allow(clippy::too_many_arguments)]
     fn sync_document(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
+        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError>;
 
     /// Checks contradicted deletion records for `target` across only the given
@@ -154,26 +170,19 @@ where
     ///
     /// # Errors
     /// Returns [`SyncError`] on sync failure.
-    #[allow(clippy::too_many_arguments)]
     fn check_doubtful_deletions(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
+        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         target: crate::sync::transport::false_deletions::DoubtfulCheckTarget<'_>,
     ) -> Result<(), SyncError> {
         self.sync_document(
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            target.app_kind,
-            target.local_id,
-            target.document_id,
-            target.now_iso,
+            ports,
+            DocumentSyncTarget {
+                app_kind: target.app_kind,
+                local_id: target.local_id,
+                document_id: DocumentId::new(target.document_id),
+                now_iso: target.now_iso,
+            },
         )
     }
 
@@ -182,14 +191,9 @@ where
     ///
     /// # Errors
     /// Returns [`SyncError`] if the local database fails.
-    #[allow(clippy::too_many_arguments)]
     fn read_signed_state(
         &mut self,
-        _storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
+        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         step: &mut SignedReadStep,
         _now_iso: &str,
     ) -> Result<SignedReadOutcome, SyncError> {
@@ -199,22 +203,15 @@ where
     /// Evicts cached verified projections (e.g. after parent-lane access changes).
     fn invalidate_projection_caches(&mut self) {}
 
-    /// Executes one attachment upload/hydration/detach pass for `(local_id, document_id)`.
+    /// Executes one attachment upload/hydration/detach pass for `target`.
     ///
     /// # Errors
     /// Returns [`SyncError`] on attachment sync failure.
-    #[allow(clippy::too_many_arguments)]
     fn sync_attachments(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
+        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         blob_store: &mut B,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
+        target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError>;
 
     /// Hints that the next `sync_attachments` pass for `document_id` should

@@ -13,7 +13,7 @@ use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_org_removed_device::{
     go_live, is_live, live_executor, live_key_epoch,
 };
@@ -27,16 +27,13 @@ use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 const ORIGIN: &str = "https://api.tearleads.test";
 
 fn start_sign_in(install: &mut Install) -> Value {
-    call_ok(
-        &install.host,
-        &mut install.state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": "a-token-for-this-sign-in",
-            "userId": TEST_USER_ID,
-        }),
-    )
+    let mut req = crate::test_host::auth_op_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Login,
+    );
+    req.claim_token = Some("a-token-for-this-sign-in".to_owned());
+    req.user_id = Some(TEST_USER_ID.to_owned());
+    let status = crate::test_host::remote_auth_proto(&install.host, &mut install.state, &req);
+    crate::test_host::proto_status_to_test_json(&status)
 }
 
 /// Runs `status` to its end, and returns the paths it asked for and its result.
@@ -303,13 +300,8 @@ fn an_install_that_the_list_shows_as_removed_drops_its_keys() {
 fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
     let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
     go_live(&tablet.host, &mut tablet.state);
-    let _ = call_ok(
-        &tablet.host,
-        &mut tablet.state,
-        "syncRequestCrawl",
-        &json!({}),
-    );
-    let mut status = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&tablet.host, &mut tablet.state, None, None);
+    let mut status = sync_step_json(&tablet.host, &mut tablet.state);
     let first = pending(&status).expect("a request");
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
     status = deliver_json(&tablet.host, &mut tablet.state, first.id, 401, &expired);

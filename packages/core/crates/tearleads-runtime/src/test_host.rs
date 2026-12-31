@@ -1,44 +1,53 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::BlobError;
 use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorResponse;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::test_host_mutations::{
     PurgeRpc, apply_session_req_res_proto, batch_edit, create_child_container_proto,
     create_child_id_proto, create_child_req, decode_send_http_body, delete_container_proto,
     delete_row_edit, empty_trash_proto, expect_local_empty_trash, expect_local_purge_ctr,
-    expect_local_purge_doc, install_blob_key_res_proto, migrate_schema_proto, move_container_proto,
-    open_session_res_proto, patch_fields_edit, purge_container_res_proto, purge_document_proto,
-    remove_attachments_edit, start_purge_rpc_proto, start_purge_rpc_res_proto, upsert_row_edit,
+    expect_local_purge_doc, find_proto_http, install_blob_key_res_proto, migrate_schema_proto,
+    move_container_proto, open_session_proto, open_session_res_proto, patch_fields_edit,
+    purge_container_res_proto, purge_document_proto, read_access_req, read_document_access_proto,
+    read_folder_access_proto, relink_document_proto, relink_links_req, relink_move_req,
+    relink_replace_req, relink_req, remote_container_mutation_res_proto, remove_attachments_edit,
+    revoke_container_req, save_doc_proto, save_user_note_proto, share_container_req,
+    start_purge_rpc_proto, start_purge_rpc_res_proto, sync_deliver_http_error_req_proto,
+    sync_install_credentials_proto, sync_install_credentials_res_proto,
+    sync_install_enrolled_creds_proto, sync_refresh_root_lane_proto, sync_refresh_root_req,
+    sync_request_crawl_req_proto, sync_request_doc_proto, sync_reset_crawl_proto,
+    sync_set_session_req_proto, sync_start_session_proto, sync_status_res_proto, upsert_row_edit,
+    upsert_synced_container_proto, upsert_synced_ctr_req,
 };
 pub(crate) use crate::test_host_proto::{
     SeedFolderNote, apply_session_action_proto, apply_session_edit_proto, apply_session_edit_req,
     assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto, call_proto,
     call_proto_err, call_proto_ok, call_proto_raw, close_session_proto, delete_document_proto,
-    deliver_http_json_proto, find_send_http_effect, get_blob_thumbnail_proto, get_container_proto,
-    install_blob_key_proto, last_remote_workflow_result, list_slice_revisions_proto,
-    nullable_fields, open_new_session_proto, open_session_proto, open_session_req,
-    purge_container_proto, queue_attachment_sync_proto, queue_doc_sync_if_needed_proto,
-    queue_doc_sync_proto, read_blob_proto, record_blob_thumbnail_proto, save_doc_proto_req,
-    save_document_proto, save_note_proto, search_documents_proto, set_container_primary_doc_proto,
-    set_org_sync_pause_proto, set_text_edit, sync_step_proto, upsert_and_save_note_proto,
-    upsert_child_container_proto, upsert_container_proto, upsert_container_req_proto,
-    write_blob_proto,
+    deliver_http_json_proto, deliver_http_with_headers_proto, find_send_http_effect,
+    get_blob_thumbnail_proto, get_container_proto, install_blob_key_proto,
+    last_remote_workflow_result, list_slice_revisions_proto, nullable_fields,
+    open_new_session_proto, open_session_req, purge_container_proto, queue_attachment_sync_proto,
+    queue_doc_sync_if_needed_proto, queue_doc_sync_proto, read_blob_proto,
+    record_blob_thumbnail_proto, save_doc_proto_req, save_document_proto, save_note_proto,
+    search_documents_proto, set_container_primary_doc_proto, set_org_sync_pause_proto,
+    set_text_edit, sync_step_proto, upsert_and_save_note_proto, upsert_child_container_proto,
+    upsert_container_proto, upsert_container_req_proto, write_blob_proto,
 };
 // Grouped into short domain re-exports (container/doc/org helpers, sync
 // transport/effect helpers, then sync/workflow RPCs) to stay readable and avoid
 // multi-line import-list clone matches.
+pub(crate) use crate::test_host_status::proto_status_to_test_json;
 pub(crate) use crate::test_host_sync::{
     acknowledge_ws_proto, deliver_http_raw_proto, find_scheduled_timer_effect,
     find_send_http_by_url, find_send_ws_text_effect, require_send_http_effect,
@@ -184,27 +193,29 @@ impl EngineHostCallbacks for NativeCallbackHost {
     }
 }
 
-pub(crate) fn call_state_raw<H: EngineHostCallbacks>(
+pub(crate) fn sync_step_json<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
 ) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
-        .expect("serialize engine command request");
-    let resp_bytes = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp_bytes).expect("engine response is JSON")
+    proto_status_to_test_json(&sync_step_proto(host, state))
 }
 
-pub(crate) fn call_state_ok_result<H: EngineHostCallbacks>(
+pub(crate) fn deliver_http_with_headers_json<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
+    request_id: u64,
+    status: u16,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
 ) -> Value {
-    let val = call_state_raw(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val["result"].clone()
+    proto_status_to_test_json(&deliver_http_with_headers_proto(
+        host,
+        state,
+        request_id,
+        u32::from(status),
+        headers,
+        body,
+    ))
 }
 
 pub(crate) fn setup_migrated_host() -> (NativeCallbackHost, WasmEngineState) {
@@ -257,18 +268,13 @@ pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
     status: u16,
     body: &Value,
 ) -> Value {
-    let bytes = serde_json::to_vec(body).expect("serialize test HTTP JSON body");
-    call_state_ok_result(
+    proto_status_to_test_json(&deliver_http_json_proto(
         host,
         state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": status,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&bytes),
-        }),
-    )
+        request_id,
+        u32::from(status),
+        body,
+    ))
 }
 
 pub(crate) fn slice_rev(
@@ -410,4 +416,157 @@ pub(crate) fn save_test_device_enrollment(
         updated_at: "2026-04-01T00:00:03Z".to_owned(),
     };
     let _ = save_user_device_enrollment(storage, &row, false).expect("save test enrollment");
+}
+
+macro_rules! remote_workflow_ops {
+    (
+        res: $res_fn:ident,
+        req_fn: $req_fn:ident,
+        op_fn: $op_fn:ident,
+        call: $call_fn:ident,
+        rpc: $rpc:literal,
+        op: $op_ty:ident,
+        req: $req_ty:ident,
+        resp: $resp_ty:ident
+    ) => {
+        pub(crate) fn $res_fn(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &pb::$req_ty,
+        ) -> Result<pb::SyncStatus, ErrorResponse> {
+            let resp: pb::$resp_ty = crate::test_host_sync::rpc_res(
+                host,
+                state,
+                crate::test_host_sync::REMOTE_SVC,
+                $rpc,
+                req,
+            )?;
+            Ok(resp.status.expect("remote workflow status"))
+        }
+
+        pub(crate) fn $req_fn(op: pb::$op_ty) -> pb::$req_ty {
+            let mut req = pb::$req_ty::default();
+            req.operation = op as i32;
+            req
+        }
+
+        pub(crate) fn $op_fn(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            op: pb::$op_ty,
+        ) -> pb::SyncStatus {
+            $call_fn(host, state, &$req_fn(op))
+        }
+    };
+}
+
+remote_workflow_ops!(
+    res: remote_auth_res_proto,
+    req_fn: auth_op_req,
+    op_fn: auth_op_proto,
+    call: remote_auth_proto,
+    rpc: "RemoteAuthWorkflow",
+    op: RemoteAuthWorkflowOperation,
+    req: RemoteAuthWorkflowRequest,
+    resp: RemoteAuthWorkflowResponse
+);
+
+remote_workflow_ops!(
+    res: remote_org_res_proto,
+    req_fn: org_op_req,
+    op_fn: org_op_proto,
+    call: remote_org_proto,
+    rpc: "RemoteOrgWorkflow",
+    op: RemoteOrgWorkflowOperation,
+    req: RemoteOrgWorkflowRequest,
+    resp: RemoteOrgWorkflowResponse
+);
+
+pub(crate) fn auth_pairing_req(
+    op: pb::RemoteAuthWorkflowOperation,
+    pairing_id: &str,
+    claim_token: Option<&str>,
+) -> pb::RemoteAuthWorkflowRequest {
+    let mut req = auth_op_req(op);
+    req.pairing_id = Some(pairing_id.to_owned());
+    req.claim_token = claim_token.map(str::to_owned);
+    req
+}
+
+pub(crate) fn auth_device_req(
+    op: pb::RemoteAuthWorkflowOperation,
+    user_id: &str,
+    root_pks: (&[u8], &[u8]),
+) -> pb::RemoteAuthWorkflowRequest {
+    let mut req = auth_op_req(op);
+    req.user_id = Some(user_id.to_owned());
+    req.signing_public_key = Some(root_pks.0.to_vec());
+    req.recovery_public_key = Some(root_pks.1.to_vec());
+    req
+}
+
+pub(crate) fn enrolled_device_actor() -> pb::RemoteDeviceActor {
+    let mut actor = pb::RemoteDeviceActor::default();
+    actor.kind = pb::RemoteDeviceActorKind::EnrolledDevice as i32;
+    actor
+}
+
+pub(crate) fn root_device_actor(root_fp: &str) -> pb::RemoteDeviceActor {
+    let mut actor = pb::RemoteDeviceActor::default();
+    actor.kind = pb::RemoteDeviceActorKind::Root as i32;
+    actor.root_signing_key_fingerprint = Some(root_fp.to_owned());
+    actor
+}
+
+pub(crate) fn org_sync_read_model_req(
+    organization_id: &str,
+    requester_user_id: &str,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::SyncReadModel);
+    req.organization_id = Some(organization_id.to_owned());
+    req.requester_user_id = Some(requester_user_id.to_owned());
+    req
+}
+
+pub(crate) fn org_import_user_req(
+    organization_id: Option<&str>,
+    user_id: &str,
+    provenance: pb::IdentityPinProvenance,
+    use_cached_pin: bool,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::ImportVerifiedUser);
+    req.organization_id = organization_id.map(str::to_owned);
+    req.user_id = Some(user_id.to_owned());
+    req.provenance = provenance as i32;
+    req.use_cached_pin = use_cached_pin;
+    req
+}
+
+pub(crate) fn org_load_history_page_req(
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+    pinned_state_hash: &str,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::LoadPolicyHistoryPage);
+    req.organization_id = Some(organization_id.to_owned());
+    req.principal_type = Some(principal_type.to_owned());
+    req.principal_id = Some(principal_id.to_owned());
+    req.pinned_state_hash = Some(pinned_state_hash.to_owned());
+    req
+}
+
+pub(crate) fn org_flush_rotation_req(
+    organization_id: &str,
+    user_id: &str,
+    root_pks: (&[u8], &[u8]),
+    actor: Option<pb::RemoteDeviceActor>,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::FlushPersonalOrgRotation);
+    req.organization_id = Some(organization_id.to_owned());
+    req.user_id = Some(user_id.to_owned());
+    req.root_signing_public_key = Some(root_pks.0.to_vec());
+    req.root_recovery_public_key = Some(root_pks.1.to_vec());
+    req.actor = actor;
+    req
 }

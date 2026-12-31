@@ -30,8 +30,8 @@ use crate::sync::document_pull::{
     judge_and_apply_pulled_document_page,
 };
 use crate::sync::document_sync_wire::{
-    DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
-    DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
+    DirectContainerAuthFixture, DocumentSyncPullPageWire, DocumentSyncResponseWire,
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity, WriterKeyMap,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
@@ -140,25 +140,13 @@ pub(crate) fn make_doc_auths(
     writer_user_id: &str,
     access_level: &str,
 ) -> StringMap<DocumentWriteAuthorizationEvidence> {
-    let manifest_hash = "3".repeat(64);
-    let target_hash = "5".repeat(64);
-    let container_hash = "1".repeat(64);
-    let ev = DocumentWriteAuthorizationEvidence::single_direct_container(
-        doc_id,
-        org_id,
-        &manifest_hash,
-        &target_hash,
-        "ctr-auth-1",
-        &container_hash,
-        &[json!({
-            "accessLevel": access_level,
-            "subjectId": writer_user_id,
-            "subjectType": "user",
-        })],
-        false,
-    );
+    let (mh, th, ch) = ("3".repeat(64), "5".repeat(64), "1".repeat(64));
+    let spec = DirectContainerAuthFixture::new(doc_id, org_id, &mh, &th, "ctr-auth-1", &ch);
+    let grants =
+        [json!({"accessLevel": access_level, "subjectId": writer_user_id, "subjectType": "user"})];
+    let ev = DocumentWriteAuthorizationEvidence::single_direct_container(&spec, &grants);
     let mut map = StringMap::new();
-    map.insert(document_authorization_key(&manifest_hash, &target_hash), ev);
+    map.insert(document_authorization_key(&mh, &th), ev);
     map
 }
 

@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor::{DefaultSyncLaneExecutor, scoped_user_key};
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
@@ -82,7 +83,7 @@ impl HeldPeople {
     #[inline(never)]
     pub(in crate::sync) fn retain_vouched_for_document(
         &mut self,
-        document: &serde_json::Value,
+        document: VerifiedDocumentHeadRef<'_>,
         organization_id: &str,
         groups: &StringMap<crate::sync::mutations::GroupPrincipalPolicyRef>,
     ) {

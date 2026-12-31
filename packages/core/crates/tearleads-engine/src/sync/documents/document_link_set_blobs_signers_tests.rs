@@ -210,15 +210,17 @@ fn co_linked_public_doc(
     (doc, home_m1, public_m2)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct ExtraTarget<'a> {
+    id: &'a str,
+    plan: &'a ContainerCreatePlan,
+    manifest_hash: &'a str,
+}
+
 fn listing_with_extra(
     author: &crate::sync::mutations::ContainerMutationAuthor,
-    folder_id: &str,
-    folder_plan: &ContainerCreatePlan,
-    folder_mh: &str,
-    extra_id: &str,
-    extra_plan: &ContainerCreatePlan,
-    extra_mh: &str,
+    folder: ExtraTarget<'_>,
+    extra_target: ExtraTarget<'_>,
     doc_mh: &str,
     seed: u8,
 ) -> (Value, Vec<u8>) {
@@ -229,12 +231,12 @@ fn listing_with_extra(
         plan.encrypt_chunk(aes, source, 0).unwrap(),
     ]
     .concat();
-    let folder_pk = public_key(folder_plan);
-    let extra_pk = public_key(extra_plan);
+    let folder_pk = public_key(folder.plan);
+    let extra_pk = public_key(extra_target.plan);
     let extra = [(
-        extra_id,
-        extra_mh,
-        extra_plan.container_key_epoch_id.as_str(),
+        extra_target.id,
+        extra_target.manifest_hash,
+        extra_target.plan.container_key_epoch_id.as_str(),
         extra_pk.as_slice(),
     )];
     let listed = AttachmentPlace {
@@ -245,8 +247,8 @@ fn listing_with_extra(
             signer_secret_key: &author.signer_secret_key,
         },
         organization_id: HOME,
-        container_id: folder_id,
-        container_key_epoch_id: &folder_plan.container_key_epoch_id,
+        container_id: folder.id,
+        container_key_epoch_id: &folder.plan.container_key_epoch_id,
         container_public_key: &folder_pk,
         extra_targets: &extra,
     }
@@ -257,7 +259,7 @@ fn listing_with_extra(
         DOCUMENT,
         "slot-1",
         doc_mh,
-        folder_mh,
+        folder.manifest_hash,
         &KEY,
         &plan,
     );
@@ -287,12 +289,16 @@ fn a_link_accepts_an_attachment_bound_through_a_co_linked_public_folder() {
     let doc_mh = manifest_hash(&case);
     let (listed, file) = listing_with_extra(
         &dana.actor.author,
-        PUBLIC,
-        &public_plan,
-        &public_m2,
-        FOLDER,
-        &case.home,
-        &home_m1,
+        ExtraTarget {
+            id: PUBLIC,
+            plan: &public_plan,
+            manifest_hash: &public_m2,
+        },
+        ExtraTarget {
+            id: FOLDER,
+            plan: &case.home,
+            manifest_hash: &home_m1,
+        },
         &doc_mh,
         81,
     );
@@ -343,12 +349,16 @@ fn an_unlink_retains_existing_envelope_without_reading_unavailable_file() {
         .to_owned();
     let (listed, _) = listing_with_extra(
         &case.world.alice.author,
-        FOLDER,
-        &case.home,
-        &home_m1,
-        OTHER,
-        &other_plan,
-        &other_m1,
+        ExtraTarget {
+            id: FOLDER,
+            plan: &case.home,
+            manifest_hash: &home_m1,
+        },
+        ExtraTarget {
+            id: OTHER,
+            plan: &other_plan,
+            manifest_hash: &other_m1,
+        },
         &doc_mh,
         82,
     );

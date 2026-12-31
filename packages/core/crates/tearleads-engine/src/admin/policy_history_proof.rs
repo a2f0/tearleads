@@ -1,12 +1,15 @@
 //! Merkle inclusion-proof resolution and entry verification against persisted
 //! `principal_history_entries` and `principal_history_nodes`.
 
-use serde_json::Value;
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::principal_history::{
     get_principal_history_prefix, read_principal_history_entries,
     read_principal_history_proof_nodes,
 };
+use tearleads_core::canonical::collect_btree_map;
 use tearleads_core::keying::principal::history::{
     HistoryReferencesInput, IndexProofInput, IndexProofStep, resolve_history_index_proof,
     verify_history_references,
@@ -16,11 +19,97 @@ use tearleads_core::keying::{
 };
 use tearleads_core::transparency::{Digest, digest_from_hex};
 
-use super::policy_history::principal_history_scope_id;
+use super::policy_history::parse::parse_head_from_state;
+use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
 use super::policy_types::PrincipalHeadRef;
+use super::wire::req_obj;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
 const MAX_SAFE_TREE_SIZE: u64 = (1_u64 << 53) - 1;
+
+/// One cryptographically verified history entry sourced strictly from a
+/// [`VerifiedPrincipalHistorySummary`] or a Merkle-inclusion-proof verified
+/// entry from storage.
+#[derive(Debug, Clone)]
+#[repr(transparent)]
+pub(super) struct VerifiedPageEntry(Value);
+
+impl VerifiedPageEntry {
+    pub(super) fn load_verified<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        reference: &PrincipalHeadRef,
+        expected_root_hash: Option<&str>,
+        expected_tree_size: Option<u64>,
+    ) -> Result<Self, SyncError> {
+        load_verified_principal_history_entry(
+            storage,
+            reference,
+            expected_root_hash,
+            expected_tree_size,
+        )
+        .map(Self)
+    }
+
+    pub(super) fn from_summary_head(summary: &VerifiedPrincipalHistorySummary) -> Option<Self> {
+        summary.entries.last().cloned().map(Self)
+    }
+
+    pub(super) fn from_summary_version(
+        summary: &VerifiedPrincipalHistorySummary,
+        version: u64,
+    ) -> Result<Self, SyncError> {
+        usize::try_from(version.saturating_sub(1))
+            .ok()
+            .filter(|_| version > 0)
+            .and_then(|index| summary.entries.get(index))
+            .filter(|entry| {
+                entry.pointer("/state/version").and_then(Value::as_u64) == Some(version)
+            })
+            .cloned()
+            .map(Self)
+            .ok_or_else(|| SyncError::protocol("policy history is missing a version"))
+    }
+
+    pub(super) fn extract_from_summary(
+        summary: VerifiedPrincipalHistorySummary,
+        heads: &[PrincipalHeadRef],
+    ) -> Option<BTreeMap<String, Self>> {
+        let mut entries: BTreeMap<String, Self> =
+            collect_btree_map(summary.entries.into_iter().filter_map(|entry| {
+                let hash = entry.pointer("/state/stateHash")?.as_str()?.to_owned();
+                Some((hash, Self(entry)))
+            }));
+        let mut found = BTreeMap::new();
+        for head in heads {
+            let (hash, entry) = entries.remove_entry(&head.state_hash)?;
+            let _ = found.insert(hash, entry);
+        }
+        Some(found)
+    }
+
+    pub(super) fn state(&self) -> Option<&Value> {
+        self.0.get("state")
+    }
+
+    pub(super) fn state_hash(&self) -> Option<&str> {
+        self.0.pointer("/state/stateHash").and_then(Value::as_str)
+    }
+
+    pub(super) fn version(&self) -> Option<u64> {
+        self.0.pointer("/state/version").and_then(Value::as_u64)
+    }
+
+    pub(super) fn head(&self) -> Result<PrincipalHeadRef, SyncError> {
+        let state = self
+            .state()
+            .ok_or_else(|| SyncError::protocol("verified history entry missing state"))?;
+        parse_head_from_state(state)
+    }
+
+    pub(super) fn as_object(&self, ctx: &str) -> Result<&Map<String, Value>, SyncError> {
+        req_obj(&self.0, ctx)
+    }
+}
 
 /// Loads one entry from `principal_history_entries` and verifies its Merkle
 /// inclusion proof from `principal_history_nodes` against the stored prefix's

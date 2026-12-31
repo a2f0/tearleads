@@ -30,10 +30,11 @@ use crate::sync::tests_live_sync::{
     setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
-    find_http_effect,
+    ContainerFixture, LiveActor, build_doc_projection_for_container,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, find_send_http_effect, remote_container_mutation_proto, sync_step_proto,
+};
 
 const NOTE: &str = "known-note";
 
@@ -157,10 +158,6 @@ impl Device {
         self.run();
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
-    }
-
     fn disconnect(&mut self) {
         let _ = crate::test_host::sync_on_ws_close_proto(&self.host, &mut self.state, Some(1006));
     }
@@ -182,7 +179,7 @@ impl Device {
     /// Runs the engine until it has nothing left to do, while no time passes.
     fn run(&mut self) {
         for _ in 0..60 {
-            let step = self.call("syncStep", &json!({}));
+            let step = crate::test_host::sync_step_proto(&self.host, &mut self.state);
             if !self.go_on(step) {
                 return;
             }
@@ -192,15 +189,27 @@ impl Device {
 
     /// Does what the engine asks for in `step` and in what follows. Returns whether that was
     /// anything.
-    fn go_on(&mut self, step: Value) -> bool {
+    fn go_on(&mut self, step: tearleads_proto::engine::v1::SyncStatus) -> bool {
         let mut steps = vec![step];
         let mut is_busy = false;
         while let Some(step) = steps.pop() {
-            for effect in step["effects"].as_array().into_iter().flatten() {
-                let next = match effect["type"].as_str().unwrap() {
-                    "sendHttp" => self.answer(effect),
-                    "connectWebSocket" => self.call("syncOnWsOpen", &json!({})),
-                    "sendWebSocket" => self.confirm(effect["text"].as_str().unwrap()),
+            for eff in step.effects {
+                let next = match eff.effect {
+                    Some(tearleads_proto::engine::v1::host_effect::Effect::SendHttp(http)) => {
+                        self.answer(&http)
+                    }
+                    Some(tearleads_proto::engine::v1::host_effect::Effect::ConnectWebSocket(_)) => {
+                        crate::test_host::sync_on_ws_open_proto(&self.host, &mut self.state)
+                    }
+                    Some(tearleads_proto::engine::v1::host_effect::Effect::SendWebSocket(ws)) => {
+                        let Some(tearleads_proto::engine::v1::send_web_socket_effect::Frame::Text(
+                            ref text,
+                        )) = ws.frame
+                        else {
+                            continue;
+                        };
+                        self.confirm(text)
+                    }
                     _ => continue,
                 };
                 is_busy = true;
@@ -210,10 +219,12 @@ impl Device {
         is_busy
     }
 
-    fn answer(&mut self, effect: &Value) -> Value {
-        let sent = json!({ "effects": [effect] });
-        let (id, _, url, body) = find_http_effect(&sent).unwrap();
-        let path = url.trim_start_matches("https://api.example");
+    fn answer(
+        &mut self,
+        http: &tearleads_proto::engine::v1::SendHttpEffect,
+    ) -> tearleads_proto::engine::v1::SyncStatus {
+        let body = crate::test_host::decode_send_http_body(http);
+        let path = http.url.trim_start_matches("https://api.example");
         self.requests.push(path.to_owned());
         let (status, answer) = match path {
             "/auth/ws-ticket" if !self.stays_disconnected => (200, json!({ "ticket": "ws-again" })),
@@ -235,15 +246,21 @@ impl Device {
             }
             _ => (503, json!({ "error": "busy" })),
         };
-        deliver_http_json(&self.host, &mut self.state, id, status, &answer)
+        crate::test_host::deliver_http_json_proto(
+            &self.host,
+            &mut self.state,
+            http.request_id,
+            u32::from(status),
+            &answer,
+        )
     }
 
     /// The server confirms what the engine has declared.
-    fn confirm(&mut self, declared: &str) -> Value {
+    fn confirm(&mut self, declared: &str) -> tearleads_proto::engine::v1::SyncStatus {
         let mut frame: Value = serde_json::from_str(declared).unwrap();
         frame["type"] = json!(format!("{}_ack", frame["type"].as_str().unwrap()));
         frame["authorized"] = json!(true);
-        self.call("syncOnWsFrame", &json!({ "text": frame.to_string() }))
+        crate::test_host::sync_on_ws_frame_proto(&self.host, &mut self.state, &frame.to_string())
     }
 
     fn edit(&mut self, local_id: &str, text: &str) {
@@ -265,22 +282,25 @@ impl Device {
         match write {
             Write::Edit => self.edit(NOTE, &text),
             Write::NewNote => {
-                let note = json!({
-                    "localId": text, "containerId": CTR_ID, "organizationId": ORG_ID,
-                    "documentKind": "note", "title": text, "text": text,
-                    "runtimePeerSeed": RUNTIME_SEED,
-                });
-                let _ = self.call("saveDocument", &note);
+                crate::test_host::save_doc_proto(
+                    &self.host,
+                    &mut self.state,
+                    &text,
+                    (None, Some(CTR_ID), Some(ORG_ID)),
+                    (RUNTIME_SEED, &text),
+                );
                 self.run();
             }
             Write::Share => {
-                let share = json!({
-                    "operation": "share",
-                    "author": self.actor.credentials_json(RUNTIME_SEED)["author"],
-                    "containerId": CTR_ID,
-                    "subjectId": BOB_ID, "accessLevel": "write",
-                });
-                let step = self.call("remoteContainerMutation", &share);
+                let mut share =
+                    tearleads_proto::engine::v1::RemoteContainerMutationRequest::default();
+                share.operation =
+                    tearleads_proto::engine::v1::RemoteContainerMutationOperation::Share as i32;
+                share.author = Some(self.actor.proto_author());
+                share.container_id = Some(CTR_ID.to_owned());
+                share.subject_id = Some(BOB_ID.to_owned());
+                share.access_level = Some("write".to_owned());
+                let step = remote_container_mutation_proto(&self.host, &mut self.state, &share);
                 let _ = self.go_on(step);
             }
         }
@@ -289,27 +309,29 @@ impl Device {
         sent.filter(|path| path.starts_with(&asked)).count()
     }
     fn send_bob_hint(&mut self, key_epoch: u32) {
-        let frame = json!({
-            "text": json!({
-                "type": "user_key_epoch_changed",
-                "userId": BOB_ID,
-                "keyEpoch": key_epoch,
-            })
-            .to_string(),
-        });
-        let _ = self.call("syncOnWsFrame", &frame);
+        let text = json!({
+            "type": "user_key_epoch_changed",
+            "userId": BOB_ID,
+            "keyEpoch": key_epoch,
+        })
+        .to_string();
+        let _ = crate::test_host::sync_on_ws_frame_proto(&self.host, &mut self.state, &text);
     }
 
     fn queue_note(&mut self, local_id: &str) {
-        let save = json!({
-            "localId": local_id, "containerId": CTR_ID, "organizationId": ORG_ID,
-            "documentKind": "note", "title": local_id, "text": local_id,
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &save);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (None, Some(CTR_ID), Some(ORG_ID)),
+            (RUNTIME_SEED, local_id),
+        );
     }
 
-    fn finish_create_and_count_documents(&mut self, step: Value) -> usize {
+    fn finish_create_and_count_documents(
+        &mut self,
+        step: tearleads_proto::engine::v1::SyncStatus,
+    ) -> usize {
         let before = self.requests.len();
         let _ = self.go_on(step);
         self.run();
@@ -427,10 +449,10 @@ fn mid_flight_key_epoch_hint_does_not_diverge_in_flight_write_and_wakes_next_wri
     assert_eq!(device.write(Write::Edit), 0);
 
     device.queue_note("mid-flight-hint-note");
-    let step = device.call("syncStep", &json!({}));
+    let step = sync_step_proto(&device.host, &mut device.state);
     assert!(
-        find_http_effect(&step).is_some(),
-        "expected in-flight HTTP request for NewNote: {step}"
+        find_send_http_effect(&step).is_some(),
+        "expected in-flight HTTP request for NewNote: {step:?}"
     );
 
     // Deliver a forged key-epoch hint WHILE the write tape is in flight.
@@ -457,24 +479,23 @@ fn mid_flight_ws_close_does_not_diverge_hinted_write() {
     device.queue_note("mid-flight-close-note");
 
     // Advance past writer-projections/query until the hinted device-state read yields.
-    let mut step = device.call("syncStep", &json!({}));
+    let mut step = sync_step_proto(&device.host, &mut device.state);
     let asked_bob = format!("/auth/device-states/{BOB_ID}");
     for _ in 0..4 {
-        let (_, _, url, _) = find_http_effect(&step).expect("expected HTTP effect");
-        if url.contains(&asked_bob) {
+        let http = find_send_http_effect(&step)
+            .expect("expected HTTP effect")
+            .clone();
+        if http.url.contains(&asked_bob) {
             break;
         }
-        let eff = step["effects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["type"] == "sendHttp")
-            .cloned()
-            .unwrap();
-        step = device.answer(&eff);
+        step = device.answer(&http);
     }
-    let (_, _, url, _) = find_http_effect(&step).expect("expected hinted device-state read");
-    assert!(url.contains(&asked_bob), "expected {asked_bob}, got {url}");
+    let http = find_send_http_effect(&step).expect("expected hinted device-state read");
+    assert!(
+        http.url.contains(&asked_bob),
+        "expected {asked_bob}, got {}",
+        http.url
+    );
 
     // Disconnect WS mid-flight (clearing live hinted epochs) before answering Bob's chain.
     device.stays_disconnected = true;

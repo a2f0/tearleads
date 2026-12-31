@@ -12,7 +12,7 @@ use tearleads_core::keying::container::derive_organization_metadata_container_sy
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::group_commit::DirectoryGroups;
-use crate::sync::folder_group_keys::groups_with_a_newer_key;
+use crate::sync::folder_group_keys::groups_with_a_newer_key_in_state;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationAuthor, query_single_container_projection};
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -20,7 +20,9 @@ use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use crate::sync::step_projection_checkpoints::{
     accept_container_projection, container_projection_is_current,
 };
-use crate::sync::{SyncError, WriterKeyMap, warm_missing_projection_device_signers};
+use crate::sync::{
+    ProjectionWireSlice, SyncError, WriterKeyMap, warm_missing_projection_device_signers,
+};
 
 /// Unverified metadata container projection returned by [`find_metadata_container`].
 ///
@@ -121,7 +123,7 @@ impl CandidateMetadataContainer {
     /// have it refused, or have it or the directory read again.
     fn has_current_group_keys(&self, directory: &DirectoryGroups) -> Result<bool, SyncError> {
         let state = self.metadata_container_state(directory)?;
-        let newer = groups_with_a_newer_key(state, &directory.policies)?;
+        let newer = groups_with_a_newer_key_in_state(state, &directory.policies)?;
         let cited = state.get("referencedPrincipalHeads");
         let cites_a_newer_state = |head: &Value| {
             let id = head.get("principalId").and_then(Value::as_str);
@@ -279,7 +281,7 @@ where
     warm_missing_projection_device_signers(
         storage,
         client,
-        &[&container.0],
+        ProjectionWireSlice::from_refs(&[&container.0]),
         Some(&directory.administrators),
         signers,
         verify.now_iso,

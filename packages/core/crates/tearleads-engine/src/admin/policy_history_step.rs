@@ -4,7 +4,6 @@
 
 use tearleads_core::canonical::StringSet;
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, get_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -12,14 +11,15 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
-use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history::parse::PolicyPageWire;
+use super::policy_history::{VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary};
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_directory::false_group_held;
 use super::policy_history_persist::{
     FinalizeHistoryContext, assert_no_checkpoint_rollback, compare_named_groups,
     finalize_verified_history, is_outdated, signed_directory,
 };
-use super::policy_history_signers::SignerWarmup;
+use super::policy_history_signers::{SignerWarmup, SignerWarmupInput};
 use super::policy_history_step_resume::{
     PageOneResumeAction, PlannedWalkStart, WalkResumeMode, apply_page_one_resume,
     assert_or_pin_page_state_hash, build_history_page_path, plan_walk_start,
@@ -73,8 +73,8 @@ pub struct PolicyHistoryRead {
     pub source: PolicyHistorySource,
     /// Trusted signer ML-DSA-87 public keys.
     pub signers: Vec<PrincipalPolicySignerKey>,
-    /// External-authority anchor JSON.
-    pub external_authority: Option<Value>,
+    /// Verified external-authority anchor.
+    pub external_authority: Option<VerifiedPolicyAuthority>,
     /// Head references that must appear in the verified chain.
     pub expected_references: Vec<PrincipalHeadRef>,
     /// Epoch milliseconds recorded as the stage's `touched_at`.
@@ -210,16 +210,17 @@ impl PolicyHistoryReadStep {
         api_origin: &str,
         now_iso: &str,
         mut walk: Box<Walk>,
-        body: &Value,
+        body: PolicyPageWire<'_>,
         tape: Option<&mut TransparencyStepTape>,
     ) -> Result<Progress, SyncError> {
-        let mut page = super::policy_history_walk::parse_policy_page(body, walk.after_version)?;
-        assert_or_pin_page_state_hash(&mut walk.active_pin, &page.current_state)?;
+        let mut page = body.parse_page(walk.after_version)?;
+        assert_or_pin_page_state_hash(&mut walk.active_pin, &page)?;
+        let has_history_page = body.has_history_page();
         match apply_page_one_resume(
             &mut walk.state,
             &mut walk.after_version,
             &mut walk.resume_mode,
-            body,
+            has_history_page,
             &mut page,
         ) {
             PageOneResumeAction::VerifyPage => {}
@@ -230,15 +231,17 @@ impl PolicyHistoryReadStep {
         }
         let warmup = Box::new(SignerWarmup::begin(
             storage,
-            api_origin,
-            &self.read.organization_id,
-            &walk.state.leaf_entries,
+            &SignerWarmupInput {
+                api_origin,
+                organization_id: &self.read.organization_id,
+                walk: &walk.state,
+                held: &walk.held,
+                warmed_users: &walk.warmed_users,
+                external_authority: self.read.external_authority.as_ref(),
+                transparency_manifest: self.transparency_manifest.clone(),
+            },
             page,
             &mut walk.signers,
-            &walk.held,
-            &walk.warmed_users,
-            self.read.external_authority.as_ref(),
-            self.transparency_manifest.clone(),
         ));
         let call = VerifiedReadCall {
             api_origin,
@@ -294,7 +297,7 @@ impl PolicyHistoryReadStep {
             checkpoint_json: checkpoint.as_ref(),
             more: page.next_after_version.is_some(),
         };
-        if let Err(err) = walk_and_verify_page(&mut walk.state, &page.entries, &walk_ctx) {
+        if let Err(err) = walk_and_verify_page(&mut walk.state, page, &walk_ctx) {
             if check_missing_signer_against_checkpoint(
                 &err,
                 &walk.checkpoint,
@@ -305,7 +308,7 @@ impl PolicyHistoryReadStep {
                     storage,
                     api_origin,
                     &self.read.organization_id,
-                    &page.entries,
+                    page,
                     &walk.signers,
                     &walk.held,
                 );
@@ -314,7 +317,7 @@ impl PolicyHistoryReadStep {
         }
         check_held_signer_identities(
             &walk.held,
-            &walk.state.leaf_entries,
+            &walk.state,
             &self.read.signers,
             self.read.external_authority.as_ref(),
         )?;
@@ -357,10 +360,10 @@ impl PolicyHistoryReadStep {
                 ))
             });
         }
-        retain_used_held_signers(&mut walk.held, &walk.state.leaf_entries);
+        retain_used_held_signers(&mut walk.held, &walk.state);
         check_held_signer_identities(
             &walk.held,
-            &walk.state.leaf_entries,
+            &walk.state,
             &read.signers,
             read.external_authority.as_ref(),
         )?;
@@ -478,7 +481,14 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
                     return Ok(self.request_page(fresh));
                 }
                 let body = take_read_response(incoming)?;
-                self.receive_page(storage, api_origin, now_iso, walk, &body, tape)
+                self.receive_page(
+                    storage,
+                    api_origin,
+                    now_iso,
+                    walk,
+                    PolicyPageWire::from_wire(&body),
+                    tape,
+                )
             }
             Phase::AwaitSigners(walk, warmup) => self.warm_signers(storage, call, walk, warmup),
         }

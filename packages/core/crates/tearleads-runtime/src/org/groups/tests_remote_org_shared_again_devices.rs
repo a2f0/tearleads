@@ -57,27 +57,37 @@ fn listed_by_the_page(
     root: &TestKeys,
     opens: &[u8],
     withheld: Option<&(u16, Value)>,
-) -> Value {
+) -> tearleads_proto::engine::v1::RemoteWorkflowResult {
     let Groups { host, state, .. } = groups;
-    let read = json!({
-        "operation": "listDevices",
-        "userId": CAROL_ID,
-        "rootSigningPublicKeyBase64": encode_canonical_base64(&root.verify_key),
-        "rootRecoveryPublicKeyBase64": encode_canonical_base64(&root.recovery_key),
-        "unwrapSecretKeyBase64": encode_canonical_base64(opens),
-    });
-    let mut next = call_ok(host, state, "remoteAuthWorkflow", &read);
-    while next["activeHttpRequestIds"] != json!([]) {
-        let (id, _, url, _) = first_http(&next);
+    let fp = crate::test_host::open_identity_proto(
+        host,
+        state,
+        &root.verify_key,
+        &root.sign_key,
+        &root.recovery_key,
+        opens,
+    )
+    .signing_fingerprint;
+    let mut req = crate::test_host::auth_device_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListDevices,
+        CAROL_ID,
+        (&root.verify_key, &root.recovery_key),
+    );
+    req.use_open_root_identity = true;
+    req.root_signing_key_fingerprint = Some(fp);
+    let mut next = crate::test_host::remote_auth_proto(host, state, &req);
+    while !next.active_http_request_ids.is_empty() {
+        let (id, _, url, _) = crate::test_host::find_proto_http(&next).unwrap();
         let (status, answer) = withheld.cloned().unwrap_or_else(|| {
             let (_, answer) = server.handle("GET", &url, &Value::Null);
             (200, answer)
         });
         let looked_at = slice_rev(host, state, "system-monitor");
-        next = deliver_json(host, state, id, status, &answer);
+        next =
+            crate::test_host::deliver_http_json_proto(host, state, id, u32::from(status), &answer);
         assert!(slice_rev(host, state, "system-monitor") > looked_at);
     }
-    next["lastWorkflowResult"].clone()
+    crate::test_host::last_remote_workflow_result(&next).clone()
 }
 
 /// The page lists devices in Identity Manager. It gets the error that it got before, and the
@@ -93,26 +103,27 @@ fn a_second_history_that_the_page_reads_is_an_incident() {
         ..
     } = Carol::new();
     let other = gen_keys(0x96);
+    let (_, other_opens) = tearleads_core::pqc::ml_kem1024_keygen(&[0x96; 64]).unwrap();
     let forked = ("equivocation".to_owned(), Some(CAROL_ID.to_owned()), 1);
     let chain = Some("user_device_chain");
     let pins = Some("trusted_user_identity_pins");
     let unknown = "c".repeat(64);
-    for (known, keys, fault, recorded) in [
-        (&newest, &root, None, vec![]),
-        (&unknown, &root, chain, vec![forked]),
-        (&newest, &other, pins, vec![]),
+    for (known, keys, opens_key, fault, recorded) in [
+        (&newest, &root, opens.as_slice(), None, vec![]),
+        (&unknown, &root, opens.as_slice(), chain, vec![forked]),
+        (&newest, &other, other_opens.as_slice(), pins, vec![]),
     ] {
         let mut groups = Groups::live();
         groups.follow_devices_to(version, CAROL_ID, &root, known);
-        let result = listed_by_the_page(&mut server, &mut groups, keys, &opens, None);
-        assert_eq!(result["ok"], fault.is_none(), "{result}");
+        let result = listed_by_the_page(&mut server, &mut groups, keys, opens_key, None);
+        assert_eq!(result.ok, fault.is_none(), "{result:?}");
         if let Some(fault) = fault {
-            let why = result["error"].as_str().unwrap();
+            let why = result.error.as_deref().unwrap();
             assert!(
                 why.starts_with(&format!("equivocation detected for {fault}")),
                 "{why}"
             );
-            assert!(result["errorCode"].is_null(), "{result}");
+            assert_eq!(result.error_code, None, "{result:?}");
         }
         assert_eq!(incidents(&groups), recorded, "{fault:?}");
     }
@@ -127,10 +138,10 @@ fn a_withheld_history_that_the_page_reads_is_an_incident() {
         let mut carol = Carol::new();
         let mut groups = Groups::live();
         groups.follow_devices_to(carol.version, CAROL_ID, &carol.root, &carol.newest_hash);
-        let opens = &carol.recovery_secret_key;
+        let opens = carol.recovery_secret_key.as_slice();
         let server = &mut carol.server;
         let result = listed_by_the_page(server, &mut groups, &carol.root, opens, Some(withheld));
-        assert_eq!(result["ok"], false, "{result}");
+        assert!(!result.ok, "{result:?}");
         let recorded = about_carol("rollback", 1);
         assert_eq!(incidents(&groups), recorded, "{}", withheld.0);
     }

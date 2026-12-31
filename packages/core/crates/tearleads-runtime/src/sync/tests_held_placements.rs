@@ -21,7 +21,7 @@ use crate::sync::recovery::tests_root_membership_sweep::has_slice;
 use crate::sync::tests_live_sync::{
     self as live, ORG_ID, setup_authed_engine, start_authed_engine,
 };
-use crate::sync::tests_live_sync_fixtures::{self as signed, call_ok, deliver_http_json};
+use crate::sync::tests_live_sync_fixtures::{self as signed, deliver_http_json, sync_step_json};
 use crate::sync::tests_wave8b_runtime::{covered_document, seed_doc_row};
 use crate::test_host::NativeCallbackHost;
 
@@ -164,7 +164,7 @@ impl Device {
 
     /// Answers until the device asks for nothing more. No time passes.
     fn serve(&mut self) {
-        let step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let step = sync_step_json(&self.host, &mut self.state);
         self.serve_from(step);
     }
 
@@ -221,7 +221,7 @@ impl Device {
         self.news = Some((HOME, page.clone()));
         let sync = self.state.sync.as_mut().unwrap();
         sync.engine.request_document_lane_crawl(HOME.to_owned());
-        let step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let step = sync_step_json(&self.host, &mut self.state);
         let (id, _, url, body) = signed::find_http_effect(&step).unwrap();
         let (status, answer) = self.answer(&url, &body);
         let step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
@@ -253,7 +253,7 @@ impl Device {
         sync.engine.request_document_lane_crawl(folder.to_owned());
         self.serve();
         assert_eq!(self.news, None, "the folder was listed");
-        let after = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+        let after = sync_step_json(&self.host, &mut self.state);
         let refused = after["lastLaneErrors"].get(format!("struct:docs:{folder}"));
         assert_eq!(refused, None, "the page was taken in");
     }
@@ -347,8 +347,9 @@ fn a_tombstone_is_asked_about_right_after_a_refused_move() {
     device.status = 403;
     device.take_away();
     assert_eq!(device.head_queries, [1]);
-    let to_root = json!({ "localId": "note-00", "addContainerIds": [ROOT_ID] });
-    let _ = call_ok(&device.host, &mut device.state, "relinkDocument", &to_root);
+    let to_root = crate::test_host::relink_links_req("note-00", &[ROOT_ID], &[]);
+    let _ =
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &to_root).unwrap();
     device.serve();
     // The move asks for it first, and then the tombstone does.
     assert_eq!(device.head_queries, [1, 1, 1]);
@@ -367,19 +368,15 @@ fn a_new_session_asks_for_a_head_that_the_last_one_did_not_get() {
 
         device.status = 200;
         device.state = start_authed_engine(&device.host, &device.user, has_credentials);
-        let _ = call_ok(
-            &device.host,
-            &mut device.state,
-            "syncRequestCrawl",
-            &json!({}),
-        );
+        let _ =
+            crate::test_host::sync_request_crawl_proto(&device.host, &mut device.state, None, None);
         device.serve();
         if !has_credentials {
             assert!(device.state.sync.as_ref().unwrap().engine.is_tree_ready());
             assert_eq!(device.head_queries, [1]);
-            let credentials = device.user.credentials_json(live::RUNTIME_SEED);
-            let install = "syncInstallCredentials";
-            let _ = call_ok(&device.host, &mut device.state, install, &credentials);
+            let _ = device
+                .user
+                .install_creds(&device.host, &mut device.state, live::RUNTIME_SEED);
             device.serve();
         }
         assert_eq!(device.head_queries, [1, 1], "{has_credentials}");
@@ -412,11 +409,13 @@ fn a_save_does_not_move_a_synced_note() {
             delete_document_projection(&mut storage, "note-00").unwrap();
         }
         replace_document_container_links(&mut storage, &id, &[NEXT], SINCE).unwrap();
-        let note = json!({
-            "localId": "note-00", "documentId": id, "containerId": HOME, "text": "later",
-            "organizationId": ORG_ID, "documentKind": "note", "runtimePeerSeed": live::RUNTIME_SEED,
-        });
-        let _ = call_ok(&device.host, &mut device.state, "saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &device.host,
+            &mut device.state,
+            "note-00",
+            (Some(&id), Some(HOME), Some(ORG_ID)),
+            (live::RUNTIME_SEED, "later"),
+        );
         let mut storage = HostStoragePort::new(&device.host);
         let saved = get_document_projection(&mut storage, "note-00").unwrap();
         let folder = saved.unwrap().container_id;
@@ -440,8 +439,7 @@ fn opening_a_note_that_a_folder_hides_asks_for_its_head() {
             updated_at: SINCE.to_owned(),
         };
         save_tombstone_hold(&mut HostStoragePort::new(&host), &hold).unwrap();
-        let note = json!({ "localId": "loc-cov", "documentId": "doc-cov", "ifNeeded": true });
-        let _ = call_ok(&host, &mut state, "syncRequestDocumentSync", &note);
+        crate::test_host::queue_doc_sync_if_needed_proto(&host, &mut state, "loc-cov", "doc-cov");
         let lanes = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
         let asks = lanes.contains("DocumentSync { local_id: \"loc-cov\"");
         assert_eq!(asks, is_asked, "{lanes}");

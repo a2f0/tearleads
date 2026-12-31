@@ -11,7 +11,7 @@ use tearleads_proto::engine::v1::{SyncRefreshRootLaneRequest, SyncRefreshRootLan
 
 use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 const ORG_B: &str = "88888888-8888-4888-8888-888888888888";
@@ -285,7 +285,7 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
         sync.engine
             .request_document_sync("local-inflight".to_owned(), "doc-inflight".to_owned());
     }
-    let _ = call_ok(&engine.host, &mut engine.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&engine.host, &mut engine.state);
     let inflight_req_id = {
         let sync = engine.state.sync.as_ref().unwrap();
         let ops = sync.driver.in_flight_live_document_ops();
@@ -308,28 +308,22 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
 
     // Settling the cancelled op drops its stale response without failing the lane,
     // frees the background slot for Rebuild's root listing, and leaves the document queued.
-    let after_cancel = call_ok(
+    let after_cancel = crate::test_host::sync_deliver_http_error_proto(
         &engine.host,
         &mut engine.state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": inflight_req_id, "message": "stale" }),
+        inflight_req_id,
+        "stale",
     );
     assert!(
-        after_cancel["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
+        after_cancel
+            .pending_document_syncs
             .iter()
-            .any(|d| d["documentId"] == "doc-inflight"),
-        "expected cancelled document sync to remain queued: {after_cancel}"
+            .any(|d| d.document_id == "doc-inflight"),
+        "expected cancelled document sync to remain queued: {after_cancel:?}"
     );
-    assert!(
-        after_cancel["lastLaneErrors"].is_null()
-            || after_cancel["lastLaneErrors"]
-                .as_object()
-                .is_none_or(serde_json::Map::is_empty)
-    );
-    let (root_req_id, _, root_url, _) =
-        find_http_effect(&after_cancel).expect("rebuild root parent-lane crawl after cancel");
+    assert_eq!(after_cancel.last_lane_errors.len(), 0);
+    let (root_req_id, _, root_url, _) = crate::test_host::find_proto_http(&after_cancel)
+        .expect("rebuild root parent-lane crawl after cancel");
     assert!(
         root_url.contains("/containers/parent-lanes/query"),
         "unexpected url {root_url}"
@@ -379,21 +373,19 @@ fn sync_refresh_root_lane_refuses_policy_clear_when_offline_or_logged_out() {
         .as_mut()
         .unwrap()
         .merge_group_policy(make_group_ref(GROUP_A));
-    for (cmd, params, expected_tag, expect_live_policy) in [
-        (
-            "syncSetOnline",
-            json!({ "online": false }),
-            "sync_offline",
-            true,
-        ),
-        (
-            "syncLogout",
-            json!({ "revokeSession": false }),
-            "sync_logged_out",
-            false,
-        ),
+    for (is_logout, expected_tag, expect_live_policy) in [
+        (false, "sync_offline", true),
+        (true, "sync_logged_out", false),
     ] {
-        let _ = call_ok(&engine.host, &mut engine.state, cmd, &params);
+        let _ = if is_logout {
+            crate::test_host::sync_logout_with_revoke_proto(
+                &engine.host,
+                &mut engine.state,
+                Some(false),
+            )
+        } else {
+            crate::test_host::sync_set_online_proto(&engine.host, &mut engine.state, false)
+        };
         let err = try_proto_refresh(&mut engine, None, true).unwrap_err();
         assert!(
             err.to_string().contains(expected_tag),

@@ -43,16 +43,26 @@ pub(in crate::sync) struct SignedLevel {
     pub(in crate::sync) kek_json: Value,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) struct SignedLevelSpec<'a> {
+    pub(in crate::sync) org_id: &'a str,
+    pub(in crate::sync) cid: &'a str,
+    pub(in crate::sync) event_id: &'a str,
+    pub(in crate::sync) parent: Option<&'a SignedLevel>,
+    pub(in crate::sync) kek_byte: u8,
+}
+
 pub(in crate::sync) fn build_signed_level(
     rng: &mut TestRng,
     actor: &TestActor,
-    org_id: &str,
-    cid: &str,
-    event_id: &str,
-    parent: Option<&SignedLevel>,
-    kek_byte: u8,
+    spec: &SignedLevelSpec<'_>,
 ) -> SignedLevel {
+    let SignedLevelSpec {
+        org_id,
+        cid,
+        event_id,
+        parent,
+        kek_byte,
+    } = *spec;
     let kek = [kek_byte; 32];
     let pair = derive_container_kek_wrapping_key_pair(cid, &kek).unwrap();
     let key_pk_b64 = encode_canonical_base64(&pair.public_key);

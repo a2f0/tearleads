@@ -1,9 +1,7 @@
-//! Command handler for `syncInstallCredentials`, wiring authenticated author,
-//! unwrap keys, optional runtime peer seed, and trust maps into
+//! Shared credential-install core used by `proto_sync_creds`, wiring authenticated
+//! author, unwrap keys, runtime peer seed, and trust maps into
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_trusted_user_identity_pin,
@@ -26,13 +24,6 @@ use tearleads_engine::sync::mutations::{
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
-#[cfg(test)]
-use crate::commands::req_str;
-#[cfg(test)]
-use crate::containers::commands_remote_containers_parse::{
-    parse_author, parse_caller_keys, parse_group_policies, parse_known_keks,
-    parse_signer_public_keys, parse_user_targets,
-};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::sync_loro_lifetime::apply_loro_lifetime_config_to_executor;
@@ -113,28 +104,6 @@ fn resolve_author_core(
             ))
         }
     }
-}
-
-#[cfg(test)]
-pub(crate) fn parse_author_input_json(
-    params: &Value,
-) -> Result<SyncAuthorInputCore, (&'static str, String)> {
-    let use_enrolled = params
-        .get("author")
-        .and_then(|a| a.get("useEnrolledDeviceSigner"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !use_enrolled {
-        return parse_author(params).map(SyncAuthorInputCore::Explicit);
-    }
-    let obj = params
-        .get("author")
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'author' object"))?;
-    Ok(SyncAuthorInputCore::Enrolled {
-        organization_id: req_str(obj, "organizationId")?.to_owned(),
-        signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
-        device_id: crate::commands::opt_str(obj, "signerDeviceId")?.map(str::to_owned),
-    })
 }
 
 fn validate_sync_author(
@@ -361,31 +330,6 @@ pub(crate) fn install_credentials_core<H: EngineHostCallbacks>(
     let mut effects = Vec::new();
     runtime.install_credentials(host, executor, &mut effects);
     Ok(effects)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_sync_install_credentials<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let input = SyncInstallCredentialsCoreInput {
-        author: parse_author_input_json(params)?,
-        caller_keys: parse_caller_keys(params)?,
-        user_targets: parse_user_targets(params)?,
-        group_policies: parse_group_policies(params)?,
-        signer_public_keys: parse_signer_public_keys(params)?,
-        known_keks: parse_known_keks(params)?,
-        runtime_peer_seed: req_str(params, "runtimePeerSeed")?.to_owned(),
-    };
-    let effects = install_credentials_core(host, state, input)?;
-    let rt = state.sync.as_ref().ok_or_else(|| {
-        (
-            "sync_not_initialized",
-            "sync runtime is not initialized; call syncInit first".to_owned(),
-        )
-    })?;
-    Ok(rt.status_json(&effects))
 }
 
 /// Refreshes the live sync executor's enrolled user encryption keys, self

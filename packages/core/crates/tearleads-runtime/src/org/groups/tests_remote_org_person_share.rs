@@ -15,6 +15,8 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_engine::sync::mutations::CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED;
 use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 
+use tearleads_proto::engine::v1 as pb;
+
 use super::super::deleted_folders::store_folder;
 use super::*;
 use crate::remote::tests_remote_mutations_fixtures::build_share_ack;
@@ -22,21 +24,90 @@ use crate::remote::tests_remote_mutations_fixtures::build_share_ack;
 #[path = "tests_remote_org_person_share_recite.rs"]
 mod share_recite;
 
+fn author_from_change(default_alice: &LiveActor, change: &Value) -> pb::SyncAuthorCredentials {
+    let Some(obj) = change.get("author").and_then(Value::as_object) else {
+        return default_alice.proto_author();
+    };
+    let mut author = pb::SyncAuthorCredentials::default();
+    if let Some(s) = obj.get("organizationId").and_then(Value::as_str) {
+        s.clone_into(&mut author.organization_id);
+    }
+    if let Some(s) = obj.get("signerUserId").and_then(Value::as_str) {
+        s.clone_into(&mut author.signer_user_id);
+    }
+    author.signer_device_id = obj
+        .get("signerDeviceId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    author.use_enrolled_device_signer = obj
+        .get("useEnrolledDeviceSigner")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    author.signer_public_key = obj
+        .get("signerPublicKeyBase64")
+        .and_then(Value::as_str)
+        .map(|b| tearleads_core::keying::base64::decode_canonical_base64(b).unwrap());
+    author.signer_secret_key = obj
+        .get("signerSecretKeyBase64")
+        .and_then(Value::as_str)
+        .map(|b| tearleads_core::keying::base64::decode_canonical_base64(b).unwrap());
+    author
+}
+
 impl Groups {
     /// Asks for a person to get or lose the container, as the page does. Alice signs that,
     /// unless `change` names somebody else.
     pub(in super::super) fn ask_access(&mut self, operation: &str, change: &Value) -> Value {
         let alice = live_actor(&self.fx.alice, ORG_ID);
-        let mut params = json!({
-            "operation": operation,
-            "author": alice.credentials_json("seed")["author"],
-            "containerId": CONTAINER_ID,
-        });
-        for (field, value) in change.as_object().unwrap() {
-            params[field] = value.clone();
+        let author = author_from_change(&alice, change);
+        let subject_id = change["subjectId"].as_str().unwrap();
+        let mut req = match operation {
+            "share" => crate::test_host::share_container_req(
+                author,
+                CONTAINER_ID,
+                subject_id,
+                change["accessLevel"].as_str().unwrap(),
+            ),
+            "revoke" => crate::test_host::revoke_container_req(author, CONTAINER_ID, subject_id),
+            other => panic!("unexpected container operation {other}"),
+        };
+        req.claim_token = change
+            .get("claimToken")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        req.now_iso = change
+            .get("nowIso")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let status =
+            crate::test_host::remote_container_mutation_proto(&self.host, &mut self.state, &req);
+        crate::test_host::proto_status_to_test_json(&status)
+    }
+
+    pub(super) fn serve_policies_proto(
+        &mut self,
+        server: &NativeCallbackHost,
+        mut next: pb::SyncStatus,
+    ) -> (pb::SyncStatus, Vec<String>) {
+        let mut read = Vec::new();
+        while !next.active_http_request_ids.is_empty() {
+            let (id, _, url, _) = crate::test_host::find_proto_http(&next).unwrap();
+            let path = url.split_once('?').map_or(url.as_str(), |(path, _)| path);
+            let Some(path) = path.strip_suffix("/policy") else {
+                break;
+            };
+            let principal_id = path.rsplit('/').next().unwrap();
+            let answer = served_policy(server, principal_id);
+            read.push(principal_id.to_owned());
+            next = crate::test_host::deliver_http_json_proto(
+                &self.host,
+                &mut self.state,
+                id,
+                200,
+                &answer,
+            );
         }
-        let method = "remoteContainerMutation";
-        call_ok(&self.host, &mut self.state, method, &params)
+        (next, read)
     }
 
     /// Asks for the container to be shared with Bob as `change` says, and answers what the
@@ -193,13 +264,14 @@ fn a_share_that_is_sent_again_keeps_what_was_learned_in_the_meantime() {
 
     let _ = known_states(&mut shared).insert(learned.clone(), state_of(&learned));
     let Groups { host, state, .. } = &mut shared.groups;
-    let session = json!({
-        "userId": USER_ID,
-        "token": "tok-new",
-        "issuedAtMs": 1_775_044_800_500_u64,
-        "loginWsTicket": { "ticket": "ws-2", "issuedAtMs": 1_775_044_800_500_u64 },
-    });
-    let _ = call_ok(host, state, "syncSetSession", &session);
+    let _ = crate::test_host::sync_set_session_proto(
+        host,
+        state,
+        USER_ID,
+        "tok-new",
+        1_775_044_800_500_u64,
+        Some("ws-2"),
+    );
     let stale = json!({ "error": "stale", "code": CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED });
     let read_again = deliver_json(host, state, id, 409, &stale);
     let without = json!({

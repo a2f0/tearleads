@@ -1,32 +1,26 @@
 //! Container KEK rotation artifact minting (new KEK, predecessor bridge,
 //! sealed keyring, recipient wraps) shared across rekey, revoke, and move plans.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 use tearleads_core::keying::base64::encode_canonical_base64;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek::{
-    ContainerKekKeyringWire, compute_container_kek_material_id,
-    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
+    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    open_container_kek_keyring,
 };
 use super::super::crypto_kek_seal::{
     ContainerKekKeyringEntryInput, SealContainerKekBridgeInput,
     assert_override_matches_signed_lineage, seal_container_kek_keyring,
     seal_container_kek_predecessor_bridge, verify_container_kek_keyring_entries_for_seal,
 };
-use super::super::crypto_kek_wrap::{
-    compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
-};
-use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
-use super::plan_helpers::{
-    ParentTarget, ProjectionLeaf, parent_kek_ref_from_level, sort_container_wraps_canonically,
-};
+use super::codec::plan_wire::DirectGrantsWire;
+use super::plan_helpers::{ParentTarget, ProjectionLeaf, sort_container_wraps_canonically};
+use super::projection_verify::ContainerProjectionWire;
 use super::wraps::{
     assert_parent_public_key_matches_held_kek, build_container_group_wrap,
     build_container_parent_wrap, build_container_user_wrap, collect_signed_history_epoch_ids,
@@ -44,28 +38,10 @@ pub(super) struct RotatedKekArtifacts {
     pub(super) keyring_hash: String,
 }
 
-pub(super) fn parse_kek_keyring_wire(val: &Value) -> Result<ContainerKekKeyringWire, SyncError> {
-    let version = u32::try_from(
-        val.get("version")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| SyncError::protocol("container keyring missing version"))?,
-    )
-    .map_err(|_| SyncError::protocol("container keyring version exceeds u32"))?;
-    Ok(ContainerKekKeyringWire {
-        version,
-        sealing_suite: req_str(val, "sealingSuite", "container keyring")?.to_owned(),
-        container_id: req_str(val, "containerId", "container keyring")?.to_owned(),
-        container_key_epoch_id: req_str(val, "containerKeyEpochId", "container keyring")?
-            .to_owned(),
-        iv: req_str(val, "iv", "container keyring")?.to_owned(),
-        sealed: req_str(val, "sealed", "container keyring")?.to_owned(),
-    })
-}
-
 pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     leaf: &ProjectionLeaf<'_>,
     predecessor_kek: &[u8; 32],
     keyring_entries_override: Option<&[ContainerKekKeyringEntryInput]>,
@@ -82,7 +58,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
         compute_container_kek_material_id(leaf.container_id, next_key_epoch, &next_kek)?;
 
     let signed_history =
-        collect_signed_history_epoch_ids(projection, leaf.container_id, leaf.key_epoch_id);
+        collect_signed_history_epoch_ids(projection.as_raw(), leaf.container_id, leaf.key_epoch_id);
     let mut prior_entries: Vec<ContainerKekKeyringEntryInput> =
         if let Some(override_entries) = keyring_entries_override {
             assert_override_matches_signed_lineage(override_entries, &signed_history)?;
@@ -95,17 +71,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
         } else if leaf.key_epoch == 1 {
             Vec::new()
         } else {
-            let prev_kr_val = leaf
-                .kek
-                .get("keyring")
-                .filter(|v| !v.is_null())
-                .ok_or_else(|| {
-                    SyncError::Protocol(format!(
-                        "container {} at epoch {} is missing sealed keyring",
-                        leaf.container_id, leaf.key_epoch
-                    ))
-                })?;
-            let prev_wire = parse_kek_keyring_wire(prev_kr_val)?;
+            let prev_wire = leaf.parse_keyring_wire()?;
             let opened =
                 open_container_kek_keyring(crypto, &prev_wire, leaf.key_epoch, predecessor_kek)?;
             let entries: Vec<ContainerKekKeyringEntryInput> = opened
@@ -140,8 +106,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
             successor_kek: &next_kek,
         },
     )?;
-    let bridge_json = bridge.to_json();
-    let bridge_hash = compute_container_kek_predecessor_bridge_hash(&bridge_json)?;
+    let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;
 
     let keyring = seal_container_kek_keyring(
         crypto,
@@ -152,8 +117,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
         &next_epoch_id,
         &prior_entries,
     )?;
-    let keyring_json = keyring.to_json();
-    let keyring_hash = compute_container_kek_keyring_hash(&keyring_json)?;
+    let (keyring_json, keyring_hash) = keyring.to_json_with_hash()?;
 
     Ok(RotatedKekArtifacts {
         next_key_epoch,
@@ -173,79 +137,85 @@ pub(super) struct RotationRecipientWraps {
     pub(super) parent_kek_ref: Option<Value>,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct RotationWrapSpec<'a> {
+    pub(super) container_key_epoch_id: &'a str,
+    pub(super) manifest_hash: &'a str,
+    pub(super) next_kek: &'a [u8; 32],
+    pub(super) parent_target: Option<&'a ParentTarget<'a>>,
+    pub(super) unwrapped_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
+    pub(super) direct_grants: DirectGrantsWire<'a>,
+    pub(super) user_targets: &'a StringMap<UserEncryptionTarget>,
+    pub(super) group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    pub(super) checkpoints: &'a RecipientCheckpoints,
+}
+
 pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
     rng: &mut R,
-    container_key_epoch_id: &str,
-    manifest_hash: &str,
-    next_kek: &[u8; 32],
-    parent_target: Option<&ParentTarget<'_>>,
-    unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    direct_grants: &[Value],
-    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    checkpoints: &RecipientCheckpoints,
+    spec: &RotationWrapSpec<'_>,
 ) -> Result<RotationRecipientWraps, SyncError> {
     let mut wraps = Vec::new();
     let mut user_recipient_keys = Vec::new();
     let mut parent_kek_ref = None;
 
-    if let Some(target) = parent_target {
-        let parent_kek = target.kek;
-        let parent_id = req_str(parent_kek, "containerId", "parent KEK")?;
-        let parent_ep_id = req_str(parent_kek, "containerKeyEpochId", "parent KEK")?;
-        let parent_ep_hash = req_str(parent_kek, "keyEpochHash", "parent KEK")?;
+    if let Some(target) = spec.parent_target {
+        let parent_id = target.container_id()?;
+        let parent_ep_id = target.key_epoch_id()?;
+        let parent_ep_hash = target.key_epoch_hash()?;
         let parent_pk = target.public_key.for_wrapping()?;
         assert_parent_public_key_matches_held_kek(
             parent_id,
             parent_ep_id,
             parent_pk,
-            unwrapped_keks,
+            spec.unwrapped_keks,
         )?;
         let (wrap, _) = build_container_parent_wrap(
             rng,
-            container_key_epoch_id,
-            manifest_hash,
+            spec.container_key_epoch_id,
+            spec.manifest_hash,
             parent_id,
             parent_ep_id,
             parent_ep_hash,
             parent_pk,
-            next_kek,
+            spec.next_kek,
         )?;
         wraps.push(wrap);
-        parent_kek_ref = Some(parent_kek_ref_from_level(parent_kek)?);
+        parent_kek_ref = Some(target.kek_ref()?);
     }
 
-    for grant in direct_grants {
-        let stype = req_str(grant, "subjectType", "direct grant")?;
-        let sid = req_str(grant, "subjectId", "direct grant")?;
-        match stype {
+    for grant in spec.direct_grants.parse_entries()? {
+        match grant.subject_type {
             "user" => {
-                let target = user_targets.get(sid).ok_or_else(|| {
-                    SyncError::Protocol(format!("missing UserEncryptionTarget for user {sid}"))
+                let target = spec.user_targets.get(grant.subject_id).ok_or_else(|| {
+                    SyncError::Protocol(format!(
+                        "missing UserEncryptionTarget for user {}",
+                        grant.subject_id
+                    ))
                 })?;
-                checkpoints.check_target(target)?;
+                spec.checkpoints.check_target(target)?;
                 let (wrap, urk, _) = build_container_user_wrap(
                     rng,
-                    container_key_epoch_id,
-                    manifest_hash,
+                    spec.container_key_epoch_id,
+                    spec.manifest_hash,
                     target,
-                    next_kek,
+                    spec.next_kek,
                 )?;
                 wraps.push(wrap);
                 user_recipient_keys.push(urk);
             }
             "group" => {
-                let policy = group_policies.get(sid).ok_or_else(|| {
-                    SyncError::Protocol(format!("missing GroupPrincipalPolicyRef for group {sid}"))
+                let policy = spec.group_policies.get(grant.subject_id).ok_or_else(|| {
+                    SyncError::Protocol(format!(
+                        "missing GroupPrincipalPolicyRef for group {}",
+                        grant.subject_id
+                    ))
                 })?;
-                checkpoints.check_group(policy)?;
+                spec.checkpoints.check_group(policy)?;
                 let (wrap, _) = build_container_group_wrap(
                     rng,
-                    container_key_epoch_id,
-                    manifest_hash,
+                    spec.container_key_epoch_id,
+                    spec.manifest_hash,
                     policy,
-                    next_kek,
+                    spec.next_kek,
                 )?;
                 wraps.push(wrap);
             }
@@ -273,40 +243,21 @@ pub(super) fn build_rotation_wraps<R: RngPort + ?Sized>(
 }
 
 pub(super) fn refresh_principal_heads(
-    prev_state: &Value,
-    direct_grants: &[Value],
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    leaf: &ProjectionLeaf<'_>,
+    direct_grants: DirectGrantsWire<'_>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Vec<Value> {
-    let mut by_id: BTreeMap<String, Value> = BTreeMap::new();
-    if let Some(prev_heads) = prev_state
-        .get("referencedPrincipalHeads")
-        .and_then(Value::as_array)
-    {
-        for head in prev_heads {
-            if let Some(pid) = head.get("principalId").and_then(Value::as_str) {
-                let _ = by_id.insert(pid.to_owned(), head.clone());
-            }
-        }
-    }
-    for grant in direct_grants {
-        if grant.get("subjectType").and_then(Value::as_str) == Some("group")
-            && let Some(pid) = grant.get("subjectId").and_then(Value::as_str)
-            && let Some(live) = group_policies.get(pid)
-        {
-            let _ = by_id.insert(pid.to_owned(), live.referenced_principal_head_json());
-        }
-    }
-    by_id.into_values().collect()
+    leaf.merged_principal_heads(direct_grants, group_policies)
 }
 
 /// Convenience wrapper around [`refresh_user_device_heads`] for a [`ContainerRotationPlanInput`].
 pub(super) fn refresh_user_device_heads_for_input(
-    state: &Value,
-    direct_grants: &[Value],
+    leaf: &ProjectionLeaf<'_>,
+    direct_grants: DirectGrantsWire<'_>,
     input: &super::plan_rekey::ContainerRotationPlanInput<'_>,
 ) -> Result<Vec<Value>, SyncError> {
     refresh_user_device_heads(
-        state,
+        leaf,
         direct_grants,
         &input.author.signer_user_id,
         input.user_targets,
@@ -315,47 +266,37 @@ pub(super) fn refresh_user_device_heads_for_input(
 }
 
 /// The device states to cite for the people in `direct_grants` of the verified folder
-/// `state`.
+/// `leaf`.
 ///
 /// # Errors
 /// Returns [`SyncError::PeopleUnread`] for those who are not in `user_targets`, or whose
 /// held state is older than or not proven to contain the device state that the folder names.
 pub(super) fn refresh_user_device_heads(
-    state: &Value,
-    direct_grants: &[Value],
+    leaf: &ProjectionLeaf<'_>,
+    direct_grants: DirectGrantsWire<'_>,
     author_user_id: &str,
-    user_targets: &tearleads_core::canonical::StringMap<UserEncryptionTarget>,
+    user_targets: &StringMap<UserEncryptionTarget>,
     checkpoints: &RecipientCheckpoints,
 ) -> Result<Vec<Value>, SyncError> {
     let mut out = Vec::new();
-    let mut unread = tearleads_core::canonical::StringMap::new();
-    let heads = state
-        .get("referencedUserDeviceHeads")
-        .and_then(Value::as_array);
-    for grant in direct_grants {
-        if grant.get("subjectType").and_then(Value::as_str) == Some("user") {
-            let uid = req_str(grant, "subjectId", "direct user grant")?;
-            let is_theirs = |head: &&Value| head.get("userId").and_then(Value::as_str) == Some(uid);
-            let named = heads.and_then(|heads| heads.iter().find(is_theirs));
-            let field = |name| named.and_then(|head| head.get(name));
-            let key_epoch = field("userKeyEpoch").and_then(Value::as_u64);
-            let named_hash = field("userDeviceStateHash").and_then(Value::as_str);
-            match user_targets.get(uid) {
-                Some(target)
-                    if checkpoints.target_has_named_state(
-                        uid,
-                        author_user_id,
-                        target,
-                        key_epoch,
-                        named_hash,
-                    ) =>
-                {
-                    out.push(target.referenced_user_device_head_json());
-                }
-                _ => {
-                    let named = named_hash.map(str::to_owned).into_iter().collect();
-                    let _ = unread.insert(uid.to_owned(), named);
-                }
+    let mut unread = StringMap::new();
+    for uid in direct_grants.user_grant_ids()? {
+        let (key_epoch, named_hash) = leaf.named_user_device_head(uid).unwrap_or((None, None));
+        match user_targets.get(uid) {
+            Some(target)
+                if checkpoints.target_has_named_state(
+                    uid,
+                    author_user_id,
+                    target,
+                    key_epoch,
+                    named_hash,
+                ) =>
+            {
+                out.push(target.referenced_user_device_head_json());
+            }
+            _ => {
+                let named = named_hash.map(str::to_owned).into_iter().collect();
+                let _ = unread.insert(uid.to_owned(), named);
             }
         }
     }

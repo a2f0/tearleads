@@ -4,10 +4,10 @@
 //! can open. Whoever left keeps the earlier keys. A server that answers with the
 //! folder from before that would have this device seal new content for them.
 
-use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
-use crate::sync::SyncError;
+use crate::sync::folders::folder_key_parse::CitedGroupKeyRef;
+pub(crate) use crate::sync::folders::folder_key_parse::groups_with_a_newer_key_in_state;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 
 /// The groups of a folder whose key is not the one this device knows.
@@ -29,45 +29,49 @@ impl NewerGroupKeys<'_> {
     }
 }
 
-/// Compares the group keys that a folder was wrapped for with those in `groups`.
+/// Streaming comparator for group keys cited by a verified folder leaf state
+/// against the newest group states known to this device (`groups`).
 ///
-/// `leaf` is the last state in the `path` of a folder that has been verified, not
-/// one of its earlier states. `groups` holds the newest state that this device has
-/// verified of each group. A group's version may be newer: nobody leaves a group
-/// without a new key, so only the key epoch counts. Users are not
-/// compared, as nothing may be refused over them: see
-/// [`crate::sync::trust::people_with_newer_keys`].
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if `leaf` does not say which groups it cites.
-pub(crate) fn groups_with_a_newer_key<'a>(
-    leaf: &'a Value,
-    groups: &StringMap<GroupPrincipalPolicyRef>,
-) -> Result<NewerGroupKeys<'a>, SyncError> {
-    let invalid = || SyncError::protocol("folder state does not name the groups it cites");
-    let cited = leaf.get("referencedPrincipalHeads");
-    let mut found = NewerGroupKeys::default();
-    for head in cited.and_then(Value::as_array).ok_or_else(invalid)? {
-        let id = head.get("principalId").and_then(Value::as_str);
-        let key_epoch = head.get("keyEpoch").and_then(Value::as_u64);
-        let (Some(id), Some(key_epoch)) = (id, key_epoch) else {
-            return Err(invalid());
-        };
-        match groups.get(id) {
-            Some(group) if key_epoch < group.key_epoch => found.outdated.push(id),
-            Some(group) if key_epoch == group.key_epoch => {}
-            _ => found.unread.push(id),
+/// A group's version may be newer: nobody leaves a group without a new key, so
+/// only the key epoch counts. Users are not compared, as nothing may be refused
+/// over them: see [`crate::sync::trust::people_with_newer_keys`].
+pub(crate) struct FolderGroupKeyChecker<'a, 'g> {
+    groups: &'g StringMap<GroupPrincipalPolicyRef>,
+    found: NewerGroupKeys<'a>,
+}
+
+impl<'a, 'g> FolderGroupKeyChecker<'a, 'g> {
+    #[must_use]
+    pub(crate) fn new(groups: &'g StringMap<GroupPrincipalPolicyRef>) -> Self {
+        Self {
+            groups,
+            found: NewerGroupKeys::default(),
         }
     }
-    Ok(found)
+
+    pub(crate) fn check(&mut self, head: CitedGroupKeyRef<'a>) {
+        match self.groups.get(head.principal_id) {
+            Some(group) if head.key_epoch < group.key_epoch => {
+                self.found.outdated.push(head.principal_id);
+            }
+            Some(group) if head.key_epoch == group.key_epoch => {}
+            _ => self.found.unread.push(head.principal_id),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn finish(self) -> NewerGroupKeys<'a> {
+        self.found
+    }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
+    use crate::sync::SyncError;
 
     fn known(groups: &[(&str, u64)]) -> StringMap<GroupPrincipalPolicyRef> {
         StringMap::from_pairs(groups.iter().map(|&(id, key_epoch)| {
@@ -104,7 +108,7 @@ mod tests {
             (&[], &[]),
         ] {
             let leaf = folder(cited);
-            let found = groups_with_a_newer_key(&leaf, &groups).unwrap();
+            let found = groups_with_a_newer_key_in_state(&leaf, &groups).unwrap();
             assert_eq!(found.outdated, outdated, "{cited:?}");
             assert_eq!(found.unread, [""; 0], "{cited:?}");
             assert_eq!(found.is_current(), outdated.is_empty(), "{cited:?}");
@@ -116,7 +120,7 @@ mod tests {
         let groups = known(&[("admins", 2)]);
         for cited in [("admins", 3), ("members", 1)] {
             let leaf = folder(&[cited]);
-            let found = groups_with_a_newer_key(&leaf, &groups).unwrap();
+            let found = groups_with_a_newer_key_in_state(&leaf, &groups).unwrap();
             assert_eq!(found.unread, [cited.0]);
             assert_eq!(found.outdated, [""; 0]);
             assert!(!found.is_current());
@@ -128,7 +132,7 @@ mod tests {
         let groups = known(&[("admins", 2)]);
         let no_epoch = json!({ "referencedPrincipalHeads": [{ "principalId": "admins" }] });
         for leaf in [json!({}), no_epoch] {
-            let refused = groups_with_a_newer_key(&leaf, &groups);
+            let refused = groups_with_a_newer_key_in_state(&leaf, &groups);
             assert!(matches!(refused, Err(SyncError::Protocol(_))));
         }
     }

@@ -27,9 +27,12 @@ fn retry_sends_the_refused_move_of_that_item_only() {
 #[test]
 fn sync_now_without_an_item_leaves_a_refused_move_parked() {
     let mut world = World::with_refused_move();
-    for params in [json!({}), json!({ "resetBackoff": true })] {
-        let _ = world.call("syncRequestCrawl", &params);
-        assert_eq!(world.run(), NOTHING, "{params}");
+    for reset_backoff in [false, true] {
+        world.crawl_req(&tearleads_proto::engine::v1::SyncRequestCrawlRequest {
+            reset_backoff,
+            ..Default::default()
+        });
+        assert_eq!(world.run(), NOTHING, "reset_backoff={reset_backoff}");
         world.assert_parked(FOLDER);
     }
 }
@@ -190,7 +193,7 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
     let mut listed_world = world_with_missing_dest_waiting_move("deleted");
     listed_world.serve_under(FOLDER, ELSEWHERE);
     listed_world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
-    let _ = listed_world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    listed_world.crawl(Some(ELSEWHERE), None);
     assert_eq!(listed_world.run(), NOTHING);
     assert_eq!(listed_world.queued_move(FOLDER), None);
     assert_eq!(listed_world.parent_of(FOLDER).as_deref(), Some(ELSEWHERE));
@@ -213,7 +216,7 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
     let mut dishonest_root = listed(FOLDER, ROOT_ID, "admin");
     dishonest_root["parentId"] = serde_json::Value::Null;
     dishonest.server.listed = vec![dishonest_root];
-    let _ = dishonest.call("syncRequestCrawl", &json!({}));
+    dishonest.crawl(None, None);
     assert_eq!(dishonest.run(), NOTHING);
     assert!(
         dishonest.server.listed.is_empty(),
@@ -221,7 +224,7 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
     );
     dishonest.set_pause(crate::sync::tests_live_sync::ORG_ID, false);
     dishonest.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
-    let _ = dishonest.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    dishonest.crawl(Some(ELSEWHERE), None);
     assert_eq!(dishonest.run(), NOTHING);
     for pass in ["dishonest listing", "manual retry", "relaunch"] {
         if pass == "manual retry" {
@@ -295,14 +298,22 @@ fn sync_now_and_relaunch_never_wake_terminal_move_limits() {
                 .unwrap()
             );
 
-            for params in [
-                json!({}),
-                json!({ "resetBackoff": true }),
-                json!({ "retryItemId": FOLDER }),
-                json!({ "retryItemId": FOLDER, "resetBackoff": true }),
+            for (retry_item_id, reset_backoff) in [
+                (None, false),
+                (None, true),
+                (Some(FOLDER), false),
+                (Some(FOLDER), true),
             ] {
-                let _ = world.call("syncRequestCrawl", &params);
-                assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} {params}");
+                world.crawl_req(&tearleads_proto::engine::v1::SyncRequestCrawlRequest {
+                    reset_backoff,
+                    retry_item_id: retry_item_id.map(str::to_owned),
+                    ..Default::default()
+                });
+                assert_eq!(
+                    world.run(),
+                    NOTHING,
+                    "{failure_code} {status:?} {retry_item_id:?} {reset_backoff}"
+                );
             }
             world.set_session("bearer-renewed");
             assert_eq!(world.run(), NOTHING, "{failure_code} {status:?} renewed");
@@ -356,12 +367,14 @@ fn sync_now_and_relaunch_never_wake_terminal_create_limits() {
         );
 
         let before = world.server.requests.len();
-        for params in [
-            json!({}),
-            json!({ "resetBackoff": true }),
-            json!({ "retryItemId": cid }),
-        ] {
-            let _ = world.call("syncRequestCrawl", &params);
+        for (retry_item_id, reset_backoff) in
+            [(None, false), (None, true), (Some(cid.as_str()), false)]
+        {
+            world.crawl_req(&tearleads_proto::engine::v1::SyncRequestCrawlRequest {
+                reset_backoff,
+                retry_item_id: retry_item_id.map(str::to_owned),
+                ..Default::default()
+            });
             let _ = world.run();
         }
         world.relaunch();
@@ -388,18 +401,15 @@ fn sync_now_container_crawl_never_wakes_terminal_doc_limits() {
     for (_, failure_code) in STRUCTURAL_LIMIT_CASES {
         let mut world = World::new();
         let note_id = format!("limited-note-{failure_code}");
-        let _ = world.call(
-            "saveDocument",
-            &json!({
-                "localId": note_id,
-                "containerId": FOLDER,
-                "organizationId": ORG_ID,
-                "documentKind": "note",
-                "title": "Limited",
-                "text": "body",
-                "runtimePeerSeed": RUNTIME_SEED,
-            }),
-        );
+        world.with_host_and_state(|host, state| {
+            crate::test_host::save_doc_proto(
+                host,
+                state,
+                &note_id,
+                (None, Some(FOLDER), Some(ORG_ID)),
+                (RUNTIME_SEED, "body"),
+            );
+        });
         assert!(
             set_document_sync_failure(
                 &mut HostStoragePort::new(world.host()),
@@ -415,7 +425,7 @@ fn sync_now_container_crawl_never_wakes_terminal_doc_limits() {
             .unwrap()
         );
         let before = world.server.requests.len();
-        let _ = world.call("syncRequestCrawl", &json!({ "containerId": FOLDER }));
+        world.crawl(None, Some(FOLDER));
         let _ = world.run();
         assert!(
             !world.server.requests[before..]

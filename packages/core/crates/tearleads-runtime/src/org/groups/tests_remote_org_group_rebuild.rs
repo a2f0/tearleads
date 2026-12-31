@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use crate::sync::intents::tests_intent_replay_and_seed::rebuild_policy_caches::{
     authed_harness, count_rows, exec_sql, try_proto_refresh,
 };
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 use super::{Groups, ORG_ID, create};
@@ -103,12 +102,7 @@ fn deferred_rebuild_policy_clear_survives_offline_and_flushes_on_reconnect() {
         state: groups.state,
     };
     for online in [false, true] {
-        let _ = call_ok(
-            &harness.host,
-            &mut harness.state,
-            "syncSetOnline",
-            &json!({ "online": online }),
-        );
+        let _ = crate::test_host::sync_set_online_proto(&harness.host, &mut harness.state, online);
         if !online {
             assert_eq!(
                 count_rows(&harness, "principal_policy_bundles"),
@@ -129,13 +123,12 @@ fn deferred_rebuild_policy_clear_survives_offline_and_flushes_on_reconnect() {
 }
 
 fn start_concurrent_read(harness: &mut ProtoHarness) -> u64 {
-    let read = call_ok(
+    let read = crate::test_host::auth_op_proto(
         &harness.host,
         &mut harness.state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "listSessions" }),
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
     );
-    crate::sync::tests_live_sync_fixtures::find_http_effect(&read)
+    crate::test_host::find_proto_http(&read)
         .expect("listSessions request")
         .0
 }
@@ -153,14 +146,14 @@ fn finish_concurrent_read(harness: &mut ProtoHarness, req_id: u64) -> Value {
 #[test]
 fn deferred_clear_during_concurrent_read_does_not_arm_zero_delay_timer() {
     let mut harness = authed_harness();
-    let crawl = call_ok(
+    let crawl = crate::test_host::sync_refresh_root_lane_proto(
         &harness.host,
         &mut harness.state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": false }),
+        &crate::test_host::sync_refresh_root_req(false, None),
     );
-    let (crawl_req_id, ..) =
-        crate::sync::tests_live_sync_fixtures::find_http_effect(&crawl).expect("crawl request");
+    let crawl_req_id = crate::test_host::find_send_http_effect(&crawl)
+        .expect("crawl request")
+        .request_id;
     let _ = crate::sync::tests_live_sync_fixtures::deliver_http_json(
         &harness.host,
         &mut harness.state,
@@ -224,11 +217,16 @@ fn failed_deferred_clear_records_lane_error_and_direct_clear_clears_it() {
     assert_eq!(after["rootRefreshInProgress"], false);
 
     crate::test_host::migrate_schema_proto(&harness.host, &mut harness.state);
-    let recovered = call_ok(
+    let mut recover_req = crate::test_host::sync_refresh_root_req(true, None);
+    recover_req.clear_principal_policy_caches = true;
+    let recovered = crate::test_host::sync_refresh_root_lane_proto(
         &harness.host,
         &mut harness.state,
-        "syncRefreshRootLane",
-        &json!({ "clearPrincipalPolicyCaches": true, "confirmRootChildListing": true }),
+        &recover_req,
     );
-    assert!(recovered["lastLaneErrors"]["policy_cache_clear"].is_null());
+    assert!(
+        !recovered
+            .last_lane_errors
+            .contains_key("policy_cache_clear")
+    );
 }

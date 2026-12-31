@@ -196,10 +196,11 @@ fn seed_org_directory_and_credentials(
             &enc_fp,
         );
     }
-    let mut cred_params = live_actor(alice, ORG_ID).credentials_json("seed");
-    cred_params["author"]["signerUserId"] = json!(ALICE_ID);
-    cred_params["author"]["signerDeviceId"] = json!("dev-1");
-    let _ = call_ok(host, state, "syncInstallCredentials", &cred_params);
+    let mut req = live_actor(alice, ORG_ID).credentials_proto("seed");
+    let author = req.author.as_mut().unwrap();
+    ALICE_ID.clone_into(&mut author.signer_user_id);
+    author.signer_device_id = Some("dev-1".to_owned());
+    let _ = crate::test_host::sync_install_credentials_proto(host, state, &req);
 }
 
 fn setup_shared_rotation_transparency_fixture() -> SharedRotationTransparencyFixture {
@@ -308,25 +309,16 @@ fn setup_shared_rotation_transparency_fixture() -> SharedRotationTransparencyFix
 #[test]
 fn flush_shared_org_rotation_persists_swallowed_member_violation_across_yield_and_commit() {
     let mut rt = setup_shared_rotation_transparency_fixture();
-    let mut step = call_ok(
-        &rt.host,
-        &mut rt.state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "flushPersonalOrgRotation",
-            "organizationId": ORG_ID,
-            "userId": ALICE_ID,
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&rt.alice.verify_key),
-            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&rt.alice.recovery_key),
-            "actor": {
-                "kind": "root",
-                "signingPublicKeyBase64": encode_canonical_base64(&rt.alice.verify_key),
-                "signingSecretKeyBase64": encode_canonical_base64(&rt.alice.sign_key),
-                "recoveryPublicKeyBase64": encode_canonical_base64(&rt.alice.recovery_key),
-                "recoverySecretKeyBase64": encode_canonical_base64(&rt.alice.decap_key),
-            },
-            "includeAllMembers": true,
-        }),
+    let fp = rt.alice.open_identity(&rt.host, &mut rt.state);
+    let mut req = crate::test_host::org_flush_rotation_req(
+        ORG_ID,
+        ALICE_ID,
+        (&rt.alice.verify_key, &rt.alice.recovery_key),
+        Some(crate::test_host::root_device_actor(&fp)),
+    );
+    req.include_all_members = true;
+    let mut step = crate::test_host::proto_status_to_test_json(
+        &crate::test_host::remote_org_proto(&rt.host, &mut rt.state, &req),
     );
 
     let (mut saw_bob_identity, mut saw_request_after_bob) = (false, false);

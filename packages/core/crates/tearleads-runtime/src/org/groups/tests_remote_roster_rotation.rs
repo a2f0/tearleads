@@ -2,20 +2,26 @@
 
 use serde_json::json;
 use tearleads_client::repos::incidents::list_security_incidents;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::admin::personal_org_rotation::PersonalOrgRotationEffects;
 use tearleads_engine::admin::shared_org_rotation::{KeyLookState, SharedOrgRotationOutcome};
 use tearleads_engine::admin::shared_org_rotation_refusals::{KeyHolder, KeyRefusal};
 use tearleads_engine::sync::SyncError;
+use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorCode;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, call_raw, setup_sync};
+use crate::auth::tests_remote_auth_ops::setup_sync;
 use crate::auth::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root,
+    MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow_proto, enroll_root,
 };
 use crate::host_bridge::HostStoragePort;
 use crate::org::commands_remote_org_admission::encode_shared_rotation;
 use crate::sync::tests_live_sync::{USER_ID, setup_authed_engine};
+use crate::test_host::{
+    enrolled_device_actor, last_remote_workflow_result, open_identity_proto,
+    org_flush_rotation_req, parse_workflow_data_json, remote_org_proto, remote_org_res_proto,
+    root_device_actor,
+};
 
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
 const DAVE: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
@@ -26,46 +32,28 @@ fn flush_personal_org_rotation_validates_params_and_noop_at_epoch_one() {
     let (sign_pub, sign_sec) = ml_dsa87_keygen(&[21_u8; 32]).unwrap();
     let (rec_pub, rec_sec) = ml_kem1024_keygen(&[22_u8; 64]).unwrap();
 
-    let bad = call_raw(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "flushPersonalOrgRotation",
-            "organizationId": ORG_ID,
-            "userId": "user-1",
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&sign_pub),
-            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&rec_pub),
-            "currentKeyEpoch": 0,
-        }),
-    );
-    assert_eq!(bad["ok"], false);
-    assert_eq!(bad["code"], "invalid_params");
+    let mut bad_req = org_flush_rotation_req(ORG_ID, "user-1", (&sign_pub, &rec_pub), None);
+    bad_req.current_key_epoch = Some(0);
+    let bad = remote_org_res_proto(&host, &mut state, &bad_req).unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidArgument as i32);
+    assert!(bad.message.contains("currentKeyEpoch"), "{}", bad.message);
 
-    let noop = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "flushPersonalOrgRotation",
-            "organizationId": ORG_ID,
-            "userId": "user-1",
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&sign_pub),
-            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&rec_pub),
-            "actor": {
-                "kind": "root",
-                "signingPublicKeyBase64": encode_canonical_base64(&sign_pub),
-                "signingSecretKeyBase64": encode_canonical_base64(&sign_sec),
-                "recoveryPublicKeyBase64": encode_canonical_base64(&rec_pub),
-                "recoverySecretKeyBase64": encode_canonical_base64(&rec_sec),
-            },
-            "currentKeyEpoch": 1,
-        }),
+    let fp = open_identity_proto(&host, &mut state, &sign_pub, &sign_sec, &rec_pub, &rec_sec)
+        .signing_fingerprint;
+    let mut noop_req = org_flush_rotation_req(
+        ORG_ID,
+        "user-1",
+        (&sign_pub, &rec_pub),
+        Some(root_device_actor(&fp)),
     );
-    assert_eq!(noop["lastWorkflowResult"]["ok"], true);
-    assert_eq!(noop["lastWorkflowResult"]["data"]["status"], "none");
-    assert_eq!(noop["lastWorkflowResult"]["data"]["rotatedAdmins"], false);
-    assert_eq!(noop["lastWorkflowResult"]["data"]["rotatedMembers"], false);
+    noop_req.current_key_epoch = Some(1);
+    let noop = remote_org_proto(&host, &mut state, &noop_req);
+    let wf = last_remote_workflow_result(&noop);
+    assert!(wf.ok);
+    let data = parse_workflow_data_json(wf);
+    assert_eq!(data["status"], "none");
+    assert_eq!(data["rotatedAdmins"], false);
+    assert_eq!(data["rotatedMembers"], false);
 }
 
 /// Nobody waits for the answer of a rotation. So whoever shows the incidents has
@@ -81,32 +69,26 @@ fn a_rotation_that_is_refused_announces_its_incident() {
     let _ = enroll_root(&mut fork, &keys);
     server.links = fork.links;
     server.head = fork.head;
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "flushPersonalOrgRotation",
-            "organizationId": ORG_ID,
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "currentKeyEpoch": 2,
-        }),
-    );
-    let done = drive_workflow(&host, &mut state, &mut server, started);
-    assert_eq!(done["lastWorkflowResult"]["ok"], false, "{done}");
+    let (v, e) = keys.pub_bytes();
+    let mut req = org_flush_rotation_req(ORG_ID, TEST_USER_ID, (&v, &e), None);
+    req.current_key_epoch = Some(2);
+    let started = remote_org_proto(&host, &mut state, &req);
+    let done = drive_workflow_proto(&host, &mut state, &mut server, started);
+    assert!(!last_remote_workflow_result(&done).ok, "{done:?}");
     let incidents = list_security_incidents(&mut HostStoragePort::new(&host), 20).unwrap();
-    assert_eq!(incidents.len(), 1, "{done}");
+    assert_eq!(incidents.len(), 1, "{done:?}");
     // It is about the user whose devices were read, and is recorded once.
     assert_eq!(incidents[0].operation, "container.recipient.verify");
     assert_eq!(incidents[0].object_id.as_deref(), Some(TEST_USER_ID));
     assert_eq!(incidents[0].occurrence_count, 1);
-    let effects = done["effects"].as_array().unwrap();
-    let is_announced = |effect: &serde_json::Value| {
-        effect["type"] == "invalidateSlices" && effect.to_string().contains("\"system-monitor\"")
-    };
-    assert!(effects.iter().any(is_announced), "{done}");
+    assert!(
+        done.effects.iter().any(|effect| matches!(
+            &effect.effect,
+            Some(pb::host_effect::Effect::InvalidateSlices(s))
+                if s.slice_keys.iter().any(|k| k == "system-monitor")
+        )),
+        "{done:?}"
+    );
 }
 
 /// An install that never read the organization's directory cannot know that its
@@ -117,24 +99,18 @@ fn a_shared_rotation_that_is_not_due_sends_nothing() {
     let (host, mut state, _) = setup_authed_engine(true);
     let (sign_pub, _) = ml_dsa87_keygen(&[21_u8; 32]).unwrap();
     let (rec_pub, _) = ml_kem1024_keygen(&[22_u8; 64]).unwrap();
-    let asked = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "flushPersonalOrgRotation",
-            "organizationId": ORG_ID,
-            "userId": USER_ID,
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&sign_pub),
-            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&rec_pub),
-            "actor": { "kind": "enrolledDevice" },
-            "includeAllMembers": true,
-        }),
+    let mut req = org_flush_rotation_req(
+        ORG_ID,
+        USER_ID,
+        (&sign_pub, &rec_pub),
+        Some(enrolled_device_actor()),
     );
-    let result = &asked["lastWorkflowResult"];
-    assert_eq!(result["ok"], true, "{result}");
-    assert_eq!(result["data"]["status"], "idle");
-    assert_eq!(asked["pendingHttpRequestId"], json!(null));
+    req.include_all_members = true;
+    let asked = remote_org_proto(&host, &mut state, &req);
+    let result = last_remote_workflow_result(&asked);
+    assert!(result.ok, "{result:?}");
+    assert_eq!(parse_workflow_data_json(result)["status"], "idle");
+    assert_eq!(asked.pending_http_request_id, None);
 }
 
 #[test]
@@ -248,11 +224,10 @@ fn apply_rotation_effects_records_signed_access_and_wakes_refused_move() {
     use tearleads_engine::sync::executor::SignedAccessSideEffects;
 
     let (host, mut state, actor) = setup_authed_engine(false);
-    let _ = call_ok(
+    let _ = actor.install_creds(
         &host,
         &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(crate::sync::tests_live_sync::RUNTIME_SEED),
+        crate::sync::tests_live_sync::RUNTIME_SEED,
     );
     let effects = PersonalOrgRotationEffects {
         signed_access: SignedAccessSideEffects {

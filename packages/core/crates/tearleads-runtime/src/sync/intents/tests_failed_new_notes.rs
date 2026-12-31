@@ -26,7 +26,7 @@ use crate::sync::intents::tests_create_adoption_recovery::create_child_id;
 use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 use crate::tests_proto_dispatch::call_proto;
@@ -104,7 +104,7 @@ impl Device {
         for _ in 0..400 {
             let Some((request_id, method, url, body)) = find_http_effect(&self.step) else {
                 self.host.advance_ms(500);
-                self.step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+                self.step = sync_step_json(&self.host, &mut self.state);
                 continue;
             };
             if url.contains("/containers/writer-projections/query") {
@@ -276,12 +276,13 @@ fn what_is_in_a_folder_waits_for_it_however_often_it_failed() {
     let inner = create_child_id(&device.host, &mut device.state, &folder, "Inner");
     assert_ne!(folder, inner);
     device.write_note(FIRST);
-    let moved = json!({
-        "localId": FIRST, "sourceContainerId": ROOT_ID, "targetContainerId": folder,
-        "replaceLinkedContainers": true,
-    });
-    let moved = call_ok(&device.host, &mut device.state, "relinkDocument", &moved);
-    assert_eq!(moved["changed"], true);
+    let moved = crate::test_host::relink_document_proto(
+        &device.host,
+        &mut device.state,
+        &crate::test_host::relink_replace_req(FIRST, Some(ROOT_ID), &folder),
+    )
+    .unwrap();
+    assert!(moved.changed);
     for _ in 0..4 {
         let sent = device.next_try();
         assert_eq!(sent.object_id, folder);
@@ -347,7 +348,7 @@ fn a_change_that_has_to_wait_keeps_how_its_last_try_ended() {
     device.pause(true);
     device.host.advance_ms(120_000);
     assert!(matches!(device.next_intent(), SelectedIntent::None));
-    let _ = call_ok(&device.host, &mut device.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&device.host, &mut device.state);
 
     device.pause(false);
     let failed = device.queued_note(FIRST).unwrap();

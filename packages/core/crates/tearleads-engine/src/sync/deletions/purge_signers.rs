@@ -22,11 +22,12 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::sync::deletions::purge_path::path_of;
+use crate::sync::deletions::purge_parse::VerifiedPurgePath;
 use crate::sync::deletions::purge_standing::contradiction;
+use crate::sync::deletions::purge_wire::PurgeHistoryEvidence;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::runner::executor_peer_warmup::decode_pin_public_keys;
-use crate::sync::runner::executor_principal_signers::collect_projection_group_refs;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -36,9 +37,12 @@ use crate::sync::trust::auth::{
 };
 use crate::sync::trust::device_chain::{SyncUserDeviceChainParams, verify_chain_links};
 use crate::sync::trust::device_chain_step::DeviceChainPager;
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
+use crate::sync::trust::parse::device_chain_parse::{DeviceChainLinksWire, DeviceChainPageWire};
 use crate::sync::trust::transparency_gate::{
-    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
-    build_identity_transparency_request, enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
+    advance_concurrent_pin_retry, build_identity_transparency_request,
+    enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -58,29 +62,23 @@ impl Commitments {
     fn of<S: StoragePort + ?Sized>(
         storage: &mut S,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
-        organization_id: &str,
-        verified: &Value,
-        evidence: &Value,
+        organization_id: OrganizationId<'_>,
+        verified: &VerifiedPurgePath,
+        evidence: &PurgeHistoryEvidence,
         user_id: &str,
     ) -> Result<Self, SyncError> {
         let is_person =
             |entry: &&Value| entry.get("userId").and_then(Value::as_str) == Some(user_id);
         let field =
             |entry: &Value, name| entry.get(name).and_then(Value::as_str).map(str::to_owned);
-        let mut found = Self::default();
-        for bundle in path_of(verified) {
-            let shared_with = bundle.pointer("/state/referencedUserDeviceHeads");
-            let people = shared_with.and_then(Value::as_array).into_iter().flatten();
-            found.device_states.extend(
-                people
-                    .filter(is_person)
-                    .filter_map(|person| field(person, "userDeviceStateHash")),
-            );
-        }
+        let mut found = Self {
+            identities: StringSet::new(),
+            device_states: verified.device_states_for_user(user_id),
+        };
         let mut groups = Vec::new();
-        collect_projection_group_refs(verified, &mut groups);
-        collect_projection_group_refs(evidence, &mut groups);
-        groups.retain(|group| group.organization_id == organization_id);
+        verified.collect_group_refs(&mut groups);
+        evidence.collect_group_refs(&mut groups);
+        groups.retain(|group| group.organization_id == organization_id.as_str());
         let mut seen = StringSet::new();
         groups.retain(|group| seen.insert(group.head.principal_id.clone()));
         for group in groups {
@@ -140,8 +138,8 @@ enum Phase {
 pub(in crate::sync) struct VouchForSignersStep {
     organization_id: String,
     people: Vec<String>,
-    verified: Value,
-    evidence: Value,
+    verified: VerifiedPurgePath,
+    evidence: PurgeHistoryEvidence,
     phase: Phase,
 }
 
@@ -154,13 +152,13 @@ impl fmt::Debug for VouchForSignersStep {
 }
 
 impl VouchForSignersStep {
-    /// `verified` is `{ path }` with folder states that this device has verified.
+    /// `verified` holds folder states that this device has verified.
     /// `evidence` names the groups, which have to be stored already with their members.
     pub(in crate::sync) const fn new(
         organization_id: String,
         people: Vec<String>,
-        verified: Value,
-        evidence: Value,
+        verified: VerifiedPurgePath,
+        evidence: PurgeHistoryEvidence,
     ) -> Self {
         Self {
             organization_id,
@@ -213,7 +211,7 @@ impl VouchForSignersStep {
                     let committed = Commitments::of(
                         deps.storage,
                         deps.exec.group_policies(),
-                        &self.organization_id,
+                        OrganizationId::new(&self.organization_id),
                         &self.verified,
                         &self.evidence,
                         &user_id,
@@ -270,7 +268,7 @@ impl VouchForSignersStep {
         let (pin, verified_pop) = verify_user_identity_response_with_pop(
             deps.env.api_origin,
             &user_id,
-            &served,
+            UserIdentityResponseWire::from_wire(&served),
             IdentityPinProvenance::Observed,
             deps.env.now_iso,
             ExpectedUserIdentityFingerprints::default(),
@@ -300,7 +298,7 @@ impl VouchForSignersStep {
                 captured,
                 deps.exec.transparency_tape_mut(),
                 &check,
-                &served,
+                TransparencyResponseWire::from_response(&served),
                 |tx| {
                     if will_pin_now {
                         let _ = upsert_org_observed_identity_pin(tx, &self.organization_id, &pin)?;
@@ -354,7 +352,7 @@ impl VouchForSignersStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         let raw = require_incoming_response(incoming, "purge_signer_devices")?;
         let page = decode_step_json_response(raw).map_err(unproven_if_missing)?;
-        if !pager.add_page(&page)? {
+        if !pager.add_page(DeviceChainPageWire::from_wire(&page))? {
             let path = pager.path();
             self.phase = Phase::AwaitDevices {
                 pin,
@@ -375,7 +373,7 @@ impl VouchForSignersStep {
                 starting_chain: None,
                 now_iso: deps.env.now_iso,
             },
-            &pager.fetched.links,
+            DeviceChainLinksWire::from_wire(&pager.fetched.links),
         )?;
         let mut states = devices.state_hashes.iter().map(|hash| hex_lower(hash));
         if !states.any(|state| committed.device_states.contains(&state)) {

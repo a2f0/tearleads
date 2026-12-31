@@ -50,17 +50,20 @@ fn so_does_a_moved_note() {
     for asked_for in [NOTE, DOC_ID] {
         let mut device = Device::with_outer_and_inner();
         let other = "30000000-0000-4000-8000-000000000001";
-        let note = json!({
-            "localId": "other-note", "documentId": other, "containerId": INNER,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = device.call("saveDocument", &note);
-        let moved = json!({
-            "localId": "other-note", "sourceContainerId": INNER, "targetContainerId": ARCHIVE,
-            "replaceLinkedContainers": true,
-        });
-        assert_eq!(device.call("relinkDocument", &moved)["changed"], true);
+        crate::test_host::save_doc_proto(
+            &device.host,
+            &mut device.state,
+            "other-note",
+            (Some(other), Some(INNER), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
+        let moved = crate::test_host::relink_document_proto(
+            &device.host,
+            &mut device.state,
+            &crate::test_host::relink_replace_req("other-note", Some(INNER), ARCHIVE),
+        )
+        .unwrap();
+        assert!(moved.changed);
         device.host.advance_ms(1);
         device.move_note(CTR_ID, ARCHIVE);
         device.assert_goes_first_if_asked_for(DocumentPlacement, [other, DOC_ID], asked_for);

@@ -1,12 +1,12 @@
-//! Verified document purge proof fetching, submission, cryptographic
-//! verification (`GET/POST /documents/{id}/purge`), terminal local checkpoint
-//! pinning, local projection teardown, and deterministic post-purge recreation IDs.
+//! Verified document purge proof cryptographic verification, terminal local
+//! checkpoint pinning, local projection teardown, and deterministic post-purge
+//! recreation IDs.
 //!
 //! Aligned with `formal/tla/backup-restore/TerminalAnchors.tla`
 //! (`PurgePinsNeverChange`, `CheckpointsNeverRegress`).
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::calendar::delete_document_calendar;
 use tearleads_client::repos::checkpoints::{
@@ -33,19 +33,17 @@ use tearleads_core::keying::document::access::{
 use tearleads_core::keying::{Obligations, read_artifacts};
 
 use crate::materializer::delete_document_projections;
-
+pub use crate::sync::deletions::purge_http::{fetch_document_purge_proof, submit_document_purge};
 use crate::sync::deletions::purge_path::settle_path;
 use crate::sync::deletions::purge_standing::{PurgeGrounds, PurgeStanding, compare_with_verified};
 pub use crate::sync::deletions::purge_types::{DocumentPurgeCommitContext, VerifiedContainerPath};
+use crate::sync::deletions::purge_wire::ParsedPurgeProof;
+pub use crate::sync::deletions::purge_wire::verify_and_commit_document_purge_proof;
 use crate::sync::provenance::access_records::{RawAccessEventRef, extract_access_event_from_raw};
-use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::transport::manifest_epoch::hash_at_epoch;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::served_organization::settle_false_records;
-use crate::sync::{
-    SyncError, artifact_from_json, hex_lower, is_sha256_hex, validate_path_segment,
-    verify_obligations,
-};
+use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
 /// Result of verifying and committing a terminal document purge proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,124 +56,6 @@ pub struct CommittedDocumentPurge {
     pub reclaimed_blob_storage_keys: Vec<String>,
     /// Deterministic replacement document ID when `recreation_secret` was supplied.
     pub recreation_document_id: Option<String>,
-}
-
-/// Fetches a document purge proof via
-/// `GET /documents/{documentId}/purge?documentCheckpointManifestHash=...`.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid path ID/hash, HTTP failure, or malformed JSON.
-pub fn fetch_document_purge_proof<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    document_id: &str,
-    checkpoint_manifest_hash: Option<&str>,
-) -> Result<Value, SyncError> {
-    validate_path_segment(document_id, "documentId")?;
-    let path = match checkpoint_manifest_hash {
-        Some(hash) => {
-            if !is_sha256_hex(hash) {
-                return Err(SyncError::protocol(
-                    "documentCheckpointManifestHash must be 64-char lowercase hex",
-                ));
-            }
-            format!("/documents/{document_id}/purge?documentCheckpointManifestHash={hash}")
-        }
-        None => format!("/documents/{document_id}/purge"),
-    };
-    client.get_json_verified(storage, &path, true)
-}
-
-/// Submits a signed `document.purge` mutation via `POST /documents/{documentId}/purge`.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid path ID or HTTP error.
-pub fn submit_document_purge<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    document_id: &str,
-    request_body: &Value,
-) -> Result<Value, SyncError> {
-    validate_path_segment(document_id, "documentId")?;
-    let path = format!("/documents/{document_id}/purge");
-    client.post_json_verified(storage, &path, Some(request_body), true)
-}
-
-struct ExtractedPurgeProof<'a> {
-    proof_obj: &'a serde_json::Map<String, Value>,
-    raw_event: &'a Value,
-    raw_body: &'a Value,
-    doc_manifest_hash: &'a str,
-    doc_state: &'a serde_json::Map<String, Value>,
-    doc_epoch: i64,
-}
-
-fn extract_purge_proof<'a>(
-    proof: &'a Value,
-    expected_document_id: &str,
-    expected_organization_id: &str,
-) -> Result<ExtractedPurgeProof<'a>, SyncError> {
-    let proof_obj = proof
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("document purge proof must be a JSON object"))?;
-    if proof_obj.get("documentId").and_then(Value::as_str) != Some(expected_document_id) {
-        return Err(SyncError::protocol(
-            "document purge proof targets the wrong document",
-        ));
-    }
-    let purge_event_bundle = proof_obj
-        .get("purgeEvent")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent"))?;
-    let raw_event = purge_event_bundle
-        .get("event")
-        .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent.event"))?;
-    let raw_body = purge_event_bundle
-        .get("body")
-        .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent.body"))?;
-    let doc_manifest = proof_obj
-        .get("documentManifest")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("document purge proof missing documentManifest"))?;
-    let doc_manifest_hash = doc_manifest
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .filter(|h| is_sha256_hex(h))
-        .ok_or_else(|| {
-            SyncError::protocol("document purge proof documentManifest missing valid manifestHash")
-        })?;
-    let doc_state = doc_manifest
-        .get("state")
-        .and_then(Value::as_object)
-        .ok_or_else(|| {
-            SyncError::protocol("document purge proof documentManifest missing state")
-        })?;
-    if doc_state.get("organizationId").and_then(Value::as_str) != Some(expected_organization_id) {
-        return Err(SyncError::protocol(
-            "document purge proof belongs to another organization",
-        ));
-    }
-    let doc_epoch = doc_state
-        .get("epoch")
-        .and_then(Value::as_i64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("document purge proof missing positive state.epoch"))?;
-    Ok(ExtractedPurgeProof {
-        proof_obj,
-        raw_event,
-        raw_body,
-        doc_manifest_hash,
-        doc_state,
-        doc_epoch,
-    })
 }
 
 /// Callback invoked inside `"commit_doc_purge"` right before local purge
@@ -195,33 +75,6 @@ pub enum DocumentPurgeLocalMode {
     AutoTeardownCleanOrDetachDirty,
 }
 
-/// Cryptographically verifies a `DocumentPurgeProof` (settling the purge event's
-/// ML-DSA-87 signature obligation BEFORE trusting any field), verifies admin
-/// authorization along the authorizing container path via
-/// [`verify_document_purge_event`], enforces monotonic `access_manifest_checkpoints`,
-/// records the immutable `document_purge_checkpoints` pin, transitions any local
-/// document record into terminal [`DocumentSyncFailure::RemotelyPurged`], and
-/// deletes its materialized projections inside one savepoint.
-///
-/// # Errors
-/// Returns [`SyncError`] on malformed proof, target/org mismatch, ML-DSA-87
-/// signature refusal, unauthorized signer, checkpoint rollback, or pin equivocation,
-/// and [`SyncError::MissingPurgeProof`] if the proof deletes another head than the one
-/// this device has verified, or names another path.
-pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    proof: &Value,
-    ctx: &DocumentPurgeCommitContext<'_>,
-) -> Result<CommittedDocumentPurge, SyncError> {
-    let grounds = PurgeGrounds::default();
-    let mode = DocumentPurgeLocalMode::MarkRemotelyPurgedDeleteProjections;
-    verify_and_commit_document_purge_proof_with_mode(storage, proof, ctx, mode, &grounds, None)
-}
-
-/// Verifies and commits a signed document purge proof using `local_mode` to
-/// govern local row teardown vs read-only Recovery detachment.
-///
-/// # Errors
 fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
@@ -284,7 +137,7 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Verifies a signed terminal `document.purge` proof and commits the local
+/// Verifies a parsed terminal `document.purge` proof and commits the local
 /// purge checkpoint and teardown/detachment state according to `local_mode`.
 ///
 /// The proof has to follow from what this device has verified of the document and of
@@ -294,9 +147,9 @@ fn apply_local_document_purge_mode<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] on malformed proof, target/org mismatch, ML-DSA-87
 /// signature refusal, unauthorized signer, checkpoint rollback, or pin equivocation.
-pub(in crate::sync) fn verify_and_commit_document_purge_proof_with_mode<S: StoragePort + ?Sized>(
+pub(in crate::sync) fn verify_and_commit_parsed_purge_proof<S: StoragePort + ?Sized>(
     storage: &mut S,
-    proof: &Value,
+    proof: &ParsedPurgeProof,
     ctx: &DocumentPurgeCommitContext<'_>,
     local_mode: DocumentPurgeLocalMode,
     grounds: &PurgeGrounds,
@@ -304,34 +157,38 @@ pub(in crate::sync) fn verify_and_commit_document_purge_proof_with_mode<S: Stora
 ) -> Result<CommittedDocumentPurge, SyncError> {
     let expected_document_id = ctx.document_id.as_str();
     let expected_organization_id = ctx.organization_id.as_str();
-    let extracted = extract_purge_proof(proof, expected_document_id, expected_organization_id)?;
-
-    let purge_event_hash = verify_purge_proof_cryptography(&extracted, ctx)?;
+    let purge_event_hash = verify_purge_proof_cryptography(proof, ctx)?;
 
     // 3. Atomically advance manifest checkpoint, record terminal purge pin, and settle local state.
     let pin = DocumentPurgeCheckpoint {
         document_id: expected_document_id.to_owned(),
         organization_id: expected_organization_id.to_owned(),
-        document_manifest_hash: extracted.doc_manifest_hash.to_owned(),
+        document_manifest_hash: proof.doc_manifest_hash.clone(),
         purge_event_hash,
         updated_at: ctx.now_iso.to_owned(),
     };
-    let path = ctx.authorizing_path.as_slice();
+    let standing_input = proof.standing_input(ctx.authorizing_path)?;
     let committed_pin = run_sync_savepoint(storage, "commit_doc_purge", |tx| {
         let (_, standing, false_records) =
-            compare_with_verified(tx, proof, path, expected_document_id)?;
+            compare_with_verified(tx, &standing_input, ctx.document_id)?;
         if standing != PurgeStanding::VerifiedHead && grounds.head.as_ref() != Some(&standing) {
             return Err(SyncError::MissingPurgeProof);
         }
-        settle_path(tx, path, expected_organization_id, grounds, ctx.now_iso)?;
+        settle_path(
+            tx,
+            ctx.authorizing_path,
+            ctx.organization_id,
+            grounds,
+            ctx.now_iso,
+        )?;
         settle_false_records(tx, false_records, ctx.now_iso)?;
         // Nothing comes after the state that was deleted.
         let last = AccessManifestCheckpoint {
             object_kind: "document".to_owned(),
             organization_id: expected_organization_id.to_owned(),
             object_id: expected_document_id.to_owned(),
-            epoch: extracted.doc_epoch,
-            manifest_hash: extracted.doc_manifest_hash.to_owned(),
+            epoch: proof.doc_epoch,
+            manifest_hash: proof.doc_manifest_hash.clone(),
             updated_at: ctx.now_iso.to_owned(),
         };
         let links = grounds.links_of_document();
@@ -345,8 +202,8 @@ pub(in crate::sync) fn verify_and_commit_document_purge_proof_with_mode<S: Stora
             epoch: 0,
             manifest_hash: None,
             event_hash: Some(&pin.purge_event_hash),
-            event: extracted.raw_event,
-            body: Some(extracted.raw_body),
+            event: &proof.raw_event,
+            body: Some(&proof.raw_body),
         }) {
             record_container_verified_attribution(tx, &[rec])?;
         }
@@ -376,17 +233,6 @@ pub(in crate::sync) fn verify_and_commit_document_purge_proof_with_mode<S: Stora
         Ok(recorded)
     })?;
 
-    let reclaimed = extracted
-        .proof_obj
-        .get("reclaimedBlobStorageKeys")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
     let recreation_document_id = match ctx.recreation_secret {
         Some(secret) => Some(
             derive_purge_replacement_id(
@@ -402,18 +248,18 @@ pub(in crate::sync) fn verify_and_commit_document_purge_proof_with_mode<S: Stora
 
     Ok(CommittedDocumentPurge {
         purge_checkpoint: committed_pin,
-        reclaimed_blob_storage_keys: reclaimed,
+        reclaimed_blob_storage_keys: proof.reclaimed_blob_storage_keys.clone(),
         recreation_document_id,
     })
 }
 
 fn verify_purge_proof_cryptography(
-    extracted: &ExtractedPurgeProof<'_>,
+    proof: &ParsedPurgeProof,
     ctx: &DocumentPurgeCommitContext<'_>,
 ) -> Result<String, SyncError> {
     // 1. Verify signed purge event and settle ML-DSA-87 signature FIRST.
-    let ev_art = artifact_from_json(extracted.raw_event)?;
-    let body_art = artifact_from_json(extracted.raw_body)?;
+    let ev_art = artifact_from_json(&proof.raw_event)?;
+    let body_art = artifact_from_json(&proof.raw_body)?;
     let mut obligations = Obligations::new();
     let purge_event_hash = read_artifacts(
         [(Some(&body_art), "body"), (Some(&ev_art), "event")],
@@ -430,18 +276,18 @@ fn verify_purge_proof_cryptography(
     verify_obligations(&obligations)?;
 
     // 1b. Verify `documentManifest.state` actually derives `documentManifest.manifestHash`.
-    let state_art = artifact_from_json(&Value::Object(extracted.doc_state.clone()))?;
+    let state_art = artifact_from_json(&Value::Object(proof.doc_state.clone()))?;
     read_artifacts([(Some(&state_art), "documentState")], |[state_val]| {
-        derive_document_link_set_snapshot(state_val, Cited::Text(extracted.doc_manifest_hash))
+        derive_document_link_set_snapshot(state_val, Cited::Text(&proof.doc_manifest_hash))
             .map(|_| ())
     })??;
 
     // 2. Verify purge body, single-container link set, path contiguity, and admin authority.
     let evidence = crate::json_obj! {
-        "event": crate::json_obj! { "eventHash": &purge_event_hash, "event": extracted.raw_event },
+        "event": crate::json_obj! { "eventHash": &purge_event_hash, "event": &proof.raw_event },
         "documentManifest": crate::json_obj! {
-            "manifestHash": extracted.doc_manifest_hash,
-            "state": extracted.doc_state,
+            "manifestHash": &proof.doc_manifest_hash,
+            "state": &proof.doc_state,
         },
         "authorizingContainerPath": ctx.authorizing_path.as_value(),
         "expectedDocumentId": ctx.document_id.as_str(),

@@ -14,6 +14,33 @@ use super::wire::{
 };
 use crate::sync::SyncError;
 
+/// Unverified server-returned v6 organization read-model JSON payload
+/// (`GET /organizations/{id}/read-model`, provisioning snapshot, or committed
+/// mutation delta).
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub struct OrgReadModelPageWire<'a>(&'a Value);
+
+impl<'a> OrgReadModelPageWire<'a> {
+    /// Wraps an unverified server organization read-model JSON payload.
+    #[must_use]
+    pub const fn from_wire(value: &'a Value) -> Self {
+        Self(value)
+    }
+
+    /// Parses and validates this wire payload against `expected_organization_id`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if the wire payload fails structural,
+    /// scope, grant subject binding, or membership validation.
+    pub fn parse(
+        self,
+        expected_organization_id: &str,
+    ) -> Result<ParsedOrgReadModelPage, SyncError> {
+        parse_org_read_model_page(self.0, expected_organization_id)
+    }
+}
+
 /// Parses and validates a raw v6 `GET /organizations/{id}/read-model` JSON page.
 ///
 /// # Errors

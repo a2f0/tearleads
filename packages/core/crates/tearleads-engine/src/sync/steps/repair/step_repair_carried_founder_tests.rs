@@ -55,8 +55,9 @@ pub(in crate::sync) fn moved_by(person: &UserActor, folder: &Value, target: &Val
         signed_at: SIGNED_AT,
         checkpoints: &RecipientCheckpoints::none(),
     };
+    let dest = crate::sync::mutations::ContainerProjectionWire::from_wire(target);
     let rng = &mut SplitMixRng(0x0F);
-    match build_container_move_plan(&PureRustBulkCrypto, rng, &input, target, false).unwrap() {
+    match build_container_move_plan(&PureRustBulkCrypto, rng, &input, dest, false).unwrap() {
         MovePlanOutcome::Plan(plan) => plan.writer_projection,
         MovePlanOutcome::AlreadyApplied(_) => panic!("already there"),
     }

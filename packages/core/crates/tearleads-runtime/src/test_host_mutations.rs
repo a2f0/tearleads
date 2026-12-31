@@ -8,7 +8,7 @@ use tearleads_proto::v1::ErrorResponse;
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host_sync::{CTR_SVC, DOC_SVC, rpc_res};
+use crate::test_host_sync::{CTR_SVC, DOC_SVC, REMOTE_SVC, SYNC_SVC, rpc_res, status_rpc};
 
 const SYS_SVC: &str = "tearleads.engine.v1.EngineSystemService";
 const SESS_SVC: &str = "tearleads.engine.v1.EngineDocumentSessionService";
@@ -335,8 +335,8 @@ pub(crate) fn create_child_id_proto(
 }
 
 macro_rules! session_rpc {
-    ($fn_name:ident, $rpc:literal, $req:ty, $resp:ty) => {
-        pub(crate) fn $fn_name(
+    ($res_fn:ident, $ok_fn:ident, $rpc:literal, $req:ty, $resp:ty) => {
+        pub(crate) fn $res_fn(
             host: &dyn EngineHostCallbacks,
             state: &mut WasmEngineState,
             req: &$req,
@@ -344,17 +344,28 @@ macro_rules! session_rpc {
             let resp: $resp = rpc_res(host, state, SESS_SVC, $rpc, req)?;
             Ok(resp.snapshot.expect("session snapshot"))
         }
+
+        pub(crate) fn $ok_fn(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &$req,
+        ) -> pb::DocumentSessionSnapshot {
+            $res_fn(host, state, req)
+                .unwrap_or_else(|err| panic!(concat!($rpc, "({}) failed: {:?}"), req.local_id, err))
+        }
     };
 }
 
 session_rpc!(
     open_session_res_proto,
+    open_session_proto,
     "OpenDocumentSession",
     pb::OpenDocumentSessionRequest,
     pb::OpenDocumentSessionResponse
 );
 session_rpc!(
     apply_session_req_res_proto,
+    apply_session_req_proto,
     "ApplyDocumentSessionEdit",
     pb::ApplyDocumentSessionEditRequest,
     pb::ApplyDocumentSessionEditResponse
@@ -413,4 +424,308 @@ pub(crate) fn remove_attachments_edit(slot_ids: &[&str]) -> pb::document_session
     pb::document_session_edit::Edit::RemoveAttachments(pb::RemoveAttachmentsSessionEdit {
         slot_ids: slot_ids.iter().map(|s| (*s).to_owned()).collect(),
     })
+}
+
+pub(crate) fn relink_document_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::RelinkDocumentRequest,
+) -> Result<pb::RelinkDocumentResponse, ErrorResponse> {
+    rpc_res(host, state, DOC_SVC, "RelinkDocument", req)
+}
+
+pub(crate) fn relink_req(local_id: &str) -> pb::RelinkDocumentRequest {
+    pb::RelinkDocumentRequest {
+        local_id: Some(local_id.to_owned()),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn relink_links_req(
+    local_id: &str,
+    add: &[&str],
+    remove: &[&str],
+) -> pb::RelinkDocumentRequest {
+    let mut req = relink_req(local_id);
+    req.add_container_ids = add.iter().map(|s| (*s).to_owned()).collect();
+    req.remove_container_ids = remove.iter().map(|s| (*s).to_owned()).collect();
+    req
+}
+
+pub(crate) fn relink_move_req(local_id: &str, from: &str, to: &str) -> pb::RelinkDocumentRequest {
+    let mut req = relink_links_req(local_id, &[to], &[from]);
+    req.target_container_id = Some(to.to_owned());
+    req
+}
+
+pub(crate) fn relink_replace_req(
+    local_id: &str,
+    source: Option<&str>,
+    target: &str,
+) -> pb::RelinkDocumentRequest {
+    let mut req = relink_req(local_id);
+    req.source_container_id = source.map(str::to_owned);
+    req.target_container_id = Some(target.to_owned());
+    req.replace_linked_containers = true;
+    req
+}
+
+pub(crate) fn upsert_synced_ctr_req(
+    id: &str,
+    org_id: &str,
+    parent_id: Option<&str>,
+    display_name: Option<&str>,
+    server_created_at: Option<&str>,
+) -> pb::UpsertContainerRequest {
+    let mut req = pb::UpsertContainerRequest::default();
+    id.clone_into(&mut req.id);
+    org_id.clone_into(&mut req.organization_id);
+    req.parent_id = parent_id.map(str::to_owned);
+    req.display_name = display_name.map(str::to_owned);
+    req.effective_access_level = Some("admin".to_owned());
+    req.server_created_at = server_created_at.map(str::to_owned);
+    req
+}
+
+pub(crate) fn upsert_synced_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    id: &str,
+    org_id: &str,
+    parent_id: Option<&str>,
+    display_name: Option<&str>,
+    server_created_at: Option<&str>,
+) {
+    let req = upsert_synced_ctr_req(id, org_id, parent_id, display_name, server_created_at);
+    crate::test_host_proto::upsert_container_req_proto(host, state, &req);
+}
+
+macro_rules! sync_status_rpcs {
+    ($( $fn_name:ident $( / $res_name:ident )? => $rpc:literal : $req:ident -> $resp:ident ; )+) => {
+        $(
+            pub(crate) fn $fn_name(
+                host: &dyn EngineHostCallbacks,
+                state: &mut WasmEngineState,
+                req: &pb::$req,
+            ) -> pb::SyncStatus {
+                status_rpc(host, state, SYNC_SVC, $rpc, req, |r: pb::$resp| r.status)
+            }
+            $(
+                pub(crate) fn $res_name(
+                    host: &dyn EngineHostCallbacks,
+                    state: &mut WasmEngineState,
+                    req: &pb::$req,
+                ) -> Result<pb::$resp, ErrorResponse> {
+                    rpc_res(host, state, SYNC_SVC, $rpc, req)
+                }
+            )?
+        )+
+    };
+}
+
+sync_status_rpcs! {
+    sync_set_session_req_proto => "SyncSetSession": SyncSetSessionRequest -> SyncSetSessionResponse;
+    sync_refresh_root_lane_proto => "SyncRefreshRootLane": SyncRefreshRootLaneRequest -> SyncRefreshRootLaneResponse;
+    sync_install_credentials_proto / sync_install_credentials_res_proto => "SyncInstallCredentials": SyncInstallCredentialsRequest -> SyncInstallCredentialsResponse;
+    sync_request_doc_proto => "SyncRequestDocumentSync": SyncRequestDocumentSyncRequest -> SyncRequestDocumentSyncResponse;
+    sync_request_crawl_req_proto => "SyncRequestCrawl": SyncRequestCrawlRequest -> SyncRequestCrawlResponse;
+    sync_deliver_http_error_req_proto => "SyncDeliverHttpError": SyncDeliverHttpErrorRequest -> SyncDeliverHttpErrorResponse;
+}
+
+pub(crate) fn sync_reset_crawl_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> pb::SyncStatus {
+    let req = pb::SyncRequestCrawlRequest {
+        reset_backoff: true,
+        ..Default::default()
+    };
+    sync_request_crawl_req_proto(host, state, &req)
+}
+
+pub(crate) fn save_doc_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    doc_ctr_org: (Option<&str>, Option<&str>, Option<&str>),
+    seed_text: (&str, &str),
+) {
+    let mut req = crate::test_host_proto::save_doc_proto_req(
+        local_id,
+        seed_text.0,
+        doc_ctr_org.1,
+        doc_ctr_org.2,
+        None,
+        Some(seed_text.1),
+    );
+    req.document_id = doc_ctr_org.0.map(str::to_owned);
+    let _ = crate::test_host_proto::save_document_proto(host, state, &req);
+}
+
+pub(crate) fn save_user_note_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    ctr_org: (Option<&str>, Option<&str>),
+    seed_user_text: (&str, &str, &str),
+) {
+    let mut req = crate::test_host_proto::save_doc_proto_req(
+        local_id,
+        seed_user_text.0,
+        ctr_org.0,
+        ctr_org.1,
+        Some("note"),
+        Some(seed_user_text.2),
+    );
+    req.user_id = Some(seed_user_text.1.to_owned());
+    let _ = crate::test_host_proto::save_document_proto(host, state, &req);
+}
+
+pub(crate) fn remote_container_mutation_res_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::RemoteContainerMutationRequest,
+) -> Result<pb::SyncStatus, ErrorResponse> {
+    let resp: pb::RemoteContainerMutationResponse =
+        rpc_res(host, state, REMOTE_SVC, "RemoteContainerMutation", req)?;
+    Ok(resp.status.expect("remote container mutation status"))
+}
+
+pub(crate) fn read_access_req(is_document: bool, id: &str) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    if is_document {
+        req.operation = pb::RemoteContainerMutationOperation::ReadDocumentAccess as i32;
+        req.document_id = Some(id.to_owned());
+    } else {
+        req.operation = pb::RemoteContainerMutationOperation::ReadFolderAccess as i32;
+        req.container_id = Some(id.to_owned());
+    }
+    req
+}
+
+pub(crate) fn read_folder_access_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> pb::SyncStatus {
+    let req = read_access_req(false, container_id);
+    crate::test_host_sync::remote_container_mutation_proto(host, state, &req)
+}
+
+pub(crate) fn read_document_access_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    document_id: &str,
+) -> pb::SyncStatus {
+    let req = read_access_req(true, document_id);
+    crate::test_host_sync::remote_container_mutation_proto(host, state, &req)
+}
+
+pub(crate) fn share_container_req(
+    author: pb::SyncAuthorCredentials,
+    container_id: &str,
+    subject_id: &str,
+    access_level: &str,
+) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.operation = pb::RemoteContainerMutationOperation::Share as i32;
+    req.author = Some(author);
+    req.container_id = Some(container_id.to_owned());
+    req.subject_id = Some(subject_id.to_owned());
+    req.access_level = Some(access_level.to_owned());
+    req
+}
+
+pub(crate) fn revoke_container_req(
+    author: pb::SyncAuthorCredentials,
+    container_id: &str,
+    subject_id: &str,
+) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.operation = pb::RemoteContainerMutationOperation::Revoke as i32;
+    req.author = Some(author);
+    req.container_id = Some(container_id.to_owned());
+    req.subject_id = Some(subject_id.to_owned());
+    req
+}
+
+pub(crate) fn sync_status_res_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> Result<pb::GetSyncStatusResponse, ErrorResponse> {
+    rpc_res(
+        host,
+        state,
+        SYNC_SVC,
+        "GetSyncStatus",
+        &pb::GetSyncStatusRequest {},
+    )
+}
+
+pub(crate) fn sync_install_enrolled_creds_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    org_id: &str,
+    user_id: &str,
+    runtime_peer_seed: &str,
+) -> pb::SyncStatus {
+    let mut author = pb::SyncAuthorCredentials::default();
+    org_id.clone_into(&mut author.organization_id);
+    user_id.clone_into(&mut author.signer_user_id);
+    author.use_enrolled_device_signer = true;
+    let mut req = pb::SyncInstallCredentialsRequest::default();
+    req.author = Some(author);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    sync_install_credentials_proto(host, state, &req)
+}
+
+pub(crate) fn sync_refresh_root_req(
+    confirm_root_child_listing: bool,
+    organization_id: Option<&str>,
+) -> pb::SyncRefreshRootLaneRequest {
+    pb::SyncRefreshRootLaneRequest {
+        confirm_root_child_listing,
+        include_active_root_child_lane: false,
+        organization_id: organization_id.map(str::to_owned),
+        clear_principal_policy_caches: false,
+    }
+}
+
+pub(crate) fn sync_start_session_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    origin_user_dev: (&str, &str, &str),
+    token_ms_ticket: (&str, u64, Option<&str>),
+) -> pb::SyncStatus {
+    let (origin, user_id, device_id) = origin_user_dev;
+    let (token, issued_at_ms, ws_ticket) = token_ms_ticket;
+    let _ = crate::test_host_sync::sync_init_origin_proto(
+        host, state, origin, None, user_id, device_id,
+    );
+    crate::test_host_sync::sync_set_session_proto(
+        host,
+        state,
+        user_id,
+        token,
+        issued_at_ms,
+        ws_ticket,
+    )
+}
+
+pub(crate) fn find_proto_http(status: &pb::SyncStatus) -> Option<(u64, String, String, Value)> {
+    let req = crate::test_host_proto::find_send_http_effect(status)?;
+    let method = match req.method() {
+        pb::SyncHttpMethod::Get => "GET",
+        pb::SyncHttpMethod::Post => "POST",
+        pb::SyncHttpMethod::Put => "PUT",
+        pb::SyncHttpMethod::Patch => "PATCH",
+        pb::SyncHttpMethod::Delete => "DELETE",
+        pb::SyncHttpMethod::Unspecified => "",
+    };
+    Some((
+        req.request_id,
+        method.to_owned(),
+        req.url.clone(),
+        decode_send_http_body(req),
+    ))
 }

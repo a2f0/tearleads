@@ -17,7 +17,7 @@ use super::evidence::{MAX_REFUSED_HEAD_READS, PlacementEvidence};
 use super::fixtures::{
     Device, HOME, Note, OTHER, after, answers, heads_of, list_into, refuses, shown, takes_text,
 };
-use super::known::may_answer;
+use super::parse::KnownHoldsHead;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::document_link_set::DocumentLinkSetOp::{Link, Unlink};
 use crate::sync::executor::DefaultSyncLaneExecutor;
@@ -295,7 +295,7 @@ fn answers_the_tombstone(device: &mut Device, note: &Note) -> bool {
         &lane.verified_doc_projections,
     ];
     let mut heads = heads.into_iter().filter_map(|heads| heads.get(&note.id));
-    heads.any(|head| may_answer(head, &holds[0]))
+    heads.any(|head| KnownHoldsHead::from_verified(head).may_answer(&holds[0]))
 }
 
 /// The same tombstone can come again after the newest head was asked for.

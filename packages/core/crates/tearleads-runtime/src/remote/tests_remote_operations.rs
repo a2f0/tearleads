@@ -16,9 +16,9 @@ use tearleads_engine::admin::root::{
 };
 
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
-use crate::auth::tests_remote_auth_ops::{call_raw, first_http};
+use crate::auth::tests_remote_auth_ops::first_http;
 use crate::auth::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root,
+    MockAuthServer, RootKeys, TEST_USER_ID, enroll_root,
 };
 use crate::org::commands_remote_org::OrgWorkflowSpec;
 #[cfg(feature = "billing")]
@@ -32,8 +32,8 @@ use crate::remote::remote_operations::{
 #[cfg(feature = "billing")]
 use crate::remote::remote_operations::{BillingOperation, RootBillingOperation};
 use crate::remote::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
-use crate::sync::tests_http_slot_races::{identity_answer, import_user};
-use crate::sync::tests_http_slots::{Sync, sends_http};
+use crate::sync::tests_http_slot_races::identity_answer;
+use crate::sync::tests_http_slots::Sync;
 
 const NOW_ISO: &str = "2026-06-01T00:00:00.000Z";
 const CLAIM_TOKEN: &str = "claim-operations-0123456789";
@@ -266,7 +266,13 @@ fn start(sync: &mut Sync, spec: RemoteTapeSpec) -> Result<Value, (&'static str, 
             claim_token_digest: None,
         },
     )?;
-    Ok(runtime.status_json_with_workflow(&effects, result.as_ref()))
+    Ok(crate::test_host::proto_status_to_test_json(
+        &crate::sync::proto_sync_status::encode_sync_status_proto(
+            runtime,
+            &effects,
+            result.as_ref(),
+        ),
+    ))
 }
 
 #[test]
@@ -317,15 +323,27 @@ fn local_workflows_never_wait() {
     };
     let (mut sync, _) = Sync::with_background_request();
     let (answer, _) = identity_answer("u-bob", 0x31);
-    let pin = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let import_bob = crate::test_host::org_import_user_req(
+        None,
+        "u-bob",
+        tearleads_proto::engine::v1::IdentityPinProvenance::Link,
+        true,
+    );
+    let pin = crate::test_host::find_proto_http(&crate::test_host::remote_org_proto(
+        &sync.host,
+        &mut sync.state,
+        &import_bob,
+    ))
+    .unwrap()
+    .0;
     sync.deliver(pin, 200, &answer);
     fill_every_slot(&mut sync);
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
     for renewing in [false, true] {
         if renewing {
-            let read =
-                sync.call("syncStatus", &json!({}))["activeForegroundWorkflowIds"][0].clone();
-            let refused = sync.deliver(read.as_u64().unwrap(), 401, &expired);
+            let read = crate::test_host::sync_status_proto(&sync.host, &mut sync.state)
+                .active_foreground_workflow_ids[0];
+            let refused = sync.deliver(read, 401, &expired);
             assert_eq!(refused["sessionStanding"], "renewing");
         }
         for spec in local() {
@@ -336,24 +354,32 @@ fn local_workflows_never_wait() {
             assert!(!ended["lastWorkflowResult"].is_null(), "{name:?}");
         }
         // Neither does a read that finds its verified answer on this device.
-        let cached = sync.call("remoteOrgWorkflow", &import_user("u-bob"));
-        assert!(!sends_http(&cached), "{cached}");
-        assert_eq!(cached["lastWorkflowResult"]["ok"], true, "{cached}");
+        let cached = crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_bob);
+        assert!(
+            crate::test_host::find_proto_http(&cached).is_none(),
+            "{cached:?}"
+        );
+        assert!(
+            crate::test_host::last_remote_workflow_result(&cached).ok,
+            "{cached:?}"
+        );
     }
 }
 
 #[test]
 fn a_signed_in_device_can_pair_another_while_it_syncs() {
+    use tearleads_proto::engine::v1::RemoteAuthWorkflowOperation as Op;
     let (mut sync, background) = Sync::with_background_request();
-    let started = sync.call(
-        "remoteAuthWorkflow",
-        &json!({ "operation": "startDevicePairing", "claimToken": CLAIM_TOKEN }),
-    );
-    let (request, method, url, _) = first_http(&started);
+    let mut start_req = crate::test_host::auth_op_req(Op::StartDevicePairing);
+    start_req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    let started = crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &start_req);
+    let (request, method, url, _) = crate::test_host::find_proto_http(&started).unwrap();
     assert_eq!(method, "POST");
     assert!(url.ends_with("/auth/device-pairing"), "{url}");
     let pairing_id = "a".repeat(32);
-    let paired = sync.deliver(
+    let paired = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
         request,
         201,
         &json!({
@@ -362,18 +388,18 @@ fn a_signed_in_device_can_pair_another_while_it_syncs() {
             "expiresAt": "2026-06-01T00:10:00.000Z",
         }),
     );
-    let result = &paired["lastWorkflowResult"];
-    assert_eq!(result["ok"], true, "{paired}");
-    assert_eq!(result["sensitiveResultAvailable"], true);
+    let result = crate::test_host::last_remote_workflow_result(&paired);
+    assert!(result.ok, "{paired:?}");
+    assert_eq!(result.sensitive_result_available, Some(true));
 
     // Polling and cancelling find the pairing, still beside the same request.
-    for operation in ["pollDevicePairingStatus", "cancelDevicePairing"] {
-        let asked = sync.call(
-            "remoteAuthWorkflow",
-            &json!({ "operation": operation, "pairingId": pairing_id }),
-        );
-        let request = first_http(&asked).0;
-        let answered = sync.deliver(
+    for op in [Op::PollDevicePairingStatus, Op::CancelDevicePairing] {
+        let req = crate::test_host::auth_pairing_req(op, &pairing_id, None);
+        let asked = crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &req);
+        let request = crate::test_host::find_proto_http(&asked).unwrap().0;
+        let answered = crate::test_host::deliver_http_json_proto(
+            &sync.host,
+            &mut sync.state,
             request,
             200,
             &json!({
@@ -383,29 +409,40 @@ fn a_signed_in_device_can_pair_another_while_it_syncs() {
                 "expiresAt": "2026-06-01T00:20:00.000Z",
             }),
         );
-        assert_eq!(answered["lastWorkflowResult"]["ok"], true, "{answered}");
-        assert_eq!(answered["activeHttpRequestIds"], json!([background]));
+        assert!(
+            crate::test_host::last_remote_workflow_result(&answered).ok,
+            "{answered:?}"
+        );
+        assert_eq!(answered.active_http_request_ids, vec![background]);
     }
-    let gone = call_raw(
-        &sync.host,
-        &mut sync.state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "pollDevicePairingStatus", "pairingId": pairing_id }),
+    let poll_req =
+        crate::test_host::auth_pairing_req(Op::PollDevicePairingStatus, &pairing_id, None);
+    let gone = crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &poll_req);
+    assert!(
+        !crate::test_host::last_remote_workflow_result(&gone).ok,
+        "{gone:?}"
     );
-    assert_eq!(gone["result"]["lastWorkflowResult"]["ok"], false, "{gone}");
 }
 
 /// Another device asks to be paired. Returns the token that it shows.
 pub(crate) fn token_of_another_device(server: &mut MockAuthServer) -> Value {
+    use tearleads_proto::engine::v1::RemoteAuthWorkflowOperation as Op;
     let (mut other, _) = Sync::with_background_request();
-    let begun = other.call(
-        "remoteAuthWorkflow",
-        &json!({ "operation": "startDevicePairing", "claimToken": CLAIM_TOKEN }),
+    let mut start_req = crate::test_host::auth_op_req(Op::StartDevicePairing);
+    start_req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    let begun = crate::test_host::remote_auth_proto(&other.host, &mut other.state, &start_req);
+    let (request, method, url, body) = crate::test_host::find_proto_http(&begun).unwrap();
+    let (code, resp) = server.handle(&method, &url, &body);
+    let begun = crate::test_host::deliver_http_json_proto(
+        &other.host,
+        &mut other.state,
+        request,
+        u32::from(code),
+        &resp,
     );
-    let request = first_http(&begun).0;
-    let Sync { host, state } = &mut other;
-    let begun = answer_request(host, state, server, &begun, request);
-    let workflow_id = begun["lastWorkflowResult"]["requestId"].as_u64().unwrap();
+    let workflow_id = crate::test_host::last_remote_workflow_result(&begun)
+        .request_id
+        .unwrap();
     crate::test_host::take_remote_data_proto(
         &other.host,
         &mut other.state,
@@ -417,29 +454,47 @@ pub(crate) fn token_of_another_device(server: &mut MockAuthServer) -> Value {
 
 #[test]
 fn overlapping_pairing_workflows_keep_each_others_pairings() {
+    use tearleads_proto::engine::v1::RemoteAuthWorkflowOperation as Op;
     let mut server = MockAuthServer::new(TEST_USER_ID);
     let keys = RootKeys::new();
     let (host, state) = enroll_root(&mut server, &keys);
     let mut sync = Sync { host, state };
-    let start_pairing = json!({ "operation": "startDevicePairing", "claimToken": CLAIM_TOKEN });
+    let mut start_req = crate::test_host::auth_op_req(Op::StartDevicePairing);
+    start_req.claim_token = Some(CLAIM_TOKEN.to_owned());
 
     // This device inspects another one while it starts a pairing of its own.
     let token = token_of_another_device(&mut server);
-    let inspecting = sync.call(
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "inspectDevicePairing",
-            "pairingToken": token,
-        }),
-    );
-    let starting = sync.call("remoteAuthWorkflow", &start_pairing);
-    let (inspect, start) = (first_http(&inspecting).0, first_http(&starting).0);
+    let mut inspect_req = crate::test_host::auth_op_req(Op::InspectDevicePairing);
+    inspect_req.pairing_token = Some(token.as_str().unwrap().to_owned());
+    let inspecting = crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &inspect_req);
+    let starting = crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &start_req);
+    let (inspect, im, iu, ib) = crate::test_host::find_proto_http(&inspecting).unwrap();
+    let (start, sm, su, sb) = crate::test_host::find_proto_http(&starting).unwrap();
 
-    let Sync { host, state } = &mut sync;
-    let inspected = answer_request(host, state, &mut server, &inspecting, inspect);
-    assert_eq!(inspected["lastWorkflowResult"]["ok"], true, "{inspected}");
-    let started = answer_request(host, state, &mut server, &starting, start);
-    assert_eq!(started["lastWorkflowResult"]["ok"], true, "{started}");
+    let (ic, ir) = server.handle(&im, &iu, &ib);
+    let inspected = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        inspect,
+        u32::from(ic),
+        &ir,
+    );
+    assert!(
+        crate::test_host::last_remote_workflow_result(&inspected).ok,
+        "{inspected:?}"
+    );
+    let (sc, sr) = server.handle(&sm, &su, &sb);
+    let started = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        start,
+        u32::from(sc),
+        &sr,
+    );
+    assert!(
+        crate::test_host::last_remote_workflow_result(&started).ok,
+        "{started:?}"
+    );
     let runtime = sync.state.sync.as_ref().unwrap();
     assert_eq!(runtime.inspected_pairings.len(), 1);
     assert_eq!(runtime.initiator_pairings.len(), 1);

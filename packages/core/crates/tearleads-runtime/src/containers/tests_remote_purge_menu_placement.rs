@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 use tearleads_client::repos::documents::update_document_projection_container;
 use tearleads_core::hash::sha256_bytes;
@@ -22,7 +22,6 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::read_blob_proto;
 
 fn run_doc_purge(
@@ -184,17 +183,12 @@ fn local_only_document_purge_respects_menu_folder_and_trash_bindings() {
     let (host, mut state, _actor) = engine_with_trash_tree();
     upsert_synced_ctr(&host, &mut state, HOME, Some(ROOT_ID), "Home", None);
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "l-local-only",
-            "containerId": CHILD,
-            "organizationId": ORG_ID,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "draft in trash child",
-        }),
+        "l-local-only",
+        (None, Some(CHILD), Some(ORG_ID)),
+        (RUNTIME_SEED, "draft in trash child"),
     );
     state.sync = saved_sync;
 
@@ -242,16 +236,12 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
         .container
         .unwrap()
         .id;
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "l-offline-trash",
-            "containerId": trash_id,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "offline trashed contact",
-        }),
+        "l-offline-trash",
+        (None, Some(&trash_id), None),
+        (RUNTIME_SEED, "offline trashed contact"),
     );
 
     assert!(!purge_local_in(&host, &mut state, "l-offline-trash", &trash_id, root_id).deleted);
@@ -270,16 +260,12 @@ fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() 
         root.organization_id = planned_org_id;
         tearleads_client::repos::containers::upsert_container(&mut storage, &root).unwrap();
     }
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "l-stamped-root-trash",
-            "containerId": trash_id,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "unstamped trash after root stamp",
-        }),
+        "l-stamped-root-trash",
+        (None, Some(&trash_id), None),
+        (RUNTIME_SEED, "unstamped trash after root stamp"),
     );
     let after_stamp = purge_local_in(
         &host,
@@ -301,17 +287,12 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
     let storage_key = "blob-local-purge-att";
     crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-local-purge");
     crate::test_host::write_blob_proto(&host, &mut state, storage_key, plaintext);
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "l-local-att",
-            "containerId": CHILD,
-            "organizationId": ORG_ID,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "with attachment",
-        }),
+        "l-local-att",
+        (None, Some(CHILD), Some(ORG_ID)),
+        (RUNTIME_SEED, "with attachment"),
     );
     {
         let mut storage = HostStoragePort::new(&host);

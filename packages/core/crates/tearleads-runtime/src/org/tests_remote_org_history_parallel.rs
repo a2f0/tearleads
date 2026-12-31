@@ -20,7 +20,7 @@ use tearleads_proto::engine::v1::{
 };
 use zeroize::Zeroizing;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, setup_sync};
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::org::tests_remote_org_mutations::{NOW_ISO, ORG_ID, TestKeys, USER_ID, gen_keys};
 use crate::proto_dispatch::EngineDispatchCtx;
@@ -212,18 +212,15 @@ pub(crate) fn start_six_group_parallel_fanout(hold_one_slot: bool) -> FanoutStat
     let fixture = build_six_group_org(&host, &alice);
 
     // 1. Start foreground loadPolicyHistoryPage.
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistoryPage",
-            "organizationId": ORG_ID,
-            "principalType": "organization",
-            "principalId": ORG_ID,
-            "pinnedStateHash": fixture.org.head.state_hash,
-        }),
+    let page_req = crate::test_host::org_load_history_page_req(
+        ORG_ID,
+        "organization",
+        ORG_ID,
+        &fixture.org.head.state_hash,
     );
+    let started = crate::test_host::proto_status_to_test_json(&crate::test_host::remote_org_proto(
+        &host, &mut state, &page_req,
+    ));
     let reqs = send_http_effects(&started);
     assert_eq!(reqs.len(), 1);
     let wf_id = started["activeForegroundWorkflowIds"][0].as_u64().unwrap();
@@ -261,18 +258,17 @@ pub(crate) fn start_six_group_parallel_fanout(hold_one_slot: bool) -> FanoutStat
     assert!(admin_reqs[0].1.contains(&fixture.groups[0].head.state_hash));
 
     let other_req = hold_one_slot.then(|| {
-        let extra = call_ok(
+        let extra = crate::test_host::remote_org_proto(
             &host,
             &mut state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "importVerifiedUser",
-                "userId": "99999999-9999-4999-8999-999999999999",
-                "provenance": "link",
-                "useCachedPin": true,
-            }),
+            &crate::test_host::org_import_user_req(
+                None,
+                "99999999-9999-4999-8999-999999999999",
+                tearleads_proto::engine::v1::IdentityPinProvenance::Link,
+                true,
+            ),
         );
-        send_http_effects(&extra)[0].0
+        crate::test_host::require_send_http_effect(&extra).request_id
     });
 
     // 4. Deliver Admins -> fans out up to 4 concurrent group reads (3 if another slot is held).
@@ -407,18 +403,15 @@ fn parallel_org_history_caps_at_four_slots_invalidates_progressively_and_serves_
     }));
 
     // Second remote loadPolicyHistoryPage finishes synchronously with ZERO HTTP!
-    let warm = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistoryPage",
-            "organizationId": ORG_ID,
-            "principalType": "organization",
-            "principalId": ORG_ID,
-            "pinnedStateHash": fixture.org.head.state_hash,
-        }),
+    let warm_req = crate::test_host::org_load_history_page_req(
+        ORG_ID,
+        "organization",
+        ORG_ID,
+        &fixture.org.head.state_hash,
     );
+    let warm = crate::test_host::proto_status_to_test_json(&crate::test_host::remote_org_proto(
+        &host, &mut state, &warm_req,
+    ));
     assert_eq!(warm["lastWorkflowResult"]["ok"], true);
     assert_eq!(send_http_effects(&warm), Vec::<(u64, String)>::new());
     assert_eq!(invalidated_slices(&warm), Vec::<String>::new());
@@ -442,20 +435,27 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
     );
 
     // 2 & 3. Offline suspension and logout each emit exactly ONE cancelled result for 4 slots.
-    for (cmd, params) in [
-        ("syncSetOnline", json!({ "online": false })),
-        ("syncLogout", json!({ "revokeSession": false })),
-    ] {
+    for is_logout in [false, true] {
         let (h, mut st, _fix, wf_id, _inflight, _) = start_six_group_parallel_fanout(false);
-        let res = call_ok(&h, &mut st, cmd, &params);
-        let cancelled = res["cancelledWorkflowResults"].as_array().unwrap();
+        let res = if is_logout {
+            crate::test_host::sync_logout_with_revoke_proto(&h, &mut st, Some(false))
+        } else {
+            crate::test_host::sync_set_online_proto(&h, &mut st, false)
+        };
         assert_eq!(
-            cancelled.len(),
+            res.cancelled_workflow_results.len(),
             1,
-            "{cmd}: expected 1 cancelled result, got {cancelled:?}"
+            "is_logout={is_logout}: expected 1 cancelled result, got {:?}",
+            res.cancelled_workflow_results
         );
-        assert_eq!(cancelled[0]["requestId"], wf_id);
-        assert_eq!(res["activeHttpRequestIds"], json!([]));
+        let cancelled_id = match res.cancelled_workflow_results[0].result.as_ref() {
+            Some(tearleads_proto::engine::v1::sync_workflow_result::Result::RemoteWorkflow(wf)) => {
+                wf.request_id
+            }
+            other => panic!("expected remote workflow result, got {other:?}"),
+        };
+        assert_eq!(cancelled_id, Some(wf_id));
+        assert_eq!(res.active_http_request_ids.len(), 0);
     }
 }
 

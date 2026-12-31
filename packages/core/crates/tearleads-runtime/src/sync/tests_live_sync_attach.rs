@@ -10,7 +10,6 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::repos::document_runtime::record_attachment_slots;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::hex_lower;
 
 use crate::host_bridge::HostStoragePort;
@@ -20,7 +19,7 @@ use crate::remote::seed::tests_seed_local::sync_tests::mock_server::docs::{
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, list_download_history_proto};
 
@@ -45,25 +44,25 @@ pub(crate) fn seed_doc_with_pending_attachment(
     let sha = hex_lower(&sha256_bytes(plaintext));
     crate::test_host::install_blob_key_proto(host, state, &[0x42_u8; 32], "ns-attach-live");
     crate::test_host::write_blob_proto(host, state, storage_key, plaintext);
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents", "localId": local_id, "documentId": DOC_ID,
-            "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
-            "title": "With Attachment", "text": "See attached file",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": [{
-                "slotId": "slot-1", "name": "report.txt", "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            }],
-            "attachmentProjections": [{
-                "slotId": "slot-1", "storageKey": storage_key, "name": "report.txt",
-                "mimeType": "text/plain", "byteLength": plaintext.len(), "contentSha256": sha,
-            }],
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(CTR_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some("See attached file"),
     );
+    req.document_id = Some(DOC_ID.to_owned());
+    req.attachments = vec![crate::test_host::attachment_input_proto(
+        "slot-1",
+        None,
+        None,
+        "report.txt",
+        Some("text/plain"),
+        u64::try_from(plaintext.len()).unwrap(),
+        &sha,
+    )];
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     let mut storage = HostStoragePort::new(host);
     upsert_pending_attachment(
         &mut storage,
@@ -138,10 +137,10 @@ fn drive_attachment_sync_with(
     mut during_listing: impl FnMut(&mut WasmEngineState),
 ) -> (AttachmentHttpTrace, Value) {
     let mut trace = AttachmentHttpTrace::default();
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    let mut step = sync_step_json(host, state);
     for _ in 0..24 {
         let Some((rid, method, url, body)) = find_http_effect(&step) else {
-            let next = call_ok(host, state, "syncStep", &json!({}));
+            let next = sync_step_json(host, state);
             if find_http_effect(&next).is_none() {
                 break;
             }
@@ -181,14 +180,13 @@ fn drive_attachment_sync_with(
             );
         } else if method == "PUT" && url.contains("r2.example/upload/part-1") {
             trace.seen_steps.push("part_put");
-            step = call_ok(
+            step = crate::test_host::deliver_http_with_headers_json(
                 host,
                 state,
-                "syncDeliverHttpResponse",
-                &json!({
-                    "requestId": rid, "status": 200,
-                    "headers": [{ "name": "etag", "value": "\"etag-part-1\"" }], "bodyBase64": "",
-                }),
+                rid,
+                200,
+                &[("etag", "\"etag-part-1\"")],
+                Vec::new(),
             );
         } else if method == "POST" && url.contains("/attachment-bindings") {
             step = respond_attachment_bind(host, state, rid, &url, &body, &mut trace);
@@ -243,39 +241,31 @@ fn seed_removable_attachment_doc(
     let sha = hex_lower(&sha256_bytes(plaintext));
     crate::test_host::install_blob_key_proto(host, state, &[0x42_u8; 32], "ns-attach-rm");
     crate::test_host::write_blob_proto(host, state, "att-rm-1", plaintext);
-    let attachments: Vec<Value> = slot_ids
+    let attachments: Vec<tearleads_proto::engine::v1::DocumentAttachmentInput> = slot_ids
         .iter()
         .map(|slot_id| {
-            json!({
-                "slotId": slot_id, "name": format!("{slot_id}.txt"), "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            })
+            crate::test_host::attachment_input_proto(
+                slot_id,
+                None,
+                None,
+                &format!("{slot_id}.txt"),
+                Some("text/plain"),
+                u64::try_from(plaintext.len()).unwrap(),
+                &sha,
+            )
         })
         .collect();
-    let projections: Vec<Value> = slot_ids
-        .iter()
-        .enumerate()
-        .map(|(idx, slot_id)| {
-            json!({
-                "slotId": slot_id, "storageKey": "att-rm-1", "blobId": format!("blob-rm-{idx}"),
-                "name": format!("{slot_id}.txt"), "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            })
-        })
-        .collect();
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents", "localId": "local-rm-1", "documentId": DOC_ID,
-            "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
-            "title": "Remove Attachment", "text": "Initial",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": attachments,
-            "attachmentProjections": projections,
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        "local-rm-1",
+        RUNTIME_SEED,
+        Some(CTR_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some("Initial"),
     );
+    req.document_id = Some(DOC_ID.to_owned());
+    req.attachments = attachments;
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     let mut storage = HostStoragePort::new(host);
     let owned_slots: Vec<String> = slot_ids.iter().map(|s| (*s).to_owned()).collect();
     assert!(
@@ -347,7 +337,7 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
     );
     assert_eq!(deferred.persisted, Some(true));
     assert_eq!(deferred.attachments.len(), 0);
-    assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
+    assert!(find_http_effect(&sync_step_json(&host, &mut state)).is_none());
     let _ = crate::test_host::close_session_proto(&host, &mut state, "local-rm-1", false);
     let _ = crate::test_host::open_session_proto(&host, &mut state, &open_req);
     let att_before_edit = att_syncs(&state);
@@ -373,7 +363,7 @@ fn live_attachment_sync_fails_closed_without_installed_blob_key() {
     // Deliberately do NOT call installBlobKey!
     let _ =
         crate::test_host::sync_request_attachment_proto(&host, &mut state, "local-nokey", DOC_ID);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     assert!(
         find_http_effect(&step).is_none(),
         "AttachmentSync must fail closed before issuing HTTP when no blob key is installed"
@@ -398,24 +388,26 @@ fn live_attachment_sync_fails_closed_without_installed_blob_key() {
 
 #[test]
 fn large_attachment_sync_body_cap_allows_over_16_mib_while_json_cap_stays_16_mib() {
-    use crate::sync::sync_effects::{
-        MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
-    };
+    use tearleads_proto::engine::v1::SyncDeliverHttpResponseRequest;
+
+    use crate::sync::proto_sync_helpers::decode_http_response_proto;
+    use crate::sync::sync_effects::{MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES};
     assert_eq!(MAX_SYNC_HTTP_BODY_BYTES, 16 * 1024 * 1024);
     assert_eq!(MAX_SYNC_HTTP_BLOB_BODY_BYTES, 64 * 1024 * 1024);
 
     // A 17 MiB payload is rejected under the 16 MiB JSON cap, accepted under the 64 MiB blob cap.
     let big = vec![0xA5_u8; 17 * 1024 * 1024];
-    let params = json!({
-        "status": 200,
-        "headers": [],
-        "bodyBase64": encode_canonical_base64(&big),
-    });
+    let mk_req = |body: Vec<u8>| SyncDeliverHttpResponseRequest {
+        request_id: 1,
+        status: 200,
+        headers: Vec::new(),
+        body,
+    };
     assert!(
-        decode_http_response(&params, MAX_SYNC_HTTP_BODY_BYTES).is_err(),
+        decode_http_response_proto(mk_req(big.clone()), MAX_SYNC_HTTP_BODY_BYTES).is_err(),
         "JSON lanes must still reject > 16 MiB responses"
     );
-    let decoded = decode_http_response(&params, MAX_SYNC_HTTP_BLOB_BODY_BYTES)
+    let decoded = decode_http_response_proto(mk_req(big), MAX_SYNC_HTTP_BLOB_BODY_BYTES)
         .expect("AttachmentSync lane must accept > 16 MiB blob responses up to 64 MiB");
     assert_eq!(decoded.body.len(), 17 * 1024 * 1024);
 }

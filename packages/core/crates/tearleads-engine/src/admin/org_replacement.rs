@@ -22,7 +22,6 @@ use zeroize::Zeroizing;
 
 use super::http::AdminHttpClient;
 use super::org_create::CreateOrganizationResponse;
-use super::wire::{req_non_empty_str, req_obj};
 use crate::sync::device_chain_history::fetch_and_verify_staged_device_chain_history;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
@@ -81,31 +80,6 @@ impl OrganizationReplacementAuthorization {
             "signature": &self.signature,
         }
     }
-
-    /// Parses wire JSON into [`OrganizationReplacementAuthorization`].
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Protocol`] if any required field is absent or malformed.
-    pub fn from_json(value: &Value) -> Result<Self, SyncError> {
-        let ctx = "replacement_authorization";
-        let obj = req_obj(value, ctx)?;
-        Ok(Self {
-            replaces_organization_id: req_non_empty_str(obj, "replacesOrganizationId", ctx)?,
-            organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-            root_container_id: req_non_empty_str(obj, "rootContainerId", ctx)?,
-            user_id: req_non_empty_str(obj, "userId", ctx)?,
-            organization_state_hash: req_non_empty_str(obj, "organizationStateHash", ctx)?,
-            admin_group_id: req_non_empty_str(obj, "adminGroupId", ctx)?,
-            admin_group_state_hash: req_non_empty_str(obj, "adminGroupStateHash", ctx)?,
-            member_group_id: req_non_empty_str(obj, "memberGroupId", ctx)?,
-            member_group_state_hash: req_non_empty_str(obj, "memberGroupStateHash", ctx)?,
-            root_manifest_hash: req_non_empty_str(obj, "rootManifestHash", ctx)?,
-            root_metadata_document_id: req_non_empty_str(obj, "rootMetadataDocumentId", ctx)?,
-            signer_device_id: req_non_empty_str(obj, "signerDeviceId", ctx)?,
-            signer_key_fingerprint: req_non_empty_str(obj, "signerKeyFingerprint", ctx)?,
-            signature: req_non_empty_str(obj, "signature", ctx)?,
-        })
-    }
 }
 
 /// Signs an [`OrganizationReplacementAuthorization`] using ML-DSA-87 over the
@@ -142,7 +116,7 @@ pub fn sign_organization_replacement_authorization<R: RngPort + ?Sized>(
     let sig = ml_dsa87_sign(&frame, signing_secret_key, &*hedge, &[], false)?;
     let mut signed = unsigned.clone();
     signed.signature = encode_canonical_base64(&sig);
-    verify_replacement_signature(&signed.to_json(), signing_public_key)?;
+    verify_replacement_signature(&signed, signing_public_key)?;
     Ok(signed)
 }
 
@@ -160,7 +134,7 @@ pub fn verify_organization_replacement_response(
     let auth = response.replacement_authorization.as_ref().ok_or_else(|| {
         SyncError::protocol("organization replacement response missing replacementAuthorization")
     })?;
-    verify_replacement_signature(&auth.to_json(), signer_public_key)?;
+    verify_replacement_signature(auth, signer_public_key)?;
     if auth.replaces_organization_id != expected_replaces_org_id
         || auth.user_id != expected_user_id
         || response.user_id != expected_user_id
@@ -231,10 +205,10 @@ pub fn pin_organization_replacement_checkpoints<S: StoragePort + ?Sized>(
 }
 
 fn verify_replacement_signature(
-    auth_json: &Value,
+    auth: &OrganizationReplacementAuthorization,
     signer_public_key: &[u8],
 ) -> Result<(), SyncError> {
-    let art = artifact_from_json(auth_json)?;
+    let art = artifact_from_json(&auth.to_json())?;
     let mut obligations = Obligations::new();
     let res = read_artifact(Some(&art), "replacementAuthorization", |val| {
         verify_organization_replacement(val, signer_public_key, &mut obligations)

@@ -81,14 +81,18 @@ impl World {
         build_container_share_plan(
             &PureRustBulkCrypto,
             &mut SplitMixRng(4),
-            &self.folder,
-            recipient,
-            &self.alice.author,
-            &self.alice.caller_keys(),
-            &StringMap::new(),
-            checkpoints,
-            &StringMap::new(),
-            NOW,
+            &crate::sync::mutations::ContainerSharePlanInput {
+                projection: crate::sync::mutations::ContainerProjectionWire::from_wire(
+                    &self.folder,
+                ),
+                recipient,
+                author: &self.alice.author,
+                caller_keys: &self.alice.caller_keys(),
+                group_policies: &StringMap::new(),
+                checkpoints,
+                known_keks: &StringMap::new(),
+                signed_at: NOW,
+            },
         )
         .map(drop)
     }

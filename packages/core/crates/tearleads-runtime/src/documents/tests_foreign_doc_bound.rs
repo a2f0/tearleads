@@ -39,20 +39,26 @@ pub(super) fn bind_note(
     local_id: &str,
     doc_id: &str,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": local_id, "documentId": doc_id, "containerId": ROOT_ID,
-            "organizationId": ORG_ID, "documentKind": "note", "title": TEXT, "text": TEXT,
-            "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": [{
-                "slotId": "slot-1", "name": "scan.pdf", "mimeType": "application/pdf",
-                "byteLength": 4, "contentSha256": sha(),
-            }],
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(ROOT_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some(TEXT),
     );
+    req.document_id = Some(doc_id.to_owned());
+    req.user_id = Some(USER_ID.to_owned());
+    req.attachments = vec![crate::test_host::attachment_input_proto(
+        "slot-1",
+        None,
+        None,
+        "scan.pdf",
+        Some("application/pdf"),
+        4,
+        &sha(),
+    )];
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     stage_attachment(host, local_id);
     ask_for_sync(host, state, local_id, doc_id);
 }
@@ -64,8 +70,7 @@ pub(super) fn ask_for_sync(
     local_id: &str,
     doc_id: &str,
 ) {
-    let request = json!({ "localId": local_id, "documentId": doc_id });
-    let _ = call_ok(host, state, "syncRequestDocumentSync", &request);
+    crate::test_host::queue_doc_sync_proto(host, state, local_id, doc_id);
     let _ = crate::test_host::sync_request_attachment_proto(host, state, local_id, doc_id);
 }
 
@@ -197,8 +202,7 @@ fn a_note_held_for_a_strangers_document_is_freed_with_its_text() {
 
     // The incident names the note, once, and no later edit leaves.
     seed_local_doc(&host, &mut state, LOCAL_ID, "a private note, continued");
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_eq!(server.read_sent(), Vec::<String>::new());
     let [incident] = &incidents(&host)[..] else {
@@ -265,8 +269,7 @@ fn a_reset_does_not_turn_somebody_elses_document_into_a_note_made_here() {
     // Its creator was first to create it again. The copy here keeps its text.
     server.create_status = already_exists();
     server.pushed.clear();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_eq!(server.read_sent(), Vec::<String>::new());
     assert_parked_foreign_doc(&host, doc_id);
@@ -284,8 +287,7 @@ fn a_reset_does_not_turn_somebody_elses_document_into_a_note_made_here() {
             bindings: vec![SqlValue::Text(doc_id.to_owned())],
         })
         .unwrap();
-    let again = json!({ "localId": doc_id, "documentId": doc_id });
-    let _ = call_ok(&host, &mut state, "syncRequestDocumentSync", &again);
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, doc_id, doc_id);
     server.serve(&host, &mut state);
     assert_syncs(&host, &server, doc_id);
 }
@@ -327,7 +329,7 @@ pub(super) fn move_note_to_archive(
 ) {
     bind_note(host, state, LOCAL_ID, doc_id);
     let moved = move_to_archive(host, state, since);
-    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+    assert!(moved.intent_enqueued, "{moved:?}");
 }
 
 /// Moves the note as it is.
@@ -335,17 +337,22 @@ pub(super) fn move_to_archive(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     since: &Value,
-) -> Value {
-    let folder = json!({
-        "id": ARCHIVE_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
-        "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
-    });
-    let _ = call_ok(host, state, "upsertContainer", &folder);
-    let to_archive = json!({
-        "localId": LOCAL_ID, "targetContainerId": ARCHIVE_ID,
-        "addContainerIds": [ARCHIVE_ID], "removeContainerIds": [ROOT_ID],
-    });
-    call_ok(host, state, "relinkDocument", &to_archive)
+) -> tearleads_proto::engine::v1::RelinkDocumentResponse {
+    crate::test_host::upsert_synced_container_proto(
+        host,
+        state,
+        ARCHIVE_ID,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Archive"),
+        since.as_str(),
+    );
+    crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, ARCHIVE_ID),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -402,8 +409,7 @@ fn listing_every_folder_from_the_start_binds_no_note_that_waits_for_its_create()
         server.urls.iter().filter(lists).count()
     };
     server.urls.clear();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     let note = |host: &NativeCallbackHost| {
         let mut storage = HostStoragePort::new(host);
@@ -423,7 +429,7 @@ fn listing_every_folder_from_the_start_binds_no_note_that_waits_for_its_create()
     assert_eq!(owed, vec![ROOT_ID.to_owned()], "the folder stays owed");
 
     server.create_status = already_exists();
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_syncs(&host, &server, LOCAL_ID);
     let owed = list_owed_document_lane_containers(&mut storage).unwrap();

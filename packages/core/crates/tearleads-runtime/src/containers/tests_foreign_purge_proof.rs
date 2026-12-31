@@ -29,7 +29,7 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DEV_ID, DOC_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -199,13 +199,8 @@ fn sync_note(
     state: &mut WasmEngineState,
     answer: &dyn Fn(&str, &Value) -> (u16, Value),
 ) -> Vec<String> {
-    let _ = call_ok(
-        host,
-        state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": NOTE, "documentId": DOC_ID }),
-    );
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    crate::test_host::queue_doc_sync_proto(host, state, NOTE, DOC_ID);
+    let mut step = sync_step_json(host, state);
     let mut asked = Vec::new();
     while let Some((id, _, url, body)) = find_http_effect(&step) {
         assert!(asked.len() < 20, "the sync does not end: {asked:?}");
@@ -221,12 +216,13 @@ fn sync_note(
 fn engine_with_synced_note() -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state, actor) = setup_authed_engine(true);
     let served = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
-    let note = json!({
-        "appKind": "documents", "localId": NOTE, "documentId": DOC_ID, "containerId": CTR_ID,
-        "organizationId": ORG_ID, "documentKind": "note", "title": "Note", "text": "Mine",
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(&host, &mut state, "saveDocument", &note);
+    crate::test_host::save_doc_proto(
+        &host,
+        &mut state,
+        NOTE,
+        (Some(DOC_ID), Some(CTR_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, "Mine"),
+    );
     let _ = sync_note(&host, &mut state, &|path, body| {
         if path.ends_with("/writer-projections/query") {
             return (200, served.projection.clone());

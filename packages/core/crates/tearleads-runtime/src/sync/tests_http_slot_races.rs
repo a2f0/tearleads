@@ -13,7 +13,7 @@ use tearleads_engine::sync::hex_lower;
 
 use crate::auth::tests_remote_auth_ops::first_http;
 use crate::auth::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root,
+    MockAuthServer, RootKeys, TEST_USER_ID, enroll_root,
 };
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
@@ -66,21 +66,27 @@ pub(crate) fn identity_answer(user_id: &str, seed: u8) -> (Value, String) {
     (answer, fingerprint)
 }
 
-pub(crate) fn import_user(user_id: &str) -> Value {
-    json!({
-        "operation": "importVerifiedUser",
-        "userId": user_id,
-        "provenance": "link",
-        "useCachedPin": true,
-    })
+pub(crate) fn import_user(user_id: &str) -> tearleads_proto::engine::v1::RemoteOrgWorkflowRequest {
+    crate::test_host::org_import_user_req(
+        None,
+        user_id,
+        tearleads_proto::engine::v1::IdentityPinProvenance::Link,
+        true,
+    )
+}
+
+fn start_import(sync: &mut Sync, user_id: &str) -> u64 {
+    let started =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_user(user_id));
+    crate::test_host::find_proto_http(&started).unwrap().0
 }
 
 #[test]
 fn a_pin_that_lands_mid_read_does_not_make_the_read_diverge() {
     let (mut sync, _) = Sync::with_background_request();
     let (answer, fingerprint) = identity_answer("u-bob", 0x31);
-    let first = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
-    let second = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let first = start_import(&mut sync, "u-bob");
+    let second = start_import(&mut sync, "u-bob");
     for request_id in [second, first] {
         let done = sync.deliver(request_id, 200, &answer);
         let result = &done["lastWorkflowResult"];
@@ -94,14 +100,15 @@ fn a_pin_that_lands_mid_read_does_not_make_the_read_diverge() {
 fn verified_local_answers_need_no_slot() {
     let (mut sync, ticket) = Sync::with_background_request();
     let (answer, _) = identity_answer("u-bob", 0x31);
-    let read = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let read = start_import(&mut sync, "u-bob");
     sync.deliver(read, 200, &answer);
     sync.deliver(ticket, 200, &Sync::ticket_answer());
     assert_eq!(sync.try_exclusive()["ok"], true);
 
-    let cached = sync.call("remoteOrgWorkflow", &import_user("u-bob"));
-    assert!(!sends_http(&cached));
-    assert_eq!(cached["lastWorkflowResult"]["ok"], true);
+    let cached =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_user("u-bob"));
+    assert!(crate::test_host::find_proto_http(&cached).is_none());
+    assert!(last_remote_workflow_result(&cached).ok);
 }
 
 /// Opens a runtime with credentials and a local folder create being replayed.
@@ -114,7 +121,7 @@ pub(crate) fn with_open_replay() -> (Sync, u64) {
 pub(crate) fn open_replay(mut sync: Sync) -> (Sync, u64) {
     upsert_synced_ctr(&sync.host, &mut sync.state, ROOT_ID, None, "Root", None);
     create_child_id(&sync.host, &mut sync.state, ROOT_ID, "Replayed");
-    let mut status = sync.call("syncStep", &json!({}));
+    let mut status = sync.sync_step();
     while sync
         .state
         .sync
@@ -137,8 +144,8 @@ pub(crate) fn open_replay(mut sync: Sync) -> (Sync, u64) {
 fn reads_that_commit_wait_for_an_open_replay_to_end() {
     let (mut sync, replay) = with_open_replay();
     let (answer, _) = identity_answer("u-bob", 0x31);
-    let commits = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
-    let also_commits = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-eve"))).0;
+    let commits = start_import(&mut sync, "u-bob");
+    let also_commits = start_import(&mut sync, "u-eve");
     let reads_only = sync.start_read();
 
     // A read that commits nothing settles at once; the other two are held.
@@ -187,8 +194,8 @@ fn a_folder_read_asks_once_more_without_a_citation_that_is_gone() {
     };
     let [cited, other] = ["c", "d"].map(|digit| digit.repeat(64));
     keep(&mut sync, &cited);
-    let read = json!({ "operation": "readFolderAccess", "containerId": "ctr-1" });
-    let (first, _, url, body) = first_http(&sync.call("remoteContainerMutation", &read));
+    let read = crate::test_host::read_folder_access_proto(&sync.host, &mut sync.state, "ctr-1");
+    let (first, _, url, body) = crate::test_host::find_proto_http(&read).unwrap();
     assert!(
         url.ends_with("/containers/writer-projections/query"),
         "{url}"
@@ -205,13 +212,28 @@ fn a_folder_read_asks_once_more_without_a_citation_that_is_gone() {
             "results": [{ "containerId": "ctr-1", "failure": { "status": 403, "error": "no" } }],
         })
     };
-    let asked = sync.deliver(first, 200, &answer(&[&cited]));
-    let (second, _, _, body) = first_http(&asked);
+    let asked = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        first,
+        200,
+        &answer(&[&cited]),
+    );
+    let (second, _, _, body) = crate::test_host::find_proto_http(&asked).unwrap();
     assert!(body.get("knownCitations").is_none(), "{body}");
-    let settled = sync.deliver(second, 200, &answer(&[]));
-    let result = &settled["lastWorkflowResult"];
-    assert_eq!(result["requestId"], json!(first), "{settled}");
-    assert_eq!(result["data"], json!({ "status": "unavailable" }));
+    let settled = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        second,
+        200,
+        &answer(&[]),
+    );
+    let wf = crate::test_host::last_remote_workflow_result(&settled);
+    assert_eq!(wf.request_id, Some(first), "{settled:?}");
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(wf),
+        json!({ "status": "unavailable" })
+    );
     assert_eq!(held(&mut sync).keys().collect::<Vec<_>>(), [&other]);
 }
 
@@ -220,7 +242,7 @@ fn a_renewal_waits_only_until_held_reads_are_answered() {
     let (mut sync, replay) = with_open_replay();
     let (answer, _) = identity_answer("u-bob", 0x31);
     let held: Vec<u64> = ["u-bob", "u-eve"]
-        .map(|user| first_http(&sync.call("remoteOrgWorkflow", &import_user(user))).0)
+        .map(|user| start_import(&mut sync, user))
         .into();
     for request_id in &held {
         sync.deliver(*request_id, 200, &answer);
@@ -307,15 +329,12 @@ fn read_model_page(organization_id: &str) -> Value {
 fn an_overtaken_read_model_pass_starts_over_before_it_counts_as_a_rollback() {
     let (mut sync, _) = Sync::with_background_request();
     let org = "11111111-1111-4111-8111-111111111111";
-    let started = sync.call(
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "syncReadModel",
-            "organizationId": org,
-            "requesterUserId": "u-1",
-        }),
+    let started = crate::test_host::remote_org_proto(
+        &sync.host,
+        &mut sync.state,
+        &crate::test_host::org_sync_read_model_req(org, "u-1"),
     );
-    let pass = first_http(&started).0;
+    let pass = crate::test_host::find_proto_http(&started).unwrap().0;
 
     // Another read verifies a newer policy while the page is on its way.
     let mut storage = HostStoragePort::new(&sync.host);
@@ -330,7 +349,7 @@ fn an_overtaken_read_model_pass_starts_over_before_it_counts_as_a_rollback() {
     )
     .unwrap();
     let (answer, _) = identity_answer("u-bob", 0x31);
-    let other = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let other = start_import(&mut sync, "u-bob");
     sync.deliver(other, 200, &answer);
 
     let again = sync.deliver(pass, 200, &read_model_page(org));
@@ -353,7 +372,7 @@ fn an_overtaken_read_model_pass_starts_over_before_it_counts_as_a_rollback() {
 #[test]
 fn a_refused_session_stops_a_read_between_its_requests() {
     let (mut sync, ticket) = Sync::with_background_request();
-    let read = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let read = start_import(&mut sync, "u-bob");
     let other = sync.start_read();
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
     sync.deliver(other, 401, &expired);
@@ -374,7 +393,7 @@ fn a_refused_session_stops_a_read_between_its_requests() {
 #[test]
 fn a_refused_session_stops_a_held_read_between_its_requests() {
     let (mut sync, replay) = with_open_replay();
-    let read = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let read = start_import(&mut sync, "u-bob");
     let pending = json!({ "code": "principal_history_preparation_pending", "committed": false });
     sync.deliver(read, 202, &pending);
     let ended = sync.deliver(
@@ -392,19 +411,27 @@ fn a_refused_session_stops_a_held_read_between_its_requests() {
 fn every_page_is_judged_by_when_it_was_asked_for() {
     let (mut sync, _) = Sync::with_background_request();
     let org = "11111111-1111-4111-8111-111111111111";
-    let sync_read_model = json!({
-        "operation": "syncReadModel",
-        "organizationId": org,
-        "requesterUserId": "u-1",
-    });
-    let first = first_http(&sync.call("remoteOrgWorkflow", &sync_read_model)).0;
+    let sync_read_model = crate::test_host::org_sync_read_model_req(org, "u-1");
+    let first = crate::test_host::find_proto_http(&crate::test_host::remote_org_proto(
+        &sync.host,
+        &mut sync.state,
+        &sync_read_model,
+    ))
+    .unwrap()
+    .0;
     let synced = sync.deliver(first, 200, &read_model_page(org));
     assert_eq!(synced["lastWorkflowResult"]["ok"], true, "{synced}");
 
     // Another read commits while the first page is on its way, not the second.
-    let pass = first_http(&sync.call("remoteOrgWorkflow", &sync_read_model)).0;
+    let pass = crate::test_host::find_proto_http(&crate::test_host::remote_org_proto(
+        &sync.host,
+        &mut sync.state,
+        &sync_read_model,
+    ))
+    .unwrap()
+    .0;
     let (answer, _) = identity_answer("u-bob", 0x31);
-    let other = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let other = start_import(&mut sync, "u-bob");
     sync.deliver(other, 200, &answer);
     let expired = json!({ "error": "cursor", "code": "organization_read_model_cursor_invalid" });
     let next = first_http(&sync.deliver(pass, 400, &expired)).0;
@@ -430,23 +457,26 @@ fn a_chain_checked_mid_read_counts_as_a_trust_commit() {
     let keys = RootKeys::new();
     let (host, state) = enroll_root(&mut server, &keys);
     let mut sync = Sync { host, state };
-    let started = sync.call(
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "listDevices",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "unwrapSecretKeyBase64": keys.decap,
-        }),
+    let fp = keys.open_identity(&sync.host, &mut sync.state);
+    let started = crate::test_host::remote_auth_proto(
+        &sync.host,
+        &mut sync.state,
+        &keys.list_devices_req(Some(&fp)),
     );
     let epoch = |sync: &Sync| sync.state.sync.as_ref().unwrap().trust_epoch();
     let before = epoch(&sync);
-    let chain = first_http(&started).0;
-    let Sync { host, state } = &mut sync;
-    let asks_keys = answer_request(host, state, &mut server, &started, chain);
+    let (chain, method, url, body) = crate::test_host::find_proto_http(&started).unwrap();
+    let (code, resp) = server.handle(&method, &url, &body);
+    let asks_keys = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        chain,
+        u32::from(code),
+        &resp,
+    );
     assert!(
-        first_http(&asks_keys)
+        crate::test_host::find_proto_http(&asks_keys)
+            .unwrap()
             .2
             .ends_with("/auth/device-state/keys")
     );

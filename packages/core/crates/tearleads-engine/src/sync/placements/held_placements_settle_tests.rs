@@ -18,7 +18,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
 use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
-use super::store_own_link_set;
+use super::{VerifiedDocumentHeadRef, store_own_link_set};
 
 use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::SyncError;
@@ -31,6 +31,7 @@ use crate::sync::root_founders::Founders;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for,
 };
+use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire;
 use crate::sync::vouched_users::accept_signed_document;
 use crate::test_support::FixedClock;
 
@@ -39,6 +40,7 @@ fn store_own(device: &mut Device, note: &Note, head: &Value) -> Result<(), SyncE
     let state = &head["documentManifest"]["state"];
     let linked: Vec<String> = serde_json::from_value(state["linkedContainerIds"].clone()).unwrap();
     let db = &mut device.world.db;
+    let head = VerifiedDocumentHeadRef::from_verified(head);
     store_own_link_set(db, "documents", &note.id, &linked, head, &after(0))
 }
 
@@ -48,7 +50,14 @@ fn accept_held(device: &mut Device, head: &Value) -> Result<(), SyncError> {
     let signers = signer_keys_for(&[&world.alice]);
     let founders = Founders::known_to(&world.alice.author, false);
     let (db, groups, now) = (&mut world.db, StringMap::new(), after(0));
-    accept_signed_document(db, &founders, head, &signers, &groups, &now)
+    accept_signed_document(
+        db,
+        &founders,
+        DocumentProjectionWire::from_wire(head),
+        &signers,
+        &groups,
+        &now,
+    )
 }
 
 fn verified(device: &mut Device, note: &Note) -> Vec<String> {
@@ -312,7 +321,9 @@ fn a_note_that_is_not_purged_is_shown_where_its_head_names_it() {
         // What the user selects now is what the head says.
         let db = &mut device.world.db;
         let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
-        let links = selected.split_links(note.head()).unwrap();
+        let links = selected.split_links(
+            &crate::sync::deletions::purge_parse::parse_doc_placement_view(note.head()).unwrap(),
+        );
         assert_eq!(
             (links.inside, links.outside),
             (vec![HOME.to_owned()], Vec::new())

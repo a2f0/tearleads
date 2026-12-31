@@ -24,10 +24,13 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
-    find_http_effect, send_known_containers_ack,
+    ContainerFixture, LiveActor, build_doc_projection_for_container,
 };
-use crate::test_host::{NativeCallbackHost, call_proto_ok};
+use crate::test_host::{
+    NativeCallbackHost, call_proto_ok, deliver_http_json_proto, find_proto_http,
+    find_send_ws_text_effect, send_known_containers_ack_proto, sync_init_origin_proto,
+    sync_on_ws_open_proto, sync_set_session_proto,
+};
 
 pub(crate) const FOLDER: &str = "20000000-0000-4000-8000-000000000071";
 pub(crate) const OTHER: &str = "20000000-0000-4000-8000-000000000072";
@@ -197,15 +200,6 @@ impl World {
         world
     }
 
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        let done = call_ok(&self.host, &mut self.state, method, params);
-        let mut effects = done["effects"].as_array().into_iter().flatten();
-        if let Some(frame) = effects.find_map(|effect| effect["text"].as_str()) {
-            self.sent_frame = Some(frame.to_owned());
-        }
-        done
-    }
-
     pub(crate) fn move_folder(&mut self, folder: &str, parent: &str) {
         let _ = crate::test_host::move_container_proto(&self.host, &mut self.state, folder, parent)
             .unwrap();
@@ -226,9 +220,27 @@ impl World {
         crate::test_host::set_org_sync_pause_proto(&self.host, &mut self.state, org_id, paused);
     }
 
+    pub(crate) fn crawl(&mut self, parent_id: Option<&str>, container_id: Option<&str>) {
+        let st = crate::test_host::sync_request_crawl_proto(
+            &self.host,
+            &mut self.state,
+            parent_id,
+            container_id,
+        );
+        self.record_ws_frame(&st);
+    }
+
+    pub(crate) fn crawl_req(&mut self, req: &tearleads_proto::engine::v1::SyncRequestCrawlRequest) {
+        let st = crate::test_host::sync_request_crawl_req_proto(&self.host, &mut self.state, req);
+        self.record_ws_frame(&st);
+    }
+
     /// What the app sends for "Retry sync" on one item.
     pub(crate) fn retry(&mut self, folder: &str) {
-        let _ = self.call("syncRequestCrawl", &json!({ "retryItemId": folder }));
+        self.crawl_req(&tearleads_proto::engine::v1::SyncRequestCrawlRequest {
+            retry_item_id: Some(folder.to_owned()),
+            ..Default::default()
+        });
     }
 
     pub(crate) fn cancel_move(&mut self, folder: &str) {
@@ -243,7 +255,7 @@ impl World {
 
     pub(crate) fn list_in(&mut self, parent: &str, items: Vec<Value>) -> Vec<String> {
         self.server.listed = items;
-        let _ = self.call("syncRequestCrawl", &json!({ "parentId": parent }));
+        self.crawl(Some(parent), None);
         let moves = self.run();
         assert!(self.server.listed.is_empty(), "the listing was asked for");
         moves
@@ -251,8 +263,7 @@ impl World {
 
     pub(crate) fn set_session(&mut self, token: &str) {
         let issued = self.host.now_ms();
-        let session = json!({ "userId": USER_ID, "token": token, "issuedAtMs": issued });
-        let _ = self.call("syncSetSession", &session);
+        let _ = sync_set_session_proto(&self.host, &mut self.state, USER_ID, token, issued, None);
     }
 
     /// What the app sends when it starts on the same database.
@@ -261,25 +272,35 @@ impl World {
         self.install_credentials();
     }
 
+    fn record_ws_frame(&mut self, status: &tearleads_proto::engine::v1::SyncStatus) {
+        if let Some(frame) = find_send_ws_text_effect(status) {
+            self.sent_frame = Some(frame.to_owned());
+        }
+    }
+
     /// The first half of a launch: nothing can be sent in a user's name yet.
     pub(crate) fn start(&mut self) {
         self.state = WasmEngineState::new();
         crate::test_host::migrate_schema_proto(&self.host, &mut self.state);
-        let init = json!({
-            "apiOrigin": "https://api.example", "appKind": "documents",
-            "userId": USER_ID, "deviceId": DEV_ID,
-        });
-        let _ = self.call("syncInit", &init);
+        let _ = sync_init_origin_proto(
+            &self.host,
+            &mut self.state,
+            "https://api.example",
+            Some("documents"),
+            USER_ID,
+            DEV_ID,
+        );
         self.set_session("bearer-relaunch");
         let _ = self.run();
-        let _ = self.call("syncOnWsOpen", &json!({}));
+        let open = sync_on_ws_open_proto(&self.host, &mut self.state);
+        self.record_ws_frame(&open);
     }
 
     /// The server confirms the connection. Only then does the engine ask for what it
     /// has missed.
     pub(crate) fn confirm_connection(&mut self) {
         let declared = self.sent_frame.take().expect("the held folders");
-        let confirmed = send_known_containers_ack(&self.host, &mut self.state, &declared);
+        let confirmed = send_known_containers_ack_proto(&self.host, &mut self.state, &declared);
         let _ = self.answer_all(confirmed);
     }
 
@@ -287,22 +308,30 @@ impl World {
     pub(crate) fn relaunch_credentials_first(&mut self) -> Vec<String> {
         self.state = WasmEngineState::new();
         crate::test_host::migrate_schema_proto(&self.host, &mut self.state);
-        let init = json!({
-            "apiOrigin": "https://api.example", "appKind": "documents",
-            "userId": USER_ID, "deviceId": DEV_ID,
-        });
-        let _ = self.call("syncInit", &init);
+        let _ = sync_init_origin_proto(
+            &self.host,
+            &mut self.state,
+            "https://api.example",
+            Some("documents"),
+            USER_ID,
+            DEV_ID,
+        );
         self.install_credentials();
         self.set_session("bearer-relaunch");
         let mut moves = self.run();
-        let _ = self.call("syncOnWsOpen", &json!({}));
+        let open = sync_on_ws_open_proto(&self.host, &mut self.state);
+        self.record_ws_frame(&open);
         moves.extend(self.run());
         moves
     }
 
     pub(crate) fn install_credentials(&mut self) {
-        let credentials = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID).credentials_json(RUNTIME_SEED);
-        let _ = self.call("syncInstallCredentials", &credentials);
+        let st = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID).install_creds(
+            &self.host,
+            &mut self.state,
+            RUNTIME_SEED,
+        );
+        self.record_ws_frame(&st);
     }
 
     /// Lists the root folder again, without `folder`.
@@ -317,7 +346,8 @@ impl World {
     pub(crate) fn run(&mut self) -> Vec<String> {
         let before = self.server.requests.len();
         for _ in 0..60 {
-            let step = self.call("syncStep", &json!({}));
+            let step = crate::test_host::sync_step_proto(&self.host, &mut self.state);
+            self.record_ws_frame(&step);
             if !self.answer_all(step) {
                 let sent = self.server.requests[before..].iter();
                 return sent
@@ -330,14 +360,26 @@ impl World {
     }
 
     /// Answers the request in `step` and each that follows. Returns whether there was one.
-    fn answer_all(&mut self, mut step: Value) -> bool {
+    fn answer_all(&mut self, mut step: tearleads_proto::engine::v1::SyncStatus) -> bool {
         let mut was_asked = false;
-        while let Some((id, _, url, body)) = find_http_effect(&step) {
+        while let Some((id, _, url, body)) = find_proto_http(&step) {
             was_asked = true;
             let (status, answer) = self.server.answer(&url, &body);
-            step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
-            let mut effects = step["effects"].as_array().into_iter().flatten();
-            if effects.any(|effect| has_slice(effect, "explorer")) {
+            step = deliver_http_json_proto(
+                &self.host,
+                &mut self.state,
+                id,
+                u32::from(status),
+                &answer,
+            );
+            self.record_ws_frame(&step);
+            if step.effects.iter().any(|eff| {
+                matches!(
+                    &eff.effect,
+                    Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
+                        if s.slice_keys.iter().any(|k| k == "explorer")
+                )
+            }) {
                 self.shown_after
                     .extend(self.server.requests.last().cloned());
             }
@@ -416,11 +458,6 @@ impl World {
         assert_eq!(state, (DENIED, Some("move_access_denied")));
         assert!(intent.last_error.is_some_and(|reason| !reason.is_empty()));
     }
-}
-
-fn has_slice(effect: &Value, slice: &str) -> bool {
-    let mut slices = effect["sliceKeys"].as_array().into_iter().flatten();
-    slices.any(|key| key == slice)
 }
 
 pub(crate) fn sent(folder: &str) -> String {

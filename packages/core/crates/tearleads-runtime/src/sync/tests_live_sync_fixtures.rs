@@ -21,7 +21,7 @@ use tearleads_engine::sync::crypto_dek_wrap::{
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, ContainerMutationAuthor, UserEncryptionTarget,
+    AccessEventSignInput, ContainerMutationAuthor, DocumentProjectionWire, UserEncryptionTarget,
     derive_document_link_set_manifest_from_state, sign_access_event,
     verify_document_writer_projection,
 };
@@ -30,8 +30,8 @@ use tearleads_engine::sync::projections_wire::{
     decode_document_writer_projections_batch, to_served_access_manifest_bundle,
 };
 use tearleads_proto::engine::v1::{
-    SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncInstallCredentialsRequest,
-    SyncUserEncryptionTarget,
+    SyncAuthorCredentials, SyncCallerUnwrapKeys, SyncInstallCredentialsRequest, SyncStatus,
+    SyncTrustedSignerPublicKey, SyncUserEncryptionTarget,
 };
 use zeroize::Zeroizing;
 
@@ -39,10 +39,7 @@ use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::ORG_ID;
 use crate::test_host::NativeCallbackHost;
-pub(crate) use crate::test_host::{
-    call_state_ok_result as call_ok, call_state_raw as call_cmd,
-    deliver_json_result as deliver_http_json,
-};
+pub(crate) use crate::test_host::{deliver_json_result as deliver_http_json, sync_step_json};
 
 /// Adds the key that `author` signs with to the trusted ones.
 pub(crate) fn trust_author(signers: &mut WriterKeyMap, author: &ContainerMutationAuthor) {
@@ -92,6 +89,39 @@ impl LiveActor {
         }
     }
 
+    pub(crate) fn proto_author(&self) -> SyncAuthorCredentials {
+        let mut creds = SyncAuthorCredentials::default();
+        self.author
+            .organization_id
+            .clone_into(&mut creds.organization_id);
+        self.author
+            .signer_user_id
+            .clone_into(&mut creds.signer_user_id);
+        creds.signer_device_id = Some(self.author.signer_device_id.clone());
+        creds.signer_public_key = Some(self.author.signer_public_key.clone());
+        creds.signer_secret_key = Some(self.author.signer_secret_key.as_slice().to_vec());
+        creds
+    }
+
+    pub(crate) fn trusted_signer_proto(&self) -> SyncTrustedSignerPublicKey {
+        SyncTrustedSignerPublicKey {
+            user_id: self.author.signer_user_id.clone(),
+            device_id: self.author.signer_device_id.clone(),
+            key_fingerprint: self.signer_fp.clone(),
+            public_key: self.author.signer_public_key.clone(),
+        }
+    }
+
+    pub(crate) fn install_creds(
+        &self,
+        host: &NativeCallbackHost,
+        state: &mut WasmEngineState,
+        runtime_peer_seed: &str,
+    ) -> SyncStatus {
+        let req = self.credentials_proto(runtime_peer_seed);
+        crate::test_host::sync_install_credentials_proto(host, state, &req)
+    }
+
     pub(crate) fn credentials_json(&self, runtime_peer_seed: &str) -> Value {
         let mut user_sks = serde_json::Map::new();
         user_sks.insert(
@@ -127,16 +157,7 @@ impl LiveActor {
         let mut user_sks = HashMap::new();
         let _ = user_sks.insert(self.target.key_fingerprint.clone(), self.kem_sk.to_vec());
         let mut req = SyncInstallCredentialsRequest::default();
-        req.author = Some(SyncAuthorCredentials {
-            organization_id: self.author.organization_id.clone(),
-            signer_user_id: self.author.signer_user_id.clone(),
-            signer_device_id: Some(self.author.signer_device_id.clone()),
-            use_enrolled_device_signer: false,
-            signer_public_key: Some(self.author.signer_public_key.clone()),
-            signer_secret_key: Some(self.author.signer_secret_key.to_vec()),
-            use_open_root_identity: false,
-            root_signing_key_fingerprint: None,
-        });
+        req.author = Some(self.proto_author());
         req.caller_keys = Some(SyncCallerUnwrapKeys {
             user_secret_keys_by_fingerprint: user_sks,
             group_secret_keys_by_epoch_id: HashMap::new(),
@@ -208,7 +229,7 @@ fn verify_doc_projection_fixture(
     let mut signers = ctr.signers.clone();
     trust_author(&mut signers, &actor.author);
     verify_document_writer_projection(
-        decoded_proj,
+        DocumentProjectionWire::from_wire(decoded_proj),
         &signers,
         &tearleads_core::canonical::StringMap::new(),
     )
@@ -454,75 +475,10 @@ pub(crate) fn install_credentials_with_foreign_signer(
     foreign: &LiveActor,
     runtime_seed: &str,
 ) {
-    let mut creds = actor.credentials_json(runtime_seed);
-    creds["signerPublicKeys"] = json!([{
-        "userId": foreign.author.signer_user_id,
-        "deviceId": foreign.author.signer_device_id,
-        "keyFingerprint": foreign.signer_fp,
-        "publicKeyBase64": encode_canonical_base64(&foreign.author.signer_public_key),
-    }]);
-    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+    let mut creds = actor.credentials_proto(runtime_seed);
+    creds
+        .signer_public_keys
+        .push(foreign.trusted_signer_proto());
+    let _ = crate::test_host::sync_install_credentials_proto(host, state, &creds);
     know_founder(host, ORG_ID, &foreign.author.signer_user_id);
-}
-
-pub(crate) fn send_known_containers_ack(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    send_text: &str,
-) -> Value {
-    let decl: Value = serde_json::from_str(send_text).unwrap();
-    let ack = json!({
-        "type": "known_containers_ack",
-        "declarationId": decl["declarationId"],
-        "containerIds": decl["containerIds"],
-    });
-    call_ok(
-        host,
-        state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
-    )
-}
-
-pub(crate) fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    let find_ws = |v: &Value| {
-        v["effects"].as_array().unwrap().iter().find_map(|e| {
-            (e["type"] == "sendWebSocket")
-                .then(|| e["text"].as_str().map(str::to_owned))
-                .flatten()
-        })
-    };
-    let _ = call_ok(host, state, "syncRequestCrawl", &json!({}));
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
-    let ticket_req = step["effects"].as_array().unwrap().iter().find_map(|e| {
-        let is_ticket = e["type"] == "sendHttp"
-            && e["url"]
-                .as_str()
-                .is_some_and(|u| u.contains("/auth/ws-ticket"));
-        is_ticket.then(|| e["requestId"].as_u64()).flatten()
-    });
-    if let Some(req_id) = ticket_req {
-        step = deliver_http_json(host, state, req_id, 200, &json!({ "ticket": "ws-t1" }));
-    }
-    let open = call_ok(host, state, "syncOnWsOpen", &json!({}));
-    let send_text = if let Some(t) = find_ws(&open) {
-        t
-    } else {
-        let crawl_id = open["pendingHttpRequestId"]
-            .as_u64()
-            .or_else(|| step["pendingHttpRequestId"].as_u64())
-            .unwrap_or_else(|| panic!("no crawl http: open={open} step={step}"));
-        let done = deliver_http_json(
-            host,
-            state,
-            crawl_id,
-            200,
-            &json!({ "results": [{
-                "laneId": "root",
-                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
-            }] }),
-        );
-        find_ws(&done).unwrap_or_else(|| panic!("no sendWebSocket: done={done} open={open}"))
-    };
-    send_known_containers_ack(host, state, &send_text)
 }

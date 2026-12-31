@@ -7,8 +7,6 @@ pub(crate) mod commands_remote_recover_attachments;
 pub(crate) mod commands_remote_reset;
 pub(crate) mod commands_remote_stepped_read;
 pub(crate) mod commands_remote_tape_step;
-#[cfg(test)]
-pub(crate) mod commands_remote_test_json;
 pub(crate) mod proto_remote;
 pub(crate) mod remote_operations;
 pub(crate) mod remote_secrets;

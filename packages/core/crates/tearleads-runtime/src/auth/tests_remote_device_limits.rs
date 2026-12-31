@@ -204,7 +204,7 @@ fn past_the_limit_of_devices_the_offered_root_key_signs_for_an_active_device() {
     // The tablet was removed, so its root key opens nothing.
     tablet.expect_finds_removal(&mut server, &keys, &["removeDevice"], &phone_id);
 
-    let (_, result) = laptop.ask(&mut server, &keys, root_key, "removeDevice", &phone_id);
+    let (_, result) = laptop.ask(&mut server, &keys, Offer::Root, "removeDevice", &phone_id);
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(last_signer(&server), Value::Null);
 }

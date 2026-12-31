@@ -1,6 +1,5 @@
 //! A note that a backup calls new, although the server has it already.
 
-use serde_json::json;
 use tearleads_client::repos::documents::{
     get_document, get_document_projection, record_document_create_target,
 };
@@ -8,9 +7,9 @@ use tearleads_client::repos::intents::{LocalIntentLane, list_all_local_intents};
 use tearleads_engine::backup::database::{read_backup_database, restore_backup_database};
 
 use super::{
-    HostStoragePort, NativeCallbackHost, ORG_ID, ROOT_ID, assert_adopted, call_ok,
-    deliver_http_json, drive_conflicted_doc_create, find_http_effect, know_founder, seed_local_doc,
-    setup_misplaced_own_create, wrap_container_projection_batch,
+    HostStoragePort, NativeCallbackHost, ORG_ID, ROOT_ID, assert_adopted, deliver_http_json,
+    drive_conflicted_doc_create, find_http_effect, know_founder, seed_local_doc,
+    setup_misplaced_own_create, sync_step_json, wrap_container_projection_batch,
 };
 use crate::remote::tests_remote_mutations_fixtures::build_doc_create_ack;
 
@@ -84,7 +83,7 @@ fn a_new_note_out_of_a_backup_is_marked_until_the_server_has_it() {
     let (host, mut state, _, root_proj, _) = setup_misplaced_own_create(BIRTH_ID, LOCAL_ID, SEED);
     restore_onto_itself(&host);
     seed_local_doc(&host, &mut state, LOCAL_ID, "Typed after the restore");
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (id, ..) = find_http_effect(&step).unwrap();
     let folder = wrap_container_projection_batch(&root_proj, ROOT_ID);
     let step = deliver_http_json(&host, &mut state, id, 200, &folder);

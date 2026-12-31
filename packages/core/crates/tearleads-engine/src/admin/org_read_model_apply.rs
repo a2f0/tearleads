@@ -1,6 +1,5 @@
 //! Local SQLite persistence and snapshot readers for the organization read model.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::org_read_model::{
@@ -11,7 +10,7 @@ use tearleads_client::repos::org_read_model::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::org_read_model::{OrgReadModelSnapshot, ParsedOrgReadModelPage};
-use super::org_read_model_parse::parse_org_read_model_page;
+use super::org_read_model_parse::OrgReadModelPageWire;
 use crate::sync::SyncError;
 
 /// Applies a founding full read-model snapshot returned alongside a
@@ -27,10 +26,10 @@ pub fn apply_provisioned_read_model_snapshot<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
     requester_user_id: &str,
-    snapshot_json: &Value,
+    snapshot: OrgReadModelPageWire<'_>,
     now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Ok(page) = parse_org_read_model_page(snapshot_json, organization_id) else {
+    let Ok(page) = snapshot.parse(organization_id) else {
         return Ok(false);
     };
     if page.mode != OrgReadModelMode::Snapshot || page.has_more {
@@ -60,10 +59,10 @@ pub fn apply_committed_read_model_delta<S: StoragePort + ?Sized>(
     organization_id: &str,
     requester_user_id: &str,
     requested_cursor: &str,
-    delta_json: &Value,
+    delta: OrgReadModelPageWire<'_>,
     now_iso: &str,
 ) -> Result<Option<OrgReadModelSnapshot>, SyncError> {
-    let Ok(page) = parse_org_read_model_page(delta_json, organization_id) else {
+    let Ok(page) = delta.parse(organization_id) else {
         return Ok(None);
     };
     if page.mode != OrgReadModelMode::Delta {
@@ -269,6 +268,7 @@ pub(super) fn build_apply_input<S: StoragePort + ?Sized>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use serde_json::Value;
     use tearleads_client::repos::checkpoints::{
         advance_principal_policy_checkpoint, pin_principal_policy_owner,
     };
@@ -382,17 +382,37 @@ mod tests {
             "lanes": {},
         });
         assert!(
-            !apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &delta, now).unwrap()
+            !apply_provisioned_read_model_snapshot(
+                &mut db,
+                org_id,
+                user_id,
+                OrgReadModelPageWire::from_wire(&delta),
+                now,
+            )
+            .unwrap()
         );
         assert!(
-            !apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &Value::Null, now)
-                .unwrap()
+            !apply_provisioned_read_model_snapshot(
+                &mut db,
+                org_id,
+                user_id,
+                OrgReadModelPageWire::from_wire(&Value::Null),
+                now,
+            )
+            .unwrap()
         );
 
         // Valid snapshot persists cursor and read-model state.
         let snap = sample_snapshot(org_id, user_id, &hash_a);
         assert!(
-            apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &snap, now).unwrap()
+            apply_provisioned_read_model_snapshot(
+                &mut db,
+                org_id,
+                user_id,
+                OrgReadModelPageWire::from_wire(&snap),
+                now,
+            )
+            .unwrap()
         );
         let state = load_org_read_model_state(&mut db, org_id).unwrap().unwrap();
         assert_eq!(state.cursor, "cursor-v1");
@@ -411,8 +431,14 @@ mod tests {
         )
         .unwrap();
         let bad_snap = sample_snapshot(org_id, user_id, &hash_e);
-        let err = apply_provisioned_read_model_snapshot(&mut db, org_id, user_id, &bad_snap, now)
-            .unwrap_err();
+        let err = apply_provisioned_read_model_snapshot(
+            &mut db,
+            org_id,
+            user_id,
+            OrgReadModelPageWire::from_wire(&bad_snap),
+            now,
+        )
+        .unwrap_err();
         assert!(
             matches!(err, SyncError::Keying(_)),
             "expected keying refusal, got {err:?}"

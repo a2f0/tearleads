@@ -17,7 +17,6 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::sync::tests_owed_reads::seed_read_name;
 use crate::test_host::NativeCallbackHost;
 
@@ -117,8 +116,7 @@ fn refuted_role_parent_crawl_and_held_doc_release_recover_on_restart() {
         .unwrap();
     seed_held_doc(&host);
 
-    let credentials = actor.credentials_json(RUNTIME_SEED);
-    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &credentials);
+    let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     assert_eq!(
         get_document_projection(&mut storage, "held-doc")
             .unwrap()

@@ -8,51 +8,81 @@ use tearleads_client::repos::documents::find_document_by_server_id;
 use super::{DocumentLinkSetOp, DocumentLinkSetOutcome, PreparedLinkSetSubmission};
 use crate::sync::SyncError;
 use crate::sync::document_write::random_uuid_v4;
-use crate::sync::documents::document_link_set_bundle::ParsedDocLinkState;
+use crate::sync::documents::document_link_set_load::VerifiedLinkSetDocument;
+use crate::sync::documents::document_link_set_parse::{
+    ParsedDocLinkState, ParsedLinkSetRewindBundle, doc_content_key_bundle,
+};
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::held_placements::store_own_link_set;
+use crate::sync::held_placements::{VerifiedDocumentHeadRef, store_own_link_set};
+use crate::sync::ids::{ContainerId, DocumentId, ManifestHash};
 use crate::sync::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::step_recipient_refresh::MutationPorts;
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
-    audit_pinned_content_key_rewind, cached_projection_lags_pin, load_pinned_content_key_bundle,
-    persist_content_key_bundle_if_current_or_newer, persist_healed_content_key_bundle,
-    read_bundle_epoch_u32, record_rewind_evidence,
+    RewindAuditTarget, RewindEvidence, audit_pinned_content_key_rewind, cached_projection_lags_pin,
+    load_pinned_content_key_bundle, persist_content_key_bundle_if_current_or_newer,
+    persist_healed_content_key_bundle, read_bundle_epoch_u32, record_rewind_evidence,
 };
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct LinkSetEventInput<'a> {
+    pub(super) document_id: DocumentId<'a>,
+    pub(super) op: DocumentLinkSetOp,
+    pub(super) parsed: &'a ParsedDocLinkState<'a>,
+    pub(super) target_wrap: &'a VerifiedDocWrapTarget,
+    pub(super) auth_hashes: &'a [String],
+    pub(super) next_linked_ids: &'a [String],
+    pub(super) now_iso: &'a str,
+}
+
+pub(super) struct LinkSetPinCheck<'a> {
+    pub(super) api_origin: &'a str,
+    pub(super) app_kind: &'a str,
+    pub(super) document_id: DocumentId<'a>,
+    pub(super) doc_from_cache: bool,
+    pub(super) now_iso: &'a str,
+}
+
+pub(in crate::sync) struct UpdatedDocProjectionInput<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) target_container_id: ContainerId<'a>,
+    pub(in crate::sync) op: DocumentLinkSetOp,
+    pub(in crate::sync) next_manifest_hash: ManifestHash<'a>,
+    pub(in crate::sync) next_targets: &'a [VerifiedDocWrapTarget],
+}
+
+pub(in crate::sync::documents) struct SignedLinkSetEvent {
+    pub(in crate::sync::documents) body: Value,
+    pub(in crate::sync::documents) signed_event: Value,
+    pub(in crate::sync::documents) next_manifest_hash: String,
+    pub(in crate::sync::documents) next_manifest_bundle: Value,
+}
+
 pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
     exec: &DefaultSyncLaneExecutor,
     rng: &mut R,
-    document_id: &str,
-    op: DocumentLinkSetOp,
-    parsed: &ParsedDocLinkState<'_>,
-    target_wrap: &VerifiedDocWrapTarget,
-    target_path_refs: &[Value],
-    auth_hashes: &[String],
-    blob_rewraps: &[Value],
-    next_linked_ids: &[String],
-    now_iso: &str,
-) -> Result<(Value, Value, String, Value), SyncError> {
-    let event_type = match op {
+    input: &LinkSetEventInput<'_>,
+    target_dep_hashes: &[String],
+    blob_rewraps: Value,
+) -> Result<SignedLinkSetEvent, SyncError> {
+    let document_id = input.document_id.as_str();
+    let event_type = match input.op {
         DocumentLinkSetOp::Link => "document.link",
         DocumentLinkSetOp::Unlink => "document.unlink",
     };
     let mut dep_hashes =
-        tearleads_core::canonical::StringSet::from_iter(auth_hashes.iter().cloned());
-    for r in target_path_refs {
-        if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
-            dep_hashes.insert(mh.to_owned());
-        }
+        tearleads_core::canonical::StringSet::from_iter(input.auth_hashes.iter().cloned());
+    for mh in target_dep_hashes {
+        let _ = dep_hashes.insert(mh.clone());
     }
     let dep_hash_vec: Vec<String> = dep_hashes.into_iter().collect();
     let body = crate::json_obj! {
         "blobRewraps": blob_rewraps,
         "eventType": event_type,
-        "containerId": &target_wrap.id,
-        "containerManifestHash": &target_wrap.manifest_hash,
+        "containerId": &input.target_wrap.id,
+        "containerManifestHash": &input.target_wrap.manifest_hash,
     };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
@@ -60,24 +90,24 @@ pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
         &AccessEventSignInput {
             object_kind: "document",
             object_id: document_id,
-            organization_id: &parsed.org_id,
+            organization_id: input.parsed.org_id,
             event_type,
-            previous_manifest_hash: Some(parsed.prev_manifest_hash),
+            previous_manifest_hash: Some(input.parsed.prev_manifest_hash),
             dependency_manifest_hashes: &dep_hash_vec,
             body: &body,
             event_id: &event_id,
-            signed_at: now_iso,
+            signed_at: input.now_iso,
         },
         exec.author(),
     )?;
     let next_manifest_state = crate::json_obj! {
         "version": 1,
         "documentId": document_id,
-        "organizationId": &parsed.org_id,
-        "epoch": parsed.prev_epoch_u64.saturating_add(1),
-        "previousManifestHash": parsed.prev_manifest_hash,
+        "organizationId": input.parsed.org_id,
+        "epoch": input.parsed.prev_manifest_epoch.get().saturating_add(1),
+        "previousManifestHash": input.parsed.prev_manifest_hash,
         "eventHash": &signed.event_hash,
-        "linkedContainerIds": next_linked_ids,
+        "linkedContainerIds": input.next_linked_ids,
     };
     let derived = derive_document_link_set_manifest_from_state(&next_manifest_state)?;
     let next_manifest_bundle = crate::json_obj! {
@@ -90,44 +120,43 @@ pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
         "manifestHash": &derived.manifest_hash,
         "state": derived.state,
     };
-    Ok((
+    Ok(SignedLinkSetEvent {
         body,
-        signed.event,
-        derived.manifest_hash,
+        signed_event: signed.event,
+        next_manifest_hash: derived.manifest_hash,
         next_manifest_bundle,
-    ))
+    })
 }
 
 /// Checks local content-key epoch invariants before preparing a link-set mutation.
 /// Returns `Ok(true)` when a cached projection lags behind the local epoch and
 /// should be refetched live before mutating or auditing a rewind.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn check_link_set_pin_before_submit<S: StoragePort + ?Sized>(
     storage: &mut S,
-    api_origin: &str,
-    app_kind: &str,
-    document_id: &str,
-    doc_projection: &Value,
-    doc_from_cache: bool,
+    check: &LinkSetPinCheck<'_>,
+    doc_projection: &VerifiedLinkSetDocument,
     rewind_audited: &mut bool,
-    now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
+    let document_id = check.document_id.as_str();
+    let Some(doc) = find_document_by_server_id(storage, check.app_kind, document_id)? else {
         return Ok(false);
     };
-    if doc_from_cache {
-        return cached_projection_lags_pin(storage, app_kind, &doc.local_id, doc_projection);
+    let doc_head = VerifiedDocumentHeadRef::from_verified(doc_projection.as_raw());
+    if check.doc_from_cache {
+        return cached_projection_lags_pin(storage, check.app_kind, &doc.local_id, doc_head);
     }
     if !*rewind_audited
         && audit_pinned_content_key_rewind(
             storage,
-            api_origin,
-            app_kind,
-            &doc.local_id,
-            document_id,
-            doc_projection,
+            &RewindAuditTarget {
+                api_origin: check.api_origin,
+                app_kind: check.app_kind,
+                local_id: &doc.local_id,
+                document_id,
+                doc_head,
+                now_iso: check.now_iso,
+            },
             None,
-            now_iso,
         )?
         .is_some()
     {
@@ -140,9 +169,9 @@ fn find_link_set_doc_bundle<'a, S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     document_id: &str,
-    primed_projection: &'a Value,
+    primed_projection: &'a VerifiedLinkSetDocument,
 ) -> Result<Option<(String, &'a Value)>, SyncError> {
-    let Some(bundle) = primed_projection.get("contentKeyBundle") else {
+    let Some(bundle) = doc_content_key_bundle(primed_projection.as_raw()) else {
         return Ok(None);
     };
     let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
@@ -164,7 +193,7 @@ pub fn record_link_set_rewind_for_document<S: StoragePort + ?Sized>(
     api_origin: &str,
     app_kind: &str,
     document_id: &str,
-    bundle: &Value,
+    bundle: ParsedLinkSetRewindBundle<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
@@ -176,36 +205,18 @@ pub fn record_link_set_rewind_for_document<S: StoragePort + ?Sized>(
     let Some(pinned_epoch) = read_bundle_epoch_u32(&stored) else {
         return Ok(());
     };
-    let Some(server_epoch) = bundle
-        .pointer("/predecessorBridge/predecessorEpoch")
-        .and_then(Value::as_u64)
-        .and_then(|e| u32::try_from(e).ok())
-        .filter(|&e| e >= 1)
-        .or_else(|| {
-            read_bundle_epoch_u32(bundle)
-                .and_then(|ep| ep.checked_sub(1))
-                .filter(|&ep| ep >= 1)
-        })
-    else {
-        return Ok(());
-    };
-    if pinned_epoch > server_epoch {
-        let org_id = bundle
-            .pointer("/signedBundle/organizationId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let prev_comm = bundle
-            .pointer("/predecessorBridge/predecessorCommitment")
-            .and_then(Value::as_str);
+    if pinned_epoch > bundle.server_epoch {
         record_rewind_evidence(
             storage,
-            api_origin,
-            document_id,
-            org_id,
-            pinned_epoch,
-            server_epoch,
-            prev_comm,
-            now_iso,
+            &RewindEvidence {
+                api_origin,
+                document_id,
+                organization_id: bundle.org_id.map(str::to_owned),
+                expected_epoch: pinned_epoch,
+                server_epoch: bundle.server_epoch,
+                server_comm: bundle.prev_commitment,
+                now_iso,
+            },
         )?;
     }
     Ok(())
@@ -215,7 +226,7 @@ pub(super) fn commit_link_set_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     document_id: &str,
-    primed_projection: &Value,
+    primed_projection: &VerifiedLinkSetDocument,
     rotated: bool,
 ) -> Result<(), SyncError> {
     let Some((local_id, bundle)) =
@@ -223,11 +234,16 @@ pub(super) fn commit_link_set_pin<S: StoragePort + ?Sized>(
     else {
         return Ok(());
     };
+    let bundle_wire = ContentKeyBundleWire::from_wire(bundle);
     if rotated {
-        persist_healed_content_key_bundle(storage, app_kind, &local_id, bundle)
+        persist_healed_content_key_bundle(storage, app_kind, &local_id, bundle_wire)
     } else {
-        let _ =
-            persist_content_key_bundle_if_current_or_newer(storage, app_kind, &local_id, bundle)?;
+        let _ = persist_content_key_bundle_if_current_or_newer(
+            storage,
+            app_kind,
+            &local_id,
+            bundle_wire,
+        )?;
         Ok(())
     }
 }
@@ -255,7 +271,7 @@ where
         &app_kind,
         document_id,
         &sub.next_linked_ids,
-        &sub.primed_projection,
+        VerifiedDocumentHeadRef::from_verified(sub.primed_projection.as_raw()),
         now_iso,
     )?;
     commit_link_set_pin(
@@ -269,7 +285,7 @@ where
     ports.exec.note_trust_commit();
     ports
         .exec
-        .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection);
+        .prime_verified_doc_projection(document_id.to_owned(), sub.primed_projection.into_value());
     Ok(DocumentLinkSetOutcome {
         document_id: document_id.to_owned(),
         linked_container_ids: sub.next_linked_ids,
@@ -290,8 +306,8 @@ mod tests {
     };
     use crate::test_support::{TempTestDir, open_chacha_db, seed_document_stub};
 
-    fn proj(epoch: u32, comm: &str) -> Value {
-        json!({
+    fn proj(epoch: u32, comm: &str) -> VerifiedLinkSetDocument {
+        VerifiedLinkSetDocument::from_verified_for_test(json!({
             "documentManifest": {
                 "state": {
                     "organizationId": "org-1",
@@ -302,7 +318,7 @@ mod tests {
                 "contentKeyEpoch": epoch,
                 "contentKeyCommitment": comm,
             },
-        })
+        }))
     }
 
     #[test]
@@ -323,13 +339,15 @@ mod tests {
         assert!(
             !check_link_set_pin_before_submit(
                 &mut db,
-                origin,
-                "documents",
-                "doc-1",
+                &super::LinkSetPinCheck {
+                    api_origin: origin,
+                    app_kind: "documents",
+                    document_id: super::DocumentId::new("doc-1"),
+                    doc_from_cache: false,
+                    now_iso: now,
+                },
                 &replacement,
-                false,
                 &mut rewind_audited,
-                now,
             )
             .unwrap()
         );
@@ -337,7 +355,7 @@ mod tests {
         commit_link_set_pin(&mut db, "documents", "doc-1", &replacement, false).unwrap();
         assert_eq!(
             load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
-            Some(replacement["contentKeyBundle"].clone())
+            Some(replacement.as_raw()["contentKeyBundle"].clone())
         );
         assert_eq!(list_security_incidents(&mut db, 10).unwrap().len(), 0);
 
@@ -346,13 +364,15 @@ mod tests {
         assert!(
             check_link_set_pin_before_submit(
                 &mut db,
-                origin,
-                "documents",
-                "doc-1",
+                &super::LinkSetPinCheck {
+                    api_origin: origin,
+                    app_kind: "documents",
+                    document_id: super::DocumentId::new("doc-1"),
+                    doc_from_cache: true,
+                    now_iso: now,
+                },
                 &rewound,
-                true,
                 &mut rewind_audited,
-                now,
             )
             .unwrap()
         );
@@ -364,13 +384,15 @@ mod tests {
         assert!(
             !check_link_set_pin_before_submit(
                 &mut db,
-                origin,
-                "documents",
-                "doc-1",
+                &super::LinkSetPinCheck {
+                    api_origin: origin,
+                    app_kind: "documents",
+                    document_id: super::DocumentId::new("doc-1"),
+                    doc_from_cache: false,
+                    now_iso: now,
+                },
                 &rewound,
-                false,
                 &mut rewind_audited,
-                now,
             )
             .unwrap()
         );
@@ -379,7 +401,7 @@ mod tests {
         commit_link_set_pin(&mut db, "documents", "doc-1", &rotated_2, true).unwrap();
         assert_eq!(
             load_pinned_content_key_bundle(&mut db, "documents", "loc-1").unwrap(),
-            Some(rotated_2["contentKeyBundle"].clone())
+            Some(rotated_2.as_raw()["contentKeyBundle"].clone())
         );
         let incidents = list_security_incidents(&mut db, 10).unwrap();
         assert_eq!(incidents.len(), 1);

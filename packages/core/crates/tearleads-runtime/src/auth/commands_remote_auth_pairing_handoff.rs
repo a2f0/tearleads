@@ -19,8 +19,21 @@ use tearleads_engine::auth::device_pairing::{
 use tearleads_engine::sync::{SyncError, artifact_from_json, hex_lower};
 use zeroize::Zeroizing;
 
-use crate::commands::req_str;
 use crate::remote::remote_tape::{req_b64_bytes, req_b64_secret};
+
+#[inline(never)]
+fn req_str<'a>(params: &'a Value, field: &str) -> Result<&'a str, (&'static str, String)> {
+    params
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                "invalid_params",
+                format!("missing required non-empty string field '{field}'"),
+            )
+        })
+}
 
 pub(crate) fn encode_approved_pairing_handoff(
     session: &InitiatorPairingSession,
@@ -207,16 +220,4 @@ pub(crate) fn parse_pairing_handoff_value(
         sas_code: req_str(raw, "sasCode")?.to_owned(),
         expires_at: req_str(raw, "expiresAt")?.to_owned(),
     })
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_optional_pairing_handoff(
-    params: &Value,
-    expected_pairing_id: &str,
-) -> Result<Option<InitiatorPairingSession>, (&'static str, String)> {
-    let Some(raw) = params.get("pairingSessionHandoff").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    parse_pairing_handoff_value(raw, expected_pairing_id).map(Some)
 }

@@ -16,8 +16,9 @@ use crate::sync::runner::executor_peer_warmup::{
 use crate::sync::trust::device_chain::{
     FetchedDeviceChainPages, MAX_DEVICE_CHAIN_PAGES, SyncUserDeviceChainParams,
     SyncedUserDeviceChain, device_chain_page_path, finalize_device_chain_sync,
-    parse_device_chain_page,
 };
+pub(crate) use crate::sync::trust::parse::device_chain_parse::DeviceChainPageWire;
+use crate::sync::trust::parse::device_chain_parse::parse_device_chain_page;
 use crate::sync::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
 
 /// Trust scope of a resolved user root identity pin.
@@ -185,7 +186,7 @@ impl DeviceChainPager {
     }
 
     /// Adds a page, and returns whether it was the last.
-    pub(crate) fn add_page(&mut self, page: &Value) -> Result<bool, SyncError> {
+    pub(crate) fn add_page(&mut self, page: DeviceChainPageWire<'_>) -> Result<bool, SyncError> {
         let (after_version, head_version, head_hash, done) =
             parse_device_chain_page(page, self.after_version, &mut self.fetched.links)?;
         self.after_version = after_version;
@@ -420,7 +421,8 @@ impl DeviceChainSyncStep {
             let prep = self.prepare(storage, api_origin)?;
             return Ok(VerifiedReadProgress::Get(self.begin(prep)));
         };
-        if !pager.add_page(&take_read_response(incoming)?)? {
+        let response = take_read_response(incoming)?;
+        if !pager.add_page(DeviceChainPageWire::from_wire(&response))? {
             let path = pager.path();
             self.pages = Some((prep, pager));
             return Ok(VerifiedReadProgress::Get(path));

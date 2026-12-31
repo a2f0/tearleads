@@ -33,7 +33,7 @@ use crate::sync::tests_live_sync::{
     setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -120,12 +120,13 @@ impl Check {
     }
 
     fn save_note(&mut self, container_id: &str, organization_id: &str) {
-        let note = json!({
-            "localId": NOTE, "containerId": container_id, "organizationId": organization_id,
-            "documentKind": "note", "title": "note", "text": "note", "userId": USER_ID,
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = call_ok(&self.host, &mut self.state, "saveDocument", &note);
+        crate::test_host::save_user_note_proto(
+            &self.host,
+            &mut self.state,
+            NOTE,
+            (Some(container_id), Some(organization_id)),
+            (RUNTIME_SEED, USER_ID, "note"),
+        );
     }
 
     /// The server's id of the note, which it has once it is uploaded.
@@ -177,7 +178,7 @@ impl Check {
                 step = deliver_http_json(&self.host, &mut self.state, id, status, answer);
             }
             self.host.advance_ms(5_000);
-            step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+            step = sync_step_json(&self.host, &mut self.state);
         }
         asked
     }
@@ -203,24 +204,26 @@ fn a_policy_that_cannot_be_read_leaves_the_root_to_be_checked_again() {
             let asked = answer_projection(&check.host, &mut check.state, &step, 200, &root);
             let (id, _, url, _) = find_http_effect(&asked).expect(&case);
             assert!(url.contains(&format!("/principals/group/{GROUP_ID}/policy")));
-            let _ = match status {
+            match status {
                 Some(status) => {
                     let refusal = json!({ "error": "not now" });
-                    deliver_http_json(&check.host, &mut check.state, id, status, &refusal)
+                    let _ = deliver_http_json(&check.host, &mut check.state, id, status, &refusal);
                 }
-                None => call_ok(
-                    &check.host,
-                    &mut check.state,
-                    "syncDeliverHttpError",
-                    &json!({ "requestId": id, "message": "Failed to fetch" }),
-                ),
-            };
+                None => {
+                    let _ = crate::test_host::sync_deliver_http_error_proto(
+                        &check.host,
+                        &mut check.state,
+                        id,
+                        "Failed to fetch",
+                    );
+                }
+            }
             assert_eq!(check.known_root(), None, "{case}");
             assert_eq!(root_incidents(&check.host).len(), 0, "{case}");
 
             // Nobody signs in, restarts or switches.
             check.host.advance_ms(60_000);
-            let again = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+            let again = sync_step_json(&check.host, &mut check.state);
             let plain = root_batch(
                 &check.host,
                 check.organization_id,
@@ -387,12 +390,12 @@ fn edits_of_a_known_note_go_out_while_the_users_own_root_keeps_failing() {
 
         assert_eq!(check.known_root(), None, "{text}");
         assert_eq!(check.note_on_server(), None, "{text}: the new note waits");
-        let status = call_ok(&check.host, &mut check.state, "syncStatus", &json!({}));
-        let failure = &status["lastLaneErrors"]["struct:intents"];
-        assert!(failure.to_string().contains("503"), "{text}: {status}");
+        let status = crate::test_host::sync_status_proto(&check.host, &mut check.state);
+        let failure = status.last_lane_errors.get("struct:intents").unwrap();
+        assert!(failure.contains("503"), "{text}: {status:?}");
         // The check is due again.
         check.host.advance_ms(60_000);
-        step = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+        step = sync_step_json(&check.host, &mut check.state);
     }
 }
 
@@ -430,14 +433,15 @@ fn a_session_refresh_wakes_a_backed_off_listed_root_check() {
     let _ = answer_projection(&check.host, &mut check.state, &step, 403, &refused);
     assert_eq!(selected_root(&check.host, &check.state), None);
 
-    let session = json!({
-        "userId": USER_ID,
-        "token": "bearer-live-2",
-        "issuedAtMs": check.host.now_ms(),
-        "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": check.host.now_ms() },
-    });
-    let _ = call_ok(&check.host, &mut check.state, "syncSetSession", &session);
-    let resumed = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+    let _ = crate::test_host::sync_set_session_proto(
+        &check.host,
+        &mut check.state,
+        USER_ID,
+        "bearer-live-2",
+        check.host.now_ms(),
+        Some("ws-live-2"),
+    );
+    let resumed = sync_step_json(&check.host, &mut check.state);
     let (_, _, url, body) = find_http_effect(&resumed).expect("woken without waiting");
     assert!(
         url.contains("/containers/writer-projections/query"),

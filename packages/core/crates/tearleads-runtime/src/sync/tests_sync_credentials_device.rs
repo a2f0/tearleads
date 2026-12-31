@@ -1,9 +1,13 @@
 //! Installing live sync credentials, by what the install has stored of its device.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_proto::engine::v1::{
+    SyncAuthorCredentials, SyncInstallCredentialsRequest, SyncInstallCredentialsResponse,
+};
+use tearleads_proto::v1::ErrorResponse;
 
 use crate::auth::tests_remote_org_removed_device::{
     create_organization, enrollment, go_live, remove_from_a_phone,
@@ -20,8 +24,9 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_remote_unanswered_recovery::{phrase_root_keys, start_recovery};
 use crate::session_state::WasmEngineState;
 use crate::sync::commands_sync_creds::refresh_live_executor_enrollment_keys;
-use crate::sync::tests_live_sync_fixtures::call_cmd;
-use crate::test_host::{NativeCallbackHost, save_test_device_enrollment};
+use crate::test_host::{
+    NativeCallbackHost, save_test_device_enrollment, sync_install_credentials_res_proto,
+};
 
 /// What the page calls this install as long as it signs with the root key.
 const ROOT_SIGNER: &str = "dev-test";
@@ -31,27 +36,26 @@ pub(crate) fn install_root_key(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     keys: &RootKeys,
-) -> Value {
+) -> Result<SyncInstallCredentialsResponse, ErrorResponse> {
     start_sync(host, state, TEST_USER_ID, ROOT_SIGNER, true);
     send_root_key(host, state, keys)
 }
 
-fn send_root_key(host: &NativeCallbackHost, state: &mut WasmEngineState, keys: &RootKeys) -> Value {
-    call_cmd(
-        host,
-        state,
-        "syncInstallCredentials",
-        &json!({
-            "author": {
-                "organizationId": "org-1",
-                "signerUserId": TEST_USER_ID,
-                "signerDeviceId": ROOT_SIGNER,
-                "signerPublicKeyBase64": keys.verify,
-                "signerSecretKeyBase64": keys.sign,
-            },
-            "runtimePeerSeed": "seed",
-        }),
-    )
+fn send_root_key(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    keys: &RootKeys,
+) -> Result<SyncInstallCredentialsResponse, ErrorResponse> {
+    let mut author = SyncAuthorCredentials::default();
+    "org-1".clone_into(&mut author.organization_id);
+    TEST_USER_ID.clone_into(&mut author.signer_user_id);
+    author.signer_device_id = Some(ROOT_SIGNER.to_owned());
+    author.signer_public_key = Some(decode_canonical_base64(&keys.verify).unwrap());
+    author.signer_secret_key = Some(decode_canonical_base64(&keys.sign).unwrap());
+    let mut req = SyncInstallCredentialsRequest::default();
+    req.author = Some(author);
+    "seed".clone_into(&mut req.runtime_peer_seed);
+    sync_install_credentials_res_proto(host, state, &req)
 }
 
 pub(crate) fn run_sql(host: &NativeCallbackHost, sql: &str) {
@@ -85,9 +89,11 @@ fn a_removed_device_does_not_go_on_with_the_root_key() {
     let keys = RootKeys::new();
     let (host, mut state) = removed_install(&mut server, &keys);
 
-    let refused = install_root_key(&host, &mut state, &keys);
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert_eq!(refused["code"], "device_removed", "{refused}");
+    let refused = install_root_key(&host, &mut state, &keys).unwrap_err();
+    assert!(
+        refused.message.starts_with("[device_removed]"),
+        "{refused:?}"
+    );
     assert!(!is_live(&state), "live sync holds no keys");
 }
 
@@ -95,11 +101,11 @@ fn a_removed_device_does_not_go_on_with_the_root_key() {
 #[test]
 fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
     let cases = [
-        ("status = 'removed'", "device_removed"),
+        ("status = 'removed'", "[device_removed]"),
         // An unfinished enrollment that takes the place of a removed device.
-        ("status = 'pending'", "enrollment_required"),
+        ("status = 'pending'", "[enrollment_required]"),
     ];
-    for (stored, code) in cases {
+    for (stored, tag) in cases {
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let keys = RootKeys::new();
         let (host, mut state) = enroll_root(&mut server, &keys);
@@ -109,8 +115,8 @@ fn live_sync_stops_as_the_root_key_is_offered_for_a_device_that_is_gone() {
             &format!("UPDATE \"user_device_enrollments\" SET {stored}"),
         );
         assert!(is_live(&state));
-        let refused = send_root_key(&host, &mut state, &keys);
-        assert_eq!(refused["code"], code, "{refused}");
+        let refused = send_root_key(&host, &mut state, &keys).unwrap_err();
+        assert!(refused.message.starts_with(tag), "{refused:?}");
         assert!(!is_live(&state), "live sync holds no keys");
     }
 }
@@ -155,8 +161,11 @@ fn a_removed_install_goes_live_once_its_unanswered_enrollment_is_finished() {
     let (_, put) = advance_to_device_state_put(&host, &mut state, &mut server, started, false);
     let _ = deliver_network_drop(&host, &mut state, put.id);
 
-    let refused = install_root_key(&host, &mut state, &keys);
-    assert_eq!(refused["code"], "enrollment_required", "{refused}");
+    let refused = install_root_key(&host, &mut state, &keys).unwrap_err();
+    assert!(
+        refused.message.starts_with("[enrollment_required]"),
+        "{refused:?}"
+    );
     assert!(!is_live(&state));
 
     enroll_device(&host, &mut state, &mut server, &keys);
@@ -185,12 +194,10 @@ fn a_removed_install_that_is_paired_again_goes_live() {
     let (host, mut state) = removed_install(&mut server, &keys);
     let (approver, mut approver_state) = enroll_root(&mut server, &keys);
 
-    let actor = json!({ "kind": "enrolledDevice" });
     let spec = PairingApprovalSpec {
-        root_verify_b64: &keys.verify,
-        root_encap_b64: &keys.encap,
+        keys: &keys,
         label: "Paired again",
-        actor,
+        use_root_actor: false,
     };
     pair_device(
         &host,
@@ -243,9 +250,11 @@ fn credentials_are_refused_until_the_stored_device_can_be_read() {
     ];
     for (broken, repaired) in cases {
         run_sql(&host, broken);
-        let refused = install_root_key(&host, &mut state, &keys);
-        assert_eq!(refused["ok"], false, "{broken}: {refused}");
-        assert_ne!(refused["code"], "device_removed", "{broken}: {refused}");
+        let refused = install_root_key(&host, &mut state, &keys).unwrap_err();
+        assert!(
+            !refused.message.starts_with("[device_removed]"),
+            "{broken}: {refused:?}"
+        );
         assert!(!is_live(&state), "{broken}");
 
         run_sql(&host, repaired);
@@ -259,7 +268,7 @@ fn the_root_key_signs_until_a_device_is_enrolled() {
     let keys = RootKeys::new();
     let (host, mut state) = setup_host(TEST_USER_ID, true);
     let absent = install_root_key(&host, &mut state, &keys);
-    assert_eq!(absent["ok"], true, "{absent}");
+    assert!(absent.is_ok(), "{absent:?}");
 
     save_test_device_enrollment(
         &mut HostStoragePort::new(&host),
@@ -271,6 +280,6 @@ fn the_root_key_signs_until_a_device_is_enrolled() {
         0,
     );
     let pending = install_root_key(&host, &mut state, &keys);
-    assert_eq!(pending["ok"], true, "{pending}");
+    assert!(pending.is_ok(), "{pending:?}");
     assert!(is_live(&state));
 }

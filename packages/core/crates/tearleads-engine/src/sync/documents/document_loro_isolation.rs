@@ -23,7 +23,31 @@ pub use crate::sync::documents::document_loro_lifetime::{
     LoroLifetimeStatus, LoroReadWindowScope, LoroWindowPolicy,
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
+use crate::sync::ids::DocumentId;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+
+/// Borrowed document identity scope for Loro isolation and crash-window helpers.
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct LoroDocScope<'a> {
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) local_id: &'a str,
+    pub(in crate::sync) document_id: DocumentId<'a>,
+}
+
+impl<'a> LoroDocScope<'a> {
+    #[inline]
+    pub(in crate::sync) const fn new(
+        app_kind: &'a str,
+        local_id: &'a str,
+        document_id: DocumentId<'a>,
+    ) -> Self {
+        Self {
+            app_kind,
+            local_id,
+            document_id,
+        }
+    }
+}
 
 const LORO_CRASH_ATTEMPT_MESSAGE: &str = "Loro process terminated while reading update";
 
@@ -223,13 +247,10 @@ pub(in crate::sync) fn claim_foreign_loro_windows_with_policy<S: StoragePort + ?
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn claim_foreign_loro_windows_for_exec<S: StoragePort + ?Sized>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
+    doc: LoroDocScope<'_>,
     judge: &str,
     now_ms: u64,
     now_iso: &str,
@@ -242,9 +263,9 @@ pub(in crate::sync) fn claim_foreign_loro_windows_for_exec<S: StoragePort + ?Siz
     claim_foreign_loro_windows_with_policy(
         storage,
         &ClaimForeignLoroWindowsInput {
-            app_kind,
-            local_id,
-            document_id,
+            app_kind: doc.app_kind,
+            local_id: doc.local_id,
+            document_id: doc.document_id.as_str(),
             own_lifetime_id: &own_lifetime_id,
             judge,
             now_iso,
@@ -330,12 +351,9 @@ pub(in crate::sync) fn advance_loro_isolation_after_page<S: StoragePort + ?Sized
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn open_loro_window<S: StoragePort + ?Sized>(
     storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
+    doc: LoroDocScope<'_>,
     scope: LoroReadWindowScope<'_>,
     kind: RepoWindowKind,
     update_ids: &[String],
@@ -357,11 +375,11 @@ pub(in crate::sync) fn open_loro_window<S: StoragePort + ?Sized>(
         write_loro_window(
             tx,
             &DocumentLoroWindow {
-                app_kind: app_kind.to_owned(),
-                local_id: local_id.to_owned(),
+                app_kind: doc.app_kind.to_owned(),
+                local_id: doc.local_id.to_owned(),
                 lifetime_id: scope.lifetime_id.to_owned(),
                 window_id: scope.window_id.to_owned(),
-                document_id: document_id.to_owned(),
+                document_id: doc.document_id.as_str().to_owned(),
                 update_ids: encode_update_id_list(update_ids),
                 counts,
                 judge: judge.to_owned(),
@@ -377,12 +395,9 @@ pub(in crate::sync) fn open_loro_window<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn open_pull_read_window_if_needed<'a, S: StoragePort + ?Sized>(
     storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
+    doc: LoroDocScope<'_>,
     window: Option<LoroReadWindowScope<'a>>,
     updates: &[crate::sync::documents::document_sync_wire::DocumentSyncUpdateWire],
     known_final_voids: &tearleads_core::canonical::StringMap<
@@ -401,9 +416,7 @@ pub(in crate::sync) fn open_pull_read_window_if_needed<'a, S: StoragePort + ?Siz
         .collect();
     if open_loro_window(
         storage,
-        app_kind,
-        local_id,
-        document_id,
+        doc,
         scope,
         RepoWindowKind::Read,
         &unsettled_ids,
@@ -437,18 +450,17 @@ pub(in crate::sync) fn close_loro_window<S: StoragePort + ?Sized>(
 
 /// Computes the next pull page's frontier and enforces the normal (64-page) or
 /// isolating (4,096-page) per-sync page ceiling.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn next_pull_page_frontier<S: StoragePort + ?Sized>(
     storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
+    doc: LoroDocScope<'_>,
     base_frontier: DocumentPullFrontier,
     page_count: u32,
     frontier_version_vector: String,
     next_cursor: String,
 ) -> Result<(DocumentPullFrontier, DocumentPullFrontier, u32), SyncError> {
-    let next_max_updates = read_isolating_page_limit(storage, app_kind, local_id, document_id)?;
+    let document_id = doc.document_id.as_str();
+    let next_max_updates =
+        read_isolating_page_limit(storage, doc.app_kind, doc.local_id, document_id)?;
     let page_limit =
         max_pull_pages_for(next_max_updates.is_some() || base_frontier.max_page_updates.is_some());
     let next_page_count = page_count.saturating_add(1);

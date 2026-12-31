@@ -267,9 +267,9 @@ fn failed_key_read_before_put_leaves_no_pending_keys_and_keeps_removed_row() {
     removed.remove_laptop();
     let _ = removed.sign_in(None);
     assert_eq!(removed.stored(), Some(DeviceEnrollmentStatus::Removed));
-    let mut challenge_offer = removed.offer();
-    challenge_offer["challengeHex"] = json!("b".repeat(64));
-    let started = removed.call("remoteAuthWorkflow", &challenge_offer);
+    let mut challenge_req = removed.login_req();
+    challenge_req.challenge_hex = Some("b".repeat(64));
+    let started = removed.start_login_req(&challenge_req);
     let done = removed.run(started, Some((KEYS, Fault::Answer(403))));
     assert_eq!(done.result["ok"], true, "{}", done.result);
     assert_eq!(removed.stored(), Some(DeviceEnrollmentStatus::Removed));
@@ -358,7 +358,7 @@ fn ending_enrollment_retry_during_sending_drops_inflight_workflow() {
     assert!(world.is_open());
 
     world.laptop.host.advance_ms(5_000);
-    let sending = world.call("syncStep", &json!({}));
+    let sending = world.sync_step();
     let req = crate::org::tests_remote_unanswered_rotation::pending(&sending)
         .unwrap_or_else(|| panic!("expected in-flight enrollment retry request: {sending}"));
     assert!(req.url.contains(LIST), "{}", req.url);
@@ -373,8 +373,8 @@ fn ending_enrollment_retry_during_sending_drops_inflight_workflow() {
         .unwrap_or_else(|err| panic!("sync runtime missing: {err:?}"))
         .end_enrollment_retry();
     assert!(!world.is_open());
-    let after = world.call("syncStatus", &json!({}));
-    assert!(after["pendingHttpRequestId"].is_null(), "{after}");
+    let after = crate::test_host::sync_status_proto(&world.laptop.host, &mut world.laptop.state);
+    assert_eq!(after.pending_http_request_id, None, "{after:?}");
 
     let late = crate::auth::tests_remote_auth_ops::deliver_json(
         &world.laptop.host,
@@ -440,13 +440,21 @@ fn going_offline_during_login_enrollment_keeps_session_and_retries_when_online()
         let (pending_status, _) = sign_in_until(&mut world, path);
         assert!(crate::org::tests_remote_unanswered_rotation::pending(&pending_status).is_some());
 
-        let offline = world.call("syncSetOnline", &json!({ "online": false }));
-        assert_eq!(offline["lastWorkflowResult"]["ok"], true, "{offline}");
-        assert_eq!(offline["authenticated"], true, "{offline}");
+        let offline = crate::test_host::sync_set_online_proto(
+            &world.laptop.host,
+            &mut world.laptop.state,
+            false,
+        );
+        assert!(last_remote_workflow_result(&offline).ok, "{offline:?}");
+        assert!(offline.authenticated, "{offline:?}");
         assert!(world.is_open(), "enrollment retry must be armed for {path}");
 
-        let online = world.call("syncSetOnline", &json!({ "online": true }));
-        let _ = world.run(online, None);
+        let online = crate::test_host::sync_set_online_proto(
+            &world.laptop.host,
+            &mut world.laptop.state,
+            true,
+        );
+        world.drain_proto(&online, None);
         world.expect_added();
     }
 }

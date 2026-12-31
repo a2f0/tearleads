@@ -16,36 +16,49 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, seed_synced_note, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
 
-/// Starts a root-lane crawl and returns its status with the request in flight.
-fn start_root_crawl() -> (NativeCallbackHost, WasmEngineState, Value) {
+/// Starts a root-lane crawl and returns its in-flight HTTP request id.
+fn start_root_crawl() -> (NativeCallbackHost, WasmEngineState, u64) {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let crawl = call_ok(
+    let crawl = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": false }),
+        &crate::test_host::sync_refresh_root_req(false, None),
     );
-    (host, state, crawl)
+    let request_id = crate::test_host::find_send_http_effect(&crawl)
+        .expect("request in flight")
+        .request_id;
+    (host, state, request_id)
 }
 
-fn fail_transport(host: &NativeCallbackHost, state: &mut WasmEngineState, status: &Value) -> Value {
+fn fail_transport_id(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    request_id: u64,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_deliver_http_error_proto(host, state, request_id, "Failed to fetch")
+}
+
+fn fail_transport(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    status: &Value,
+) -> tearleads_proto::engine::v1::SyncStatus {
     let (request_id, _, _, _) = find_http_effect(status).expect("request in flight");
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": request_id, "message": "Failed to fetch" }),
-    )
+    fail_transport_id(host, state, request_id)
 }
 
-fn set_online(host: &NativeCallbackHost, state: &mut WasmEngineState, online: bool) -> Value {
-    call_ok(host, state, "syncSetOnline", &json!({ "online": online }))
+fn set_online(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    online: bool,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_set_online_proto(host, state, online)
 }
 
 /// Drops and restores the network, answers the realtime ticket request, and
@@ -53,9 +66,15 @@ fn set_online(host: &NativeCallbackHost, state: &mut WasmEngineState, online: bo
 fn reconnect_to_lane_retry(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let _ = set_online(host, state, false);
     let online = set_online(host, state, true);
-    let (ticket_id, _, ticket_url, _) = find_http_effect(&online).expect("realtime ticket");
-    assert!(ticket_url.ends_with("/auth/ws-ticket"), "{ticket_url}");
-    let retry = deliver_http_json(host, state, ticket_id, 200, &json!({ "ticket": "ws-2" }));
+    let ticket = crate::test_host::find_send_http_effect(&online).expect("realtime ticket");
+    assert!(ticket.url.ends_with("/auth/ws-ticket"), "{}", ticket.url);
+    let retry = deliver_http_json(
+        host,
+        state,
+        ticket.request_id,
+        200,
+        &json!({ "ticket": "ws-2" }),
+    );
     let (_, _, url, _) = find_http_effect(&retry).expect("immediate lane retry");
     assert!(url.contains("/containers/parent-lanes/query"), "{url}");
     retry
@@ -67,7 +86,7 @@ fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
     let (host, mut state, actor) = setup_authed_engine(true);
     let mut served = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor).projection;
     seed_synced_note(&host, &mut state, "local-doc-1", "Hello from Alice");
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (request_id, _, url, _) = find_http_effect(&step).expect("projection query");
     assert!(
         url.ends_with("/documents/writer-projections/query"),
@@ -90,16 +109,19 @@ fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
 
 #[test]
 fn transport_failure_is_retried_without_attention_and_clears_on_reconnect() {
-    let (host, mut state, crawl) = start_root_crawl();
+    let (host, mut state, request_id) = start_root_crawl();
 
-    let failed = fail_transport(&host, &mut state, &crawl);
-    assert!(failed["primaryAttention"].is_null(), "{failed}");
-    let errors = failed["lastLaneErrors"].as_object().unwrap();
-    assert!(!errors.is_empty(), "the retrying lane stays visible");
+    let failed = fail_transport_id(&host, &mut state, request_id);
+    assert_eq!(failed.primary_attention, None, "{failed:?}");
     assert!(
-        errors
+        !failed.last_lane_errors.is_empty(),
+        "the retrying lane stays visible"
+    );
+    assert!(
+        failed
+            .last_lane_errors
             .values()
-            .all(|e| e.as_str().unwrap().contains("Failed to fetch"))
+            .all(|e| e.contains("Failed to fetch"))
     );
 
     // The lane is backing off; the network returning retries it at once.
@@ -118,8 +140,7 @@ fn transport_failure_is_retried_without_attention_and_clears_on_reconnect() {
 
 #[test]
 fn refusal_outlives_a_later_transport_failure_until_the_lane_succeeds() {
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let (host, mut state, request_id) = start_root_crawl();
     let refused = deliver_http_json(
         &host,
         &mut state,
@@ -132,35 +153,36 @@ fn refusal_outlives_a_later_transport_failure_until_the_lane_succeeds() {
     let retry = reconnect_to_lane_retry(&host, &mut state);
     let dropped = fail_transport(&host, &mut state, &retry);
     assert_eq!(
-        dropped["primaryAttention"], "server_rejected",
+        dropped.primary_attention.as_deref(),
+        Some("server_rejected"),
         "no answer arrived to replace the refusal"
     );
 }
 
 #[test]
 fn response_the_host_rejected_still_needs_attention() {
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
-    let rejected = call_ok(
+    let (host, mut state, request_id) = start_root_crawl();
+    let rejected = crate::test_host::sync_deliver_http_error_req_proto(
         &host,
         &mut state,
-        "syncDeliverHttpError",
-        &json!({
-            "requestId": request_id,
-            "message": "response body exceeds size limit",
-            "responseRejected": true,
-        }),
+        &SyncDeliverHttpErrorRequest {
+            request_id,
+            message: "response body exceeds size limit".to_owned(),
+            response_rejected: true,
+        },
     );
-    assert_eq!(rejected["primaryAttention"], "server_rejected");
+    assert_eq!(
+        rejected.primary_attention.as_deref(),
+        Some("server_rejected")
+    );
 }
 
-/// The app delivers over the protobuf service, so it must type the failure the
-/// same way as the JSON command.
+/// `SyncDeliverHttpError` must distinguish transient transport failures from
+/// host-rejected responses via `response_rejected`.
 #[test]
 fn protobuf_delivery_separates_transport_failures_from_rejected_responses() {
     for (response_rejected, attention) in [(false, None), (true, Some("server_rejected"))] {
-        let (host, state, crawl) = start_root_crawl();
-        let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+        let (host, state, request_id) = start_root_crawl();
         let mut harness = ProtoHarness { host, state };
         let response: SyncDeliverHttpErrorResponse = harness
             .call(
@@ -198,16 +220,15 @@ fn setup_offline_child() -> (
 #[test]
 fn intent_replay_transport_failure_raises_no_attention() {
     let (host, mut state) = setup_offline_child();
-    let replay = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let replay = sync_step_json(&host, &mut state);
     let failed = fail_transport(&host, &mut state, &replay);
-    assert!(failed["primaryAttention"].is_null(), "{failed}");
+    assert_eq!(failed.primary_attention, None, "{failed:?}");
     assert!(
-        failed["lastLaneErrors"]
-            .as_object()
-            .unwrap()
+        failed
+            .last_lane_errors
             .keys()
             .any(|key| key.contains("intent")),
-        "{failed}"
+        "{failed:?}"
     );
 }
 
@@ -222,12 +243,8 @@ fn deleting_a_document_forgets_its_failed_lane() {
     runtime.engine.record_lane_failure("doc:doc-1", &err);
     runtime.engine.record_lane_failure("realtime:connect", &err);
     runtime.engine.drop_document_lanes("loc-1", Some("doc-1"));
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    let keys: Vec<&String> = status["lastLaneErrors"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .collect();
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    let keys: Vec<&String> = status.last_lane_errors.keys().collect();
     assert_eq!(keys, ["realtime:connect"]);
 }
 
@@ -244,7 +261,7 @@ fn adoption_cooldown_does_not_block_document_or_attachment_sync_lanes() {
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let _folder_f = hydrated_child(&host, &mut state, "CooldownDocBarrier");
 
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (req, _, _, _) = find_http_effect(&step).expect("adoption query");
     let _ = deliver_http_json(
         &host,
@@ -302,8 +319,7 @@ fn adoption_cooldown_does_not_block_document_or_attachment_sync_lanes() {
 #[test]
 fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
     for status in [408_u16, 429, 500, 502, 503, 504, 522] {
-        let (host, mut state, crawl) = start_root_crawl();
-        let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+        let (host, mut state, request_id) = start_root_crawl();
         let failed = deliver_http_json(
             &host,
             &mut state,
@@ -322,20 +338,14 @@ fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
     }
 
     // Captive portal returning 200 text/html is treated as transient network failure.
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
-    let portal = call_ok(
+    let (host, mut state, request_id) = start_root_crawl();
+    let portal = crate::test_host::deliver_http_with_headers_json(
         &host,
         &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": 200,
-            "headers": [{ "name": "Content-Type", "value": "text/html; charset=utf-8" }],
-            "bodyBase64": tearleads_core::keying::base64::encode_canonical_base64(
-                b"<html><body>Captive Portal</body></html>"
-            ),
-        }),
+        request_id,
+        200,
+        &[("Content-Type", "text/html; charset=utf-8")],
+        b"<html><body>Captive Portal</body></html>".to_vec(),
     );
     assert!(portal["primaryAttention"].is_null(), "{portal}");
     assert!(!portal["lastLaneErrors"].as_object().unwrap().is_empty());
@@ -343,8 +353,7 @@ fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
 
 #[test]
 fn unauthorized_sync_response_stays_quiet_without_raising_attention() {
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let (host, mut state, request_id) = start_root_crawl();
     let unauthorized = deliver_http_json(
         &host,
         &mut state,
@@ -366,8 +375,7 @@ fn unauthorized_sync_response_stays_quiet_without_raising_attention() {
     // `401 session_refresh_required` hands off to SessionRenewal quietly without
     // raising `primaryAttention` (`sign_in_required` here because no device
     // enrollment is installed in `start_root_crawl`).
-    let (host2, mut state2, crawl2) = start_root_crawl();
-    let (req2, _, _, _) = find_http_effect(&crawl2).unwrap();
+    let (host2, mut state2, req2) = start_root_crawl();
     let refresh = deliver_http_json(
         &host2,
         &mut state2,
@@ -388,9 +396,9 @@ fn global_sync_now_clears_all_lane_and_ws_backoffs() {
     let _ = set_online(&host, &mut state, false);
     let mut status = set_online(&host, &mut state, true);
     let mut failed_urls = Vec::new();
-    while let Some((_, _, url, _)) = find_http_effect(&status) {
+    while let Some((rid, _, url, _)) = crate::test_host::find_proto_http(&status) {
         failed_urls.push(url);
-        status = fail_transport(&host, &mut state, &status);
+        status = fail_transport_id(&host, &mut state, rid);
     }
     assert!(
         failed_urls.iter().any(|u| u.ends_with("/auth/ws-ticket")),
@@ -402,7 +410,7 @@ fn global_sync_now_clears_all_lane_and_ws_backoffs() {
             .any(|u| u.contains("/containers/writer-projections/query")),
         "expected struct:intents failure, got {failed_urls:?}"
     );
-    let idle = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let idle = sync_step_json(&host, &mut state);
     assert!(
         find_http_effect(&idle).is_none(),
         "both ws and failed lanes should remain in backoff before syncNow: {idle}"
@@ -410,8 +418,8 @@ fn global_sync_now_clears_all_lane_and_ws_backoffs() {
 
     // Automated syncRequestCrawl (resetBackoff omitted / false) must NOT defeat
     // WS reconnect or unrelated failed-lane backoffs (such as struct:intents).
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
-    let after_auto = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
+    let after_auto = sync_step_json(&host, &mut state);
     if let Some((_, _, url, _)) = find_http_effect(&after_auto) {
         assert!(
             !url.ends_with("/auth/ws-ticket")
@@ -423,24 +431,23 @@ fn global_sync_now_clears_all_lane_and_ws_backoffs() {
 
     // Calling syncRequestCrawl with resetBackoff: true (explicit user retry)
     // must clear WS reconnect backoff and all failed lane backoffs immediately.
-    let crawl = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
-    let woken = if find_http_effect(&crawl).is_some() {
+    let crawl = crate::test_host::sync_reset_crawl_proto(&host, &mut state);
+    let woken = if crate::test_host::find_send_http_effect(&crawl).is_some() {
         crawl
     } else {
-        call_ok(&host, &mut state, "syncStep", &json!({}))
+        crate::test_host::sync_step_proto(&host, &mut state)
     };
-    let (ticket_id, _, woken_url, _) =
-        find_http_effect(&woken).expect("WS ticket retried immediately");
-    assert!(woken_url.ends_with("/auth/ws-ticket"), "{woken_url}");
+    let woken_http =
+        crate::test_host::find_send_http_effect(&woken).expect("WS ticket retried immediately");
+    assert!(
+        woken_http.url.ends_with("/auth/ws-ticket"),
+        "{}",
+        woken_http.url
+    );
     let after_ticket = deliver_http_json(
         &host,
         &mut state,
-        ticket_id,
+        woken_http.request_id,
         200,
         &json!({ "ticket": "ws-recovered" }),
     );

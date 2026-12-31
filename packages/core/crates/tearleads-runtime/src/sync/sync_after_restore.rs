@@ -213,7 +213,7 @@ mod tests {
     fn enqueue_lost_ops_filters_in_sql_and_rotates_cursor() {
         let host = NativeCallbackHost::open_memory().unwrap();
         let mut state = crate::session_state::WasmEngineState::new();
-        crate::commands::migrate_schema_core(&host, &mut state).unwrap();
+        crate::proto_system::migrate_schema_core(&host, &mut state).unwrap();
         let mut storage = HostStoragePort::new(&host);
         seed_doc(&mut storage, "a-readonly", "doc-ro", "read", None);
         seed_doc(

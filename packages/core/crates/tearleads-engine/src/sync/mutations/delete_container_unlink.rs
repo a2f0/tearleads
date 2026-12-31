@@ -28,7 +28,9 @@ pub(super) fn next_unlink(
     shown: &ShownDocument,
     head: &Value,
 ) -> Result<Option<String>, SyncError> {
-    let links = shown.expected.split_links(head)?;
+    let links = shown
+        .expected
+        .split_links(&crate::sync::deletions::purge_parse::parse_doc_placement_view(head)?);
     let survives = !links.outside.is_empty();
     Ok(if survives || !shown.is_elsewhere {
         links.inside.into_iter().nth(usize::from(!survives))
@@ -94,8 +96,8 @@ where
         held,
         document_id,
         folder,
-        DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head: &Value| {
-            let next = next_unlink_at(storage, run, requests, local_id, head)?;
+        DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head| {
+            let next = next_unlink_at(storage, run, requests, local_id, head.as_raw())?;
             Ok(next.as_deref() == Some(folder))
         }),
         now_iso,

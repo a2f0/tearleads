@@ -25,7 +25,7 @@ use crate::sync::tests_live_sync::{
     ORG_ID, RUNTIME_SEED, empty_sync_ok_response, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, call_ok, deliver_http_json, find_http_effect,
+    DocProjectionFixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -58,7 +58,7 @@ pub(crate) fn setup_warm_cache_move_f1_to_f2(
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
 
     let moved = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
-    assert_eq!(moved["intentEnqueued"], json!(true));
+    assert!(moved.intent_enqueued);
     (host, state, doc_fix, f2_fix)
 }
 
@@ -68,7 +68,7 @@ fn warm_cache_move_does_not_diverge_when_doc_hash_updates_mid_flight() {
         setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000071");
 
     // Warm, fresh cache goes straight to F2's container projection.
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
     assert!(url1.contains("/containers/writer-projections/query"));
     let s2 = deliver_container_batch(&host, &mut state, r1, &f2_fix, MOVE_F2);
@@ -95,7 +95,7 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
 
     // Stale access_state_hash evicts warm cache before dispatch.
     set_doc_access_hash(&host, MOVE_DOC_ID, "newer-peer-move-hash");
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc proj refetch");
     assert!(url1.contains("/documents/writer-projections/query"));
 
@@ -110,14 +110,11 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
     );
 
     // No-op relink to optimistic folder preserves unreconciled parked intent.
-    let noop = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2] }),
-    );
-    assert_eq!(noop["changed"], json!(false));
-    assert_eq!(noop["intentEnqueued"], json!(false));
+    let mut noop_req = crate::test_host::relink_links_req("doc-pl", &[MOVE_F2], &[]);
+    noop_req.target_container_id = Some(MOVE_F2.to_owned());
+    let noop = crate::test_host::relink_document_proto(&host, &mut state, &noop_req).unwrap();
+    assert!(!noop.changed);
+    assert!(!noop.intent_enqueued);
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
 }
 
@@ -127,7 +124,7 @@ fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2], "removeContainerIds": [MOVE_F1] }),
+        &crate::test_host::relink_move_req("doc-pl", MOVE_F1, MOVE_F2),
         MOVE_F2,
         "30000000-0000-4000-8000-000000000073",
     );
@@ -146,10 +143,10 @@ fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
 
     // Take back F1 -> F2; one read settles it and wakes owed F3 revalidation.
     let back = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
-    assert_eq!(back["changed"], json!(true));
-    assert_eq!(back["intentEnqueued"], json!(true));
+    assert!(back.changed);
+    assert!(back.intent_enqueued);
 
-    let read = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let read = sync_step_json(&host, &mut state);
     let (head, _, url, _) = find_http_effect(&read).expect("doc head");
     assert!(url.contains("/documents/writer-projections/query"), "{url}");
     let s1 = deliver_http_json(&host, &mut state, head, 200, &doc.projection);
@@ -165,22 +162,19 @@ fn assert_mid_flight_document_link_eviction_skips_reconcile(
     state: &mut WasmEngineState,
     pending_rid: u64,
 ) {
-    let ws_res = call_ok(
+    let ws_res = crate::test_host::sync_on_ws_frame_proto(
         host,
         state,
-        "syncOnWsFrame",
-        &json!({
-            "text": serde_json::to_string(&json!({
-                "type": "document_mutation_created",
-                "documentId": MOVE_DOC_ID,
-                "containerIds": [MOVE_F3],
-                "eventType": "document.link",
-            }))
-            .unwrap()
-        }),
+        &serde_json::to_string(&json!({
+            "type": "document_mutation_created",
+            "documentId": MOVE_DOC_ID,
+            "containerIds": [MOVE_F3],
+            "eventType": "document.link",
+        }))
+        .unwrap(),
     );
     let (_, _, ws_url, _) =
-        find_http_effect(&ws_res).expect("F3 reconcile crawl from document.link");
+        crate::test_host::find_proto_http(&ws_res).expect("F3 reconcile crawl from document.link");
     assert!(
         ws_url.contains("/containers/documents/query"),
         "url={ws_url}"
@@ -201,7 +195,7 @@ fn realtime_eviction_during_move_replay_is_not_re_primed_on_park() {
         setup_warm_cache_move_f1_to_f2("30000000-0000-4000-8000-000000000074");
 
     // Warm cache starts replay directly at F2's container projection query.
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("f2 ctr proj");
     assert!(url1.contains("/containers/writer-projections/query"));
     assert_mid_flight_document_link_eviction_skips_reconcile(&host, &mut state, r1);
@@ -252,11 +246,12 @@ fn start_pending_doc_crawl_page(
         upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);
     }
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": local_id, "containerId": save_container, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": text }),
+        local_id,
+        (None, Some(save_container), Some(ORG_ID)),
+        (RUNTIME_SEED, text),
     );
     state.sync = saved_sync;
     {
@@ -272,7 +267,7 @@ fn start_pending_doc_crawl_page(
         .unwrap()
         .engine
         .request_document_lane_crawl(MOVE_F1.to_owned());
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc lane page 1");
     assert!(url1.contains("/containers/documents/query"), "url={url1}");
     let page = make_f1_doc_lane_page(&srv_id, hash, update_count, has_more);
@@ -337,11 +332,10 @@ fn deliver_ws_during_move_403(
     expected_container: &str,
 ) -> (NativeCallbackHost, WasmEngineState, Value) {
     let (host, mut state, _, _, r2) = start_move_f1_to(MOVE_F2, MOVE_F2, meta_id);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_on_ws_frame_proto(
         &host,
         &mut state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(ws_event).unwrap() }),
+        &serde_json::to_string(ws_event).unwrap(),
     );
     let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
     assert_doc_placed_in(
@@ -416,11 +410,10 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
             Some("2026-06-01T00:05:00.000Z"),
         )
         .unwrap();
-        let ws_res = call_ok(
+        let ws_res = crate::test_host::sync_on_ws_frame_proto(
             &host,
             &mut state,
-            "syncOnWsFrame",
-            &json!({ "text": serde_json::to_string(&ws_event).unwrap() }),
+            &serde_json::to_string(&ws_event).unwrap(),
         );
         let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
@@ -439,13 +432,14 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
 
         // A listing from before the 403 ends with a newer watermark; the recovery crawl
         // must still start from none.
-        let mut cur = if let Some((ws_rid, _, _, ws_body)) = find_http_effect(&ws_res) {
-            let newer = json!({ "updatedAt": "2026-06-01T00:06:00.000Z", "id": "zzzz-newer" });
-            let resp = empty_lane_batch_response(&ws_body, &newer);
-            deliver_http_json(&host, &mut state, ws_rid, 200, &resp)
-        } else {
-            park_res
-        };
+        let mut cur =
+            if let Some((ws_rid, _, _, ws_body)) = crate::test_host::find_proto_http(&ws_res) {
+                let newer = json!({ "updatedAt": "2026-06-01T00:06:00.000Z", "id": "zzzz-newer" });
+                let resp = empty_lane_batch_response(&ws_body, &newer);
+                deliver_http_json(&host, &mut state, ws_rid, 200, &resp)
+            } else {
+                park_res
+            };
         let (reval_rid, req_json) = loop {
             let (rid, _, url, body) = find_http_effect(&cur).expect("recovery http");
             if url.contains("/containers/documents/query") {

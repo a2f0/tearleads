@@ -43,7 +43,9 @@ use crate::sync::documents::document_write::{
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
 use crate::sync::ids::ContainerId;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::provenance::access_records::record_verified_bundle_event;
+use crate::sync::provenance::access_records::{
+    extract_access_event_from_bundle, record_verified_access_event,
+};
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Outcome of promoting an existing local-only document via `POST /documents`.
@@ -262,18 +264,17 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
             .verified_transparency_coords()
             .get_for_doc_epoch(&prepared.plan.document_id, 1);
         let seed_attr = s.to_committed_attribution(&create_ack.created_at, coords);
-        settle_committed_initial_seed_update(
-            storage,
-            doc_spec.app_kind,
-            doc_spec.local_id,
-            &prepared.plan.document_id,
-            &s.update_id,
-            &s.frontier_vv,
-            create_ack.seed_commit_lsn.as_deref(),
-            Some(&seed_attr),
-            !s.recovery_republish,
-            doc_spec.now_iso,
-        )?;
+        let settlement =
+            crate::sync::documents::document_push_seed::CommittedSeedSettlement::for_seed(
+                doc_spec.app_kind,
+                doc_spec.local_id,
+                crate::sync::ids::DocumentId::new(&prepared.plan.document_id),
+                s,
+                create_ack.seed_commit_lsn.as_deref(),
+                Some(&seed_attr),
+                doc_spec.now_iso,
+            );
+        settle_committed_initial_seed_update(storage, &settlement)?;
     }
     if committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
         && let Some(primed) =
@@ -450,11 +451,11 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             }],
             now_iso,
         )?;
-        record_verified_bundle_event(
-            tx,
+        let event = extract_access_event_from_bundle(
             &prepared.plan.served_bundle,
             VerifiedAccessObjectKind::Document,
-        )?;
+        );
+        record_verified_access_event(tx, event)?;
         live.restored_from_backup = false;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = 1;

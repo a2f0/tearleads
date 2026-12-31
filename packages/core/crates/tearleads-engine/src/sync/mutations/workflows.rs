@@ -18,16 +18,19 @@ use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
     persist_acknowledged_container_mutations_atomically, served_bundle_from_plan_head,
 };
-use super::ack_verify::parse_and_verify_container_mutation_ack;
+use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_mutation_ack};
 use super::ancestor_repair::{
     RotationLeaf, fetch_single_container_projection, projection_for_rotation,
     projection_with_current_ancestors,
 };
-use super::carried_rekeys::submit_rotation_carrying_descendants;
+use super::carried_rekeys::{CarriedRekeyPorts, submit_rotation_carrying_descendants};
 use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::plan_revoke::build_container_revoke_plan;
-use super::plan_share::{ContainerShareRecipient, build_container_share_plan};
+use super::plan_share::{
+    ContainerSharePlanInput, ContainerShareRecipient, build_container_share_plan,
+};
+use super::projection_verify::ContainerProjectionWire;
 use super::stale_levels::StaleLevels;
 use super::wire_types::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, ContainerMutationAck, ContainerMutationPlanHead,
@@ -125,21 +128,23 @@ where
         let plan = build_container_share_plan(
             crypto,
             rng,
-            &projection,
-            recipient,
-            ctx.author,
-            ctx.caller_keys,
-            ctx.group_policies,
-            &checkpoints,
-            known_keks,
-            ctx.now_iso,
+            &ContainerSharePlanInput::from_context(
+                ContainerProjectionWire::from_wire(&projection),
+                recipient,
+                ctx,
+                &checkpoints,
+                known_keks,
+            ),
         )?;
         match client
             .post_json_verified(storage, &path, Some(&plan.request), true)
             .map_err(classify_container_mutation_http_error)
         {
             Ok(resp) => {
-                let ack = parse_and_verify_container_mutation_ack(&plan.head, &resp)?;
+                let ack = parse_and_verify_container_mutation_ack(
+                    &plan.head,
+                    ContainerMutationAckWire::from_wire(&resp),
+                )?;
                 persist_acknowledged_container_mutations_atomically(
                     storage,
                     &[(&plan.head, &ack)],
@@ -154,7 +159,7 @@ where
                         &ctx.author.organization_id,
                         &ctx.author.signer_user_id,
                         cursor,
-                        rm,
+                        crate::admin::org_read_model::OrgReadModelPageWire::from_wire(rm),
                         ctx.now_iso,
                     )?;
                 }
@@ -314,17 +319,9 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let submitted = submit_rotation_carrying_descendants(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        endpoint_path,
-        &plan,
-        ctx,
-        known_keks,
-    )?;
+    let mut ports = CarriedRekeyPorts::new(storage, client, crypto, rng, held);
+    let submitted =
+        submit_rotation_carrying_descendants(&mut ports, endpoint_path, &plan, ctx, known_keks)?;
     let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         std::iter::once((&plan.head, &submitted.ack.primary))
             .chain(

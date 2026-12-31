@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, StoragePort};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, sync_step_json};
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::tests_root_membership::{T0, seed_synced_ctr};
@@ -121,23 +121,14 @@ fn synced_device(hides_a_folder: bool) -> NativeCallbackHost {
 fn requests_of_a_start(host: &NativeCallbackHost) -> BTreeMap<String, usize> {
     let mut state = WasmEngineState::new();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    for (method, params) in [
-        (
-            "syncInit",
-            json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
-        ),
-        (
-            "syncSetSession",
-            json!({
-                "userId": "u-1", "token": "tok", "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 },
-            }),
-        ),
-        // The page asks for a listing right after it has set the session.
-        ("syncRequestCrawl", json!({})),
-    ] {
-        let _ = call_ok(host, &mut state, method, &params);
-    }
+    let _ = crate::test_host::sync_start_session_proto(
+        host,
+        &mut state,
+        ("https://api.example", "u-1", "dev-1"),
+        ("tok", 1_775_044_800_000_u64, Some("ws-1")),
+    );
+    // The page asks for a listing right after it has set the session.
+    let _ = crate::test_host::sync_request_crawl_proto(host, &mut state, None, None);
     let sends = |step: &Value| {
         step["effects"]
             .as_array()
@@ -147,7 +138,7 @@ fn requests_of_a_start(host: &NativeCallbackHost) -> BTreeMap<String, usize> {
     let mut step = json!({});
     loop {
         if !sends(&step) {
-            step = call_ok(host, &mut state, "syncStep", &json!({}));
+            step = sync_step_json(host, &mut state);
             if !sends(&step) {
                 return requests;
             }

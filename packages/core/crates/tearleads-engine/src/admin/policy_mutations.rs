@@ -17,6 +17,12 @@ use tearleads_core::pqc::{
 };
 use zeroize::Zeroizing;
 
+#[path = "org/policy_parse.rs"]
+pub(crate) mod parse;
+
+pub use self::parse::{
+    AuthoredPolicyRequestRef, PolicyMutationResponseWire, compute_authored_policy_head,
+};
 pub use super::policy_mutations_ops::{
     AddGroupMemberInput, GroupPolicyUpdateContext, InitialGroupPolicyInput, InitialOrgPolicyInput,
     OrgDirectorySuccessorInput, RemoveGroupMemberInput, build_add_group_member_policy,
@@ -32,7 +38,6 @@ pub use super::policy_types::{
     build_projection_member, encode_organization_authority_descriptor,
     parse_organization_authority_descriptor,
 };
-use super::wire::{req_array, req_non_empty_str, req_obj, req_str, req_u64};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, is_sha256_hex};
 
@@ -378,59 +383,24 @@ pub(super) fn compute_policy_collection_roots(
     Ok((proj_json, grants_json, envs_json, roots))
 }
 
-/// Computes the expected [`PrincipalHeadRef`] directly from an authored
-/// `PutPrincipalPolicyRequest` JSON object via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the request state is malformed.
-pub fn compute_authored_policy_head(policy_request: &Value) -> Result<PrincipalHeadRef, SyncError> {
-    let obj = req_obj(policy_request, "authored_policy_request")?;
-    let state = obj
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("authored policy request missing state"))?;
-    let st_obj = req_obj(state, "authored_policy_request.state")?;
-    let st_art = artifact_from_json(state)?;
-    let state_hash = read_artifact(Some(&st_art), "state", |val| {
-        Ok(hex_lower(&PrincipalState::normalize(val)?.hash()))
-    })??;
-    Ok(PrincipalHeadRef {
-        principal_type: req_str(st_obj, "principalType", "authored_policy.state")?,
-        principal_id: req_non_empty_str(st_obj, "principalId", "authored_policy.state")?,
-        version: req_u64(st_obj, "version", "authored_policy.state")?,
-        key_epoch: req_u64(st_obj, "keyEpoch", "authored_policy.state")?,
-        state_hash,
-        key_fingerprint: req_non_empty_str(st_obj, "keyFingerprint", "authored_policy.state")?,
-    })
-}
-
 /// Verifies a server `PrincipalPolicyMutationResponse` against the exact
 /// authored `PutPrincipalPolicyRequest`.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if the server's acknowledged head disagrees.
+#[inline(never)]
 pub fn assert_principal_policy_mutation_receipt(
-    authored_request: &Value,
-    response_json: &Value,
+    authored_request: AuthoredPolicyRequestRef<'_>,
+    response: PolicyMutationResponseWire<'_>,
 ) -> Result<PrincipalPolicyMutationAck, SyncError> {
-    let expected = compute_authored_policy_head(authored_request)?;
-    let ctx = "principal_policy_mutation_response";
-    let root = req_obj(response_json, ctx)?;
-    let created_at = req_str(root, "createdAt", ctx)?;
-    let head = PrincipalHeadRef::from_json(
-        root.get("head")
-            .ok_or_else(|| SyncError::protocol("policy mutation response missing head"))?,
-    )?;
-    let container_mutations = req_array(root, "containerMutations", ctx)?.to_vec();
-    if head != expected {
+    let expected = authored_request.expected_head()?;
+    let ack = response.parse_ack()?;
+    if ack.head != expected {
         return Err(SyncError::protocol(
             "principal policy mutation receipt head disagreed with authored request",
         ));
     }
-    Ok(PrincipalPolicyMutationAck {
-        created_at,
-        head,
-        container_mutations,
-    })
+    Ok(ack)
 }
 
 fn collect_unique_user_ids<'a>(

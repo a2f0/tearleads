@@ -12,6 +12,8 @@ use tearleads_core::keying::{
     JsValue, KeyingRefusal, KeyingVerificationCode, Obligations, read_artifacts,
 };
 
+use crate::admin::policy_history::VerifiedPolicyAuthority;
+use crate::admin::policy_history::parse::{CurrentBundlePartsWire, WireHistoryEntriesRef};
 use crate::admin::policy_history_bundle::verify_and_build_current_bundle;
 use crate::admin::policy_history_resume::{
     ResumedVerifiedHistory, checkpoint_allows_resume, citations_allowed_by_authority,
@@ -56,14 +58,14 @@ pub(in crate::sync) fn verify_principal_policy_bundle_with_resume(
 
 fn check_incremental_head_preconditions(
     head: &PrincipalHeadRef,
-    entries: &[Value],
+    entry_count: usize,
     expected_reference: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
     res: &ResumedVerifiedHistory,
 ) -> Option<()> {
     if head.principal_type != res.head.principal_type
         || head.principal_id != res.head.principal_id
-        || u64::try_from(entries.len()).ok() != Some(head.version)
+        || u64::try_from(entry_count).ok() != Some(head.version)
     {
         return None;
     }
@@ -77,7 +79,7 @@ fn check_incremental_head_preconditions(
         }
         if exp.version <= res.head.version {
             let idx = usize::try_from(exp.version - 1).ok()?;
-            let entry_state = entries.get(idx)?.get("state")?;
+            let entry_state = res.leaf_entries.get(idx)?.1.get("state")?;
             if entry_state.get("stateHash").and_then(Value::as_str) != Some(exp.state_hash.as_str())
                 || entry_state.get("keyEpoch").and_then(Value::as_u64) != Some(exp.key_epoch)
                 || entry_state.get("keyFingerprint").and_then(Value::as_str)
@@ -131,7 +133,10 @@ fn try_verify_bundle_incrementally(
         "grants": cur_grants,
     });
     let k = res.leaf_entries.len();
-    if k == 0 || entries.len() < k || !res.wire_prefix_matches(&entries, k) {
+    if k == 0
+        || entries.len() < k
+        || !res.wire_prefix_matches(WireHistoryEntriesRef::from_wire(&entries), k)
+    {
         return None;
     }
     let ext_auth = admins.map(OrganizationAdmins::history);
@@ -148,21 +153,23 @@ fn try_verify_bundle_incrementally(
         state_hash: cur_state.get("stateHash")?.as_str()?.to_owned(),
         key_fingerprint: cur_state.get("keyFingerprint")?.as_str()?.to_owned(),
     };
-    check_incremental_head_preconditions(&head, &entries, expected_reference, existing_cp, res)?;
+    check_incremental_head_preconditions(
+        &head,
+        entries.len(),
+        expected_reference,
+        existing_cp,
+        res,
+    )?;
     if entries.len() > k {
         let delta = entries.get(k..)?;
-        let prev_entry = &res.leaf_entries.get(k - 1)?.1;
-        if let Err(err) = verify_delta_entries_for_bundle(
-            &res.head.principal_type,
-            &res.head.principal_id,
-            prev_entry,
-            res.latest_authority.as_ref(),
-            delta,
+        let ctx = DeltaVerifyContext {
+            res,
             signers,
-            ext_auth,
+            external_authority: ext_auth,
             expected_reference,
             existing_cp,
-        ) {
+        };
+        if let Err(err) = verify_delta_entries_for_bundle(&ctx, delta) {
             return Some(Err(err));
         }
     }
@@ -177,13 +184,13 @@ fn try_verify_bundle_incrementally(
     } else {
         cur_envs_raw.clone()
     };
-    if let Err(err) = verify_and_build_current_bundle(
-        cur_state,
-        cur_proj,
-        cur_grants,
-        Some(cur_payload),
-        Some(&normalized_envs),
-    ) {
+    if let Err(err) = verify_and_build_current_bundle(CurrentBundlePartsWire {
+        state: cur_state,
+        projection: cur_proj,
+        grants: cur_grants,
+        payload: Some(cur_payload),
+        member_envelopes: Some(&normalized_envs),
+    }) {
         return Some(Err(err));
     }
     Some(Ok(VerifiedPrincipalPolicyHead {
@@ -205,22 +212,16 @@ fn opt_artifact_json(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn verify_delta_entries_for_bundle(
-    principal_type: &str,
-    principal_id: &str,
-    previous_entry: &Value,
-    latest_authority: Option<&Value>,
-    delta_entries: &[Value],
-    signers: &[PrincipalPolicySignerKey],
-    external_authority: Option<&Value>,
-    expected_reference: Option<&ExpectedPrincipalHead>,
-    existing_cp: &PrincipalPolicyCheckpoint,
-) -> Result<(), SyncError> {
-    let prev_art = artifact_from_json(previous_entry)?;
-    let auth_art = opt_artifact_json(latest_authority)?;
-    let entries_art = artifact_from_json(&Value::Array(delta_entries.to_vec()))?;
-    let signers_art = artifact_from_json(&Value::Array(
+struct DeltaVerifyContext<'a> {
+    res: &'a ResumedVerifiedHistory,
+    signers: &'a [PrincipalPolicySignerKey],
+    external_authority: Option<&'a VerifiedPolicyAuthority>,
+    expected_reference: Option<&'a ExpectedPrincipalHead>,
+    existing_cp: &'a PrincipalPolicyCheckpoint,
+}
+
+fn signers_to_json(signers: &[PrincipalPolicySignerKey]) -> Value {
+    Value::Array(
         signers
             .iter()
             .map(|s| {
@@ -230,29 +231,60 @@ fn verify_delta_entries_for_bundle(
                 }
             })
             .collect(),
-    ))?;
-    let ext_art = opt_artifact_json(external_authority)?;
-    let refs_val = expected_reference.map(|r| {
-        Value::Array(vec![crate::json_obj! {
-            "principalType": &r.principal_type,
-            "principalId": &r.principal_id,
-            "version": r.version,
-            "keyEpoch": r.key_epoch,
-            "stateHash": &r.state_hash,
-            "keyFingerprint": &r.key_fingerprint,
-        }])
-    });
-    let refs_art = opt_artifact_json(refs_val.as_ref())?;
-    let cp_json = match &existing_cp.pin {
+    )
+}
+
+fn expected_reference_to_json(r: &ExpectedPrincipalHead) -> Value {
+    Value::Array(vec![crate::json_obj! {
+        "principalType": &r.principal_type,
+        "principalId": &r.principal_id,
+        "version": r.version,
+        "keyEpoch": r.key_epoch,
+        "stateHash": &r.state_hash,
+        "keyFingerprint": &r.key_fingerprint,
+    }])
+}
+
+fn checkpoint_pin_to_json(pin: &PrincipalPolicyPin) -> Option<Value> {
+    match pin {
         PrincipalPolicyPin::Pinned {
             version,
             state_hash,
             ..
         } => Some(crate::json_obj! { "version": version, "stateHash": state_hash }),
         PrincipalPolicyPin::OwnerOnly => None,
-    };
+    }
+}
+
+fn verify_delta_entries_for_bundle(
+    ctx: &DeltaVerifyContext<'_>,
+    delta_entries: &[Value],
+) -> Result<(), SyncError> {
+    let previous_entry = &ctx
+        .res
+        .leaf_entries
+        .last()
+        .ok_or_else(|| SyncError::protocol("resumed policy history has no leaves"))?
+        .1;
+    let latest_auth_json = ctx
+        .res
+        .latest_authority
+        .as_ref()
+        .map(PrincipalHeadRef::to_json);
+    let prev_art = artifact_from_json(previous_entry)?;
+    let auth_art = opt_artifact_json(latest_auth_json.as_ref())?;
+    let entries_art = artifact_from_json(&Value::Array(delta_entries.to_vec()))?;
+    let signers_art = artifact_from_json(&signers_to_json(ctx.signers))?;
+    let ext_art = opt_artifact_json(
+        ctx.external_authority
+            .map(VerifiedPolicyAuthority::as_value),
+    )?;
+    let refs_val = ctx.expected_reference.map(expected_reference_to_json);
+    let refs_art = opt_artifact_json(refs_val.as_ref())?;
+    let cp_json = checkpoint_pin_to_json(&ctx.existing_cp.pin);
     let cp_art = opt_artifact_json(cp_json.as_ref())?;
-    let pks: Vec<Vec<u8>> = signers
+    let pks: Vec<Vec<u8>> = ctx
+        .signers
         .iter()
         .map(|s| s.signing_public_key.clone())
         .collect();
@@ -282,11 +314,11 @@ fn verify_delta_entries_for_bundle(
                 .unwrap_or_default();
             let input = HistoryPageInput {
                 principal: PolicyChainPrincipal {
-                    principal_type: Some(principal_type),
-                    principal_id: Some(principal_id),
+                    principal_type: Some(&ctx.res.head.principal_type),
+                    principal_id: Some(&ctx.res.head.principal_id),
                 },
                 previous: Some(prev_js),
-                latest_authority: latest_authority.is_some().then_some(auth_js),
+                latest_authority: latest_auth_json.is_some().then_some(auth_js),
                 entries: Some(&entry_vec),
                 signers: signers_js,
                 signer_public_keys: &pks,

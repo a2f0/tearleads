@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_create_targets, set_document_sync_failure,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::derive_stable_document_id;
 
 use crate::host_bridge::HostStoragePort;
@@ -17,8 +16,8 @@ use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
-    know_founder,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, know_founder,
+    sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -28,20 +27,12 @@ pub(crate) fn seed_local_doc(
     local_id: &str,
     text: &str,
 ) {
-    let _ = call_ok(
+    crate::test_host::save_user_note_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "localId": local_id,
-            "containerId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "note",
-            "title": text,
-            "text": text,
-            "userId": "u-test",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        local_id,
+        (Some(ROOT_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, "u-test", text),
     );
 }
 
@@ -51,14 +42,9 @@ pub(crate) fn install_credentials_with_extra_signer(
     actor: &LiveActor,
     extra: &LiveActor,
 ) {
-    let mut creds = actor.credentials_json(RUNTIME_SEED);
-    creds["signerPublicKeys"] = json!([{
-        "userId": extra.author.signer_user_id,
-        "deviceId": extra.author.signer_device_id,
-        "keyFingerprint": extra.signer_fp,
-        "publicKeyBase64": encode_canonical_base64(&extra.author.signer_public_key),
-    }]);
-    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+    let mut creds = actor.credentials_proto(RUNTIME_SEED);
+    creds.signer_public_keys.push(extra.trusted_signer_proto());
+    let _ = crate::test_host::sync_install_credentials_proto(host, state, &creds);
 }
 
 fn setup_foreign_collision_engine() -> (
@@ -122,7 +108,7 @@ fn drive_conflicted_create_from_step(
     let (req1, method1, url1, _) = initial_step
         .and_then(find_http_effect)
         .or_else(|| {
-            let step1 = call_ok(host, state, "syncStep", &json!({}));
+            let step1 = sync_step_json(host, state);
             find_http_effect(&step1)
         })
         .expect("fetch container projection");
@@ -185,18 +171,14 @@ fn setup_misplaced_own_create(
     serde_json::Value,
 ) {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": birth_id,
-            "organizationId": ORG_ID,
-            "parentId": ROOT_ID,
-            "displayName": "Birth",
-            "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z"
-        }),
+        birth_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Birth"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     let doc_id = derive_stable_document_id(local_id);
     seed_local_doc(&host, &mut state, local_id, "Own copy in wrong folder");
@@ -264,7 +246,7 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
     );
     let (req4, method4, url4, body4) = find_http_effect(&step4)
         .or_else(|| {
-            let step4b = call_ok(&host, &mut state, "syncStep", &json!({}));
+            let step4b = sync_step_json(&host, &mut state);
             find_http_effect(&step4b)
         })
         .expect("sibling create starts immediately");
@@ -290,19 +272,14 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
 
     assert_parked_foreign_doc(&host, collided_local_id);
 
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert_eq!(status["lastLaneErrors"], json!({}));
-    assert!(status["primaryAttention"].is_null());
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    assert_eq!(status.last_lane_errors.len(), 0);
+    assert_eq!(status.primary_attention, None);
 
     // Fail sibling with 503 just to end the tape cleanly, then verify container
     // crawl recovery preserves foreign_document_create while clearing write_access_denied.
     let _ = deliver_http_json(&host, &mut state, req5, 503, &json!({ "error": "offline" }));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "containerId": ROOT_ID }),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     assert_parked_foreign_doc(&host, collided_local_id);
     let mut storage = HostStoragePort::new(&host);
     let transient_after = get_document(&mut storage, "documents", transient_local_id)
@@ -329,21 +306,18 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
     assert_parked_foreign_doc(&host, local_id);
 
     // No-op relink to the same folder keeps the refusal parked.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": local_id, "targetContainerId": ROOT_ID, "replaceLinkedContainers": false }),
-    );
+    let mut noop_req = crate::test_host::relink_req(local_id);
+    noop_req.target_container_id = Some(ROOT_ID.to_owned());
+    let _ = crate::test_host::relink_document_proto(&host, &mut state, &noop_req).unwrap();
     assert_parked_foreign_doc(&host, local_id);
 
     // Moving the local copy into its real birth folder clears the refusal and adopts on retry.
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": local_id, "targetContainerId": birth_id, "replaceLinkedContainers": true }),
-    );
+        &crate::test_host::relink_replace_req(local_id, None, birth_id),
+    )
+    .unwrap();
     let before = state.sync.as_ref().unwrap().trust_epoch();
     let _ = drive_conflicted_doc_create(
         &host,
@@ -378,7 +352,7 @@ fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries
     let (host, mut state, doc_id, root_proj, own_birth_proj) =
         setup_misplaced_own_create(birth_id, local_id, "30000000-0000-4000-8000-000000000093");
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (req1, _, _, _) = find_http_effect(&step1).expect("fetch root projection");
     let step2 = deliver_http_json(
         &host,
@@ -399,12 +373,12 @@ fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries
 
     // User moves the unsent document to its real birth folder while the 409
     // projection check for ROOT_ID is still in flight.
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": local_id, "targetContainerId": birth_id, "replaceLinkedContainers": true }),
-    );
+        &crate::test_host::relink_replace_req(local_id, None, birth_id),
+    )
+    .unwrap();
     let step4 = deliver_http_json(&host, &mut state, req3, 200, &own_birth_proj);
     {
         let mut storage = HostStoragePort::new(&host);

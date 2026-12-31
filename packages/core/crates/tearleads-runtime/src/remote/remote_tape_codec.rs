@@ -270,36 +270,3 @@ pub(crate) fn req_b64_secret(
 ) -> Result<Zeroizing<Vec<u8>>, (&'static str, String)> {
     req_b64_bytes(params, field).map(Zeroizing::new)
 }
-
-/// Decodes an optional positive `u32` parameter.
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn opt_u32(params: &Value, field: &str) -> Result<Option<u32>, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .map(Some)
-            .ok_or_else(|| {
-                (
-                    "invalid_params",
-                    format!("'{field}' must be a non-negative 32-bit integer"),
-                )
-            }),
-    }
-}
-
-/// Decodes an optional `bool` parameter (`Option<bool>`).
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn opt_bool_tri(
-    params: &Value,
-    field: &str,
-) -> Result<Option<bool>, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(("invalid_params", format!("'{field}' must be a boolean"))),
-    }
-}

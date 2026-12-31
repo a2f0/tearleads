@@ -4,8 +4,8 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::auth::tests_remote_pairing_fixtures::{answer_request, start_sync};
-use crate::commands::dispatch_engine_command_with_state;
 use crate::org::tests_remote_unanswered_rotation::Request;
 use crate::remote::tests_remote_unanswered_recovery::read_rotation_marker;
 use crate::test_host::FaultySqlHost;
@@ -58,7 +58,13 @@ fn removed_after_the_first_try(
     let started = start_recovery(host, state, remove_others);
     let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
     assert_eq!(serve_request(&mut server, &at_put, late.id).0, 200);
-    let (_, removed) = phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+    let (_, removed) = phone.ask(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        "removeDevice",
+        &device_id,
+    );
     assert_eq!(removed["ok"], true, "{removed}");
     let conflict = install.deliver_conflict(&put);
     (server, keys, install, conflict, device_id)
@@ -73,7 +79,13 @@ fn a_recovery_keeps_a_removal_from_between_two_tries() {
     let Install { host, state, .. } = &mut install;
     let started = start_recovery(host, state, true);
     let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
-    let (_, removed) = phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+    let (_, removed) = phone.ask(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        "removeDevice",
+        &device_id,
+    );
     assert_eq!(removed["ok"], true, "{removed}");
     let conflict = install.deliver_conflict(&put);
     refuse(&mut install, &mut server, conflict, FORBIDDEN);
@@ -175,18 +187,11 @@ fn the_page_looks_again_after_a_removal_if_the_next_keys_cannot_be_stored() {
         statements: RefCell::new(Vec::new()),
         locks_per_statement: Cell::new(false),
     };
-    let body = body.to_string();
-    let answer = json!({
-        "method": "syncDeliverHttpResponse",
-        "params": { "requestId": request.id, "status": code, "headers": [], "body": body },
-    });
-    let answer = serde_json::to_vec(&answer).unwrap();
-    let ended = dispatch_engine_command_with_state(&faulty, &mut install.state, &answer);
-    let ended: Value = serde_json::from_slice(&ended).unwrap();
+    let ended = deliver_json(&faulty, &mut install.state, request.id, code, &body);
     install.host = faulty.inner;
     // It still signs out before it ends.
     let Install { host, state, .. } = &mut install;
-    let ended = drive_workflow(host, state, &mut server, ended["result"].clone());
+    let ended = drive_workflow(host, state, &mut server, ended);
     assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
     install.effects = ended["effects"].clone();
     expect_stopped(&mut install, &keys, &device_id);

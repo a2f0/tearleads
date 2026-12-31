@@ -10,7 +10,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::editing::DocumentSessionManager;
 
 use super::*;
-use crate::commands::migrate_schema_core;
+use crate::proto_system::migrate_schema_core;
 use crate::session_state::{SyncHostDeps, WasmEngineState};
 use crate::sync::sync_org_policy_warm::tests::acknowledged_runtime;
 use crate::test_host::FaultySqlHost;

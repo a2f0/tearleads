@@ -27,7 +27,7 @@ use crate::sync::tests_live_sync::{
 };
 use crate::sync::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
+    ContainerFixture, LiveActor, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{
     NativeCallbackHost, list_pending_writes_proto, read_document_proto, rename_container_proto,
@@ -104,8 +104,8 @@ impl Device {
         self.note = note.projection;
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn edit(&mut self, text: &str) {
@@ -130,18 +130,19 @@ impl Device {
     }
 
     fn save_new_note(&mut self, container_id: &Value) {
-        let note = json!({
-            "localId": NEW_NOTE, "containerId": container_id, "organizationId": ORG_ID,
-            "documentKind": "note", "title": "new", "text": "new",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            NEW_NOTE,
+            (None, container_id.as_str(), Some(ORG_ID)),
+            (RUNTIME_SEED, "new"),
+        );
     }
 
     /// Syncs until nothing is asked for any more, while no time passes. Returns
     /// what was asked for, in order and without the reads of keys.
     fn sync(&mut self) -> Vec<&'static str> {
-        let step = self.call("syncStep", &json!({}));
+        let step = self.sync_step();
         self.sync_from(step)
     }
 
@@ -247,11 +248,13 @@ impl Device {
     }
 
     fn move_note(&mut self, from: &str, to: &str) {
-        let moved = json!({
-            "localId": NOTE, "sourceContainerId": from, "targetContainerId": to,
-            "replaceLinkedContainers": true,
-        });
-        assert_eq!(self.call("relinkDocument", &moved)["changed"], true);
+        let moved = crate::test_host::relink_document_proto(
+            &self.host,
+            &mut self.state,
+            &crate::test_host::relink_replace_req(NOTE, Some(from), to),
+        )
+        .unwrap();
+        assert!(moved.changed);
     }
 
     fn move_folder(&mut self) {
@@ -357,8 +360,7 @@ fn a_folder_that_cannot_be_created_holds_back_no_answer_from_others() {
     assert_eq!(device.sync(), ["create folder"]);
 
     device.incoming = incoming;
-    let hint = json!({ "localId": NOTE, "documentId": DOC_ID });
-    let _ = device.call("syncRequestDocumentSync", &hint);
+    crate::test_host::queue_doc_sync_proto(&device.host, &mut device.state, NOTE, DOC_ID);
     assert_eq!(device.sync(), ["read"]);
     assert!(device.text().contains("from a peer"), "{}", device.text());
 }

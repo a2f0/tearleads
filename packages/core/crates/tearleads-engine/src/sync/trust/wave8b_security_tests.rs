@@ -27,7 +27,9 @@ use crate::sync::crawl::local_root_reconcile::{
     verify_system_reconciliation_target,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
-use crate::sync::mutations::projection_verify::verify_document_writer_projection;
+use crate::sync::mutations::projection_verify::{
+    DocumentProjectionWire, verify_document_writer_projection,
+};
 use crate::sync::mutations::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
@@ -63,7 +65,8 @@ fn projection_verify_accepts_carried_signed_bundle_and_refuses_forged_opening_ha
         actor.author.signer_public_key.clone(),
     );
     let groups = StringMap::new();
-    verify_document_writer_projection(&proj, &signers, &groups).unwrap();
+    verify_document_writer_projection(DocumentProjectionWire::from_wire(&proj), &signers, &groups)
+        .unwrap();
 
     // Advance document manifest to epoch 2 via a signed `document.link` event
     // while carrying the epoch-1 `signedBundle` (non-rotating link).
@@ -135,14 +138,17 @@ fn projection_verify_accepts_carried_signed_bundle_and_refuses_forged_opening_ha
     proj["contentKeyBundle"]["linkSetManifestHash"] = Value::String(v2_derived.manifest_hash);
     let targets = proj["contentKeyBundle"]["targets"].as_array_mut();
     targets.unwrap().push(mid_target);
+    let verify = |p: &Value| {
+        verify_document_writer_projection(DocumentProjectionWire::from_wire(p), &signers, &groups)
+    };
     // Carried v1 signedBundle (signedBundle.linkSetManifestHash == v1_mh in verified history) passes.
-    verify_document_writer_projection(&proj, &signers, &groups).unwrap();
+    verify(&proj).unwrap();
 
     // Forging `signedBundle.linkSetManifestHash` outside verified history MUST fail.
     let mut forged_opening = proj.clone();
     forged_opening["contentKeyBundle"]["signedBundle"]["linkSetManifestHash"] =
         Value::String("f".repeat(64));
-    let err = verify_document_writer_projection(&forged_opening, &signers, &groups).unwrap_err();
+    let err = verify(&forged_opening).unwrap_err();
     assert!(
         err.to_string().contains(
             "signedBundle.linkSetManifestHash is not in verified document manifest chain"
@@ -153,7 +159,7 @@ fn projection_verify_accepts_carried_signed_bundle_and_refuses_forged_opening_ha
     // Forging outer `contentKeyBundle.linkSetManifestHash` outside verified history MUST fail.
     let mut forged_outer = proj;
     forged_outer["contentKeyBundle"]["linkSetManifestHash"] = Value::String("e".repeat(64));
-    let err2 = verify_document_writer_projection(&forged_outer, &signers, &groups).unwrap_err();
+    let err2 = verify(&forged_outer).unwrap_err();
     assert!(
         err2.to_string().contains(
             "contentKeyBundle linkSetManifestHash is not in verified document manifest chain"

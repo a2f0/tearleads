@@ -20,11 +20,10 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
 
-use crate::admin::granted_folders::{
-    RenewAncestorPorts, VerifiedWriterProjection, renew_returned_ancestor,
-};
+use crate::admin::granted_folders::{RenewAncestorPorts, renew_returned_ancestor};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
+use crate::sync::mutations::VerifiedWriterProjection;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_stale_projection_helpers::{NOW, World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{

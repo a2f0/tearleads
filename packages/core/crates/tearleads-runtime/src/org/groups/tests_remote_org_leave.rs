@@ -5,14 +5,32 @@
 use super::super::super::deleted_folders::store_folder;
 use super::*;
 
-/// Bob, signing with his root keys.
-fn signer(bob: &TestKeys) -> Value {
-    json!({
-        "userId": BOB_ID,
-        "deviceId": "root",
-        "signingPublicKeyBase64": encode_canonical_base64(&bob.verify_key),
-        "signingSecretKeyBase64": encode_canonical_base64(&bob.sign_key),
-    })
+/// Bob, signing with his open root identity.
+fn signer_proto(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    bob: &TestKeys,
+) -> tearleads_proto::engine::v1::RemotePrincipalSigner {
+    let fp = bob.open_identity(host, state);
+    tearleads_proto::engine::v1::RemotePrincipalSigner {
+        user_id: BOB_ID.to_owned(),
+        device_id: "root".to_owned(),
+        signing_public_key: bob.verify_key.clone(),
+        root_signing_key_fingerprint: fp,
+    }
+}
+
+fn leave_req_proto(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    bob: &TestKeys,
+) -> tearleads_proto::engine::v1::RemoteOrgWorkflowRequest {
+    let mut req = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::LeaveOrganization,
+    );
+    req.organization_id = Some(ORG_ID.to_owned());
+    req.signer = Some(signer_proto(host, state, bob));
+    req
 }
 
 /// A device of Bob's that has just signed in, and has met nobody.
@@ -48,36 +66,41 @@ impl NewDevice {
         let mut bob = live_actor(&self.server.fx.bob, ORG_ID);
         BOB_ID.clone_into(&mut bob.author.signer_user_id);
         BOB_ID.clone_into(&mut bob.target.user_id);
-        let mut params = bob.credentials_json("seed");
-        params["author"]["signerDeviceId"] = json!("dev-1");
-        let method = "syncInstallCredentials";
-        let _ = call_ok(&self.host, &mut self.state, method, &params);
+        let mut req = bob.credentials_proto("seed");
+        req.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+        let _ = crate::test_host::sync_install_credentials_proto(&self.host, &mut self.state, &req);
     }
 
     /// Asks to leave. Returns what was read, and what the engine said last.
     fn ask_to_leave(&mut self) -> (Vec<String>, Value) {
-        let bob = signer(&self.server.fx.bob);
-        self.ask(&json!({
-            "operation": "leaveOrganization",
-            "organizationId": ORG_ID,
-            "signer": bob,
-        }))
+        let req = leave_req_proto(&self.host, &mut self.state, &self.server.fx.bob);
+        self.ask(&req)
     }
 
     /// Asks to delete a group that is gone, as [`Self::ask_to_leave`] does.
     fn ask_to_delete_a_group(&mut self) -> (Vec<String>, Value) {
         let bob = &self.server.fx.bob;
-        let mut asked = self.server.request("deleteGroup", &json!({}));
-        asked["groupId"] = json!("99999999-0000-4000-8000-000000000001");
-        asked["scope"]["userId"] = json!(BOB_ID);
-        asked["scope"]["signingFingerprint"] = json!(bob.signing_fp);
-        asked["author"] = live_actor(bob, ORG_ID).credentials_json("seed")["author"].clone();
-        asked["author"]["signerUserId"] = json!(BOB_ID);
-        self.ask(&asked)
+        let mut req = self.server.request_proto("deleteGroup", &json!({}));
+        let commit = req.group_commit.as_mut().unwrap();
+        "99999999-0000-4000-8000-000000000001".clone_into(&mut commit.group_id);
+        let scope = commit.scope.as_mut().unwrap();
+        BOB_ID.clone_into(&mut scope.user_id);
+        bob.signing_fp.clone_into(&mut scope.signing_fingerprint);
+        let mut bob_author = live_actor(bob, ORG_ID)
+            .credentials_proto("seed")
+            .author
+            .take()
+            .unwrap();
+        BOB_ID.clone_into(&mut bob_author.signer_user_id);
+        commit.author = Some(bob_author);
+        self.ask(&req)
     }
 
-    /// Asks for `params`, and answers what the engine reads.
-    fn ask(&mut self, params: &Value) -> (Vec<String>, Value) {
+    /// Asks for `req`, and answers what the engine reads.
+    fn ask(
+        &mut self,
+        req: &tearleads_proto::engine::v1::RemoteOrgWorkflowRequest,
+    ) -> (Vec<String>, Value) {
         let Groups { host, fx, .. } = &self.server;
         // Alice signs with her root key.
         let no_devices = json!({ "head": null, "links": [] });
@@ -92,7 +115,7 @@ impl NewDevice {
                 _ => None,
             }
         };
-        ask_and_answer(&self.host, &mut self.state, params, answer)
+        ask_and_answer(&self.host, &mut self.state, req, answer)
     }
 }
 
@@ -104,22 +127,20 @@ fn ask_to_leave(
     bob: &TestKeys,
     answer: impl Fn(&str) -> Option<Value>,
 ) -> (Vec<String>, Value) {
-    let params = json!({
-        "operation": "leaveOrganization",
-        "organizationId": ORG_ID,
-        "signer": signer(bob),
-    });
-    ask_and_answer(host, state, &params, answer)
+    let req = leave_req_proto(host, state, bob);
+    ask_and_answer(host, state, &req, answer)
 }
 
-/// Asks for `params`, as [`ask_to_leave`] does.
+/// Asks for `req`, as [`ask_to_leave`] does.
 fn ask_and_answer(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    params: &Value,
+    req: &tearleads_proto::engine::v1::RemoteOrgWorkflowRequest,
     answer: impl Fn(&str) -> Option<Value>,
 ) -> (Vec<String>, Value) {
-    let mut next = call_ok(host, state, "remoteOrgWorkflow", params);
+    let mut next = crate::test_host::proto_status_to_test_json(
+        &crate::test_host::remote_org_proto(host, state, req),
+    );
     let mut read = Vec::new();
     while next["lastWorkflowResult"].is_null() {
         let (id, _, url, _) = find_http_effect(&next).unwrap();
@@ -193,11 +214,13 @@ fn a_member_asks_to_leave_the_members_that_the_server_has() {
     assert_eq!(data["outcome"], "filed", "{done}");
     assert_eq!(data["membership"]["leaveRequestedAt"], NOW_ISO);
 
-    let withdraw = json!({
-        "operation": "leaveOrganization", "organizationId": ORG_ID, "withdraw": true,
-    });
-    let asked = call_ok(&host, &mut state, "remoteOrgWorkflow", &withdraw);
-    let (id, method, ..) = first_http(&asked);
+    let mut withdraw_req = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::LeaveOrganization,
+    );
+    withdraw_req.organization_id = Some(ORG_ID.to_owned());
+    withdraw_req.withdraw = true;
+    let asked = crate::test_host::remote_org_proto(&host, &mut state, &withdraw_req);
+    let (id, method, ..) = crate::test_host::find_proto_http(&asked).unwrap();
     assert_eq!(method, "DELETE");
     let done = deliver_json(&host, &mut state, id, 200, &membership(false, None));
     let data = &done["lastWorkflowResult"]["data"];

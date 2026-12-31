@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::auth::tests_remote_auth_ops::{
-    call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
+    deliver_json, enroll_signing_device, first_http, sync_step_json,
 };
 use crate::session_state::WasmEngineState;
 use crate::sync::sync_http_slots::READ_MODEL_BUSY_MESSAGE;
@@ -14,10 +14,6 @@ use crate::test_host::{NativeCallbackHost, find_send_http_effect, sync_on_timer_
 
 /// Drain lease plus a margin.
 const PAST_LEASE_MS: u64 = 2_001;
-
-fn list_sessions() -> Value {
-    json!({ "operation": "listSessions" })
-}
 
 pub(crate) struct Sync {
     pub(crate) host: NativeCallbackHost,
@@ -34,21 +30,29 @@ impl Sync {
         };
         crate::test_host::migrate_schema_proto(&sync.host, &mut sync.state);
         enroll_signing_device(&sync.host, "dev-1");
-        sync.call(
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
+        let _ = crate::test_host::sync_init_origin_proto(
+            &sync.host,
+            &mut sync.state,
+            "https://api.example",
+            None,
+            "u-1",
+            "dev-1",
         );
-        sync.call(
-            "syncSetSession",
-            &json!({ "userId": "u-1", "token": "session-token-0123456789", "issuedAtMs": 1 }),
+        let _ = crate::test_host::sync_set_session_proto(
+            &sync.host,
+            &mut sync.state,
+            "u-1",
+            "session-token-0123456789",
+            1,
+            None,
         );
-        let (ticket, _, url, _) = first_http(&sync.call("syncStep", &json!({})));
+        let (ticket, _, url, _) = first_http(&sync.sync_step());
         assert!(url.ends_with("/auth/ws-ticket"), "{url}");
         (sync, ticket)
     }
 
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    pub(crate) fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     pub(crate) fn deliver(&mut self, request_id: u64, status: u16, body: &Value) -> Value {
@@ -57,27 +61,65 @@ impl Sync {
 
     /// Starts a read that keeps nothing, returning its request ID.
     pub(crate) fn start_read(&mut self) -> u64 {
-        first_http(&self.call("remoteAuthWorkflow", &list_sessions())).0
+        let status = crate::test_host::auth_op_proto(
+            &self.host,
+            &mut self.state,
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+        );
+        crate::test_host::find_proto_http(&status).unwrap().0
     }
 
     fn refuse_read(&mut self) -> String {
-        self.refuse("remoteAuthWorkflow", &list_sessions())
+        let req = crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+        );
+        let refused = crate::test_host::remote_auth_res_proto(&self.host, &mut self.state, &req)
+            .expect_err("expected sync_http_busy");
+        crate::test_host::assert_proto_err_tag(
+            &refused,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "sync_http_busy",
+        );
+        refused.message
     }
 
-    fn refuse(&mut self, method: &str, params: &Value) -> String {
-        let refused = call_raw(&self.host, &mut self.state, method, params);
-        assert_eq!(refused["ok"], false, "{refused}");
-        assert_eq!(refused["code"], "sync_http_busy", "{refused}");
-        refused["message"].as_str().unwrap_or_default().to_owned()
+    fn refuse_org(
+        &mut self,
+        req: &tearleads_proto::engine::v1::RemoteOrgWorkflowRequest,
+    ) -> String {
+        let refused = crate::test_host::remote_org_res_proto(&self.host, &mut self.state, req)
+            .expect_err("expected sync_http_busy");
+        crate::test_host::assert_proto_err_tag(
+            &refused,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "sync_http_busy",
+        );
+        refused
+            .message
+            .strip_prefix("[sync_http_busy] ")
+            .unwrap_or(&refused.message)
+            .to_owned()
     }
 
     pub(crate) fn try_exclusive(&mut self) -> Value {
-        call_raw(
-            &self.host,
-            &mut self.state,
-            "remoteAuthWorkflow",
-            &json!({ "operation": "revokeSession", "sessionId": "a".repeat(64) }),
-        )
+        let mut req = crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RevokeSession,
+        );
+        req.session_id = Some("a".repeat(64));
+        match crate::test_host::remote_auth_res_proto(&self.host, &mut self.state, &req) {
+            Ok(status) => json!({
+                "ok": true,
+                "result": crate::test_host::proto_status_to_test_json(&status),
+            }),
+            Err(err) => {
+                let code = err
+                    .message
+                    .strip_prefix('[')
+                    .and_then(|s| s.split(']').next())
+                    .unwrap_or("");
+                json!({ "ok": false, "code": code, "message": err.message })
+            }
+        }
     }
 
     fn refuse_exclusive(&mut self) {
@@ -116,14 +158,14 @@ fn reads_start_beside_background_sync_until_the_pool_is_full() {
     let (mut sync, ticket) = Sync::with_background_request();
     let reads: Vec<u64> = (0..4).map(|_| sync.start_read()).collect();
 
-    let status = sync.call("syncStatus", &json!({}));
+    let status = crate::test_host::sync_status_proto(&sync.host, &mut sync.state);
     assert_eq!(
-        status["activeHttpRequestIds"],
-        json!([ticket, reads[0], reads[1], reads[2], reads[3]])
+        status.active_http_request_ids,
+        vec![ticket, reads[0], reads[1], reads[2], reads[3]]
     );
-    assert_eq!(status["activeForegroundWorkflowIds"], json!(reads));
-    assert_eq!(status["pendingHttpRequestId"], json!(ticket));
-    assert_eq!(status["canStartForegroundConcurrent"], false);
+    assert_eq!(status.active_foreground_workflow_ids, reads);
+    assert_eq!(status.pending_http_request_id, Some(ticket));
+    assert!(!status.can_start_foreground_concurrent);
     let _ = sync.refuse_read();
 
     // Answers settle in any order, each for its own caller.
@@ -138,20 +180,26 @@ fn background_sync_continues_beside_a_read() {
     let (mut sync, ticket) = Sync::with_background_request();
     let read = sync.start_read();
     let next = sync.deliver(ticket, 200, &Sync::ticket_answer());
-    sync.call("syncOnWsOpen", &json!({}));
-    let crawl = sync.call("syncRefreshRootLane", &json!({}));
-    assert!(sends_http(&next) || sends_http(&crawl), "{next} {crawl}");
-    let status = sync.call("syncStatus", &json!({}));
-    let active = status["activeHttpRequestIds"].as_array().unwrap();
-    assert_eq!(active.len(), 2);
-    assert_eq!(active[0], json!(read));
+    let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
+    let crawl = crate::test_host::sync_refresh_root_lane_proto(
+        &sync.host,
+        &mut sync.state,
+        &crate::test_host::sync_refresh_root_req(false, None),
+    );
+    assert!(
+        sends_http(&next) || crate::test_host::find_send_http_effect(&crawl).is_some(),
+        "{next} {crawl:?}"
+    );
+    let status = crate::test_host::sync_status_proto(&sync.host, &mut sync.state);
+    assert_eq!(status.active_http_request_ids.len(), 2);
+    assert_eq!(status.active_http_request_ids[0], read);
 }
 
 #[test]
 fn a_refused_exclusive_workflow_gets_the_next_turn() {
     let (mut sync, ticket) = Sync::with_background_request();
     let read = sync.start_read();
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     sync.refuse_exclusive();
 
     // Nothing new starts while the work in flight drains.
@@ -175,7 +223,7 @@ fn a_refused_exclusive_workflow_gets_the_next_turn() {
 #[test]
 fn an_abandoned_drain_lets_background_sync_resume() {
     let (mut sync, ticket) = Sync::with_background_request();
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     sync.refuse_exclusive();
     let drained = sync.deliver(ticket, 200, &Sync::ticket_answer());
     assert!(!sends_http(&drained), "{drained}");
@@ -190,7 +238,7 @@ fn an_abandoned_drain_lets_background_sync_resume() {
 #[test]
 fn a_caller_that_keeps_asking_outlasts_a_slow_background_request() {
     let (mut sync, ticket) = Sync::with_background_request();
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     for _ in 0..4 {
         sync.refuse_exclusive();
         sync.host.advance_ms(PAST_LEASE_MS - 500);
@@ -203,71 +251,80 @@ fn a_caller_that_keeps_asking_outlasts_a_slow_background_request() {
 #[test]
 fn one_pass_at_a_time_reads_an_organization() {
     let (mut sync, _) = Sync::with_background_request();
-    let read_model = |org: &str| {
-        json!({
-            "operation": "syncReadModel",
-            "organizationId": org,
-            "requesterUserId": "u-1",
-        })
-    };
-    sync.call("remoteOrgWorkflow", &read_model("org-1"));
+    let read_model = |org: &str| crate::test_host::org_sync_read_model_req(org, "u-1");
+    let _ = crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &read_model("org-1"));
     // The refusal names its cause, since the status goes on saying reads can start.
-    let refused = sync.refuse("remoteOrgWorkflow", &read_model("org-1"));
-    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
-    let status = sync.call("remoteOrgWorkflow", &read_model("org-2"));
-    assert_eq!(status["canStartForegroundConcurrent"], true, "{status}");
+    assert_eq!(
+        sync.refuse_org(&read_model("org-1")),
+        READ_MODEL_BUSY_MESSAGE
+    );
+    let status =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &read_model("org-2"));
+    assert!(status.can_start_foreground_concurrent, "{status:?}");
 
     // The membership list is one read model too.
-    let memberships = json!({ "operation": "listUserOrganizations" });
-    sync.call("remoteOrgWorkflow", &memberships);
-    let refused = sync.refuse("remoteOrgWorkflow", &memberships);
-    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
+    let memberships = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ListUserOrganizations,
+    );
+    let _ = crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &memberships);
+    assert_eq!(sync.refuse_org(&memberships), READ_MODEL_BUSY_MESSAGE);
 }
 
 #[test]
 fn going_offline_answers_every_waiting_caller() {
     let (mut sync, _) = Sync::with_background_request();
     let reads: Vec<u64> = (0..3).map(|_| sync.start_read()).collect();
-    let offline = sync.call("syncSetOnline", &json!({ "online": false }));
-    let cancelled: Vec<Value> = offline["cancelledWorkflowResults"]
-        .as_array()
-        .unwrap()
+    let offline = crate::test_host::sync_set_online_proto(&sync.host, &mut sync.state, false);
+    let cancelled: Vec<u64> = offline
+        .cancelled_workflow_results
         .iter()
-        .map(|result| {
-            assert_eq!(result["ok"], false);
-            result["requestId"].clone()
+        .map(|entry| match entry.result.as_ref() {
+            Some(tearleads_proto::engine::v1::sync_workflow_result::Result::RemoteWorkflow(wf)) => {
+                assert!(!wf.ok);
+                wf.request_id.unwrap()
+            }
+            other => panic!("expected remote workflow result, got {other:?}"),
         })
         .collect();
-    assert_eq!(json!(cancelled), json!(reads));
+    assert_eq!(cancelled, reads);
     assert_eq!(
-        offline["lastWorkflowResult"],
-        offline["cancelledWorkflowResults"][0]
+        offline.last_workflow_result.as_ref(),
+        Some(&offline.cancelled_workflow_results[0])
     );
-    assert_eq!(offline["activeHttpRequestIds"], json!([]));
+    assert_eq!(offline.active_http_request_ids.len(), 0);
     assert_eq!(
-        sync.call("syncStatus", &json!({}))["cancelledWorkflowResults"],
-        json!([])
+        crate::test_host::sync_status_proto(&sync.host, &mut sync.state)
+            .cancelled_workflow_results
+            .len(),
+        0
     );
 }
 
 #[test]
 fn both_ways_of_signing_out_overtake_other_work() {
-    for (method, params) in [
-        ("syncLogout", json!({ "revokeSession": true })),
-        ("remoteAuthWorkflow", json!({ "operation": "logout" })),
-    ] {
+    for is_sync_logout in [true, false] {
         let (mut sync, _) = Sync::with_background_request();
         let reads = [sync.start_read(), sync.start_read()];
-        let out = sync.call(method, &params);
-        let (logout, _, url, _) = first_http(&out);
-        assert!(url.ends_with("/auth/logout"), "{url}");
-        assert_eq!(
-            out["cancelledWorkflowResults"].as_array().unwrap().len(),
-            reads.len()
+        let out = if is_sync_logout {
+            crate::test_host::sync_logout_with_revoke_proto(&sync.host, &mut sync.state, Some(true))
+        } else {
+            let mut req = tearleads_proto::engine::v1::RemoteAuthWorkflowRequest::default();
+            req.operation = tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout as i32;
+            crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &req)
+        };
+        let logout_req = crate::test_host::find_send_http_effect(&out).expect("logout http");
+        assert!(
+            logout_req.url.ends_with("/auth/logout"),
+            "{}",
+            logout_req.url
         );
-        assert_eq!(out["activeHttpRequestIds"], json!([logout]));
-        let done = sync.deliver(logout, 200, &json!({}));
-        assert_eq!(done["lifecycle"], "logged_out", "{method}");
+        assert_eq!(out.cancelled_workflow_results.len(), reads.len());
+        assert_eq!(out.active_http_request_ids, vec![logout_req.request_id]);
+        let done = sync.deliver(logout_req.request_id, 200, &json!({}));
+        assert_eq!(
+            done["lifecycle"], "logged_out",
+            "is_sync_logout={is_sync_logout}"
+        );
         let late = sync.deliver(reads[0], 200, &json!({ "sessions": [] }));
         assert!(late["lastWorkflowResult"].is_null());
     }

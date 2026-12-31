@@ -12,8 +12,8 @@ use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_cmd, call_ok,
-    deliver_http_json, find_http_effect,
+    DocProjectionFixture, LiveActor, build_doc_projection_fixture, deliver_http_json,
+    find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -62,15 +62,18 @@ pub(crate) fn acknowledge_open_ws(host: &NativeCallbackHost, state: &mut WasmEng
         "declarationId": decl_id,
         "containerIds": [],
     });
-    let mut step = call_ok(
+    let mut step = crate::test_host::sync_on_ws_frame_proto(
         host,
         state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
+        &serde_json::to_string(&ack).unwrap(),
     );
-    assert_eq!(step["realtimeState"], "acknowledged", "{step}");
+    assert_eq!(
+        step.realtime_state(),
+        tearleads_proto::engine::v1::RealtimeState::Acknowledged,
+        "{step:?}"
+    );
     for _ in 0..8 {
-        let Some((req_id, _, url, body)) = find_http_effect(&step) else {
+        let Some((req_id, _, url, body)) = crate::test_host::find_proto_http(&step) else {
             return;
         };
         let reply = if url.ends_with("/organization-memberships") {
@@ -80,9 +83,9 @@ pub(crate) fn acknowledge_open_ws(host: &NativeCallbackHost, state: &mut WasmEng
         } else {
             panic!("unexpected initial ack request: {url}");
         };
-        step = deliver_http_json(host, state, req_id, 200, &reply);
+        step = crate::test_host::deliver_http_json_proto(host, state, req_id, 200, &reply);
     }
-    panic!("initial ack did not settle: {step}");
+    panic!("initial ack did not settle: {step:?}");
 }
 
 pub(crate) fn setup_acknowledged_engine() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
@@ -99,39 +102,28 @@ pub(crate) fn start_authed_engine(
 ) -> WasmEngineState {
     let mut state = WasmEngineState::new();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_init_origin_proto(
         host,
         &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example",
-            "appKind": "documents",
-            "userId": USER_ID,
-            "deviceId": DEV_ID,
-        }),
+        "https://api.example",
+        Some("documents"),
+        USER_ID,
+        DEV_ID,
     );
-    let _ = call_ok(
+    let _ = crate::test_host::sync_set_session_proto(
         host,
         &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": USER_ID,
-            "token": "bearer-live-1",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
-        }),
+        USER_ID,
+        "bearer-live-1",
+        host.now_ms(),
+        Some("ws-live-1"),
     );
     // Advance once to open WS so structural/doc lanes are unblocked.
-    let _ = call_ok(host, &mut state, "syncStep", &json!({}));
-    let _ = call_ok(host, &mut state, "syncOnWsOpen", &json!({}));
+    let _ = crate::test_host::sync_step_proto(host, &mut state);
+    let _ = crate::test_host::sync_on_ws_open_proto(host, &mut state);
     if install_creds {
-        let st = call_ok(
-            host,
-            &mut state,
-            "syncInstallCredentials",
-            &actor.credentials_json(RUNTIME_SEED),
-        );
-        assert_eq!(st["credentialsInstalled"], true);
+        let st = actor.install_creds(host, &mut state, RUNTIME_SEED);
+        assert!(st.credentials_installed);
     }
     state
 }
@@ -163,21 +155,12 @@ pub(crate) fn seed_synced_note(
     local_id: &str,
     text: &str,
 ) {
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents",
-            "localId": local_id,
-            "documentId": DOC_ID,
-            "containerId": CTR_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "note",
-            "title": "Live Sync Note",
-            "text": text,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        local_id,
+        (Some(DOC_ID), Some(CTR_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, text),
     );
 }
 
@@ -185,23 +168,21 @@ pub(crate) fn seed_synced_note(
 fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     let (host, mut state, actor) = setup_authed_engine(false);
     let bad_actor = LiveActor::new(9, ORG_ID, "other-user", DEV_ID);
-    let err = call_cmd(
+    let err = crate::test_host::sync_install_credentials_res_proto(
         &host,
         &mut state,
-        "syncInstallCredentials",
-        &bad_actor.credentials_json(RUNTIME_SEED),
+        &bad_actor.credentials_proto(RUNTIME_SEED),
+    )
+    .unwrap_err();
+    crate::test_host::assert_proto_err_tag(
+        &err,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(err["ok"], false);
-    assert_eq!(err["code"], "invalid_params");
 
     // Request document sync BEFORE credentials are installed -> buffered cleanly
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "local-buf", "documentId": DOC_ID }),
-    );
-    let st_before = call_ok(&host, &mut state, "syncStep", &json!({}));
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, "local-buf", DOC_ID);
+    let st_before = sync_step_json(&host, &mut state);
     assert_eq!(st_before["credentialsInstalled"], false);
     assert!(
         find_http_effect(&st_before).is_none(),
@@ -209,14 +190,9 @@ fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     );
 
     // Install credentials -> buffered DocumentSync drains on next syncStep!
-    let st_installed = call_ok(
-        &host,
-        &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(RUNTIME_SEED),
-    );
-    assert_eq!(st_installed["credentialsInstalled"], true);
-    let st_after = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let st_installed = actor.install_creds(&host, &mut state, RUNTIME_SEED);
+    assert!(st_installed.credentials_installed);
+    let st_after = sync_step_json(&host, &mut state);
     let (_rid, method, url, _) = find_http_effect(&st_after).expect("buffered lane should fire");
     assert_eq!(method, "POST");
     assert!(url.ends_with("/documents/writer-projections/query"));
@@ -332,7 +308,7 @@ fn live_document_sync_pushes_pulls_and_emits_exact_invalidate_slices() {
         tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (rid1, method1, url1, _) = find_http_effect(&step1).expect("expected projection query");
     assert_eq!(method1, "POST");
     assert!(url1.ends_with("/documents/writer-projections/query"));
@@ -392,7 +368,7 @@ fn live_document_sync_rebases_on_409_peer_refusal_and_persists_peer_salt() {
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-doc-409", "Rebase me");
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (rid1, _, _, _) = find_http_effect(&step1).unwrap();
     let step2 = deliver_http_json(&host, &mut state, rid1, 200, &fixture.projection);
     let (rid2, _, _, push1) = find_http_effect(&step2).unwrap();
@@ -441,7 +417,7 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     let fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
     seed_synced_note(&host, &mut state, "local-del", "Delete in flight");
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (rid1, _, _, _) = find_http_effect(&step1).expect("expected in-flight projection GET");
     assert_eq!(step1["pendingHttpRequestId"], rid1);
 
@@ -453,35 +429,36 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
 
     // Re-installing credentials while a DocumentSync op is in flight cancels the old op and re-enqueues it.
     seed_synced_note(&host, &mut state, "local-swap", "Swap in flight");
-    let swap1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let swap1 = sync_step_json(&host, &mut state);
     let (swap_rid, _, _, _) = find_http_effect(&swap1).expect("expected in-flight projection POST");
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(RUNTIME_SEED),
-    );
+    let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     let after_swap = deliver_http_json(&host, &mut state, swap_rid, 200, &fixture.projection);
     let (_restarted_rid, restarted_method, restarted_url, _) =
         find_http_effect(&after_swap).expect("cancelled lane must restart under new executor");
     assert_eq!(restarted_method, "POST");
     assert!(restarted_url.ends_with("/documents/writer-projections/query"));
 
-    // Missing or empty runtimePeerSeed must be rejected (peerId-only installs are not accepted).
-    let mut no_seed = actor.credentials_json(RUNTIME_SEED);
-    no_seed.as_object_mut().unwrap().remove("runtimePeerSeed");
-    let err_missing = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
-    assert_eq!(err_missing["ok"], false);
-    assert_eq!(err_missing["code"], "invalid_params");
-    no_seed["runtimePeerSeed"] = json!("");
-    let err_empty = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
-    assert_eq!(err_empty["ok"], false);
-    assert_eq!(err_empty["code"], "invalid_params");
+    // Empty runtimePeerSeed must be rejected (peerId-only installs are not accepted).
+    let no_seed = actor.credentials_proto("");
+    let err_empty =
+        crate::test_host::sync_install_credentials_res_proto(&host, &mut state, &no_seed)
+            .unwrap_err();
+    assert_eq!(
+        err_empty.code(),
+        tearleads_proto::v1::ErrorCode::InvalidArgument
+    );
+    assert!(
+        err_empty.message.contains("runtimePeerSeed"),
+        "{err_empty:?}"
+    );
 
     // Logout drops the executor (zeroizing keys on drop) and refuses further authenticated steps.
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
-    assert_eq!(logged_out["lifecycle"], "logged_out");
-    assert_eq!(logged_out["credentialsInstalled"], false);
+    let logged_out = crate::test_host::sync_logout_proto(&host, &mut state);
+    assert_eq!(
+        logged_out.lifecycle(),
+        tearleads_proto::engine::v1::SyncLifecycle::LoggedOut
+    );
+    assert!(!logged_out.credentials_installed);
     assert!(
         state.sync.as_ref().unwrap().executor.is_none(),
         "syncLogout must drop the installed DefaultSyncLaneExecutor"
@@ -489,6 +466,6 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
 
     // clearSession wipes sync state completely
     crate::test_host::clear_session_proto(&host, &mut state);
-    let after_clear = call_cmd(&host, &mut state, "syncStatus", &json!({}));
-    assert_eq!(after_clear["ok"], false);
+    let after_clear = crate::test_host::sync_status_res_proto(&host, &mut state);
+    assert!(after_clear.is_err());
 }

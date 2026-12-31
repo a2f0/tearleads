@@ -5,7 +5,7 @@
 
 #![allow(clippy::unwrap_used)]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, StoragePort as _};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::auth::derive_system_container_id;
@@ -17,7 +17,6 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, mark_container_synced, setup_local_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{NativeCallbackHost, rename_container_proto};
 
 const CARD: &str = "self_contact_v1_card";
@@ -36,13 +35,6 @@ fn device(random: u64) -> Device {
 }
 
 impl Device {
-    fn call(&mut self, command: &str, mut params: Value) -> Value {
-        let fields = params.as_object_mut().unwrap();
-        fields.insert("runtimePeerSeed".to_owned(), RUNTIME_SEED.into());
-        fields.insert("userId".to_owned(), USER_ID.into());
-        call_ok(&self.host, &mut self.state, command, &params)
-    }
-
     /// The writer numbers in the record's history, and the salt in its row.
     fn writers(&self, app_kind: &str, local_id: &str) -> (Vec<u64>, Option<String>) {
         let mut storage = HostStoragePort::new(&self.host);
@@ -70,47 +62,38 @@ impl Device {
         let mut req = crate::test_host::open_session_req(CARD, RUNTIME_SEED, None, false);
         req.user_id = Some(USER_ID.to_owned());
         let _ = crate::test_host::open_session_proto(&self.host, &mut self.state, &req);
-        let mut edit = crate::test_host::apply_session_edit_req(
+        let _ = crate::test_host::apply_session_edit_proto(
+            &self.host,
+            &mut self.state,
             CARD,
             crate::test_host::set_text_edit(text),
             tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
         );
-        if let Some(
-            tearleads_proto::engine::v1::apply_document_session_edit_request::Operation::EditOperation(
-                ref mut op,
-            ),
-        ) = edit.operation
-        {
-            op.user_id = Some(USER_ID.to_owned());
-        }
-        let _ = crate::test_host::apply_session_req_res_proto(&self.host, &mut self.state, &edit)
-            .unwrap();
     }
 
     fn save_card(&mut self, text: &str) {
-        let _ = self.call(
-            "saveDocument",
-            json!({
-                "localId": CARD,
-                "containerId": ROOT_ID,
-                "organizationId": ORG_ID,
-                "text": text,
-            }),
+        let mut req = crate::test_host::save_doc_proto_req(
+            CARD,
+            RUNTIME_SEED,
+            Some(ROOT_ID),
+            Some(ORG_ID),
+            None,
+            Some(text),
         );
+        req.user_id = Some(USER_ID.to_owned());
+        let _ = crate::test_host::save_document_proto(&self.host, &mut self.state, &req);
     }
 
     /// A folder whose name this database does not have yet.
     fn list_folder(&mut self) {
-        let _ = call_ok(
+        crate::test_host::upsert_synced_container_proto(
             &self.host,
             &mut self.state,
-            "upsertContainer",
-            &json!({
-                "id": FOLDER,
-                "organizationId": ORG_ID,
-                "parentId": ROOT_ID,
-                "effectiveAccessLevel": "admin",
-            }),
+            FOLDER,
+            ORG_ID,
+            Some(ROOT_ID),
+            None,
+            None,
         );
         mark_container_synced(&self.host, FOLDER, "meta-folder-1");
     }

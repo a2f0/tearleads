@@ -20,6 +20,9 @@ use crate::sync::SyncError;
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_sync_wire::WriterKeyMap;
+use crate::sync::mutations::projection_verify::parse::{
+    ContainerProjectionWire, ManifestBundleSliceWire,
+};
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerCreatePlan, ContainerRotationPlanInput,
     ContainerShareRecipient, build_child_container_create_plan, build_container_rekey_plan,
@@ -388,11 +391,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc = authed_mock_client(&mut http_carried, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
-            db,
-            &mut cc,
-            &crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(db, &mut cc, &crypto, rng, held),
             &primary,
             &["ctr-child".to_owned()],
             ctx,
@@ -405,11 +404,13 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc_self = authed_mock_client(&mut http_self, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
-            db,
-            &mut cc_self,
-            &crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+                db,
+                &mut cc_self,
+                &crypto,
+                rng,
+                held
+            ),
             &primary,
             &["ctr-root".to_owned()],
             ctx,
@@ -418,20 +419,21 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         Err(SyncError::Protocol(ref msg)) if msg.contains("does not sit below")
     ));
 
+    let share_recipient = ContainerShareRecipient::User {
+        target: &bob.target,
+        access_level: "read",
+    };
+    let checkpoints = RecipientCheckpoints::none();
     let share_plan = build_container_share_plan(
         &crypto,
         rng,
-        &root.writer_projection,
-        &ContainerShareRecipient::User {
-            target: &bob.target,
-            access_level: "read",
-        },
-        &alice.author,
-        ctx.caller_keys,
-        ctx.group_policies,
-        &RecipientCheckpoints::none(),
-        known_keks,
-        ctx.now_iso,
+        &crate::sync::mutations::ContainerSharePlanInput::from_context(
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
+            &share_recipient,
+            ctx,
+            &checkpoints,
+            known_keks,
+        ),
     )
     .unwrap();
     let mut grant_proj = root.writer_projection.clone();
@@ -445,20 +447,19 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         "manifestHash": share_plan.head.manifest_hash,
         "state": share_plan.head.state,
     });
-    // Missing predecessor in containerManifestHistory must be refused.
-    assert!(matches!(
-        verify_container_writer_projection(
-            &grant_proj, &[], ctx.signer_public_keys, ctx.group_policies
-        ),
-        Err(SyncError::Crypto(msg)) if msg.contains("missing container manifest bundle")
-    ));
-    // Tampered wraps / keyTargetHash mismatch on containerKeks must be refused.
+    let verify = |p| {
+        let (w, e) = (
+            ContainerProjectionWire::from_wire(p),
+            ManifestBundleSliceWire::empty(),
+        );
+        verify_container_writer_projection(w, e, ctx.signer_public_keys, ctx.group_policies)
+    };
+    assert!(
+        matches!(verify(&grant_proj), Err(SyncError::Crypto(m)) if m.contains("missing container manifest bundle"))
+    );
     let mut bad_wraps = root.writer_projection.clone();
     bad_wraps["containerKeks"][0]["wraps"] = json!([]);
-    assert!(matches!(
-        verify_container_writer_projection(
-            &bad_wraps, &[], ctx.signer_public_keys, ctx.group_policies
-        ),
-        Err(SyncError::Keying(refusal)) if refusal.message.contains("keyTargetHash")
-    ));
+    assert!(
+        matches!(verify(&bad_wraps), Err(SyncError::Keying(r)) if r.message.contains("keyTargetHash"))
+    );
 }

@@ -12,7 +12,8 @@ use zeroize::Zeroizing;
 
 use crate::admin::group_commit::GroupCommitChange;
 use crate::admin::policy_history::{
-    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPrincipalHistorySummary,
+    PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource, VerifiedPolicyAuthority,
+    VerifiedPrincipalHistorySummary,
 };
 use crate::admin::policy_mutations::PrincipalGrantEntry;
 use crate::admin::policy_snapshot::{
@@ -51,9 +52,9 @@ use crate::sync::transport::verified_read::run_verified_read;
 use crate::sync::trust::organization_admins::build_external_authority_json;
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
-#[path = "step_recipient_refresh_repairs.rs"]
+#[path = "step_recipient_refresh_repairs_fixture.rs"]
 mod repairs;
-#[path = "step_recipient_refresh_report.rs"]
+#[path = "step_recipient_refresh_report_fixture.rs"]
 mod report;
 
 pub(in crate::sync) use self::repairs::{
@@ -267,7 +268,9 @@ impl Team {
                 signing_key_fingerprint: author.signer_key_fingerprint(),
                 signing_public_key: author.signer_public_key.clone(),
             }],
-            external_authority: Some(build_external_authority_json(admins, ADMINS).unwrap()),
+            external_authority: Some(VerifiedPolicyAuthority::from_test_value(
+                build_external_authority_json(admins, ADMINS).unwrap(),
+            )),
             expected_references: Vec::new(),
             now_epoch_ms: 2_000,
         })

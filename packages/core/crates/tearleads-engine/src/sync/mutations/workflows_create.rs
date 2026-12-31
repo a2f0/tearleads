@@ -18,19 +18,23 @@ use super::super::document_write::DocumentCreatePlanExpectation;
 use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::ack_persist::{
-    persist_acknowledged_container_create_atomically, served_bundle_from_plan_head,
+    MetadataDocumentBundleWire, persist_acknowledged_container_create_atomically,
+    served_bundle_from_plan_head,
 };
-use super::ack_verify::parse_and_verify_container_create_ack;
+use super::ack_verify::{ContainerMutationAckWire, parse_and_verify_container_create_ack};
 use super::ancestor_repair::projection_for_wrapping;
 use super::author::GroupPrincipalPolicyRef;
 use super::plan_create::{
     ChildContainerCreateInput, ContainerCreatePlan, build_child_container_create_plan,
 };
-use super::plan_helpers::{read_projection_leaf, unique_sorted_path_hashes};
+use super::plan_helpers::read_projection_leaf;
 use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
-use crate::sync::documents::document_push_seed::PreparedInitialSeedUpdate;
+use crate::sync::documents::document_push_seed::{
+    CommittedSeedSettlement, PreparedInitialSeedUpdate,
+};
+use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_citations::to_served_access_manifest_bundle;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -149,12 +153,12 @@ where
             expected_target_hash: &meta_plan.target_hash,
             expected_seed_update_id: meta_seed.as_ref().map(|s| s.update_id.as_str()),
         },
-        &resp,
+        ContainerMutationAckWire::from_wire(&resp),
     )?;
     persist_acknowledged_container_create_atomically(
         storage,
         &ctr_plan.head,
-        &meta_plan.manifest_bundle,
+        MetadataDocumentBundleWire::from_wire(&meta_plan.manifest_bundle),
         &ack,
         ctx.now_iso,
     )?;
@@ -198,7 +202,7 @@ where
         return Ok(None);
     };
     let leaf = read_projection_leaf(&ctr_plan.writer_projection)?;
-    let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
+    let dep_hashes = leaf.unique_sorted_path_hashes(None)?;
     let meta_req_bytes = serde_json::to_vec(&meta_plan.request)
         .map_err(|e| SyncError::Protocol(format!("serialize metadata create failed: {e}")))?
         .len();
@@ -259,18 +263,16 @@ fn settle_created_metadata_seed<S: StoragePort + ?Sized>(
     {
         let seed_attr =
             seed.to_committed_attribution(&ack.metadata_document.created_at, transparency);
-        settle_committed_initial_seed_update(
-            storage,
+        let settlement = CommittedSeedSettlement::for_seed(
             crate::editing::CONTAINER_METADATA_APP_KIND,
             cid,
-            meta_document_id,
-            &seed.update_id,
-            &seed.frontier_vv,
+            DocumentId::new(meta_document_id),
+            seed,
             ack.metadata_document.seed_commit_lsn.as_deref(),
             Some(&seed_attr),
-            !seed.recovery_republish,
             now_iso,
-        )?;
+        );
+        settle_committed_initial_seed_update(storage, &settlement)?;
     }
     Ok(())
 }

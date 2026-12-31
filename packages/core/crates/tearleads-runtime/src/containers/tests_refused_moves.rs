@@ -24,7 +24,7 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_for_container, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{
     NativeCallbackHost, cancel_container_move_proto, list_pending_writes_proto,
@@ -118,17 +118,18 @@ impl Device {
         device
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn save_note(&mut self, local_id: &str, document_id: Option<&str>, folder_id: &str) {
-        let note = json!({
-            "localId": local_id, "documentId": document_id, "containerId": folder_id,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (document_id, Some(folder_id), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
     }
 
     fn move_folder(&mut self, id: &str, parent_id: &str) {
@@ -140,12 +141,13 @@ impl Device {
     }
 
     fn move_note(&mut self, folder_id: &str) {
-        let moved = json!({
-            "localId": NOTE, "targetContainerId": folder_id,
-            "addContainerIds": [folder_id], "removeContainerIds": [CTR_ID],
-        });
-        let moved = self.call("relinkDocument", &moved);
-        assert_eq!(moved["intentEnqueued"], true, "{moved}");
+        let moved = crate::test_host::relink_document_proto(
+            &self.host,
+            &mut self.state,
+            &crate::test_host::relink_move_req(NOTE, CTR_ID, folder_id),
+        )
+        .unwrap();
+        assert!(moved.intent_enqueued, "{moved:?}");
     }
 
     fn folders_asked_for(&self, body: &Value) -> Value {
@@ -166,7 +168,7 @@ impl Device {
     fn sync(&mut self) -> Vec<String> {
         let mut changes = Vec::new();
         self.invalidated.clear();
-        let mut step = self.call("syncStep", &json!({}));
+        let mut step = self.sync_step();
         loop {
             for effect in step["effects"].as_array().into_iter().flatten() {
                 if effect["type"] == "invalidateSlices" {
@@ -334,8 +336,13 @@ fn such_a_note_move_names_its_reason_until_it_is_cancelled() {
     let reason = move_entry(DOC_ID, Some(REASON));
     assert!(device.moves().contains(&reason), "{:?}", device.moves());
 
-    let cancelled = device.call("relinkDocument", &json!({ "localId": NOTE }));
-    assert_eq!(cancelled["changed"], true, "{cancelled}");
+    let cancelled = crate::test_host::relink_document_proto(
+        &device.host,
+        &mut device.state,
+        &crate::test_host::relink_req(NOTE),
+    )
+    .unwrap();
+    assert!(cancelled.changed, "{cancelled:?}");
     let mut storage = HostStoragePort::new(&device.host);
     let links = list_document_container_links(&mut storage, DOC_ID).unwrap();
     assert_eq!(links, [CTR_ID]);
@@ -408,7 +415,7 @@ fn a_move_that_is_still_prepared_names_a_reason_only_if_that_lasts() {
 fn a_server_that_is_unavailable_is_no_reason() {
     let mut device = Device::new();
     device.move_folder(STUCK, ARCHIVE);
-    let step = device.call("syncStep", &json!({}));
+    let step = device.sync_step();
     let (id, ..) = find_http_effect(&step).unwrap();
     let no = json!({ "error": "not now" });
     let _ = deliver_http_json(&device.host, &mut device.state, id, 503, &no);
@@ -455,10 +462,11 @@ fn nothing_is_put_into_such_a_folder_until_its_move_is_cancelled() {
         RUNTIME_SEED,
     );
     device.move_folder(OTHER, STUCK);
-    let linked = json!({ "localId": NOTE, "addContainerIds": [STUCK] });
-    assert_eq!(
-        device.call("relinkDocument", &linked)["intentEnqueued"],
-        true
+    let linked = crate::test_host::relink_links_req(NOTE, &[STUCK], &[]);
+    assert!(
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &linked)
+            .unwrap()
+            .intent_enqueued
     );
     assert_eq!(device.sync(), [""; 0]);
     device.host.advance_ms(60_000);

@@ -135,11 +135,13 @@ impl SyncEngine {
         };
         let mut client = self.http_client(deps.http, deps.clock)?;
         let read = executor.read_signed_state(
-            deps.storage,
-            &mut client,
-            deps.crypto,
-            deps.rng,
-            self.held_citations_mut(),
+            crate::sync::transport::coordinator_types::SyncLanePorts {
+                storage: deps.storage,
+                client: &mut client,
+                crypto: deps.crypto,
+                rng: deps.rng,
+                held_citations: self.held_citations_mut(),
+            },
             &mut step,
             now_iso,
         );

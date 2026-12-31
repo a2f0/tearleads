@@ -92,13 +92,17 @@ fn bind_known_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 }
 
 fn type_text(host: &NativeCallbackHost, state: &mut WasmEngineState, folder: &str, text: &str) {
-    let note = json!({
-        "localId": LOCAL_ID, "documentId": derive_stable_document_id(LOCAL_ID),
-        "containerId": folder, "organizationId": ORG_ID, "documentKind": "note",
-        "title": "diary", "text": text, "userId": USER_ID,
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(host, state, "saveDocument", &note);
+    let mut note = crate::test_host::save_doc_proto_req(
+        LOCAL_ID,
+        RUNTIME_SEED,
+        Some(folder),
+        Some(ORG_ID),
+        Some("note"),
+        Some(text),
+    );
+    note.document_id = Some(derive_stable_document_id(LOCAL_ID));
+    note.user_id = Some(USER_ID.to_owned());
+    let _ = crate::test_host::save_document_proto(host, state, &note);
 }
 
 fn type_more(host: &NativeCallbackHost, state: &mut WasmEngineState) {
@@ -106,8 +110,8 @@ fn type_more(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 }
 
 fn relink(host: &NativeCallbackHost, state: &mut WasmEngineState, added: &[&str]) {
-    let input = json!({ "localId": LOCAL_ID, "addContainerIds": added });
-    let _ = call_ok(host, state, "relinkDocument", &input);
+    let req = crate::test_host::relink_links_req(LOCAL_ID, added, &[]);
+    let _ = crate::test_host::relink_document_proto(host, state, &req).unwrap();
 }
 
 /// Moves the note and takes that back, which ends in the folders that it was in before.
@@ -305,18 +309,20 @@ fn shared_edit_then_hidden_before_second_edit_holds_until_confirmed() {
 #[test]
 fn unfiled_local_note_saved_later_into_shared_folder_holds_until_confirmed() {
     let (host, mut state, mut server) = device_with_a_note_in_both();
-    let unfiled = json!({
-        "localId": NEW_NOTE, "organizationId": ORG_ID, "documentKind": "note",
-        "title": "draft", "text": "unfiled draft", "userId": USER_ID,
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(&host, &mut state, "saveDocument", &unfiled);
-    let filed = json!({
-        "localId": NEW_NOTE, "containerId": SHARED_ID, "organizationId": ORG_ID,
-        "documentKind": "note", "title": "draft", "text": "unfiled draft, v2",
-        "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(&host, &mut state, "saveDocument", &filed);
+    crate::test_host::save_user_note_proto(
+        &host,
+        &mut state,
+        NEW_NOTE,
+        (None, Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "unfiled draft"),
+    );
+    crate::test_host::save_user_note_proto(
+        &host,
+        &mut state,
+        NEW_NOTE,
+        (Some(SHARED_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "unfiled draft, v2"),
+    );
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 0);
     let held_path = format!("{SHARED_ID}/{ROOT_ID}//");

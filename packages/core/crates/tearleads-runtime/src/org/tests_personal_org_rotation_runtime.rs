@@ -10,7 +10,7 @@ use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 
 use super::super::{FIRST_WAIT_MS, MAX_QUIET_WAIT_MS, UNANSWERED_FIRST_WAIT_MS};
 use crate::auth::commands_remote_auth_removal::REMOVAL_ROTATION_TIMEOUT_MS;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_org_removed_device::go_live;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
@@ -20,9 +20,9 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::org::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync_fixtures::acknowledge_ws;
 use crate::test_host::{
-    last_remote_workflow_result, parse_workflow_data_json, sync_on_timer_proto,
+    acknowledge_ws_proto, find_send_http_effect, last_remote_workflow_result,
+    parse_workflow_data_json, sync_on_timer_proto,
 };
 
 pub(super) const ORIGIN: &str = "https://api.tearleads.test";
@@ -52,18 +52,13 @@ pub(super) fn start_removal_with_org(
     keys: &RootKeys,
     device_id: &str,
 ) -> Value {
-    let payload = json!({
-        "operation": "removeDevice", "userId": TEST_USER_ID,
-        "rootSigningPublicKeyBase64": keys.verify, "rootRecoveryPublicKeyBase64": keys.encap,
-        "targetDeviceId": device_id, "organizationId": PERSONAL_ORG,
-        "actor": { "kind": "enrolledDevice" },
-    });
-    call_ok(
-        &install.host,
-        &mut install.state,
-        "remoteAuthWorkflow",
-        &payload,
-    )
+    let req = keys.remove_device_req(
+        device_id,
+        Some(PERSONAL_ORG),
+        crate::test_host::enrolled_device_actor(),
+    );
+    let status = crate::test_host::remote_auth_proto(&install.host, &mut install.state, &req);
+    crate::test_host::proto_status_to_test_json(&status)
 }
 
 fn latest_timer_id(status: &Value) -> Option<u64> {
@@ -108,13 +103,11 @@ pub(super) fn advance_to_next_put(
     }
 }
 
-pub(super) fn set_online(install: &mut Install, online: bool) -> Value {
-    call_ok(
-        &install.host,
-        &mut install.state,
-        "syncSetOnline",
-        &json!({ "online": online }),
-    )
+pub(super) fn set_online(
+    install: &mut Install,
+    online: bool,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_set_online_proto(&install.host, &mut install.state, online)
 }
 
 pub(super) fn start_removal_to_put() -> (MockAuthServer, Install, Value, Request) {
@@ -234,7 +227,7 @@ fn remove_device_commits_removal_evicts_caches_and_arms_retry_on_503() {
 
     // After FIRST_WAIT_MS, pumping starts the background personal-org rotation.
     laptop.host.advance_ms(FIRST_WAIT_MS);
-    let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let stepped = sync_step_json(&laptop.host, &mut laptop.state);
     let retry_req = pending(&stepped).expect("expected retry HTTP request");
     assert!(
         retry_req.url.contains("/auth/device-states/"),
@@ -265,15 +258,20 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
     let _ = advance_to_principal_policy_get(&mut laptop, &mut server, started);
     let offline = set_online(&mut laptop, false);
-    let res = &offline["lastWorkflowResult"];
-    assert_eq!(res["ok"], true, "{offline}");
-    assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
+    let res = last_remote_workflow_result(&offline);
+    assert!(res.ok, "{offline:?}");
+    assert_eq!(
+        parse_workflow_data_json(res)["personalOrgRotated"],
+        false,
+        "{res:?}"
+    );
     assert_eq!(held_epochs(&laptop), 2);
     assert_eq!(marker_of(&laptop), Some(2));
     assert!(waiting_at_ms(&laptop).is_some());
 
     let back_online = set_online(&mut laptop, true);
-    let retry_req = pending(&back_online).expect("expected immediate retry on reconnect");
+    let retry_req =
+        find_send_http_effect(&back_online).expect("expected immediate retry on reconnect");
     assert!(
         retry_req.url.contains("/auth/device-states/"),
         "{}",
@@ -306,22 +304,22 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
     assert_eq!(serve_request(&mut server, &status, put_req.id).0, 200);
     assert_eq!(held_epochs(&laptop), 1);
 
-    let dropped = call_ok(
+    let dropped = crate::test_host::sync_deliver_http_error_proto(
         &laptop.host,
         &mut laptop.state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": put_req.id, "kind": "network", "message": "connection reset" }),
+        put_req.id,
+        "connection reset",
     );
-    let res = &dropped["lastWorkflowResult"];
-    assert_eq!(res["ok"], false, "{dropped}");
-    assert_eq!(res["serverMayHaveCommitted"], true, "{res}");
+    let res = last_remote_workflow_result(&dropped);
+    assert!(!res.ok, "{dropped:?}");
+    assert_eq!(res.server_may_have_committed, Some(true), "{res:?}");
     assert!(
         waiting_at_ms(&laptop).is_some(),
         "unanswered removal must arm background retry without restart"
     );
 
     laptop.host.advance_ms(UNANSWERED_FIRST_WAIT_MS);
-    let mut follow = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let mut follow = sync_step_json(&laptop.host, &mut laptop.state);
     for _ in 0..8 {
         let req = pending(&follow).expect("expected follow-up request");
         if req
@@ -380,12 +378,12 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
 
     // Fresh runtime at epoch 1 with no marker sends nothing and schedules no rotation timer.
     let mut state = reopen_with_org(&host, &device_id);
-    let acked = acknowledge_ws(&host, &mut state);
+    let acked = acknowledge_ws_proto(&host, &mut state);
     assert!(
-        pending(&acked).is_none_or(|req| {
+        find_send_http_effect(&acked).is_none_or(|req| {
             !req.url.contains("/auth/device-states/") && !req.url.contains("/principals/")
         }),
-        "{acked}"
+        "{acked:?}"
     );
     assert_eq!(due_at_ms(&state), None);
 
@@ -403,15 +401,16 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
         .unwrap();
     }
     state = reopen_with_org(&host, &device_id);
-    let pre_ack = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let pre_ack = sync_step_json(&host, &mut state);
     assert!(
         pending(&pre_ack).is_none_or(|req| {
             !req.url.contains("/auth/device-states/") && !req.url.contains("/principals/")
         }),
         "pre-sync should not hijack slot before realtime acknowledgement: {pre_ack}"
     );
-    let acked2 = acknowledge_ws(&host, &mut state);
-    let req = pending(&acked2).expect("expected automatic background follow-up for marker");
+    let acked2 = acknowledge_ws_proto(&host, &mut state);
+    let req =
+        find_send_http_effect(&acked2).expect("expected automatic background follow-up for marker");
     assert!(req.url.contains("/auth/device-states/"), "{}", req.url);
 }
 
@@ -433,8 +432,9 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
     // Reopen at epoch 2 with no marker: ack triggers background memberships refresh,
     // so the routine stale-key check must wait for quiet (capped at MAX_QUIET_WAIT_MS).
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let acked = acknowledge_ws(&laptop.host, &mut laptop.state);
-    let bg_req = pending(&acked).expect("expected background memberships request on ack");
+    let acked = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
+    let bg_req =
+        find_send_http_effect(&acked).expect("expected background memberships request on ack");
     assert!(
         bg_req.url.contains("/organization-memberships"),
         "quiet check must not preempt startup background pass: {}",
@@ -446,7 +446,7 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
     );
 
     // Answering memberships moves to the queued root crawl (still busy -> still waiting).
-    let still_busy = deliver_memberships(&mut laptop, bg_req.id);
+    let still_busy = deliver_memberships(&mut laptop, bg_req.request_id);
     let crawl_req = pending(&still_busy).expect("expected startup root crawl");
     assert!(
         crawl_req.url.contains("/containers/parent-lanes/query"),
@@ -471,11 +471,11 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
 
     // Advancing MAX_QUIET_WAIT_MS (10s) while busy preempts the next queued crawl.
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let bg_req2 =
-        pending(&acknowledge_ws(&laptop.host, &mut laptop.state)).expect("second memberships");
+    let acked2 = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
+    let bg_req2 = find_send_http_effect(&acked2).expect("second memberships");
     laptop.host.advance_ms(MAX_QUIET_WAIT_MS);
-    let cap_req =
-        pending(&deliver_memberships(&mut laptop, bg_req2.id)).expect("10s-cap stale-key check");
+    let cap_req = pending(&deliver_memberships(&mut laptop, bg_req2.request_id))
+        .expect("10s-cap stale-key check");
     assert!(
         cap_req.url.contains("/auth/device-states/"),
         "10s cap should run before queued crawl: {}",
@@ -493,7 +493,7 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
         });
     rt.personal_org_rotation
         .apply(PersonalOrgRotationEvent::LocalCheckWanted);
-    let skipped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let skipped = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(
         pending(&skipped).is_none_or(|r| !r.url.contains("/auth/device-states/")),
         "{skipped}"

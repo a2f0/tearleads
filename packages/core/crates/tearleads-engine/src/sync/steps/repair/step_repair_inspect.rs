@@ -13,8 +13,12 @@ use crate::sync::steps::repair::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use crate::sync::steps::repair::step_repair_carried::build_primary_rekey_request;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::repair::step_repair_people::{Level, NeededBy};
-use crate::sync::steps::repair::step_repair_targets::{RepairStepError, classify_rekey_error};
+use crate::sync::steps::repair::step_repair_post::RefreshRecipientsState;
+use crate::sync::steps::repair::step_repair_targets::{
+    ContainerFetchPhase, RepairStepError, classify_rekey_error,
+};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 
 impl RepairDocumentAncestorsStep {
@@ -23,7 +27,8 @@ impl RepairDocumentAncestorsStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         mut target: Box<TargetRepairState>,
     ) -> Result<(), SyncError> {
-        if let Some(person) = self.person_to_ask(deps, [&target.projection])? {
+        let target_ref = VerifiedContainerProjectionRef::from_verified(&target.projection);
+        if let Some(person) = self.person_to_ask_target(deps, target_ref)? {
             self.ask(deps, person, RepairPhase::InspectTarget(target));
             return Ok(());
         }
@@ -35,13 +40,7 @@ impl RepairDocumentAncestorsStep {
             }
         };
         if !target.refetched && !stale.newer_group_keys.is_empty() {
-            self.phase = RepairPhase::RefetchFolder {
-                known: stale.newer_group_keys,
-                sub: Box::new(FetchVerifiedProjectionStep::container(
-                    target.container_id.clone(),
-                )),
-                target,
-            };
+            self.phase = ContainerFetchPhase::refetch_folder(target, stale.newer_group_keys);
             return Ok(());
         }
         let Some(level) = self.next_level(deps, &target, &stale.container_ids) else {
@@ -73,11 +72,7 @@ impl RepairDocumentAncestorsStep {
                 level,
             }
         } else {
-            RepairPhase::FetchStaleLevelContainer {
-                target,
-                sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
-                level,
-            }
+            ContainerFetchPhase::stale_level(target, level)
         };
         Ok(())
     }
@@ -89,16 +84,18 @@ impl RepairDocumentAncestorsStep {
         level: Level,
         stale_proj: Value,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        let mut outdated = OutdatedRecipients::of_folder(deps, &stale_proj)?;
+        let stale_ref = VerifiedContainerProjectionRef::from_verified(&stale_proj);
+        let mut outdated = OutdatedRecipients::of_folder(deps, stale_ref)?;
         Self::add_people_below(deps, &target, &level, &mut outdated)?;
         if !outdated.is_empty() {
             self.rollback.query_sent();
-            self.phase = RepairPhase::RefreshRecipients {
-                people: self.people_for_key(deps, (&target, &level), outdated)?,
+            let people = self.people_for_key(deps, (&target, &level), outdated)?;
+            self.phase = RepairPhase::RefreshRecipients(RefreshRecipientsState {
                 target,
                 level,
                 stale_proj,
-            };
+                people,
+            });
             return Ok(None);
         }
         self.submit_primary_rekey(deps, target, level, stale_proj)
@@ -111,14 +108,16 @@ impl RepairDocumentAncestorsStep {
         level: Level,
         stale_proj: Value,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
+        let stale_ref = VerifiedContainerProjectionRef::from_verified(&stale_proj);
         // Its recipients may have been read meanwhile, and one of them removed.
-        if Self::is_overtaken(deps, &target, &level, &stale_proj)? {
+        if Self::is_overtaken(deps, &target, &level, stale_ref)? {
             self.read_target_again(target, &level);
             return Ok(None);
         }
         Self::check_people_below(deps, &target, &level)?;
-        let (endpoint, plan, req) = build_primary_rekey_request(deps, &stale_proj)
-            .map_err(|err| classify_rekey_error(deps.exec, &target.projection, &level.id, err))?;
+        let target_ref = VerifiedContainerProjectionRef::from_verified(&target.projection);
+        let (endpoint, plan, req) = build_primary_rekey_request(deps, stale_ref)
+            .map_err(|err| classify_rekey_error(deps.exec, target_ref, &level.id, err))?;
         self.phase = RepairPhase::AwaitRekeyPost(Box::new(RekeyContext {
             target,
             level,

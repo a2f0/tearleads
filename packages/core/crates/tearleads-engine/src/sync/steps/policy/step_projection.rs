@@ -24,8 +24,6 @@ pub(in crate::sync) use super::step_projection_signers::record_projection_incide
 use super::step_projection_signers::{
     accept_and_commit_projection, cache_accepted_projections, read_missing_signers,
 };
-use crate::sync::SyncError;
-use crate::sync::crawl::places::roles_parse::projection_kind;
 use crate::sync::placements::held_placements::list_holds_known_to;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
 use crate::sync::projections::{deletion::DeletedFolder, extract_cited_held_citations};
@@ -35,6 +33,7 @@ use crate::sync::runner::{
 };
 use crate::sync::transport::verified_read::RollbackCheck;
 use crate::sync::trust::held_people::HeldPeople;
+use crate::sync::{SyncError, crawl::places::roles_parse::projection_kind};
 
 /// Target of [`FetchVerifiedProjectionStep`].
 #[derive(Debug, Clone)]
@@ -456,9 +455,11 @@ impl FetchVerifiedProjectionStep {
         used_citations: UsedHeldCitations,
         held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let served = extras.iter().map(|(_, extra)| extra);
-        let served: Vec<&Value> = std::iter::once(&projection).chain(served).collect();
-        let sub = Box::new(GroupPolicyWarmupStep::for_served(deps, &served, held)?);
+        let raw: Vec<&Value> = std::iter::once(&projection)
+            .chain(extras.iter().map(|(_, e)| e))
+            .collect();
+        let wire = super::step_policy_warmup::parse::ServedProjectionsWire::from_wire(&raw);
+        let sub = Box::new(GroupPolicyWarmupStep::for_served(deps, wire, held)?);
         self.phase = ProjectionStepPhase::WarmGroupPolicies {
             projection,
             extras,

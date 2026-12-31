@@ -117,7 +117,7 @@ impl Server {
 
     /// Answers until the device asks for nothing more.
     pub(super) fn serve(&mut self, host: &NativeCallbackHost, state: &mut WasmEngineState) {
-        let step = call_ok(host, state, "syncStep", &json!({}));
+        let step = sync_step_json(host, state);
         self.serve_from(host, state, step);
     }
 
@@ -130,7 +130,7 @@ impl Server {
     ) {
         for _ in 0..40 {
             if find_http_effect(&step).is_none() {
-                step = call_ok(host, state, "syncStep", &json!({}));
+                step = sync_step_json(host, state);
             }
             let Some((id, _, url, body)) = find_http_effect(&step) else {
                 return;
@@ -179,15 +179,14 @@ fn the_next_edit_after_a_listing_does_not_send_a_private_note_under_another_key(
 
 fn attack(listed_updates: u64, next_edit: bool) {
     let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": SHARED_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Shared", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+        SHARED_ID,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Shared"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     seed_local_doc(&host, &mut state, LOCAL_ID, "a private note");
     let doc_id = derive_stable_document_id(LOCAL_ID);
@@ -215,8 +214,7 @@ fn attack(listed_updates: u64, next_edit: bool) {
     server.serve(&host, &mut state);
     assert_eq!(server.creates, 1, "{:?}", server.urls);
     server.create_status = already_exists();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     if next_edit {
         seed_local_doc(&host, &mut state, LOCAL_ID, "a private note, continued");
@@ -237,7 +235,7 @@ fn attack(listed_updates: u64, next_edit: bool) {
     assert_eq!(server.creates, 2, "{:?}", server.urls);
     assert_eq!(listings(&server), 2, "{:?}", server.urls);
     assert_parked_foreign_doc(&host, LOCAL_ID);
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_eq!(server.creates, 2, "{:?}", server.urls);
     assert_eq!(listings(&server), 3, "{:?}", server.urls);

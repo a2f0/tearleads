@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 
 use super::group_metadata::{GroupNameFailure, open_group_name};
 use super::group_name_schedule::NameMiss;
+use super::policy_history::parse::HistoryEntriesRef;
 use super::policy_history_directory::{GroupHistory, GroupHistoryReadStep, GroupRole};
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use crate::blobs::PureRustBulkCrypto;
@@ -161,9 +162,9 @@ fn miss_of(err: &SyncError) -> NameMiss {
 
 /// Whether the state `old` among the verified `entries` of a group sealed the same name as
 /// `new`. A change of the members or of their rights leaves the name as it was sealed.
-fn seals_the_same(entries: &[Value], old: &str, new: &str) -> bool {
+fn seals_the_same(entries: HistoryEntriesRef<'_>, old: &str, new: &str) -> bool {
     let sealed_in = |state_hash: &str| {
-        let mut states = entries.iter().map(|entry| &entry["state"]);
+        let mut states = entries.as_slice().iter().map(|entry| &entry["state"]);
         let state = states.find(|state| state["stateHash"] == state_hash)?;
         state["payloadCiphertextHash"].as_str()
     };
@@ -254,7 +255,7 @@ where
         let GroupHistory { role, summary } = policy;
         let is_same = *role == GroupRole::Custom
             && seals_the_same(
-                &summary.entries,
+                HistoryEntriesRef::from_entries(&summary.entries),
                 &stored.state_hash,
                 &summary.head.state_hash,
             );
@@ -327,14 +328,15 @@ mod tests {
             state("2", "Family"),
             state("3", "Work"),
         ];
-        assert!(seals_the_same(&entries, "1", "2"));
+        let entries = HistoryEntriesRef::from_entries(&entries);
+        assert!(seals_the_same(entries, "1", "2"));
         for (old, new) in [
             ("1", "3"),
             ("2", "3"),
             ("unknown", "3"),
             ("unknown", "none"),
         ] {
-            assert!(!seals_the_same(&entries, old, new), "{old} {new}");
+            assert!(!seals_the_same(entries, old, new), "{old} {new}");
         }
     }
 

@@ -3,7 +3,6 @@
 
 use std::collections::VecDeque;
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{
     BLOB_BYTES_MISSING_REFUSAL_CODE, DocumentSyncFailure, get_document, set_document_sync_failure,
@@ -19,9 +18,10 @@ use crate::sync::attachments::{
     parse_document_attachments_list, rejected_binding_key, slots_to_hydrate,
 };
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::steps::attach::step_attach_hydrate::{
-    HydrateAttachmentsStep, HydratePhase, HydrateWorkState,
+    ActiveHydrateDownload, HydrateAttachmentsStep, HydratePhase, HydrateWorkState,
 };
 use crate::sync::steps::attach::step_attach_hydrate_download::start_blob_download;
 use crate::sync::steps::attach::step_attach_repair::{
@@ -43,7 +43,7 @@ pub(in crate::sync) struct HydrateBindingsPlan {
 pub(in crate::sync) fn build_hydrate_bindings_plan<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
     slots: &[DocumentAttachmentSlotIntent],
     slot_names: &StringMap<String>,
     check_repair: bool,
@@ -57,7 +57,7 @@ pub(in crate::sync) fn build_hydrate_bindings_plan<P: StepPorts>(
         local_id,
         deps.exec.rejected_served_bindings_mut(),
     )?;
-    let organization_id = projection_org_id(doc_projection)
+    let organization_id = projection_org_id(doc_projection.as_projection())
         .ok_or_else(|| SyncError::protocol("documentManifest.state missing organizationId"))?
         .to_owned();
     let repair_tasks = if check_repair {
@@ -304,7 +304,7 @@ impl HydrateAttachmentsStep {
         } = build_hydrate_bindings_plan(
             deps,
             &self.local_id,
-            &self.doc_projection,
+            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
             &slots,
             &self.slot_names,
             self.check_repair,
@@ -358,10 +358,12 @@ impl HydrateAttachmentsStep {
         };
         self.phase = HydratePhase::AwaitDownloadBytes {
             state,
-            slot,
-            binding,
-            desc,
-            mode,
+            download: ActiveHydrateDownload {
+                slot,
+                binding,
+                desc,
+                mode,
+            },
         };
         Ok(Some(req))
     }

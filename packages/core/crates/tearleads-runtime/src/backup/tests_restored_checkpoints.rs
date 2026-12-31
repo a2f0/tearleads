@@ -60,12 +60,13 @@ fn is_note_sent(
     root: &ContainerFixture,
     id: &str,
 ) -> bool {
-    let note = json!({
-        "localId": id, "containerId": ROOT_ID, "organizationId": ORG_ID,
-        "documentKind": "note", "title": "note", "text": "note", "userId": USER_ID,
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(host, state, "saveDocument", &note);
+    crate::test_host::save_user_note_proto(
+        host,
+        state,
+        id,
+        (Some(ROOT_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "note"),
+    );
     for _ in 0..4 {
         let mut step = replay_step(host, state);
         for _ in 0..12 {

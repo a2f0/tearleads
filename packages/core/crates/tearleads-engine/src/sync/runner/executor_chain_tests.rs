@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use serde_json::json;
 use tearleads_client::repos::documents::get_document_projection;
 use tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint;
 use tearleads_client::schema::ensure_full_database_schema;
@@ -289,15 +288,14 @@ fn make_single_update_page(update: DocumentSyncUpdateWire) -> DocumentSyncRespon
 fn make_doc_auths() -> StringMap<DocumentWriteAuthorizationEvidence> {
     StringMap::from([(
         document_authorization_key(&"3".repeat(64), &"5".repeat(64)),
-        DocumentWriteAuthorizationEvidence::single_direct_container(
+        DocumentWriteAuthorizationEvidence::single_direct_write_user(
             "doc-chain",
             "org-1",
             &"3".repeat(64),
             &"5".repeat(64),
             "ctr-1",
             &"1".repeat(64),
-            &[json!({"accessLevel": "write", "subjectId": "alice", "subjectType": "user"})],
-            false,
+            "alice",
         ),
     )])
 }

@@ -32,11 +32,11 @@ use super::policy_mutations::{
 use super::policy_snapshot::{build_group_policy_ref, parse_snapshot_from_summary};
 use crate::sync::SyncError;
 use crate::sync::ids::PrincipalId;
+use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerRotationPlanInput, build_container_rekey_plan,
-    path_container_ids,
+    ContainerMutationContext, build_container_rekey_plan, path_container_ids,
 };
-use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
+use crate::sync::projections::deletion::{FolderDeletionProvePorts, GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 /// Max behind-recipient refresh retries per group rotation.
@@ -67,16 +67,14 @@ where
         let accepted = VerifiedRotationProjection::accept(ports.storage, ctx, projection)?;
         let _ = verified.insert(id, accepted);
     }
-    deletions.prove(
-        ports.storage,
-        sync,
-        ports.crypto,
-        ports.rng,
-        ports.held,
-        ctx,
-        groups_now,
-        proven,
-    )?;
+    let mut del_ports = FolderDeletionProvePorts {
+        storage: ports.storage,
+        client: sync,
+        crypto: ports.crypto,
+        rng: ports.rng,
+        held: ports.held,
+    };
+    deletions.prove(&mut del_ports, ctx, groups_now, proven)?;
     Ok(verified)
 }
 
@@ -198,26 +196,18 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let plan = build_container_rekey_plan(
-        crypto,
-        rng,
-        &ContainerRotationPlanInput {
-            projection: projection.as_value(),
-            keyring_entries_override: None,
-            author: ctx.author,
-            caller_keys: ctx.caller_keys,
-            user_targets: ctx.user_targets,
-            group_policies: ctx.group_policies,
-            checkpoints,
-            known_keks: &plan_state.temp_keks,
-            signed_at: ctx.now_iso,
-        },
-    )?;
+    let rot_input = ctx.rotation_input(
+        projection.as_value(),
+        None,
+        checkpoints,
+        &plan_state.temp_keks,
+    );
+    let plan = build_container_rekey_plan(crypto, rng, &rot_input)?;
     let container_id = plan.head.container_id.clone();
     if plan_state
-        .heads
+        .mutations
         .iter()
-        .any(|head| head.container_id == container_id)
+        .any(|m| m.head.container_id == container_id)
     {
         return Err(SyncError::Protocol(format!(
             "container {container_id} would get two new keys in one commit"
@@ -234,8 +224,9 @@ where
         let _ = plan_state.carried_container_ids.insert(container_id);
     }
     plan_state.authored_paths.push(verified_projection);
-    plan_state.requests.push(plan.request);
-    plan_state.heads.push(plan.head);
+    plan_state
+        .mutations
+        .push(PlannedContainerMutation::new(plan.head, plan.request));
     Ok(())
 }
 

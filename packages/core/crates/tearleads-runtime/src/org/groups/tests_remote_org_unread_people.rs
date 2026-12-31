@@ -1,13 +1,12 @@
 //! Unread-people aggregation, lane-fallback, and carried-descendant signer tests.
 
 use std::collections::BTreeMap;
-use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::HttpResponse;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::mutations::check_unread_people_of_folders;
+use tearleads_engine::sync::mutations::{VerifiedWriterProjection, check_unread_people_of_folders};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -64,14 +63,54 @@ fn a_revoke_does_not_hand_the_page_the_new_folder_key() {
     }
 }
 
+fn signers_for(actor: &LiveActor) -> tearleads_engine::sync::WriterKeyMap {
+    let mut signers = tearleads_engine::sync::WriterKeyMap::new();
+    let fp = hex_lower(&sha256_bytes(&actor.author.signer_public_key));
+    let _ = signers.insert(
+        tearleads_engine::sync::document_sync_wire::WriterKeyIdentity::new(
+            USER_ID,
+            &actor.author.signer_device_id,
+            &fp,
+        ),
+        actor.author.signer_public_key.clone(),
+    );
+    let _ = signers.insert(
+        tearleads_engine::sync::document_sync_wire::WriterKeyIdentity::new(USER_ID, "root", &fp),
+        actor.author.signer_public_key.clone(),
+    );
+    signers
+}
+
+fn accept_test_proj(
+    storage: &mut HostStoragePort<'_, NativeCallbackHost>,
+    raw: Value,
+    actor: &LiveActor,
+    signers: &tearleads_engine::sync::WriterKeyMap,
+    policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> VerifiedWriterProjection {
+    VerifiedWriterProjection::accept_with_side_effects(
+        storage,
+        raw,
+        &actor.author,
+        signers,
+        policies,
+        NOW_ISO,
+    )
+    .unwrap()
+    .0
+}
+
 /// More than `MAX_ROUNDS_OF_UNREAD` (4) omitted direct-share recipients across separate
 /// folders are aggregated in a single `PeopleUnread` batch.
 #[test]
 fn five_omitted_people_across_subfolders_are_collected_at_once() {
     let groups = Groups::new();
     let actor = live_actor(&groups.fx.alice, ORG_ID);
+    let signers = signers_for(&actor);
+    let policies = StringMap::new();
     let ids = ["u-o1", "u-o2", "u-o3", "u-o4", "u-o5"];
-    let folders: Vec<Value> = ids
+    let mut storage = HostStoragePort::new(&groups.host);
+    let folders: Vec<VerifiedWriterProjection> = ids
         .iter()
         .enumerate()
         .map(|(i, uid)| {
@@ -80,11 +119,19 @@ fn five_omitted_people_across_subfolders_are_collected_at_once() {
                 target: &target,
                 access_level: "read",
             };
-            let base = create(&[&groups.container])["metadataProjection"].clone();
-            groups.share(&base, &recipient, &StringMap::new(), &actor)
+            let sub = container(
+                &groups.host,
+                &format!("ctr-sub-{i}"),
+                Some((CONTAINER_ID, &groups.container)),
+                None,
+                &actor,
+            );
+            let base = create(&[&groups.container, &sub])["metadataProjection"].clone();
+            let raw = groups.share(&base, &recipient, &policies, &actor);
+            accept_test_proj(&mut storage, raw, &actor, &signers, &policies)
         })
         .collect();
-    let checkpoints = RecipientCheckpoints::load(&mut HostStoragePort::new(&groups.host)).unwrap();
+    let checkpoints = RecipientCheckpoints::load(&mut storage).unwrap();
     let targets = StringMap::from([(USER_ID.to_owned(), actor.target)]);
     let err =
         check_unread_people_of_folders(&folders, USER_ID, &targets, &checkpoints).unwrap_err();
@@ -117,20 +164,7 @@ fn run_append_carried(
     let mut storage = HostStoragePort::new(&groups.host);
     let mut rng = HostRng::new(&groups.host);
     let mut held = HeldProjectionCitations::default();
-    let mut signers = tearleads_engine::sync::WriterKeyMap::new();
-    let fp = hex_lower(&sha256_bytes(&alice.author.signer_public_key));
-    let _ = signers.insert(
-        tearleads_engine::sync::document_sync_wire::WriterKeyIdentity::new(
-            USER_ID,
-            &alice.author.signer_device_id,
-            &fp,
-        ),
-        alice.author.signer_public_key.clone(),
-    );
-    let _ = signers.insert(
-        tearleads_engine::sync::document_sync_wire::WriterKeyIdentity::new(USER_ID, "root", &fp),
-        alice.author.signer_public_key.clone(),
-    );
+    let mut signers = signers_for(alice);
     let mut warmed = Vec::new();
     let body = serde_json::to_vec(&served(served_proj)).unwrap();
     let mut step_http = StepHttpPort::replay(Ok(HttpResponse {
@@ -164,6 +198,8 @@ fn run_append_carried(
         signed_access_sink: &signed_access_sink,
         now_iso: NOW_ISO,
     };
+    let verified_parent =
+        accept_test_proj(&mut storage, parent.clone(), alice, &signers, &policies);
     let mut ports = RematClientPorts {
         storage: &mut storage,
         client: &mut client,
@@ -174,7 +210,7 @@ fn run_append_carried(
     };
     let mut state = RematBatchState {
         projections_by_id: BTreeMap::new(),
-        authored_paths: vec![parent.clone()],
+        authored_paths: vec![verified_parent],
         rotated_container_ids: StringSet::new(),
         temp_keks: StringMap::new(),
     };
@@ -197,7 +233,6 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
     let alice = live_actor(&groups.fx.alice, ORG_ID);
     let carol = LiveActor::new(0x61, ORG_ID, "u-carol-unread", "dev-c");
     let dave = LiveActor::new(0x62, ORG_ID, "u-dave-peer", "dev-d");
-    let checkpoints = RecipientCheckpoints::load(&mut HostStoragePort::new(&groups.host)).unwrap();
     let parent = create(&[&groups.container])["metadataProjection"].clone();
     let child_fx = container(
         &groups.host,
@@ -207,40 +242,22 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
         &alice,
     );
     let child_base = create(&[&groups.container, &child_fx])["metadataProjection"].clone();
-    let to_carol = build_container_share_plan(
-        &PureRustBulkCrypto,
-        &mut HostRng::new(&groups.host),
-        &child_base,
-        &ContainerShareRecipient::User {
-            target: &carol.target,
-            access_level: "admin",
-        },
-        &alice.author,
-        &unwrap_keys_of(&alice),
-        &StringMap::new(),
-        &checkpoints,
-        &StringMap::new(),
-        NOW_ISO,
-    )
-    .unwrap();
-    let child_with_carol = speculative_share_projection(&child_base, &to_carol.head).unwrap();
-    let by_carol = build_container_share_plan(
-        &PureRustBulkCrypto,
-        &mut HostRng::new(&groups.host),
-        &child_with_carol,
-        &ContainerShareRecipient::User {
-            target: &dave.target,
-            access_level: "read",
-        },
-        &carol.author,
-        &unwrap_keys_of(&carol),
-        &StringMap::new(),
-        &checkpoints,
-        &StringMap::new(),
-        NOW_ISO,
-    )
-    .unwrap();
-    let carol_child = speculative_share_projection(&child_with_carol, &by_carol.head).unwrap();
+    let share_user = |base: &Value, from: &LiveActor, to: &LiveActor, access_level: &str| {
+        let recipient = ContainerShareRecipient::User {
+            target: &to.target,
+            access_level,
+        };
+        share_container_fixture(
+            &groups.host,
+            base,
+            &recipient,
+            from,
+            &unwrap_keys_of(from),
+            &StringMap::new(),
+        )
+    };
+    let child_with_carol = share_user(&child_base, &alice, &carol, "admin");
+    let carol_child = share_user(&child_with_carol, &carol, &dave, "read");
 
     // Unrelated folder (not sitting below `parent`) signed by unread Carol.
     let mut unrelated = carol_child.clone();

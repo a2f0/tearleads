@@ -1,4 +1,4 @@
-//! `remoteAuthWorkflow` handlers & parsers for `login` (root or enrolled device
+//! `remoteAuthWorkflow` handlers for `login` (root or enrolled device
 //! signing key), `logout`, and `recoverWithSeedPhrase`, plus transactional
 //! in-memory pairing/session scratch for `WasmSyncRuntime`.
 
@@ -17,100 +17,14 @@ use tearleads_engine::sync::auth::{
 };
 use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
-#[cfg(test)]
-use zeroize::Zeroizing;
 
 use crate::auth::commands_remote_auth::AuthExecCtx;
 use crate::auth::commands_remote_auth_enroll::settle_root_sign_in;
-#[cfg(test)]
-use crate::auth::commands_remote_auth_key::SignInOffer;
 use crate::auth::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedTwoFactorInput};
-#[cfg(test)]
-use crate::auth::commands_remote_auth_parse::{parse_descriptor, parse_root_keys};
 pub(crate) use crate::auth::commands_remote_auth_scratch::{
     AuthRuntimeScratch, AuthSessionTransition,
 };
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-#[cfg(test)]
-use crate::remote::remote_tape::opt_bool_tri;
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_optional_two_factor(
-    params: &Value,
-) -> Result<Option<OwnedTwoFactorInput>, (&'static str, String)> {
-    let Some(raw) = params.get("twoFactor") else {
-        return Ok(None);
-    };
-    if raw.is_null() {
-        return Ok(None);
-    }
-    let code = Zeroizing::new(req_str(raw, "code")?.to_owned());
-    let method = match req_str(raw, "method")? {
-        "totp" => tearleads_engine::auth::two_factor::TwoFactorMethod::Totp,
-        "recovery_code" => tearleads_engine::auth::two_factor::TwoFactorMethod::RecoveryCode,
-        other => {
-            return Err((
-                "invalid_params",
-                format!("unknown twoFactor.method '{other}'"),
-            ));
-        }
-    };
-    let remember_device = opt_bool(raw, "rememberDevice", false)?;
-    let single_use_device_token = opt_bool(raw, "singleUseDeviceToken", false)?;
-    Ok(Some(OwnedTwoFactorInput {
-        code,
-        method,
-        remember_device,
-        single_use_device_token,
-    }))
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_login_spec(params: &Value) -> Result<AuthWorkflowSpec, (&'static str, String)> {
-    let has_root_keys = params.get("signingPublicKeyBase64").is_some();
-    Ok(AuthWorkflowSpec::Login(Box::new(
-        crate::auth::commands_remote_auth_parse::LoginSpec {
-            offer: SignInOffer {
-                user_id: opt_str(params, "userId")?.map(str::to_owned),
-                root_keys: has_root_keys.then(|| parse_root_keys(params)).transpose()?,
-                root_fingerprint: opt_str(params, "rootSigningKeyFingerprint")?.map(str::to_owned),
-                add_device: opt_bool(params, "addDevice", false)?,
-                sign_in_only: opt_bool(params, "signInOnly", false)?,
-                descriptor: parse_descriptor(params, "descriptor")?,
-            },
-            challenge_hex: opt_str(params, "challengeHex")?.map(str::to_owned),
-            two_factor: parse_optional_two_factor(params)?,
-            two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-                .map(|s| Zeroizing::new(s.to_owned())),
-            install_session: opt_bool_tri(params, "installSession")?,
-        },
-    )))
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_recover_seed_phrase_spec(
-    params: &Value,
-) -> Result<AuthWorkflowSpec, (&'static str, String)> {
-    Ok(AuthWorkflowSpec::RecoverWithSeedPhrase(Box::new(
-        crate::auth::commands_remote_auth_parse::RecoverWithSeedPhraseSpec {
-            seed_phrase: Zeroizing::new(req_str(params, "seedPhrase")?.to_owned()),
-            label: opt_str(params, "label")?.map(str::to_owned),
-            descriptor: parse_descriptor(params, "descriptor")?,
-            remove_other_devices: opt_bool(params, "removeOtherDevices", false)?,
-            two_factor: parse_optional_two_factor(params)?,
-            two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-                .map(|s| Zeroizing::new(s.to_owned())),
-            expected_root_fingerprint: opt_str(params, "expectedRootFingerprint")?
-                .map(str::to_owned),
-            install_session: opt_bool_tri(params, "installSession")?,
-        },
-    )))
-}
 
 pub(crate) fn build_auth_options<'a>(
     user_id: Option<&'a str>,

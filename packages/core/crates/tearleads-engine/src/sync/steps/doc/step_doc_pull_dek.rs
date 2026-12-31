@@ -15,22 +15,20 @@ use self::key_pin::persist_content_key_bundle_if_current_or_newer;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_loro_isolation::{
-    OwnedLoroWindowScope, next_pull_page_frontier,
+    LoroDocScope, OwnedLoroWindowScope, next_pull_page_frontier,
 };
 use crate::sync::documents::document_pull::{
     ApplyPulledPageInput, PulledPageApplyResult, try_judge_and_apply_pulled_document_page_in_window,
 };
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
-use crate::sync::documents::document_stale_heal_support::{
-    collect_document_container_keks, req_field,
-};
+use crate::sync::documents::document_stale_heal_support::collect_document_container_keks;
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::projections::{
-    DocumentDekRecoveryInput, parse_document_dek_log_epochs, parse_optional_document_dek_keyring,
-    recover_document_dek_epochs,
+    DocumentDekRecoveryInput, parse_optional_document_dek_keyring, recover_document_dek_epochs,
 };
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_doc_adopt_move::folder_shown_after_read;
@@ -38,6 +36,9 @@ use crate::sync::runner::executor_doc_pull::draw_new_row_salt;
 use crate::sync::runner::executor_doc_purge::read_bundle_epoch;
 use crate::sync::runner::executor_keys::open_bundle_sealed_dek_keyring;
 use crate::sync::steps::doc::step_doc_key_trust::verify_older_document_keys;
+use crate::sync::steps::doc::step_doc_parse::{
+    ContentKeyBundleWire, ContentKeyBundlesWire, DekLogEpochsWire, signed_linked_folder_ids,
+};
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::trust::device_keys::EpochSecretMap;
@@ -77,7 +78,7 @@ pub(in crate::sync) enum DekRecoveryNeed {
 }
 
 pub(crate) struct CurrentProjectionDek<'a> {
-    pub(crate) bundle: &'a Value,
+    pub(in crate::sync) bundle: ContentKeyBundleWire<'a>,
     pub(crate) epoch: u32,
     pub(crate) commitment: &'a str,
     pub(crate) dek: Option<Zeroizing<[u8; 32]>>,
@@ -88,9 +89,10 @@ pub(crate) struct CurrentProjectionDek<'a> {
 pub(crate) fn unwrap_current_projection_dek<'a, P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
-    doc_projection: &'a Value,
+    doc_head: VerifiedDocumentHeadRef<'a>,
     recollect: bool,
 ) -> Result<CurrentProjectionDek<'a>, SyncError> {
+    let doc_projection = doc_head.as_projection();
     if recollect {
         let collected = collect_document_container_keks(
             deps.crypto,
@@ -102,16 +104,14 @@ pub(crate) fn unwrap_current_projection_dek<'a, P: StepPorts>(
             let _ = deps.exec.known_container_keks_mut().insert(k, v);
         }
     }
-    let bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let bundle = ContentKeyBundleWire::require_from_head(doc_head)?;
     let epoch = read_bundle_epoch(doc_projection)?;
-    let commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
+    let commitment = bundle.require_commitment()?;
     let dek = unwrap_document_dek_from_targets(
         document_id,
         epoch,
         commitment,
-        bundle.get("targets").and_then(Value::as_array),
+        bundle.targets_array(),
         deps.exec.known_container_keks(),
     )?;
     Ok(CurrentProjectionDek {
@@ -125,18 +125,18 @@ pub(crate) fn unwrap_current_projection_dek<'a, P: StepPorts>(
 pub(in crate::sync) fn begin_dek_recovery<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
-    doc_projection: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
     page: PullPageContext,
     extra_held: Option<&HeldPeople>,
 ) -> Result<DekRecoveryNeed, SyncError> {
     verify_older_document_keys(
         deps,
-        doc_projection,
-        &page.response.content_key_bundles,
+        doc_head,
+        ContentKeyBundlesWire::from_wire(&page.response.content_key_bundles),
         &page.held,
         extra_held,
     )?;
-    let current = unwrap_current_projection_dek(deps, document_id, doc_projection, true)?;
+    let current = unwrap_current_projection_dek(deps, document_id, doc_head, true)?;
     let state = DekRecoveryState {
         page,
         current_epoch: current.epoch,
@@ -155,17 +155,15 @@ pub(in crate::sync) fn begin_dek_recovery<P: StepPorts>(
 pub(in crate::sync) fn continue_dek_after_current_kek_logs<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
-    doc_projection: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
     mut state: DekRecoveryState,
 ) -> Result<DekRecoveryNeed, SyncError> {
-    let server_bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let server_bundle = ContentKeyBundleWire::require_from_head(doc_head)?;
     state.current_dek = unwrap_document_dek_from_targets(
         document_id,
         state.current_epoch,
         &state.current_comm,
-        server_bundle.get("targets").and_then(Value::as_array),
+        server_bundle.targets_array(),
         deps.exec.known_container_keks(),
     )?;
     if state.current_dek.is_none() {
@@ -183,7 +181,7 @@ pub(in crate::sync) fn continue_dek_after_current_kek_logs<P: StepPorts>(
 fn finish_inline_dek_check<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     document_id: &str,
-    bundle: &Value,
+    bundle: ContentKeyBundleWire<'_>,
     mut state: DekRecoveryState,
 ) -> Result<DekRecoveryNeed, SyncError> {
     let current_dek = state.current_dek.clone().ok_or_else(|| {
@@ -198,7 +196,7 @@ fn finish_inline_dek_check<P: StepPorts>(
     open_bundle_sealed_dek_keyring(
         deps.crypto,
         document_id,
-        bundle,
+        bundle.as_raw(),
         state.current_epoch,
         &state.current_comm,
         &current_dek,
@@ -227,9 +225,9 @@ fn finish_inline_dek_check<P: StepPorts>(
 pub(in crate::sync) fn finalize_dek_log_recovery<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     document_id: &str,
-    doc_projection: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
     state: DekRecoveryState,
-    log_epochs: &[Value],
+    log_epochs: DekLogEpochsWire<'_>,
 ) -> Result<(PullPageContext, RecoveredDocumentDeks), SyncError> {
     let DekRecoveryState {
         page,
@@ -239,14 +237,13 @@ pub(in crate::sync) fn finalize_dek_log_recovery<P: StepPorts>(
         kek_log_err,
         ..
     } = state;
-    let bundle = doc_projection
-        .get("contentKeyBundle")
-        .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
+    let bundle = ContentKeyBundleWire::require_from_head(doc_head)?;
     let current_dek = current_dek
         .as_ref()
         .ok_or_else(|| SyncError::crypto("missing current document DEK"))?;
-    let keyring = parse_optional_document_dek_keyring(bundle.get("sealedKeyring"));
-    let recovered = parse_document_dek_log_epochs(log_epochs)
+    let keyring = parse_optional_document_dek_keyring(bundle.sealed_keyring());
+    let recovered = log_epochs
+        .parse_epochs()
         .and_then(|parsed_epochs| {
             recover_document_dek_epochs(
                 deps.crypto,
@@ -274,7 +271,7 @@ pub(in crate::sync) struct PulledDocScope<'a> {
     pub(in crate::sync) app_kind: &'a str,
     pub(in crate::sync) local_id: &'a str,
     pub(in crate::sync) document_id: &'a str,
-    pub(in crate::sync) doc_projection: &'a Value,
+    pub(in crate::sync) doc_head: VerifiedDocumentHeadRef<'a>,
 }
 
 pub(in crate::sync) enum PulledPageStepOutcome {
@@ -293,24 +290,17 @@ pub(in crate::sync) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
     recovered_deks: &RecoveredDocumentDeks,
     warmed_users: &tearleads_core::canonical::StringSet,
 ) -> Result<PulledPageStepOutcome, SyncError> {
-    let (app_kind, local_id, document_id, doc_projection) = (
-        doc.app_kind,
-        doc.local_id,
-        doc.document_id,
-        doc.doc_projection,
-    );
+    let (app_kind, local_id, document_id, doc_head) =
+        (doc.app_kind, doc.local_id, doc.document_id, doc.doc_head);
+    let doc_projection = doc_head.as_projection();
     let organization_id = extract_doc_org_id(doc_projection)?;
     let vouched = VouchedUsers::compared_for_document(
-        doc_projection,
+        doc_head,
         &organization_id,
         &page.held,
         deps.exec.group_policies(),
     )?;
-    let signed_folders: Vec<&str> = doc_projection
-        .pointer("/documentManifest/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .map(|folders| folders.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
+    let signed_folders = signed_linked_folder_ids(doc_head);
     let shown_folder =
         folder_shown_after_read(deps.storage, local_id, document_id, &signed_folders)?;
     let doc_peer_id = deps
@@ -387,7 +377,7 @@ fn finish_pulled_page_step<P: StepPorts>(
     applied: crate::sync::documents::document_sync_types::AppliedPullPageOutcome,
 ) -> Result<PulledPageStepOutcome, SyncError> {
     page.held.store_vouched(deps, vouched)?;
-    if let Some(bundle) = doc.doc_projection.get("contentKeyBundle")
+    if let Some(bundle) = ContentKeyBundleWire::from_head(doc.doc_head)
         && persist_content_key_bundle_if_current_or_newer(
             deps.storage,
             doc.app_kind,
@@ -407,9 +397,7 @@ fn finish_pulled_page_step<P: StepPorts>(
     };
     let next = next_pull_page_frontier(
         deps.storage,
-        doc.app_kind,
-        doc.local_id,
-        doc.document_id,
+        LoroDocScope::new(doc.app_kind, doc.local_id, DocumentId::new(doc.document_id)),
         page.base_frontier,
         page.page_count,
         applied.frontier_version_vector,

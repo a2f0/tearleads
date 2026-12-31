@@ -18,7 +18,7 @@ use crate::sync::intents::tests_intent_replay_holds::{
     MOVE_DOC_ID, MOVE_F1, MOVE_F2, MOVE_F3, deliver_container_batch, placement_intent_targets,
     relink_move, setup_placement_doc_and_folders, start_move_f1_to,
 };
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 const META_DOC_ID: &str = "30000000-0000-4000-8000-000000000069";
@@ -29,8 +29,8 @@ pub(crate) fn lose_the_answer(
     state: &mut WasmEngineState,
     request: u64,
 ) {
-    let input = json!({ "requestId": request, "message": "connection lost" });
-    let _ = call_ok(host, state, "syncDeliverHttpError", &input);
+    let _ =
+        crate::test_host::sync_deliver_http_error_proto(host, state, request, "connection lost");
 }
 
 /// Accepts the link to F2 and loses the answer to the request after it.
@@ -57,7 +57,7 @@ fn half_sent_move() -> (NativeCallbackHost, WasmEngineState) {
         &json!({ "error": "denied" }),
     );
     let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (batch, _, _, _) = find_http_effect(&step).expect("F2 container batch");
     let step = deliver_container_batch(&host, &mut state, batch, &target, MOVE_F2);
     accept_the_link_only(&host, &mut state, &step);
@@ -81,7 +81,7 @@ pub(crate) fn assert_next_is_a_read(
     path: &str,
 ) {
     host.advance_ms(60_000);
-    let step = call_ok(host, state, "syncStep", &json!({}));
+    let step = sync_step_json(host, state);
     let (_, _, url, _) = find_http_effect(&step).unwrap_or_else(|| panic!("a read: {step}"));
     assert!(url.ends_with(path), "{url}");
 }
@@ -96,11 +96,19 @@ fn a_half_sent_move_that_is_moved_back_is_taken_back_on_the_server() {
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
 
+fn cancel_doc_pl(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let _ = crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_req("doc-pl"),
+    )
+    .unwrap();
+}
+
 #[test]
 fn a_half_sent_move_that_is_cancelled_is_checked_on_the_server() {
     let (host, mut state) = half_sent_move();
-    let cancel = json!({ "localId": "doc-pl" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    cancel_doc_pl(&host, &mut state);
     assert_f2_is_taken_back(&host);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
@@ -119,24 +127,21 @@ fn deliver_unsigned_listing_for_f1(
     let mut row = stored.unwrap();
     row.access_state_hash = Some(existing_hash.clone());
     let _ = upsert_document(&mut storage, &row).unwrap();
-    let mut step = call_ok(
+    let mut step = crate::test_host::sync_on_ws_frame_proto(
         host,
         state,
-        "syncOnWsFrame",
-        &json!({
-            "text": serde_json::to_string(&json!({
-                "type": "document_mutation_created",
-                "documentId": MOVE_DOC_ID,
-                "containerIds": [MOVE_F1],
-                "eventType": "document.link",
-            }))
-            .unwrap()
-        }),
+        &serde_json::to_string(&json!({
+            "type": "document_mutation_created",
+            "documentId": MOVE_DOC_ID,
+            "containerIds": [MOVE_F1],
+            "eventType": "document.link",
+        }))
+        .unwrap(),
     );
     let f1_lane = format!("docs:{MOVE_F1}");
     let mut delivered = false;
     for _ in 0..8 {
-        let Some((req, _, url, body)) = find_http_effect(&step) else {
+        let Some((req, _, url, body)) = crate::test_host::find_proto_http(&step) else {
             break;
         };
         if !delivered && url.ends_with("/containers/documents/query") {
@@ -162,26 +167,37 @@ fn deliver_unsigned_listing_for_f1(
                 })
                 .collect();
             delivered = lanes.iter().any(|l| l["laneId"].as_str() == Some(&f1_lane));
-            step = deliver_http_json(host, state, req, 200, &json!({ "results": results }));
+            step = crate::test_host::deliver_http_json_proto(
+                host,
+                state,
+                req,
+                200,
+                &json!({ "results": results }),
+            );
             continue;
         }
         assert!(url.contains("/containers/"), "unexpected url {url}");
-        step = deliver_http_json(host, state, req, 200, &nothing_listed(&body));
+        step = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req,
+            200,
+            &nothing_listed(&body),
+        );
     }
     assert!(delivered, "expected unsigned folder listing crawl");
     assert!(
-        find_http_effect(&step).is_none(),
-        "unsigned listing crawl should settle cleanly: {step}"
+        crate::test_host::find_send_http_effect(&step).is_none(),
+        "unsigned listing crawl should settle cleanly: {step:?}"
     );
 }
 
 #[test]
 fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
     let (host, mut state) = half_sent_move();
-    let cancel = json!({ "localId": "doc-pl" });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    cancel_doc_pl(&host, &mut state);
     host.advance_ms(60_000);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (read, _, _, _) = find_http_effect(&step).expect("the check");
     let denied = json!({ "error": "denied" });
     let step = deliver_http_json(&host, &mut state, read, 403, &denied);
@@ -206,7 +222,7 @@ fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
         [MOVE_F1]
     );
     // It is not taken for checked, so "Cancel" checks it once more.
-    let _ = call_ok(&host, &mut state, "relinkDocument", &cancel);
+    cancel_doc_pl(&host, &mut state);
     assert_next_is_a_read(&host, &mut state, HEAD_READ);
 }
 
@@ -225,18 +241,18 @@ fn one_of_two_links_that_the_server_has_is_taken_back_there() {
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "addContainerIds": [MOVE_F2, MOVE_F3] }),
+        &crate::test_host::relink_links_req("doc-pl", &[MOVE_F2, MOVE_F3], &[]),
         MOVE_F2,
         META_DOC_ID,
     );
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (head, _, _, _) = find_http_effect(&step).expect("the document's head");
     let step = deliver_http_json(&host, &mut state, head, 200, &document.projection);
     let (folder, _, _, _) = find_http_effect(&step).expect("F2");
     let step = deliver_container_batch(&host, &mut state, folder, &target, MOVE_F2);
     accept_the_link_only(&host, &mut state, &step);
-    let remove = json!({ "localId": "doc-pl", "removeContainerIds": [MOVE_F2] });
-    let _ = call_ok(&host, &mut state, "relinkDocument", &remove);
+    let remove = crate::test_host::relink_links_req("doc-pl", &[], &[MOVE_F2]);
+    let _ = crate::test_host::relink_document_proto(&host, &mut state, &remove).unwrap();
     assert_f2_is_taken_back(&host);
 }
 
@@ -262,11 +278,13 @@ fn a_legacy_targetless_move_that_is_moved_back_takes_back_on_the_server() {
 #[test]
 fn a_legacy_targetless_link_that_is_cancelled_takes_back_the_link() {
     use tearleads_client::ports::{SqlQuery, StoragePort as _};
+    let mut link_req = crate::test_host::relink_links_req("doc-pl", &[MOVE_F2], &[]);
+    link_req.target_container_id = Some(MOVE_F2.to_owned());
     let (host, mut state, _, _) = setup_placement_doc_and_folders(
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2] }),
+        &link_req,
         MOVE_F2,
         META_DOC_ID,
     );
@@ -280,12 +298,7 @@ fn a_legacy_targetless_link_that_is_cancelled_takes_back_the_link() {
             })
             .unwrap();
     }
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl" }),
-    );
+    cancel_doc_pl(&host, &mut state);
     assert_eq!(
         list_document_container_links(&mut HostStoragePort::new(&host), MOVE_DOC_ID).unwrap(),
         [MOVE_F1]
@@ -308,37 +321,25 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
     upsert_synced_ctr(&host, &mut state, MOVE_F1, Some(ROOT_ID), "F1", None);
     upsert_synced_ctr(&host, &mut state, MOVE_F2, Some(ROOT_ID), "F2", None);
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-pl", "documentId": MOVE_DOC_ID, "containerId": MOVE_F1,
-            "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Note",
-        }),
+        "doc-pl",
+        (Some(MOVE_DOC_ID), Some(MOVE_F1), Some(ORG_ID)),
+        (RUNTIME_SEED, "Note"),
     );
     state.sync = saved_sync;
     let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl" }),
-    );
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    cancel_doc_pl(&host, &mut state);
+    let step = sync_step_json(&host, &mut state);
     let (read, _, url, _) = find_http_effect(&step).expect("cancelled head check");
     assert!(url.ends_with(HEAD_READ), "{url}");
     let _ = deliver_http_json(&host, &mut state, read, 403, &json!({ "error": "denied" }));
 
     // Trigger a DocumentSync pull whose verified head places the doc in F2.
     let f2_head = build_doc_projection_fixture(&host, ORG_ID, MOVE_F2, MOVE_DOC_ID, &actor);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "doc-pl", "documentId": MOVE_DOC_ID }),
-    );
-    let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, "doc-pl", MOVE_DOC_ID);
+    let mut step = sync_step_json(&host, &mut state);
     let mut pulled_head = false;
     for _ in 0..8 {
         let Some((req, _, url, _)) = find_http_effect(&step) else {

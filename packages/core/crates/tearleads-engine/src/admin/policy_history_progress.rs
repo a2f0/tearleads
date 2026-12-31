@@ -21,7 +21,7 @@ pub(crate) struct HistoryPrefixProgressV2 {
     pub(crate) root_hash: String,
     pub(crate) last_leaf_hash: String,
     pub(crate) frontier: Vec<Option<Digest>>,
-    pub(crate) latest_authority: Option<Value>,
+    pub(crate) latest_authority: Option<PrincipalHeadRef>,
 }
 
 /// Encodes a format-v2 self-checking resumable progress envelope for
@@ -31,7 +31,7 @@ pub(crate) fn encode_history_prefix_progress_v2(
     root_hex: &str,
     last_leaf_hex: &str,
     frontier: &[Option<Digest>],
-    latest_authority: Option<&Value>,
+    latest_authority: Option<&PrincipalHeadRef>,
 ) -> Result<String, SyncError> {
     let frontier_json: Vec<Value> = frontier
         .iter()
@@ -47,7 +47,7 @@ pub(crate) fn encode_history_prefix_progress_v2(
         "rootHash": root_hex,
         "lastLeafHash": last_leaf_hex,
         "frontier": Value::Array(frontier_json),
-        "latestAuthority": latest_authority.cloned().unwrap_or(Value::Null),
+        "latestAuthority": latest_authority.map_or(Value::Null, PrincipalHeadRef::to_json),
     };
     serde_json::to_string(&envelope)
         .map_err(|e| SyncError::Protocol(format!("serialize history prefix progress failed: {e}")))
@@ -89,10 +89,7 @@ pub(crate) fn parse_history_prefix_progress_v2(raw: &str) -> Option<HistoryPrefi
     }
     let latest_authority = match obj.get("latestAuthority") {
         None | Some(Value::Null) => None,
-        Some(val) if val.is_object() => {
-            let _ = PrincipalHeadRef::from_json(val).ok()?;
-            Some(val.clone())
-        }
+        Some(val) if val.is_object() => Some(PrincipalHeadRef::from_json(val).ok()?),
         Some(_) => return None,
     };
     Some(HistoryPrefixProgressV2 {

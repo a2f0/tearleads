@@ -14,13 +14,11 @@ use tearleads_engine::admin::policy_snapshot::{group_policy_ref, load_cached_gro
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerShareRecipient, GroupPrincipalPolicyRef, UserEncryptionTarget,
-    build_container_share_plan,
 };
 
 use super::names::cached_group;
 use super::*;
 use crate::auth::tests_remote_auth_ops::start_app;
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::org::tests_remote_org_mutations::API;
 pub(super) use crate::remote::tests_remote_mutations_fixtures::served;
 
@@ -207,10 +205,9 @@ impl Groups {
     }
 
     pub(super) fn install_credentials(&mut self) {
-        let mut params = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
-        params["author"]["signerDeviceId"] = json!("dev-1");
-        let method = "syncInstallCredentials";
-        let _ = call_ok(&self.host, &mut self.state, method, &params);
+        let mut req = live_actor(&self.fx.alice, ORG_ID).credentials_proto("seed");
+        req.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+        let _ = crate::test_host::sync_install_credentials_proto(&self.host, &mut self.state, &req);
     }
 
     /// The container that `projection` describes, shared with `recipient` too.
@@ -221,26 +218,21 @@ impl Groups {
         groups: &StringMap<GroupPrincipalPolicyRef>,
         actor: &LiveActor,
     ) -> Value {
-        let plan = build_container_share_plan(
-            &PureRustBulkCrypto,
-            &mut HostRng::new(&self.host),
+        let caller_keys = CallerUnwrapKeys {
+            user_secret_keys_by_fingerprint: StringMap::from([(
+                actor.target.key_fingerprint.clone(),
+                actor.kem_sk.clone(),
+            )]),
+            group_secret_keys_by_epoch_id: StringMap::new(),
+        };
+        share_container_fixture(
+            &self.host,
             projection,
             recipient,
-            &actor.author,
-            &CallerUnwrapKeys {
-                user_secret_keys_by_fingerprint: StringMap::from([(
-                    actor.target.key_fingerprint.clone(),
-                    actor.kem_sk.clone(),
-                )]),
-                group_secret_keys_by_epoch_id: StringMap::new(),
-            },
+            actor,
+            &caller_keys,
             groups,
-            &RecipientCheckpoints::load(&mut HostStoragePort::new(&self.host)).unwrap(),
-            &StringMap::new(),
-            NOW_ISO,
         )
-        .unwrap();
-        speculative_share_projection(projection, &plan.head).unwrap()
     }
 
     /// Asks for a person to get or lose the container, and answers what the engine reads

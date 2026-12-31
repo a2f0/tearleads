@@ -12,17 +12,17 @@ use crate::sync::intents::tests_intent_replay_holds::{
 };
 use crate::sync::recovery::tests_root_membership_sweep::paired_batch_resp;
 use crate::sync::tests_live_sync::ORG_ID;
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 /// Lets sync run until it asks for what a move starts with, or for nothing more.
 /// Returns whether it did, and all that it asked for.
 fn starts_the_move(host: &NativeCallbackHost, state: &mut WasmEngineState) -> (bool, Vec<String>) {
     let mut asked = Vec::new();
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    let mut step = sync_step_json(host, state);
     for _ in 0..16 {
         if find_http_effect(&step).is_none() {
-            step = call_ok(host, state, "syncStep", &json!({}));
+            step = sync_step_json(host, state);
         }
         let Some((id, _, url, body)) = find_http_effect(&step) else {
             return (false, asked);
@@ -61,7 +61,7 @@ fn a_move_is_sent_only_after_its_organization_is_resumed() {
         &[(&from, "From"), (&also, "Also"), (&to, "To")],
         doc_id,
         &from,
-        &json!({ "localId": "doc-pl", "addContainerIds": [also] }),
+        &crate::test_host::relink_links_req("doc-pl", &[&also], &[]),
         &to,
         "30000000-0000-4000-8000-000000000089",
     );

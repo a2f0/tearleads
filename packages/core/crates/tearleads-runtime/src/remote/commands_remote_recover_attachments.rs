@@ -16,8 +16,6 @@ use tearleads_engine::sync::step_http::{
     ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress,
 };
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::remote::remote_operations::ContainerOperation;
 use crate::remote::remote_tape::{
@@ -45,53 +43,6 @@ pub(crate) struct RecoverDetachedAttachmentsOpState {
     pub(crate) local_id: String,
     pub(crate) document_id: String,
     pub(crate) machine: RecoverDetachedAttachmentsStepMachine,
-}
-
-#[cfg(test)]
-fn parse_recover_targets(
-    params: &Value,
-) -> Result<Vec<RecoverDetachedTargetSlot>, (&'static str, String)> {
-    let raw = params
-        .get("attachments")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            crate::cmd_errors::err_msg(
-                "invalid_params",
-                "recoverDetachedAttachments requires an 'attachments' array",
-            )
-        })?;
-    if raw.len() > MAX_RECOVER_TARGETS_PER_CALL {
-        return Err((
-            "invalid_params",
-            format!(
-                "recoverDetachedAttachments accepts at most {MAX_RECOVER_TARGETS_PER_CALL} attachments"
-            ),
-        ));
-    }
-    let mut targets = Vec::with_capacity(raw.len());
-    for entry in raw {
-        let slot_id = req_str(entry, "slotId")?.to_owned();
-        let name = req_str(entry, "name")?.to_owned();
-        let mime_type = opt_str(entry, "mimeType")?.map(str::to_owned);
-        let byte_length = entry
-            .get("byteLength")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                crate::cmd_errors::err_msg(
-                    "invalid_params",
-                    "attachment target missing non-negative integer 'byteLength'",
-                )
-            })?;
-        let content_sha256 = req_str(entry, "contentSha256")?.to_owned();
-        targets.push(RecoverDetachedTargetSlot {
-            slot_id,
-            name,
-            mime_type,
-            byte_length,
-            content_sha256,
-        });
-    }
-    Ok(targets)
 }
 
 fn encode_recover_result(res: &RecoverDetachedAttachmentsResult) -> Value {
@@ -193,25 +144,6 @@ impl WasmSyncRuntime {
                 Ok((Vec::new(), Some(wf)))
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn start_recover_detached_attachments<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        blob_encryption: Option<&InstalledBlobEncryption>,
-        params: &Value,
-    ) -> Result<crate::remote::commands_remote::RemoteTapeRawOutput, (&'static str, String)> {
-        let local_id = req_str(params, "localId")?.to_owned();
-        let document_id = req_str(params, "documentId")?.to_owned();
-        let targets = parse_recover_targets(params)?;
-        self.start_recover_detached_attachments_core(
-            host,
-            blob_encryption,
-            local_id,
-            document_id,
-            targets,
-        )
     }
 
     pub(crate) fn deliver_recover_detached_attachments<H: EngineHostCallbacks>(

@@ -8,8 +8,7 @@ use tearleads_client::repos::org_read_model::load_applied_org_read_model_cursor;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::current_folder::access_by_name;
-use tearleads_engine::sync::folder_key_currency::FolderForShare;
+use tearleads_engine::sync::folder_key_currency::{FolderForShare, FolderShareProjection};
 use tearleads_engine::sync::mutations::{
     ContainerMutationContext, ContainerShareRecipient, path_container_ids,
     recite_pinned_descendants_best_effort, share_container,
@@ -96,7 +95,7 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
     let person = ports.newest_key_of_in(Some(org_id), user_id, now_iso)?;
     let (answer, mut slices) =
         ports.change_current_folder(container_id, now_iso, |ports, folder| {
-            if access_by_name(folder, "user", user_id) == Some(access_level) {
+            if folder.access_by_name("user", user_id) == Some(access_level) {
                 return Ok(already_so());
             }
             let user = ports
@@ -104,15 +103,15 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
                 .user_target_for_org(Some(org_id), user_id)
                 .cloned();
             let user = user.as_ref().unwrap_or(&person);
-            let renewed =
-                match ports.folder_for_share(container_id, folder, user, access_level, now_iso)? {
-                    FolderForShare::Renewed(folder) => Some(folder),
-                    FolderForShare::AsGiven { refusal } => {
-                        refused.set(refusal);
-                        None
-                    }
-                };
-            let folder = renewed.as_ref().unwrap_or(folder);
+            let share_view = FolderShareProjection::inspect(folder.as_value(), user, access_level);
+            let renewed = match ports.folder_for_share(container_id, &share_view, now_iso)? {
+                FolderForShare::Renewed(folder) => Some(folder),
+                FolderForShare::AsGiven { refusal } => {
+                    refused.set(refusal);
+                    None
+                }
+            };
+            let folder = renewed.as_ref().unwrap_or(folder.as_value());
             attempt_container_mutation(ports, spec, folder, now_iso)
         })?;
     // The device may have stored who the person is on the way.
@@ -138,10 +137,10 @@ pub(crate) fn share_with_group<H: EngineHostCallbacks>(
         return Err(SyncError::protocol("expected a share with a group"));
     };
     ports.change_current_folder(container_id, now_iso, |ports, folder| {
-        if access_by_name(folder, "group", group_id) == Some(access_level) {
+        if folder.access_by_name("group", group_id) == Some(access_level) {
             return Ok(already_so());
         }
-        attempt_container_mutation(ports, spec, folder, now_iso)
+        attempt_container_mutation(ports, spec, folder.as_value(), now_iso)
     })
 }
 

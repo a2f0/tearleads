@@ -14,6 +14,7 @@ use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, MAX_DOCUMENT_VERSION_REFRESHES, MultipartStageStatusWire,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_keys::build_attachment_access_material;
 use crate::sync::steps::attach::step_attach_bind::{
     BindPostOutcome, StageActivation, activate_stage_for_upload, settle_bind_post_response,
@@ -198,7 +199,8 @@ impl UploadPendingAttachmentsStep {
                         self.document_id.clone(),
                         refreshed_proj.clone(),
                     );
-                    if !may_write_with_complete_links(deps.exec, &refreshed_proj)? {
+                    let refreshed_head = VerifiedDocumentHeadRef::from_verified(&refreshed_proj);
+                    if !may_write_with_complete_links(deps.exec, refreshed_head)? {
                         return Ok(Some(SyncStepProgress::Done(
                             UploadPendingOutcome::AccessLost(refreshed_proj),
                         )));
@@ -207,7 +209,7 @@ impl UploadPendingAttachmentsStep {
                         deps,
                         &self.local_id,
                         &self.document_id,
-                        &refreshed_proj,
+                        refreshed_head,
                     )?;
                     if outgoing != OutgoingWrites::Send {
                         self.doc_projection = refreshed_proj;
@@ -257,7 +259,10 @@ impl UploadPendingAttachmentsStep {
                     Ok(Some(SyncStepProgress::NeedHttp(req)))
                 }
                 SyncStepProgress::Done(()) => {
-                    if !may_write_with_complete_links(deps.exec, &self.doc_projection)? {
+                    if !may_write_with_complete_links(
+                        deps.exec,
+                        VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
+                    )? {
                         let proj = std::mem::take(&mut self.doc_projection);
                         return Ok(Some(SyncStepProgress::Done(
                             UploadPendingOutcome::AccessLost(proj),

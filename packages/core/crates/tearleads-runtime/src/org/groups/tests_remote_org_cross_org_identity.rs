@@ -9,6 +9,7 @@ use tearleads_client::repos::identity_pins::{
 use tearleads_client::repos::org_identity_pins::{
     get_effective_user_identity_pin, get_org_observed_identity_pin,
 };
+use tearleads_proto::engine::v1::IdentityPinProvenance as ProtoPinProvenance;
 
 use super::invented_members::{EVES_ORG, false_bob};
 use super::*;
@@ -17,21 +18,28 @@ impl Installs {
     fn import_bob_with(
         &mut self,
         org: Option<&str>,
-        provenance: &str,
+        provenance: ProtoPinProvenance,
         expected_fp: &str,
         use_cached_pin: bool,
     ) -> Value {
-        let request = json!({
-            "operation": "importVerifiedUser",
-            "organizationId": org,
-            "userId": BOB_ID,
-            "provenance": provenance,
-            "expectedSigningKeyFingerprint": expected_fp,
-            "useCachedPin": use_cached_pin,
-        });
+        let mut req =
+            crate::test_host::org_import_user_req(org, BOB_ID, provenance, use_cached_pin);
+        req.expected_signing_key_fingerprint = Some(expected_fp.to_owned());
         let Groups { host, state, .. } = &mut self.device;
-        let asked = call_ok(host, state, "remoteOrgWorkflow", &request);
+        let asked = crate::test_host::proto_status_to_test_json(
+            &crate::test_host::remote_org_proto(host, state, &req),
+        );
         self.serve(asked)
+    }
+
+    fn verify_global_link(&mut self, real_fp: &str) {
+        let linked = self.import_bob_with(None, ProtoPinProvenance::Link, real_fp, true);
+        assert_eq!(linked["ok"], true, "{linked}");
+        assert_eq!(linked["data"]["signingKeyFingerprint"], real_fp);
+        assert_eq!(
+            self.global_pin(),
+            Some((real_fp.to_owned(), IdentityPinProvenance::Link))
+        );
     }
 
     fn org_pin_fp(&self, org_id: &str) -> Option<String> {
@@ -54,7 +62,8 @@ impl Installs {
         let fake_fp = fake.signing_fp.clone();
         self.read_eves_organization();
         self.posing = Some(fake);
-        let imported = self.import_bob_with(Some(EVES_ORG), "observed", &fake_fp, true);
+        let imported =
+            self.import_bob_with(Some(EVES_ORG), ProtoPinProvenance::Observed, &fake_fp, true);
         assert_eq!(imported["ok"], true, "{imported}");
         assert_eq!(imported["data"]["signingKeyFingerprint"], fake_fp);
         assert_eq!(self.org_pin_fp(EVES_ORG), Some(fake_fp.clone()));
@@ -128,13 +137,7 @@ fn checked_identity_link_overrides_false_org_pin_and_blocks_eves_org_impostor() 
     let real_fp = installs.bobs();
 
     // Verify Real Bob's checked identity link globally.
-    let linked = installs.import_bob_with(None, "link", &real_fp, true);
-    assert_eq!(linked["ok"], true, "{linked}");
-    assert_eq!(linked["data"]["signingKeyFingerprint"], real_fp);
-    assert_eq!(
-        installs.global_pin(),
-        Some((real_fp.clone(), IdentityPinProvenance::Link))
-    );
+    installs.verify_global_link(&real_fp);
     assert_eq!(
         installs.org_pin_fp(EVES_ORG),
         None,
@@ -151,7 +154,8 @@ fn checked_identity_link_overrides_false_org_pin_and_blocks_eves_org_impostor() 
         assert_eq!(eff.provenance, IdentityPinProvenance::Link);
     }
     installs.posing = Some(false_bob());
-    let refused = installs.import_bob_with(Some(EVES_ORG), "observed", &fake_fp, true);
+    let refused =
+        installs.import_bob_with(Some(EVES_ORG), ProtoPinProvenance::Observed, &fake_fp, true);
     assert_eq!(refused["ok"], false, "{refused}");
     let err = refused["error"].as_str().unwrap_or_default();
     assert!(
@@ -175,7 +179,12 @@ fn same_org_observed_pin_still_refuses_silent_key_swap() {
     let third_fp = third.signing_fp.clone();
 
     installs.posing = Some(third);
-    let refused = installs.import_bob_with(Some(EVES_ORG), "observed", &third_fp, false);
+    let refused = installs.import_bob_with(
+        Some(EVES_ORG),
+        ProtoPinProvenance::Observed,
+        &third_fp,
+        false,
+    );
     assert_eq!(refused["ok"], false, "{refused}");
     assert_eq!(installs.org_pin_fp(EVES_ORG), Some(fake_fp));
 }
@@ -214,13 +223,7 @@ fn checked_identity_link_replaces_legacy_global_observed_false_bob() {
     );
 
     // Checking Real Bob's identity link replaces the global `observed` row cleanly.
-    let linked = installs.import_bob_with(None, "link", &real_fp, true);
-    assert_eq!(linked["ok"], true, "{linked}");
-    assert_eq!(linked["data"]["signingKeyFingerprint"], real_fp);
-    assert_eq!(
-        installs.global_pin(),
-        Some((real_fp, IdentityPinProvenance::Link))
-    );
+    installs.verify_global_link(&real_fp);
 
     // Group mutation in Alice's org now succeeds cleanly with Real Bob.
     let commit = installs.change_group();

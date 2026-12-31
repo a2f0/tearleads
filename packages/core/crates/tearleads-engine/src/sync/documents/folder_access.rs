@@ -3,30 +3,16 @@
 
 use std::fmt;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_core::canonical::{StringSet, compare_canonical_strings, sort_stable_by};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::places::places_parse::json_array as list;
+use crate::sync::documents::document_access_parse::{
+    FolderAccessGrantView, FolderAccessLevelView, FolderAccessView, parse_folder_access_view,
+};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
-
-/// What a page sees of the signed state of each folder on the path.
-const OF_STATE: [&str; 4] = [
-    "containerId",
-    "eventHash",
-    "parentContainerId",
-    "parentManifestHash",
-];
-/// What it sees of the key of each.
-const OF_KEY: [&str; 5] = [
-    "containerKeyEpoch",
-    "containerKeyEpochId",
-    "keyEpochHash",
-    "keyTargetHash",
-    "parentContainerKeyEpochId",
-];
 
 /// Reads one folder, if this device has no checked copy of it that is current.
 pub struct ReadFolderAccessStepMachine {
@@ -77,12 +63,16 @@ impl ReadFolderAccessStepMachine {
                 .exec
                 .cached_container_projection(deps.storage, &self.container_id)?;
             if let Some(held) = held {
-                return Ok(SyncStepProgress::Done(show_access(held)));
+                return Ok(SyncStepProgress::Done(show_access(
+                    &parse_folder_access_view(held),
+                )));
             }
         }
         let is_answered = matches!(&incoming, Some(Ok(answer)) if answer.status == 200);
         match self.fetch.step(deps, incoming, &mut self.warmed_users) {
-            Ok(SyncStepProgress::Done(folder)) => Ok(SyncStepProgress::Done(show_access(&folder))),
+            Ok(SyncStepProgress::Done(folder)) => Ok(SyncStepProgress::Done(show_access(
+                &parse_folder_access_view(&folder),
+            ))),
             // The query itself was answered, so this is what it says of the folder.
             Err(SyncError::HttpStatus(http)) if matches!(http.status, 403 | 404) && is_answered => {
                 Ok(SyncStepProgress::Done(
@@ -96,68 +86,38 @@ impl ReadFolderAccessStepMachine {
 
 /// What a page shows of the checked `folder`: the levels from the top folder down to it, and
 /// everybody who has access through one of them.
-fn show_access(folder: &Value) -> Value {
-    let path = list(folder, "path");
-    let mut levels = Vec::with_capacity(path.len());
-    let mut grants = Vec::new();
-    for (index, (bundle, key)) in path.iter().zip(list(folder, "containerKeks")).enumerate() {
-        let state = bundle.get("state").unwrap_or(&Value::Null);
-        let given = list(state, "directGrants");
-        let mut level = Map::new();
-        copy(state, &OF_STATE, &mut level);
-        copy(key, &OF_KEY, &mut level);
-        copy(bundle, &["manifestHash"], &mut level);
-        for (name, count) in [
-            ("directGrantCount", given.len()),
-            (
-                "manifestHistoryCount",
-                list(key, "containerManifestHistory").len(),
-            ),
-            ("recipientTargetCount", list(key, "recipientTargets").len()),
-            (
-                "referencedPrincipalCount",
-                list(state, "referencedPrincipalHeads").len(),
-            ),
-            ("wrapCount", list(key, "wraps").len()),
-        ] {
-            let _ = level.insert(name.to_owned(), count.into());
-        }
-        levels.push(Value::Object(level));
-        for grant in given {
-            let mut row = Map::new();
-            copy(
-                grant,
-                &["accessLevel", "subjectId", "subjectType"],
-                &mut row,
-            );
-            let source = state.get("containerId").cloned().unwrap_or_default();
-            let _ = row.insert("sourceContainerId".to_owned(), source);
-            let _ = row.insert("inherited".to_owned(), (index + 1 < path.len()).into());
-            grants.push(Value::Object(row));
-        }
-    }
+fn show_access(view: &FolderAccessView<'_>) -> Value {
+    let levels: Vec<Value> = view
+        .levels
+        .iter()
+        .map(FolderAccessLevelView::to_json)
+        .collect();
+    let mut grants: Vec<&FolderAccessGrantView<'_>> = view.grants.iter().collect();
     sort_stable_by(&mut grants, |left, right| {
-        let compare = |name| {
-            let [left, right] = [left, right].map(|row| row.get(name).and_then(Value::as_str));
-            compare_canonical_strings(left.unwrap_or_default(), right.unwrap_or_default())
-        };
-        compare("subjectType").then_with(|| compare("subjectId"))
+        compare_canonical_strings(
+            left.subject_type.unwrap_or_default(),
+            right.subject_type.unwrap_or_default(),
+        )
+        .then_with(|| {
+            compare_canonical_strings(
+                left.subject_id.unwrap_or_default(),
+                right.subject_id.unwrap_or_default(),
+            )
+        })
     });
-    crate::json_obj! { "status": "read", "levels": levels, "grants": grants }
-}
-
-fn copy(from: &Value, fields: &[&str], to: &mut Map<String, Value>) {
-    for field in fields {
-        let value = from.get(field).cloned().unwrap_or_default();
-        let _ = to.insert((*field).to_owned(), value);
-    }
+    let grant_rows: Vec<Value> = grants
+        .into_iter()
+        .copied()
+        .map(FolderAccessGrantView::to_json)
+        .collect();
+    crate::json_obj! { "status": "read", "levels": levels, "grants": grant_rows }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
-    use super::show_access;
+    use super::{parse_folder_access_view, show_access};
 
     fn grant(subject_type: &str, subject_id: &str, access_level: &str) -> Value {
         json!({ "accessLevel": access_level, "subjectId": subject_id, "subjectType": subject_type })
@@ -200,7 +160,7 @@ mod tests {
 
     #[test]
     fn who_has_access_through_a_folder_above_is_shown_with_that_folder() {
-        let shown = show_access(&nested());
+        let shown = show_access(&parse_folder_access_view(&nested()));
         let rows: Vec<_> = shown["grants"].as_array().unwrap().iter().collect();
         let rows = rows.iter().map(|row| {
             let field = |name: &str| row[name].as_str().unwrap();
@@ -227,7 +187,7 @@ mod tests {
 
     #[test]
     fn each_folder_above_is_shown_from_the_top_with_its_own_key() {
-        let shown = show_access(&nested());
+        let shown = show_access(&parse_folder_access_view(&nested()));
         assert_eq!(shown["status"], "read");
         let levels = shown["levels"].as_array().unwrap();
         assert_eq!(levels.len(), 2);

@@ -2,23 +2,15 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_core::canonical::StringMap;
-#[cfg(test)]
-use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::editing::DocumentSessionManager;
 use tearleads_viewmodels::slice::{SliceId, SliceRevision};
-#[cfg(test)]
-use zeroize::Zeroize as _;
 use zeroize::Zeroizing;
 
 use crate::auth::proto_identity::InstalledRootIdentity;
 use crate::backup::backup_stream_store::BackupStreamSessionStore;
 use crate::backup::commands_backup::HostEncryptedBlobStore;
-#[cfg(test)]
-use crate::commands::req_str;
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
 use crate::sync::sync_runtime::WasmSyncRuntime;
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,16 +26,6 @@ pub(crate) struct InstalledBlobEncryption {
 impl InstalledBlobEncryption {
     pub(crate) fn new(key: Zeroizing<[u8; 32]>, namespace: String) -> Self {
         Self { key, namespace }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn key_bytes(&self) -> &[u8; 32] {
-        &self.key
-    }
-
-    #[cfg(test)]
-    pub(crate) fn namespace(&self) -> &str {
-        &self.namespace
     }
 
     pub(crate) fn open_store<'a, H: EngineHostCallbacks>(
@@ -350,14 +332,6 @@ impl WasmEngineState {
         SliceId::ALL.map(|slice| (slice, self.slice_revision(slice)))
     }
 
-    /// Snapshots observable sync-status fields (without transient effects) to
-    /// detect whether a sync step actually changed runtime/queue state.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn sync_status_fingerprint(&self) -> Option<Value> {
-        self.sync.as_ref().map(|s| s.status_json(&[]))
-    }
-
     /// Protobuf snapshot of observable sync-status fields (without transient
     /// effects) used to detect sync delta changes on all targets.
     #[must_use]
@@ -367,24 +341,6 @@ impl WasmEngineState {
         self.sync
             .as_ref()
             .map(|s| crate::sync::proto_sync_status::encode_sync_status_proto(s, &[], None))
-    }
-
-    /// Resolves the installed blob encryption key and namespace, or decodes
-    /// explicit `blobKeyBase64` / `blobNamespace` params for legacy test calls.
-    ///
-    /// # Errors
-    /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
-    /// key and non-empty namespace are available.
-    #[cfg(test)]
-    pub(crate) fn resolve_blob_encryption(
-        &self,
-        params: &Value,
-    ) -> Result<InstalledBlobEncryption, (&'static str, String)> {
-        if let Some(ref installed) = self.blob_encryption {
-            return Ok(installed.clone());
-        }
-        let (key, namespace) = decode_blob_key_params(params)?;
-        Ok(InstalledBlobEncryption::new(key, namespace))
     }
 
     pub(crate) fn resolve_blob_encryption_raw(
@@ -464,21 +420,4 @@ pub(crate) fn decode_raw_blob_key(
         )
     })?;
     Ok((Zeroizing::new(key_arr), namespace.to_owned()))
-}
-
-#[cfg(test)]
-pub(crate) fn decode_blob_key_params(
-    params: &Value,
-) -> Result<DecodedBlobKey, (&'static str, String)> {
-    let key_b64 = req_str(params, "blobKeyBase64")?;
-    let namespace = req_str(params, "blobNamespace")?;
-    let mut decoded = decode_canonical_base64(key_b64).ok_or_else(|| {
-        (
-            "invalid_params",
-            "blobKeyBase64 must be canonical base64".to_owned(),
-        )
-    })?;
-    let res = decode_raw_blob_key(&decoded, namespace, "blobKeyBase64");
-    decoded.zeroize();
-    res
 }

@@ -13,9 +13,7 @@ use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_
 
 use crate::containers::commands_container_delete_purge::on_remote_container_delete_purge_committed;
 use crate::host_bridge::HostStoragePort;
-use crate::sync::intents::tests_pending_sync_status::{
-    DOC_ID_2, Harness, has_lane_error, json_pairs,
-};
+use crate::sync::intents::tests_pending_sync_status::{DOC_ID_2, Harness, proto_pairs};
 use crate::sync::tests_live_sync::{DOC_ID, ORG_ID};
 use crate::test_host::{NativeCallbackHost, clear_remote_sync_state_proto};
 
@@ -99,10 +97,14 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     let _ = h.req_att("loc-2", DOC_ID_2);
     let _ = h.req_doc("loc-4", DOC_ID_4);
     let mut step_status = h.step();
-    while let Some(req_id) = step_status["pendingHttpRequestId"].as_u64() {
+    while let Some(req_id) = step_status.pending_http_request_id {
         step_status = h.fail_http(req_id, "transient fail");
     }
-    assert!(has_lane_error(&step_status, &format!("doc:{DOC_ID_4}")));
+    assert!(
+        step_status
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID_4}"))
+    );
     h.set_pause(true);
     let _ = h.req_doc("loc-5", DOC_ID_5);
     let _ = h.step();
@@ -148,8 +150,12 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     );
     h.set_pause(false);
     h.assert_pending(&[("loc-3", DOC_ID_3), ("loc-6", DOC_ID_6)], &[]);
-    let after = h.call("syncStatus", &json!({}));
-    assert!(!has_lane_error(&after, &format!("doc:{DOC_ID_4}")));
+    let after = crate::test_host::sync_status_proto(&h.host, &mut h.state);
+    assert!(
+        !after
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID_4}"))
+    );
 }
 
 #[test]
@@ -161,7 +167,11 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     let _ = h.req_doc("loc-reset", DOC_ID);
     let fail_id = h.step_req();
     let failed = h.fail_http(fail_id, "transient error");
-    assert!(has_lane_error(&failed, &format!("doc:{DOC_ID}")));
+    assert!(
+        failed
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID}"))
+    );
 
     let _ = h.req_doc("loc-reset", DOC_ID);
     let req_id = h.step_req();
@@ -176,20 +186,24 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
 
     let _ = clear_remote_sync_state_proto(&h.host, &mut h.state, ORG_ID, None, None).unwrap();
     h.assert_pending(&[], &[]);
-    let after_reset = h.call("syncStatus", &json!({}));
-    assert!(has_lane_error(&after_reset, &format!("doc:{DOC_ID}")));
+    let after_reset = crate::test_host::sync_status_proto(&h.host, &mut h.state);
+    assert!(
+        after_reset
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID}"))
+    );
 
     // Going offline and back online before HTTP settles must NOT resurrect the cancelled op
     // and must clear the prior lane error on the cancelled lane.
     let _ = h.set_online(false);
     let back = h.set_online(true);
     assert_eq!(
-        json_pairs(&back, "pendingDocumentSyncs"),
+        proto_pairs(&back.pending_document_syncs),
         Vec::<(String, String)>::new()
     );
-    assert!(back["lastLaneErrors"].as_object().unwrap().is_empty());
+    assert!(back.last_lane_errors.is_empty());
     h.assert_pending(&[], &[]);
-    if let Some(ws_req) = back["pendingHttpRequestId"].as_u64() {
+    if let Some(ws_req) = back.pending_http_request_id {
         let _ = h.fail_http(ws_req, "ws ticket skipped");
     }
     let _ = h.fail_http(req_id, "late after reset");
@@ -197,10 +211,13 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
 
     // Multi-org: an unrelated org's in-flight unhydrated MetadataDocumentSync
     // is preserved across clearRemoteSyncState on ORG_ID.
-    let _ = h.call(
-        "upsertContainer",
-        &json!({ "id": "ctr-other", "organizationId": "org-other", "metadataDocumentId": DOC_ID_3 }),
-    );
+    let other_ctr = tearleads_proto::engine::v1::UpsertContainerRequest {
+        id: "ctr-other".to_owned(),
+        organization_id: "org-other".to_owned(),
+        metadata_document_id: Some(DOC_ID_3.to_owned()),
+        ..Default::default()
+    };
+    crate::test_host::upsert_container_req_proto(&h.host, &mut h.state, &other_ctr);
     h.state
         .sync
         .as_mut()

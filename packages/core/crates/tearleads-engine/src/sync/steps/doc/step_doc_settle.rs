@@ -7,14 +7,15 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_loro_isolation::claim_foreign_loro_windows_for_exec;
-use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::documents::document_push::DocumentPushOutcome;
 use crate::sync::documents::document_queue_merge::coalesce_queued_local_updates;
 use crate::sync::documents::document_stale_heal::is_content_key_bundle_stale;
+use crate::sync::documents::document_stale_heal_parse::parse_inline_dek_history;
 use crate::sync::documents::document_stale_heal_support::try_recover_inline_dek_history;
 use crate::sync::documents::document_sync_wire::DocumentSyncConflictKind;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::runner::executor_doc::MAX_STATE_STALE_RETRIES;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
@@ -24,6 +25,7 @@ use crate::sync::steps::doc::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
 };
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::persist_healed_content_key_bundle;
 use crate::sync::steps::doc::step_doc_pull_dek::{
@@ -65,13 +67,13 @@ impl DocumentSyncStepMachine {
             return Ok(false);
         }
         self.audit_pending_live_rewind(deps)?;
-        let proj = self.current_projection()?;
+        let doc_head = self.current_head()?;
         ensure_verified_document_placeholder_projection(
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            proj,
+            doc_head,
             deps.env.now_iso,
         )
     }
@@ -100,7 +102,10 @@ impl DocumentSyncStepMachine {
         }
         if queued.is_empty() {
             let proj = self.current_projection()?.clone();
-            if self.must_check_attachment_write_access(deps, &proj)? {
+            if self.must_check_attachment_write_access(
+                deps,
+                VerifiedDocumentHeadRef::from_verified(&proj),
+            )? {
                 return Ok(None);
             }
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
@@ -111,10 +116,11 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if self.must_check_write_access(deps.exec, &proj)? {
+        let proj_head = VerifiedDocumentHeadRef::from_verified(&proj);
+        if self.must_check_write_access(deps.exec, proj_head)? {
             return Ok(None);
         }
-        if matches!(entry, PassEntry::Fresh) && needs_repair(deps, &proj)? {
+        if matches!(entry, PassEntry::Fresh) && needs_repair(deps, proj_head)? {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair: false,
@@ -124,7 +130,8 @@ impl DocumentSyncStepMachine {
         }
         // Before anything is asked for, as an edit could not be sent afterwards.
         let stale = StaleDocumentFolders::of(deps.storage, &proj, deps.exec.group_policies())?;
-        assert_linked_folder_keys_current(&proj, stale)?;
+        let linked_check = parse_linked_folder_keys_check(&proj)?;
+        assert_linked_folder_keys_current(&linked_check, stale)?;
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
@@ -140,15 +147,11 @@ impl DocumentSyncStepMachine {
         } else {
             queued
         };
-        let _ = claim_foreign_loro_windows_for_exec(
-            deps.exec,
-            deps.storage,
+        crate::sync::steps::doc::step_doc_verify::claim_loro_windows_for_step(
+            deps,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            DOCUMENT_VERDICT_JUDGE,
-            deps.env.now_ms,
-            deps.env.now_iso,
         )?;
         let (base_frontier, sent_cursor) = build_current_frontier(
             deps.storage,
@@ -165,7 +168,7 @@ impl DocumentSyncStepMachine {
             after_409_repair,
         };
         if is_content_key_bundle_stale(&proj)? {
-            self.enter_stale_heal_push(deps, proj, pass)
+            self.enter_stale_heal_push(deps, VerifiedDocumentHeadRef::from_verified(&proj), pass)
         } else {
             self.enter_current_dek_push(deps, proj, pass)
         }
@@ -177,7 +180,8 @@ impl DocumentSyncStepMachine {
         proj: Value,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let current = unwrap_current_projection_dek(deps, &self.document_id, &proj, true)?;
+        let head = VerifiedDocumentHeadRef::from_verified(&proj);
+        let current = unwrap_current_projection_dek(deps, &self.document_id, head, true)?;
         if current.dek.is_none() {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
                 base_frontier: pass.base_frontier,
@@ -188,54 +192,40 @@ impl DocumentSyncStepMachine {
             }));
             return Ok(None);
         }
-        self.start_current_dek_push(deps, &proj, &pass, false)
+        self.start_current_dek_push(deps, head, &pass, false)
     }
 
     fn enter_stale_heal_push<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        proj: Value,
+        head: VerifiedDocumentHeadRef<'_>,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let state = init_stale_heal_state(
-            deps,
-            &self.document_id,
-            &proj,
-            pass.base_frontier,
-            pass.sent_cursor,
-            pass.queued,
-            pass.after_409_repair,
-        )?;
-        let stale_bundle = proj
-            .get("contentKeyBundle")
-            .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+        let state = init_stale_heal_state(deps, &self.document_id, head, pass)?;
+        let stale_bundle = ContentKeyBundleWire::require_from_head(head)?;
         if let Some(ref prior_dek) = state.direct_prior
             && let Some(inline) = try_recover_inline_dek_history(
                 deps.crypto,
                 &self.document_id,
                 state.stale_epoch,
                 &state.stale_commitment,
-                stale_bundle,
+                parse_inline_dek_history(stale_bundle.as_raw()),
                 prior_dek,
             )?
         {
-            let (req, meta) = build_stale_heal_push_request(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &proj,
-                self.budget.rekey_passes,
-                state,
-                &inline,
-            )?;
+            let target = self.push_target(head);
+            let (req, meta) = build_stale_heal_push_request(deps, &target, state, &inline)?;
             self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
             return Ok(Some(req));
         }
         if state.direct_prior.is_none() {
             self.phase = DocSyncPhase::HydrateStaleHealKeks {
                 state: Box::new(state),
-                sub: Box::new(HydrateContainerKeksStep::new(proj, true, true)),
+                sub: Box::new(HydrateContainerKeksStep::new(
+                    head.as_projection().clone(),
+                    true,
+                    true,
+                )),
             };
             return Ok(None);
         }
@@ -305,7 +295,7 @@ impl DocumentSyncStepMachine {
                 deps.storage,
                 &self.app_kind,
                 &self.local_id,
-                &healed.response_bundle,
+                ContentKeyBundleWire::from_wire(&healed.response_bundle),
             )?;
             deps.exec.remove_verified_doc_projection(&self.document_id);
             if let Some(proj) = self.doc_projection.as_mut()

@@ -19,7 +19,7 @@ use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projectio
 use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, cancel_container_move_proto};
 
@@ -43,7 +43,7 @@ fn container_create_slot_taken_and_path_too_deep_holds_without_tight_loop() {
             .container
             .unwrap()
             .id;
-        let st1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let st1 = sync_step_json(&host, &mut state);
         let (r1, _, _, _) = find_http_effect(&st1).expect("parent proj");
         let st2 = deliver_http_json(
             &host,
@@ -95,7 +95,7 @@ pub(crate) fn setup_placement_doc_and_folders(
     folders: &[(&str, &str)],
     doc_id: &str,
     initial_cid: &str,
-    relink_params: &serde_json::Value,
+    relink_req: &tearleads_proto::engine::v1::RelinkDocumentRequest,
     target_cid: &str,
     target_meta_doc_id: &str,
 ) -> (
@@ -110,14 +110,15 @@ pub(crate) fn setup_placement_doc_and_folders(
         upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);
     }
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-pl", "documentId": doc_id, "containerId": initial_cid, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Placement" }),
+        "doc-pl",
+        (Some(doc_id), Some(initial_cid), Some(ORG_ID)),
+        (RUNTIME_SEED, "Placement"),
     );
     state.sync = saved_sync;
-    let _ = call_ok(&host, &mut state, "relinkDocument", relink_params);
+    let _ = crate::test_host::relink_document_proto(&host, &mut state, relink_req).unwrap();
     let doc_fix = build_doc_projection_fixture(&host, ORG_ID, initial_cid, doc_id, &actor);
     let target_fix =
         build_doc_projection_fixture(&host, ORG_ID, target_cid, target_meta_doc_id, &actor);
@@ -129,13 +130,13 @@ pub(crate) fn relink_move(
     state: &mut WasmEngineState,
     from_cid: &str,
     to_cid: &str,
-) -> serde_json::Value {
-    call_ok(
+) -> tearleads_proto::engine::v1::RelinkDocumentResponse {
+    crate::test_host::relink_document_proto(
         host,
         state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl", "targetContainerId": to_cid, "addContainerIds": [to_cid], "removeContainerIds": [from_cid] }),
+        &crate::test_host::relink_move_req("doc-pl", from_cid, to_cid),
     )
+    .unwrap()
 }
 
 pub(crate) fn assert_no_placement_intent(host: &NativeCallbackHost, doc_id: &str) {
@@ -215,11 +216,11 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
         &[(f1, "F1"), (f2, "F2")],
         doc_id,
         f1,
-        &json!({ "localId": "doc-pl", "addContainerIds": [f2] }),
+        &crate::test_host::relink_links_req("doc-pl", &[f2], &[]),
         f2,
         "30000000-0000-4000-8000-000000000049",
     );
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, _, _) = find_http_effect(&s1).expect("doc proj");
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &doc_fix.projection);
     let (r2, _, _, _) = find_http_effect(&s2).expect("target ctr proj");
@@ -251,13 +252,13 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
         assert_eq!(left.len(), 0);
     }
 
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl", "removeContainerIds": [f1] }),
-    );
-    let p1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+        &crate::test_host::relink_links_req("doc-pl", &[], &[f1]),
+    )
+    .unwrap();
+    let p1 = sync_step_json(&host, &mut state);
     let (pr1, _, _, _) = find_http_effect(&p1).expect("doc proj for unlink");
     let p2 = deliver_http_json(
         &host,
@@ -301,12 +302,11 @@ pub(crate) fn start_move_f1_to(
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "targetContainerId": target_cid, "addContainerIds": [target_cid], "removeContainerIds": [MOVE_F1] }),
+        &crate::test_host::relink_move_req("doc-pl", MOVE_F1, target_cid),
         fixture_cid,
         meta_doc_id,
     );
-    let (r1, _, _, _) =
-        find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).expect("doc");
+    let (r1, _, _, _) = find_http_effect(&sync_step_json(&host, &mut state)).expect("doc");
     let (r2, _, _, _) = find_http_effect(&deliver_http_json(
         &host,
         &mut state,
@@ -338,8 +338,8 @@ fn cold_cache_refused_move_reconciles_cancels_and_respects_supersede() {
         assert!(s3["pendingHttpRequestId"].is_null());
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
         let cancel = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
-        assert_eq!(cancel["changed"], json!(true));
-        assert_eq!(cancel["intentEnqueued"], json!(false));
+        assert!(cancel.changed);
+        assert!(!cancel.intent_enqueued);
         assert_no_placement_intent(&host, MOVE_DOC_ID);
     }
 
@@ -383,8 +383,8 @@ fn retried_409_refused_move_reconciles_and_allows_subsequent_move() {
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
 
     let moved = relink_move(&host, &mut state, MOVE_F1, MOVE_F3);
-    assert_eq!(moved["changed"], json!(true));
-    assert_eq!(moved["intentEnqueued"], json!(true));
+    assert!(moved.changed);
+    assert!(moved.intent_enqueued);
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F3, LocalIntentSyncStatus::Pending);
     assert_eq!(
         placement_intent_targets(&host, MOVE_DOC_ID),
@@ -438,7 +438,7 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
 
     // Also prove structural 409 container_path_too_deep revert parks instead of creating P->A->P.
     let _ = actor;
-    let cur = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let cur = sync_step_json(&host, &mut state);
     let (rid, method, url, _) = find_http_effect(&cur).expect("move projection fetch");
     assert_eq!(method, "POST");
     assert!(

@@ -11,23 +11,24 @@ use tearleads_client::repos::principal_history::{
     write_organization_policy_directories,
 };
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::principal::principal_state_payload_ciphertext_hash;
 
 use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history::parse::OrgHistoryPageWire;
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_catch_up::{contains_head, false_group_policy, newer_checkpoint};
 use super::policy_history_directory::{directory_in, founder_of, is_false_policy};
 use super::policy_history_org::{
     OrganizationDirectoryPayloadEvidence, OrganizationGroupHeadDiff,
     PolicyHistorySource as HistoryGrant, VerifiedOrganizationDirectoryPayload,
-    bind_organization_directory_payload, parse_organization_policy_history_page,
+    bind_organization_directory_payload,
 };
-use super::policy_history_page::{EntriesByHash, PageDirectories, PageGroups, PageWindow};
+use super::policy_history_page::{
+    EntriesByHash, PageDirectories, PageGroups, PageWindow, VerifiedPageEntry,
+};
 use super::policy_history_page_cache::load_local_verified_summary;
 use super::policy_history_page_step::{GroupRead, GroupReads};
-use super::policy_history_proof::load_verified_principal_history_entry;
-use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::{SyncError, hex_lower};
 
@@ -92,7 +93,7 @@ pub(super) fn held_index_entries<S: StoragePort + ?Sized>(
 ) -> Option<EntriesByHash> {
     let mut found = BTreeMap::new();
     for head in heads {
-        let Ok(entry) = load_verified_principal_history_entry(storage, head, None, None) else {
+        let Ok(entry) = VerifiedPageEntry::load_verified(storage, head, None, None) else {
             return None;
         };
         let _ = found.insert(head.state_hash.clone(), entry);
@@ -105,17 +106,7 @@ pub(super) fn entries_of(
     summary: VerifiedPrincipalHistorySummary,
     heads: &[PrincipalHeadRef],
 ) -> Option<EntriesByHash> {
-    let mut entries: EntriesByHash =
-        collect_btree_map(summary.entries.into_iter().filter_map(|entry| {
-            let hash = entry.pointer("/state/stateHash")?.as_str()?.to_owned();
-            Some((hash, entry))
-        }));
-    let mut found = BTreeMap::new();
-    for head in heads {
-        let (hash, entry) = entries.remove_entry(&head.state_hash)?;
-        let _ = found.insert(hash, entry);
-    }
-    Some(found)
+    VerifiedPageEntry::extract_from_summary(summary, heads)
 }
 
 /// Persists bound, verified organization directory payloads into the local
@@ -155,7 +146,7 @@ pub(super) fn bind_cached_directory_row(
     organization_id: &str,
     reference: PrincipalHeadRef,
     ciphertext: &str,
-    entry: &Value,
+    entry: &VerifiedPageEntry,
 ) -> Option<VerifiedOrganizationDirectoryPayload> {
     let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(ciphertext));
     let descriptor = directory_in(ciphertext, organization_id).ok()?;
@@ -215,11 +206,7 @@ pub(super) fn load_cached_directory_prefix<S: StoragePort + ?Sized>(
         if stopped {
             continue;
         }
-        let Some(state) = entry.get("state") else {
-            stopped = true;
-            continue;
-        };
-        let Ok(reference) = parse_head_from_state(state) else {
+        let Ok(reference) = entry.head() else {
             stopped = true;
             continue;
         };
@@ -393,10 +380,9 @@ pub(super) fn plan_directory_group_reads<S: StoragePort + ?Sized>(
     window: PageWindow,
     cached_prefix: &[VerifiedOrganizationDirectoryPayload],
     after_version: Option<u64>,
-    body: &Value,
+    body: OrgHistoryPageWire<'_>,
 ) -> Result<GroupReads, SyncError> {
-    let page = parse_organization_policy_history_page(
-        body,
+    let page = body.parse_page(
         &window.head.principal_id,
         &window.head.state_hash,
         Some(window.before_version),

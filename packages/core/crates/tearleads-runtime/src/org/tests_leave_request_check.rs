@@ -6,7 +6,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::leave_request_checks::{LeaveRequestCheck, save_leave_request_check};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync, sync_step_json};
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_org_mutations::{API, BOB_ID, NOW_ISO, ORG_ID};
 
@@ -61,19 +61,21 @@ fn roster_response(leave_request: &Value) -> Value {
 fn run_roster_mutation(
     host: &crate::test_host::NativeCallbackHost,
     state: &mut crate::session_state::WasmEngineState,
-    params: &Value,
+    req: &tearleads_proto::engine::v1::RemoteOrgWorkflowRequest,
     served_leave_request: &Value,
 ) -> Value {
-    let started = call_ok(host, state, "remoteOrgWorkflow", params);
-    let (request_id, _, _, _) = first_http(&started);
-    let done = deliver_json(
+    let started = crate::test_host::remote_org_proto(host, state, req);
+    let (request_id, ..) = crate::test_host::find_proto_http(&started).unwrap();
+    let done = crate::test_host::deliver_http_json_proto(
         host,
         state,
         request_id,
         200,
         &roster_response(served_leave_request),
     );
-    done["lastWorkflowResult"]["data"]["rosterUser"]["leaveRequest"].clone()
+    crate::test_host::parse_workflow_data_json(crate::test_host::last_remote_workflow_result(&done))
+        ["rosterUser"]["leaveRequest"]
+        .clone()
 }
 
 fn seed_directory_with_leave_request(
@@ -107,18 +109,18 @@ fn seed_directory_with_leave_request(
 fn remote_org_roster_mutations_hide_unverified_leave_requests() {
     let (host, mut state) = setup_sync(true);
     let forged = sample_leave_request("2026-04-01T12:00:00.000Z");
-    let update_profile = json!({
-        "operation": "updateRosterEntry",
-        "organizationId": ORG_ID,
-        "userId": BOB_ID,
-        "profileDocumentId": "doc-prof-bob",
-    });
-    let update_two_factor = json!({
-        "operation": "setRosterTwoFactorRequired",
-        "organizationId": ORG_ID,
-        "userId": BOB_ID,
-        "required": true,
-    });
+    let mut update_profile = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::UpdateRosterEntry,
+    );
+    update_profile.organization_id = Some(ORG_ID.to_owned());
+    update_profile.user_id = Some(BOB_ID.to_owned());
+    update_profile.profile_document_id = Some("doc-prof-bob".to_owned());
+    let mut update_two_factor = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::SetRosterTwoFactorRequired,
+    );
+    update_two_factor.organization_id = Some(ORG_ID.to_owned());
+    update_two_factor.user_id = Some(BOB_ID.to_owned());
+    update_two_factor.required = Some(true);
 
     // Unverified leaveRequest on both roster mutations is stripped to null.
     assert_eq!(
@@ -196,7 +198,7 @@ fn trust_epoch_advance_requeues_leave_request_checks_and_invalidates_org_manager
     let fp = "a".repeat(64);
     seed_leave_check(&host, &members_hash, &req_json, &fp);
     // Initial step records the starting trust epoch with nothing unchecked.
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     assert!(!has_slice_invalidation(&step1, "org-manager"));
 
     // Another verified read advances BOB's device chain checkpoint and bumps trust_epoch.
@@ -210,7 +212,7 @@ fn trust_epoch_advance_requeues_leave_request_checks_and_invalidates_org_manager
     );
     state.sync.as_mut().unwrap().note_trust_commit();
 
-    let step2 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step2 = sync_step_json(&host, &mut state);
     assert!(
         has_slice_invalidation(&step2, "org-manager"),
         "expected org-manager invalidation after device chain checkpoint advance, got {step2}"

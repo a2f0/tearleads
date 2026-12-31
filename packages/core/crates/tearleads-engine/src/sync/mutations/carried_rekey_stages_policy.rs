@@ -4,44 +4,101 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_core::canonical::StringSet;
 
 use super::super::SyncError;
-use super::super::error::HttpStatusError;
 use super::super::http::SyncHttpClient;
+pub(crate) use super::carried_rekey_parse::{
+    any_stale_manifest_head_changed, carried_rekey_stage_stale_error,
+    carried_rekey_stage_stale_error_with_citations, extract_stage_stale_citations,
+    require_stale_manifest_head_changed,
+};
 use super::carried_rekey_stages::{
-    CARRIED_REKEY_STAGE_INLINE_MAX_BYTES, CarriedRekeyStageConflict, CarriedRekeyStageTarget,
-    MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS, abandon_carried_rekey_stage_best_effort,
-    open_carried_rekey_stage, should_skip_stage_abandon, should_stage_carried_rekeys_with_limits,
+    CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
+    abandon_carried_rekey_stage_best_effort, open_carried_rekey_stage, should_skip_stage_abandon,
     upload_carried_rekey_stage_chunks,
 };
-use super::carried_rekeys::path_container_ids;
-use super::wire_types::{
-    CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationPlanHead, MAX_ROTATION_CONTAINER_REKEYS,
-};
+pub use super::carried_rekey_stages_wire::should_stage_policy_mutations;
+use super::verified_projection::VerifiedWriterProjection;
+use super::wire_types::ContainerMutationPlanHead;
 
-/// Returns `true` when a `principal_policy` commit should offload its carried
-/// descendant rekeys into a carried-rekey stage: at least one carried entry
-/// exists AND either the carried count exceeds [`MAX_ROTATION_CONTAINER_REKEYS`]
-/// (256) or the combined inline `containerMutations` payload exceeds
-/// [`CARRIED_REKEY_STAGE_INLINE_MAX_BYTES`] (16 MiB).
-#[must_use]
-pub fn should_stage_policy_mutations(
-    all_requests: &[Value],
-    carried_entries: &[(String, Value)],
-) -> bool {
-    if carried_entries.is_empty() {
-        return false;
+/// One locally planned container mutation paired with its signed request JSON
+/// so mutation heads and requests cannot drift out of sync.
+#[derive(Debug, Clone)]
+pub struct PlannedContainerMutation {
+    /// Locally signed mutation head metadata.
+    pub head: ContainerMutationPlanHead,
+    /// Locally authored wire request JSON (`rekey`, `revoke`, or `share`).
+    pub request: Value,
+}
+
+impl PlannedContainerMutation {
+    /// Pairs a planned container mutation head with its signed request JSON.
+    #[must_use]
+    pub const fn new(head: ContainerMutationPlanHead, request: Value) -> Self {
+        Self { head, request }
     }
-    if carried_entries.len() > MAX_ROTATION_CONTAINER_REKEYS {
-        return true;
+
+    /// Clones the ordered [`ContainerMutationPlanHead`] list from `mutations`.
+    #[must_use]
+    pub fn heads_of(mutations: &[Self]) -> Vec<ContainerMutationPlanHead> {
+        let mut out = Vec::with_capacity(mutations.len());
+        for m in mutations {
+            out.push(m.head.clone());
+        }
+        out
     }
-    should_stage_carried_rekeys_with_limits(
-        all_requests,
-        usize::MAX,
-        CARRIED_REKEY_STAGE_INLINE_MAX_BYTES,
+
+    /// Clones the ordered wire request JSON list from `mutations`.
+    #[must_use]
+    pub fn requests_of(mutations: &[Self]) -> Vec<Value> {
+        let mut out = Vec::with_capacity(mutations.len());
+        for m in mutations {
+            out.push(m.request.clone());
+        }
+        out
+    }
+
+    /// Splits owned `mutations` into parallel `(heads, requests)` vectors without cloning.
+    #[must_use]
+    pub fn split_into(mutations: Vec<Self>) -> (Vec<ContainerMutationPlanHead>, Vec<Value>) {
+        let mut heads = Vec::with_capacity(mutations.len());
+        let mut requests = Vec::with_capacity(mutations.len());
+        for m in mutations {
+            heads.push(m.head);
+            requests.push(m.request);
+        }
+        (heads, requests)
+    }
+}
+
+/// Fails with a retryable `409 carried_rekey_stage_stale` carrying cited group
+/// policy heads and recipient user IDs if none of `stale_ids` in `mutations`
+/// moved its own manifest head in `refreshed_projections`.
+///
+/// # Errors
+/// Returns a retryable `409 carried_rekey_stage_stale` [`SyncError::HttpStatus`]
+/// with citations when every stale container's manifest head is unchanged.
+pub fn require_stale_policy_mutations_changed(
+    stale_ids: &[String],
+    mutations: &[PlannedContainerMutation],
+    refreshed_projections: &BTreeMap<String, VerifiedWriterProjection>,
+) -> Result<(), SyncError> {
+    require_stale_manifest_head_changed(
+        stale_ids,
+        |cid| {
+            mutations
+                .iter()
+                .find(|m| m.head.container_id == cid)
+                .map(|m| &m.request)
+        },
+        |cid| {
+            refreshed_projections
+                .get(cid)
+                .map(VerifiedWriterProjection::as_value)
+        },
     )
 }
 
@@ -49,24 +106,24 @@ pub fn should_stage_policy_mutations(
 /// and staged carried `(container_id, request)` entries while preserving order.
 #[must_use]
 pub fn partition_carried_mutations(
-    heads: &[ContainerMutationPlanHead],
-    requests: &[Value],
+    mutations: &[PlannedContainerMutation],
     carried_ids: &StringSet,
 ) -> (Vec<Value>, Vec<(String, Value)>) {
     let mut inline_requests = Vec::new();
     let mut carried_entries = Vec::new();
-    for (head, request) in heads.iter().zip(requests.iter()) {
-        if carried_ids.contains(&head.container_id) {
-            carried_entries.push((head.container_id.clone(), request.clone()));
+    for mutation in mutations {
+        if carried_ids.contains(&mutation.head.container_id) {
+            carried_entries.push((mutation.head.container_id.clone(), mutation.request.clone()));
         } else {
-            inline_requests.push(request.clone());
+            inline_requests.push(mutation.request.clone());
         }
     }
     (inline_requests, carried_entries)
 }
 
-/// Expands `stale_ids` across `authored_paths` to every staged carried
-/// descendant that sits below a stale ancestor.
+/// Expands `stale_ids` across `authored_path_ids` (each entry being the ordered
+/// root-to-leaf container ID path of an authored projection) to every staged
+/// carried descendant that sits below a stale ancestor.
 ///
 /// Returns `Ok(None)` if an inline direct mutation sits below a stale staged
 /// ancestor (requiring the caller to refresh and rebuild cleanly).
@@ -75,8 +132,8 @@ pub fn partition_carried_mutations(
 /// Returns [`SyncError::Protocol`] if the server named a stale `containerId`
 /// outside `carried_ids` or an empty `stale_ids` list.
 pub fn expand_policy_staged_resign_targets(
-    heads: &[ContainerMutationPlanHead],
-    authored_paths: &[Value],
+    mutations: &[PlannedContainerMutation],
+    authored_path_ids: &[Vec<String>],
     carried_ids: &StringSet,
     stale_ids: &[String],
 ) -> Result<Option<Vec<String>>, SyncError> {
@@ -94,24 +151,21 @@ pub fn expand_policy_staged_resign_targets(
         }
         let _ = resign_set.insert(cid.clone());
     }
-    let path_by_cid: BTreeMap<String, Vec<String>> = authored_paths
-        .iter()
-        .filter_map(|proj| {
-            let ids = path_container_ids(proj);
-            ids.last().cloned().map(|leaf| (leaf, ids))
-        })
-        .collect();
-
     loop {
         let mut changed = false;
-        for head in heads {
-            let cid = &head.container_id;
+        for mutation in mutations {
+            let cid = &mutation.head.container_id;
             if resign_set.contains(cid) {
                 continue;
             }
-            let cascades = path_by_cid
-                .get(cid)
-                .is_some_and(|ids| ids.iter().any(|anc| resign_set.contains(anc)));
+            let cascades = authored_path_ids
+                .iter()
+                .rev()
+                .find_map(|ids| {
+                    (ids.last() == Some(cid))
+                        .then(|| ids.iter().any(|anc| resign_set.contains(anc)))
+                })
+                .unwrap_or(false);
             if !cascades {
                 continue;
             }
@@ -126,21 +180,20 @@ pub fn expand_policy_staged_resign_targets(
         }
     }
 
-    let to_resign = heads
+    let to_resign = mutations
         .iter()
-        .filter(|h| resign_set.contains(&h.container_id))
-        .map(|h| h.container_id.clone())
+        .filter(|m| resign_set.contains(&m.head.container_id))
+        .map(|m| m.head.container_id.clone())
         .collect();
     Ok(Some(to_resign))
 }
 
 /// Collects the staged carried `(container_id, request)` entries requested by
 /// an `incomplete` `409` response, returning `None` if any ID is not in
-/// `carried_ids` or missing from `heads`.
+/// `carried_ids` or missing from `mutations`.
 #[must_use]
 pub fn collect_missing_carried_entries(
-    heads: &[ContainerMutationPlanHead],
-    requests: &[Value],
+    mutations: &[PlannedContainerMutation],
     carried_ids: &StringSet,
     missing_ids: &[String],
 ) -> Option<Vec<(String, Value)>> {
@@ -151,139 +204,12 @@ pub fn collect_missing_carried_entries(
     if missing_set.iter().any(|cid| !carried_ids.contains(cid)) {
         return None;
     }
-    let entries: Vec<(String, Value)> = heads
+    let entries: Vec<(String, Value)> = mutations
         .iter()
-        .zip(requests.iter())
-        .filter(|(h, _)| missing_set.contains(&h.container_id))
-        .map(|(h, r)| (h.container_id.clone(), r.clone()))
+        .filter(|m| missing_set.contains(&m.head.container_id))
+        .map(|m| (m.head.container_id.clone(), m.request.clone()))
         .collect();
     (entries.len() == missing_set.len()).then_some(entries)
-}
-
-#[inline(never)]
-fn extract_stage_stale_citations_dyn(
-    requests: &mut dyn Iterator<Item = &Value>,
-) -> (Vec<Value>, Vec<String>) {
-    let mut seen_groups = StringSet::new();
-    let mut seen_users = StringSet::new();
-    let mut principal_heads = Vec::new();
-    let mut user_ids = Vec::new();
-    for req in requests {
-        if let Some(heads) = req.get("principalPolicyRefs").and_then(Value::as_array) {
-            for head in heads {
-                let is_group = head.get("principalType").and_then(Value::as_str) == Some("group");
-                if let Some(pid) = head.get("principalId").and_then(Value::as_str)
-                    && is_group
-                    && !pid.is_empty()
-                    && seen_groups.insert(pid.to_owned())
-                {
-                    principal_heads.push(head.clone());
-                }
-            }
-        }
-        for users in [
-            req.get("userRecipientKeys").and_then(Value::as_array),
-            req.pointer("/body/referencedUserDeviceHeads")
-                .and_then(Value::as_array),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            for head in users {
-                if let Some(uid) = head.get("userId").and_then(Value::as_str)
-                    && !uid.is_empty()
-                    && seen_users.insert(uid.to_owned())
-                {
-                    user_ids.push(uid.to_owned());
-                }
-            }
-        }
-    }
-    (principal_heads, user_ids)
-}
-
-/// Extracts deduplicated cited group `principalHeads` and `userIds` from
-/// staged container mutation requests so outer refresh loops can refresh
-/// advanced policies or user key epochs when container heads did not move.
-#[must_use]
-pub fn extract_stage_stale_citations<'a>(
-    requests: impl IntoIterator<Item = &'a Value>,
-) -> (Vec<Value>, Vec<String>) {
-    let mut iter = requests.into_iter();
-    extract_stage_stale_citations_dyn(&mut iter)
-}
-
-#[inline(never)]
-fn any_stale_manifest_head_changed_dyn<'a>(
-    stale_ids: &[String],
-    prev_request: &dyn Fn(&str) -> Option<&'a Value>,
-    refreshed: &BTreeMap<String, Value>,
-) -> bool {
-    for cid in stale_ids {
-        let Some(prev_hash) = prev_request(cid)
-            .and_then(|req| req.pointer("/event/previousManifestHash"))
-            .and_then(Value::as_str)
-        else {
-            return true;
-        };
-        let live_hash = refreshed
-            .get(cid)
-            .and_then(|proj| proj.get("path")?.as_array()?.last())
-            .and_then(|leaf| leaf.get("manifestHash"))
-            .and_then(Value::as_str);
-        if live_hash != Some(prev_hash) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Returns `true` if at least one container in `stale_ids` has a refreshed leaf
-/// `manifestHash` different from the `previousManifestHash` it was signed
-/// against (or lacks manifest state metadata). Returns `false` when every stale
-/// container's own manifest head is unchanged, meaning staleness came from an
-/// advanced cited group policy or user key epoch.
-#[must_use]
-pub fn any_stale_manifest_head_changed<'a>(
-    stale_ids: &[String],
-    prev_request: impl Fn(&str) -> Option<&'a Value>,
-    refreshed: &BTreeMap<String, Value>,
-) -> bool {
-    any_stale_manifest_head_changed_dyn(stale_ids, &prev_request, refreshed)
-}
-
-/// Builds a retryable `409 carried_rekey_stage_stale` conflict error carrying
-/// optional cited group `principalHeads` and `userIds` so outer refresh loops
-/// can advance stale recipient policies or user key epochs.
-#[must_use]
-pub fn carried_rekey_stage_stale_error_with_citations(
-    message: &str,
-    stale_container_ids: &[String],
-    principal_heads: &[Value],
-    user_ids: &[String],
-) -> SyncError {
-    SyncError::HttpStatus(Box::new(HttpStatusError {
-        status: 409,
-        code: Some(CODE_CARRIED_REKEY_STAGE_STALE.to_owned()),
-        message: message.to_owned(),
-        retry_after_ms: None,
-        body: Some(json!({
-            "code": CODE_CARRIED_REKEY_STAGE_STALE,
-            "error": message,
-            "staleContainerIds": stale_container_ids,
-            "principalHeads": principal_heads,
-            "userIds": user_ids,
-        })),
-    }))
-}
-
-/// Builds a retryable `409 carried_rekey_stage_stale` conflict error.
-#[must_use]
-pub(crate) fn carried_rekey_stage_stale_error(
-    message: &str,
-    stale_container_ids: &[String],
-) -> SyncError {
-    carried_rekey_stage_stale_error_with_citations(message, stale_container_ids, &[], &[])
 }
 
 /// Outcome returned by [`PolicyStageDriver::submit`].
@@ -337,7 +263,6 @@ pub trait PolicyStageDriver<'c> {
     fn submit(
         &mut self,
         stage_id: &str,
-        inline_requests: &[Value],
     ) -> Result<StagedPolicySubmitOutcome<Self::Outcome>, SyncError>;
 }
 
@@ -346,12 +271,15 @@ enum StageLoopEnd<T> {
     AbandonStage { outcome: T, skip_abandon: bool },
 }
 
-fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
-    driver: &mut D,
+fn drive_staged_policy_loop<'c, H, K, O>(
+    driver: &mut dyn PolicyStageDriver<'c, Http = H, Clock = K, Outcome = O>,
     stage_id: &str,
-    inline_requests: &[Value],
     carried_entries: &[(String, Value)],
-) -> Result<StageLoopEnd<D::Outcome>, SyncError> {
+) -> Result<StageLoopEnd<O>, SyncError>
+where
+    H: HttpPort + ?Sized + 'c,
+    K: ClockPort + ?Sized + 'c,
+{
     let initial_status =
         upload_carried_rekey_stage_chunks(driver.sync_client_mut(), stage_id, carried_entries)?;
     let mut pending_stale = initial_status.stale_container_ids;
@@ -376,7 +304,7 @@ fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
             continue;
         }
 
-        match driver.submit(stage_id, inline_requests)? {
+        match driver.submit(stage_id)? {
             StagedPolicySubmitOutcome::Committed(outcome)
             | StagedPolicySubmitOutcome::OutcomeUnknown(outcome) => {
                 return Ok(StageLoopEnd::KeepStage(outcome));
@@ -438,20 +366,16 @@ fn drive_staged_policy_loop<'c, D: PolicyStageDriver<'c>>(
     ))
 }
 
-/// Executes the full `principal_policy` carried-rekey stage lifecycle:
-/// open -> chunked upload -> promote with bounded `stale` / `incomplete`
-/// recovery -> best-effort `DELETE` abandon on every definite refusal or error
-/// (never on `Committed` or `OutcomeUnknown`).
-///
-/// # Errors
-/// Returns [`SyncError`] if opening, uploading, re-signing, or submitting fails.
-pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
-    driver: &mut D,
+fn run_staged_policy_commit_dyn<'c, H, K, O>(
+    driver: &mut dyn PolicyStageDriver<'c, Http = H, Clock = K, Outcome = O>,
     organization_id: &str,
     group_id: &str,
-    inline_requests: &[Value],
     carried_entries: &[(String, Value)],
-) -> Result<D::Outcome, SyncError> {
+) -> Result<O, SyncError>
+where
+    H: HttpPort + ?Sized + 'c,
+    K: ClockPort + ?Sized + 'c,
+{
     let expected_ids: Vec<String> = carried_entries.iter().map(|(id, _)| id.clone()).collect();
     let opened = open_carried_rekey_stage(
         driver.sync_client_mut(),
@@ -463,7 +387,7 @@ pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
     )?;
     let stage_id = opened.stage_id;
 
-    match drive_staged_policy_loop(driver, &stage_id, inline_requests, carried_entries) {
+    match drive_staged_policy_loop(driver, &stage_id, carried_entries) {
         Ok(StageLoopEnd::KeepStage(outcome)) => Ok(outcome),
         Ok(StageLoopEnd::AbandonStage {
             outcome,
@@ -481,4 +405,20 @@ pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
             Err(err)
         }
     }
+}
+
+/// Executes the full `principal_policy` carried-rekey stage lifecycle:
+/// open -> chunked upload -> promote with bounded `stale` / `incomplete`
+/// recovery -> best-effort `DELETE` abandon on every definite refusal or error
+/// (never on `Committed` or `OutcomeUnknown`).
+///
+/// # Errors
+/// Returns [`SyncError`] if opening, uploading, re-signing, or submitting fails.
+pub fn run_staged_policy_commit<'c, D: PolicyStageDriver<'c>>(
+    driver: &mut D,
+    organization_id: &str,
+    group_id: &str,
+    carried_entries: &[(String, Value)],
+) -> Result<D::Outcome, SyncError> {
+    run_staged_policy_commit_dyn(driver, organization_id, group_id, carried_entries)
 }

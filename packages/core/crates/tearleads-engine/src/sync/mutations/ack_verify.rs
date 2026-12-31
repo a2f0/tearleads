@@ -3,19 +3,19 @@
 //! (`mutationAcknowledgement.ts` and `recitePlan.ts` parity).
 
 use serde_json::Value;
-use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
+use tearleads_core::canonical::StringMap;
 
 use super::super::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_recipient_target_hash,
-    compute_container_key_epoch_hash,
 };
-use super::super::document_write::{
-    DocumentCreateAck, DocumentCreatePlanExpectation, verify_initial_sync_ack_json,
-};
+use super::super::document_write::{DocumentCreateAck, DocumentCreatePlanExpectation};
 use super::super::{SyncError, is_sha256_hex};
+use super::codec::ack_parse::parse_plan_key_epoch;
+pub use super::codec::ack_parse::{ContainerMutationAckSliceWire, ContainerMutationAckWire};
+pub(super) use super::codec::ack_parse::{expected_targets_json, req_str};
 use super::wire_types::{
-    ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationKekAck,
-    ContainerMutationPlanHead, ContainerReciteAck, ContainerRotationAck,
+    ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
+    ContainerReciteAck, ContainerRotationAck,
 };
 
 /// Parses and cryptographically correlates a `ContainerMutationResponse` against
@@ -27,9 +27,9 @@ use super::wire_types::{
 /// Returns [`SyncError::Protocol`] or [`SyncError::Crypto`] on any mismatch.
 pub fn parse_and_verify_container_mutation_ack(
     plan: &ContainerMutationPlanHead,
-    resp: &Value,
+    resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerMutationAck, SyncError> {
-    let base = parse_manifest_mutation_base(resp, "container mutation response")?;
+    let base = resp.parse_base("container mutation response")?;
     if base.container_id != plan.container_id
         || base.organization_id != plan.organization_id
         || base.parent_id != plan.parent_id
@@ -48,40 +48,23 @@ pub fn parse_and_verify_container_mutation_ack(
         ));
     }
 
-    let key_epoch = plan
-        .key_epoch
-        .as_ref()
-        .ok_or_else(|| SyncError::protocol("container mutation plan missing keyEpoch"))?;
-    let kek =
-        parse_kek_ack(resp.get("containerKek").ok_or_else(|| {
-            SyncError::protocol("container mutation response missing containerKek")
-        })?)?;
-    let expected_epoch_id = req_str(key_epoch, "id", "plan keyEpoch")?;
-    let expected_key_epoch = u32::try_from(
-        key_epoch
-            .get("keyEpoch")
-            .and_then(Value::as_u64)
-            .ok_or_else(|| SyncError::protocol("plan keyEpoch missing keyEpoch"))?,
-    )
-    .map_err(|_| SyncError::protocol("plan keyEpoch exceeds u32"))?;
-    let expected_parent_ep_id = key_epoch
-        .get("parentContainerKeyEpochId")
-        .and_then(Value::as_str);
-
-    if kek.container_key_epoch_id != expected_epoch_id
-        || kek.container_key_epoch != expected_key_epoch
-        || kek.parent_container_key_epoch_id.as_deref() != expected_parent_ep_id
+    let expected_key = parse_plan_key_epoch(plan)?;
+    let kek = resp.parse_kek()?;
+    if kek.container_key_epoch_id != expected_key.id
+        || kek.container_key_epoch != expected_key.key_epoch
+        || kek.parent_container_key_epoch_id.as_deref() != expected_key.parent_key_epoch_id
     {
         return Err(SyncError::crypto(
             "Container mutation response KEK identity mismatch",
         ));
     }
     assert_acknowledged_keyring_hash(plan, kek.keyring_hash.as_deref())?;
-    let expected_epoch_hash = compute_container_key_epoch_hash(key_epoch)?;
     let expected_target_hash = compute_container_kek_recipient_target_hash(&Value::Array(
         expected_targets_json(&plan.wraps)?,
     ))?;
-    if kek.key_epoch_hash != expected_epoch_hash || kek.key_target_hash != expected_target_hash {
+    if kek.key_epoch_hash != expected_key.expected_epoch_hash
+        || kek.key_target_hash != expected_target_hash
+    {
         return Err(SyncError::crypto(
             "Container mutation response KEK commitment mismatch",
         ));
@@ -109,21 +92,20 @@ pub fn parse_and_verify_container_mutation_ack(
 pub fn parse_and_verify_container_rotation_ack(
     primary_plan: &ContainerMutationPlanHead,
     carried_plans: &[ContainerMutationPlanHead],
-    resp: &Value,
+    resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerRotationAck, SyncError> {
     let primary = parse_and_verify_container_mutation_ack(primary_plan, resp)?;
-    let carried_raw = resp
-        .get("containerRekeys")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let carried_raw = resp.carried_rekeys();
     if carried_raw.len() != carried_plans.len() {
         return Err(SyncError::crypto(
             "Container mutation acknowledgement batch is incomplete",
         ));
     }
     let mut carried_rekeys = Vec::with_capacity(carried_plans.len());
-    for (plan, item) in carried_plans.iter().zip(carried_raw.iter()) {
+    for (idx, plan) in carried_plans.iter().enumerate() {
+        let item = carried_raw.get(idx).ok_or_else(|| {
+            SyncError::crypto("Container mutation acknowledgement batch is incomplete")
+        })?;
         carried_rekeys.push(parse_and_verify_container_mutation_ack(plan, item)?);
     }
     Ok(ContainerRotationAck {
@@ -143,7 +125,7 @@ pub fn parse_and_verify_container_rotation_ack(
 /// `containerId` is duplicated or unknown, or any cryptographic ack check fails.
 pub fn match_acknowledged_mutations_by_container_id(
     heads: &[ContainerMutationPlanHead],
-    ack_items: &[Value],
+    ack_items: ContainerMutationAckSliceWire<'_>,
     context: &str,
 ) -> Result<Vec<ContainerMutationAck>, SyncError> {
     if ack_items.len() != heads.len() {
@@ -166,14 +148,13 @@ pub fn match_acknowledged_mutations_by_container_id(
         }
     }
     let mut matched: Vec<Option<ContainerMutationAck>> = vec![None; heads.len()];
-    for ack_json in ack_items {
-        let ack_cid = ack_json
-            .get("containerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol(format!("{context} ack missing non-empty containerId"))
-            })?;
+    for item_idx in 0..ack_items.len() {
+        let Some(ack_wire) = ack_items.get(item_idx) else {
+            continue;
+        };
+        let ack_cid = ack_wire.container_id().ok_or_else(|| {
+            SyncError::Protocol(format!("{context} ack missing non-empty containerId"))
+        })?;
         let Some(&idx) = index_by_id.get(ack_cid) else {
             return Err(SyncError::Protocol(format!(
                 "{context} returned unexpected ack containerId {ack_cid}"
@@ -194,7 +175,7 @@ pub fn match_acknowledged_mutations_by_container_id(
                 "{context} missing planned head for ack containerId {ack_cid}"
             )));
         };
-        *slot = Some(parse_and_verify_container_mutation_ack(head, ack_json)?);
+        *slot = Some(parse_and_verify_container_mutation_ack(head, ack_wire)?);
     }
     matched
         .into_iter()
@@ -218,63 +199,35 @@ pub fn match_acknowledged_mutations_by_container_id(
 pub fn parse_and_verify_container_create_ack(
     container_plan: &ContainerMutationPlanHead,
     metadata_expected: &DocumentCreatePlanExpectation<'_>,
-    resp: &Value,
+    resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerCreateWithMetadataAck, SyncError> {
-    let ctr_resp = resp
-        .get("container")
-        .ok_or_else(|| SyncError::protocol("container create response missing container"))?;
-    let meta_resp = resp
-        .get("metadataDocument")
-        .ok_or_else(|| SyncError::protocol("container create response missing metadataDocument"))?;
+    let (ctr_resp, meta) = resp.parse_create_parts()?;
     let container = parse_and_verify_container_mutation_ack(container_plan, ctr_resp)?;
-    let id = req_str(meta_resp, "id", "metadata document ack")?.to_owned();
-    let bundle_digest = req_str(meta_resp, "bundleDigest", "metadata document ack")?.to_owned();
-    let event_hash = req_str(meta_resp, "eventHash", "metadata document ack")?.to_owned();
-    let manifest_hash = req_str(meta_resp, "manifestHash", "metadata document ack")?.to_owned();
-    let target_hash = req_str(meta_resp, "targetHash", "metadata document ack")?.to_owned();
-    let created_at = req_str(meta_resp, "createdAt", "metadata document ack")?.to_owned();
-    let content_key_epoch = u32::try_from(
-        meta_resp
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("metadata document ack missing contentKeyEpoch"))?,
-    )
-    .map_err(|_| SyncError::protocol("metadata contentKeyEpoch exceeds u32"))?;
-    if id != metadata_expected.expected_document_id
-        || id != container_plan.metadata_document_id
-        || content_key_epoch != metadata_expected.expected_content_key_epoch
-        || !is_sha256_hex(&bundle_digest)
-        || bundle_digest != metadata_expected.expected_bundle_digest
-        || event_hash != metadata_expected.expected_event_hash
-        || manifest_hash != metadata_expected.expected_manifest_hash
-        || target_hash != metadata_expected.expected_target_hash
+    if meta.id != metadata_expected.expected_document_id
+        || meta.id != container_plan.metadata_document_id
+        || meta.content_key_epoch != metadata_expected.expected_content_key_epoch
+        || !is_sha256_hex(&meta.bundle_digest)
+        || meta.bundle_digest != metadata_expected.expected_bundle_digest
+        || meta.event_hash != metadata_expected.expected_event_hash
+        || meta.manifest_hash != metadata_expected.expected_manifest_hash
+        || meta.target_hash != metadata_expected.expected_target_hash
     {
         return Err(SyncError::Crypto(
             "Container metadata document create acknowledgement disagreed with signed plan"
                 .to_owned(),
         ));
     }
-    let (accepted_seed_update_id, seed_commit_lsn) =
-        if let Some(seed) = meta_resp.get("initialSync").and_then(Value::as_object) {
-            verify_initial_sync_ack_json(seed, metadata_expected)?
-        } else if metadata_expected.expected_seed_update_id.is_some() {
-            return Err(SyncError::protocol(
-                "metadata document create ack missing expected initialSync",
-            ));
-        } else {
-            (None, None)
-        };
+    let (accepted_seed_update_id, seed_commit_lsn) = meta.verify_initial_sync(metadata_expected)?;
     Ok(ContainerCreateWithMetadataAck {
         container,
         metadata_document: DocumentCreateAck {
-            id,
-            bundle_digest,
-            content_key_epoch,
-            event_hash,
-            manifest_hash,
-            target_hash,
-            created_at,
+            id: meta.id,
+            bundle_digest: meta.bundle_digest,
+            content_key_epoch: meta.content_key_epoch,
+            event_hash: meta.event_hash,
+            manifest_hash: meta.manifest_hash,
+            target_hash: meta.target_hash,
+            created_at: meta.created_at,
             accepted_seed_update_id,
             seed_commit_lsn,
         },
@@ -287,9 +240,9 @@ pub fn parse_and_verify_container_create_ack(
 /// Returns [`SyncError`] on any identity or hash mismatch.
 pub fn parse_and_verify_container_recite_ack(
     plan: &ContainerMutationPlanHead,
-    resp: &Value,
+    resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerReciteAck, SyncError> {
-    let base = parse_manifest_mutation_base(resp, "container recite response")?;
+    let base = resp.parse_base("container recite response")?;
     if base.container_id != plan.container_id
         || base.organization_id != plan.organization_id
         || base.parent_id != plan.parent_id
@@ -303,38 +256,6 @@ pub fn parse_and_verify_container_recite_ack(
         ));
     }
     Ok(base)
-}
-
-pub(super) fn expected_targets_json(wraps: &[Value]) -> Result<Vec<Value>, SyncError> {
-    let mut rows: Vec<((String, String, String), Value)> = Vec::with_capacity(wraps.len());
-    let mut seen: StringSet = StringSet::new();
-    for wrap in wraps {
-        let kind = req_str(wrap, "recipientKind", "wrap")?;
-        let rid = req_str(wrap, "recipientId", "wrap")?;
-        let ep_id = req_str(wrap, "recipientKeyEpochId", "wrap")?;
-        let fp = req_str(wrap, "recipientKeyFingerprint", "wrap")?;
-        if !seen.insert(format!("{kind}\0{rid}\0{ep_id}")) {
-            return Err(SyncError::Protocol(format!(
-                "duplicate wrap target {kind}/{rid}/{ep_id}"
-            )));
-        }
-        let key = (kind.to_owned(), rid.to_owned(), ep_id.to_owned());
-        rows.push((
-            key,
-            crate::json_obj! {
-                "recipientKind": kind,
-                "recipientId": rid,
-                "recipientKeyEpochId": ep_id,
-                "recipientKeyFingerprint": fp,
-            },
-        ));
-    }
-    tearleads_core::canonical::sort_stable_by(&mut rows, |(a, _), (b, _)| {
-        compare_canonical_strings(&a.0, &b.0)
-            .then_with(|| compare_canonical_strings(&a.1, &b.1))
-            .then_with(|| compare_canonical_strings(&a.2, &b.2))
-    });
-    Ok(rows.into_iter().map(|(_, v)| v).collect())
 }
 
 fn assert_acknowledged_keyring_hash(
@@ -366,98 +287,4 @@ fn assert_acknowledged_keyring_hash(
             Ok(())
         }
     }
-}
-
-fn parse_manifest_mutation_base(
-    resp: &Value,
-    label: &str,
-) -> Result<ContainerReciteAck, SyncError> {
-    let bundle_digest = req_str(resp, "bundleDigest", label)?.to_owned();
-    if !is_sha256_hex(&bundle_digest) {
-        return Err(SyncError::Protocol(format!("{label} invalid bundleDigest")));
-    }
-    let head = resp
-        .get("manifestHead")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing manifestHead")))?;
-    let manifest_epoch = head
-        .get("epoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} invalid manifestHead.epoch")))?;
-    let manifest_hash = head
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .filter(|s| is_sha256_hex(s))
-        .ok_or_else(|| SyncError::Protocol(format!("{label} invalid manifestHead.manifestHash")))?
-        .to_owned();
-    let parent_id = match resp.get("parentId") {
-        Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-        _ => return Err(SyncError::Protocol(format!("{label} invalid parentId"))),
-    };
-    let system_slot = match resp.get("systemSlot") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-        _ => return Err(SyncError::Protocol(format!("{label} invalid systemSlot"))),
-    };
-    Ok(ContainerReciteAck {
-        bundle_digest,
-        container_id: req_str(resp, "containerId", label)?.to_owned(),
-        organization_id: req_str(resp, "organizationId", label)?.to_owned(),
-        parent_id,
-        system_slot,
-        manifest_epoch,
-        manifest_hash,
-        event_hash: req_str(resp, "eventHash", label)?.to_owned(),
-        created_at: req_str(resp, "createdAt", label)?.to_owned(),
-        updated_at: req_str(resp, "updatedAt", label)?.to_owned(),
-    })
-}
-
-fn parse_kek_ack(val: &Value) -> Result<ContainerMutationKekAck, SyncError> {
-    let ep_u64 = val
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("containerKek missing positive containerKeyEpoch"))?;
-    let container_key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::protocol("containerKek containerKeyEpoch exceeds u32"))?;
-    let keyring_hash = match val.get("keyringHash") {
-        Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-        _ => {
-            return Err(SyncError::protocol("containerKek invalid keyringHash"));
-        }
-    };
-    if keyring_hash.is_none() != (container_key_epoch == 1) {
-        return Err(SyncError::protocol(
-            "containerKek keyringHash must be null exactly at epoch 1",
-        ));
-    }
-    let parent_container_key_epoch_id = match val.get("parentContainerKeyEpochId") {
-        Some(Value::Null) => None,
-        Some(Value::String(s)) if !s.is_empty() => Some(s.clone()),
-        _ => {
-            return Err(SyncError::protocol(
-                "containerKek invalid parentContainerKeyEpochId",
-            ));
-        }
-    };
-    Ok(ContainerMutationKekAck {
-        container_key_epoch,
-        container_key_epoch_id: req_str(val, "containerKeyEpochId", "containerKek")?.to_owned(),
-        key_epoch_hash: req_str(val, "keyEpochHash", "containerKek")?.to_owned(),
-        keyring_hash,
-        key_target_hash: req_str(val, "keyTargetHash", "containerKek")?.to_owned(),
-        parent_container_key_epoch_id,
-    })
-}
-
-#[inline(never)]
-pub(super) fn req_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }

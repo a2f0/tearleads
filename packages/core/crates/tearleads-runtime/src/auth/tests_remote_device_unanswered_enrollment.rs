@@ -9,21 +9,22 @@ use crate::sync::tests_sync_credentials_device::install_root_key;
 impl Install {
     /// The devices that the list shows as the one in use.
     fn listed_as_this_one(&mut self, server: &mut MockAuthServer, keys: &RootKeys) -> Vec<Value> {
-        let started = call_ok(
+        let fp = keys.open_identity(&self.host, &mut self.state);
+        let req = keys.list_devices_req(Some(&fp));
+        let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
             &self.host,
             &mut self.state,
-            "remoteAuthWorkflow",
-            &json!({
-                "operation": "listDevices",
-                "userId": TEST_USER_ID,
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "unwrapSecretKeyBase64": keys.decap,
-            }),
+            server,
+            started,
         );
-        let done = drive_workflow(&self.host, &mut self.state, server, started);
-        let devices = done["lastWorkflowResult"]["data"]["devices"].clone();
-        let shown = devices.as_array().expect("a list of devices").iter();
+        let data = crate::test_host::parse_workflow_data_json(
+            crate::test_host::last_remote_workflow_result(&done),
+        );
+        let shown = data["devices"]
+            .as_array()
+            .expect("a list of devices")
+            .iter();
         shown
             .filter(|device| device["isCurrentDevice"] == true)
             .map(|device| device["deviceId"].clone())
@@ -41,10 +42,10 @@ fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
     let mut install = Install::from(signed_in_install(&mut server, &keys));
     let own_id = leave_unanswered(&mut install, &mut server, &keys, true);
     let live = install_root_key(&install.host, &mut install.state, &keys);
-    assert_eq!(live["ok"], true, "{live}");
+    assert!(live.is_ok(), "{live:?}");
     let listed = install.listed_as_this_one(&mut server, &keys);
 
-    let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &own_id);
+    let (_, gone) = install.ask(&mut server, &keys, Offer::Root, "removeDevice", &own_id);
     assert_eq!(gone["data"]["removedDeviceId"], own_id, "{gone}");
     let row = enrollment(&install.host);
     let left = (
@@ -57,8 +58,11 @@ fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
     assert_eq!(left, stopped, "result, record, wiped keys, live sync");
     assert_eq!(listed, [json!(own_id)]);
 
-    let refused = install_root_key(&install.host, &mut install.state, &keys);
-    assert_eq!(refused["code"], "device_removed", "{refused}");
+    let refused = install_root_key(&install.host, &mut install.state, &keys).unwrap_err();
+    assert!(
+        refused.message.starts_with("[device_removed]"),
+        "{refused:?}"
+    );
     install.expect_refused(&mut server, &keys, "device_removed", &phone_id);
     let (is_sent, result) = install.rotate_groups(&mut server, &keys);
     assert_eq!(result["errorCode"], "device_removed", "{result}");
@@ -95,7 +99,7 @@ fn an_unconfirmed_device_is_still_enrolled_after_another_was_removed() {
     let phone_id = enrollment(&phone).device_id;
     let mut install = Install::from(signed_in_install(&mut server, &keys));
     let own_id = leave_unanswered(&mut install, &mut server, &keys, true);
-    let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &phone_id);
+    let (_, gone) = install.ask(&mut server, &keys, Offer::Root, "removeDevice", &phone_id);
     assert_eq!(gone["data"]["removedCurrentDevice"], false, "{gone}");
     assert_eq!(
         enrollment(&install.host).status,
@@ -125,8 +129,13 @@ fn an_unanswered_enrollment_after_a_removal_adds_no_other_device() {
         let device_id = leave_unanswered(&mut install, &mut server, &keys, is_carried_out);
         assert!(enrollment(&install.host).chain_version > 0);
         if is_removed_again {
-            let (_, removed) =
-                phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+            let (_, removed) = phone.ask(
+                &mut server,
+                &keys,
+                Offer::Enrolled,
+                "removeDevice",
+                &device_id,
+            );
             assert_eq!(removed["ok"], true, "{removed}");
         }
 

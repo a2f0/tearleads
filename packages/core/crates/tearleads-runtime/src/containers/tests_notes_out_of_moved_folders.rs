@@ -16,27 +16,30 @@ const OTHER_DOC: &str = "30000000-0000-4000-8000-000000000001";
 impl Device {
     /// The server has a second note, in `folder`.
     pub(super) fn put_note_into(&mut self, local_id: &str, document_id: &str, folder: &str) {
-        let note = json!({
-            "localId": local_id, "documentId": document_id, "containerId": folder,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (Some(document_id), Some(folder), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
     }
 
     pub(super) fn take_note(&mut self, local_id: &str, from: &str, to: &str) {
-        let moved = json!({
-            "localId": local_id, "sourceContainerId": from, "targetContainerId": to,
-            "replaceLinkedContainers": true,
-        });
-        assert_eq!(self.call("relinkDocument", &moved)["changed"], true);
+        let moved = crate::test_host::relink_document_proto(
+            &self.host,
+            &mut self.state,
+            &crate::test_host::relink_replace_req(local_id, Some(from), to),
+        )
+        .unwrap();
+        assert!(moved.changed);
         self.host.advance_ms(1);
     }
 
     /// The server has the note in `folder` as well.
     fn note_is_also_in(&mut self, folder: &str) {
-        let linked = json!({ "localId": NOTE, "addContainerIds": [folder] });
-        let _ = self.call("relinkDocument", &linked);
+        let req = crate::test_host::relink_links_req(NOTE, &[folder], &[]);
+        let _ = crate::test_host::relink_document_proto(&self.host, &mut self.state, &req).unwrap();
         let mut storage = HostStoragePort::new(&self.host);
         let lane = LocalIntentLane::DocumentPlacement;
         assert!(delete_local_intent_by_lane_subject(&mut storage, lane, DOC_ID).unwrap());
@@ -45,8 +48,8 @@ impl Device {
     /// The server has the note in `folder` as well, and the user takes it out of there.
     fn take_note_out_of_second(&mut self, folder: &str) {
         self.note_is_also_in(folder);
-        let unlinked = json!({ "localId": NOTE, "removeContainerIds": [folder] });
-        let _ = self.call("relinkDocument", &unlinked);
+        let req = crate::test_host::relink_links_req(NOTE, &[], &[folder]);
+        let _ = crate::test_host::relink_document_proto(&self.host, &mut self.state, &req).unwrap();
     }
 }
 
@@ -90,8 +93,8 @@ fn a_note_that_stays_in_the_folder_keeps_nothing_back() {
     // Into a folder below, and into a second one beside it.
     device.take_note(NOTE, CTR_ID, IN_OUTER);
     device.put_note_into(OTHER_NOTE, OTHER_DOC, CTR_ID);
-    let added = json!({ "localId": OTHER_NOTE, "addContainerIds": [INNER] });
-    let _ = device.call("relinkDocument", &added);
+    let req = crate::test_host::relink_links_req(OTHER_NOTE, &[INNER], &[]);
+    let _ = crate::test_host::relink_document_proto(&device.host, &mut device.state, &req).unwrap();
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.next_change().unwrap().1, CTR_ID);
 }
@@ -114,10 +117,12 @@ fn a_note_that_is_hidden_in_a_folder_below_does_not_stay_in_the_folder() {
             updated_at: "2026-04-08T00:00:00.000Z".to_owned(),
         };
         save_tombstone_hold(&mut HostStoragePort::new(&device.host), &hold).unwrap();
-        let moved = json!({
-            "localId": NOTE, "addContainerIds": [INNER], "removeContainerIds": [CTR_ID],
-        });
-        assert_eq!(device.call("relinkDocument", &moved)["changed"], true);
+        let req = crate::test_host::relink_links_req(NOTE, &[INNER], &[CTR_ID]);
+        assert!(
+            crate::test_host::relink_document_proto(&device.host, &mut device.state, &req)
+                .unwrap()
+                .changed
+        );
         device.move_folder_to(CTR_ID, ARCHIVE);
         let expected = if hidden { DOC_ID } else { CTR_ID };
         assert_eq!(
@@ -213,19 +218,17 @@ fn nor_for_one_whose_new_folder_waits_for_a_payment() {
 fn a_note_does_not_wait_for_a_new_folder_that_is_deleted_again() {
     let mut device = Device::with_outer_and_inner();
     let new = device.create_folder_in(OUTER);
-    let both = json!({
-        "localId": NOTE, "addContainerIds": [INNER, new], "removeContainerIds": [CTR_ID],
-    });
-    let _ = device.call("relinkDocument", &both);
+    let both = crate::test_host::relink_links_req(NOTE, &[INNER, &new], &[CTR_ID]);
+    let _ =
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &both).unwrap();
     device.move_folder_to(CTR_ID, ARCHIVE);
     let refused =
         crate::test_host::delete_container_proto(&device.host, &mut device.state, &new, None)
             .unwrap_err();
     assert!(refused.message.contains("is not empty"), "{refused:?}");
-    let _ = device.call(
-        "relinkDocument",
-        &json!({ "localId": NOTE, "removeContainerIds": [new] }),
-    );
+    let remove = crate::test_host::relink_links_req(NOTE, &[], &[&new]);
+    let _ =
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &remove).unwrap();
     let _ = crate::test_host::delete_container_proto(&device.host, &mut device.state, &new, None)
         .unwrap();
     let order = device.changes_in_order();
@@ -243,8 +246,13 @@ fn a_note_that_is_taken_back_leaves_the_folder_that_it_was_meant_for() {
             device.take_note(NOTE, INNER, OUTER);
             OUTER
         } else {
-            let cancelled = device.call("relinkDocument", &json!({ "localId": NOTE }));
-            assert_eq!(cancelled["changed"], true);
+            let cancelled = crate::test_host::relink_document_proto(
+                &device.host,
+                &mut device.state,
+                &crate::test_host::relink_req(NOTE),
+            )
+            .unwrap();
+            assert!(cancelled.changed);
             ""
         };
         device.move_folder_to(INNER, ARCHIVE);
@@ -262,7 +270,12 @@ fn it_does_so_even_if_its_old_folder_waits_for_the_user() {
     device.move_folder_to(CTR_ID, ARCHIVE);
     assert_eq!(device.sync(), ["move"]);
     device.take_note(NOTE, CTR_ID, INNER);
-    let _ = device.call("relinkDocument", &json!({ "localId": NOTE }));
+    let _ = crate::test_host::relink_document_proto(
+        &device.host,
+        &mut device.state,
+        &crate::test_host::relink_req(NOTE),
+    )
+    .unwrap();
     device.move_folder_to(INNER, ARCHIVE);
     assert_eq!(device.next_change().unwrap().1, DOC_ID);
 }

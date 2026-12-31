@@ -163,7 +163,7 @@ where
         // Folders above it may have been outdated and have new keys as well, even if this one
         // was refused then.
         let above = match &rekeyed {
-            Ok(rekeyed) => projection.changed_above(&rekeyed.writer_projection),
+            Ok(rekeyed) => projection.changed_above(rekeyed),
             Err(_) if self.effects.new_keks.len() > keys_before => projection.folders_above(),
             Err(_) => Vec::new(),
         };

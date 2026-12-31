@@ -18,9 +18,9 @@ use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     CODE_DOCUMENT_SYNC_DESCENDANT_REKEYS_REQUIRED, ChildContainerCreateInput,
     ContainerRotationPlanInput, ContainerShareRecipient, MAX_STAGED_CARRIED_REKEYS,
-    build_child_container_create_plan, build_container_rekey_plan,
+    VerifiedWriterProjection, build_child_container_create_plan, build_container_rekey_plan,
     build_metadata_document_create_plan, parse_descendant_rekeys_required,
-    plan_carried_descendant_rekeys, rebase_on_deepest_ancestor, rekey_container, share_container,
+    plan_carried_descendant_rekeys, rekey_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -219,11 +219,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         .map(|i| format!("ctr-d-{i}"))
         .collect();
     let cap_err = plan_carried_descendant_rekeys(
-        db,
-        client,
-        crypto,
-        rng,
-        held,
+        &mut crate::sync::mutations::CarriedRekeyPorts::new(db, client, crypto, rng, held),
         &primary_plan,
         &too_many,
         ctx,
@@ -241,12 +237,15 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
     ] {
         let served = make_root_plan(rng, organization, required, alice).writer_projection;
         let mut http = DynamicMockHttp::new(move |_| encode_container_query_response(&[&served]));
+        let mut mock_client = authed_mock_client(&mut http, clock);
         let refused = plan_carried_descendant_rekeys(
-            db,
-            &mut authed_mock_client(&mut http, clock),
-            crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+                db,
+                &mut mock_client,
+                crypto,
+                rng,
+                held,
+            ),
             &primary_plan,
             &[required.to_owned()],
             ctx,
@@ -260,10 +259,18 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         assert!(reason.contains(message), "{required}: {reason}");
     }
 
-    let deep =
-        rebase_on_deepest_ancestor(leaf_proj, &[root_proj.clone(), mid_proj.clone()]).unwrap();
-    assert_eq!(deep["path"].as_array().unwrap().len(), 3);
-    assert!(rebase_on_deepest_ancestor(root_proj, std::slice::from_ref(mid_proj)).is_none());
+    let verified_root = VerifiedWriterProjection::from_test_value(root_proj.clone());
+    let verified_mid = VerifiedWriterProjection::from_test_value(mid_proj.clone());
+    let verified_leaf = VerifiedWriterProjection::from_test_value(leaf_proj.clone());
+    let deep = verified_leaf
+        .try_rebased_on(&[verified_root.clone(), verified_mid.clone()])
+        .unwrap();
+    assert_eq!(deep.path_depth(), 3);
+    assert!(
+        verified_root
+            .try_rebased_on(std::slice::from_ref(&verified_mid))
+            .is_none()
+    );
 }
 
 #[test]
@@ -401,11 +408,9 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     {
         let mut c = authed_mock_client(&mut http_403, &clock);
         let err = plan_carried_descendant_rekeys(
-            &mut db,
-            &mut c,
-            &crypto,
-            &mut rng,
-            &mut held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+                &mut db, &mut c, &crypto, &mut rng, &mut held,
+            ),
             &root_v2,
             &["ctr-mid".to_owned()],
             &ctx,

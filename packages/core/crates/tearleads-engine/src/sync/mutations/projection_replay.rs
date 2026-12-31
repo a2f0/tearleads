@@ -4,7 +4,7 @@
 //! [`verify_container_access_manifest`].
 
 use serde_json::Value;
-use tearleads_core::canonical::{StringMap, StringSet, canonicalize_json};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::container::access::{Cited, ReferencedPrincipalKey};
 use tearleads_core::keying::container::grants::{
     ContainerAccessManifestInput, verify_container_access_manifest,
@@ -14,10 +14,13 @@ use tearleads_core::keying::read_artifacts;
 
 use super::super::{SyncError, artifact_from_json, hex_lower};
 use super::ack_verify::req_str;
-use super::author::{GroupPrincipalPolicyRef, build_referenced_principal_policies_json};
+use super::author::build_referenced_principal_policies_json;
 use super::projection_citations::{
     assert_cited_ancestors_do_not_regress, collect_ancestor_path_entries,
-    extract_event_dependency_hashes, resolve_cited_ancestor_nodes,
+    resolve_cited_ancestor_nodes,
+};
+use super::projection_verify::parse::{
+    AccessEventBodyWire, BundleMapWire, ManifestBundleWire, ProjectionVerifyTrust, RawManifestWire,
 };
 use super::projection_verify::{MAX_HISTORY_CHAIN_STEPS, verify_signed_access_bundle_event};
 use super::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -53,9 +56,8 @@ pub(super) type VerificationMemo = StringMap<VerifiedContainerNode>;
 /// results by `manifestHash` and enforcing cycle and work-budget ceilings.
 pub(super) fn verify_container_bundle_memoized(
     target_hash: &str,
-    bundles_by_hash: &tearleads_core::canonical::StringMap<&Value>,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    bundles_by_hash: &BundleMapWire<'_>,
+    trust: ProjectionVerifyTrust<'_>,
     memo: &mut VerificationMemo,
 ) -> Result<VerifiedContainerNode, SyncError> {
     let mut stack: Vec<(String, bool)> = vec![(target_hash.to_owned(), false)];
@@ -69,11 +71,11 @@ pub(super) fn verify_container_bundle_memoized(
                 "container manifest verification exceeded maximum work budget",
             ));
         }
-        let bundle = bundles_by_hash.get(&mh).copied().ok_or_else(|| {
+        let bundle = bundles_by_hash.get(&mh).ok_or_else(|| {
             SyncError::Crypto(format!("missing container manifest bundle for {mh}"))
         })?;
         if let Some(cached) = memo.get(&mh) {
-            if canonical_value_string(bundle)? != cached.bundle_canonical {
+            if bundle.canonical_string()? != cached.bundle_canonical {
                 return Err(SyncError::Crypto(format!(
                     "conflicting container manifest bundle bytes for {mh}"
                 )));
@@ -87,7 +89,7 @@ pub(super) fn verify_container_bundle_memoized(
                 )));
             }
             stack.push((mh, true));
-            for dep in immediate_dependency_hashes(bundle) {
+            for dep in bundle.immediate_dependency_hashes() {
                 if !memo.contains_key(&dep) {
                     if visiting.contains(&dep) {
                         return Err(SyncError::Crypto(format!(
@@ -112,8 +114,7 @@ pub(super) fn verify_container_bundle_memoized(
         }
 
         let _ = visiting.remove(&mh);
-        let node =
-            verify_single_bundle_with_core(bundle, &mh, signer_public_keys, group_policies, memo)?;
+        let node = verify_single_bundle_with_core(bundle, &mh, trust, memo)?;
         let _ = memo.insert(mh, node);
     }
 
@@ -124,74 +125,46 @@ pub(super) fn verify_container_bundle_memoized(
     })
 }
 
-fn immediate_dependency_hashes(bundle: &Value) -> Vec<String> {
-    let mut deps = Vec::new();
-    let mut seen = tearleads_core::canonical::StringSet::new();
-    let ev = bundle.get("event").and_then(|e| e.get("event"));
-    let body = bundle.get("event").and_then(|e| e.get("body"));
-    if let Some(prev) = ev
-        .and_then(|e| e.get("previousManifestHash"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        && seen.insert_str(prev)
-    {
-        deps.push(prev.to_owned());
-    }
-    if let Some(pmh) = body
-        .and_then(|b| b.get("parentManifestHash"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        && seen.insert_str(pmh)
-    {
-        deps.push(pmh.to_owned());
-    }
-    if let Some(arr) = ev
-        .and_then(|e| e.get("dependencyManifestHashes"))
-        .and_then(Value::as_array)
-    {
-        for entry in arr {
-            if let Some(h) = entry.as_str().filter(|s| !s.is_empty())
-                && seen.insert_str(h)
-            {
-                deps.push(h.to_owned());
-            }
-        }
-    }
-    deps
-}
-
-fn missing_prev_parent_hash(bundle: &Value, memo: &VerificationMemo) -> Option<String> {
-    let prev_mh = bundle
-        .get("event")
-        .and_then(|e| e.get("event"))
-        .and_then(|e| e.get("previousManifestHash"))
-        .and_then(Value::as_str)?;
+fn missing_prev_parent_hash(
+    bundle: ManifestBundleWire<'_>,
+    memo: &VerificationMemo,
+) -> Option<String> {
+    let prev_mh = bundle.event_previous_manifest_hash()?;
     let prev = memo.get(prev_mh)?;
     let pmh = prev.parent_manifest_hash.as_deref()?;
     (!memo.contains_key(pmh)).then(|| pmh.to_owned())
 }
 
+struct CoreContainerVerifyInput<'a> {
+    raw_body: AccessEventBodyWire<'a>,
+    event_evidence: &'a Value,
+    prev_manifest: &'a Value,
+    prev_path: &'a Value,
+    parent_path: &'a Value,
+    dest_path: &'a Value,
+    body_members: &'a Value,
+    policies: &'a Value,
+    expected_hash: &'a str,
+    raw_manifest: RawManifestWire<'a>,
+}
+
 #[inline(never)]
 fn verify_single_bundle_with_core(
-    bundle: &Value,
+    bundle: ManifestBundleWire<'_>,
     expected_hash: &str,
-    signer_public_keys: &super::super::WriterKeyMap,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    trust: ProjectionVerifyTrust<'_>,
     memo: &VerificationMemo,
 ) -> Result<VerifiedContainerNode, SyncError> {
-    let (raw_event, raw_body, raw_manifest, claimed_hash, claimed_state, event_hash) =
-        verify_signed_access_bundle_event(bundle, "container", signer_public_keys)?;
-    if claimed_hash != expected_hash {
+    let verified_event =
+        verify_signed_access_bundle_event(bundle, "container", trust.signer_public_keys)?;
+    if verified_event.claimed_hash != expected_hash {
         return Err(SyncError::crypto(
             "container bundle manifestHash disagrees with lookup hash",
         ));
     }
-    let signer_user_id = req_str(raw_event, "signerUserId", "container event")?;
-    let event_type = req_str(raw_body, "eventType", "container event body")?;
-    let prev_node = match raw_event
-        .get("previousManifestHash")
-        .and_then(Value::as_str)
-    {
+    let signer_user_id = verified_event.raw_event.signer_user_id("container event")?;
+    let event_type = verified_event.raw_body.event_type("container event body")?;
+    let prev_node = match verified_event.raw_event.previous_manifest_hash() {
         Some(prev_mh) => Some(memo.get(prev_mh).ok_or_else(|| {
             SyncError::Crypto(format!(
                 "{event_type} missing verified predecessor {prev_mh}"
@@ -200,26 +173,38 @@ fn verify_single_bundle_with_core(
         None => None,
     };
 
-    let dep_hashes = extract_event_dependency_hashes(raw_event);
+    let dep_hashes = verified_event.raw_event.dependency_manifest_hashes_lossy();
     let (prev_manifest_json, prev_path_json, parent_path_json, dest_path_json) =
-        build_core_path_inputs(event_type, &dep_hashes, raw_body, prev_node, memo)?;
-    let body_members_json = build_create_body_members(raw_body, signer_user_id, group_policies);
-    let policies_json = build_referenced_principal_policies_json(group_policies);
-    let derived_state_str = invoke_core_container_verifier(
-        raw_body,
-        &crate::json_obj! { "eventHash": event_hash, "event": raw_event },
-        &prev_manifest_json,
-        &prev_path_json,
-        &parent_path_json,
-        &dest_path_json,
-        &body_members_json,
-        &policies_json,
-        claimed_hash,
-        raw_manifest,
-    )?;
+        build_core_path_inputs(
+            event_type,
+            &dep_hashes,
+            verified_event.raw_body,
+            prev_node,
+            memo,
+        )?;
+    let body_members_json = verified_event
+        .raw_body
+        .build_create_body_members(signer_user_id, trust.group_policies);
+    let policies_json = build_referenced_principal_policies_json(trust.group_policies);
+    let event_evidence = crate::json_obj! {
+        "eventHash": verified_event.event_hash,
+        "event": verified_event.raw_event.as_raw(),
+    };
+    let derived_state_str = invoke_core_container_verifier(&CoreContainerVerifyInput {
+        raw_body: verified_event.raw_body,
+        event_evidence: &event_evidence,
+        prev_manifest: &prev_manifest_json,
+        prev_path: &prev_path_json,
+        parent_path: &parent_path_json,
+        dest_path: &dest_path_json,
+        body_members: &body_members_json,
+        policies: &policies_json,
+        expected_hash: verified_event.claimed_hash,
+        raw_manifest: verified_event.raw_manifest,
+    })?;
     let derived_state: Value = serde_json::from_str(&derived_state_str)
         .map_err(|err| SyncError::Protocol(format!("failed to parse verified state: {err}")))?;
-    if derived_state != *claimed_state {
+    if !verified_event.claimed_state.matches_derived(&derived_state) {
         return Err(SyncError::Keying(
             tearleads_core::keying::KeyingRefusal::verification(
                 tearleads_core::keying::KeyingVerificationCode::HashMismatch,
@@ -256,10 +241,10 @@ fn verify_single_bundle_with_core(
         previous_manifest_hash,
         dependency_manifest_hashes: dep_hashes,
         epoch,
-        manifest_hash: claimed_hash.to_owned(),
+        manifest_hash: verified_event.claimed_hash.to_owned(),
         state: derived_state,
         key_epoch,
-        bundle_canonical: canonical_value_string(bundle)?,
+        bundle_canonical: bundle.canonical_string()?,
     })
 }
 
@@ -267,20 +252,16 @@ fn verify_single_bundle_with_core(
 fn build_core_path_inputs(
     event_type: &str,
     dep_hashes: &[String],
-    raw_body: &Value,
+    raw_body: AccessEventBodyWire<'_>,
     prev_node: Option<&VerifiedContainerNode>,
     memo: &VerificationMemo,
 ) -> Result<(Value, Value, Value, Value), SyncError> {
     if event_type == "container.create" {
-        let parent_path = if let Some(parent_cid) = raw_body
-            .get("parentContainerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
+        let parent_path = if let Some(parent_cid) = raw_body.parent_container_id_opt() {
             let cited = resolve_cited_ancestor_nodes(dep_hashes, parent_cid, memo)?;
             assert_cited_ancestors_do_not_regress(&cited, None, memo)?;
             Value::Array(cited.into_iter().map(path_entry_json).collect())
-        } else if let Some(pmh) = raw_body.get("parentManifestHash").and_then(Value::as_str) {
+        } else if let Some(pmh) = raw_body.parent_manifest_hash_opt() {
             Value::Array(collect_ancestor_path_entries(pmh, memo)?)
         } else {
             Value::Null
@@ -303,7 +284,7 @@ fn build_core_path_inputs(
     };
     prev_path.push(path_entry_json(prev));
     let dest_path = if event_type == "container.move" {
-        let dest_cid = req_str(raw_body, "parentContainerId", "container.move body")?;
+        let dest_cid = raw_body.req_parent_container_id("container.move body")?;
         let cited = resolve_cited_ancestor_nodes(dep_hashes, dest_cid, memo)?;
         assert_cited_ancestors_do_not_regress(&cited, Some(prev), memo)?;
         Value::Array(cited.into_iter().map(path_entry_json).collect())
@@ -335,54 +316,19 @@ pub(super) fn path_entry_json(node: &VerifiedContainerNode) -> Value {
     }
 }
 
-fn build_create_body_members(
-    raw_body: &Value,
-    signer_user_id: &str,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Value {
-    let Some(heads) = raw_body
-        .get("referencedPrincipalHeads")
-        .and_then(Value::as_array)
-    else {
-        return Value::Array(Vec::new());
-    };
-    let members: Vec<Value> = heads
-        .iter()
-        .filter_map(|h| {
-            let pt = h.get("principalType")?.as_str()?;
-            let pid = h.get("principalId")?.as_str()?;
-            let is_mem = group_policies
-                .get(pid)
-                .is_some_and(|p| p.is_user_member_at_referenced_head(h, signer_user_id));
-            is_mem.then(|| crate::json_obj! { "principalType": pt, "principalId": pid })
-        })
-        .collect();
-    Value::Array(members)
-}
-
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn invoke_core_container_verifier(
-    raw_body: &Value,
-    ev_ev: &Value,
-    prev_manifest: &Value,
-    prev_path: &Value,
-    parent_path: &Value,
-    dest_path: &Value,
-    body_members_json: &Value,
-    policies_json: &Value,
-    expected_hash: &str,
-    raw_manifest: &Value,
+    input: &CoreContainerVerifyInput<'_>,
 ) -> Result<String, SyncError> {
-    let body_art = artifact_from_json(raw_body)?;
-    let ev_art = artifact_from_json(ev_ev)?;
-    let prev_art = artifact_from_json(prev_manifest)?;
-    let prev_p_art = artifact_from_json(prev_path)?;
-    let parent_p_art = artifact_from_json(parent_path)?;
-    let dest_p_art = artifact_from_json(dest_path)?;
-    let man_art = artifact_from_json(raw_manifest)?;
-    let members_art = artifact_from_json(body_members_json)?;
-    let policies_art = artifact_from_json(policies_json)?;
+    let body_art = artifact_from_json(input.raw_body.as_raw())?;
+    let ev_art = artifact_from_json(input.event_evidence)?;
+    let prev_art = artifact_from_json(input.prev_manifest)?;
+    let prev_p_art = artifact_from_json(input.prev_path)?;
+    let parent_p_art = artifact_from_json(input.parent_path)?;
+    let dest_p_art = artifact_from_json(input.dest_path)?;
+    let man_art = artifact_from_json(input.raw_manifest.as_raw())?;
+    let members_art = artifact_from_json(input.body_members)?;
+    let policies_art = artifact_from_json(input.policies)?;
 
     let (state_str, verified_hash) = read_artifacts(
         [
@@ -432,7 +378,7 @@ fn invoke_core_container_verifier(
                 parent_container_path: parent_p,
                 destination_parent_container_path: dest_p,
                 body_members: &body_members,
-                expected_manifest_hash: Cited::Text(expected_hash),
+                expected_manifest_hash: Cited::Text(input.expected_hash),
                 manifest,
                 checkpoint: None,
                 principal_policies: policies,
@@ -446,7 +392,7 @@ fn invoke_core_container_verifier(
             Ok((state_str, hex_lower(&verified.manifest_hash)))
         },
     )??;
-    if verified_hash != expected_hash {
+    if verified_hash != input.expected_hash {
         return Err(SyncError::crypto(
             "verified container manifestHash mismatch",
         ));
@@ -472,11 +418,4 @@ fn compute_verified_key_epoch(
             "unsupported container eventType {other}"
         ))),
     }
-}
-
-fn canonical_value_string(val: &Value) -> Result<String, SyncError> {
-    let raw = serde_json::to_string(val)
-        .map_err(|err| SyncError::Protocol(format!("failed to serialize bundle: {err}")))?;
-    canonicalize_json(&raw)
-        .map_err(|err| SyncError::Protocol(format!("failed to canonicalize bundle: {err}")))
 }
