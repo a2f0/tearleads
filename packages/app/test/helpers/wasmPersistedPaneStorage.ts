@@ -6,10 +6,10 @@ import {
 } from "@tearleads/client-sdk";
 import { createEngineWasmHost } from "@tearleads/core/engine-wasm";
 import type { CreateEngineClientOptions } from "../../src/host/AppHostConfig";
+import { registerTestEngineVaultCleanup } from "./engine/testEngineVaultHooks";
+import { createTestSyncNetwork } from "./engine/testSyncNetwork";
 import { wsUrl } from "./msw/server";
 import { trackPersistedPaneEngineClients } from "./persistedPaneStorage";
-import { registerTestEngineVaultCleanup } from "./testEngineVaultHooks";
-import { createTestSyncNetwork } from "./testSyncNetwork";
 import {
   createBunSqliteAdapter,
   createMemoryEngineBlobStore,

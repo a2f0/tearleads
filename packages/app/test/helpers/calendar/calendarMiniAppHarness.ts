@@ -12,7 +12,7 @@ import {
   clickPaneAppMenuItem,
   openExplorer,
   openExplorerNewStructuredDocumentRoute,
-} from "../paneTestUtils";
+} from "../pane/paneTestUtils";
 
 export async function resetCalendarPaneEnvironment(): Promise<void> {
   cleanup();

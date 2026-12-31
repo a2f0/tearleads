@@ -6,7 +6,7 @@ import {
   restoreDirectCheckoutView,
   checkoutState as state,
   TEAM,
-} from "../../../../test/helpers/directCheckoutViewKit";
+} from "../../../../test/helpers/billing/directCheckoutViewKit";
 import { AppFeatureFlagsProvider } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import { formatPrice } from "../../shared/billingFormatters";
 import { ORG_MANAGER_LABELS } from "../labels";

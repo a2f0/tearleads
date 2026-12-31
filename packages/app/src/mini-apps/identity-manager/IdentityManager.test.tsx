@@ -15,7 +15,7 @@ import {
   IdentityManagerTestRuntime,
   seedAuthenticatedIdentity,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
 import * as engineAuthActions from "@tearleads/client-sdk/engine-workflows";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";

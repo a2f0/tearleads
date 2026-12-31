@@ -6,14 +6,14 @@ import {
   type EngineTransportPushHandlers,
 } from "@tearleads/client-sdk";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { createIdleEngineSyncStatus } from "../../../../test/helpers/mockEngineClient";
+import { createIdleEngineSyncStatus } from "../../../../test/helpers/engine/mockEngineClient";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { createAppBuildInfo } from "../../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
 import {

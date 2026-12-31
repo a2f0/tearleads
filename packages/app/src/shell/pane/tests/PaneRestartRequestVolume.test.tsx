@@ -14,12 +14,12 @@ import {
   clickExplorerRefresh,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   delayInterestAcknowledgements,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   expectLifecycleReads,
   expectNoLateLifecycleRequests,
@@ -31,12 +31,12 @@ import {
   waitForLifecycleConnection,
   waitForLifecycleQuiet,
   waitForLifecycleTreeCrawl,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   waitForPersistedPaneLocalIdentity,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import type { ProxiedApiRequestBudget } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";

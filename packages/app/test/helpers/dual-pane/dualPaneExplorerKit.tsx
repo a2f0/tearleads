@@ -8,13 +8,13 @@ import {
 } from "@testing-library/react";
 import invariant from "invariant";
 import { NOTE_DOCUMENT_LABELS } from "../../../src/document-types/note/noteDocumentLabels";
+import { showExplorerSidebar } from "../explorer/showExplorerSidebar";
+import { listProxiedApiRequests } from "../msw/server";
 import {
   requestPath,
   summarizeProxiedApiRequests,
   truncateText,
-} from "../dualPaneRequestSummary";
-import { listProxiedApiRequests } from "../msw/server";
-import { showExplorerSidebar } from "../showExplorerSidebar";
+} from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,

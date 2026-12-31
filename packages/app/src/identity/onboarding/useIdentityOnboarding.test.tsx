@@ -11,7 +11,7 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import * as naming from "../../providers/identity/accountNamingPersistence";
 import * as recovery from "../../providers/identity/localIdentitySeedPhraseRestore";
 import type { OnboardingForm } from "./identityOnboardingMachine";

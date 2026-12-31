@@ -4,21 +4,6 @@ import {
   interact,
   openIdentityManagerForPane,
 } from "../../test/helpers/dual-pane/dualPaneCore";
-import { requestPath } from "../../test/helpers/dualPaneRequestSummary";
-import {
-  listProxiedApiRequests,
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../test/helpers/msw/server";
-import {
-  renderLifecyclePane,
-  waitForLifecycleQuiet,
-  waitForLifecycleSettled,
-} from "../../test/helpers/paneLifecycleTestUtils";
-import {
-  cleanupPaneTestEnvironment,
-  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../test/helpers/paneTestUtils";
 import {
   API_ORIGIN,
   enterPhrase,
@@ -30,7 +15,22 @@ import {
   storedDevice,
   TIMEOUT,
   waitForCreatedAccount,
-} from "../../test/helpers/removedInstallKit";
+} from "../../test/helpers/identity/removedInstallKit";
+import {
+  listProxiedApiRequests,
+  MOCK_SERVER_RESET_TIMEOUT_MS,
+  useTestApiAppHandlers,
+} from "../../test/helpers/msw/server";
+import { requestPath } from "../../test/helpers/pane/dualPaneRequestSummary";
+import {
+  renderLifecyclePane,
+  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+} from "../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

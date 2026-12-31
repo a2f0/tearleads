@@ -13,7 +13,7 @@ import {
   clickPaneAppMenuItem,
   createTestHostConfig,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import {
   createBrowserLocalKeyringForPinCode,
   pinCodeConfigKey,

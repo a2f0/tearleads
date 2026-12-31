@@ -8,7 +8,7 @@ import {
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 
 afterEach(async () => {

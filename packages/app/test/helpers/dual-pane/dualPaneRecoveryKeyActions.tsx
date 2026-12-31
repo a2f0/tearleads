@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
-import { flattenPaneStatusText } from "../paneTestUtils";
+import { flattenPaneStatusText } from "../pane/paneTestUtils";
 import { waitForCondition } from "../waitForCondition";
 
 /** Wait for the restore action itself, not a transient identity/session pair. */

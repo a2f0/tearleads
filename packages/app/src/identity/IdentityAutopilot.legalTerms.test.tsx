@@ -8,8 +8,8 @@ import {
   chooseNewIdentity,
   confirmRecoveryKeyBackup,
   waitForPaneKey,
-} from "../../test/helpers/accountNamePrompt";
-import { openIdentityManagerFromPane } from "../../test/helpers/identityPaneTestUtils";
+} from "../../test/helpers/identity/accountNamePrompt";
+import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -17,7 +17,7 @@ import {
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-} from "../../test/helpers/paneLifecycleTestUtils";
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
@@ -30,7 +30,7 @@ import {
   renderPane,
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
-} from "../../test/helpers/paneTestUtils";
+} from "../../test/helpers/pane/paneTestUtils";
 import { LEGAL_TERMS_AGREEMENT_LABEL } from "../components/identity/legal-terms/LegalTermsAgreementPanel";
 import {
   createLegalTermsAgreementStore,

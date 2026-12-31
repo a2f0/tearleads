@@ -13,7 +13,7 @@ import {
   createPurchases,
   OPTION,
   renderBillingActions,
-} from "../../../../test/helpers/billingActionsTestKit";
+} from "../../../../test/helpers/billing/billingActionsTestKit";
 import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
 import { ORG_MANAGER_LABELS } from "../labels";
 

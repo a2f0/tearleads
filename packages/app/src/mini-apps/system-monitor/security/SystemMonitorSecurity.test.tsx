@@ -15,7 +15,7 @@ import {
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { WRONG_KEYS_GUIDANCE } from "../../../components/security-incidents/securityIncidentGuidance";
 import * as EngineSlice from "../../../providers/engine/useEngineSlice";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";

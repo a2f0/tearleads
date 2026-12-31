@@ -26,14 +26,14 @@ import {
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { flattenPaneStatusText } from "../../../../test/helpers/paneTestUtils";
+import { flattenPaneStatusText } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 afterEach(async () => {
   cleanup();

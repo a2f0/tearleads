@@ -11,7 +11,7 @@ import {
 } from "@tearleads/crypto";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { createDeferred } from "../../../test/helpers/deferred";
-import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
+import { installIdentityDataTestStorage } from "../../../test/helpers/identity/identityDataTestStorage";
 import { createTestIdentityRepository } from "../../../test/helpers/providers/identityTestFixtures";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {

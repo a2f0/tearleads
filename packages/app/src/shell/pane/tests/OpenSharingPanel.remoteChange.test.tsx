@@ -16,6 +16,14 @@ import {
   shareContainerWithGroup,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import {
+  API_ORIGIN,
+  type Install,
+  installConfig,
+  openPairedInstalls,
+  TIMEOUT,
+  waitForCreatedAccount,
+} from "../../../../test/helpers/identity/removedInstallKit";
+import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -23,19 +31,11 @@ import {
 import {
   renderLifecyclePane,
   waitForLifecycleSettled,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
-import {
-  API_ORIGIN,
-  type Install,
-  installConfig,
-  openPairedInstalls,
-  TIMEOUT,
-  waitForCreatedAccount,
-} from "../../../../test/helpers/removedInstallKit";
+} from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

@@ -8,7 +8,7 @@ import {
   stubEnvironment,
   wrapper,
   wrapperWith,
-} from "../../../../test/helpers/billingPanelTestKit";
+} from "../../../../test/helpers/billing/billingPanelTestKit";
 import {
   getOrgManagerBillingSubscriptionMoveMessage,
   IOS_BILLING_NOTICES,

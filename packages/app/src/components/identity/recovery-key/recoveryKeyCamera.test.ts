@@ -12,7 +12,7 @@ import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import {
   installRecoveryQrCamera,
   recoveryQrSide,
-} from "../../../../test/helpers/recoveryQrCameraTestKit";
+} from "../../../../test/helpers/identity/recoveryQrCameraTestKit";
 import { recoveryKeyScanPhrase } from "../../../identity/recovery/recoveryKeyScanPhrase";
 import { startRecoveryKeyCamera } from "./recoveryKeyCamera";
 import type { RecoveryQrFrame } from "./recoveryKeyScanState";

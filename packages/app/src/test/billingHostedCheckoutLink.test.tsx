@@ -7,7 +7,7 @@ import {
   renderFlow,
   restoreDirectCheckoutSpies,
   stubTearleads,
-} from "../../test/helpers/directCheckoutTestKit";
+} from "../../test/helpers/billing/directCheckoutTestKit";
 import { CHECKOUT_LABELS } from "../mini-apps/org-manager/billing/checkoutCopy";
 
 /**

@@ -11,16 +11,16 @@ import {
 import { openExplorer } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
 import { createAdditionalOrganization } from "../../../../test/helpers/dual-pane/organizationCreation";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import type { ProxiedApiRequest } from "../../../../test/helpers/proxiedApiResponse";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 

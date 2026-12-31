@@ -5,7 +5,7 @@ import {
   flushIdentityLinkResolution,
   mockClipboardWrites,
   TestIdentityLinkResolver,
-} from "../../../../test/helpers/identityLinkResolverTestKit";
+} from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import { COPY_IDENTITY_LINK_LABEL } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { ORG_MANAGER_LABELS } from "../labels";
 import {

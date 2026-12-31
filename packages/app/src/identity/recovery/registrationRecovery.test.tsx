@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { openIdentityManagerFromPane } from "../../../test/helpers/identityPaneTestUtils";
+import { openIdentityManagerFromPane } from "../../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -14,7 +14,7 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPaneRuntimeToSettle,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 
 import { DEVICE_UNKNOWN_MESSAGE } from "../autoAuthentication";
 

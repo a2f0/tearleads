@@ -8,7 +8,7 @@ import {
   generateIdentityAndWaitForDb,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { createBlobStoreDesktopStateStorage } from "../shell/usePaneDesktopStateStorage";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

@@ -7,8 +7,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { DocumentRowHost } from "../../../test/helpers/documentRowHost";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import { writersInAttribution } from "../../../test/helpers/rowWriters";
-import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import {
   type AppDocumentContextValue,
   DocumentsProvider,

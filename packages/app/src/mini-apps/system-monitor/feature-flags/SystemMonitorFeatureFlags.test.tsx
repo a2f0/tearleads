@@ -5,7 +5,7 @@ import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
   cleanupPaneTestEnvironment,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { appFeatureFlagStorageKey } from "../../../providers/feature-flags/appFeatureFlags";
 
 afterEach(async () => {

@@ -11,7 +11,7 @@ import {
 import {
   createAuthorRuntime,
   createShareWorkflowHarness,
-} from "../../../test/helpers/engineContainerShareWorkflowTestHarness";
+} from "../../../test/helpers/engine/engineContainerShareWorkflowTestHarness";
 
 const STALE = "HTTP 409 (container_mutation_state_stale): stale";
 

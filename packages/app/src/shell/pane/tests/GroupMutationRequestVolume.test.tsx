@@ -12,20 +12,20 @@ import {
   createOrganizationGroup,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
-import { createPeerIdentityLink } from "../../../../test/helpers/identityLinkFixtures";
+import { createPeerIdentityLink } from "../../../../test/helpers/identity/identityLinkFixtures";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { profileProxiedApiRequests } from "../../../../test/helpers/proxiedApiRequestBudget";
 import { documentSyncIntentCounts } from "../../../../test/helpers/proxiedApiRequestMetrics";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

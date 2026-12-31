@@ -1,15 +1,15 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { waitFor } from "@testing-library/react";
 import { AppTestRuntimeScopeProbe } from "../../test/helpers/appRuntimeIdle";
+import { testEngineIdentityKeys } from "../../test/helpers/engine/testEngineIdentityKeys";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../test/helpers/paneWindowingTestProvider";
+} from "../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../test/helpers/pane/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../test/helpers/renderEmptyDesktop";
-import { testEngineIdentityKeys } from "../../test/helpers/testEngineIdentityKeys";
 import { DeveloperModeProvider } from "../providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "../shell/pane/dual-pane";
 import { PaneProvider } from "../shell/pane/runtime/PaneProvider";

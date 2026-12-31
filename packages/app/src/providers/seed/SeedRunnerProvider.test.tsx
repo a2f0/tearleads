@@ -8,7 +8,7 @@ import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { renderSeedRunnerInPane } from "../../../test/helpers/providers/seedRunnerTestFixtures";
 import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";

@@ -4,7 +4,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import {
   createFakeEngineClient,
   type FakeEngineClientHandle,
-} from "../../../test/helpers/fakeEngineClient";
+} from "../../../test/helpers/engine/fakeEngineClient";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";

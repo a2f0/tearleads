@@ -7,7 +7,7 @@ import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { getApiRequestMetrics } from "../../../providers/api/apiRequestMetrics";
 import * as Status from "../../../shell/pane/status/useSystemStatusSnapshot";
 

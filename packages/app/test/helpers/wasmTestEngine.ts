@@ -11,7 +11,7 @@ import {
   type EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
 import { readEngineWasm } from "@tearleads/test-utils";
-import type { TestSyncNetwork } from "./testSyncNetwork";
+import type { TestSyncNetwork } from "./engine/testSyncNetwork";
 
 /**
  * The opt-in WASM engine host for the few tests that need what the native

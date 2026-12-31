@@ -4,7 +4,7 @@ import {
   createDomainScope,
   type DomainScope,
 } from "@tearleads/client-sdk";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { getOrCreateExplorerUploadHistory } from "./explorerUploadHistory";
 import type { ExplorerUploadItem } from "./explorerUploadItemMachine";
 

@@ -16,11 +16,11 @@ import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
   cleanupRecoveryKeyTestEnvironment,
   installClipboardWriteMock,
-} from "../../../../test/helpers/recoveryKeyTestKit";
+} from "../../../../test/helpers/identity/recoveryKeyTestKit";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { saveDeveloperMode } from "../../../providers/developer-mode/DeveloperModeProvider";

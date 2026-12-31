@@ -4,11 +4,11 @@ import { deriveContainerSystemSlot } from "@tearleads/client-sdk";
 import { deriveUserEncryptionKeyPair } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { act, cleanup, waitFor } from "@testing-library/react";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import {
   bootSeedRunnerEngineWithProbe,
   createMinimalContinuityAssetMap,
 } from "../../../test/helpers/providers/seedRunnerTestFixtures";
-import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
 import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
 import { isSeedRunnerBusy } from "./seedRunnerMachine";

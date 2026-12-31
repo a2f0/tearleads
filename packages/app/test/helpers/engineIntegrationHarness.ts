@@ -27,9 +27,9 @@ import {
   APP_HOST_PROFILES,
   type CreateEngineClientOptions,
 } from "../../src/host/AppHostConfig";
-import { withManualIdentity } from "./manualIdentityProfile";
+import type { TestSyncNetwork } from "./engine/testSyncNetwork";
+import { withManualIdentity } from "./identity/manualIdentityProfile";
 import { createHostConfigForTest } from "./testHostConfig";
-import type { TestSyncNetwork } from "./testSyncNetwork";
 
 export function createRustEngineHostConfigForTest(
   createEngineClientFactory: (

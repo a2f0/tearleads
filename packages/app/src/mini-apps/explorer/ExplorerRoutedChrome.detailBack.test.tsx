@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   createExplorerModel,
   ExplorerRoutedChromeHarness,
-} from "../../../test/helpers/explorerRoutedChromeTestUtils";
+} from "../../../test/helpers/explorer/explorerRoutedChromeTestUtils";
 import { EXPLORER_LABELS } from "./labels";
 import type { ExplorerInfoNavigation } from "./model/explorerInfoPlace";
 import type { ExplorerRoute, ExplorerRouteNavigationOptions } from "./routes";

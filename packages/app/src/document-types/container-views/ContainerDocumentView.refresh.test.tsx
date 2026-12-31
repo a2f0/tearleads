@@ -14,7 +14,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
-import { ContainerDocumentViewHost } from "../../../test/helpers/containerDocumentViewHost";
+import { ContainerDocumentViewHost } from "../../../test/helpers/explorer/containerDocumentViewHost";
 import { getDocumentTypeDefinition } from "../registry";
 
 afterEach(cleanup);

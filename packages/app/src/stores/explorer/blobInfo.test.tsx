@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import * as EngineThumbnails from "../../providers/engine/thumbnails/engineThumbnails";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";

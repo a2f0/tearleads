@@ -28,7 +28,7 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { waitForPaneRuntimeToSettle } from "../../../../test/helpers/paneTestUtils";
+import { waitForPaneRuntimeToSettle } from "../../../../test/helpers/pane/paneTestUtils";
 
 const appOrigin = "http://localhost:3000";
 const originalPageUrl = window.location.href;

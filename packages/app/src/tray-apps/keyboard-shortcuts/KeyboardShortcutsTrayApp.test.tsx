@@ -14,7 +14,7 @@ import {
 import {
   cleanupPaneTestEnvironment,
   renderPane,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { APP_KEYBOARD_SHORTCUTS } from "../../components/mini-app/keyboard/appKeyboardShortcuts";
 import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
 import type { MiniAppId } from "../../mini-apps/types";

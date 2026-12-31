@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, renderHook } from "@testing-library/react";
-import { createFakeDocumentIndexes } from "../../../test/helpers/fakeDocumentIndexes";
+import { createFakeDocumentIndexes } from "../../../test/helpers/engine/fakeDocumentIndexes";
 import { useDocumentIndexMaintenance } from "./useDocumentIndexMaintenance";
 
 afterEach(() => {

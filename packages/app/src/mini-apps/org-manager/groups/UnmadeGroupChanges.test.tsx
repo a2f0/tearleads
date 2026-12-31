@@ -6,7 +6,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import type { OrgManagerModel } from "../model/useOrgManagerModel";
 import * as TwoFactorNotice from "../organization/OrganizationTwoFactorNotice";

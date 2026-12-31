@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
+import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
@@ -23,7 +23,7 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPersistedPaneLocalIdentity,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
 import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 import { LicenseFields } from "./LicenseApp";
