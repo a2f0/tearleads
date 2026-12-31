@@ -29,7 +29,8 @@ use super::policy_history_bundle::{
 };
 use super::policy_history_directory::directory_in;
 use super::policy_history_index_write::{
-    persist_organization_directory_if_applicable, write_resumed_or_full_history_index_rows,
+    HistoryIndexRowsWrite, persist_organization_directory_if_applicable,
+    write_resumed_or_full_history_index_rows,
 };
 use super::policy_history_resume::encode_history_prefix_progress_v2;
 use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
@@ -223,13 +224,15 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
         }
         let replaces = write_resumed_or_full_history_index_rows(
             tx,
-            scope_id,
-            ctx.organization_id,
-            payload.entries,
-            payload.entry_rows,
-            payload.node_rows,
-            payload.persisted_leaf_count,
-            payload.replaces_rejected_prefix,
+            &HistoryIndexRowsWrite {
+                scope_id,
+                organization_id: ctx.organization_id,
+                entries: payload.entries,
+                delta_entry_rows: payload.entry_rows,
+                delta_node_rows: payload.node_rows,
+                persisted_leaf_count: payload.persisted_leaf_count,
+                replaces_rejected_prefix: payload.replaces_rejected_prefix,
+            },
         )?;
         if let Some(stage_row) = payload.stage {
             save_principal_history_stage(tx, stage_row, None)?;
@@ -250,6 +253,10 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
         if let Some(bundle_row) = payload.stored_bundle {
             store_verified_policy(tx, ctx.organization_id, bundle_row, version_i64)?;
         }
+        let expected_payload_hash = ctx
+            .current_state
+            .get("payloadCiphertextHash")
+            .and_then(Value::as_str);
         let payload_ciphertext = ctx
             .current_payload
             .and_then(|p| p.get("ciphertext"))
@@ -260,7 +267,7 @@ fn persist_verified_history_rows<S: StoragePort + ?Sized>(
             ctx.principal_type,
             version_i64,
             head_state_hash,
-            ctx.current_state,
+            expected_payload_hash,
             payload_ciphertext,
         ) {
             return Err(match err {

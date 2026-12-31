@@ -6,8 +6,8 @@ use tearleads_core::canonical::{StringSet, device_signer_name};
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::policy_history_signers::SignerWarmup;
-use super::policy_history_walk::VerifiedPageSlice;
+use super::policy_history_signers::{SignerWarmup, SignerWarmupInput};
+use super::policy_history_walk::{HistoryWalkState, VerifiedPageSlice};
 use crate::sync::held_people_fixtures::has_seen_other_devices;
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
@@ -93,17 +93,20 @@ fn a_denied_signer_of_a_policy_is_refused_if_the_devices_are_known() {
             current_member_envelopes: None,
         };
         let (mut signers, mut held, mut warmed) = (vec![], vec![], StringSet::new());
+        let walk = HistoryWalkState::new();
         let mut warmup = SignerWarmup::begin(
             db,
-            ORIGIN,
-            "org-1",
-            &[],
+            &SignerWarmupInput {
+                api_origin: ORIGIN,
+                organization_id: "org-1",
+                walk: &walk,
+                held: &held,
+                warmed_users: &warmed,
+                external_authority: None,
+                transparency_manifest: None,
+            },
             page,
             &mut signers,
-            &held,
-            &warmed,
-            None,
-            None,
         );
         let mut answer = None;
         for asks in [true, false] {
@@ -184,17 +187,21 @@ impl WarmupRun {
             NOW_ISO as T_NOW, ORIGIN as T_ORIGIN,
         };
         let (mut signers, mut held, mut warmed) = (vec![], vec![], StringSet::new());
+        let mut walk = HistoryWalkState::new();
+        walk.leaf_entries = prior.to_vec();
         let mut warmup = SignerWarmup::begin(
             db,
-            T_ORIGIN,
-            "org-1",
-            prior,
+            &SignerWarmupInput {
+                api_origin: T_ORIGIN,
+                organization_id: "org-1",
+                walk: &walk,
+                held: &held,
+                warmed_users: &warmed,
+                external_authority: None,
+                transparency_manifest: Some(manifest),
+            },
             signer_warmup_page(user_id),
             &mut signers,
-            &held,
-            &warmed,
-            None,
-            Some(manifest),
         );
         let first = warmup
             .step(

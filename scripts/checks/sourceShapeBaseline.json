@@ -142,23 +142,17 @@
     "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_staged.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/policy_history.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs": 7,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_catch_up.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_index_write.rs": 2,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_org.rs": 4,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_page.rs": 7,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_page_held.rs": 2,
+    "packages/core/crates/tearleads-engine/src/admin/policy_history_index_write.rs": 1,
+    "packages/core/crates/tearleads-engine/src/admin/policy_history_org.rs": 3,
+    "packages/core/crates/tearleads-engine/src/admin/policy_history_page_held.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_progress.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_resume.rs": 3,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_signers.rs": 4,
+    "packages/core/crates/tearleads-engine/src/admin/policy_history_resume.rs": 2,
     "packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_step_resume.rs": 5,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs": 6,
+    "packages/core/crates/tearleads-engine/src/admin/policy_history_step_resume.rs": 3,
+    "packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs": 4,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs": 3,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs": 3,
-    "packages/core/crates/tearleads-engine/src/admin/policy_signer_identities.rs": 10,
-    "packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/policy_types.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_served_folder.rs": 7,
     "packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs": 1,
@@ -422,15 +416,6 @@
     },
     "packages/core/crates/tearleads-client/src/subsystems/loro.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_index_write.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_page_parallel.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_signers.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
       "rustTooManyArguments": 1

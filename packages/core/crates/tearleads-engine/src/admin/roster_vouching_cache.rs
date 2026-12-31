@@ -19,7 +19,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use super::http::AdminHttpClient;
 use super::policy_history_walk::{HistoryWalkState, VerifiedPageSlice};
 use super::policy_signer_identities::{
-    authorizing_projection, external_authority_projections, projection_member,
+    authorizing_projection, external_authority_projections, walk_and_page_projections,
 };
 use super::roster_vouching::{
     assert_admission_signer_matches, assert_identity_commitment, assert_member_fingerprint_matches,
@@ -274,9 +274,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let prior_entries = &walk.leaf_entries;
     let entries = &slice.entries;
-    let ext_val = external_authority.map(VerifiedExternalAuthority::as_value);
+    let ext_auth = external_authority.map(VerifiedExternalAuthority::as_policy_authority);
     let dedup_key = |uid: &str, fp: &str| format!("{}:{uid}:{fp}", uid.len());
     let mut existing: StringSet = signers
         .iter()
@@ -307,9 +306,9 @@ where
         };
         if pin.provenance < IdentityPinProvenance::Link {
             let cites_ea = state.get("externalAuthority").is_some_and(Value::is_object);
-            if cites_ea && ext_val.is_some() {
-                let auth_member = authorizing_projection(prior_entries, entries, idx, ext_val)
-                    .and_then(|proj| projection_member(proj, uid));
+            if cites_ea && ext_auth.is_some() {
+                let auth_member = authorizing_projection(walk, slice, idx, ext_auth)
+                    .and_then(|proj| proj.find_member(uid));
                 let Some(member) = auth_member else {
                     return Err(SyncError::Keying(KeyingRefusal::verification(
                         KeyingVerificationCode::HashMismatch,
@@ -318,25 +317,17 @@ where
                 };
                 assert_member_fingerprint_matches(
                     env.cache.api_origin(),
-                    member
-                        .get("identityBundleFingerprint")
-                        .and_then(Value::as_str),
+                    member.identity_bundle_fingerprint(),
                     &pin,
                 )?;
             }
-            for proj in prior_entries
-                .iter()
-                .map(|(_, entry)| entry)
-                .chain(entries.iter().take(idx + 1))
-                .filter_map(|e| e.get("projection"))
-                .chain(external_authority_projections(ext_val))
+            for proj in walk_and_page_projections(walk, slice, idx)
+                .chain(external_authority_projections(ext_auth))
             {
-                if let Some(member) = projection_member(proj, uid) {
+                if let Some(member) = proj.find_member(uid) {
                     assert_member_fingerprint_matches(
                         env.cache.api_origin(),
-                        member
-                            .get("identityBundleFingerprint")
-                            .and_then(Value::as_str),
+                        member.identity_bundle_fingerprint(),
                         &pin,
                     )?;
                 }

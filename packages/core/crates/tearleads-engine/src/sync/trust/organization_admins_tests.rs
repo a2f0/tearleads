@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_history::{
-    PrincipalHistoryFetchRequest, VerifiedPrincipalHistorySummary,
+    PrincipalHistoryFetchRequest, VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary,
     fetch_and_verify_principal_policy_history,
 };
 use crate::admin::policy_mutations_ops::{
@@ -359,7 +359,7 @@ pub(in crate::sync) fn read_on_the_page_as(
     server: &mut MockRosterHttp,
     signers: &[&RosterUser],
     (principal_type, principal_id): (&str, &str),
-    authority: Option<&Value>,
+    authority: Option<&VerifiedPolicyAuthority>,
 ) -> Result<VerifiedPrincipalHistorySummary, SyncError> {
     const PAGE_CLOCK: FixedClock = FixedClock(1_775_100_000_000);
     let mut client = AdminHttpClient::new(ORIGIN, server, &PAGE_CLOCK).unwrap();

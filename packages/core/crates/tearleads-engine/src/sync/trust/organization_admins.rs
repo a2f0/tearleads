@@ -9,6 +9,7 @@ use serde_json::Value;
 use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use crate::admin::policy_history::VerifiedPolicyAuthority;
 use crate::admin::policy_history_resume::ResumedVerifiedHistory;
 use crate::admin::policy_types::{PrincipalHeadRef, parse_organization_authority_descriptor};
 use crate::sync::SyncError;
@@ -222,7 +223,7 @@ impl OrganizationDirectory {
 #[derive(Debug)]
 pub struct OrganizationAdmins {
     directory: OrganizationDirectory,
-    history: Value,
+    history: VerifiedPolicyAuthority,
 }
 
 impl OrganizationAdmins {
@@ -234,7 +235,9 @@ impl OrganizationAdmins {
     ) -> Result<Self, SyncError> {
         let admins = &directory.admins;
         directory.check_founder(&admins.principal_id, bundle)?;
-        let history = build_external_authority_json(bundle, &admins.principal_id)?;
+        let history = VerifiedPolicyAuthority::from_verified_admins_history(
+            build_external_authority_json(bundle, &admins.principal_id)?,
+        );
         Ok(Self { directory, history })
     }
 
@@ -339,7 +342,7 @@ impl OrganizationAdmins {
     }
 
     /// The group's states, as core's verifier takes them.
-    pub(in crate::sync) const fn history(&self) -> &Value {
+    pub(in crate::sync) const fn history(&self) -> &VerifiedPolicyAuthority {
         &self.history
     }
 }
@@ -375,7 +378,7 @@ pub(in crate::sync) fn expected_bundle_signer_identities<'a>(
             let ea_hash = ea.get("stateHash").and_then(Value::as_str);
             let ea_ver = ea.get("version").and_then(Value::as_u64);
             admins
-                .and_then(|a| a.history().get("states"))
+                .and_then(|a| a.history().as_value().get("states"))
                 .and_then(Value::as_array)
                 .and_then(|states| {
                     states.iter().find(|entry| {

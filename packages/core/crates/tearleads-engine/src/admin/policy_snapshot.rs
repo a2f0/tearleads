@@ -3,7 +3,7 @@
 
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 use zeroize::Zeroizing;
 
@@ -14,7 +14,7 @@ use super::policy_mutations::{
     PrincipalProjectionEntry, compute_authored_policy_head, compute_policy_collection_roots,
     unwrap_principal_secret_with_key,
 };
-use super::wire::{req_non_empty_str, req_obj, req_u64};
+use super::wire::{req_array, req_non_empty_str, req_obj, req_u64};
 use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::mutations::{
@@ -105,6 +105,7 @@ pub(super) fn parse_snapshot_from_summary(
         .current_bundle
         .as_ref()
         .ok_or_else(|| SyncError::protocol("verified policy summary missing currentBundle"))?;
+    let bundle_obj = req_obj(bundle, "policy_bundle")?;
     let payload_ciphertext = bundle
         .pointer("/currentPayload/ciphertext")
         .and_then(Value::as_str)
@@ -114,17 +115,17 @@ pub(super) fn parse_snapshot_from_summary(
         head: summary.head.clone(),
         encapsulation_public_key: summary.encapsulation_public_key.clone(),
         payload_ciphertext,
-        projection: parse_projection_entries(bundle.get("currentProjection"))?,
-        grants: parse_grant_entries(bundle.get("currentGrants"))?,
-        member_envelopes: parse_envelope_entries(bundle.get("currentMemberEnvelopes"))?,
+        projection: parse_projection_entries(bundle_obj, "currentProjection")?,
+        grants: parse_grant_entries(bundle_obj, "currentGrants")?,
+        member_envelopes: parse_envelope_entries(bundle_obj)?,
     })
 }
 
 pub(super) fn parse_projection_entries(
-    val: Option<&Value>,
+    container: &Map<String, Value>,
+    field: &str,
 ) -> Result<Vec<PrincipalProjectionEntry>, SyncError> {
-    parse_entries(val, "currentProjection", |entry| {
-        let obj = req_obj(entry, "projection")?;
+    parse_entries(container, field, "projection", |obj| {
         Ok(PrincipalProjectionEntry {
             user_id: req_non_empty_str(obj, "userId", "projection")?,
             role: req_non_empty_str(obj, "role", "projection")?,
@@ -138,10 +139,10 @@ pub(super) fn parse_projection_entries(
 }
 
 pub(super) fn parse_grant_entries(
-    val: Option<&Value>,
+    container: &Map<String, Value>,
+    field: &str,
 ) -> Result<Vec<PrincipalGrantEntry>, SyncError> {
-    parse_entries(val, "currentGrants", |entry| {
-        let obj = req_obj(entry, "grant")?;
+    parse_entries(container, field, "grant", |obj| {
         Ok(PrincipalGrantEntry {
             container_id: req_non_empty_str(obj, "containerId", "grant")?,
             access_level: req_non_empty_str(obj, "accessLevel", "grant")?,
@@ -150,19 +151,22 @@ pub(super) fn parse_grant_entries(
 }
 
 fn parse_entries<T>(
-    val: Option<&Value>,
+    container: &Map<String, Value>,
     field: &str,
-    parse: impl Fn(&Value) -> Result<T, SyncError>,
+    entry_ctx: &str,
+    parse: impl Fn(&Map<String, Value>) -> Result<T, SyncError>,
 ) -> Result<Vec<T>, SyncError> {
-    val.and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol(format!("policy bundle missing {field} array")))?
+    req_array(container, field, "policy_bundle")?
         .iter()
-        .map(parse)
+        .map(|item| parse(req_obj(item, entry_ctx)?))
         .collect()
 }
 
-fn parse_envelope_entries(val: Option<&Value>) -> Result<Vec<PrincipalMemberEnvelope>, SyncError> {
-    let arr = val
+fn parse_envelope_entries(
+    bundle: &Map<String, Value>,
+) -> Result<Vec<PrincipalMemberEnvelope>, SyncError> {
+    let arr = bundle
+        .get("currentMemberEnvelopes")
         .and_then(|v| {
             v.get("envelopes")
                 .and_then(Value::as_array)
