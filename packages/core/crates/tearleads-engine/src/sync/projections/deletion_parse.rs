@@ -52,17 +52,17 @@ pub(in crate::sync) fn decode_deletion(
     })
 }
 
-/// Zero-allocation borrowed view over a verified folder deletion proof for
+/// Lazy borrowed view over a verified folder deletion proof for
 /// [`super::deletion::compare_deletion`].
 ///
-/// Path entries are parsed lazily by index so earlier-entry organization,
+/// Path entries are parsed on demand by index so earlier-entry organization,
 /// rollback, or equivocation contradictions still return [`SyncError::Keying`]
 /// before inspecting any malformed trailing entry.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::sync) struct ParsedFolderDeletion<'a>(&'a Value);
+pub(in crate::sync) struct VerifiedFolderDeletionRef<'a>(&'a Value);
 
-impl<'a> ParsedFolderDeletion<'a> {
+impl<'a> VerifiedFolderDeletionRef<'a> {
     /// Wraps an already-verified folder deletion proof JSON object.
     #[must_use]
     pub(in crate::sync) const fn from_verified(deletion: &'a Value) -> Self {

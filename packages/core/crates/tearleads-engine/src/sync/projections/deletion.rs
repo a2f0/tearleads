@@ -13,7 +13,7 @@ use tearleads_client::repos::container_attribution::record_container_verified_at
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::deletion_parse::ParsedFolderDeletion;
+use super::deletion_parse::VerifiedFolderDeletionRef;
 pub(in crate::sync) use super::deletion_parse::decode_deletion;
 use super::deletion_standing::{
     DeletionStandingPorts, DeletionStandingTarget, signer_is_still_admin,
@@ -273,7 +273,7 @@ fn executor_of(
 pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder: &DeletedFolder,
-    parsed: ParsedFolderDeletion<'_>,
+    parsed: VerifiedFolderDeletionRef<'_>,
     only_folders: Option<&Signatures>,
 ) -> Result<(), SyncError> {
     let mut links: Option<StringMap<(Option<String>, i64)>> = None;

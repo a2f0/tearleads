@@ -1,4 +1,4 @@
-//! Unit and error-precedence tests for [`super::ParsedFolderDeletion`] and
+//! Unit and error-precedence tests for [`super::VerifiedFolderDeletionRef`] and
 //! [`super::super::deletion::compare_deletion`].
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -10,7 +10,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::ParsedFolderDeletion;
+use super::VerifiedFolderDeletionRef;
 use crate::sync::SyncError;
 use crate::sync::projections::deletion::{DeletedFolder, compare_deletion};
 
@@ -85,7 +85,7 @@ fn parse_folder_deletion_extracts_path_links_and_delete_event() {
     });
 
     let folder = folder_fixture("sub-1", "org-1");
-    let parsed = ParsedFolderDeletion::from_verified(&proof);
+    let parsed = VerifiedFolderDeletionRef::from_verified(&proof);
     assert_eq!(parsed.path_len(), 2);
     let root = parsed.path_entry(0).unwrap().unwrap();
     assert_eq!(root.object_id, "root-1");
@@ -140,7 +140,7 @@ fn wrong_org_before_malformed_trailing_path_entry_returns_keying_object_mismatch
     });
 
     let folder = folder_fixture("sub-1", "expected-org");
-    let parsed = ParsedFolderDeletion::from_verified(&proof);
+    let parsed = VerifiedFolderDeletionRef::from_verified(&proof);
     let err = compare_deletion(&mut db, &folder, parsed, None)
         .expect_err("wrong org on earlier entry must refuse with Keying before trailing parse err");
     match err {
@@ -186,7 +186,7 @@ fn ancestor_equivocation_before_malformed_trailing_entry_returns_keying_equivoca
     });
 
     let folder = folder_fixture("sub-1", "org-1");
-    let parsed = ParsedFolderDeletion::from_verified(&proof);
+    let parsed = VerifiedFolderDeletionRef::from_verified(&proof);
     let err = compare_deletion(&mut db, &folder, parsed, None)
         .expect_err("ancestor equivocation must return Keying before trailing parse err");
     match err {
@@ -214,7 +214,7 @@ fn malformed_first_path_entry_returns_unwrapped_protocol_error() {
     });
 
     let folder = folder_fixture("sub-1", "org-1");
-    let parsed = ParsedFolderDeletion::from_verified(&proof);
+    let parsed = VerifiedFolderDeletionRef::from_verified(&proof);
     let err = compare_deletion(&mut db, &folder, parsed, None).unwrap_err();
     match err {
         SyncError::Protocol(msg) => {

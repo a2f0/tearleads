@@ -18,7 +18,7 @@ use tearleads_client::repos::tombstone_holds::{
 use tearleads_core::canonical::StringSet;
 
 use super::evidence::{PlacementEvent, PlacementEvidence, next_placement_evidence};
-use super::known::{list_known_holds, may_answer};
+use super::known::list_known_holds;
 use super::listing::has_refused_move;
 use super::parse::VerifiedDocumentHeadRef;
 use super::places::{
@@ -155,7 +155,7 @@ pub(in crate::sync) fn decide_places_by_head<S: StoragePort + ?Sized>(
     if head.has_linked_containers() {
         let known = head.known_holds();
         for hold in list_tombstone_holds_of_document(tx, document_id)? {
-            if may_answer(known, &hold) {
+            if known.may_answer(&hold) {
                 decide_hold(tx, &hold, head, now_iso)?;
             }
         }

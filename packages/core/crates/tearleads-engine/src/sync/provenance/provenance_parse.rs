@@ -71,9 +71,8 @@ fn summarize_event_detail(event_type: &str, body: Option<&Value>) -> String {
     }
 }
 
-/// Extracts a verified access-event provenance record from an already-verified
-/// access manifest bundle (`{ event: { event, body, eventHash }, manifestHash, state }`).
-#[must_use]
+/// Builds a verified access-event attribution record from borrowed event metadata,
+/// hashing `input.event` when `input.event_hash` is absent or empty.
 #[inline(never)]
 fn build_access_event(
     input: &RawAccessEventRef<'_>,
@@ -115,6 +114,9 @@ fn build_access_event(
     })
 }
 
+/// Extracts a verified access-event provenance record from an already-verified
+/// access manifest bundle (`{ event: { event, body, eventHash }, manifestHash, state }`).
+#[must_use]
 pub(crate) fn extract_access_event_from_bundle(
     bundle: &Value,
     expected_kind: VerifiedAccessObjectKind,

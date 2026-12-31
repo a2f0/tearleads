@@ -21,7 +21,7 @@ pub use crate::sync::documents::document_link_set::submit::record_link_set_rewin
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
-use crate::sync::projections::{deletion::compare_deletion, deletion_parse::ParsedFolderDeletion};
+use crate::sync::projections::{deletion, deletion_parse};
 use crate::sync::provenance::access_records as provenance;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
@@ -405,8 +405,8 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
             )?;
         }
         ProjectionTarget::DeletedContainer(folder) => {
-            let parsed = ParsedFolderDeletion::from_verified(projection);
-            compare_deletion(storage, folder, parsed, only_folders)?;
+            let parsed = deletion_parse::VerifiedFolderDeletionRef::from_verified(projection);
+            deletion::compare_deletion(storage, folder, parsed, only_folders)?;
         }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }

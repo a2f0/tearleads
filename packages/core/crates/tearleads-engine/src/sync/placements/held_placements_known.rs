@@ -15,9 +15,9 @@ use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, list_tombstone_holds_of_document,
 };
 
+use super::parse::VerifiedDocumentHeadRef;
 #[cfg(test)]
-use super::parse::{KNOWN_HOLDS, as_noted, note_known_holds};
-use super::parse::{KnownHoldsHead, VerifiedDocumentHeadRef};
+use super::parse::{KNOWN_HOLDS, KnownHoldsHead, as_noted, note_known_holds};
 use crate::sync::crawl::containers_types::iso_timestamp_is_strictly_newer;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 
@@ -61,12 +61,6 @@ pub(in crate::sync) fn list_holds_known_to<S: StoragePort + ?Sized>(
     Ok(known)
 }
 
-/// Whether the verified `head` of a document answers `hold`. A tombstone that is not
-/// noted, or has changed since, is one that the head knew nothing about.
-pub(super) fn may_answer(head: KnownHoldsHead<'_>, hold: &ContainerDocumentTombstoneHold) -> bool {
-    head.may_answer(hold)
-}
-
 /// Whether a listing has hidden the document since its `head` in memory was asked for.
 /// A sync that goes by that head, for example because the user opens the note, would
 /// leave the hold as it is.
@@ -79,7 +73,7 @@ pub(in crate::sync) fn is_hidden_since<S: StoragePort + ?Sized>(
     let known = head.known_holds();
     Ok(holds
         .iter()
-        .any(|hold| hold.hidden && !may_answer(known, hold)))
+        .any(|hold| hold.hidden && !known.may_answer(hold)))
 }
 
 #[cfg(test)]
