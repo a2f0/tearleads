@@ -221,7 +221,11 @@ impl DocumentSyncStepMachine {
         if state.direct_prior.is_none() {
             self.phase = DocSyncPhase::HydrateStaleHealKeks {
                 state: Box::new(state),
-                sub: Box::new(HydrateContainerKeksStep::new(proj, true, true)),
+                sub: Box::new(HydrateContainerKeksStep::new(
+                    head.as_projection().clone(),
+                    true,
+                    true,
+                )),
             };
             return Ok(None);
         }

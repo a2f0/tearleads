@@ -238,6 +238,7 @@ impl DocumentSyncStepMachine {
                 &signers,
             );
         build_verified_incoming_updates_from_credited(&scratch.credited, Some(&verified_claims))
+            .map_err(SyncError::from)
     }
 
     pub(in crate::sync) fn replace_damaged_name<P: StepPorts>(
