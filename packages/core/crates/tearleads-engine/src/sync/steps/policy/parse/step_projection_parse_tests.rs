@@ -107,3 +107,60 @@ fn checkpoint_and_currency_parsers_refuse_missing_required_state_fields() {
     assert_eq!(cur.organization_id, "org-1");
     assert_eq!(cur.epoch, Some(3));
 }
+
+#[test]
+fn parse_document_checkpoint_wire_collects_doc_and_linked_container_lineage() {
+    let doc = json!({
+        "documentManifest": {
+            "manifestHash": "doc-h2",
+            "state": {
+                "documentId": "doc-1",
+                "organizationId": "org-1",
+                "epoch": 2,
+                "previousManifestHash": "doc-h1"
+            }
+        },
+        "documentManifestHistory": [{
+            "manifestHash": "doc-h1",
+            "state": { "documentId": "doc-1", "organizationId": "org-1", "epoch": 1 }
+        }],
+        "documentContainerManifestHistory": [{
+            "manifestHash": "ctr-h0",
+            "state": { "containerId": "ctr-open", "organizationId": "org-1", "epoch": 1 }
+        }],
+        "authorizingContainerPaths": [{
+            "path": [{
+                "manifestHash": "ctr-h1",
+                "state": {
+                    "containerId": "ctr-open",
+                    "organizationId": "org-1",
+                    "epoch": 2,
+                    "previousManifestHash": "ctr-h0"
+                }
+            }]
+        }],
+        "linkedContainerPublicPaths": [{
+            "path": [{
+                "manifestHash": "ctr-pub-h1",
+                "state": { "containerId": "ctr-pub", "organizationId": "org-1", "epoch": 1 }
+            }]
+        }]
+    });
+    let parsed = parse_document_checkpoint_wire(ServedProjectionRef::from_wire(&doc)).unwrap();
+    assert_eq!(parsed.doc_entry.manifest_hash, "doc-h2");
+    assert_eq!(parsed.doc_entry.object_id, "doc-1");
+    assert_eq!(parsed.doc_entry.organization_id, "org-1");
+    assert_eq!(parsed.doc_entry.epoch, 2);
+    assert_eq!(
+        parsed.doc_links.get("doc-h2"),
+        Some(&(Some("doc-h1".to_owned()), 2))
+    );
+    assert_eq!(parsed.doc_links.get("doc-h1"), Some(&(None, 1)));
+    assert_eq!(
+        parsed.ctr_links.get("ctr-h1"),
+        Some(&(Some("ctr-h0".to_owned()), 2))
+    );
+    assert_eq!(parsed.ctr_links.get("ctr-h0"), Some(&(None, 1)));
+    assert_eq!(parsed.ctr_links.get("ctr-pub-h1"), Some(&(None, 1)));
+    assert_eq!(parsed.linked_paths.len(), 2);
+}

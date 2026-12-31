@@ -352,7 +352,7 @@ pub struct KeyingIncidentSubject<'a> {
     pub trust_domain: Option<&'a str>,
     /// Operation name (for example `"container.destination.verify"`).
     pub operation: &'a str,
-    /// Object kind (`"container"`, `"document"`, `"principal"`, `"user"`, `"unknown"`).
+    /// Object kind (`"container"`, `"document"`, `"blob"`, `"principal"`, `"user"`, `"unknown"`).
     pub object_kind: &'a str,
     /// Object identifier, if known.
     pub object_id: Option<&'a str>,

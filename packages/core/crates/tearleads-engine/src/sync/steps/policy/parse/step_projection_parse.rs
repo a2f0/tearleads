@@ -241,6 +241,7 @@ pub(in crate::sync) fn parse_container_path_checkpoint_entries<'a>(
             mh,
             "containerId",
             "container path bundle",
+            "container path bundle.state",
         ))
     })
 }
@@ -250,13 +251,13 @@ fn parse_bundle_entry<'a>(
     manifest_hash: &'a str,
     id_field: &str,
     label: &str,
+    state_label: &str,
 ) -> Result<ParsedManifestCheckpointEntry<'a>, SyncError> {
     let state = bundle
         .get("state")
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing state")))?;
-    let state_label = format!("{label}.state");
-    let object_id = req_field(state, id_field, &state_label)?;
-    let organization_id = req_field(state, "organizationId", &state_label)?;
+    let object_id = req_field(state, id_field, state_label)?;
+    let organization_id = req_field(state, "organizationId", state_label)?;
     let epoch = state
         .get("epoch")
         .and_then(Value::as_i64)
@@ -284,7 +285,13 @@ pub(in crate::sync) fn parse_document_checkpoint_wire(
         .get("documentManifest")
         .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
     let mh = req_field(manifest, "manifestHash", "documentManifest")?;
-    let doc_entry = parse_bundle_entry(manifest, mh, "documentId", "documentManifest")?;
+    let doc_entry = parse_bundle_entry(
+        manifest,
+        mh,
+        "documentId",
+        "documentManifest",
+        "documentManifest.state",
+    )?;
     let mut doc_links = StringMap::new();
     collect_manifest_links(std::slice::from_ref(manifest), &mut doc_links);
     if let Some(hist) = raw.get("documentManifestHistory").and_then(Value::as_array) {
