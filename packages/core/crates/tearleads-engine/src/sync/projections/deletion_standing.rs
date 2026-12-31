@@ -15,17 +15,45 @@ use tearleads_core::keying::KeyingVerificationCode;
 use super::deletion::{DeletedFolder, GroupsNow, refusal};
 use crate::sync::SyncError;
 use crate::sync::crawl::container_path_access::container_path_allows_admin;
-use crate::sync::deletions::purge_path::{compare_path, path_of};
-use crate::sync::deletions::purge_standing::identity_of;
+use crate::sync::deletions::purge_parse::{ParsedDeletionProof, VerifiedCurrentFolder};
+use crate::sync::deletions::purge_path::compare_path;
+use crate::sync::deletions::purge_wire::CanonicalContainerHead;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::is_forbidden_error;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::steps::policy::step_projection::{FetchVerifiedProjectionStep, ProjectionTarget};
 use crate::sync::steps::policy::step_projection_signers::record_projection_incident;
 
-/// Whether the signer of the verified `proof` is an admin through its path as it is now.
+/// Runtime ports bundle for [`signer_is_still_admin`].
+pub(super) struct DeletionStandingPorts<
+    'a,
+    'c,
+    S: ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: ?Sized,
+    R: ?Sized,
+> {
+    pub(super) exec: &'a mut DefaultSyncLaneExecutor,
+    pub(super) storage: &'a mut S,
+    pub(super) client: &'a mut SyncHttpClient<'c, H, K>,
+    pub(super) crypto: &'a C,
+    pub(super) rng: &'a mut R,
+    pub(super) held: &'a mut HeldProjectionCitations,
+}
+
+/// Target folder, parsed deletion proof, and current group directory for [`signer_is_still_admin`].
+pub(super) struct DeletionStandingTarget<'a> {
+    pub(super) folder: &'a DeletedFolder,
+    pub(super) proof: &'a ParsedDeletionProof,
+    pub(super) groups_now: GroupsNow<'a>,
+    pub(super) now_iso: &'a str,
+}
+
+/// Whether the signer of the verified `target.proof` is an admin through its path as it is now.
 ///
 /// They have to be in the organization as well: nobody can take a person off a folder that
 /// is gone, so its last state still lists one who has left since. If this device has
@@ -34,21 +62,12 @@ use crate::sync::steps::policy::step_projection_signers::record_projection_incid
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] if that folder is not valid, or if its history leads to
-/// another state than the one in `proof`, both of which are recorded as a security
+/// another state than the one in `target.proof`, both of which are recorded as a security
 /// incident, or another [`SyncError`] if the server cannot be asked or wants a second
 /// factor first.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn signer_is_still_admin<S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    folder: &DeletedFolder,
-    proof: &Value,
-    groups_now: GroupsNow<'_>,
-    now_iso: &str,
+    ports: &mut DeletionStandingPorts<'_, '_, S, H, K, C, R>,
+    target: &DeletionStandingTarget<'_>,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -57,40 +76,44 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let signer = proof.pointer("/deletion/event/event/signerUserId");
-    let Some(signer) = signer.and_then(Value::as_str) else {
+    let Some(signer) = target.proof.signer_user_id.as_deref() else {
         return Ok(false);
     };
-    let members = groups_now.policies.get(groups_now.members_id);
+    let members = target.groups_now.policies.get(target.groups_now.members_id);
     if !members.is_some_and(|group| group.member_user_ids.iter().any(|id| id == signer)) {
         return Ok(false);
     }
-    let path = path_of(proof);
-    let standing = match compare_path(storage, path, &folder.organization_id) {
+    let path = target.proof.path.as_slice();
+    let standing = match compare_path(
+        ports.storage,
+        path,
+        OrganizationId::new(&target.folder.organization_id),
+    ) {
         Ok(standing) => standing,
         // This device has not verified the root, so it knows none of the folders.
         Err(SyncError::MissingPurgeProof) => {
-            return Ok(!knows_a_folder_of(storage, path)? && allows_now(path, signer, groups_now)?);
+            return Ok(!knows_a_folder_of(ports.storage, path)?
+                && allows_now(path, signer, target.groups_now)?);
         }
         Err(err) => return Err(err),
     };
     let Some(later) = standing.later_folder() else {
-        return allows_now(path, signer, groups_now);
+        return allows_now(path, signer, target.groups_now);
     };
-    let mut step = FetchVerifiedProjectionStep::container(later);
+    let mut step = FetchVerifiedProjectionStep::container(later.as_str());
     let mut warmed_users = StringSet::new();
     let read = run_step_machine_blocking(
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        now_iso,
+        ports.exec,
+        ports.storage,
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.held,
+        target.now_iso,
         |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     );
     let current = match read {
-        Ok(current) => current,
+        Ok(current) => VerifiedCurrentFolder::from_verified_projection(&current, None)?,
         Err(err) if is_forbidden_error(&err) => return Ok(false),
         // A second factor is missing, or somebody has forged something.
         Err(err)
@@ -118,26 +141,38 @@ where
                 KeyingVerificationCode::Equivocation,
                 "this device has verified another state of a folder on its path",
             );
-            let target = ProjectionTarget::DeletedContainer(folder.clone());
-            record_projection_incident(storage, &target, client.api_origin(), &err, now_iso);
+            let proj_target = ProjectionTarget::DeletedContainer(target.folder.clone());
+            record_projection_incident(
+                ports.storage,
+                &proj_target,
+                ports.client.api_origin(),
+                &err,
+                target.now_iso,
+            );
             return Err(err);
         }
         Err(err) => return Err(err),
     }
-    let Some(path_now) = standing.brought_up_to(path_of(&current)) else {
+    let Some(path_now) = standing.brought_up_to(&current.heads) else {
         return Ok(false);
     };
-    allows_now(&path_now, signer, groups_now)
+    allows_now(&path_now, signer, target.groups_now)
 }
 
 /// Whether this device has verified any state of a folder on `path`.
 fn knows_a_folder_of<S: StoragePort + ?Sized>(
     storage: &mut S,
-    path: &[Value],
+    path: &[CanonicalContainerHead],
 ) -> Result<bool, SyncError> {
-    for state in path {
-        let (id, organization_id, _, _) = identity_of(state, "containerId")?;
-        if get_access_manifest_checkpoint(storage, "container", organization_id, id)?.is_some() {
+    for head in path {
+        if get_access_manifest_checkpoint(
+            storage,
+            "container",
+            head.organization_id.as_str(),
+            head.container_id.as_str(),
+        )?
+        .is_some()
+        {
             return Ok(true);
         }
     }
@@ -146,9 +181,13 @@ fn knows_a_folder_of<S: StoragePort + ?Sized>(
 
 /// Whether `path` lets `signer` administer its last folder, with every group on it in its
 /// state in `groups_now`. A group that is not in there gives nobody access.
-fn allows_now(path: &[Value], signer: &str, groups_now: GroupsNow<'_>) -> Result<bool, SyncError> {
-    let mut path = path.to_vec();
-    for state in path.iter_mut().filter_map(|it| it.get_mut("state")) {
+fn allows_now(
+    path: &[CanonicalContainerHead],
+    signer: &str,
+    groups_now: GroupsNow<'_>,
+) -> Result<bool, SyncError> {
+    let mut entries: Vec<Value> = path.iter().map(|head| head.entry.clone()).collect();
+    for state in entries.iter_mut().filter_map(|it| it.get_mut("state")) {
         let heads = state.get_mut("referencedPrincipalHeads");
         if let Some(heads) = heads.and_then(Value::as_array_mut) {
             heads.retain_mut(|head| {
@@ -161,7 +200,7 @@ fn allows_now(path: &[Value], signer: &str, groups_now: GroupsNow<'_>) -> Result
             });
         }
     }
-    container_path_allows_admin(&path, signer, groups_now.policies)
+    container_path_allows_admin(&entries, signer, groups_now.policies)
 }
 
 #[cfg(test)]

@@ -17,9 +17,12 @@ use tearleads_client::repos::container_attribution::{
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::deletion_standing::signer_is_still_admin;
+use super::deletion_standing::{
+    DeletionStandingPorts, DeletionStandingTarget, signer_is_still_admin,
+};
 use crate::sync::SyncError;
-use crate::sync::deletions::purge_standing::identity_of;
+use crate::sync::deletions::purge_parse::parse_verified_deletion_proof;
+use crate::sync::deletions::purge_wire::parse_manifest_identity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::projection_signers::Signatures;
@@ -219,21 +222,25 @@ impl FolderDeletions {
                 ctx.now_iso,
                 |deps, incoming| step.step(deps, incoming, &mut warmed_users),
             )?;
-            if let Some(groups_now) = groups_now
-                && signer_is_still_admin(
-                    &mut exec,
+            if let Some(groups_now) = groups_now {
+                let parsed_proof = parse_verified_deletion_proof(&proof)?;
+                let mut ports = DeletionStandingPorts {
+                    exec: &mut exec,
                     storage,
                     client,
                     crypto,
                     rng,
                     held,
-                    &folder,
-                    &proof,
+                };
+                let target = DeletionStandingTarget {
+                    folder: &folder,
+                    proof: &parsed_proof,
                     groups_now,
-                    ctx.now_iso,
-                )?
-            {
-                let _ = proven.without_grant.insert(id.clone());
+                    now_iso: ctx.now_iso,
+                };
+                if signer_is_still_admin(&mut ports, &target)? {
+                    let _ = proven.without_grant.insert(id.clone());
+                }
             }
             let _ = proven.folders.insert(id);
         }
@@ -284,25 +291,30 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     let mut links = StringMap::new();
     collect_container_projection_links(deletion, &mut links);
     for (index, bundle) in path.iter().enumerate() {
-        let (id, organization_id, hash, epoch) = identity_of(bundle, "containerId")?;
-        if organization_id != folder.organization_id {
+        let ident = parse_manifest_identity(bundle, "containerId")?;
+        if ident.organization_id.as_str() != folder.organization_id {
             return Err(refusal(
                 KeyingVerificationCode::ObjectMismatch,
                 "the folder was deleted in another organization",
             ));
         }
-        let known = get_access_manifest_checkpoint(storage, "container", organization_id, id);
+        let known = get_access_manifest_checkpoint(
+            storage,
+            "container",
+            ident.organization_id.as_str(),
+            ident.object_id,
+        );
         let Some(known) = known.map_err(map_checkpoint_err)? else {
             continue;
         };
-        if epoch < known.epoch {
+        if ident.epoch < known.epoch {
             if index + 1 == path.len() {
                 return Err(refusal(
                     KeyingVerificationCode::Rollback,
                     "this device has verified a later state of the folder",
                 ));
             }
-        } else if !manifest_descends_from_checkpoint(hash, &known, &links) {
+        } else if !manifest_descends_from_checkpoint(ident.manifest_hash.as_str(), &known, &links) {
             return Err(refusal(
                 KeyingVerificationCode::Equivocation,
                 "this device has verified another state of a folder on its path",

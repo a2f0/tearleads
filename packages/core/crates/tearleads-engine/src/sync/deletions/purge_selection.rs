@@ -4,9 +4,8 @@
 //! several runs. Nothing about it is stored: a run hands back what it has not
 //! reached, and the caller starts the next one with that.
 
-use serde_json::Value;
-
 use crate::sync::SyncError;
+use crate::sync::deletions::purge_parse::parse_purge_selection_continuation;
 use crate::sync::deletions::purge_placement::ExpectedPurgePlacement;
 
 /// A confirmed deletion of a folder, or of what is in the Trash. It is read once,
@@ -87,56 +86,32 @@ impl PurgeSelection {
     /// # Errors
     /// Returns [`SyncError`] if it is malformed or belongs to another deletion.
     pub fn resume(continuation: &str, root_id: &str, keep_root: bool) -> Result<Self, SyncError> {
-        let invalid = || SyncError::protocol("continuation does not belong to this deletion");
-        let value: Value = serde_json::from_str(continuation).map_err(|_| invalid())?;
-        let from = value.get("rootId").and_then(Value::as_str);
-        let kept = value.get("keepRoot").and_then(Value::as_bool);
-        if from != Some(root_id) || kept != Some(keep_root) {
-            return Err(invalid());
-        }
-        let ids = |field: &str| ids(&value, field).ok_or_else(invalid);
-        let optional_id = |field: &str| match value.get(field) {
-            Some(Value::Null) => Ok(None),
-            Some(Value::String(id)) if !id.is_empty() => Ok(Some(id.clone())),
-            _ => Err(invalid()),
-        };
-        let parent_id = optional_id("parentId")?;
-        let trash_id = optional_id("trashId")?;
-        let folders = ids("folders")?;
-        let unlink_count = value.get("unlinkCount").and_then(Value::as_u64);
+        let parsed = parse_purge_selection_continuation(continuation, root_id, keep_root)?;
         // What a selection of this kind always has: only a Trash is emptied, it
         // stays itself, and a folder without a parent is never deleted.
         let is_whole = if keep_root {
-            trash_id.as_deref() == Some(root_id) && !folders.iter().any(|id| id == root_id)
+            parsed.trash_id.as_deref() == Some(root_id)
+                && !parsed.folders.iter().any(|id| id == root_id)
         } else {
-            parent_id.is_some()
+            parsed.parent_id.is_some()
         };
         if !is_whole {
-            return Err(invalid());
+            return Err(SyncError::protocol(
+                "continuation does not belong to this deletion",
+            ));
         }
         Ok(Self {
             root_id: root_id.to_owned(),
             keep_root,
             expected: ExpectedPurgePlacement::resumed(
                 root_id.to_owned(),
-                parent_id,
-                trash_id,
-                tearleads_core::canonical::StringSet::from_iter(ids("scope")?),
+                parsed.parent_id,
+                parsed.trash_id,
+                parsed.scope,
             ),
-            documents: ids("documents")?,
-            folders,
-            unlink_count: unlink_count
-                .and_then(|count| usize::try_from(count).ok())
-                .ok_or_else(invalid)?,
+            documents: parsed.documents,
+            folders: parsed.folders,
+            unlink_count: parsed.unlink_count,
         })
     }
-}
-
-fn ids(value: &Value, field: &str) -> Option<Vec<String>> {
-    value
-        .get(field)?
-        .as_array()?
-        .iter()
-        .map(|id| id.as_str().filter(|id| !id.is_empty()).map(str::to_owned))
-        .collect()
 }

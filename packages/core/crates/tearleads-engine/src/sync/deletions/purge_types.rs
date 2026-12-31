@@ -9,20 +9,13 @@
 use std::fmt;
 
 use serde_json::Value;
-use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::sync::crawl::cited_paths::container_path_entry_from_bundle;
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
-use crate::sync::deletions::purge_standing::{contradiction, identity_of};
+use crate::sync::deletions::purge_wire::{CanonicalContainerHead, parse_wire_container_path};
 use crate::sync::ids::{DocumentId, OrganizationId};
-use crate::sync::mutations::author::{
-    GroupPrincipalPolicyRef, derive_container_manifest_from_state,
-};
-use crate::sync::runner::executor_authz::extract_verified_container_path_json;
-use crate::sync::{SyncError, WriterKeyMap, is_sha256_hex};
+use crate::sync::mutations::author::GroupPrincipalPolicyRef;
+use crate::sync::{SyncError, WriterKeyMap};
 
 /// Verified container-path JSON array (`[{ manifestHash, state, ... }]`)
 /// produced either from a verified writer projection inside `tearleads-engine`
@@ -36,98 +29,24 @@ use crate::sync::{SyncError, WriterKeyMap, is_sha256_hex};
 pub struct VerifiedContainerPath(Value);
 
 impl VerifiedContainerPath {
-    /// Verifies that `entries` is a non-empty JSON array of container bundles
-    /// belonging to `organization_id`, that every entry's `state` derives its
-    /// `manifestHash`, and that each container head matches the device's pinned
-    /// local `access_manifest_checkpoints` row, rebuilding canonical
-    /// `{ manifestHash, state, principals }` entries so unhashed sibling fields
-    /// are stripped.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Protocol`] on malformed JSON, [`SyncError::Keying`]
-    /// on hash or organization mismatch, [`SyncError::MissingPurgeProof`] if
-    /// any container on the path is not pinned at that manifest hash, or
-    /// [`SyncError::Repo`] on storage failure.
-    pub fn verify_against_checkpoints<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        organization_id: OrganizationId<'_>,
-        entries: &Value,
-    ) -> Result<Self, SyncError> {
-        let items = entries
-            .as_array()
-            .filter(|items| !items.is_empty())
-            .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
-        let mut verified = Vec::with_capacity(items.len());
-        for bundle in items {
-            let state = bundle
-                .get("state")
-                .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
-            let head = derive_container_manifest_from_state(state)?;
-            let claimed = bundle
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("invalid verified container path"))?;
-            if claimed != head.manifest_hash {
-                return Err(contradiction(
-                    KeyingVerificationCode::HashMismatch,
-                    "container path manifestHash disagrees with state",
-                ));
-            }
-            let entry = container_path_entry_from_bundle(&crate::json_obj! {
-                "manifestHash": head.manifest_hash,
-                "state": head.state,
-            })?;
-            let (container_id, org_id, hash, epoch) = identity_of(&entry, "containerId")?;
-            if org_id != organization_id.as_str() {
-                return Err(contradiction(
-                    KeyingVerificationCode::ObjectMismatch,
-                    "container path belongs to another organization",
-                ));
-            }
-            let pin = get_access_manifest_checkpoint(storage, "container", org_id, container_id)?;
-            if pin.is_none_or(|p| p.manifest_hash != hash || p.epoch != epoch) {
-                return Err(SyncError::MissingPurgeProof);
-            }
-            verified.push(entry);
-        }
-        Ok(Self(Value::Array(verified)))
+    #[must_use]
+    pub(super) const fn from_verified_value(value: Value) -> Self {
+        Self(value)
     }
 
-    /// Extracts and validates the authorizing container path from an already
-    /// verified container or document writer projection.
+    #[must_use]
+    pub(super) const fn from_verified_entries(entries: Vec<Value>) -> Self {
+        Self(Value::Array(entries))
+    }
+
+    /// Parses this verified path into [`CanonicalContainerHead`] entries.
     ///
     /// # Errors
-    /// Returns [`SyncError`] if the projection omits or carries a malformed path.
-    pub(crate) fn from_verified_projection(projection: &Value) -> Result<Self, SyncError> {
-        let entries = extract_verified_container_path_json(projection)?;
-        let valid = entries.as_array().is_some_and(|items| {
-            !items.is_empty()
-                && items.iter().all(|entry| {
-                    let Some(obj) = entry.as_object() else {
-                        return false;
-                    };
-                    let has_hash = obj
-                        .get("manifestHash")
-                        .and_then(Value::as_str)
-                        .is_some_and(is_sha256_hex);
-                    let has_state = obj
-                        .get("state")
-                        .and_then(Value::as_object)
-                        .is_some_and(|s| {
-                            s.get("containerId")
-                                .and_then(Value::as_str)
-                                .is_some_and(|id| !id.is_empty())
-                                && s.get("organizationId")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|id| !id.is_empty())
-                        });
-                    has_hash && has_state
-                })
-        });
-        if !valid {
-            return Err(SyncError::protocol("invalid verified container path"));
-        }
-        Ok(Self(entries))
+    /// Returns [`SyncError`] if any entry fails canonical hash validation.
+    pub(in crate::sync) fn to_canonical_heads(
+        &self,
+    ) -> Result<Vec<CanonicalContainerHead>, SyncError> {
+        parse_wire_container_path(self.as_slice())
     }
 
     /// Returns the underlying JSON array value for `tearleads-core` artifact calls.

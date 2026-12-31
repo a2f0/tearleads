@@ -175,14 +175,6 @@
     "packages/core/crates/tearleads-engine/src/sync/crawl/merged_places.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/crawl/refused_folder.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/crawl/signed_places.rs": 15,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_claim.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_path.rs": 10,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_placement.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_selection.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_signers.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_standing.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/deletions/purge_types.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs": 7,
     "packages/core/crates/tearleads-engine/src/sync/documents/current_folder.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/documents/document_access.rs": 2,
@@ -249,7 +241,6 @@
     "packages/core/crates/tearleads-engine/src/sync/placements/held_placements_settle.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/proj/projections_citations.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/projections/deletion_standing.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/provenance/access_records.rs": 6,
     "packages/core/crates/tearleads-engine/src/sync/provenance/blob_records.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/provenance/mod.rs": 1,
@@ -748,9 +739,6 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/projections/deletion_standing.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_attach.rs": {
