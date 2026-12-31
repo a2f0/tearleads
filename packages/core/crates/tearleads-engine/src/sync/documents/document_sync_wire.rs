@@ -12,6 +12,7 @@ pub use crate::sync::documents::document_sync_types::{
     MAX_DOCUMENT_PEER_FRONTIERS, MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES, WriterKeyIdentity,
 };
+use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_str;
 pub use crate::sync::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
 #[cfg(test)]
@@ -492,5 +493,3 @@ pub(in crate::sync) fn serialize_authorization_json(
     }
     val
 }
-
-use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_str;

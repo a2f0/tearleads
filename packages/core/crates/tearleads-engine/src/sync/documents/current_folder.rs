@@ -49,19 +49,13 @@ pub fn is_overtaken(err: &SyncError) -> bool {
 /// unverified JSON as a current folder projection.
 #[derive(Debug, Clone)]
 #[repr(transparent)]
-pub struct VerifiedFolderProjection(Value);
+pub struct CurrentFolderProjection(Value);
 
-impl VerifiedFolderProjection {
+impl CurrentFolderProjection {
     /// Returns the underlying verified projection JSON for mutation builders.
     #[must_use]
     pub const fn as_value(&self) -> &Value {
         &self.0
-    }
-
-    /// Consumes the wrapper and returns the underlying verified projection JSON.
-    #[must_use]
-    pub fn into_value(self) -> Value {
-        self.0
     }
 
     /// The access that a user or a group has to this verified folder by name.
@@ -90,7 +84,7 @@ where
         &mut self,
         container_id: &str,
         now_iso: &str,
-    ) -> Result<VerifiedFolderProjection, SyncError> {
+    ) -> Result<CurrentFolderProjection, SyncError> {
         fetch_and_verify_container_projection(
             self.exec,
             self.storage,
@@ -99,7 +93,7 @@ where
             container_id,
             now_iso,
         )
-        .map(VerifiedFolderProjection)
+        .map(CurrentFolderProjection)
     }
 
     /// Runs `change` with the folder `container_id` as the server has it now, verified with
@@ -112,7 +106,7 @@ where
         &mut self,
         container_id: &str,
         now_iso: &str,
-        mut change: impl FnMut(&mut Self, &VerifiedFolderProjection) -> Result<T, SyncError>,
+        mut change: impl FnMut(&mut Self, &CurrentFolderProjection) -> Result<T, SyncError>,
     ) -> Result<T, SyncError> {
         let mut output: Option<T> = None;
         self.change_current_folder_loop(container_id, now_iso, &mut |ports, folder| {
@@ -127,7 +121,7 @@ where
         &mut self,
         container_id: &str,
         now_iso: &str,
-        change: &mut dyn FnMut(&mut Self, &VerifiedFolderProjection) -> Result<(), SyncError>,
+        change: &mut dyn FnMut(&mut Self, &CurrentFolderProjection) -> Result<(), SyncError>,
     ) -> Result<(), SyncError> {
         let mut conflicts = 0;
         loop {

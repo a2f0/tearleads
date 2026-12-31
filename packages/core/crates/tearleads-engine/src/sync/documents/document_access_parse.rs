@@ -191,7 +191,7 @@ pub(in crate::sync) fn projection_has_document_manifest(
 }
 
 #[inline(never)]
-fn hash_mismatch(message: &str) -> SyncError {
+pub(in crate::sync) fn hash_mismatch(message: &str) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::HashMismatch,
         message,

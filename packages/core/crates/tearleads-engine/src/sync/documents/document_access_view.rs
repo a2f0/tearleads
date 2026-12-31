@@ -10,7 +10,7 @@ use crate::sync::SyncError;
 use crate::sync::attachments::BlobAttachmentSummaryWire;
 use crate::sync::documents::document_access_parse::{
     AuthorizingPathDisplayView, DocumentAccessDisplayView, DocumentTargetRef,
-    ParsedProjectionSummaryInputs,
+    ParsedProjectionSummaryInputs, hash_mismatch,
 };
 use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash;
 
@@ -82,14 +82,6 @@ pub(super) enum ProjectionSummaryOutcome {
     /// link set, but disagree with a newer verified container head — an honest
     /// read race between reading KEK targets and folder paths.
     TornRead(String),
-}
-
-#[inline(never)]
-fn hash_mismatch(message: &str) -> SyncError {
-    SyncError::Keying(KeyingRefusal::verification(
-        KeyingVerificationCode::HashMismatch,
-        message,
-    ))
 }
 
 fn sorted_target_strs<'a>(

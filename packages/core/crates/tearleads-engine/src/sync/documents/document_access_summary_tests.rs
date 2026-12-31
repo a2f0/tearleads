@@ -35,12 +35,24 @@ const KEY: [u8; 32] = [0x5C; 32];
 #[test]
 fn refuses_forged_kek_targets_and_content_key_target_hash_and_records_incident() {
     type TamperCase = (&'static str, fn(&mut Value));
-    let cases: [TamperCase; 6] = [
+    let cases: [TamperCase; 8] = [
         ("forged documentKeyTargetHash", |doc| {
             doc["documentKekTargets"]["documentKeyTargetHash"] = json!("0".repeat(64));
         }),
         ("forged documentKekTargets.targets", |doc| {
             doc["documentKekTargets"]["targets"][0]["containerKeyEpoch"] = json!(99);
+        }),
+        (
+            "missing documentKekTargets.targets containerKeyEpoch",
+            |doc| {
+                doc["documentKekTargets"]["targets"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("containerKeyEpoch");
+            },
+        ),
+        ("non-string documentKekTargets.targets containerId", |doc| {
+            doc["documentKekTargets"]["targets"][0]["containerId"] = json!(42);
         }),
         ("forged linkedContainerKeyEpochIds", |doc| {
             doc["documentKekTargets"]["linkedContainerKeyEpochIds"] = json!(["forged-epoch"]);
