@@ -235,17 +235,14 @@ impl Installs {
         next["lastWorkflowResult"].clone()
     }
 
-    fn call(&mut self, request: &Value) -> Value {
-        let Groups { host, state, .. } = &mut self.device;
-        let started = call_ok(host, state, "remoteOrgWorkflow", request);
-        self.serve(started)
-    }
-
     /// Alice's device reads the list.
     fn read_list(&mut self) {
-        let read = self.call(&json!({
-            "operation": "syncReadModel", "organizationId": ORG_ID, "requesterUserId": USER_ID,
-        }));
+        let req = crate::test_host::org_sync_read_model_req(ORG_ID, USER_ID);
+        let Groups { host, state, .. } = &mut self.device;
+        let started = crate::test_host::proto_status_to_test_json(
+            &crate::test_host::remote_org_proto(host, state, &req),
+        );
+        let read = self.serve(started);
         assert_eq!(read["ok"], true, "{read}");
     }
 

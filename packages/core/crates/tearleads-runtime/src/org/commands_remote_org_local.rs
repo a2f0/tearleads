@@ -1,25 +1,19 @@
-//! Tape-driven organization remote workflow specifications and test-only JSON
-//! parameter parsers for `remoteOrgWorkflow`.
+//! Tape-driven organization remote workflow specifications for `remoteOrgWorkflow`.
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_engine::admin::org_usage::PendingBlobDeletionsQuery;
 use tearleads_engine::admin::policy_history_page_step::PolicyHistoryPageRead;
-#[cfg(test)]
-use tearleads_engine::admin::policy_journal::DeviceSignerScope;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::org::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
-use crate::org::commands_remote_org_parse::LeaveOrgPayload;
-#[cfg(test)]
-use crate::org::commands_remote_org_parse::parse_extended_org_workflow_spec;
-use crate::org::groups::commands_remote_org_groups_parse::GroupCommitSpec;
-#[cfg(test)]
-use crate::remote::remote_tape::{opt_u32, req_b64_bytes};
+use crate::org::groups::commands_remote_org_groups_parse::{GroupCommitSpec, OwnedPrincipalSigner};
+
+pub(crate) enum LeaveOrgPayload {
+    Withdraw,
+    Sign { signer: OwnedPrincipalSigner },
+    SignWithEnrolledDevice { user_id: String },
+}
 
 /// Boxed payload for [`OrgWorkflowSpec::PolicyJournalRecover`].
 pub(crate) struct PolicyJournalRecoverSpec {
@@ -113,66 +107,5 @@ pub(crate) enum OrgWorkflowSpec {
 impl OrgWorkflowSpec {
     pub(crate) const fn operation_name(&self) -> &'static str {
         self.operation().wire_name()
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn parse_journal_scope(
-    params: &Value,
-) -> Result<PrincipalMutationJournalScope, (&'static str, String)> {
-    let scope = params.get("scope").unwrap_or(params);
-    let device_signer = match scope.get("deviceSigner") {
-        None | Some(Value::Null) => None,
-        Some(obj) => Some(DeviceSignerScope {
-            device_id: req_str(obj, "deviceId")?.to_owned(),
-            fingerprint: req_str(obj, "fingerprint")?.to_owned(),
-        }),
-    };
-    Ok(PrincipalMutationJournalScope {
-        identity_trust_domain: req_str(scope, "identityTrustDomain")?.to_owned(),
-        organization_id: req_str(scope, "organizationId")?.to_owned(),
-        user_id: req_str(scope, "userId")?.to_owned(),
-        signing_fingerprint: req_str(scope, "signingFingerprint")?.to_owned(),
-        device_signer,
-    })
-}
-
-/// Parses tape-driven `remoteOrgWorkflow` parameters (operations other than `syncReadModel`).
-#[cfg(test)]
-pub(crate) fn parse_org_workflow_spec(
-    operation: &str,
-    params: &Value,
-) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    match operation {
-        "syncDataUsage" => Ok(OrgWorkflowSpec::SyncDataUsage {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-            requester_user_id: req_str(params, "requesterUserId")?.to_owned(),
-        }),
-        "listPendingBlobDeletions" | "listAccessiblePendingBlobDeletions" => {
-            let organization_id = req_str(params, "organizationId")?.to_owned();
-            let query = PendingBlobDeletionsQuery {
-                cursor: opt_str(params, "cursor")?.map(str::to_owned),
-                limit: opt_u32(params, "limit")?,
-            };
-            Ok(if operation == "listAccessiblePendingBlobDeletions" {
-                OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
-                    organization_id,
-                    query,
-                }
-            } else {
-                OrgWorkflowSpec::ListPendingBlobDeletions {
-                    organization_id,
-                    query,
-                }
-            })
-        }
-        "policyJournalRecover" => Ok(OrgWorkflowSpec::PolicyJournalRecover(Box::new(
-            PolicyJournalRecoverSpec {
-                scope: parse_journal_scope(params)?,
-                signing_public_key: req_b64_bytes(params, "signingPublicKeyBase64")?,
-                read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
-            },
-        ))),
-        other => parse_extended_org_workflow_spec(other, params),
     }
 }

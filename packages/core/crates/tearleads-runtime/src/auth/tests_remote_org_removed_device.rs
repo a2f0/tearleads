@@ -11,7 +11,6 @@ use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::hex_lower;
 
-use crate::auth::tests_remote_auth_ops::call_ok;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow, enroll_root, start_sync,
 };
@@ -97,13 +96,15 @@ pub(crate) fn create_organization(
     state: &mut WasmEngineState,
     server: &mut MockAuthServer,
 ) -> Value {
-    let started = call_ok(
-        host,
-        state,
-        "remoteOrgWorkflow",
-        &json!({ "operation": "provisionOrganization", "userId": TEST_USER_ID }),
+    let mut req = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ProvisionOrganization,
     );
-    drive_workflow(host, state, server, started)["lastWorkflowResult"].clone()
+    req.user_id = Some(TEST_USER_ID.to_owned());
+    let started = crate::test_host::remote_org_proto(host, state, &req);
+    let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+        host, state, server, started,
+    );
+    crate::test_host::proto_status_to_test_json(&done)["lastWorkflowResult"].clone()
 }
 
 fn incident_codes(host: &NativeCallbackHost) -> Vec<String> {

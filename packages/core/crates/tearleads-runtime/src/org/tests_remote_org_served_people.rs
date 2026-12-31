@@ -2,6 +2,7 @@
 
 use tearleads_client::ports::{PortError, RngPort};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::progress::{ChainDevice, HeldSigningKey, UserDeviceChain};
 use tearleads_engine::auth::device_enrollment::{
     AuthoredGenesisDevice, RootKeyMaterial, author_genesis_device_state,

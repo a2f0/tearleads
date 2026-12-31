@@ -21,16 +21,17 @@ impl Installs {
         expected_fp: &str,
         use_cached_pin: bool,
     ) -> Value {
-        let request = json!({
-            "operation": "importVerifiedUser",
-            "organizationId": org,
-            "userId": BOB_ID,
-            "provenance": provenance,
-            "expectedSigningKeyFingerprint": expected_fp,
-            "useCachedPin": use_cached_pin,
-        });
+        let prov = match provenance {
+            "link" => tearleads_proto::engine::v1::IdentityPinProvenance::Link,
+            "self" => tearleads_proto::engine::v1::IdentityPinProvenance::Self_,
+            _ => tearleads_proto::engine::v1::IdentityPinProvenance::Observed,
+        };
+        let mut req = crate::test_host::org_import_user_req(org, BOB_ID, prov, use_cached_pin);
+        req.expected_signing_key_fingerprint = Some(expected_fp.to_owned());
         let Groups { host, state, .. } = &mut self.device;
-        let asked = call_ok(host, state, "remoteOrgWorkflow", &request);
+        let asked = crate::test_host::proto_status_to_test_json(
+            &crate::test_host::remote_org_proto(host, state, &req),
+        );
         self.serve(asked)
     }
 

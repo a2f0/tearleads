@@ -155,7 +155,7 @@ fn an_install_can_enroll_again_after_a_refused_enrollment() {
     assert_ne!(again.device_id, row.device_id);
     let phone_id = enrollment(&phone).device_id;
     let own_id = Some(again.device_id.as_str());
-    install.expect_signed(&mut server, &keys, root_key, own_id, &phone_id);
+    install.expect_signed(&mut server, &keys, Offer::Root, own_id, &phone_id);
 }
 
 /// The recovery reads that the first enrollment went through and was removed again.
@@ -214,7 +214,13 @@ fn live_sync_stops_after_a_removal_that_cannot_be_stored() {
     let (mut server, keys, mut install, _) = removed_live_install();
     fail_changes(&install.host, "TRUE");
     let phone_id = &active_chain_device_ids(&server)[0];
-    let (_, refused) = install.ask(&mut server, &keys, no_root_key, "renameDevice", phone_id);
+    let (_, refused) = install.ask(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        "renameDevice",
+        phone_id,
+    );
     assert_eq!(refused["errorCode"], "device_removed", "{refused}");
     assert_eq!(
         enrollment(&install.host).status,

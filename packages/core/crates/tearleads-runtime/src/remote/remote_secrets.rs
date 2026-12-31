@@ -48,23 +48,6 @@ pub(crate) fn validate_claim_token_str(token: &str) -> Result<[u8; 32], (&'stati
     Ok(sha256_bytes(token.as_bytes()))
 }
 
-/// Extracts an optional `claimToken` string from a legacy JSON command payload.
-#[cfg(test)]
-pub(crate) fn opt_claim_token_str(params: &Value) -> Result<Option<&str>, (&'static str, String)> {
-    let Some(raw) = params.get("claimToken").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    let Some(token) = raw.as_str() else {
-        return Err((
-            "invalid_params",
-            format!(
-                "'claimToken' must be {MIN_CLAIM_TOKEN_LEN}..={MAX_CLAIM_TOKEN_LEN} visible ASCII characters"
-            ),
-        ));
-    };
-    Ok(Some(token))
-}
-
 /// Returns `true` for every remote workflow operation whose output can carry
 /// sensitive key material or credentials (`secret`, `otpauthUri`,
 /// `recoveryCodes`, `deviceToken`, `clientSecret`).

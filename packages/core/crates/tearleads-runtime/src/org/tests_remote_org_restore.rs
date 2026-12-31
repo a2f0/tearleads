@@ -10,7 +10,6 @@ use tearleads_client::repos::org_ops::{
 };
 use tearleads_proto::engine::v1::{RemoteOrgWorkflowOperation, RemoteOrgWorkflowRequest};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, enroll_root,
 };
@@ -19,7 +18,10 @@ use crate::org::commands_remote_org_local::OrgWorkflowSpec;
 use crate::org::proto_remote_org::decode_remote_org_workflow_request;
 use crate::org::tests_remote_org_proto::{decode_spec, org_req};
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, deliver_http_json_proto, find_proto_http, last_remote_workflow_result,
+    org_op_req, parse_workflow_data_json, proto_status_to_test_json, remote_org_proto,
+};
 
 fn org_created_answer(body: &Value) -> Value {
     json!({
@@ -39,18 +41,12 @@ fn provision_restore_once(
     state: &mut WasmEngineState,
     status: u16,
 ) -> (Value, Value) {
-    let started = call_ok(
-        host,
-        state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "provisionOrganization",
-            "userId": TEST_USER_ID,
-            "organizationProfileName": "Restored Subscription",
-            "nativeSubscriptionRestore": true,
-        }),
-    );
-    let (req_id, method, url, req_body) = first_http(&started);
+    let mut req = org_op_req(RemoteOrgWorkflowOperation::ProvisionOrganization);
+    req.user_id = Some(TEST_USER_ID.to_owned());
+    req.organization_profile_name = Some("Restored Subscription".to_owned());
+    req.native_subscription_restore = true;
+    let started = remote_org_proto(host, state, &req);
+    let (req_id, method, url, req_body) = find_proto_http(&started).unwrap();
     assert_eq!(method, "POST");
     assert!(url.ends_with("/organizations"), "{url}");
     let answer = if status == 200 {
@@ -58,8 +54,11 @@ fn provision_restore_once(
     } else {
         json!({ "error": "server unavailable" })
     };
-    let done = deliver_json(host, state, req_id, status, &answer);
-    (req_body, done["lastWorkflowResult"].clone())
+    let done = deliver_http_json_proto(host, state, req_id, u32::from(status), &answer);
+    (
+        req_body,
+        proto_status_to_test_json(&done)["lastWorkflowResult"].clone(),
+    )
 }
 
 #[test]
@@ -149,20 +148,15 @@ fn proto_decoder_handles_native_restore_provision_and_completion() {
 fn complete_restore(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
+    user_id: &str,
     organization_id: &str,
-) -> Value {
-    call_ok(
-        host,
-        state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "createOrganization",
-            "finalizeReplacement": true,
-            "nativeSubscriptionRestore": true,
-            "userId": TEST_USER_ID,
-            "organizationId": organization_id,
-        }),
-    )
+) -> tearleads_proto::engine::v1::SyncStatus {
+    let mut req = org_op_req(RemoteOrgWorkflowOperation::CreateOrganization);
+    req.finalize_replacement = true;
+    req.native_subscription_restore = true;
+    req.user_id = Some(user_id.to_owned());
+    req.organization_id = Some(organization_id.to_owned());
+    remote_org_proto(host, state, &req)
 }
 
 #[test]
@@ -175,26 +169,23 @@ fn remote_org_native_restore_keeps_attempt_until_explicit_completion() {
         || get_org_provisioning_attempt(&mut HostStoragePort::new(&host), &attempt_key).unwrap();
 
     // 0. Ordinary provisionOrganization never sets nativeSubscriptionRestore.
-    let ordinary_start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "provisionOrganization",
-            "userId": TEST_USER_ID,
-            "organizationProfileName": "Ordinary",
-        }),
-    );
-    let (ord_id, _, _, ord_body) = first_http(&ordinary_start);
+    let mut ord_req = org_op_req(RemoteOrgWorkflowOperation::ProvisionOrganization);
+    ord_req.user_id = Some(TEST_USER_ID.to_owned());
+    ord_req.organization_profile_name = Some("Ordinary".to_owned());
+    let ordinary_start = remote_org_proto(&host, &mut state, &ord_req);
+    let (ord_id, _, _, ord_body) = find_proto_http(&ordinary_start).unwrap();
     assert!(ord_body.get("nativeSubscriptionRestore").is_none());
-    let ord_done = deliver_json(
+    let ord_done = deliver_http_json_proto(
         &host,
         &mut state,
         ord_id,
         200,
         &org_created_answer(&ord_body),
     );
-    assert_eq!(ord_done["lastWorkflowResult"]["data"]["outcome"], "created");
+    assert_eq!(
+        parse_workflow_data_json(last_remote_workflow_result(&ord_done))["outcome"],
+        "created"
+    );
     assert!(stored_attempt().is_none());
 
     // 1. Store restore provisionOrganization fails 503 -> attempt committed & kept.
@@ -224,24 +215,25 @@ fn remote_org_native_restore_keeps_attempt_until_explicit_completion() {
     );
 
     // 3. Mismatched completion fails closed without sending HTTP or removing attempt.
-    let bad_complete = complete_restore(&host, &mut state, "99999999-9999-4999-8999-999999999999");
-    assert_eq!(bad_complete["effects"], json!([]));
-    assert_eq!(bad_complete["lastWorkflowResult"]["ok"], false);
+    let bad_complete = complete_restore(
+        &host,
+        &mut state,
+        TEST_USER_ID,
+        "99999999-9999-4999-8999-999999999999",
+    );
+    assert_eq!(bad_complete.effects.len(), 0);
+    assert!(!last_remote_workflow_result(&bad_complete).ok);
     assert!(stored_attempt().is_some());
 
     // 4. Matching completion sends NO HTTP and removes the stored attempt.
-    let completed = complete_restore(&host, &mut state, &first_org_id);
-    assert_eq!(completed["effects"], json!([]));
-    assert_eq!(completed["lastWorkflowResult"]["ok"], true);
-    assert_eq!(
-        completed["lastWorkflowResult"]["data"]["outcome"],
-        "finalized"
-    );
-    assert_eq!(
-        completed["lastWorkflowResult"]["data"]["organizationId"],
-        first_org_id
-    );
-    assert_eq!(completed["lastWorkflowResult"]["data"]["removed"], true);
+    let completed = complete_restore(&host, &mut state, TEST_USER_ID, &first_org_id);
+    assert_eq!(completed.effects.len(), 0);
+    let comp_wf = last_remote_workflow_result(&completed);
+    assert!(comp_wf.ok);
+    let comp_data = parse_workflow_data_json(comp_wf);
+    assert_eq!(comp_data["outcome"], "finalized");
+    assert_eq!(comp_data["organizationId"], first_org_id);
+    assert_eq!(comp_data["removed"], true);
     assert!(stored_attempt().is_none());
 
     // 5. A later restore after completion starts a fresh organization id.
@@ -275,27 +267,16 @@ fn complete_native_restore_rejects_mismatched_session_user() {
     )
     .unwrap();
 
-    let result = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "createOrganization",
-            "finalizeReplacement": true,
-            "nativeSubscriptionRestore": true,
-            "userId": other_user_id,
-            "organizationId": other_org_id,
-        }),
-    );
-    assert_eq!(result["effects"], json!([]));
-    assert_eq!(result["lastWorkflowResult"]["ok"], false);
+    let result = complete_restore(&host, &mut state, other_user_id, other_org_id);
+    assert_eq!(result.effects.len(), 0);
+    let wf = last_remote_workflow_result(&result);
+    assert!(!wf.ok);
     assert!(
-        result["lastWorkflowResult"]["error"]
-            .as_str()
+        wf.error
+            .as_deref()
             .unwrap_or_default()
             .contains("session user"),
-        "expected session-user mismatch error, got: {}",
-        result["lastWorkflowResult"]
+        "expected session-user mismatch error, got: {wf:?}"
     );
     assert!(
         get_org_provisioning_attempt(&mut HostStoragePort::new(&host), &other_attempt_key)

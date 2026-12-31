@@ -11,7 +11,7 @@ use tearleads_client::repos::principal_policy::{
 };
 
 use super::*;
-use crate::auth::tests_remote_auth_ops::{call_raw, start_app};
+use crate::auth::tests_remote_auth_ops::start_app;
 use crate::org::groups::commands_remote_org_group_keys::adopt_committed_groups;
 use crate::sync::tests_sync_credentials_device::run_sql;
 
@@ -303,10 +303,14 @@ fn a_second_change_leaves_the_first_one_saved() {
         ("deleteGroup", &json!({})),
         ("policyJournalRecover", &recover),
     ] {
-        let asked = groups.request(operation, change);
+        let asked = groups.request_proto(operation, change);
         let Groups { host, state, .. } = &mut groups;
-        let refused = call_raw(host, state, "remoteOrgWorkflow", &asked);
-        assert_eq!(refused["code"], "sync_http_busy", "{operation}: {refused}");
+        let refused = crate::test_host::remote_org_res_proto(host, state, &asked).unwrap_err();
+        crate::test_host::assert_proto_err_tag(
+            &refused,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "sync_http_busy",
+        );
         assert_eq!(saved_rows(&groups), first, "{operation}");
     }
     let done = deliver_json(&groups.host, &mut groups.state, id, 200, &receipts(&body));

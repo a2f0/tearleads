@@ -140,23 +140,17 @@ pub(crate) fn deliver_verified_import(
     expected_known: (u64, u64),
     response: &Value,
 ) -> Value {
-    let status = sync.call("remoteOrgWorkflow", &import_user(user_id));
-    let eff = status["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendHttp")
-        .unwrap_or_else(|| panic!("expected sendHttp effect, got {status}"));
-    let raw_hdr = eff["headers"]
-        .as_array()
-        .unwrap()
+    let status =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_user(user_id));
+    let eff = crate::test_host::require_send_http_effect(&status);
+    let raw_hdr = eff
+        .headers
         .iter()
         .find(|h| {
-            h["name"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER))
+            h.name
+                .eq_ignore_ascii_case(KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER)
         })
-        .and_then(|h| h["value"].as_str())
+        .map(|h| h.value.as_str())
         .expect("missing X-Tearleads-Known-Checkpoints header");
     let parsed = parse_known_checkpoints_json(raw_hdr).unwrap();
     assert_eq!(parsed.len(), 1);
@@ -165,7 +159,7 @@ pub(crate) fn deliver_verified_import(
         (parsed[0].seen_tree_size, parsed[0].witnessed_tree_size),
         expected_known
     );
-    sync.deliver(eff["requestId"].as_u64().unwrap(), 200, response)
+    sync.deliver(eff.request_id, 200, response)
 }
 
 pub(crate) fn assert_runtime_post_state(
@@ -353,7 +347,7 @@ fn insert_corrupt_transparency_pin(host: &crate::test_host::NativeCallbackHost, 
 
 #[test]
 fn parallel_policy_read_settles_and_cleans_up_when_outbound_transparency_prepare_fails() {
-    use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+    use crate::auth::tests_remote_auth_ops::deliver_json;
     use crate::org::tests_remote_org_history_page::parallel::start_six_group_parallel_fanout;
     use crate::org::tests_remote_org_mutations::ORG_ID;
 
@@ -368,37 +362,22 @@ fn parallel_policy_read_settles_and_cleans_up_when_outbound_transparency_prepare
         .clone();
     let log_id = manifest.global_log.log_id.clone();
     insert_corrupt_transparency_pin(&host, &log_id);
-    let started = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "loadPolicyHistoryPage",
-            "organizationId": ORG_ID,
-            "principalType": "organization",
-            "principalId": ORG_ID,
-            "pinnedStateHash": "a".repeat(64),
-        }),
+    let req = crate::test_host::org_load_history_page_req(
+        ORG_ID,
+        "organization",
+        ORG_ID,
+        &"a".repeat(64),
     );
-    assert_eq!(
-        started["lastWorkflowResult"]["ok"], false,
-        "first-dispatch pin failure must immediately return error workflow result: {started}"
-    );
-    let err1 = started["lastWorkflowResult"]["error"]
-        .as_str()
-        .unwrap_or_default();
+    let started = crate::test_host::remote_org_proto(&host, &mut state, &req);
+    let wf1 = crate::test_host::last_remote_workflow_result(&started);
     assert!(
-        err1.contains("transparency_log_pins"),
-        "first-dispatch error should come from corrupt transparency pin parse: {started}"
+        !wf1.ok,
+        "first-dispatch pin failure must immediately return error workflow result: {started:?}"
     );
-    let rt = state.sync.as_ref().unwrap();
-    assert!(
-        rt.parallel_policy_reads.is_empty(),
-        "first-dispatch pin failure must not leak parallel_policy_reads entry"
-    );
-    assert!(
-        !rt.driver.is_http_in_flight(),
-        "first-dispatch pin failure must leave no HTTP ops in flight"
+    assert_pin_failure_settled(
+        &state,
+        wf1.error.as_deref().unwrap_or_default(),
+        "first-dispatch",
     );
 
     // 2. Failure on later group dispatch (advance_parallel_policy_read via pump_parallel_policy_reads).
@@ -427,18 +406,29 @@ fn parallel_policy_read_settles_and_cleans_up_when_outbound_transparency_prepare
     let settled = settled.unwrap_or_else(|| {
         panic!("later group dispatch pin failure must settle loadPolicyHistoryPage with ok=false: {after_pump}")
     });
-    let err2 = settled["error"].as_str().unwrap_or_default();
-    assert!(
-        err2.contains("transparency_log_pins"),
-        "later-dispatch error should come from corrupt transparency pin parse: {settled}"
+    assert_pin_failure_settled(
+        &state2,
+        settled["error"].as_str().unwrap_or_default(),
+        "later-dispatch",
     );
-    let rt2 = state2.sync.as_ref().unwrap();
+}
+
+fn assert_pin_failure_settled(
+    state: &crate::session_state::WasmEngineState,
+    err: &str,
+    phase: &str,
+) {
     assert!(
-        rt2.parallel_policy_reads.is_empty(),
-        "later group dispatch pin failure must remove parallel_policy_reads entry"
+        err.contains("transparency_log_pins"),
+        "{phase} error should come from corrupt transparency pin parse: {err}"
+    );
+    let rt = state.sync.as_ref().unwrap();
+    assert!(
+        rt.parallel_policy_reads.is_empty(),
+        "{phase} pin failure must clear parallel_policy_reads entry"
     );
     assert!(
-        !rt2.driver.is_http_in_flight(),
-        "later group dispatch pin failure must drop all sibling HTTP slots"
+        !rt.driver.is_http_in_flight(),
+        "{phase} pin failure must leave no HTTP ops in flight"
     );
 }

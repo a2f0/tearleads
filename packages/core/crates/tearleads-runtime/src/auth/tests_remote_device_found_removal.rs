@@ -58,7 +58,13 @@ fn removed_after_the_first_try(
     let started = start_recovery(host, state, remove_others);
     let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
     assert_eq!(serve_request(&mut server, &at_put, late.id).0, 200);
-    let (_, removed) = phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+    let (_, removed) = phone.ask(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        "removeDevice",
+        &device_id,
+    );
     assert_eq!(removed["ok"], true, "{removed}");
     let conflict = install.deliver_conflict(&put);
     (server, keys, install, conflict, device_id)
@@ -73,7 +79,13 @@ fn a_recovery_keeps_a_removal_from_between_two_tries() {
     let Install { host, state, .. } = &mut install;
     let started = start_recovery(host, state, true);
     let (_, put) = advance_to_device_state_put(host, state, &mut server, started, false);
-    let (_, removed) = phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+    let (_, removed) = phone.ask(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        "removeDevice",
+        &device_id,
+    );
     assert_eq!(removed["ok"], true, "{removed}");
     let conflict = install.deliver_conflict(&put);
     refuse(&mut install, &mut server, conflict, FORBIDDEN);

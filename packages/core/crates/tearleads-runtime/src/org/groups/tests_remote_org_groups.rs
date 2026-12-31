@@ -22,7 +22,7 @@ use tearleads_engine::sync::projections_wire::{
 };
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync};
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture_impl, projection_batch,
 };

@@ -422,34 +422,69 @@ pub(crate) fn save_test_device_enrollment(
     let _ = save_user_device_enrollment(storage, &row, false).expect("save test enrollment");
 }
 
-pub(crate) fn remote_auth_res_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    req: &pb::RemoteAuthWorkflowRequest,
-) -> Result<pb::SyncStatus, ErrorResponse> {
-    let resp: pb::RemoteAuthWorkflowResponse = crate::test_host_sync::rpc_res(
-        host,
-        state,
-        crate::test_host_sync::REMOTE_SVC,
-        "RemoteAuthWorkflow",
-        req,
-    )?;
-    Ok(resp.status.expect("remote auth status"))
+macro_rules! remote_workflow_ops {
+    (
+        res: $res_fn:ident,
+        req_fn: $req_fn:ident,
+        op_fn: $op_fn:ident,
+        call: $call_fn:ident,
+        rpc: $rpc:literal,
+        op: $op_ty:ident,
+        req: $req_ty:ident,
+        resp: $resp_ty:ident
+    ) => {
+        pub(crate) fn $res_fn(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &pb::$req_ty,
+        ) -> Result<pb::SyncStatus, ErrorResponse> {
+            let resp: pb::$resp_ty = crate::test_host_sync::rpc_res(
+                host,
+                state,
+                crate::test_host_sync::REMOTE_SVC,
+                $rpc,
+                req,
+            )?;
+            Ok(resp.status.expect("remote workflow status"))
+        }
+
+        pub(crate) fn $req_fn(op: pb::$op_ty) -> pb::$req_ty {
+            let mut req = pb::$req_ty::default();
+            req.operation = op as i32;
+            req
+        }
+
+        pub(crate) fn $op_fn(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            op: pb::$op_ty,
+        ) -> pb::SyncStatus {
+            $call_fn(host, state, &$req_fn(op))
+        }
+    };
 }
 
-pub(crate) fn auth_op_req(op: pb::RemoteAuthWorkflowOperation) -> pb::RemoteAuthWorkflowRequest {
-    let mut req = pb::RemoteAuthWorkflowRequest::default();
-    req.operation = op as i32;
-    req
-}
+remote_workflow_ops!(
+    res: remote_auth_res_proto,
+    req_fn: auth_op_req,
+    op_fn: auth_op_proto,
+    call: remote_auth_proto,
+    rpc: "RemoteAuthWorkflow",
+    op: RemoteAuthWorkflowOperation,
+    req: RemoteAuthWorkflowRequest,
+    resp: RemoteAuthWorkflowResponse
+);
 
-pub(crate) fn auth_op_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    op: pb::RemoteAuthWorkflowOperation,
-) -> pb::SyncStatus {
-    remote_auth_proto(host, state, &auth_op_req(op))
-}
+remote_workflow_ops!(
+    res: remote_org_res_proto,
+    req_fn: org_op_req,
+    op_fn: org_op_proto,
+    call: remote_org_proto,
+    rpc: "RemoteOrgWorkflow",
+    op: RemoteOrgWorkflowOperation,
+    req: RemoteOrgWorkflowRequest,
+    resp: RemoteOrgWorkflowResponse
+);
 
 pub(crate) fn auth_pairing_req(
     op: pb::RemoteAuthWorkflowOperation,
@@ -487,96 +522,184 @@ pub(crate) fn root_device_actor(root_fp: &str) -> pb::RemoteDeviceActor {
     actor
 }
 
+pub(crate) fn org_sync_read_model_req(
+    organization_id: &str,
+    requester_user_id: &str,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::SyncReadModel);
+    req.organization_id = Some(organization_id.to_owned());
+    req.requester_user_id = Some(requester_user_id.to_owned());
+    req
+}
+
+pub(crate) fn org_import_user_req(
+    organization_id: Option<&str>,
+    user_id: &str,
+    provenance: pb::IdentityPinProvenance,
+    use_cached_pin: bool,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::ImportVerifiedUser);
+    req.organization_id = organization_id.map(str::to_owned);
+    req.user_id = Some(user_id.to_owned());
+    req.provenance = provenance as i32;
+    req.use_cached_pin = use_cached_pin;
+    req
+}
+
+pub(crate) fn org_load_history_page_req(
+    organization_id: &str,
+    principal_type: &str,
+    principal_id: &str,
+    pinned_state_hash: &str,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::LoadPolicyHistoryPage);
+    req.organization_id = Some(organization_id.to_owned());
+    req.principal_type = Some(principal_type.to_owned());
+    req.principal_id = Some(principal_id.to_owned());
+    req.pinned_state_hash = Some(pinned_state_hash.to_owned());
+    req
+}
+
+pub(crate) fn org_flush_rotation_req(
+    organization_id: &str,
+    user_id: &str,
+    root_pks: (&[u8], &[u8]),
+    actor: Option<pb::RemoteDeviceActor>,
+) -> pb::RemoteOrgWorkflowRequest {
+    let mut req = org_op_req(pb::RemoteOrgWorkflowOperation::FlushPersonalOrgRotation);
+    req.organization_id = Some(organization_id.to_owned());
+    req.user_id = Some(user_id.to_owned());
+    req.root_signing_public_key = Some(root_pks.0.to_vec());
+    req.root_recovery_public_key = Some(root_pks.1.to_vec());
+    req.actor = actor;
+    req
+}
+
+fn proto_workflow_result_to_json(wf: &pb::SyncWorkflowResult) -> Option<Value> {
+    let pb::sync_workflow_result::Result::RemoteWorkflow(rw) = wf.result.as_ref()?;
+    let mut obj = json!({
+        "requestId": rw.request_id,
+        "ok": rw.ok,
+        "operation": rw.operation,
+        "error": rw.error,
+        "errorCode": rw.error_code,
+        "status": rw.status,
+        "serverMayHaveCommitted": rw.server_may_have_committed,
+        "sensitiveResultAvailable": rw.sensitive_result_available,
+    });
+    if let Some(raw) = rw.data_json.as_deref() {
+        obj["data"] = serde_json::from_str::<Value>(raw).expect("valid workflow data JSON");
+    }
+    Some(obj)
+}
+
+fn proto_effect_to_json(effect: &pb::HostEffect) -> Value {
+    match effect.effect.as_ref().expect("host effect") {
+        pb::host_effect::Effect::SendHttp(http) => {
+            let method = match http.method() {
+                pb::SyncHttpMethod::Post => "POST",
+                pb::SyncHttpMethod::Put => "PUT",
+                pb::SyncHttpMethod::Patch => "PATCH",
+                pb::SyncHttpMethod::Delete => "DELETE",
+                pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
+            };
+            let headers: Vec<Value> = http
+                .headers
+                .iter()
+                .map(|h| json!({ "name": h.name, "value": h.value }))
+                .collect();
+            json!({
+                "type": "sendHttp",
+                "requestId": http.request_id,
+                "method": method,
+                "url": http.url,
+                "headers": headers,
+                "bodyBase64": http.body.as_deref().map(encode_canonical_base64),
+            })
+        }
+        pb::host_effect::Effect::InvalidateSlices(inv) => {
+            json!({ "type": "invalidateSlices", "sliceKeys": inv.slice_keys })
+        }
+        pb::host_effect::Effect::ScheduleTimer(t) => {
+            json!({ "type": "scheduleTimer", "timerId": t.timer_id, "delayMs": t.delay_ms })
+        }
+        pb::host_effect::Effect::CancelTimer(t) => {
+            json!({ "type": "cancelTimer", "timerId": t.timer_id })
+        }
+        pb::host_effect::Effect::ConnectWebSocket(ws) => {
+            json!({ "type": "connectWebSocket", "url": ws.url })
+        }
+        pb::host_effect::Effect::SendWebSocket(ws) => match &ws.frame {
+            Some(pb::send_web_socket_effect::Frame::Text(t)) => {
+                json!({ "type": "sendWebSocket", "text": t })
+            }
+            _ => json!({ "type": "sendWebSocket" }),
+        },
+        pb::host_effect::Effect::CloseWebSocket(_) => json!({ "type": "closeWebSocket" }),
+    }
+}
+
 /// Converts a Protobuf `SyncStatus` into the JSON shape expected by legacy
 /// `deliver_json` / `drive_workflow` test harnesses still migrating to Protobuf.
 pub(crate) fn proto_status_to_test_json(status: &pb::SyncStatus) -> Value {
-    let effects: Vec<Value> = status
-        .effects
-        .iter()
-        .map(|e| match e.effect.as_ref().expect("host effect") {
-            pb::host_effect::Effect::SendHttp(http) => {
-                let method = match http.method() {
-                    pb::SyncHttpMethod::Post => "POST",
-                    pb::SyncHttpMethod::Put => "PUT",
-                    pb::SyncHttpMethod::Patch => "PATCH",
-                    pb::SyncHttpMethod::Delete => "DELETE",
-                    pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
-                };
-                let headers: Vec<Value> = http
-                    .headers
-                    .iter()
-                    .map(|h| json!({ "name": h.name, "value": h.value }))
-                    .collect();
-                let body_b64 = http.body.as_deref().map(encode_canonical_base64);
-                json!({
-                    "type": "sendHttp",
-                    "requestId": http.request_id,
-                    "method": method,
-                    "url": http.url,
-                    "headers": headers,
-                    "bodyBase64": body_b64,
-                })
-            }
-            pb::host_effect::Effect::InvalidateSlices(inv) => json!({
-                "type": "invalidateSlices",
-                "sliceKeys": inv.slice_keys,
-            }),
-            pb::host_effect::Effect::ScheduleTimer(t) => json!({
-                "type": "scheduleTimer",
-                "timerId": t.timer_id,
-                "delayMs": t.delay_ms,
-            }),
-            pb::host_effect::Effect::CancelTimer(t) => json!({
-                "type": "cancelTimer",
-                "timerId": t.timer_id,
-            }),
-            pb::host_effect::Effect::ConnectWebSocket(ws) => json!({
-                "type": "connectWebSocket",
-                "url": ws.url,
-            }),
-            pb::host_effect::Effect::SendWebSocket(ws) => match &ws.frame {
-                Some(pb::send_web_socket_effect::Frame::Text(t)) => {
-                    json!({ "type": "sendWebSocket", "text": t })
-                }
-                _ => json!({ "type": "sendWebSocket" }),
-            },
-            pb::host_effect::Effect::CloseWebSocket(_) => json!({
-                "type": "closeWebSocket",
-            }),
-        })
-        .collect();
+    let effects: Vec<Value> = status.effects.iter().map(proto_effect_to_json).collect();
     let last_wf = status
         .last_workflow_result
         .as_ref()
-        .and_then(|wf| {
-            let pb::sync_workflow_result::Result::RemoteWorkflow(rw) = wf.result.as_ref()?;
-            let mut obj = json!({
-                "requestId": rw.request_id,
-                "ok": rw.ok,
-                "operation": rw.operation,
-                "error": rw.error,
-                "errorCode": rw.error_code,
-                "status": rw.status,
-                "serverMayHaveCommitted": rw.server_may_have_committed,
-                "sensitiveResultAvailable": rw.sensitive_result_available,
-            });
-            if let Some(raw) = rw.data_json.as_deref() {
-                obj["data"] = serde_json::from_str::<Value>(raw).expect("valid workflow data JSON");
-            }
-            Some(obj)
-        })
+        .and_then(proto_workflow_result_to_json)
         .unwrap_or(Value::Null);
+    let cancelled: Vec<Value> = status
+        .cancelled_workflow_results
+        .iter()
+        .filter_map(proto_workflow_result_to_json)
+        .collect();
     let standing = match status.session_standing() {
         pb::SessionStanding::Renewing => "renewing",
         pb::SessionStanding::SignInRequired => "sign_in_required",
         pb::SessionStanding::Usable | pb::SessionStanding::Unspecified => "usable",
     };
-    json!({
-        "authenticated": status.authenticated,
-        "sessionStanding": standing,
-        "effects": effects,
-        "activeHttpRequestIds": status.active_http_request_ids,
-        "pendingHttpRequestId": status.pending_http_request_id,
-        "lastWorkflowResult": last_wf,
-    })
+    let lifecycle = match status.lifecycle() {
+        pb::SyncLifecycle::Active | pb::SyncLifecycle::Unspecified => "active",
+        pb::SyncLifecycle::LoggedOut => "logged_out",
+    };
+    let mut out = serde_json::Map::new();
+    let _ = out.insert("lifecycle".to_owned(), json!(lifecycle));
+    let _ = out.insert("authenticated".to_owned(), json!(status.authenticated));
+    let _ = out.insert("sessionStanding".to_owned(), json!(standing));
+    let _ = out.insert(
+        "primaryAttention".to_owned(),
+        json!(status.primary_attention),
+    );
+    let _ = out.insert("lastLaneErrors".to_owned(), json!(status.last_lane_errors));
+    let _ = out.insert(
+        "renewedSessionWorkflowId".to_owned(),
+        json!(status.renewed_session_workflow_id),
+    );
+    let _ = out.insert("effects".to_owned(), Value::Array(effects));
+    let _ = out.insert(
+        "activeHttpRequestIds".to_owned(),
+        json!(status.active_http_request_ids),
+    );
+    let _ = out.insert(
+        "activeForegroundWorkflowIds".to_owned(),
+        json!(status.active_foreground_workflow_ids),
+    );
+    let _ = out.insert(
+        "canStartForegroundConcurrent".to_owned(),
+        json!(status.can_start_foreground_concurrent),
+    );
+    let _ = out.insert(
+        "canStartExclusive".to_owned(),
+        json!(status.can_start_exclusive),
+    );
+    let _ = out.insert(
+        "pendingHttpRequestId".to_owned(),
+        json!(status.pending_http_request_id),
+    );
+    let _ = out.insert("lastWorkflowResult".to_owned(), last_wf);
+    let _ = out.insert(
+        "cancelledWorkflowResults".to_owned(),
+        Value::Array(cancelled),
+    );
+    Value::Object(out)
 }

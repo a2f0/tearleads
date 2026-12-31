@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
@@ -17,7 +17,7 @@ use tearleads_engine::auth::device_enrollment::decode_enrollment_keys;
 use tearleads_engine::sync::hex_lower;
 
 use crate::auth::commands_enrolled_signer::add_enrolled_user_keys;
-use crate::auth::tests_remote_auth_ops::{call_ok, first_http};
+use crate::auth::tests_remote_auth_ops::first_http;
 use crate::auth::tests_remote_org_removed_device::go_live;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
@@ -72,10 +72,6 @@ impl Install {
         .unwrap();
     }
 
-    fn call(&mut self, operation: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, operation, params)
-    }
-
     /// Removes another device of the user.
     fn remove(&mut self, server: &mut MockAuthServer, keys: &RootKeys, device_id: &str) {
         let req =
@@ -95,16 +91,18 @@ impl Install {
 
     /// Asks the enrolled device to sign a request to leave an organization.
     fn ask_to_leave(&mut self) -> Value {
-        self.call(
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "leaveOrganization",
-                "organizationId": ORG_ID,
-                "userId": TEST_USER_ID,
-                "actor": { "kind": "enrolledDevice" },
-                "nowIso": NOW_ISO,
-            }),
-        )
+        let mut req = crate::test_host::org_op_req(
+            tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::LeaveOrganization,
+        );
+        req.organization_id = Some(ORG_ID.to_owned());
+        req.user_id = Some(TEST_USER_ID.to_owned());
+        req.actor = Some(crate::test_host::enrolled_device_actor());
+        req.now_iso = Some(NOW_ISO.to_owned());
+        crate::test_host::proto_status_to_test_json(&crate::test_host::remote_org_proto(
+            &self.host,
+            &mut self.state,
+            &req,
+        ))
     }
 
     fn leave(&mut self, server: &mut MockAuthServer) -> Value {

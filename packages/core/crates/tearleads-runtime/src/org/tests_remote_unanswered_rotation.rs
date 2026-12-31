@@ -8,7 +8,7 @@ use tearleads_client::repos::device_enrollments::{
 };
 use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
     serve_request, start_sync,
@@ -70,21 +70,9 @@ impl Install {
     }
 
     pub(crate) fn start_read_model_sync(&mut self, organization_id: &str) -> u64 {
-        let started = call_ok(
-            &self.host,
-            &mut self.state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "syncReadModel",
-                "organizationId": organization_id,
-                "requesterUserId": TEST_USER_ID,
-            }),
-        );
-        started["effects"]
-            .as_array()
-            .and_then(|fx| fx.iter().find(|effect| effect["type"] == "sendHttp"))
-            .and_then(|effect| effect["requestId"].as_u64())
-            .expect("foreground read-model GET")
+        let req = crate::test_host::org_sync_read_model_req(organization_id, TEST_USER_ID);
+        let started = crate::test_host::remote_org_proto(&self.host, &mut self.state, &req);
+        crate::test_host::require_send_http_effect(&started).request_id
     }
 
     pub(crate) fn deliver_empty_root_crawl(&mut self, crawl_id: u64) -> Value {
@@ -141,19 +129,15 @@ impl Install {
     }
 
     fn start_rotation(&mut self, keys: &RootKeys) -> Value {
-        call_ok(
-            &self.host,
-            &mut self.state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "flushPersonalOrgRotation",
-                "userId": TEST_USER_ID,
-                "organizationId": "org-personal",
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "actor": { "kind": "enrolledDevice" },
-            }),
-        )
+        let (v, e) = keys.pub_bytes();
+        let req = crate::test_host::org_flush_rotation_req(
+            "org-personal",
+            TEST_USER_ID,
+            (&v, &e),
+            Some(crate::test_host::enrolled_device_actor()),
+        );
+        let status = crate::test_host::remote_org_proto(&self.host, &mut self.state, &req);
+        crate::test_host::proto_status_to_test_json(&status)
     }
 
     /// Runs the check for old keys to its end, with nothing to rotate.
