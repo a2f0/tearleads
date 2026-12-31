@@ -43,7 +43,9 @@ use crate::sync::steps::repair::step_recipient_refresh::{
 use crate::sync::steps::repair::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase,
 };
-use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
+use crate::sync::steps::repair::step_repair_parse::{
+    ContainerProjectionRef, VerifiedContainerProjectionRef,
+};
 use crate::sync::steps::repair::step_repair_people::NeededBy;
 use crate::sync::steps::repair::step_repair_staged::{
     StagedRepairCreate, StagedRepairPhase, build_stage_create_request,
@@ -216,7 +218,7 @@ pub(in crate::sync) fn collect_carried_signer_reads<P: StepPorts>(
             &deps.exec.signers_for_org(org),
         ));
         outdated.add_groups(
-            VerifiedContainerProjectionRef::from_verified(projection),
+            ContainerProjectionRef::from_wire(projection),
             deps.exec,
             &checkpoints,
         );
@@ -294,7 +296,7 @@ fn named_people<P: StepPorts>(
     let mut people = OutdatedRecipients::default();
     for projection in served_by_id.values() {
         people.add_people(
-            VerifiedContainerProjectionRef::from_verified(projection),
+            ContainerProjectionRef::from_wire(projection),
             deps.exec,
             &checkpoints,
         );

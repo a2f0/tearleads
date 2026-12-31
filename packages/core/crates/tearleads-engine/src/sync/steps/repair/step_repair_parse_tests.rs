@@ -1,5 +1,5 @@
-//! Unit tests for [`super::VerifiedContainerProjectionRef`],
-//! [`super::StageChunkBodyWire`], and [`super::parse_group_head`].
+//! Unit tests for [`super::ContainerProjectionRef`],
+//! [`super::VerifiedContainerProjectionRef`], and [`super::parse_group_head`].
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::json;
@@ -45,13 +45,14 @@ fn verified_container_projection_ref_checks_direct_write_grants_strictly_below_l
     });
 
     let view = VerifiedContainerProjectionRef::from_verified(&proj);
+    let raw = view.as_projection();
     assert_eq!(view.stale_leaf_org_id().unwrap(), "org-1");
     assert_eq!(
-        view.direct_grant_ids("user").collect::<Vec<_>>(),
+        raw.direct_grant_ids("user").collect::<Vec<_>>(),
         vec!["carol"]
     );
     assert_eq!(
-        view.direct_grant_ids("group").collect::<Vec<_>>(),
+        raw.direct_grant_ids("group").collect::<Vec<_>>(),
         vec!["team-2"]
     );
 
@@ -67,12 +68,18 @@ fn verified_container_projection_ref_checks_direct_write_grants_strictly_below_l
     assert!(!view.has_direct_write_grant_below("ctr-root", "team-1"));
     assert!(!view.has_direct_write_grant_below("ctr-missing", "carol"));
 
-    let mut visited_depths = Vec::new();
-    view.for_each_prefix_below("ctr-root", |prefix| {
-        let len = prefix.as_value()["path"].as_array().unwrap().len();
-        visited_depths.push(len);
-    });
-    assert_eq!(visited_depths, vec![2, 3]);
+    let depths = |level_id| {
+        let mut out = Vec::new();
+        view.for_each_prefix_below(level_id, |prefix| {
+            out.push(prefix.as_value()["path"].as_array().unwrap().len());
+        });
+        out
+    };
+    assert_eq!(depths("ctr-root"), vec![2, 3]);
+    // Leaf level has no prefixes strictly below it.
+    assert_eq!(depths("ctr-leaf"), Vec::<usize>::new());
+    // Missing level falls back to visiting the full path once.
+    assert_eq!(depths("ctr-missing"), vec![3]);
 }
 
 #[test]

@@ -14,8 +14,9 @@ use crate::sync::runner::executor_principals::{
     StagedGroupPolicyWarmup, commit_warmed_group_policies,
 };
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
-use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
-pub(in crate::sync) use crate::sync::steps::repair::step_repair_parse::parse_group_head;
+use crate::sync::steps::repair::step_repair_parse::{
+    ContainerProjectionRef, VerifiedContainerProjectionRef, parse_group_head,
+};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::transport::verified_read::{MAX_VERIFIED_READ_RESTARTS, as_contradiction};
 use crate::sync::trust::held_people::HeldPeople;
@@ -30,24 +31,30 @@ const MAX_ROUNDS_OF_UNREAD: u8 = 4;
 
 #[inline(never)]
 fn recipient_key(recipient: &Recipient) -> String {
-    match recipient {
-        Recipient::User(id) => format!("u:{id}"),
-        Recipient::Group(id) => format!("g:{id}"),
-        Recipient::CitedGroup(head) => format!(
-            "c:{}:{}:{}:{}:{}:{}:{}:{}:{}",
-            head.principal_type.len(),
-            head.principal_type,
-            head.principal_id.len(),
-            head.principal_id,
-            head.version,
-            head.key_epoch,
-            head.key_fingerprint.len(),
-            head.key_fingerprint,
-            head.state_hash
-        ),
-        Recipient::Organization(id) => format!("o:{id}"),
-        Recipient::Folder(id) => format!("f:{id}"),
-    }
+    let (prefix, id) = match recipient {
+        Recipient::User(id) => ("u:", id.as_str()),
+        Recipient::Group(id) => ("g:", id.as_str()),
+        Recipient::Organization(id) => ("o:", id.as_str()),
+        Recipient::Folder(id) => ("f:", id.as_str()),
+        Recipient::CitedGroup(head) => {
+            return format!(
+                "c:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                head.principal_type.len(),
+                head.principal_type,
+                head.principal_id.len(),
+                head.principal_id,
+                head.version,
+                head.key_epoch,
+                head.key_fingerprint.len(),
+                head.key_fingerprint,
+                head.state_hash
+            );
+        }
+    };
+    let mut out = String::with_capacity(prefix.len() + id.len());
+    out.push_str(prefix);
+    out.push_str(id);
+    out
 }
 
 /// How often an operation has read each user and group again. It stops after a
@@ -106,20 +113,19 @@ impl OutdatedRecipients {
         projection: VerifiedContainerProjectionRef<'_>,
     ) -> Result<Self, SyncError> {
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
-        let mut outdated = Self::for_org(projection.organization_id());
-        outdated.add_groups(projection, deps.exec, &checkpoints);
-        outdated.add_people(projection, deps.exec, &checkpoints);
+        let raw = projection.as_projection();
+        let mut outdated = Self::for_org(raw.organization_id());
+        outdated.add_groups(raw, deps.exec, &checkpoints);
+        outdated.add_people(raw, deps.exec, &checkpoints);
         Ok(outdated)
     }
 
     /// Everybody whom the verified folder of `projection` is shared with directly.
     pub(in crate::sync) fn people_of(projection: VerifiedContainerProjectionRef<'_>) -> Self {
-        let mut everybody = Self::for_org(projection.organization_id());
-        for id in projection
-            .direct_grant_ids("user")
-            .filter(|id| !id.is_empty())
-        {
-            let named = projection.named_devices_for(id).map(str::to_owned);
+        let raw = projection.as_projection();
+        let mut everybody = Self::for_org(raw.organization_id());
+        for id in raw.direct_grant_ids("user").filter(|id| !id.is_empty()) {
+            let named = raw.named_devices_for(id).map(str::to_owned);
             everybody.add_person(id, Vec::from_iter(named));
         }
         everybody
@@ -134,10 +140,11 @@ impl OutdatedRecipients {
 
     /// Adds the people whom the container of `projection` is shared with directly, if the
     /// executor holds no state of them or an older one than it has verified, or if it has
-    /// not seen the devices that the container names. The container has to be verified.
+    /// not seen the devices that the container names. Callers passing an unverified batch
+    /// projection must verify its signatures and checkpoints before accepting refreshed keys.
     pub(in crate::sync) fn add_people(
         &mut self,
-        projection: VerifiedContainerProjectionRef<'_>,
+        projection: ContainerProjectionRef<'_>,
         exec: &DefaultSyncLaneExecutor,
         checkpoints: &RecipientCheckpoints,
     ) {
@@ -165,7 +172,7 @@ impl OutdatedRecipients {
     /// executor holds an older state of than it has verified.
     pub(in crate::sync) fn add_groups(
         &mut self,
-        projection: VerifiedContainerProjectionRef<'_>,
+        projection: ContainerProjectionRef<'_>,
         exec: &DefaultSyncLaneExecutor,
         checkpoints: &RecipientCheckpoints,
     ) {

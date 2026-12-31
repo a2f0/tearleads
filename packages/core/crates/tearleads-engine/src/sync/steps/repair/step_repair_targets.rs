@@ -156,6 +156,7 @@ pub(in crate::sync) fn has_outdated_folders<P: StepPorts>(
 ///
 /// Group grants are intentionally excluded because group removal does not change
 /// the folder manifest, so cached group policies may be stale.
+#[inline(never)]
 pub(in crate::sync) fn has_write_grant_below(
     exec: &crate::sync::runner::executor::DefaultSyncLaneExecutor,
     target_proj: VerifiedContainerProjectionRef<'_>,
@@ -183,6 +184,7 @@ pub(in crate::sync) fn is_possible_write_refusal(
 /// it through [`rekey_error`]. `ContainerKekTargetUnreachable` stays
 /// [`RepairStepError::Other`] because missing KEK unwrap material is not a
 /// write-access refusal.
+#[inline(never)]
 pub(in crate::sync) fn classify_rekey_error(
     exec: &crate::sync::runner::executor::DefaultSyncLaneExecutor,
     target_proj: VerifiedContainerProjectionRef<'_>,

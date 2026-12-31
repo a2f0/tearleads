@@ -363,7 +363,7 @@ impl RepairDocumentAncestorsStep {
         let checkpoints = RecipientCheckpoints::load(deps.storage)?;
         let proj = target.projection_ref();
         proj.for_each_prefix_below(&level.id, |p| {
-            outdated.add_people(p, deps.exec, &checkpoints);
+            outdated.add_people(p.as_projection(), deps.exec, &checkpoints);
         });
         Ok(())
     }

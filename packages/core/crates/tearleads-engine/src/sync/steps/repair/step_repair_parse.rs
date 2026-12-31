@@ -11,23 +11,19 @@ use crate::sync::runner::executor::projection_org_id;
 use crate::sync::trust::named_identity::named_devices;
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 
-/// Borrowed view over a verified container writer projection (or path prefix)
-/// consumed by ancestor KEK repair and recipient refresh helpers.
+/// Neutral borrowed view over a container writer projection JSON object used
+/// before or after signature verification (for grant/org inspection and
+/// recipient refresh collection).
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::sync) struct VerifiedContainerProjectionRef<'a>(&'a Value);
+pub(in crate::sync) struct ContainerProjectionRef<'a>(&'a Value);
 
-impl<'a> VerifiedContainerProjectionRef<'a> {
-    /// Wraps an already-verified container projection JSON object.
+impl<'a> ContainerProjectionRef<'a> {
+    /// Wraps a decoded container projection JSON object that may not yet have
+    /// completed signature and checkpoint verification.
     #[must_use]
-    pub(in crate::sync) const fn from_verified(projection: &'a Value) -> Self {
+    pub(in crate::sync) const fn from_wire(projection: &'a Value) -> Self {
         Self(projection)
-    }
-
-    /// Returns the underlying projection JSON for downstream verification or planning helpers.
-    #[must_use]
-    pub(in crate::sync) const fn as_value(self) -> &'a Value {
-        self.0
     }
 
     /// Resolves the projection's organization ID (`organizationId` or leaf `state.organizationId`).
@@ -40,22 +36,6 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
     #[must_use]
     pub(in crate::sync) fn top_organization_id(self) -> Option<&'a str> {
         self.0.get("organizationId").and_then(Value::as_str)
-    }
-
-    /// Extracts the required signed `organizationId` from the leaf `path` state.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Protocol`] if the leaf signed state or `organizationId` is missing.
-    pub(in crate::sync) fn stale_leaf_org_id(self) -> Result<&'a str, SyncError> {
-        let leaf_state = self
-            .0
-            .get("path")
-            .and_then(Value::as_array)
-            .and_then(|path| path.last()?.get("state"))
-            .ok_or_else(|| {
-                SyncError::protocol("stale container projection missing signed state")
-            })?;
-        req_field(leaf_state, "organizationId", "stale container state")
     }
 
     /// Yields direct-grant subject IDs matching `subject_type` on the leaf container state.
@@ -73,10 +53,59 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
     pub(in crate::sync) fn named_devices_for(self, user_id: &str) -> Option<&'a str> {
         named_devices(self.0, user_id)
     }
+}
+
+/// Borrowed view over a verified container writer projection (or path prefix)
+/// consumed by ancestor KEK repair and recipient refresh helpers.
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::sync) struct VerifiedContainerProjectionRef<'a>(ContainerProjectionRef<'a>);
+
+impl<'a> VerifiedContainerProjectionRef<'a> {
+    /// Wraps an already-verified container projection JSON object.
+    #[must_use]
+    pub(in crate::sync) const fn from_verified(projection: &'a Value) -> Self {
+        Self(ContainerProjectionRef::from_wire(projection))
+    }
+
+    /// Borrows this verified projection as a neutral [`ContainerProjectionRef`] for shared
+    /// grant/org inspection helpers.
+    #[must_use]
+    pub(in crate::sync) const fn as_projection(self) -> ContainerProjectionRef<'a> {
+        self.0
+    }
+
+    /// Returns the underlying projection JSON for downstream verification or planning helpers.
+    #[must_use]
+    pub(in crate::sync) const fn as_value(self) -> &'a Value {
+        self.0.0
+    }
+
+    /// Resolves the projection's organization ID (`organizationId` or leaf `state.organizationId`).
+    #[must_use]
+    pub(in crate::sync) fn organization_id(self) -> Option<&'a str> {
+        self.0.organization_id()
+    }
+
+    /// Extracts the required signed `organizationId` from the leaf `path` state.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if the leaf signed state or `organizationId` is missing.
+    pub(in crate::sync) fn stale_leaf_org_id(self) -> Result<&'a str, SyncError> {
+        let leaf_state = self
+            .as_value()
+            .get("path")
+            .and_then(Value::as_array)
+            .and_then(|path| path.last()?.get("state"))
+            .ok_or_else(|| {
+                SyncError::protocol("stale container projection missing signed state")
+            })?;
+        req_field(leaf_state, "organizationId", "stale container state")
+    }
 
     /// Yields container IDs along the verified projection path from root to leaf.
     pub(in crate::sync) fn container_ids(self) -> impl Iterator<Item = &'a str> {
-        path_states(self.0).filter_map(container_id)
+        path_states(self.as_value()).filter_map(container_id)
     }
 
     /// Returns whether `author` holds a direct `write` or `admin` user grant on any
@@ -87,7 +116,7 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
         stale_level_id: &str,
         author: &str,
     ) -> bool {
-        let Some(path) = self.0.get("path").and_then(Value::as_array) else {
+        let Some(path) = self.as_value().get("path").and_then(Value::as_array) else {
             return false;
         };
         let Some(pos) = path.iter().position(|bundle| {
@@ -100,18 +129,19 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
     }
 
     /// Visits each synthetic `{ "path": prefix }` projection strictly below `level_id`.
+    /// When `level_id` is absent from `path`, falls back to visiting the full path once.
     pub(in crate::sync) fn for_each_prefix_below(
         self,
         level_id: &str,
         mut visit: impl FnMut(VerifiedContainerProjectionRef<'_>),
     ) {
-        let levels = self
-            .0
+        let raw = self.as_value();
+        let levels = raw
             .get("path")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         let is_level = |state: &Value| container_id(state) == Some(level_id);
-        let pos = path_states(self.0).position(is_level);
+        let pos = path_states(raw).position(is_level);
         for depth in pos.map_or(levels.len(), |at| at + 2)..=levels.len() {
             let path = levels.get(..depth).unwrap_or(levels);
             let folder = crate::json_obj! { "path": path };
