@@ -11,13 +11,6 @@ import type { EngineWasmSyncMethods } from "../engine-wasm/engineWasmSyncTypes";
 import type { EngineWasmBlobEncryption } from "../engine-wasm/engineWasmTypes";
 import { RpcResponseSchema } from "../generated/tearleads/core/v1/rpc_pb";
 import { createEngineSystemServiceClient } from "../generated/tearleads/engine/v1/system_client";
-import { tryUnwrapRpcPayload } from "../rpcWire";
-import type { CoreWasmTransport } from "../transport";
-import {
-  createNativeSyncMethods,
-  type NativeSyncDriverConfig,
-  type NativeSyncEnableResult,
-} from "./nativeEngineSync";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
@@ -25,7 +18,14 @@ import {
   nativeSlicePtr,
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
-} from "./nativeLibrary";
+} from "../nativeLibrary";
+import { tryUnwrapRpcPayload } from "../rpcWire";
+import type { CoreWasmTransport } from "../transport";
+import {
+  createNativeSyncMethods,
+  type NativeSyncDriverConfig,
+  type NativeSyncEnableResult,
+} from "./nativeEngineSync";
 
 export type { NativeSyncDriverConfig, NativeSyncEnableResult };
 

@@ -54,13 +54,6 @@ export {
   nativeKeychainSet,
 } from "./native/nativeKeychain";
 export {
-  isNativeLibraryAvailable,
-  NATIVE_LIBRARY_PATH_ENV,
-  nativeLibraryFileName,
-  resolveNativeLibraryPath,
-  setNativeLibraryPath,
-} from "./native/nativeLibrary";
-export {
   type NativePersistentDatabaseOptions,
   type NativeSqlArrayRow,
   type NativeSqlBind,
@@ -74,3 +67,10 @@ export {
   openNativeMemoryDatabase,
   openNativePersistentDatabase,
 } from "./native/nativeSqlite";
+export {
+  isNativeLibraryAvailable,
+  NATIVE_LIBRARY_PATH_ENV,
+  nativeLibraryFileName,
+  resolveNativeLibraryPath,
+  setNativeLibraryPath,
+} from "./nativeLibrary";

@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nativeLibraryFileName } from "./nativeLibrary";
+import {
+  NATIVE_LIBRARY_PATH_ENV,
+  nativeLibraryFileName,
+} from "./nativeLibrary";
 
 describe("nativeLibrary resolution", () => {
   test("returns the platform-specific native library file name", () => {
@@ -63,5 +69,47 @@ describe("nativeLibrary resolution", () => {
     ]);
     expect(stderr).toBe("");
     expect(exitCode).toBe(0);
+  });
+
+  test("resolves ../pkg/native/<lib> when bundled to <app>/bun/index.js like packaged Electrobun", async () => {
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), "core-native-bundle-")),
+    );
+    try {
+      const entryPath = join(root, "entry.ts");
+      const nativeEntryUrl = new URL("./native.ts", import.meta.url);
+      writeFileSync(
+        entryPath,
+        `import { resolveNativeLibraryPath } from ${JSON.stringify(fileURLToPath(nativeEntryUrl))};\nconsole.log(resolveNativeLibraryPath());\n`,
+        "utf8",
+      );
+      const outDir = join(root, "app", "bun");
+      const build = await Bun.build({
+        entrypoints: [entryPath],
+        outdir: outDir,
+        naming: "index.js",
+        target: "bun",
+      });
+      expect(build.success).toBe(true);
+      const env = { ...process.env };
+      delete env[NATIVE_LIBRARY_PATH_ENV];
+      const child = Bun.spawn([process.execPath, join(outDir, "index.js")], {
+        env,
+        stderr: "pipe",
+        stdout: "pipe",
+      });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(stderr).toBe("");
+      expect(exitCode).toBe(0);
+      expect(stdout.trim()).toBe(
+        join(root, "app", "pkg", "native", nativeLibraryFileName()),
+      );
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
   });
 });

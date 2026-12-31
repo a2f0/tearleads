@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import {
   EXPECTED_NATIVE_ABI_VERSION,
   NATIVE_SYMBOLS,
-} from "../generatedNativeAbi";
+} from "./generatedNativeAbi";
 
 const UTF8_DECODER = new TextDecoder();
 
@@ -35,8 +35,11 @@ export function resolveNativeLibraryPath(): string {
   if (envOverride) {
     return envOverride;
   }
+  // Must stay directly under packages/core/src/ (one level beneath pkg/native/)
+  // so packaged Electrobun bundles at Resources/app/bun/index.js also resolve
+  // ../pkg/native/<lib> to Resources/app/pkg/native/<lib>.
   return fileURLToPath(
-    new URL(`../../pkg/native/${nativeLibraryFileName()}`, import.meta.url),
+    new URL(`../pkg/native/${nativeLibraryFileName()}`, import.meta.url),
   );
 }
 

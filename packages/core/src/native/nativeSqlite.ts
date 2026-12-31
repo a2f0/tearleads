@@ -5,7 +5,7 @@ import {
   type NativeLibrary,
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
-} from "./nativeLibrary";
+} from "../nativeLibrary";
 
 const UTF8_ENCODER = new TextEncoder();
 const SQLITE_KEY_BYTES = 32;

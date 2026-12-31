@@ -303,7 +303,7 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
   test("native RPC errors surface as NativeCoreError with kind='rpc' and install fails closed when library load fails", async () => {
     const nativePath = fileURLToPath(new URL("../native.ts", import.meta.url));
     const nativeLibraryPath = fileURLToPath(
-      new URL("./nativeLibrary.ts", import.meta.url),
+      new URL("../nativeLibrary.ts", import.meta.url),
     );
     const child = Bun.spawn(
       [

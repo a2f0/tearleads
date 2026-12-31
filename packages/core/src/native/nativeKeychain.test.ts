@@ -34,7 +34,7 @@ describe("@tearleads/core/native OS keychain", () => {
   test("classifies locked, unavailable, empty-envelope errors and preserves round-trip semantics", async () => {
     const nativePath = fileURLToPath(new URL("../native.ts", import.meta.url));
     const nativeLibraryPath = fileURLToPath(
-      new URL("./nativeLibrary.ts", import.meta.url),
+      new URL("../nativeLibrary.ts", import.meta.url),
     );
     const child = Bun.spawn(
       [

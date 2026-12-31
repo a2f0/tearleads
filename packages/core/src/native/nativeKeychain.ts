@@ -6,7 +6,7 @@ import {
   nativeSlicePtr,
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
-} from "./nativeLibrary";
+} from "../nativeLibrary";
 
 const UTF8_ENCODER = new TextEncoder();
 

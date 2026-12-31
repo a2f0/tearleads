@@ -1,6 +1,5 @@
 import { type Pointer, ptr } from "bun:ffi";
 import * as wasmEntry from "@tearleads/core/wasm";
-import type { CoreWasmTransport } from "../transport";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
@@ -8,7 +7,8 @@ import {
   nativeSlicePtr,
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
-} from "./nativeLibrary";
+} from "../nativeLibrary";
+import type { CoreWasmTransport } from "../transport";
 
 export type NativeCoreErrorKind = "rpc" | "invalid" | "unavailable" | "panic";
 

@@ -5,7 +5,7 @@ import {
   nativeSlicePtr,
   parseNativeErrorEnvelope,
   takeNativeOutputBytes,
-} from "./nativeLibrary";
+} from "../nativeLibrary";
 
 const UTF8_ENCODER = new TextEncoder();
 const MAX_NATIVE_SYNC_POLL_TIMEOUT_MS = 30_000;
