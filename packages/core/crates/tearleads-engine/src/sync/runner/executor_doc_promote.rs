@@ -290,7 +290,7 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
     })
 }
 
-/// Parameters for [`promote_local_document_in_container`].
+/// Parameters for [`DefaultSyncLaneExecutor::promote_local_document_in_container`].
 #[derive(Clone, Copy)]
 pub(in crate::sync) struct PromoteLocalDocumentInput<'a> {
     pub(in crate::sync) app_kind: &'a str,
