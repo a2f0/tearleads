@@ -27,7 +27,10 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, validate_path_segment};
 
 use super::SeedError;
-use super::resilience::{fetch_container_projection_warming, normalize_policy_commit_error};
+use super::resilience::{
+    fetch_container_projection_warming_into, normalize_policy_commit_error,
+    warm_projection_signers, with_warmed_signers,
+};
 use super::roster::{
     RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport, admit_member_to_roster,
 };
@@ -366,17 +369,26 @@ where
         access_level: access.as_str(),
     };
     let mut repaired_kek_ids = StringSet::new();
+    let mut warmed_signers = None;
     for attempt in 0..=MAX_SHARE_STALE_CONFLICTS {
         if projection_already_grants_user(folder_projection, &recipient.user_id, access) {
             return Ok(false);
         }
+        warm_projection_signers(
+            lane.storage,
+            lane.client,
+            folder_projection,
+            &effective_ctx,
+            &mut warmed_signers,
+        )?;
+        let iter_ctx = with_warmed_signers(&effective_ctx, warmed_signers.as_ref());
         match share_container(
             lane,
             folder_id,
             folder_projection.clone(),
             &share_recipient,
             None,
-            &effective_ctx,
+            &iter_ctx,
             known_keks,
         ) {
             Ok(_) => return Ok(true),
@@ -388,28 +400,31 @@ where
                 let stale_proj = if stale_cid == folder_id {
                     folder_projection.clone()
                 } else {
-                    fetch_container_projection_warming(
+                    fetch_container_projection_warming_into(
                         lane.storage,
                         lane.client,
                         lane.held_citations,
                         &stale_cid,
                         &effective_ctx,
+                        &mut warmed_signers,
                     )?
                     .into_value()
                 };
+                let rekey_ctx = with_warmed_signers(&effective_ctx, warmed_signers.as_ref());
                 let _ = rekey_container(
                     lane,
                     ContainerProjectionWire::from_wire(&stale_proj),
                     None,
-                    &effective_ctx,
+                    &rekey_ctx,
                     known_keks,
                 )?;
-                *folder_projection = fetch_container_projection_warming(
+                *folder_projection = fetch_container_projection_warming_into(
                     lane.storage,
                     lane.client,
                     lane.held_citations,
                     folder_id,
                     &effective_ctx,
+                    &mut warmed_signers,
                 )?
                 .into_value();
             }
@@ -424,12 +439,13 @@ where
                     )
                     && attempt < MAX_SHARE_STALE_CONFLICTS =>
             {
-                *folder_projection = fetch_container_projection_warming(
+                *folder_projection = fetch_container_projection_warming_into(
                     lane.storage,
                     lane.client,
                     lane.held_citations,
                     folder_id,
                     &effective_ctx,
+                    &mut warmed_signers,
                 )?
                 .into_value();
             }

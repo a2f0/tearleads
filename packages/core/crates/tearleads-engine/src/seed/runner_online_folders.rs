@@ -427,7 +427,7 @@ where
         )?;
         return Ok(Some((folder_id, proj.into_value())));
     }
-    let parent_proj = input
+    let mut parent_proj = input
         .container_projections
         .get(parent_id)
         .cloned()
@@ -438,9 +438,9 @@ where
         })?;
     let display_name = unique_child_folder_name(storage, parent_id, &folder.name)?;
     let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
-    let proj = match create_or_fetch_named_container(
+    let outcome = create_or_fetch_named_container(
         &mut lane,
-        parent_proj,
+        &mut parent_proj,
         &NamedContainerTarget {
             container_id: &folder_id,
             system_slot: None,
@@ -451,7 +451,14 @@ where
         },
         &effective_ctx,
         &mut input.known_keks,
-    )? {
+    )?;
+    let _ = input
+        .container_projections
+        .insert(parent_id.to_owned(), parent_proj.clone());
+    if parent_id == input.root_id {
+        input.root_projection = parent_proj;
+    }
+    let proj = match outcome {
         NamedContainerOutcome::Created(p) => {
             report.folders_created += 1;
             p

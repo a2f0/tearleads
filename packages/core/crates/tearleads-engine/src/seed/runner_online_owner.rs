@@ -40,7 +40,7 @@ use super::owner_merge::{
     OwnerMergeAuthor, OwnerOnlinePersistMeta, apply_owner_merge_to_loro_doc,
     persist_owner_merge_online,
 };
-use super::resilience::fetch_document_projection_warming;
+use super::resilience::{fetch_document_projection_warming_into, with_warmed_signers};
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::resume_existing_doc_vacant_attachments;
 use super::runner_online_docs::seed_one_document_online;
@@ -189,7 +189,7 @@ where
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
-    let (doc_projection, pulled) = pull_owner_remote_updates(
+    let (doc_projection, warmed_signers, pulled) = pull_owner_remote_updates(
         storage,
         sync_client,
         crypto,
@@ -227,6 +227,7 @@ where
             document_id,
             contacts_container_id,
             doc_projection,
+            warmed_signers.as_ref(),
             &recon.doc,
             recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
             peer_id,
@@ -352,6 +353,7 @@ fn push_and_persist_owner_merge_online<S, H, C, R, K>(
     document_id: &str,
     contacts_container_id: &str,
     doc_projection: serde_json::Value,
+    warmed_signers: Option<&crate::sync::WriterKeyMap>,
     doc: &loro::LoroDoc,
     expected_rev: Option<&str>,
     peer_id: u64,
@@ -373,13 +375,14 @@ where
     let base_frontier =
         build_frontier_from_doc_projection(document_id, &doc_projection, Some(end_vv.clone()))?;
     let mut ports = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    let effective_ctx = with_warmed_signers(&input.mutation_ctx, warmed_signers);
     let doc_id = DocumentId::new(document_id);
     let spec = StaleHealPushSpec::new("documents", local_id, doc_id, &base_frontier);
     let pushed = push_queued_document_updates_with_heal(
         &mut ports,
         &spec,
         doc_projection,
-        &input.mutation_ctx,
+        &effective_ctx,
         &mut input.known_keks,
     )?;
     let had_remote_updates = match pushed {
@@ -445,7 +448,13 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-fn pull_owner_remote_updates<S, H, C, R, K>(
+fn pull_owner_remote_updates<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -454,21 +463,24 @@ fn pull_owner_remote_updates<S, H, C, R, K>(
     local_id: &str,
     document_id: &str,
     input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<(serde_json::Value, PulledDocSummary), SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let doc_projection = fetch_document_projection_warming(
+) -> Result<
+    (
+        serde_json::Value,
+        Option<crate::sync::WriterKeyMap>,
+        PulledDocSummary,
+    ),
+    SeedError,
+> {
+    let mut warmed = None;
+    let doc_projection = fetch_document_projection_warming_into(
         storage,
         sync_client,
         held_citations,
         document_id,
         &input.mutation_ctx,
+        &mut warmed,
     )?;
+    let effective_ctx = with_warmed_signers(&input.mutation_ctx, warmed.as_ref());
     let pulled = pull_and_apply_verified_doc_pages(
         storage,
         sync_client,
@@ -481,8 +493,8 @@ where
             extra_container_projection: None,
             doc_projection: &doc_projection,
         },
-        &input.mutation_ctx,
+        &effective_ctx,
         &mut input.known_keks,
     )?;
-    Ok((doc_projection, pulled))
+    Ok((doc_projection, warmed, pulled))
 }

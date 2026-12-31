@@ -66,9 +66,9 @@ pub(super) fn ensure_system_container_online<
         )?;
         return Ok(existing_id.clone());
     }
-    let proj = match create_or_fetch_named_container(
+    let outcome = create_or_fetch_named_container(
         lane,
-        input.root_projection.clone(),
+        &mut input.root_projection,
         &NamedContainerTarget {
             container_id: spec.deterministic_id,
             system_slot: Some(spec.system_slot),
@@ -76,7 +76,11 @@ pub(super) fn ensure_system_container_online<
         },
         &input.mutation_ctx,
         &mut input.known_keks,
-    )? {
+    )?;
+    let _ = input
+        .container_projections
+        .insert(input.root_id.to_owned(), input.root_projection.clone());
+    let proj = match outcome {
         NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
         NamedContainerOutcome::MovedElsewhere(_) => {
             return Err(SeedError::InvalidSpec(format!(

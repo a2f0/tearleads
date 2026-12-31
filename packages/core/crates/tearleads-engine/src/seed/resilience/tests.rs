@@ -46,7 +46,7 @@ use super::create::{
 };
 use super::{
     Seed409Class, classify_seed_create_409, fetch_container_projection_warming,
-    fetch_document_projection_warming, normalize_policy_commit_error,
+    fetch_document_projection_warming_into, normalize_policy_commit_error,
     warm_missing_update_device_signers,
 };
 
@@ -63,7 +63,12 @@ fn http_409(code: Option<&str>, body: Option<Value>) -> HttpStatusError {
     }
 }
 
-fn build_test_note(local_id: &str, key: &str, text: &str, actor: &UserActor) -> BuiltSeedDocument {
+pub(super) fn build_test_note(
+    local_id: &str,
+    key: &str,
+    text: &str,
+    actor: &UserActor,
+) -> BuiltSeedDocument {
     let spec = SeedDocument {
         id: None,
         key: key.to_owned(),
@@ -176,14 +181,17 @@ fn classify_seed_create_409_and_normalize_policy_commit_error_distinguish_all_40
             ancestor_rekeys_required: false
         }
     );
-    assert_eq!(
-        classify_seed_create_409(&http_409(Some("principal_policy_stale"), None), false),
-        Seed409Class::OuterPolicyOrUserStale
-    );
-    assert_eq!(
-        classify_seed_create_409(&http_409(Some("user_key_epoch_stale"), None), false),
-        Seed409Class::OuterPolicyOrUserStale
-    );
+    for code in [
+        "principal_policy_stale",
+        "user_key_epoch_stale",
+        "container_unavailable",
+        "container_path_too_deep",
+    ] {
+        assert_eq!(
+            classify_seed_create_409(&http_409(Some(code), None), true),
+            Seed409Class::Propagate
+        );
+    }
     let slot_taken = http_409(
         None,
         Some(json!({
@@ -199,10 +207,17 @@ fn classify_seed_create_409_and_normalize_policy_commit_error_distinguish_all_40
         classify_seed_create_409(&slot_taken, false),
         Seed409Class::AlreadyExists
     );
-    assert_eq!(
-        classify_seed_create_409(&http_409(Some("conflict"), None), true),
-        Seed409Class::AlreadyExists
-    );
+    for code in [
+        None,
+        Some("container_manifest_already_exists"),
+        Some("document_manifest_already_exists"),
+        Some("conflict"),
+    ] {
+        assert_eq!(
+            classify_seed_create_409(&http_409(code, None), true),
+            Seed409Class::AlreadyExists
+        );
+    }
 
     // Codeless 409 on policy commit becomes `principal_policy_stale`, preserving body.
     let codeless = SyncError::HttpStatus(Box::new(http_409(
@@ -332,9 +347,15 @@ fn assert_unpinned_warming_fails_closed(
     let err = fetch_container_projection_warming(&mut db, &mut client, &mut held, "ctr-root", ctx)
         .unwrap_err();
     assert!(is_missing_projection_signer(&err), "got {err:?}");
-    let doc_err =
-        fetch_document_projection_warming(&mut db, &mut client, &mut held, "doc-dev2", ctx)
-            .unwrap_err();
+    let doc_err = fetch_document_projection_warming_into(
+        &mut db,
+        &mut client,
+        &mut held,
+        "doc-dev2",
+        ctx,
+        &mut None,
+    )
+    .unwrap_err();
     assert!(is_missing_projection_signer(&doc_err), "got {doc_err:?}");
     let mut warmed_slot = None;
     let parsed_resp = parse_document_sync_response(&world.sync_page_body, "doc-dev2", 1).unwrap();
@@ -425,9 +446,15 @@ fn warming_helpers_verify_enrolled_device_signers_and_reject_unpinned_or_forged_
         fetch_container_projection_warming(&mut db_ok, &mut client, &mut held, "ctr-root", &ctx)
             .unwrap();
     assert_eq!(ctr.as_value()["containerId"], "ctr-root");
-    let verified_doc =
-        fetch_document_projection_warming(&mut db_ok, &mut client, &mut held, "doc-dev2", &ctx)
-            .unwrap();
+    let verified_doc = fetch_document_projection_warming_into(
+        &mut db_ok,
+        &mut client,
+        &mut held,
+        "doc-dev2",
+        &ctx,
+        &mut None,
+    )
+    .unwrap();
     let mut known_keks = StringMap::from([(
         world.root_plan.container_key_epoch_id.clone(),
         world.root_plan.container_kek.clone(),
@@ -524,21 +551,24 @@ fn create_seeded_document_retries_stale_409_and_propagates_outer_policy_409() {
     assert_eq!(*post_count.borrow(), 2);
     assert_eq!(*proj_queries.borrow(), 1);
 
-    // Outer policy staleness (`principal_policy_stale`) propagates instead of returning AlreadyExists.
-    *fail_code.borrow_mut() = Some("principal_policy_stale");
-    let err = create_seeded_document_with_recovery(
-        &mut lane,
-        "ctr-root",
-        root_plan.writer_projection.clone(),
-        &target,
-        &ctx,
-        &mut known_keks,
-    )
-    .err()
-    .expect("principal_policy_stale must propagate as error");
-    assert!(matches!(
-        err,
-        SeedError::Sync(SyncError::HttpStatus(ref h))
-            if h.status == 409 && h.code.as_deref() == Some("principal_policy_stale")
-    ));
+    // Outer policy staleness and permanent coded 409s propagate unchanged instead of
+    // entering existing-document recovery.
+    for code in ["principal_policy_stale", "container_unavailable"] {
+        *fail_code.borrow_mut() = Some(code);
+        let err = create_seeded_document_with_recovery(
+            &mut lane,
+            "ctr-root",
+            root_plan.writer_projection.clone(),
+            &target,
+            &ctx,
+            &mut known_keks,
+        )
+        .err()
+        .expect("coded 409 must propagate as error");
+        assert!(matches!(
+            err,
+            SeedError::Sync(SyncError::HttpStatus(ref h))
+                if h.status == 409 && h.code.as_deref() == Some(code)
+        ));
+    }
 }

@@ -108,9 +108,10 @@ where
         )?;
         return Ok(proj);
     }
+    let mut parent_proj = parent_projection.clone();
     let proj = match create_or_fetch_named_container(
         &mut lane,
-        parent_projection.clone(),
+        &mut parent_proj,
         &NamedContainerTarget {
             container_id: folder_id,
             system_slot: None,

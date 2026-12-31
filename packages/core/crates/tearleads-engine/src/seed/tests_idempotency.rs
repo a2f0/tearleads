@@ -184,7 +184,11 @@ pub(super) fn updated_projection_from_mutation(
         "previousManifestHash": prev_leaf["manifestHash"],
         "eventHash": ack["eventHash"],
         "parentContainerId": parent_src["parentContainerId"],
-        "parentManifestHash": parent_src["parentManifestHash"],
+        "parentManifestHash": if body["parentManifestHash"].is_string() {
+            &body["parentManifestHash"]
+        } else {
+            &parent_src["parentManifestHash"]
+        },
         "metadataDocumentId": prev_state["metadataDocumentId"],
         "systemSlot": prev_state["systemSlot"],
         "containerKeyEpochId": kek_src["containerKeyEpochId"],

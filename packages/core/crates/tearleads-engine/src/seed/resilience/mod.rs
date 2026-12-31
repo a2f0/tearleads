@@ -17,7 +17,6 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::subsystems::identity::USER_KEY_EPOCH_STALE_ERROR_CODE;
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::document_stale_heal::query_single_document_projection;
@@ -25,9 +24,9 @@ use crate::sync::document_sync_wire::DocumentSyncUpdateWire;
 use crate::sync::error::HttpStatusError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
-    ContainerMutationContext, DocumentProjectionWire, VerifiedWriterProjection,
-    query_single_container_projection,
+    CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MANIFEST_ALREADY_EXISTS,
+    CODE_CONTAINER_MUTATION_STATE_STALE, ContainerMutationContext, DocumentProjectionWire,
+    VerifiedWriterProjection, query_single_container_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{
@@ -48,7 +47,10 @@ pub(super) use self::create::{
 /// container/document state updates.
 pub(super) const MAX_SEED_CREATE_STALE_RETRIES: usize = 3;
 
+const CODE_DOCUMENT_MANIFEST_ALREADY_EXISTS: &str = "document_manifest_already_exists";
+const CODE_DOCUMENT_PURGED: &str = "purged";
 const CODE_DOCUMENT_SYNC_STATE_STALE: &str = "document_sync_state_stale";
+const CODE_GENERIC_CONFLICT: &str = "conflict";
 const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 
 /// Classification of HTTP `409` responses during online seeded container or
@@ -57,12 +59,12 @@ const CODE_PRINCIPAL_POLICY_STALE: &str = "principal_policy_stale";
 pub(super) enum Seed409Class {
     /// Container/parent/document head moved concurrently; refetch and replan.
     StaleState { ancestor_rekeys_required: bool },
-    /// Principal policy or user key epoch moved; propagate to outer CLI refresh.
-    OuterPolicyOrUserStale,
     /// Another device concurrently claimed the target `systemSlot` under another UUID.
     SystemSlotTaken,
     /// Target deterministic container/document already exists; recover it in place.
     AlreadyExists,
+    /// Outer policy/user-epoch staleness or permanent coded `409` refusal; propagate unchanged.
+    Propagate,
 }
 
 /// Classifies an HTTP `409` status error from `POST /documents` or
@@ -81,9 +83,6 @@ pub(super) fn classify_seed_create_409(
                 ancestor_rekeys_required: false,
             }
         }
-        Some(CODE_PRINCIPAL_POLICY_STALE | USER_KEY_EPOCH_STALE_ERROR_CODE) => {
-            Seed409Class::OuterPolicyOrUserStale
-        }
         None if expect_system_slot
             && http
                 .body
@@ -94,7 +93,14 @@ pub(super) fn classify_seed_create_409(
         {
             Seed409Class::SystemSlotTaken
         }
-        _ => Seed409Class::AlreadyExists,
+        None
+        | Some(
+            CODE_CONTAINER_MANIFEST_ALREADY_EXISTS
+            | CODE_DOCUMENT_MANIFEST_ALREADY_EXISTS
+            | CODE_DOCUMENT_PURGED
+            | CODE_GENERIC_CONFLICT,
+        ) => Seed409Class::AlreadyExists,
+        Some(_) => Seed409Class::Propagate,
     }
 }
 
@@ -181,18 +187,20 @@ pub(super) fn fetch_container_projection_warming<
     container_id: &str,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<VerifiedWriterProjection, SyncError> {
-    let fetched = query_single_container_projection(storage, client, held_citations, container_id)?;
     let mut warmed = None;
-    warm_projection_signers(storage, client, &fetched, ctx, &mut warmed)?;
-    let warmed_ctx = with_warmed_signers(ctx, warmed.as_ref());
-    VerifiedWriterProjection::accept(storage, &warmed_ctx, fetched)
+    fetch_container_projection_warming_into(
+        storage,
+        client,
+        held_citations,
+        container_id,
+        ctx,
+        &mut warmed,
+    )
 }
 
-/// Fetches a single document writer projection, lazily warming device chains
-/// for any pinned user whose newly enrolled device signer appears in the
-/// projection (0 allocations / 0 extra HTTP when all signers are already known),
-/// and cryptographically verifies it.
-pub(super) fn fetch_document_projection_warming<
+/// Like [`fetch_container_projection_warming`], keeping any newly warmed
+/// pinned-user device signers in `warmed_slot` for downstream mutation calls.
+pub(super) fn fetch_container_projection_warming_into<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
@@ -200,23 +208,21 @@ pub(super) fn fetch_document_projection_warming<
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held_citations: &mut HeldProjectionCitations,
-    document_id: &str,
+    container_id: &str,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SyncError> {
-    let mut warmed = None;
-    fetch_document_projection_warming_into(
-        storage,
-        client,
-        held_citations,
-        document_id,
-        ctx,
-        &mut warmed,
-    )
+    warmed_slot: &mut Option<WriterKeyMap>,
+) -> Result<VerifiedWriterProjection, SyncError> {
+    let fetched = query_single_container_projection(storage, client, held_citations, container_id)?;
+    warm_projection_signers(storage, client, &fetched, ctx, warmed_slot)?;
+    let warmed_ctx = with_warmed_signers(ctx, warmed_slot.as_ref());
+    VerifiedWriterProjection::accept(storage, &warmed_ctx, fetched)
 }
 
-/// Like [`fetch_document_projection_warming`], keeping any newly warmed
-/// pinned-user device signers in `warmed_slot` for downstream mutation/heal
-/// calls on the verified projection.
+/// Fetches a single document writer projection, lazily warming device chains
+/// for any pinned user whose newly enrolled device signer appears in the
+/// projection (0 allocations / 0 extra HTTP when all signers are already known),
+/// keeping any newly warmed signers in `warmed_slot` for downstream calls, and
+/// cryptographically verifies it.
 pub(super) fn fetch_document_projection_warming_into<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,

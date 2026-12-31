@@ -390,3 +390,30 @@ where
         user_key_epoch,
     })
 }
+
+/// Pins every member registered during a seed attempt and settles `seed_result`.
+/// Pin failures propagate on success, while on seed error they are traced so
+/// retryable stale errors or deferred registrar errors are never masked.
+pub(crate) fn finalize_seed_engine_result<F: HttpPortFactory, I: CliIo, T>(
+    registrar: &mut CliMemberRegistrar<'_, F, I>,
+    storage: &mut impl tearleads_client::ports::StoragePort,
+    now_iso: &str,
+    tracer: &Tracer,
+    seed_result: Result<T, CliError>,
+) -> Result<T, CliError> {
+    let pin_result = registrar.pin_registered_identities(storage, now_iso);
+    match seed_result {
+        Ok(report) => {
+            pin_result?;
+            Ok(report)
+        }
+        Err(err) => {
+            if let Err(pin_err) = pin_result {
+                tracer.event(&format!(
+                    "failed to pin registered member identities after seed error: {pin_err}"
+                ));
+            }
+            Err(registrar.take_deferred_error().unwrap_or(err))
+        }
+    }
+}

@@ -7,12 +7,15 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
+use tearleads_client::repos::identity_pins::get_trusted_user_identity_pin;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::SeedError;
-use tearleads_engine::seed::roster::RegisteredSeedMember;
+use tearleads_engine::seed::deterministic::derive_member_recovery_key;
+use tearleads_engine::seed::roster::{MemberRegistrar, RegisteredSeedMember};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
@@ -25,6 +28,7 @@ use super::{
     SessionRefreshContext, UserRefreshGate, classify_seed_stale_error, pin_known_root_identity,
     refresh_session_chains_and_policies, resolve_delegated_user_grant_recipient,
 };
+use crate::cmd_register_mock_server::make_register_env;
 use crate::cmd_seed_delegated_grants::{
     CoAdminIdentity, DelegatedGrantsScope, DelegatedOwnerRef, bootstrap_co_admin_session,
 };
@@ -35,6 +39,9 @@ use crate::online_sync_keys_tests::{
 };
 use crate::online_sync_mock_crypto::{NOW, ORG_PERSONAL, USER_ID};
 use crate::online_sync_orgs_tests::sign_policy_bundle_for_org;
+use crate::seed_registrar::{CliMemberRegistrar, finalize_seed_engine_result};
+use crate::test_support::MockIo;
+use crate::trace::Tracer;
 
 fn build_co_admin_routes(
     admin_fx: &ThreeDeviceFixture,
@@ -310,5 +317,89 @@ fn carried_rekey_stage_stale_skips_strangers_and_user_key_epoch_stale_recognizes
     );
     assert_eq!(client.http_mut().identity_gets, 0);
     assert_eq!(client.http_mut().policy_gets, policy_gets_before + 1);
+    store.close_now();
+}
+
+struct FailingPinStorage;
+
+impl StoragePort for FailingPinStorage {
+    fn exec(&mut self, _query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        Err(PortError::Io("simulated pin write error".to_owned()))
+    }
+}
+
+#[test]
+fn registrar_pins_registered_members_across_failed_seed_and_preserves_stale_error() {
+    let admin_fx = build_three_device_fixture();
+    let (env, _state) = make_register_env(TEST_ORIGIN, None);
+    let tracer = Tracer::default();
+    let mut io = MockIo::new();
+    let mut registrar = CliMemberRegistrar::new(
+        &env.http_factory,
+        TargetName::Development,
+        TEST_ORIGIN,
+        true,
+        &tracer,
+        &mut io,
+    );
+    let phrase =
+        derive_member_recovery_key(&admin_fx.derived.keys.signing_secret_key, "sam").unwrap();
+    let member = registrar.register_member(&phrase).unwrap();
+    let mut store = NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        &admin_fx.derived.signing_fingerprint,
+        4,
+    )
+    .unwrap();
+
+    // Even when seeding returns a retryable stale error, `finalize_seed_engine_result`
+    // persists the registrar's `SelfPin` and returns the original stale error unchanged.
+    let stale_err = || {
+        CliError::Seed(SeedError::Sync(SyncError::http_status(
+            409,
+            Some("user_key_epoch_stale".to_owned()),
+            "conflict".to_owned(),
+            None,
+            Some(json!({ "userIds": [member.user_id] })),
+        )))
+    };
+    let returned = finalize_seed_engine_result::<_, _, ()>(
+        &mut registrar,
+        store.db_mut(),
+        NOW,
+        &tracer,
+        Err(stale_err()),
+    )
+    .unwrap_err();
+    assert!(classify_seed_stale_error(&returned).is_some());
+    let pin = get_trusted_user_identity_pin(store.db_mut(), TEST_ORIGIN, &member.user_id)
+        .unwrap()
+        .expect("registrar must persist SelfPin for newly registered member");
+    assert_eq!(
+        decode_canonical_base64(&pin.signing_public_key).unwrap(),
+        member.signing_public_key
+    );
+
+    // A pin write failure on a failed seed must NOT mask the retryable stale error...
+    let preserved = finalize_seed_engine_result::<_, _, ()>(
+        &mut registrar,
+        &mut FailingPinStorage,
+        NOW,
+        &tracer,
+        Err(stale_err()),
+    )
+    .unwrap_err();
+    assert!(classify_seed_stale_error(&preserved).is_some());
+
+    // ...while a pin write failure after a successful seed propagates as an error.
+    let pin_err = finalize_seed_engine_result(
+        &mut registrar,
+        &mut FailingPinStorage,
+        NOW,
+        &tracer,
+        Ok("seeded"),
+    )
+    .unwrap_err();
+    assert!(pin_err.to_string().contains("simulated pin write error"));
     store.close_now();
 }

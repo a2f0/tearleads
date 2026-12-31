@@ -241,7 +241,7 @@ where
 /// already-exists `409`.
 pub(super) fn create_or_fetch_named_container<S, H, K, C, R>(
     lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    mut parent_projection: Value,
+    parent_projection: &mut Value,
     target: &NamedContainerTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
@@ -253,7 +253,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let expected_parent_id = projection_leaf_container_id(&parent_projection).map(str::to_owned);
+    let expected_parent_id = projection_leaf_container_id(parent_projection).map(str::to_owned);
     let spec = crate::sync::mutations::CreateContainerSpec {
         container_id: Some(target.container_id),
         metadata_document_id: None,
@@ -265,7 +265,7 @@ where
         warm_projection_signers(
             lane.storage,
             lane.client,
-            &parent_projection,
+            parent_projection,
             mutation_ctx,
             &mut warmed,
         )?;
@@ -289,7 +289,7 @@ where
                         let Some(ref pid) = expected_parent_id else {
                             return Err(SeedError::Sync(SyncError::HttpStatus(http)));
                         };
-                        parent_projection = refresh_container_projection_after_stale(
+                        *parent_projection = refresh_container_projection_after_stale(
                             lane,
                             pid,
                             ancestor_rekeys_required,
@@ -297,7 +297,7 @@ where
                             known_keks,
                         )?;
                     }
-                    Seed409Class::StaleState { .. } | Seed409Class::OuterPolicyOrUserStale => {
+                    Seed409Class::StaleState { .. } | Seed409Class::Propagate => {
                         return Err(SeedError::Sync(SyncError::HttpStatus(http)));
                     }
                     Seed409Class::SystemSlotTaken => {

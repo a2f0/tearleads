@@ -21,7 +21,9 @@ use crate::seed::deterministic::{
     CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v2, seed_system_container_id,
 };
 use crate::seed::runner_online::SeedContinuityOnlineInput;
-use crate::seed::tests_idempotency::child_projection_from_create;
+use crate::seed::tests_idempotency::{
+    child_projection_from_create, updated_projection_from_mutation,
+};
 use crate::seed::tests_metadata_guards::build_meta_doc_projection;
 use crate::seed::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 use crate::sync::WriterKeyMap;
@@ -30,22 +32,27 @@ use crate::sync::document_write::DocumentCreateAck;
 use crate::sync::mutations::{
     ContainerCreatePlan, ContainerCreateWithMetadataAck, ContainerMutationAck,
     ContainerMutationKekAck, CreatedContainerResult, build_metadata_document_create_plan,
+    rebase_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
 };
+use crate::sync::tests::sync_container_stale_projection_helpers::{World, folder_in};
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_root_plan,
-    make_system_folder_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
+    make_root_plan, make_system_folder_plan, signer_keys_for, status_resp,
 };
 use crate::sync::tests::sync_device_chain_tests::{
     DeviceChainFixture, build_device_chain_fixture, pin_fixture_root_identity,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
-use super::create::adopt_taken_system_slot;
-use super::tests::{NOW, TestCtxParts, actor_for_enrolled_device};
+use super::create::{
+    SeededDocCreateOutcome, SeededDocCreateTarget, adopt_taken_system_slot,
+    create_seeded_document_with_recovery,
+};
+use super::tests::{NOW, TestCtxParts, actor_for_enrolled_device, build_test_note};
 
 const ADOPTED_CONTACTS_ID: &str = "ctr-browser-contacts";
 const OTHER_SLOT: &str = "sys_v1_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -266,7 +273,8 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
         srv.root_plan.container_kek.clone(),
     )]);
 
-    // A. `container_mutation_state_stale` retries after refetching & warming Device 2.
+    // A. `container_mutation_state_stale` retries after refetching & warming Device 2,
+    // and propagates the refreshed parent projection back through `&mut parent_proj`.
     {
         let mut lane = SyncLanePorts::new(
             &mut db,
@@ -275,9 +283,10 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
             &mut rng,
             &mut held,
         );
+        let mut parent_proj = srv.root_plan.writer_projection.clone();
         let outcome = create_or_fetch_named_container(
             &mut lane,
-            srv.root_plan.writer_projection.clone(),
+            &mut parent_proj,
             &NamedContainerTarget {
                 container_id: "ctr-projects",
                 system_slot: None,
@@ -292,6 +301,7 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
         .unwrap();
         assert!(matches!(outcome, NamedContainerOutcome::Created(_)));
         assert_eq!(*srv.create_calls.borrow(), 2);
+        assert_eq!(parent_proj["containerId"], "ctr-root");
     }
 
     // B. `systemSlotTaken: true` adopts Device-2-created Contacts container and confirms it.
@@ -467,5 +477,160 @@ fn push_container_metadata_display_name_heals_on_409_stale_sync() {
             .unwrap()
             .len(),
         0
+    );
+}
+
+struct KekRepairMockServer {
+    projections: RefCell<BTreeMap<String, Value>>,
+    rekey_urls: RefCell<Vec<String>>,
+    doc_container_hashes: RefCell<Vec<String>>,
+    fail_sub2_once: RefCell<bool>,
+}
+
+impl KekRepairMockServer {
+    fn handle_http(&self, req: &HttpRequest) -> HttpResponse {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        if req.url.ends_with("/containers/writer-projections/query") {
+            let cid = body["containerIds"][0].as_str().unwrap();
+            return encode_container_query_response(&[self.projections.borrow().get(cid).unwrap()]);
+        }
+        if req.url.ends_with("/rekey") {
+            self.rekey_urls.borrow_mut().push(req.url.clone());
+            let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
+            let prev = self.projections.borrow().get(&cid).unwrap().clone();
+            let prev_leaf = prev["path"].as_array().unwrap().last().unwrap();
+            let parent_id = prev_leaf["state"]["parentContainerId"].as_str();
+            let ack = ack_from_mutation_request(
+                &body,
+                Some(&prev_leaf["state"]),
+                Some(&body["keyring"]),
+                parent_id,
+                None,
+            );
+            let next = updated_projection_from_mutation(&prev, None, &body, &ack, false);
+            self.projections.borrow_mut().insert(cid, next);
+            return status_resp(200, &ack);
+        }
+        if req.url.ends_with("/documents") {
+            let cid = body["body"]["containerId"].as_str().unwrap();
+            if cid == "ctr-sub-2" && *self.fail_sub2_once.borrow() {
+                *self.fail_sub2_once.borrow_mut() = false;
+                return status_resp(
+                    409,
+                    &json!({
+                        "code": "container_ancestor_rekeys_required",
+                        "error": "folder KEK behind rotated root"
+                    }),
+                );
+            }
+            self.doc_container_hashes.borrow_mut().push(
+                body["body"]["containerManifestHash"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+            return status_resp(201, &doc_create_ack(&body));
+        }
+        panic!("unexpected url {}", req.url);
+    }
+
+    fn leaf_manifest_hash(&self, cid: &str) -> String {
+        self.projections.borrow()[cid]["path"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["manifestHash"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+}
+
+#[test]
+fn create_seeded_document_repairs_stale_folder_kek_before_post_and_after_ancestor_409() {
+    let mut world = World::up_to_date();
+    let mut rng = TestRng(81);
+    let sub1_fresh = folder_in(&mut rng, &world.shared, "ctr-sub-1", &world.alice);
+    let sub1_outdated = rebase_container_writer_projection(&sub1_fresh, &world.current).unwrap();
+    let sub2_fresh = folder_in(&mut rng, &world.shared, "ctr-sub-2", &world.alice);
+    let sub2_outdated = rebase_container_writer_projection(&sub2_fresh, &world.current).unwrap();
+
+    let srv = KekRepairMockServer {
+        projections: RefCell::new(BTreeMap::from([
+            ("ctr-root".to_owned(), world.current.clone()),
+            ("ctr-sub-1".to_owned(), sub1_outdated.clone()),
+            ("ctr-sub-2".to_owned(), sub2_outdated),
+        ])),
+        rekey_urls: RefCell::new(Vec::new()),
+        doc_container_hashes: RefCell::new(Vec::new()),
+        fail_sub2_once: RefCell::new(true),
+    };
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| srv.handle_http(req));
+    let keys = world.alice.caller_keys();
+    let targets = StringMap::from([("alice".to_owned(), world.alice.target.clone())]);
+    let groups = StringMap::new();
+    let signers = signer_keys_for(&[&world.alice]);
+    let ctx = make_ctx(&world.alice, &keys, &targets, &groups, &signers);
+    let clock = FixedClock(100_000);
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut held = HeldProjectionCitations::default();
+    let mut known_keks = StringMap::new();
+    let built1 = build_test_note("local-k1", "note-k1", "Plan KEK repair", &world.alice);
+    let built2 = build_test_note("local-k2", "note-k2", "409 ancestor repair", &world.alice);
+    let mut lane = SyncLanePorts::new(
+        &mut world.db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
+
+    // 1. Plan-build `ContainerKekRepairRequired` triggers `/rekey` and wraps against rotated head.
+    let out1 = create_seeded_document_with_recovery(
+        &mut lane,
+        "ctr-sub-1",
+        sub1_outdated,
+        &SeededDocCreateTarget {
+            local_id: "local-k1",
+            document_id: "doc-k1",
+            built: &built1,
+            timestamp_iso: NOW,
+        },
+        &ctx,
+        &mut known_keks,
+    )
+    .unwrap();
+    assert!(matches!(out1, SeededDocCreateOutcome::Created { .. }));
+    assert_eq!(
+        srv.doc_container_hashes.borrow()[0],
+        srv.leaf_manifest_hash("ctr-sub-1")
+    );
+
+    // 2. `409 container_ancestor_rekeys_required` refetches stale folder, rekeys, and succeeds.
+    let out2 = create_seeded_document_with_recovery(
+        &mut lane,
+        "ctr-sub-2",
+        sub2_fresh,
+        &SeededDocCreateTarget {
+            local_id: "local-k2",
+            document_id: "doc-k2",
+            built: &built2,
+            timestamp_iso: NOW,
+        },
+        &ctx,
+        &mut known_keks,
+    )
+    .unwrap();
+    assert!(matches!(out2, SeededDocCreateOutcome::Created { .. }));
+    assert_eq!(
+        srv.doc_container_hashes.borrow()[1],
+        srv.leaf_manifest_hash("ctr-sub-2")
+    );
+    assert_eq!(
+        srv.rekey_urls.borrow().as_slice(),
+        [
+            "https://api.tearleads.test/containers/ctr-sub-1/rekey",
+            "https://api.tearleads.test/containers/ctr-sub-2/rekey",
+        ]
     );
 }

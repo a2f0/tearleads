@@ -302,7 +302,7 @@ pub(in crate::seed) fn create_seeded_document_with_recovery<
                             known_keks,
                         )?;
                     }
-                    Seed409Class::StaleState { .. } | Seed409Class::OuterPolicyOrUserStale => {
+                    Seed409Class::StaleState { .. } | Seed409Class::Propagate => {
                         return Err(SeedError::Sync(SyncError::HttpStatus(http)));
                     }
                     Seed409Class::AlreadyExists | Seed409Class::SystemSlotTaken => {
