@@ -373,9 +373,7 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
                 &mut client,
                 &PureRustBulkCrypto,
                 &mut session.held_citations,
-                CTR_ROOT,
-                false,
-                NOW,
+                tearleads_engine::sync::ContainerUnwrapRequest::new(CTR_ROOT, NOW),
             )
             .expect("verify root container before syncing documents");
         let (docs, blobs) = session

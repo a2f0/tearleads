@@ -65,10 +65,7 @@ pub(in crate::sync) fn promote(
         &mut authed_mock_client(&mut http, &CLOCK),
         &mut SplitMixRng(0x9401),
         &mut HeldProjectionCitations::default(),
-        "documents",
-        NOTE,
-        FOLDER,
-        NOW,
+        crate::sync::PromoteLocalDocumentParams::new("documents", NOTE, FOLDER, NOW),
     );
     (http.requests, result.map(drop))
 }
@@ -80,17 +77,20 @@ pub(in crate::sync) fn sync(
 ) -> (Vec<RecordedRequest>, Result<(), SyncError>) {
     let mut exec = world.lane();
     let mut http = DynamicMockHttp::new(server);
-    let result = exec.sync_document_with_prefetch(
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(0x5143);
+    let mut held = HeldProjectionCitations::default();
+    let mut ports = crate::sync::coordinator::SyncLanePorts::new(
         &mut world.db,
-        &mut authed_mock_client(&mut http, &CLOCK),
+        &mut client,
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0x5143),
-        &mut HeldProjectionCitations::default(),
-        "documents",
-        NOTE,
-        DOCUMENT,
+        &mut rng,
+        &mut held,
+    );
+    let result = exec.sync_document_with_prefetch(
+        &mut ports,
+        crate::sync::coordinator::DocumentSyncTarget::new("documents", NOTE, DOCUMENT, NOW),
         DocumentSyncPrefetchOptions::default(),
-        NOW,
     );
     (http.requests, result.map(drop))
 }

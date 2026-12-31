@@ -30,13 +30,14 @@ pub(in crate::sync) struct NoopRng;
 impl RngPort for NoopRng {
     fn fill_bytes(&mut self, _dest: &mut [u8]) -> Result<(), PortError> {
         Err(PortError::Unavailable(
-            "RNG not used during verified projection fetch".to_owned(),
+            "RNG not available in read-only sync steps".to_owned(),
         ))
     }
 }
 
-/// Normalizes `P::Rng` to [`NoopRng`] while keeping `P::Storage` and `P::Crypto`
-/// unchanged so read-only sub-machines share one monomorphization across callers.
+/// Normalizes `P::Rng` to [`NoopRng`] and clears `blob_store` and
+/// `editing_sessions` while keeping `P::Storage` and `P::Crypto` unchanged so
+/// read-only sub-machines share one monomorphization across callers.
 pub(in crate::sync) fn with_noop_rng_deps<P: crate::sync::steps::step_http::StepPorts, R>(
     deps: &mut crate::sync::steps::step_http::StepRuntimeDeps<'_, P>,
     f: impl FnOnce(

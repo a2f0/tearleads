@@ -64,8 +64,14 @@ fn bob_cannot_read_a_new_note() {
         let (lane, server) = (case.lane(), Server::of(&[&case.served(answer)], None));
         let sent = case.run(lane, &server, |l| {
             let exec = &mut *l.exec;
-            exec.promote_local_document(l.db, l.client, l.rng, l.held, "documents", NOTE, SUB, NOW)
-                .map(drop)
+            exec.promote_local_document(
+                l.db,
+                l.client,
+                l.rng,
+                l.held,
+                crate::sync::PromoteLocalDocumentParams::new("documents", NOTE, SUB, NOW),
+            )
+            .map(drop)
         });
         for note in sent.bodies("/documents") {
             let id = note["event"]["objectId"].as_str().unwrap();
@@ -85,18 +91,18 @@ fn bob_cannot_read_a_new_note() {
 
 fn sync_the_note(l: &mut Lane<'_, '_>) -> Result<(), crate::sync::SyncError> {
     let options = DocumentSyncPrefetchOptions::default();
+    let mut ports = crate::sync::coordinator::SyncLanePorts::new(
+        l.db,
+        l.client,
+        &PureRustBulkCrypto,
+        l.rng,
+        l.held,
+    );
     l.exec
         .sync_document_with_prefetch(
-            l.db,
-            l.client,
-            &PureRustBulkCrypto,
-            l.rng,
-            l.held,
-            "documents",
-            NOTE,
-            DOCUMENT,
+            &mut ports,
+            crate::sync::coordinator::DocumentSyncTarget::new("documents", NOTE, DOCUMENT, NOW),
             options,
-            NOW,
         )
         .map(drop)
 }

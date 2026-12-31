@@ -33,54 +33,86 @@ use crate::sync::transport::http::SyncHttpClient;
 
 /// Options for fetching, verifying, and unwrapping one container's KEK chain.
 #[derive(Debug, Clone, Copy)]
-pub(in crate::sync) struct ContainerUnwrapRequest<'a> {
-    pub(in crate::sync) container_id: &'a str,
-    pub(in crate::sync) recover_history_from_log: bool,
-    pub(in crate::sync) now_iso: &'a str,
+pub struct ContainerUnwrapRequest<'a> {
+    /// Target remote container ID.
+    pub container_id: &'a str,
+    /// When `true`, recover historical KEK epochs via `/containers/{id}/kek-log`.
+    pub recover_history_from_log: bool,
+    /// Current UTC ISO-8601 timestamp.
+    pub now_iso: &'a str,
 }
 
-/// Fetches, verifies, checkpoints, and unwraps KEKs for `request.container_id`.
-pub(in crate::sync) fn verify_and_unwrap_container_impl<S, H, K, C>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    held_citations: &mut HeldProjectionCitations,
-    request: ContainerUnwrapRequest<'_>,
-) -> Result<VerifiedContainerProjection, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-{
-    let projection = fetch_and_verify_container_projection(
-        exec,
-        storage,
-        client,
-        held_citations,
-        request.container_id,
-        request.now_iso,
-    )?;
-    let proj_ref = VerifiedContainerProjectionRef::from_verified(&projection);
-    let caller = exec.caller_keys().clone();
-    let leaf_kek = unwrap_and_cache_container_keks(
-        storage,
-        client,
-        crypto,
-        proj_ref,
-        &caller,
-        exec.known_container_keks_mut(),
-        request.recover_history_from_log,
-    )?;
-    persist_verified_container_path_checkpoints(storage, proj_ref, request.now_iso)?;
-    let (leaf_manifest_hash, leaf_key_epoch_id) = parse_container_projection_leaf_meta(proj_ref)?;
-    Ok(VerifiedContainerProjection {
-        projection,
-        leaf_kek,
-        leaf_key_epoch_id,
-        leaf_manifest_hash,
-    })
+impl<'a> ContainerUnwrapRequest<'a> {
+    /// Unwraps the current KEK chain without fetching `/kek-log`.
+    #[must_use]
+    pub const fn new(container_id: &'a str, now_iso: &'a str) -> Self {
+        Self {
+            container_id,
+            recover_history_from_log: false,
+            now_iso,
+        }
+    }
+
+    /// Unwraps the current KEK chain and recovers historical epochs via `/kek-log`.
+    #[must_use]
+    pub const fn with_history(container_id: &'a str, now_iso: &'a str) -> Self {
+        Self {
+            container_id,
+            recover_history_from_log: true,
+            now_iso,
+        }
+    }
+}
+
+impl DefaultSyncLaneExecutor {
+    /// Fetches, cryptographically verifies, checkpoints, and unwraps KEKs for
+    /// `request.container_id`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP failure, verification refusal, KEK unwrap,
+    /// or SQLite checkpoint rollback/equivocation.
+    pub fn verify_and_unwrap_container<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        held_citations: &mut HeldProjectionCitations,
+        request: ContainerUnwrapRequest<'_>,
+    ) -> Result<VerifiedContainerProjection, SyncError> {
+        let projection = fetch_and_verify_container_projection(
+            self,
+            storage,
+            client,
+            held_citations,
+            request.container_id,
+            request.now_iso,
+        )?;
+        let proj_ref = VerifiedContainerProjectionRef::from_verified(&projection);
+        let caller = self.caller_keys().clone();
+        let leaf_kek = unwrap_and_cache_container_keks(
+            storage,
+            client,
+            crypto,
+            proj_ref,
+            &caller,
+            self.known_container_keks_mut(),
+            request.recover_history_from_log,
+        )?;
+        persist_verified_container_path_checkpoints(storage, proj_ref, request.now_iso)?;
+        let (leaf_manifest_hash, leaf_key_epoch_id) =
+            parse_container_projection_leaf_meta(proj_ref)?;
+        Ok(VerifiedContainerProjection {
+            projection,
+            leaf_kek,
+            leaf_key_epoch_id,
+            leaf_manifest_hash,
+        })
+    }
 }
 
 /// Unwraps container KEKs along a verified `ContainerWriterProjection` and

@@ -38,9 +38,7 @@ impl LiveClient {
                 &mut client,
                 &self.crypto,
                 self.engine.held_citations_mut(),
-                container_id,
-                false,
-                &NOW_ISO,
+                tearleads_engine::sync::ContainerUnwrapRequest::new(container_id, &NOW_ISO),
             )
             .expect("verify container projection")
     }
@@ -138,11 +136,13 @@ impl LiveClient {
                     &mut client,
                     &mut self.rng,
                     self.engine.held_citations_mut(),
-                    APP_KIND,
-                    &local_id,
-                    container_id,
-                    Some(&doc),
-                    &NOW_ISO,
+                    tearleads_engine::sync::CreateDocumentInContainerInput {
+                        app_kind: APP_KIND,
+                        local_id: &local_id,
+                        container_id,
+                        initial_doc: Some(&doc),
+                        now_iso: &NOW_ISO,
+                    },
                 )
                 .expect("create_document")
         };
@@ -353,11 +353,13 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
                 &mut client,
                 &mut alice.rng,
                 alice.engine.held_citations_mut(),
-                APP_KIND,
-                &local_id_alice,
-                &doc_id,
+                tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
+                    APP_KIND,
+                    &local_id_alice,
+                    &doc_id,
+                    &NOW_ISO,
+                ),
                 &expected,
-                &NOW_ISO,
             )
             .expect("Alice POST /documents/{id}/purge");
         let DocumentPurgeOutcome::Purged(committed) = outcome else {
@@ -372,14 +374,17 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
             .fetch_and_verify_purge_proof(
                 bob.store.db_mut(),
                 &mut client,
-                APP_KIND,
-                &doc_id,
-                &provision.alice.organization_id,
-                tearleads_engine::sync::executor::VerifiedContainerProjectionRef::from_verified(
-                    &folder_proj_bob.projection,
-                ),
-                None,
-                &NOW_ISO,
+                &tearleads_engine::sync::FetchPurgeProofSpec {
+                    app_kind: APP_KIND,
+                    document_id: &doc_id,
+                    organization_id: &provision.alice.organization_id,
+                    verified_container_projection:
+                        tearleads_engine::sync::executor::VerifiedContainerProjectionRef::from_verified(
+                            &folder_proj_bob.projection,
+                        ),
+                    checkpoint_manifest_hash: None,
+                    now_iso: &NOW_ISO,
+                },
             )
             .expect("Bob GET /documents/{id}/purge & verify")
     };

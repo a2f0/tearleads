@@ -468,16 +468,19 @@ fn a_note_that_is_deleted_during_the_read_leaves_nothing() {
             let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
             delete(db);
             let mut http = DynamicMockHttp::new(lagging(&note));
+            let now = after(0);
             let outcome = device.lane.purge_document(
                 db,
                 &mut authed_mock_client(&mut http, &clock),
                 &mut SplitMixRng(3),
                 &mut HeldProjectionCitations::default(),
-                "documents",
-                &note.local_id,
-                &note.id,
+                crate::sync::coordinator::DocumentSyncTarget::new(
+                    "documents",
+                    &note.local_id,
+                    &note.id,
+                    &now,
+                ),
                 &selected,
-                &after(0),
             );
             assert!(matches!(outcome.unwrap(), DocumentPurgeOutcome::Kept));
         }

@@ -45,30 +45,26 @@ pub(super) fn create_the_note(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), 
         l.client,
         l.rng,
         l.held,
-        "documents",
-        NOTE,
-        folder,
-        NOW,
+        crate::sync::PromoteLocalDocumentParams::new("documents", NOTE, folder, NOW),
     )
     .map(drop)
 }
 
 pub(super) fn sync_the_note(l: &mut Lane<'_, '_>) -> Result<(), SyncError> {
-    let options = DocumentSyncPrefetchOptions::default();
-    let exec = &mut *l.exec;
-    exec.sync_document_with_prefetch(
+    let mut ports = crate::sync::coordinator::SyncLanePorts::new(
         l.db,
         l.client,
         &PureRustBulkCrypto,
         l.rng,
         l.held,
-        "documents",
-        NOTE,
-        DOCUMENT,
-        options,
-        NOW,
-    )
-    .map(drop)
+    );
+    l.exec
+        .sync_document_with_prefetch(
+            &mut ports,
+            crate::sync::coordinator::DocumentSyncTarget::new("documents", NOTE, DOCUMENT, NOW),
+            DocumentSyncPrefetchOptions::default(),
+        )
+        .map(drop)
 }
 
 /// The public key of `folder`, if something new may be encrypted for it.

@@ -133,6 +133,24 @@ pub struct DocumentSyncTarget<'a> {
     pub now_iso: &'a str,
 }
 
+impl<'a> DocumentSyncTarget<'a> {
+    /// Constructs a [`DocumentSyncTarget`] from borrowed string slices.
+    #[must_use]
+    pub const fn new(
+        app_kind: &'a str,
+        local_id: &'a str,
+        document_id: &'a str,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            app_kind,
+            local_id,
+            document_id: DocumentId::new(document_id),
+            now_iso,
+        }
+    }
+}
+
 /// Target scope for one [`SyncLaneExecutor::sync_attachments`] pass.
 #[derive(Debug, Clone, Copy)]
 pub struct AttachmentSyncTarget<'a> {
@@ -142,6 +160,18 @@ pub struct AttachmentSyncTarget<'a> {
     pub document_id: DocumentId<'a>,
     /// Current ISO-8601 wall-clock timestamp.
     pub now_iso: &'a str,
+}
+
+impl<'a> AttachmentSyncTarget<'a> {
+    /// Constructs an [`AttachmentSyncTarget`] from borrowed string slices.
+    #[must_use]
+    pub const fn new(local_id: &'a str, document_id: &'a str, now_iso: &'a str) -> Self {
+        Self {
+            local_id,
+            document_id: DocumentId::new(document_id),
+            now_iso,
+        }
+    }
 }
 
 /// Callback interface executed when [`crate::sync::transport::coordinator::SyncEngine::step`]

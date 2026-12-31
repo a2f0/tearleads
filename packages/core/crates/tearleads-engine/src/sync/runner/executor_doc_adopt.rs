@@ -117,88 +117,135 @@ fn resolve_existing_remote_conflict<S: StoragePort + ?Sized>(
     }))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn adopt_conflicted_document_manifest<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    app_kind: &str,
-    local_id: &str,
-    container_id: &str,
-    expected_org_id: &str,
-    document_id: &str,
-    now_iso: &str,
-) -> Result<LocalDocumentPromoteOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let doc_proj = match fetch_and_verify_document_projection(
-        exec,
-        storage,
-        client,
-        held_citations,
-        document_id,
-        now_iso,
-    ) {
-        Ok(proj) => proj,
-        Err(SyncError::HttpStatus(http)) if http.status == 403 => {
-            record_adopt_failure(
-                storage,
-                app_kind,
-                local_id,
-                Some("write_access_denied"),
-                "Write access to this document was lost",
-                now_iso,
-            )?;
-            return Ok(LocalDocumentPromoteOutcome::AccessDenied {
-                local_id: local_id.to_owned(),
-                document_id: document_id.to_owned(),
-            });
+/// Parameters for [`DefaultSyncLaneExecutor::adopt_conflicted_document_manifest`].
+pub(in crate::sync) struct AdoptConflictedDocInput<'a> {
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) local_id: &'a str,
+    pub(in crate::sync) container_id: &'a str,
+    pub(in crate::sync) expected_org_id: &'a str,
+    pub(in crate::sync) document_id: &'a str,
+    pub(in crate::sync) now_iso: &'a str,
+}
+
+impl DefaultSyncLaneExecutor {
+    pub(in crate::sync) fn adopt_conflicted_document_manifest<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        input: &AdoptConflictedDocInput<'_>,
+    ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
+        let (app_kind, local_id, container_id, expected_org_id, document_id, now_iso) = (
+            input.app_kind,
+            input.local_id,
+            input.container_id,
+            input.expected_org_id,
+            input.document_id,
+            input.now_iso,
+        );
+        let doc_proj = match fetch_and_verify_document_projection(
+            self,
+            storage,
+            client,
+            held_citations,
+            document_id,
+            now_iso,
+        ) {
+            Ok(proj) => proj,
+            Err(SyncError::HttpStatus(http)) if http.status == 403 => {
+                record_adopt_failure(
+                    storage,
+                    app_kind,
+                    local_id,
+                    Some("write_access_denied"),
+                    "Write access to this document was lost",
+                    now_iso,
+                )?;
+                return Ok(LocalDocumentPromoteOutcome::AccessDenied {
+                    local_id: local_id.to_owned(),
+                    document_id: document_id.to_owned(),
+                });
+            }
+            Err(err) => return Err(err),
+        };
+        let author_user_id = self.author().signer_user_id.clone();
+        let prior_targets = list_document_create_targets(storage, app_kind, local_id)?;
+        let (birth_linked_ids, matched_prior) = match classify_birth_manifest_match(
+            &doc_proj,
+            expected_org_id,
+            container_id,
+            &prior_targets,
+            &author_user_id,
+        ) {
+            BirthManifestMatch::Foreign => {
+                return park_foreign_document_create(
+                    storage,
+                    app_kind,
+                    local_id,
+                    container_id,
+                    document_id,
+                    now_iso,
+                );
+            }
+            BirthManifestMatch::CurrentTarget { birth_linked_ids } => (birth_linked_ids, false),
+            BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids } => {
+                (birth_linked_ids, true)
+            }
+        };
+        let (current_linked, access_epoch, access_hash) =
+            extract_adopted_manifest_meta(DocHead::from_verified(&doc_proj), container_id);
+        if let Some(early) = resolve_existing_remote_conflict(
+            storage,
+            app_kind,
+            local_id,
+            container_id,
+            document_id,
+            &current_linked,
+        )? {
+            return Ok(early);
         }
-        Err(err) => return Err(err),
-    };
-    let author_user_id = exec.author().signer_user_id.clone();
-    let prior_targets = list_document_create_targets(storage, app_kind, local_id)?;
-    let (birth_linked_ids, matched_prior) = match classify_birth_manifest_match(
-        &doc_proj,
-        expected_org_id,
-        container_id,
-        &prior_targets,
-        &author_user_id,
-    ) {
-        BirthManifestMatch::Foreign => {
-            return park_foreign_document_create(
-                storage,
-                app_kind,
-                local_id,
-                container_id,
-                document_id,
-                now_iso,
-            );
-        }
-        BirthManifestMatch::CurrentTarget { birth_linked_ids } => (birth_linked_ids, false),
-        BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids } => (birth_linked_ids, true),
-    };
-    let (current_linked, access_epoch, access_hash) =
-        extract_adopted_manifest_meta(DocHead::from_verified(&doc_proj), container_id);
-    if let Some(early) = resolve_existing_remote_conflict(
-        storage,
-        app_kind,
-        local_id,
-        container_id,
-        document_id,
-        &current_linked,
-    )? {
-        return Ok(early);
+        let move_intent_id = random_uuid_v4(rng)?;
+        persist_adopted_conflicted_doc(
+            storage,
+            input,
+            &AdoptedDocCommit {
+                birth_linked: &birth_linked_ids,
+                server_linked: &current_linked,
+                matched_prior,
+                access_epoch,
+                access_hash: &access_hash,
+                move_intent_id: &move_intent_id,
+            },
+        )?;
+        Ok(LocalDocumentPromoteOutcome::Created {
+            local_id: local_id.to_owned(),
+            document_id: document_id.to_owned(),
+        })
     }
-    let move_intent_id = random_uuid_v4(rng)?;
+}
+
+struct AdoptedDocCommit<'a> {
+    birth_linked: &'a [String],
+    server_linked: &'a [String],
+    matched_prior: bool,
+    access_epoch: i64,
+    access_hash: &'a Option<String>,
+    move_intent_id: &'a str,
+}
+
+fn persist_adopted_conflicted_doc<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    input: &AdoptConflictedDocInput<'_>,
+    commit: &AdoptedDocCommit<'_>,
+) -> Result<(), SyncError> {
     run_in_savepoint(storage, "adopt_conflicted_local_doc", |tx| {
-        let Some(mut live) = get_document(tx, app_kind, local_id)? else {
+        let Some(mut live) = get_document(tx, input.app_kind, input.local_id)? else {
             return Ok(());
         };
         if live.document_id.is_some() {
@@ -208,35 +255,44 @@ where
         let local_move_target = if live.restored_from_backup {
             None
         } else {
-            resolve_local_move_target(tx, local_id, container_id, &birth_linked_ids, matched_prior)?
+            resolve_local_move_target(
+                tx,
+                input.local_id,
+                input.container_id,
+                commit.birth_linked,
+                commit.matched_prior,
+            )?
         };
         live.restored_from_backup = false;
-        live.document_id = Some(document_id.to_owned());
-        live.access_epoch = access_epoch;
-        live.access_state_hash.clone_from(&access_hash);
+        live.document_id = Some(input.document_id.to_owned());
+        live.access_epoch = commit.access_epoch;
+        live.access_state_hash.clone_from(commit.access_hash);
         live.sync_failure = DocumentSyncFailure::None;
-        now_iso.clone_into(&mut live.updated_at);
+        input.now_iso.clone_into(&mut live.updated_at);
         let _ = upsert_document(tx, &live)?;
-        clear_document_create_targets(tx, app_kind, local_id)?;
-        owe_first_document_read(tx, local_id, document_id, access_epoch, now_iso)?;
+        clear_document_create_targets(tx, input.app_kind, input.local_id)?;
+        owe_first_document_read(
+            tx,
+            input.local_id,
+            input.document_id,
+            commit.access_epoch,
+            input.now_iso,
+        )?;
         apply_adopted_links_and_optional_move(
             tx,
             &AdoptedLinksSpec {
-                local_id,
-                document_id,
-                org_id: expected_org_id,
-                birth_linked: &birth_linked_ids,
-                server_linked: &current_linked,
+                local_id: input.local_id,
+                document_id: input.document_id,
+                org_id: input.expected_org_id,
+                birth_linked: commit.birth_linked,
+                server_linked: commit.server_linked,
                 local_move_target: local_move_target.as_deref(),
-                move_intent_id: &move_intent_id,
-                now_iso,
+                move_intent_id: commit.move_intent_id,
+                now_iso: input.now_iso,
             },
         )
     })?;
-    Ok(LocalDocumentPromoteOutcome::Created {
-        local_id: local_id.to_owned(),
-        document_id: document_id.to_owned(),
-    })
+    Ok(())
 }
 
 /// Reports whether `item` names a document that this device has yet to create,

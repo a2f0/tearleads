@@ -17,9 +17,32 @@ use crate::crdt::{
 };
 use crate::sync::document_sync_wire::DocumentPeerFrontier;
 use crate::sync::peer_rebase::PeerRefusalKind;
-use crate::sync::runner::executor_doc_pull::apply_peer_refusal_recovery;
+use crate::sync::runner::executor_doc_pull::{
+    PeerRefusalRecoveryInput, apply_peer_refusal_recovery,
+};
 use crate::sync::tail_settlement::extract_update_peer_ids;
 use crate::test_support::TestRng;
+
+impl<'a> PeerRefusalRecoveryInput<'a> {
+    pub(in crate::sync) const fn for_test(
+        local_id: &'a str,
+        kind: PeerRefusalKind,
+        frontiers: &'a [DocumentPeerFrontier],
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            runtime_peer_seed: None,
+            base_peer_id: 42,
+            user_id: "user-1",
+            app_kind: "note",
+            local_id,
+            kind,
+            frontiers,
+            signer: None,
+            now_iso,
+        }
+    }
+}
 
 fn peer_edit_on(peer: u64, base: &[&[u8]], since: &str, text: &str) -> (Vec<u8>, String) {
     let doc = create_document_with_peer_id(peer).unwrap();
@@ -168,15 +191,12 @@ fn peer_relay_recovery_splits_recovery_and_live_peers() {
     let recovered = apply_peer_refusal_recovery(
         &mut storage,
         &mut rng,
-        None,
-        42,
-        "user-1",
-        "note",
-        "loc-split",
-        PeerRefusalKind::DependencyUncommitted,
-        &frontiers,
-        None,
-        "2026-04-07T00:00:03.000Z",
+        &PeerRefusalRecoveryInput::for_test(
+            "loc-split",
+            PeerRefusalKind::DependencyUncommitted,
+            &frontiers,
+            "2026-04-07T00:00:03.000Z",
+        ),
     )
     .unwrap();
     assert!(recovered);
@@ -255,18 +275,15 @@ fn peer_rebase_splits_unrefused_recovery_peers_from_rebased_fresh_peer() {
     let recovered = apply_peer_refusal_recovery(
         &mut storage,
         &mut rng,
-        None,
-        42,
-        "user-1",
-        "note",
-        "loc-rebase",
-        PeerRefusalKind::PeerOwned,
-        &[DocumentPeerFrontier {
-            peer_id: "10".to_owned(),
-            committed_end_counter: 0,
-        }],
-        None,
-        "2026-04-07T00:00:02.000Z",
+        &PeerRefusalRecoveryInput::for_test(
+            "loc-rebase",
+            PeerRefusalKind::PeerOwned,
+            &[DocumentPeerFrontier {
+                peer_id: "10".to_owned(),
+                committed_end_counter: 0,
+            }],
+            "2026-04-07T00:00:02.000Z",
+        ),
     )
     .unwrap();
     assert!(recovered);

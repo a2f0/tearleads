@@ -110,11 +110,13 @@ where
             self.client,
             self.rng,
             self.held,
-            app_kind,
-            local_id,
-            container_id,
+            tearleads_engine::sync::PromoteLocalDocumentParams::new(
+                app_kind,
+                local_id,
+                container_id,
+                self.now_iso,
+            ),
             frozen_seed,
-            self.now_iso,
         );
         // An error would roll the corrected role back with everything else.
         let out = match promoted {

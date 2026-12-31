@@ -213,9 +213,10 @@ fn prepare_co_admin_org_state<
         clients.client,
         &crypto,
         &mut clients.session.held_citations,
-        scope.org_metadata_container_id,
-        true,
-        now_iso,
+        tearleads_engine::sync::ContainerUnwrapRequest::with_history(
+            scope.org_metadata_container_id,
+            now_iso,
+        ),
     )?;
     let existing_custom_groups = delegated::collect_existing_custom_groups(
         &descriptor,
@@ -303,9 +304,7 @@ fn unwrap_co_admin_target_containers<
             clients.client,
             &crypto,
             &mut clients.session.held_citations,
-            cid,
-            true,
-            now_iso,
+            tearleads_engine::sync::ContainerUnwrapRequest::with_history(cid, now_iso),
         )?;
         let _ = container_projections.insert(cid.clone(), verified.projection);
     }

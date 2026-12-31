@@ -86,17 +86,22 @@ impl CliSyncSession {
         let doc_cp_before = (had_extras && !is_meta_batch)
             .then(|| doc_checkpoint_fingerprint(storage, document_id))
             .flatten();
-        let res = self.executor.sync_document_with_prefetch(
-            storage,
-            client,
-            crypto,
-            rng,
-            &mut self.held_citations,
+        let target = tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
             app_kind,
             local_id,
             document_id,
-            prefetch,
             now_iso,
+        );
+        let res = self.executor.sync_document_with_prefetch(
+            &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                storage,
+                client,
+                crypto,
+                rng,
+                &mut self.held_citations,
+            ),
+            target,
+            prefetch,
         );
         match res {
             Err(err) if isolate_on_refusal && had_extras && is_item_verification_refusal(&err) => {
@@ -122,19 +127,18 @@ impl CliSyncSession {
                     return Err(err);
                 }
                 self.executor.sync_document_with_prefetch(
-                    storage,
-                    client,
-                    crypto,
-                    rng,
-                    &mut self.held_citations,
-                    app_kind,
-                    local_id,
-                    document_id,
+                    &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                        storage,
+                        client,
+                        crypto,
+                        rng,
+                        &mut self.held_citations,
+                    ),
+                    target,
                     DocumentSyncPrefetchOptions {
                         pull_only,
                         ..DocumentSyncPrefetchOptions::default()
                     },
-                    now_iso,
                 )
             }
             other => other,
@@ -309,16 +313,19 @@ impl CliSyncSession {
         R: RngPort + ?Sized,
     {
         let (db, blobs) = store.split_mut();
-        match self.executor.hydrate_attachments_with_downloads(
+        let mut ports = tearleads_engine::sync::coordinator::SyncLanePorts::new(
             db,
             client,
-            blobs,
             crypto,
             rng,
             &mut self.held_citations,
-            local_id,
-            doc_id,
-            now_iso,
+        );
+        match self.executor.hydrate_attachments_with_downloads(
+            &mut ports,
+            blobs,
+            tearleads_engine::sync::coordinator::AttachmentSyncTarget::new(
+                local_id, doc_id, now_iso,
+            ),
         ) {
             Ok(downloads) => {
                 if !downloads.is_empty() {

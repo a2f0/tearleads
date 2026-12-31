@@ -3,22 +3,20 @@
 //! `derive_stable_document_id(local_id)` IDs.
 
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+use tearleads_client::repos::{
+    checkpoints::{AccessManifestCheckpoint, advance_access_manifest_checkpoint},
+    container_attribution::VerifiedAccessObjectKind,
+    documents::{
+        DocumentSyncFailure, clear_document_create_targets, find_document_by_server_id,
+        get_document, record_document_create_target, upsert_document,
+    },
+    run_in_savepoint,
+    verified_manifests::{VerifiedAccessManifestBundle, write_verified_manifest_bundles},
 };
-use tearleads_client::repos::container_attribution::VerifiedAccessObjectKind;
-use tearleads_client::repos::documents::{
-    DocumentSyncFailure, clear_document_create_targets, find_document_by_server_id, get_document,
-    record_document_create_target, upsert_document,
-};
-use tearleads_client::repos::run_in_savepoint;
-use tearleads_client::repos::verified_manifests::{
-    VerifiedAccessManifestBundle, write_verified_manifest_bundles,
-};
-use tearleads_core::canonical::compare_canonical_strings;
+use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
 
 use super::executor::DefaultSyncLaneExecutor;
-use super::executor_doc_adopt::adopt_conflicted_document_manifest;
+use super::executor_doc_adopt::AdoptConflictedDocInput;
 use super::executor_doc_adopt_cleanup::{
     discard_unedited_auto_self_contact_duplicate, discard_unedited_discovery_shell,
     is_foreign_document_create_failure, is_refuted_folder_role_failure,
@@ -36,12 +34,14 @@ use crate::sync::documents::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
 };
-use crate::sync::documents::document_push_seed::{FrozenSeedOverride, PreparedInitialSeedUpdate};
+use crate::sync::documents::document_push_seed::{
+    CommittedSeedSettlement, FrozenSeedOverride, PreparedInitialSeedUpdate,
+};
 use crate::sync::documents::document_write::{
     DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
-use crate::sync::ids::ContainerId;
+use crate::sync::ids::{ContainerId, DocumentId};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::provenance::access_records::{
     extract_access_event_from_bundle, record_verified_access_event,
@@ -96,12 +96,8 @@ pub(in crate::sync) enum LocalPromotePreflight {
 }
 
 struct PromoteDocTarget<'a> {
-    app_kind: &'a str,
-    local_id: &'a str,
-    container_id: &'a str,
+    input: PromoteLocalDocumentInput<'a>,
     planned_document_id: &'a str,
-    frozen_seed: Option<FrozenSeedOverride<'a>>,
-    now_iso: &'a str,
 }
 
 pub(in crate::sync) struct PreparedPromoteAttempt {
@@ -183,11 +179,11 @@ where
     R: RngPort + ?Sized,
 {
     let target = NewNoteFolderTarget {
-        app_kind: doc_spec.app_kind,
-        local_id: doc_spec.local_id,
-        container_id: ContainerId::new(doc_spec.container_id),
+        app_kind: doc_spec.input.app_kind,
+        local_id: doc_spec.input.local_id,
+        container_id: ContainerId::new(doc_spec.input.container_id),
         may_use_cache: allow_cached_projection,
-        now_iso: doc_spec.now_iso,
+        now_iso: doc_spec.input.now_iso,
     };
     let Some((folder, used_primed)) =
         folder_for_new_note(exec, storage, client, rng, held_citations, &target)?
@@ -197,15 +193,13 @@ where
     let mut plan = build_document_create_plan_with_id(
         rng,
         exec.author(),
-        doc_spec.container_id,
+        doc_spec.input.container_id,
         &folder.target,
         Some(doc_spec.planned_document_id.to_owned()),
-        doc_spec.now_iso,
+        doc_spec.input.now_iso,
     )?;
     let mut sorted_deps = folder.target.dep_hashes.clone();
-    tearleads_core::canonical::sort_stable_by(&mut sorted_deps, |a, b| {
-        compare_canonical_strings(a, b)
-    });
+    sort_stable_by(&mut sorted_deps, |a, b| compare_canonical_strings(a, b));
     sorted_deps.dedup();
     let create_req_bytes = serde_json::to_vec(&plan.request)
         .map_err(|e| SyncError::Protocol(format!("failed to serialize doc create: {e}")))?
@@ -215,8 +209,8 @@ where
         &PureRustBulkCrypto,
         rng,
         &InitialSeedUpdateInput {
-            app_kind: doc_spec.app_kind,
-            local_id: doc_spec.local_id,
+            app_kind: doc_spec.input.app_kind,
+            local_id: doc_spec.input.local_id,
             organization_id: &folder.target.org_id,
             document_id: &plan.document_id,
             document_dek: &plan.document_dek,
@@ -224,9 +218,9 @@ where
             target_hash: &plan.target_hash,
             dependency_manifest_hashes: &sorted_deps,
             author: exec.author(),
-            now_iso: doc_spec.now_iso,
+            now_iso: doc_spec.input.now_iso,
             create_request_bytes: create_req_bytes,
-            frozen_seed: doc_spec.frozen_seed,
+            frozen_seed: doc_spec.input.frozen_seed,
         },
     )?;
     if let (Some(s), Some(obj)) = (&seed, plan.request.as_object_mut()) {
@@ -254,157 +248,160 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
 ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
     held_citations.insert_served_bundle(prepared.plan.served_bundle.clone());
     let move_intent_id = random_uuid_v4(rng)?;
+    let doc_id = &prepared.plan.document_id;
     let committed_doc_id =
         persist_promoted_local_document(storage, doc_spec, prepared, &move_intent_id)?;
     if let Some(s) = &prepared.seed
-        && committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
+        && committed_doc_id.as_deref() == Some(doc_id.as_str())
         && create_ack.accepted_seed_update_id.as_deref() == Some(s.update_id.as_str())
     {
         let coords = exec
             .verified_transparency_coords()
-            .get_for_doc_epoch(&prepared.plan.document_id, 1);
+            .get_for_doc_epoch(doc_id, 1);
         let seed_attr = s.to_committed_attribution(&create_ack.created_at, coords);
-        let settlement =
-            crate::sync::documents::document_push_seed::CommittedSeedSettlement::for_seed(
-                doc_spec.app_kind,
-                doc_spec.local_id,
-                crate::sync::ids::DocumentId::new(&prepared.plan.document_id),
-                s,
-                create_ack.seed_commit_lsn.as_deref(),
-                Some(&seed_attr),
-                doc_spec.now_iso,
-            );
+        let settlement = CommittedSeedSettlement::for_seed(
+            doc_spec.input.app_kind,
+            doc_spec.input.local_id,
+            DocumentId::new(doc_id),
+            s,
+            create_ack.seed_commit_lsn.as_deref(),
+            Some(&seed_attr),
+            doc_spec.input.now_iso,
+        );
         settle_committed_initial_seed_update(storage, &settlement)?;
     }
-    if committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
+    if committed_doc_id.as_deref() == Some(doc_id.as_str())
         && let Some(primed) =
-            build_primed_doc_projection_from_create(doc_spec.container_id, prepared)
+            build_primed_doc_projection_from_create(doc_spec.input.container_id, prepared)
     {
-        exec.prime_verified_doc_projection(prepared.plan.document_id.clone(), primed);
+        exec.prime_verified_doc_projection(doc_id.clone(), primed);
     }
     Ok(match committed_doc_id {
         Some(doc_id) if doc_id == prepared.plan.document_id => {
             LocalDocumentPromoteOutcome::Created {
-                local_id: doc_spec.local_id.to_owned(),
+                local_id: doc_spec.input.local_id.to_owned(),
                 document_id: doc_id,
             }
         }
         other => LocalDocumentPromoteOutcome::AlreadyAssigned {
-            local_id: doc_spec.local_id.to_owned(),
+            local_id: doc_spec.input.local_id.to_owned(),
             document_id: other,
         },
     })
 }
 
-/// Promotes an existing local-only document (`documents.document_id IS NULL`)
-/// into `container_id` via `POST /documents` using `recovery_document_id` or
-/// `derive_stable_document_id(local_id)`.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::sync) fn promote_local_document_in_container<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    app_kind: &str,
-    local_id: &str,
-    container_id: &str,
-    frozen_seed: Option<FrozenSeedOverride<'_>>,
-    now_iso: &str,
-) -> Result<LocalDocumentPromoteOutcome, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let planned_document_id =
-        match prepare_local_doc_promotion(storage, app_kind, local_id, container_id)? {
+/// Parameters for [`promote_local_document_in_container`].
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct PromoteLocalDocumentInput<'a> {
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) local_id: &'a str,
+    pub(in crate::sync) container_id: &'a str,
+    pub(in crate::sync) frozen_seed: Option<FrozenSeedOverride<'a>>,
+    pub(in crate::sync) now_iso: &'a str,
+}
+
+impl DefaultSyncLaneExecutor {
+    /// Promotes an existing local-only document (`documents.document_id IS NULL`)
+    /// into `input.container_id` via `POST /documents` using `recovery_document_id`
+    /// or `derive_stable_document_id(input.local_id)`.
+    pub(in crate::sync) fn promote_local_document_in_container<
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    >(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        input: PromoteLocalDocumentInput<'_>,
+    ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
+        let (kind, lid, cid) = (input.app_kind, input.local_id, input.container_id);
+        let planned_document_id = match prepare_local_doc_promotion(storage, kind, lid, cid)? {
             LocalPromotePreflight::Already(outcome) => return Ok(outcome),
             LocalPromotePreflight::Ready {
                 planned_document_id,
             } => planned_document_id,
         };
-    let doc_spec = PromoteDocTarget {
-        app_kind,
-        local_id,
-        container_id,
-        planned_document_id: &planned_document_id,
-        frozen_seed,
-        now_iso,
-    };
+        let doc_spec = PromoteDocTarget {
+            input,
+            planned_document_id: &planned_document_id,
+        };
 
-    let mut attempt = 0_u8;
-    let (prepared, create_ack) = loop {
-        let Some(prepared) = build_promote_attempt(
-            exec,
+        let mut attempt = 0_u8;
+        let (prepared, create_ack) = loop {
+            let Some(prepared) = build_promote_attempt(
+                self,
+                storage,
+                client,
+                rng,
+                held_citations,
+                &doc_spec,
+                attempt == 0,
+            )?
+            else {
+                return Ok(LocalDocumentPromoteOutcome::Held);
+            };
+            record_document_create_target(storage, kind, lid, cid)?;
+            match create_document_on_server(
+                storage,
+                client,
+                &prepared.plan.request,
+                &DocumentCreatePlanExpectation {
+                    expected_document_id: &prepared.plan.document_id,
+                    expected_content_key_epoch: 1,
+                    expected_bundle_digest: &prepared.plan.bundle_digest,
+                    expected_event_hash: &prepared.plan.event_hash,
+                    expected_manifest_hash: &prepared.plan.manifest_hash,
+                    expected_target_hash: &prepared.plan.target_hash,
+                    expected_seed_update_id: prepared.seed.as_ref().map(|s| s.update_id.as_str()),
+                },
+                None,
+            ) {
+                Ok(ack) => {
+                    self.merge_transparency_coords(client.transparency_coords());
+                    break (prepared, ack);
+                }
+                Err(SyncError::HttpStatus(http))
+                    if http.status == 409
+                        && http.code.as_deref() == Some("document_manifest_already_exists") =>
+                {
+                    return self.adopt_conflicted_document_manifest(
+                        storage,
+                        client,
+                        rng,
+                        held_citations,
+                        &AdoptConflictedDocInput {
+                            app_kind: kind,
+                            local_id: lid,
+                            container_id: cid,
+                            expected_org_id: &prepared.folder.target.org_id,
+                            document_id: &prepared.plan.document_id,
+                            now_iso: input.now_iso,
+                        },
+                    );
+                }
+                Err(SyncError::HttpStatus(http))
+                    if http.status == 409 && prepared.used_primed && attempt == 0 =>
+                {
+                    self.remove_verified_container_projection(cid);
+                    attempt = 1;
+                }
+                Err(err) => return Err(err),
+            }
+        };
+
+        finalize_promoted_local_document(
+            self,
             storage,
-            client,
             rng,
             held_citations,
             &doc_spec,
-            attempt == 0,
-        )?
-        else {
-            return Ok(LocalDocumentPromoteOutcome::Held);
-        };
-        record_document_create_target(storage, app_kind, local_id, container_id)?;
-        match create_document_on_server(
-            storage,
-            client,
-            &prepared.plan.request,
-            &DocumentCreatePlanExpectation {
-                expected_document_id: &prepared.plan.document_id,
-                expected_content_key_epoch: 1,
-                expected_bundle_digest: &prepared.plan.bundle_digest,
-                expected_event_hash: &prepared.plan.event_hash,
-                expected_manifest_hash: &prepared.plan.manifest_hash,
-                expected_target_hash: &prepared.plan.target_hash,
-                expected_seed_update_id: prepared.seed.as_ref().map(|s| s.update_id.as_str()),
-            },
-            None,
-        ) {
-            Ok(ack) => {
-                exec.merge_transparency_coords(client.transparency_coords());
-                break (prepared, ack);
-            }
-            Err(SyncError::HttpStatus(http))
-                if http.status == 409
-                    && http.code.as_deref() == Some("document_manifest_already_exists") =>
-            {
-                return adopt_conflicted_document_manifest(
-                    exec,
-                    storage,
-                    client,
-                    rng,
-                    held_citations,
-                    app_kind,
-                    local_id,
-                    container_id,
-                    &prepared.folder.target.org_id,
-                    &prepared.plan.document_id,
-                    now_iso,
-                );
-            }
-            Err(SyncError::HttpStatus(http))
-                if http.status == 409 && prepared.used_primed && attempt == 0 =>
-            {
-                exec.remove_verified_container_projection(container_id);
-                attempt = 1;
-            }
-            Err(err) => return Err(err),
-        }
-    };
-
-    finalize_promoted_local_document(
-        exec,
-        storage,
-        rng,
-        held_citations,
-        &doc_spec,
-        &prepared,
-        &create_ack,
-    )
+            &prepared,
+            &create_ack,
+        )
+    }
 }
 
 fn persist_promoted_local_document<S: StoragePort + ?Sized>(
@@ -416,10 +413,11 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
     let org_id = prepared.folder.target.org_id.as_str();
     let document_id = prepared.plan.document_id.as_str();
     let manifest_hash = prepared.plan.manifest_hash.as_str();
-    let now_iso = doc_spec.now_iso;
+    let now_iso = doc_spec.input.now_iso;
     let mut final_doc_id: Option<String> = None;
     run_in_savepoint(storage, "persist_promoted_local_doc", |tx| {
-        let Some(mut live) = get_document(tx, doc_spec.app_kind, doc_spec.local_id)? else {
+        let Some(mut live) = get_document(tx, doc_spec.input.app_kind, doc_spec.input.local_id)?
+        else {
             return Ok(());
         };
         if let Some(existing_doc_id) = live.document_id {
@@ -466,8 +464,12 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             .clone_into(&mut live.effective_access_level);
         live.sync_failure = DocumentSyncFailure::None;
         now_iso.clone_into(&mut live.updated_at);
-        let server_linked = vec![doc_spec.container_id.to_owned()];
-        let (kind, lid, cid) = (doc_spec.app_kind, doc_spec.local_id, doc_spec.container_id);
+        let (kind, lid, cid) = (
+            doc_spec.input.app_kind,
+            doc_spec.input.local_id,
+            doc_spec.input.container_id,
+        );
+        let server_linked = vec![cid.to_owned()];
         let local_move_target = resolve_local_move_target(tx, lid, cid, &server_linked, false)?;
         let _ = discard_unedited_discovery_shell(tx, kind, lid, document_id)?;
         let _ = upsert_document(tx, &live)?;
@@ -475,7 +477,7 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
         apply_adopted_links_and_optional_move(
             tx,
             &AdoptedLinksSpec {
-                local_id: doc_spec.local_id,
+                local_id: lid,
                 document_id,
                 org_id,
                 birth_linked: &server_linked,
