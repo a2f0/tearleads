@@ -26,6 +26,8 @@ use crate::sync::recovery::sync_root_membership::{
 use crate::sync::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::DriverEvent;
+use crate::sync::sync_step_lanes::LiveDocSyncTarget;
+use crate::sync::sync_step_setup::LaneAdmitCtx;
 
 const MAX_PARENT_LANE_BATCH_SIZE: usize = 32;
 
@@ -133,73 +135,65 @@ impl WasmSyncRuntime {
         admitted: &AdmittedLane,
         effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
+        let mut ctx = LaneAdmitCtx {
+            host,
+            sync_deps,
+            now_ms,
+            effects,
+        };
         match &admitted.kind {
-            SyncLaneKind::ContainerParent { parent_id } => {
-                self.start_parent_lane(host, now_ms, admitted, parent_id.as_deref(), effects)
-            }
+            SyncLaneKind::ContainerParent { parent_id } => self.start_parent_lane(
+                ctx.host,
+                ctx.now_ms,
+                admitted,
+                parent_id.as_deref(),
+                ctx.effects,
+            ),
             SyncLaneKind::ContainerDocuments { container_id } => {
-                self.start_document_lane(host, now_ms, admitted, container_id, effects)
+                self.start_document_lane(ctx.host, ctx.now_ms, admitted, container_id, ctx.effects)
             }
             SyncLaneKind::ContainerRestorations | SyncLaneKind::HeldPlacements => {
-                self.start_signed_read(host, now_ms, admitted, effects)
+                self.start_signed_read(ctx.host, ctx.now_ms, admitted, ctx.effects)
             }
             SyncLaneKind::LocalIntents => {
-                self.start_local_intents_lane(host, now_ms, admitted, effects)
+                self.start_local_intents_lane(ctx.host, ctx.now_ms, admitted, ctx.effects)
             }
             SyncLaneKind::MetadataDocumentSync {
                 container_id,
                 document_id,
-            } => self.admit_metadata_document_sync(
-                host,
-                sync_deps,
-                now_ms,
-                admitted,
-                container_id,
-                document_id,
-                effects,
-            ),
+            } => self.admit_metadata_document_sync(&mut ctx, admitted, container_id, document_id),
             SyncLaneKind::DocumentSync {
                 local_id,
                 document_id,
             } => self.admit_document_or_attachment_lane(
-                host,
-                sync_deps,
-                now_ms,
+                &mut ctx,
                 admitted,
                 local_id,
                 document_id,
                 false,
-                effects,
             ),
             SyncLaneKind::AttachmentSync {
                 local_id,
                 document_id,
             } => self.admit_document_or_attachment_lane(
-                host,
-                sync_deps,
-                now_ms,
+                &mut ctx,
                 admitted,
                 local_id,
                 document_id,
                 true,
-                effects,
             ),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn admit_document_or_attachment_lane<H: EngineHostCallbacks>(
         &mut self,
-        host: &H,
-        sync_deps: &mut SyncHostDeps<'_>,
-        now_ms: u64,
+        ctx: &mut LaneAdmitCtx<'_, '_, H>,
         admitted: &AdmittedLane,
         local_id: &str,
         document_id: &str,
         is_attachment: bool,
-        effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        let mut storage = HostStoragePort::new(host);
+        let mut storage = HostStoragePort::new(ctx.host);
         let mut doubtful_orgs = None;
         let org_blocked = if get_document_purge_checkpoint(&mut storage, document_id)
             .map_err(crate::cmd_errors::repo_err)?
@@ -234,25 +228,24 @@ impl WasmSyncRuntime {
         if self.executor.is_some() {
             return Ok(if is_attachment {
                 self.start_live_attachment_sync(
-                    host,
-                    sync_deps,
+                    ctx.host,
+                    ctx.sync_deps,
                     admitted,
                     local_id,
                     document_id,
-                    effects,
+                    ctx.effects,
                 )
             } else {
                 let app_kind = self.engine.config().app_kind.clone();
                 self.start_live_document_sync(
-                    host,
-                    sync_deps,
-                    now_ms,
+                    ctx,
                     admitted,
-                    app_kind,
-                    local_id,
-                    document_id,
-                    doubtful_orgs,
-                    effects,
+                    LiveDocSyncTarget {
+                        app_kind,
+                        local_id,
+                        document_id,
+                        doubtful_orgs,
+                    },
                 )
             });
         }
@@ -264,7 +257,7 @@ impl WasmSyncRuntime {
             self.pending_document_syncs
                 .insert(pair_key, (local_id.to_owned(), document_id.to_owned()));
         }
-        effects.push(HostEffect::InvalidateSlices {
+        ctx.effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["sync-queues".to_owned()],
         });
         self.engine.settle_lane(&admitted.key, admitted.token);

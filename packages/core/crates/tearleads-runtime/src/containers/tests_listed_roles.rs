@@ -101,16 +101,14 @@ fn start_listed_name_request(host: &NativeCallbackHost, state: &mut WasmEngineSt
     };
     let mut effects = Vec::new();
     let (sync, mut sync_deps) = state.split_sync_mut().unwrap();
+    let mut admit_ctx = crate::sync::sync_step_setup::LaneAdmitCtx {
+        host,
+        sync_deps: &mut sync_deps,
+        now_ms: host.now_ms(),
+        effects: &mut effects,
+    };
     let _ = sync
-        .admit_metadata_document_sync(
-            host,
-            &mut sync_deps,
-            host.now_ms(),
-            &lane,
-            FOLDER_ID,
-            LISTED_NAME,
-            &mut effects,
-        )
+        .admit_metadata_document_sync(&mut admit_ctx, &lane, FOLDER_ID, LISTED_NAME)
         .unwrap();
     assert_eq!(effects.len(), 0);
 }

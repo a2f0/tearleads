@@ -15,14 +15,11 @@ use tearleads_engine::admin::org_usage::{
     sync_organization_data_usage,
 };
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::verified_read::is_rollback_refusal;
 
-use crate::host_bridge::{
-    EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
-};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, format_epoch_ms_iso};
 pub(crate) use crate::org::commands_remote_org_local::OrgWorkflowSpec;
+use crate::org::commands_remote_org_mutations::OrgWorkflowExecCtx;
 use crate::remote::remote_tape::{
     OrgReadModelSyncOpState, RemoteWorkflowOpState, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect,
@@ -351,16 +348,9 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
 }
 
 /// Executes a tape-driven org workflow against concrete engine ports.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &OrgWorkflowSpec,
-    now_ms: u64,
-    now_iso: &str,
     last_ok_body: Option<&[u8]>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
@@ -369,11 +359,11 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             requester_user_id,
         } => {
             let outcome = sync_organization_data_usage(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 organization_id,
                 requester_user_id,
-                now_iso,
+                ctx.now_iso,
             )?;
             let data = match outcome {
                 OrgDataUsageSyncOutcome::Synced(usage) => tearleads_engine::json_obj! {
@@ -390,7 +380,8 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             organization_id,
             query,
         } => {
-            let _page = list_organization_pending_blob_deletions(client, organization_id, query)?;
+            let _page =
+                list_organization_pending_blob_deletions(ctx.client, organization_id, query)?;
             Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
         }
         OrgWorkflowSpec::ListAccessiblePendingBlobDeletions {
@@ -398,23 +389,23 @@ pub(crate) fn execute_org_workflow<H: EngineHostCallbacks>(
             query,
         } => {
             let _page = list_accessible_organization_pending_blob_deletions(
-                client,
+                ctx.client,
                 organization_id,
                 query,
             )?;
             Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
         }
         OrgWorkflowSpec::PolicyJournalRecover(recover) => recover_saved_change(
-            storage,
-            client,
+            ctx.storage,
+            ctx.client,
             &recover.scope,
             &recover.signing_public_key,
             recover.read_model_cursor.as_deref(),
-            now_iso,
+            ctx.now_iso,
         ),
-        other => crate::org::commands_remote_org_mutations::execute_extended_org_workflow(
-            storage, client, rng, held, executor, other, now_ms, now_iso,
-        ),
+        other => {
+            crate::org::commands_remote_org_mutations::execute_extended_org_workflow(ctx, other)
+        }
     }
 }
 

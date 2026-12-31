@@ -13,15 +13,14 @@ use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_history_directory::{GroupRole, held_directory};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::current_folder::is_overtaken;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::principal_sync::PrincipalPolicySignerKey;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::Recipient;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 
 use super::access::{answer_without_commit, refuse_unknown_newcomer};
+use super::folders::GroupCommitPorts;
 use crate::containers::commands_remote_containers_rotate::already_so;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::org::commands_remote_org::founder::{has_read_policy, not_ready, reads_who_founded};
 use crate::org::groups::commands_remote_org_groups_parse::{GroupCommitSpec, RequestedGroupChange};
 use crate::sync::sync_effects::StepHttpPort;
@@ -285,15 +284,10 @@ impl ChangeBasis {
     }
 
     /// Reads what the change builds on, unless that is done.
-    #[allow(clippy::too_many_arguments)]
     #[inline(never)]
-    pub(crate) fn settle<H: EngineHostCallbacks>(
+    pub(super) fn settle<H: EngineHostCallbacks>(
         &mut self,
-        storage: &mut HostStoragePort<'_, H>,
-        client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-        rng: &mut HostRng<'_, H>,
-        held: &mut HeldProjectionCitations,
-        exec: &mut DefaultSyncLaneExecutor,
+        ports: &mut GroupCommitPorts<'_, '_, '_, '_, H>,
         spec: &GroupCommitSpec,
         now_iso: &str,
     ) -> Result<Settled, SyncError> {
@@ -307,21 +301,21 @@ impl ChangeBasis {
         let conflicts = *conflicts;
         let organization_id = &spec.scope.organization_id;
         let refused_on = refused_on.as_deref();
-        let found = match read_policies(storage, client, spec, refused_on, now_iso) {
+        let found = match read_policies(ports.storage, ports.client, spec, refused_on, now_iso) {
             // Nobody who may sign the policy is known here yet.
-            Err(SyncError::Protocol(_)) if !has_read_policy(storage, organization_id)? => {
-                let mut ports = MutationPorts {
-                    exec: &mut *exec,
-                    storage: &mut *storage,
-                    client: client.as_sync_client_mut(),
+            Err(SyncError::Protocol(_)) if !has_read_policy(ports.storage, organization_id)? => {
+                let mut mports = MutationPorts {
+                    exec: ports.exec,
+                    storage: ports.storage,
+                    client: ports.client.as_sync_client_mut(),
                     crypto: &PureRustBulkCrypto,
-                    rng: &mut *rng,
-                    held: &mut *held,
+                    rng: ports.rng,
+                    held: ports.held,
                 };
-                if !reads_who_founded(&mut ports, organization_id, now_iso)? {
+                if !reads_who_founded(&mut mports, organization_id, now_iso)? {
                     return Ok(Settled::Answered(not_ready()));
                 }
-                read_policies(storage, client, spec, refused_on, now_iso)?
+                read_policies(ports.storage, ports.client, spec, refused_on, now_iso)?
             }
             found => found?,
         };
@@ -330,30 +324,31 @@ impl ChangeBasis {
             PoliciesRead::Ended(settled) => return Ok(settled),
         };
         if let Some(group) = &group
-            && let Some(answer) = refuse_unknown_newcomer(storage, client, spec, group, now_iso)?
+            && let Some(answer) =
+                refuse_unknown_newcomer(ports.storage, ports.client, spec, group, now_iso)?
         {
             return Ok(Settled::Answered(answer));
         }
-        let mut ports = MutationPorts {
-            exec,
-            storage,
-            client: client.as_sync_client_mut(),
+        let mut mports = MutationPorts {
+            exec: ports.exec,
+            storage: ports.storage,
+            client: ports.client.as_sync_client_mut(),
             crypto: &PureRustBulkCrypto,
-            rng,
-            held,
+            rng: ports.rng,
+            held: ports.held,
         };
         if let Some(group) = &group
-            && let Some(answer) = answer_without_commit(&mut ports, spec, group, now_iso)?
+            && let Some(answer) = answer_without_commit(&mut mports, spec, group, now_iso)?
         {
             return Ok(Settled::Answered(answer));
         }
         let people = who_gets_a_key(organization.admins, group.as_deref(), &spec.change);
-        let unread = ports.people_without_key_in(Some(organization_id), &people)?;
+        let unread = mports.people_without_key_in(Some(organization_id), &people)?;
         for (read, user_id) in unread.iter().enumerate() {
-            if !may_read_another(read, ports.client.requests_sent()) {
+            if !may_read_another(read, mports.client.requests_sent()) {
                 return Ok(Settled::Unfinished);
             }
-            let _ = ports.newest_key_of_in(Some(organization_id), user_id, now_iso)?;
+            let _ = mports.newest_key_of_in(Some(organization_id), user_id, now_iso)?;
         }
         if unread.len() > FEW_PEOPLE {
             return Ok(Settled::Unfinished);

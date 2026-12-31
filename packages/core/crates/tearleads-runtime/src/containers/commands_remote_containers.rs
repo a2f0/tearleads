@@ -128,30 +128,33 @@ pub(crate) type HostMutationPorts<'a, 'c, 's, 'r, H> = MutationPorts<
     HostRng<'r, H>,
 >;
 
+pub(crate) struct ContainerMutationExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    pub(crate) storage: &'a mut HostStoragePort<'s, H>,
+    pub(crate) client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) rng: &'a mut HostRng<'r, H>,
+    pub(crate) held: &'a mut HeldProjectionCitations,
+    pub(crate) executor: Option<&'a mut DefaultSyncLaneExecutor>,
+}
+
 /// Shares a folder with a person, or takes their access away, as the folder and everybody in
 /// it are now. Leaves in `refused` what this device refused if the change goes on all the
 /// same.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_container_mutation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut SyncHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: ContainerMutationExecCtx<'_, '_, '_, '_, H>,
     spec: &ContainerMutationSpec,
     refused: &Cell<Option<SyncError>>,
     now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let exec = executor.ok_or_else(|| {
+    let exec = ctx.executor.ok_or_else(|| {
         SyncError::protocol("a folder can be read only with installed sync credentials")
     })?;
     let mut ports = MutationPorts {
         exec,
-        storage,
-        client,
+        storage: ctx.storage,
+        client: ctx.client,
         crypto: &PureRustBulkCrypto,
-        rng,
-        held,
+        rng: ctx.rng,
+        held: ctx.held,
     };
     match &spec.op {
         ContainerMutationOp::ShareWithPerson { .. } => {
