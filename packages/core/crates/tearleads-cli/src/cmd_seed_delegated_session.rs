@@ -35,12 +35,13 @@ use crate::cmd_seed_delegated_grants::{
     PendingDelegatedGrant,
 };
 use crate::cmd_seed_roster::{
-    load_roster_recipient_checkpoints, require_policy_snapshot, resolve_existing_member_targets,
-    with_seed_admin_client,
+    RosterMemberPolicies, load_roster_recipient_checkpoints, require_policy_snapshot,
+    resolve_existing_member_targets,
 };
 use crate::error::CliError;
 use crate::io_ctx::{DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::{CliSyncSession, mutation_context_for_scope};
+use crate::online_sync_policy::with_seed_admin_client;
 use crate::recovery::{
     SessionRefreshContext, refresh_session_chains_and_policies,
     resolve_delegated_user_grant_recipient, retry_on_stale_seed_state,
@@ -242,10 +243,12 @@ fn prepare_co_admin_org_state<
         clients.client,
         org_id,
         admin_user_id,
-        &organization_policy,
-        &admin_group_policy,
-        &member_group_policy,
-        &existing_custom_groups,
+        &RosterMemberPolicies {
+            organization: &organization_policy,
+            admin_group: &admin_group_policy,
+            member_group: &member_group_policy,
+            custom_groups: &existing_custom_groups,
+        },
         now_iso,
     )?;
     let container_projections =

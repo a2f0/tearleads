@@ -90,30 +90,26 @@ pub(crate) fn parse_organizations_response(body: &Value) -> Vec<OrganizationMemb
         else {
             continue;
         };
-        let name = row
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|s| !s.trim().is_empty())
-            .map(str::to_owned);
-        let is_personal_organization_owner = row
-            .get("isPersonalOrganizationOwner")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let sync_paused = row
-            .get("syncPaused")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let leave_requested_at = row
-            .get("leaveRequestedAt")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
         out.push(OrganizationMembership {
             organization_id: org_id.to_owned(),
-            name,
-            is_personal_organization_owner,
-            sync_paused,
-            leave_requested_at,
+            name: row
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned),
+            is_personal_organization_owner: row
+                .get("isPersonalOrganizationOwner")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            sync_paused: row
+                .get("syncPaused")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            leave_requested_at: row
+                .get("leaveRequestedAt")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
         });
     }
     out
@@ -166,6 +162,25 @@ pub(crate) fn select_target_organizations(
     })
 }
 
+/// Target principal coordinates for [`sync_principal_and_unwrap_with_refusals`].
+#[derive(Clone, Copy)]
+pub(crate) struct PrincipalSyncTarget<'a> {
+    pub(crate) organization_id: &'a str,
+    pub(crate) principal_type: &'a str,
+    pub(crate) principal_id: &'a str,
+}
+
+impl<'a> PrincipalSyncTarget<'a> {
+    #[must_use]
+    pub(crate) const fn organization(organization_id: &'a str) -> Self {
+        Self {
+            organization_id,
+            principal_type: "organization",
+            principal_id: organization_id,
+        }
+    }
+}
+
 /// Syncs a principal policy bundle (`organization` or `group`), checkpoints and
 /// caches it locally, and ingests verified `group` policies + member KEM keys
 /// into `session.executor`.
@@ -187,9 +202,11 @@ where
         session,
         storage,
         client,
-        organization_id,
-        principal_type,
-        principal_id,
+        PrincipalSyncTarget {
+            organization_id,
+            principal_type,
+            principal_id,
+        },
         now_iso,
         None,
     )
@@ -198,14 +215,11 @@ where
 /// Variant of [`sync_principal_and_unwrap`] that, when `refused_items` is
 /// `Some`, records per-group verification refusals in `organization` group
 /// fan-out instead of aborting the entire organization.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_principal_and_unwrap_with_refusals<S, H, K>(
     session: &mut CliSyncSession,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    organization_id: &str,
-    principal_type: &str,
-    principal_id: &str,
+    target: PrincipalSyncTarget<'_>,
     now_iso: &str,
     refused_items: Option<&mut Vec<RefusedSyncItem>>,
 ) -> Result<(), CliError>
@@ -214,15 +228,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let Some(outcome) = fetch_and_sync_principal_policy(
-        session,
-        storage,
-        client,
-        organization_id,
-        principal_type,
-        principal_id,
-        now_iso,
-    )?
+    let Some(outcome) = fetch_and_sync_principal_policy(session, storage, client, target, now_iso)?
     else {
         return Ok(());
     };
@@ -232,8 +238,8 @@ where
                 SyncError::Protocol("principal policy version exceeds i64".to_owned())
             })?;
             let persisted = PrincipalPolicyBundle {
-                principal_type: principal_type.to_owned(),
-                principal_id: principal_id.to_owned(),
+                principal_type: target.principal_type.to_owned(),
+                principal_id: target.principal_id.to_owned(),
                 state_hash: head.state_hash.clone(),
                 is_current: true,
                 identity_bundle_format: 1,
@@ -255,23 +261,28 @@ where
             )?;
             ingest_policy_bundle(
                 session,
-                principal_type,
-                principal_id,
+                target.principal_type,
+                target.principal_id,
                 &head.state_hash,
                 &bundle,
             )?;
         }
         PrincipalPolicySyncOutcome::Unchanged { .. } => {
-            hydrate_cached_principal_policy(session, storage, principal_type, principal_id)?;
+            hydrate_cached_principal_policy(
+                session,
+                storage,
+                target.principal_type,
+                target.principal_id,
+            )?;
         }
     }
-    if principal_type == "organization" {
+    if target.principal_type == "organization" {
         sync_organization_group_heads(
             session,
             storage,
             client,
-            organization_id,
-            principal_id,
+            target.organization_id,
+            target.principal_id,
             now_iso,
             refused_items,
         )?;
@@ -359,9 +370,11 @@ where
                 session,
                 storage,
                 client,
-                organization_id,
-                "group",
-                &group_id,
+                PrincipalSyncTarget {
+                    organization_id,
+                    principal_type: "group",
+                    principal_id: &group_id,
+                },
                 now_iso,
                 None,
             ) {
@@ -399,9 +412,7 @@ fn fetch_and_sync_principal_policy<S, H, K>(
     session: &mut CliSyncSession,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    organization_id: &str,
-    principal_type: &str,
-    principal_id: &str,
+    target: PrincipalSyncTarget<'_>,
     now_iso: &str,
 ) -> Result<Option<PrincipalPolicySyncOutcome>, CliError>
 where
@@ -410,8 +421,8 @@ where
     K: ClockPort + ?Sized,
 {
     let has_matching_cached_bundle = match (
-        get_principal_policy_checkpoint(storage, principal_type, principal_id)?,
-        get_current_principal_policy_bundle(storage, principal_type, principal_id)?,
+        get_principal_policy_checkpoint(storage, target.principal_type, target.principal_id)?,
+        get_current_principal_policy_bundle(storage, target.principal_type, target.principal_id)?,
     ) {
         (Some(cp), Some(cached)) => match cp.pin {
             PrincipalPolicyPin::Pinned { state_hash, .. } => cached.state_hash == state_hash,
@@ -420,34 +431,41 @@ where
         _ => false,
     };
     let req = PrincipalPolicyResolveSyncRequest {
-        organization_id,
-        principal_type,
-        principal_id,
+        organization_id: target.organization_id,
+        principal_type: target.principal_type,
+        principal_id: target.principal_id,
         expected_reference: None,
         force_unconditional: !has_matching_cached_bundle,
         now_iso,
     };
-    let org_admins =
-        verified_org_admins_for_group(session, organization_id, principal_type, principal_id)?;
+    let org_admins = verified_org_admins_for_group(
+        session,
+        target.organization_id,
+        target.principal_type,
+        target.principal_id,
+    )?;
     match sync_principal_policy_with_authority_and_resolver(
         storage,
         client,
         &req,
         org_admins.as_ref(),
         |storage, client, bundle| -> Result<_, PolicySyncStepError> {
-            resolve_policy_bundle_signer_chains(
-                session,
-                storage,
-                client,
-                organization_id,
-                bundle,
-                now_iso,
-            )
-            .map_err(PolicySyncStepError::ResolveSigner)?;
+            for (uid, did) in collect_policy_bundle_signer_refs(bundle) {
+                session
+                    .ensure_signer_chain_current(
+                        storage,
+                        client,
+                        target.organization_id,
+                        &uid,
+                        &did,
+                        now_iso,
+                    )
+                    .map_err(PolicySyncStepError::ResolveSigner)?;
+            }
             session
                 .executor
                 .resolve_policy_signers_for_bundle_in(
-                    Some(organization_id),
+                    Some(target.organization_id),
                     tearleads_engine::sync::PolicyBundleWireRef::from_wire(bundle),
                 )
                 .map_err(|err| PolicySyncStepError::ResolveSigner(CliError::from(err)))
@@ -456,38 +474,16 @@ where
         Ok(outcome) => Ok(Some(outcome)),
         Err(PolicySyncStepError::PolicyFetch(SyncError::HttpStatus(http)))
             if http.status == 404
-                && get_current_principal_policy_bundle(storage, principal_type, principal_id)?
-                    .is_none() =>
+                && get_current_principal_policy_bundle(
+                    storage,
+                    target.principal_type,
+                    target.principal_id,
+                )?
+                .is_none() =>
         {
             Ok(None)
         }
         Err(PolicySyncStepError::PolicyFetch(err)) => Err(CliError::from(err)),
         Err(PolicySyncStepError::ResolveSigner(err)) => Err(err),
     }
-}
-
-fn resolve_policy_bundle_signer_chains<S, H, K>(
-    session: &mut CliSyncSession,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    organization_id: &str,
-    bundle: &Value,
-    now_iso: &str,
-) -> Result<(), CliError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    for (uid, did) in collect_policy_bundle_signer_refs(bundle) {
-        session.ensure_signer_chain_current(
-            storage,
-            client,
-            organization_id,
-            &uid,
-            &did,
-            now_iso,
-        )?;
-    }
-    Ok(())
 }

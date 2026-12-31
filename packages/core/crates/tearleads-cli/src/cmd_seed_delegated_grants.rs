@@ -27,7 +27,7 @@ use crate::cmd_seed::{OnlineSeedOutput, SeedSessionParams};
 use crate::cmd_seed_delegated_session::{CoAdminSessionInput, execute_co_admin_session};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
-use crate::online_sync_keys::CliSyncSession;
+use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession, SignerKeyQuery};
 use crate::online_sync_orgs::sync_principal_and_unwrap;
 use crate::recovery::pin_registered_member_identities;
 use crate::seed_registrar::with_factory_session;
@@ -338,11 +338,13 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
         store.db_mut(),
         client,
         &crypto,
-        admin.derived,
-        admin.user_id,
-        org_id,
-        derive_peer_id(&peer_seed),
-        now_iso,
+        BootstrapSessionParams {
+            derived: admin.derived,
+            own_user_id: admin.user_id,
+            organization_id: org_id,
+            own_peer_id: derive_peer_id(&peer_seed),
+            now_iso,
+        },
     )?;
     pin_registered_member_identities(
         store.db_mut(),
@@ -353,10 +355,12 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
     let _ = session.resolve_signer_key(
         store.db_mut(),
         client,
-        org_id,
-        scope.owner.user_id,
-        &format!("signing-key:{}", scope.owner.signing_fp),
-        scope.owner.signing_fp,
+        SignerKeyQuery::new(
+            org_id,
+            scope.owner.user_id,
+            &format!("signing-key:{}", scope.owner.signing_fp),
+            scope.owner.signing_fp,
+        ),
         now_iso,
     )?;
     sync_principal_and_unwrap(

@@ -35,7 +35,9 @@ use crate::io_ctx::{
     resolve_credential, with_authenticated_session,
 };
 use crate::seed_assets::FsSeedAssetSource;
-use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
+use crate::sync_transfer::{
+    PersonalAccountContext, ResolvePersonalAccountParams, resolve_personal_account,
+};
 use crate::trace::Tracer;
 
 pub(crate) const DOCUMENTS_APP_KIND: &str = "documents";
@@ -103,11 +105,13 @@ pub(crate) fn run_verify_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 &mut store,
                 client,
                 rng,
-                auth,
-                &cred.derived,
-                global.org.as_deref(),
-                "verify-seed",
-                &now_iso,
+                ResolvePersonalAccountParams::new(
+                    auth,
+                    &cred.derived,
+                    global.org.as_deref(),
+                    "verify-seed",
+                    &now_iso,
+                ),
                 tracer,
             )?;
             let mut run = VerifyRun {
@@ -427,10 +431,12 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
             .map_or_else(|| fixture.local_id.clone(), |d| d.local_id);
     if matches!(
         run.account.sync.pull_single_document(
-            run.store.db_mut(),
-            client,
-            &crypto,
-            rng,
+            &mut crate::online_sync_lanes::CliSyncPorts::new(
+                run.store.db_mut(),
+                client,
+                &crypto,
+                rng,
+            ),
             &stored_local_id,
             document_id,
             run.now_iso,

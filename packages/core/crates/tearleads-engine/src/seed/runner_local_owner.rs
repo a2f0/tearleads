@@ -36,27 +36,29 @@ use super::owner_merge::{
     OwnerMergeAuthor, apply_owner_merge_to_loro_doc, eligible_owner_blob_slots,
     write_missing_owner_blobs,
 };
-use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
+use super::runner::{
+    LocalSeedPorts, LocalSeedRun, SeedContinuityLocalInput, SeedContinuityLocalReport,
+};
 use super::runner_local_docs::seed_one_document_local;
 use super::runner_local_links::encode_seeded_doc_ref;
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
+use super::spec::SeedAssetSource;
+
+struct PreparedOwnerSeed<'a> {
+    canonical_seed_id: &'a str,
+    doc_with_avatar: &'a SeedDocument,
+    prepared: &'a [PreparedAttachment],
+    seed_tag: &'a str,
+}
 
 /// Seeds `spec.owner` locally into Contacts, merging into a pre-existing
 /// app-bootstrapped `"You"` self-contact (`self_contact_v1_<fingerprint>`)
 /// instead of skipping it untouched.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn seed_owner_self_contact_local<S, B, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
+    ports: &mut LocalSeedPorts<'_, S, B, A>,
+    run: &LocalSeedRun<'_>,
     contacts_container_id: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     doc_refs_by_symbolic_id: &mut StringMap<String>,
-    input: &SeedContinuityLocalInput<'_>,
-    timestamp_iso: &str,
     report: &mut SeedContinuityLocalReport,
 ) -> Result<(), SeedError>
 where
@@ -64,8 +66,9 @@ where
     B: BlobStorePort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
+    let input = run.input;
     let Some(owner_doc) = owner_seed_document(
-        &assets.spec,
+        &run.assets.spec,
         Some(input.writer_user_id),
         input.owner_encapsulation_public_key_b64,
     ) else {
@@ -76,16 +79,17 @@ where
         None => seed_local_id(
             input.signing_private_key,
             input.root_id,
-            &assets.dataset_sha256,
+            &run.assets.dataset_sha256,
             &owner_doc.key,
         )?,
     };
     let owner_doc_id = derive_stable_document_id(&preferred_local_id);
     // Recovered / second devices store listed remote documents keyed by UUID (`document_id`);
     // prefer server-ID lookup so we never create a duplicate row alongside the user's contact.
-    let existing_opt = match find_document_by_server_id(storage, "documents", &owner_doc_id)? {
+    let existing_opt = match find_document_by_server_id(ports.storage, "documents", &owner_doc_id)?
+    {
         Some(doc) => Some(doc),
-        None => get_document(storage, "documents", &preferred_local_id)?,
+        None => get_document(ports.storage, "documents", &preferred_local_id)?,
     };
     let maybe_doc_id = match existing_opt {
         Some(existing)
@@ -101,26 +105,24 @@ where
             let prepared = prepare_continuity_attachments(
                 &preferred_local_id,
                 &owner_doc,
-                &assets.manifest_entries,
-                asset_source,
+                &run.assets.manifest_entries,
+                ports.asset_source,
             )?;
             let doc_with_avatar = with_continuity_avatar(&owner_doc, &prepared);
             let seed_tag = continuity_seed_tag(&doc_with_avatar, &prepared);
             let written = merge_existing_owner_self_contact_local(
-                storage,
-                blob_store,
+                ports.storage,
+                ports.blob_store,
                 &existing,
-                &existing.local_id,
-                &preferred_local_id,
                 contacts_container_id,
-                input.organization_id,
-                &doc_with_avatar,
-                &prepared,
-                &seed_tag,
-                input.signing_private_key,
-                input.writer_user_id,
-                input.runtime_peer_seed,
-                timestamp_iso,
+                &PreparedOwnerSeed {
+                    canonical_seed_id: &preferred_local_id,
+                    doc_with_avatar: &doc_with_avatar,
+                    prepared: &prepared,
+                    seed_tag: &seed_tag,
+                },
+                input,
+                run.timestamp_iso,
             )?;
             report.documents_skipped_existing += 1;
             report.attachments_written += written;
@@ -130,17 +132,11 @@ where
             ))
         }
         None => seed_one_document_local(
-            storage,
-            blob_store,
-            asset_source,
-            assets,
+            ports,
+            run,
             &owner_doc,
             Some(&preferred_local_id),
             contacts_container_id,
-            reference_date,
-            resolve_assignee,
-            input,
-            timestamp_iso,
             report,
         )?
         .map(|(local_id, expected_document_id)| {
@@ -155,38 +151,46 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+struct OwnerMergeTarget<'a> {
+    existing: &'a DocumentRecord,
+    contacts_container_id: &'a str,
+    organization_id: &'a str,
+    timestamp_iso: &'a str,
+}
+
 fn merge_existing_owner_self_contact_local<S, B>(
     storage: &mut S,
     blob_store: &mut B,
     existing: &DocumentRecord,
-    local_id: &str,
-    canonical_seed_id: &str,
     contacts_container_id: &str,
-    organization_id: &str,
-    doc_with_avatar: &SeedDocument,
-    prepared: &[PreparedAttachment],
-    seed_tag: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
+    owner: &PreparedOwnerSeed<'_>,
+    input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
 ) -> Result<usize, SeedError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
-    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
-    let rng_salt = format!("{timestamp_iso}:{seed_tag}:{rt_seed}");
-    let mut rng =
-        SeedDeterministicRng::new(signing_private_key, "owner-self-merge", local_id, &rng_salt);
+    let local_id = existing.local_id.as_str();
+    let rt_seed = effective_runtime_seed(
+        input.runtime_peer_seed,
+        input.signing_private_key,
+        input.writer_user_id,
+    );
+    let rng_salt = format!("{timestamp_iso}:{}:{rt_seed}", owner.seed_tag);
+    let mut rng = SeedDeterministicRng::new(
+        input.signing_private_key,
+        "owner-self-merge",
+        local_id,
+        &rng_salt,
+    );
     let writer = resolve_record_writer(
         storage,
         &mut rng,
         "documents",
         local_id,
         &rt_seed,
-        Some(writer_user_id),
+        Some(input.writer_user_id),
     )?;
     let recon = reconstruct_document_from_storage(storage, "documents", local_id, writer.peer_id)?;
     // Skip listed remote contacts whose content has not downloaded yet so we
@@ -195,7 +199,7 @@ where
         return Ok(0);
     }
     let never_synced = existing.is_never_synced();
-    let tag_matches = read_seed_tag(&recon.doc).as_deref() == Some(seed_tag);
+    let tag_matches = read_seed_tag(&recon.doc).as_deref() == Some(owner.seed_tag);
     // A synced self-contact whose seedTag already matches needs no local merge
     // or re-upload; any unhydrated server blobs are fetched by normal hydration.
     if tag_matches && existing.document_id.is_some() {
@@ -225,14 +229,14 @@ where
     if !tag_matches {
         apply_owner_merge_to_loro_doc(
             &recon.doc,
-            doc_with_avatar,
-            prepared,
+            owner.doc_with_avatar,
+            owner.prepared,
             &detached_slots,
-            seed_tag,
+            owner.seed_tag,
             &OwnerMergeAuthor {
-                local_id: canonical_seed_id,
-                signing_private_key,
-                writer_user_id,
+                local_id: owner.canonical_seed_id,
+                signing_private_key: input.signing_private_key,
+                writer_user_id: input.writer_user_id,
                 timestamp_iso,
             },
         )?;
@@ -241,67 +245,70 @@ where
     finish_owner_merge_local(
         storage,
         blob_store,
-        existing,
-        local_id,
-        contacts_container_id,
-        organization_id,
-        &recon,
-        &slots_before,
-        &held_slots,
-        prepared,
-        &pre_merge_vv,
+        &OwnerMergeTarget {
+            existing,
+            contacts_container_id,
+            organization_id: input.organization_id,
+            timestamp_iso,
+        },
+        &OwnerMergeFinishState {
+            recon: &recon,
+            slots_before: &slots_before,
+            held_slots: &held_slots,
+            prepared: owner.prepared,
+            pre_merge_vv: &pre_merge_vv,
+        },
         &mut queued_rows,
         &mut rng,
-        timestamp_iso,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct OwnerMergeFinishState<'a> {
+    recon: &'a crate::sync::tail_settlement::ReconstructedDocumentHistory,
+    slots_before: &'a StringSet,
+    held_slots: &'a StringSet,
+    prepared: &'a [PreparedAttachment],
+    pre_merge_vv: &'a str,
+}
+
 fn finish_owner_merge_local<S, B>(
     storage: &mut S,
     blob_store: &mut B,
-    existing: &DocumentRecord,
-    local_id: &str,
-    contacts_container_id: &str,
-    organization_id: &str,
-    recon: &crate::sync::tail_settlement::ReconstructedDocumentHistory,
-    slots_before: &StringSet,
-    held_slots: &StringSet,
-    prepared: &[PreparedAttachment],
-    pre_merge_vv: &str,
+    target: &OwnerMergeTarget<'_>,
+    state: &OwnerMergeFinishState<'_>,
     queued_rows: &mut Vec<DocumentHistoryUpdate>,
     rng: &mut SeedDeterministicRng,
-    timestamp_iso: &str,
 ) -> Result<usize, SeedError>
 where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
-    let never_synced = existing.is_never_synced();
-    let end_vv = encode_version_vector(&recon.doc);
+    let local_id = target.existing.local_id.as_str();
+    let never_synced = target.existing.is_never_synced();
+    let end_vv = encode_version_vector(&state.recon.doc);
     let eligible_slots = eligible_owner_blob_slots(
         never_synced,
-        slots_before,
-        collect_attachment_slot_ids(&recon.doc),
+        state.slots_before,
+        collect_attachment_slot_ids(&state.recon.doc),
     );
     let (blob_records, newly_written_keys) = write_missing_owner_blobs(
         blob_store,
         local_id,
-        prepared,
-        held_slots,
+        state.prepared,
+        state.held_slots,
         &eligible_slots,
-        timestamp_iso,
+        target.timestamp_iso,
     )?;
-    if pre_merge_vv != end_vv {
+    if state.pre_merge_vv != end_vv {
         let provenance = never_synced.then_some(super::deterministic::SeedProvenance::OwnerMerge);
         push_owner_delta(
             queued_rows,
             rng,
             provenance,
-            &recon.doc,
-            pre_merge_vv,
+            &state.recon.doc,
+            state.pre_merge_vv,
             local_id,
-            timestamp_iso,
+            target.timestamp_iso,
         )?;
     }
     if queued_rows.is_empty() && blob_records.is_empty() {
@@ -310,27 +317,25 @@ where
     let snapshot = if never_synced {
         Vec::new()
     } else {
-        export_full_history_snapshot(&recon.doc)?
+        export_full_history_snapshot(&state.recon.doc)?
     };
-    let expected_rev = recon.checkpoint.as_ref().map(|c| c.revision.as_str());
+    let expected_rev = state.recon.checkpoint.as_ref().map(|c| c.revision.as_str());
     let next_rev = expected_rev.map_or_else(
         || "seed-owner-merge".to_owned(),
         |p| format!("{p}+owner-seed"),
     );
     let persist_res = persist_owner_merge_local(
         storage,
-        existing,
-        local_id,
-        contacts_container_id,
-        organization_id,
-        &recon.doc,
-        &snapshot,
-        &end_vv,
-        expected_rev,
-        &next_rev,
+        target,
+        &state.recon.doc,
+        &OwnerPersistSnapshot {
+            snapshot: &snapshot,
+            end_vv: &end_vv,
+            expected_rev,
+            next_rev: &next_rev,
+        },
         queued_rows,
         &blob_records,
-        timestamp_iso,
     );
     if let Err(err) = persist_res {
         for key in newly_written_keys.iter().rev() {
@@ -365,7 +370,6 @@ fn collect_projection_slot_sets<S: StoragePort + ?Sized>(
     Ok((held_slots, detached_slots))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_owner_delta(
     out: &mut Vec<DocumentHistoryUpdate>,
     rng: &mut SeedDeterministicRng,
@@ -388,24 +392,24 @@ fn push_owner_delta(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+struct OwnerPersistSnapshot<'a> {
+    snapshot: &'a [u8],
+    end_vv: &'a str,
+    expected_rev: Option<&'a str>,
+    next_rev: &'a str,
+}
+
 fn persist_owner_merge_local<S: StoragePort + ?Sized>(
     storage: &mut S,
-    existing: &DocumentRecord,
-    local_id: &str,
-    contacts_container_id: &str,
-    organization_id: &str,
+    target: &OwnerMergeTarget<'_>,
     doc: &loro::LoroDoc,
-    snapshot: &[u8],
-    end_vv: &str,
-    expected_rev: Option<&str>,
-    next_rev: &str,
+    snap: &OwnerPersistSnapshot<'_>,
     queued_rows: &[DocumentHistoryUpdate],
     blob_records: &[(AttachmentBlobProjectionRecord, &PreparedAttachment)],
-    timestamp_iso: &str,
 ) -> Result<(), SeedError> {
-    let doc_id_owned = existing.document_id.clone();
-    let never_synced = existing.is_never_synced();
+    let local_id = target.existing.local_id.as_str();
+    let doc_id_owned = target.existing.document_id.clone();
+    let never_synced = target.existing.is_never_synced();
     run_in_savepoint(storage, "seed_merge_owner_self_contact", |tx| {
         if !queued_rows.is_empty() {
             if !never_synced {
@@ -414,12 +418,12 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
                     &DocumentHistoryCheckpoint {
                         app_kind: "documents".to_owned(),
                         local_id: local_id.to_owned(),
-                        snapshot: encode_base64(snapshot),
-                        end_version_vector: end_vv.to_owned(),
-                        revision: next_rev.to_owned(),
-                        updated_at: timestamp_iso.to_owned(),
+                        snapshot: encode_base64(snap.snapshot),
+                        end_version_vector: snap.end_vv.to_owned(),
+                        revision: snap.next_rev.to_owned(),
+                        updated_at: target.timestamp_iso.to_owned(),
                     },
-                    expected_rev,
+                    snap.expected_rev,
                 )?;
                 if !saved {
                     return Err(RepoError::Conflict(format!(
@@ -427,10 +431,10 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
                     )));
                 }
             }
-            let mut next_row = existing.clone();
-            end_vv.clone_into(&mut next_row.snapshot_end_version);
-            next_row.pending_base_version = Some(end_vv.to_owned());
-            timestamp_iso.clone_into(&mut next_row.updated_at);
+            let mut next_row = target.existing.clone();
+            snap.end_vv.clone_into(&mut next_row.snapshot_end_version);
+            next_row.pending_base_version = Some(snap.end_vv.to_owned());
+            target.timestamp_iso.clone_into(&mut next_row.updated_at);
             upsert_document(tx, &next_row)?;
         }
         for (blob_rec, _) in blob_records {
@@ -442,10 +446,10 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
             &DocumentMaterializationInput {
                 local_id,
                 document_id: doc_id_owned.as_deref(),
-                container_id: Some(contacts_container_id),
-                organization_id: Some(organization_id),
+                container_id: Some(target.contacts_container_id),
+                organization_id: Some(target.organization_id),
                 icon: None,
-                updated_at: timestamp_iso,
+                updated_at: target.timestamp_iso,
             },
         )?;
         if !queued_rows.is_empty() {
@@ -464,7 +468,7 @@ fn persist_owner_merge_local<S: StoragePort + ?Sized>(
                     storage_key: blob_rec.storage_key.clone(),
                     byte_length: blob_rec.byte_length,
                     content_sha256: blob_rec.content_sha256.clone(),
-                    created_at: timestamp_iso.to_owned(),
+                    created_at: target.timestamp_iso.to_owned(),
                     requeued: false,
                     upload: None,
                 },

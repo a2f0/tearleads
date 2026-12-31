@@ -19,12 +19,14 @@ use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_containers::crawl_target_container_tree;
-use crate::online_sync_keys::CliSyncSession;
+use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession};
+use crate::online_sync_lanes::CliSyncPorts;
 use crate::online_sync_orgs::{fetch_organization_memberships, sync_principal_and_unwrap};
 use crate::trace::Tracer;
 
 const NAMES_PENDING: &str =
     "Some folder names have not reached this device yet; run the export again.";
+const ROOT_IDENTITY_ERR: &str = "Could not resolve the account's root and signing identity.";
 
 /// Synced personal-organization account state ready for restore or export.
 pub(crate) struct PersonalAccountContext {
@@ -44,22 +46,46 @@ pub(crate) struct PersonalAccountContext {
     pub(crate) own_peer_id: u64,
 }
 
+/// Parameters for [`resolve_personal_account`].
+#[derive(Clone, Copy)]
+pub(crate) struct ResolvePersonalAccountParams<'a> {
+    pub(crate) auth: &'a AuthenticatedSession,
+    pub(crate) derived: &'a DerivedIdentity,
+    pub(crate) requested_org_id: Option<&'a str>,
+    pub(crate) command_name: &'a str,
+    pub(crate) now_iso: &'a str,
+}
+
+impl<'a> ResolvePersonalAccountParams<'a> {
+    #[must_use]
+    pub(crate) const fn new(
+        auth: &'a AuthenticatedSession,
+        derived: &'a DerivedIdentity,
+        requested_org_id: Option<&'a str>,
+        command_name: &'a str,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            auth,
+            derived,
+            requested_org_id,
+            command_name,
+            now_iso,
+        }
+    }
+}
+
 /// Resolves the signed-in account's personal organization, syncs its container
 /// tree and metadata documents, and returns verified writer projections.
 ///
 /// # Errors
 /// Returns [`CliError`] if `--org` is not the personal organization, the root
 /// container is missing, or sync/verification fails.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_personal_account<H, K, R>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    auth: &AuthenticatedSession,
-    derived: &DerivedIdentity,
-    requested_org_id: Option<&str>,
-    command_name: &str,
-    now_iso: &str,
+    params: ResolvePersonalAccountParams<'_>,
     tracer: &Tracer,
 ) -> Result<PersonalAccountContext, CliError>
 where
@@ -67,8 +93,7 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (organization_id, root_id) =
-        select_personal_org_and_root(client, auth, requested_org_id, command_name, tracer)?;
+    let (organization_id, root_id) = select_personal_org_and_root(client, params, tracer)?;
     let crypto = PureRustBulkCrypto;
     let mut peer_seed = [0_u8; 32];
     rng.fill_bytes(&mut peer_seed)
@@ -80,11 +105,13 @@ where
             store.db_mut(),
             client,
             &crypto,
-            derived,
-            &auth.session.user_id,
-            &organization_id,
-            own_peer_id,
-            now_iso,
+            BootstrapSessionParams {
+                derived: params.derived,
+                own_user_id: &params.auth.session.user_id,
+                organization_id: &organization_id,
+                own_peer_id,
+                now_iso: params.now_iso,
+            },
         )
     })?;
 
@@ -96,27 +123,26 @@ where
             &organization_id,
             "organization",
             &organization_id,
-            now_iso,
+            params.now_iso,
         )
     })?;
 
-    let mut target_orgs = BTreeSet::new();
-    let _ = target_orgs.insert(organization_id.clone());
+    let target_orgs = BTreeSet::from([organization_id.clone()]);
     let crawled = tracer.span("sync container tree", || {
-        crawl_target_container_tree(store.db_mut(), client, rng, &target_orgs, &[], now_iso)
+        crawl_target_container_tree(
+            store.db_mut(),
+            client,
+            rng,
+            &target_orgs,
+            &[],
+            params.now_iso,
+        )
     })?;
 
     let (container_projections, metadata_ready_ids) =
         tracer.span("sync container metadata", || {
-            sync.sync_containers_and_metadata(
-                store.db_mut(),
-                client,
-                &crypto,
-                rng,
-                &crawled,
-                now_iso,
-                None,
-            )
+            let mut ports = CliSyncPorts::new(store.db_mut(), client, &crypto, rng);
+            sync.sync_containers_and_metadata(&mut ports, &crawled, params.now_iso, None)
         })?;
 
     let containers: Vec<ContainerRecord> = list_all_containers(store.db_mut())?
@@ -128,9 +154,7 @@ where
         .any(|c| c.id == root_id && c.parent_id.is_none())
         || !container_projections.contains_key(&root_id)
     {
-        return Err(CliError::Runtime(
-            "Could not resolve the account's root and signing identity.".to_owned(),
-        ));
+        return Err(CliError::Runtime(ROOT_IDENTITY_ERR.to_owned()));
     }
 
     let author = sync.executor.author().clone();
@@ -147,15 +171,15 @@ where
 
 fn select_personal_org_and_root<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
-    auth: &AuthenticatedSession,
-    requested_org_id: Option<&str>,
-    command_name: &str,
+    params: ResolvePersonalAccountParams<'_>,
     tracer: &Tracer,
 ) -> Result<(String, String), CliError> {
-    let personal_org_msg =
-        format!("{command_name} requires the signed-in account's personal organization.");
-    if let Some(req_org) = requested_org_id
-        && auth.organization_id.as_deref() != Some(req_org)
+    let personal_org_msg = format!(
+        "{} requires the signed-in account's personal organization.",
+        params.command_name
+    );
+    if let Some(req_org) = params.requested_org_id
+        && params.auth.organization_id.as_deref() != Some(req_org)
     {
         return Err(CliError::Runtime(personal_org_msg));
     }
@@ -165,17 +189,14 @@ fn select_personal_org_and_root<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     let personal_org = memberships
         .iter()
         .find(|m| m.is_personal_organization_owner)
-        .filter(|m| auth.organization_id.as_deref() == Some(m.organization_id.as_str()))
+        .filter(|m| params.auth.organization_id.as_deref() == Some(m.organization_id.as_str()))
         .ok_or(CliError::Runtime(personal_org_msg))?;
-    let root_id = auth
+    let root_id = params
+        .auth
         .root_container_id
         .clone()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            CliError::Runtime(
-                "Could not resolve the account's root and signing identity.".to_owned(),
-            )
-        })?;
+        .ok_or_else(|| CliError::Runtime(ROOT_IDENTITY_ERR.to_owned()))?;
     Ok((personal_org.organization_id.clone(), root_id))
 }
 
@@ -296,13 +317,9 @@ pub(crate) fn collect_export_subtree<'a>(
     metadata_ready_ids: &BTreeSet<String>,
 ) -> Result<Vec<&'a ContainerRecord>, CliError> {
     let mut subtree = vec![top];
-    let mut seen = BTreeSet::new();
-    let _ = seen.insert(top.id.as_str());
+    let mut seen = BTreeSet::from([top.id.as_str()]);
     let mut idx = 0_usize;
-    while idx < subtree.len() {
-        let Some(parent) = subtree.get(idx).copied() else {
-            break;
-        };
+    while let Some(parent) = subtree.get(idx).copied() {
         idx += 1;
         for child in containers {
             if child.parent_id.as_deref() == Some(parent.id.as_str())
@@ -331,12 +348,10 @@ pub(crate) fn api_label(global: &GlobalOptions) -> String {
 /// Formats singular/plural count strings.
 #[must_use]
 pub(crate) fn plural(count: usize, singular: &str, plural_form: Option<&str>) -> String {
-    if count == 1 {
-        format!("1 {singular}")
-    } else if let Some(p) = plural_form {
-        format!("{count} {p}")
-    } else {
-        format!("{count} {singular}s")
+    match (count, plural_form) {
+        (1, _) => format!("1 {singular}"),
+        (_, Some(p)) => format!("{count} {p}"),
+        (_, None) => format!("{count} {singular}s"),
     }
 }
 

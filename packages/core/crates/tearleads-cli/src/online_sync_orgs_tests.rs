@@ -170,9 +170,7 @@ fn run_policy_sync_routes_inner(
             &mut keys,
             store.db_mut(),
             &mut client,
-            ORG_ID,
-            "organization",
-            ORG_ID,
+            crate::online_sync_orgs::PrincipalSyncTarget::organization(ORG_ID),
             NOW_ISO,
             collect_refusals.then_some(&mut refused),
         )
