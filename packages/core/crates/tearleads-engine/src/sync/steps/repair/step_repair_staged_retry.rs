@@ -7,6 +7,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest};
 use tearleads_core::canonical::StringSet;
 
+use super::super::step_repair_parse::StageChunkBodyWire;
 use crate::sync::mutations::carried_rekey_stages::{
     CarriedRekeyStageTarget, build_create_carried_rekey_stage_body, chunk_staged_carried_rekeys,
 };
@@ -138,12 +139,12 @@ pub(in crate::sync) fn build_stage_create_request<P: StepPorts>(
 pub(super) fn build_stage_chunk_request<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     stage_id: &str,
-    chunk_body: &Value,
+    chunk_body: StageChunkBodyWire<'_>,
 ) -> Result<HttpRequest, SyncError> {
     validate_path_segment(stage_id, "stageId")?;
     let path = format!("/containers/carried-rekey-stages/{stage_id}/chunks");
     deps.env
-        .build_json_request(HttpMethod::Put, &path, Some(chunk_body), true)
+        .build_json_request(HttpMethod::Put, &path, Some(chunk_body.0), true)
 }
 
 pub(super) fn build_staged_promote_request<P: StepPorts>(

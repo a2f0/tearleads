@@ -352,12 +352,8 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
         folders: FolderKeys,
     ) -> Result<bool, SyncError> {
-        let outgoing = outgoing_attachments(
-            deps,
-            &self.local_id,
-            &self.document_id,
-            VerifiedDocumentHeadRef::from_verified(&doc_projection),
-        )?;
+        let head = VerifiedDocumentHeadRef::from_verified(&doc_projection);
+        let outgoing = outgoing_attachments(deps, &self.local_id, &self.document_id, head)?;
         if outgoing != OutgoingWrites::Send {
             self.outgoing = outgoing;
             self.pending_repairs.clear();
@@ -367,7 +363,7 @@ impl AttachmentSyncStepMachine {
         if let Some(msg) = self.pending_missing_blob_message.take() {
             self.settle_hydrate_missing_failure(deps, Some(msg))?;
         }
-        if folders == FolderKeys::AsServed && needs_repair(deps, &doc_projection)? {
+        if folders == FolderKeys::AsServed && needs_repair(deps, head)? {
             self.phase = AttachPhase::RepairAncestors(Box::new(RepairDocumentAncestorsStep::new(
                 self.document_id.clone(),
                 doc_projection,

@@ -8,6 +8,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 
 use crate::sync::SyncError;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::ContainerRotationAck;
 use crate::sync::mutations::wire_types::classify_container_mutation_http_error;
 use crate::sync::mutations::workflows_move_recite::projection_path_intersects;
@@ -24,11 +25,23 @@ use crate::sync::steps::repair::step_repair_carried::{
     build_descendant_batch_request, collect_carried_signer_reads, decode_descendant_batch_page,
     people_of_descendants,
 };
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::repair::step_repair_people::{Level, PeopleForAKey};
-use crate::sync::steps::repair::step_repair_targets::{RepairStepError, classify_rekey_error};
+use crate::sync::steps::repair::step_repair_targets::{
+    FetchStaleLevelState, RepairStepError, classify_rekey_error,
+};
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, require_incoming_response,
 };
+
+/// Unboxed state carried while [`RepairPhase::RefreshRecipients`] reads outdated
+/// recipients for `level` before submitting its primary rekey.
+pub(in crate::sync) struct RefreshRecipientsState {
+    pub(in crate::sync) target: Box<TargetRepairState>,
+    pub(in crate::sync) level: Level,
+    pub(in crate::sync) stale_proj: Value,
+    pub(in crate::sync) people: PeopleForAKey,
+}
 
 impl RepairDocumentAncestorsStep {
     pub(in crate::sync) fn step_post_rekey_phase<P: StepPorts>(
@@ -163,7 +176,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(SyncStepProgress::NeedHttp(req))
             }
             SyncStepProgress::Done(refreshed) => {
-                self.require_own_name(&refreshed)?;
+                self.require_own_name(VerifiedDocumentHeadRef::from_verified(&refreshed))?;
                 if self.document_id.is_some() {
                     self.did_refetch_document = true;
                 }
@@ -172,34 +185,25 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::sync) fn step_refresh_recipients<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        level: Level,
-        stale_proj: Value,
-        mut people: PeopleForAKey,
+        mut state: RefreshRecipientsState,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
-        match people.step(deps, &level, incoming) {
+        match state.people.step(deps, &state.level, incoming) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::RefreshRecipients {
-                    target,
-                    level,
-                    stale_proj,
-                    people,
-                };
+                self.phase = RepairPhase::RefreshRecipients(state);
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(())) => {
-                self.submit_primary_rekey(deps, target, level, stale_proj)
+                self.submit_primary_rekey(deps, state.target, state.level, state.stale_proj)
             }
             Err(err) if self.rollback.excuses(&err) => {
                 self.phase = RepairPhase::PlanRekey {
-                    target,
-                    level,
-                    stale_proj,
+                    target: state.target,
+                    level: state.level,
+                    stale_proj: state.stale_proj,
                 };
                 Ok(None)
             }
@@ -313,7 +317,7 @@ impl RepairDocumentAncestorsStep {
             let classified = classify_container_mutation_http_error(err);
             return Err(classify_rekey_error(
                 deps.exec,
-                &ctx.target.projection,
+                VerifiedContainerProjectionRef::from_verified(&ctx.target.projection),
                 &ctx.level.id,
                 classified,
             ));
@@ -343,11 +347,11 @@ impl RepairDocumentAncestorsStep {
             Err(err) if self.rollback.excuses(&err) => {}
             Err(err) => return Err(err),
         }
-        self.phase = RepairPhase::FetchStaleLevelContainer {
+        self.phase = RepairPhase::FetchStaleLevelContainer(FetchStaleLevelState {
             sub: Box::new(FetchVerifiedProjectionStep::container(ctx.level.id.clone())),
             target: ctx.target,
             level: ctx.level,
-        };
+        });
         Ok(None)
     }
 

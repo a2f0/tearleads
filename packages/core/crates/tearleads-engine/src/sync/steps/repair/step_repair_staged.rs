@@ -23,8 +23,13 @@ use crate::sync::steps::repair::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase,
 };
 use crate::sync::steps::repair::step_repair_carried::commit_rotation_ack;
+use crate::sync::steps::repair::step_repair_parse::{
+    StageChunkBodyWire, VerifiedContainerProjectionRef,
+};
 use crate::sync::steps::repair::step_repair_people::{NeededBy, OnFailure};
-use crate::sync::steps::repair::step_repair_targets::{RepairStepError, classify_rekey_error};
+use crate::sync::steps::repair::step_repair_targets::{
+    FetchStaleLevelState, RepairStepError, classify_rekey_error,
+};
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, decode_step_json_response, require_incoming_response,
 };
@@ -152,11 +157,11 @@ impl RepairDocumentAncestorsStep {
             level
                 .stage_retry
                 .record_stale(retry.carried_plans, retry.stale_ids);
-            let next_phase = RepairPhase::FetchStaleLevelContainer {
+            let next_phase = RepairPhase::FetchStaleLevelContainer(FetchStaleLevelState {
                 sub: Box::new(FetchVerifiedProjectionStep::container(level.id.clone())),
                 target: ctx.target,
                 level,
-            };
+            });
             return self.abandon_stage_then(
                 deps,
                 retry.stage_id,
@@ -216,7 +221,7 @@ impl RepairDocumentAncestorsStep {
             Err(err) => {
                 return Err(classify_rekey_error(
                     deps.exec,
-                    &create.ctx.target.projection,
+                    VerifiedContainerProjectionRef::from_verified(&create.ctx.target.projection),
                     &create.ctx.level.id,
                     err,
                 ));
@@ -229,7 +234,8 @@ impl RepairDocumentAncestorsStep {
             .chunks
             .first()
             .ok_or_else(|| SyncError::protocol("carried-rekey stage has no chunks to upload"))?;
-        let req = match build_stage_chunk_request(deps, &stage_id, first_chunk) {
+        let req = match build_stage_chunk_request(deps, &stage_id, StageChunkBodyWire(first_chunk))
+        {
             Ok(req) => req,
             Err(err) => {
                 return self.abandon_stage_then(
@@ -265,7 +271,7 @@ impl RepairDocumentAncestorsStep {
                 let skip_abandon = should_skip_stage_abandon(&err);
                 let classified = classify_rekey_error(
                     deps.exec,
-                    &upload.ctx.target.projection,
+                    VerifiedContainerProjectionRef::from_verified(&upload.ctx.target.projection),
                     &upload.ctx.level.id,
                     err,
                 );
@@ -294,7 +300,7 @@ impl RepairDocumentAncestorsStep {
         if !status.stale_container_ids.is_empty() {
             let err = classify_rekey_error(
                 deps.exec,
-                &upload.ctx.target.projection,
+                VerifiedContainerProjectionRef::from_verified(&upload.ctx.target.projection),
                 &upload.ctx.level.id,
                 carried_rekey_stage_stale_error(
                     "carried-rekey stage became stale during chunk upload",
@@ -310,7 +316,11 @@ impl RepairDocumentAncestorsStep {
             return self.retry_or_fail_staged_conflict(deps, *upload.ctx, &retry, on_failure, err);
         }
         if let Some(chunk) = upload.chunks.get(upload.next_chunk) {
-            let req = match build_stage_chunk_request(deps, &upload.stage_id, chunk) {
+            let req = match build_stage_chunk_request(
+                deps,
+                &upload.stage_id,
+                StageChunkBodyWire(chunk),
+            ) {
                 Ok(req) => req,
                 Err(err) => {
                     return self.abandon_stage_then(
@@ -385,8 +395,9 @@ impl RepairDocumentAncestorsStep {
                     && let Some(stale_ids) = Self::retryable_promote_stale_ids(&err)
                 {
                     let on_failure = ctx.level.needed_by.on_failure(OnFailure::KeepKeys);
-                    let fallback =
-                        classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err);
+                    let target_ref =
+                        VerifiedContainerProjectionRef::from_verified(&ctx.target.projection);
+                    let fallback = classify_rekey_error(deps.exec, target_ref, &ctx.level.id, err);
                     let retry = StagedConflictRetry {
                         stage_id: &staged.stage_id,
                         chunk_count: staged.chunk_count,

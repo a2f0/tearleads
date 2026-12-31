@@ -7,6 +7,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::require_signed_name;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use crate::sync::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
 use crate::sync::mutations::stale_levels::report_older_group_keys;
@@ -19,8 +20,25 @@ use crate::sync::steps::repair::step_repair::{
     RepairDocumentAncestorsStep, RepairPhase, TargetRepairState,
 };
 use crate::sync::steps::repair::step_repair_carried::rekey_error;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::repair::step_repair_people::{Level, NeededBy};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
+
+/// Unboxed state carried while [`RepairPhase::RefetchFolder`] fetches a fresher
+/// copy of a target folder after discovering newer group keys.
+pub(in crate::sync) struct RefetchFolderState {
+    pub(in crate::sync) target: Box<TargetRepairState>,
+    pub(in crate::sync) known: StringMap<u64>,
+    pub(in crate::sync) sub: Box<FetchVerifiedProjectionStep>,
+}
+
+/// Unboxed state carried while [`RepairPhase::FetchStaleLevelContainer`] reads
+/// an outdated ancestor folder to plan its rekey.
+pub(in crate::sync) struct FetchStaleLevelState {
+    pub(in crate::sync) target: Box<TargetRepairState>,
+    pub(in crate::sync) level: Level,
+    pub(in crate::sync) sub: Box<FetchVerifiedProjectionStep>,
+}
 
 /// Failure from [`RepairDocumentAncestorsStep`], separating access refusals that
 /// may indicate lost write access on the document from all other errors.
@@ -56,13 +74,14 @@ impl From<SyncError> for RepairStepError {
 /// Whether the folders of a document need a repair before anything is sealed for them.
 pub(in crate::sync) fn needs_repair<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
     if has_outdated_folders(deps, doc_projection)? {
         return Ok(true);
     }
-    let owed = deps.exec.document_folders_owed_to_people(doc_projection);
-    let paths = linked_paths(doc_projection);
+    let projection = doc_projection.as_projection();
+    let owed = deps.exec.document_folders_owed_to_people(projection);
+    let paths = linked_paths(projection);
     let people = deps
         .exec
         .people_to_read(deps.storage, paths, deps.env.now_ms)?;
@@ -72,28 +91,15 @@ pub(in crate::sync) fn needs_repair<P: StepPorts>(
 /// Whether nothing may be sealed for a document before its folders have new keys.
 pub(in crate::sync) fn has_outdated_folders<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    match StaleDocumentFolders::of(deps.storage, doc_projection, deps.exec.group_policies()) {
+    let projection = doc_projection.as_projection();
+    match StaleDocumentFolders::of(deps.storage, projection, deps.exec.group_policies()) {
         Ok(stale) => Ok(!stale.linked.is_empty()),
         // The repair reads the group again before it compares.
         Err(SyncError::RecipientBehind(_)) => Ok(true),
         Err(err) => Err(err),
     }
-}
-
-fn bundle_grants_direct_write(bundle: &Value, author: &str) -> bool {
-    bundle
-        .pointer("/state/directGrants")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|grant| {
-            let field = |name| grant.get(name).and_then(Value::as_str);
-            matches!(field("accessLevel"), Some("write" | "admin"))
-                && field("subjectType") == Some("user")
-                && field("subjectId") == Some(author)
-        })
 }
 
 /// Whether the author holds a direct write/admin grant on `target_proj`
@@ -104,32 +110,36 @@ fn bundle_grants_direct_write(bundle: &Value, author: &str) -> bool {
 /// the folder manifest, so cached group policies may be stale.
 pub(in crate::sync) fn has_write_grant_below(
     exec: &crate::sync::runner::executor::DefaultSyncLaneExecutor,
-    target_proj: &Value,
+    target_proj: VerifiedContainerProjectionRef<'_>,
     stale_level_id: &str,
 ) -> bool {
-    let Some(path) = target_proj.get("path").and_then(Value::as_array) else {
-        return false;
-    };
-    let Some(pos) = path.iter().position(|bundle| {
-        bundle.pointer("/state/containerId").and_then(Value::as_str) == Some(stale_level_id)
-    }) else {
-        return false;
-    };
-    let author = exec.author().signer_user_id.as_str();
-    path.get(pos + 1..)
-        .is_some_and(|below| below.iter().any(|b| bundle_grants_direct_write(b, author)))
+    target_proj.has_direct_write_grant_below(stale_level_id, exec.author().signer_user_id.as_str())
+}
+
+/// Active container-projection fetch handled by [`RepairDocumentAncestorsStep::step_container_fetch`].
+pub(in crate::sync) enum ContainerFetchKind {
+    RefetchFolder(RefetchFolderState),
+    Target {
+        container_id: String,
+        sub: Box<FetchVerifiedProjectionStep>,
+        needed_by: NeededBy,
+    },
+    StaleLevel(FetchStaleLevelState),
+}
+
+fn is_access_refusal(err: &SyncError) -> bool {
+    is_forbidden_error(err) || matches!(err, SyncError::ContainerAuthorAccess(_))
 }
 
 /// Whether `err` is an access refusal on `stale_level_id` that could mean the
 /// author lost write access to the document itself.
 pub(in crate::sync) fn is_possible_write_refusal(
     exec: &crate::sync::runner::executor::DefaultSyncLaneExecutor,
-    target_proj: &Value,
+    target_proj: VerifiedContainerProjectionRef<'_>,
     stale_level_id: &str,
     err: &SyncError,
 ) -> bool {
-    (is_forbidden_error(err) || matches!(err, SyncError::ContainerAuthorAccess(_)))
-        && !has_write_grant_below(exec, target_proj, stale_level_id)
+    is_access_refusal(err) && !has_write_grant_below(exec, target_proj, stale_level_id)
 }
 
 /// Classifies a pre-collapse rekey planning or HTTP refusal error before mapping
@@ -138,7 +148,7 @@ pub(in crate::sync) fn is_possible_write_refusal(
 /// write-access refusal.
 pub(in crate::sync) fn classify_rekey_error(
     exec: &crate::sync::runner::executor::DefaultSyncLaneExecutor,
-    target_proj: &Value,
+    target_proj: VerifiedContainerProjectionRef<'_>,
     stale_level_id: &str,
     err: SyncError,
 ) -> RepairStepError {
@@ -169,12 +179,15 @@ impl RepairDocumentAncestorsStep {
         self
     }
 
-    pub(in crate::sync) fn require_own_name(&self, newer: &Value) -> Result<(), SyncError> {
+    pub(in crate::sync) fn require_own_name(
+        &self,
+        newer: VerifiedDocumentHeadRef<'_>,
+    ) -> Result<(), SyncError> {
         let (Some([app_kind, local_id]), Some(document_id)) = (&self.stored_as, &self.document_id)
         else {
             return Ok(());
         };
-        require_signed_name(app_kind, local_id, document_id, newer)
+        require_signed_name(app_kind, local_id, document_id, newer.as_projection())
     }
 
     /// Finds the folders to repair. Reads the document again first if one of them lacks
@@ -185,7 +198,7 @@ impl RepairDocumentAncestorsStep {
         refetched: bool,
     ) -> Result<(), SyncError> {
         let projection = self.result.as_ref().unwrap_or(&Value::Null);
-        let paths = linked_paths(projection);
+        let paths = linked_paths(projection).map(VerifiedContainerProjectionRef::from_verified);
         if let Some(person) = self.person_to_ask(deps, paths)? {
             self.ask(deps, person, RepairPhase::FindTargets { refetched });
             return Ok(());
@@ -236,7 +249,7 @@ impl RepairDocumentAncestorsStep {
                 Ok(Some(req))
             }
             SyncStepProgress::Done(projection) => {
-                self.require_own_name(&projection)?;
+                self.require_own_name(VerifiedDocumentHeadRef::from_verified(&projection))?;
                 for path in linked_paths(&projection) {
                     report_older_group_keys(
                         deps.storage,
@@ -254,105 +267,83 @@ impl RepairDocumentAncestorsStep {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::sync) fn step_refetch_folder<P: StepPorts>(
+    pub(in crate::sync) fn step_container_fetch<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        mut target: Box<TargetRepairState>,
-        known: StringMap<u64>,
-        mut sub: Box<FetchVerifiedProjectionStep>,
+        mut fetch: ContainerFetchKind,
         incoming: Option<Result<HttpResponse, PortError>>,
         warmed_users: &mut StringSet,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
+        let sub = match &mut fetch {
+            ContainerFetchKind::RefetchFolder(state) => &mut state.sub,
+            ContainerFetchKind::Target { sub, .. } => sub,
+            ContainerFetchKind::StaleLevel(state) => &mut state.sub,
+        };
         match sub.step(deps, incoming, warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::RefetchFolder { target, known, sub };
+                self.phase = match fetch {
+                    ContainerFetchKind::RefetchFolder(state) => RepairPhase::RefetchFolder(state),
+                    ContainerFetchKind::Target {
+                        container_id,
+                        sub,
+                        needed_by,
+                    } => RepairPhase::FetchTargetContainer {
+                        container_id,
+                        sub,
+                        needed_by,
+                    },
+                    ContainerFetchKind::StaleLevel(state) => {
+                        RepairPhase::FetchStaleLevelContainer(state)
+                    }
+                };
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(projection)) => {
-                report_older_group_keys(
-                    deps.storage,
-                    &projection,
-                    &known,
-                    deps.env.api_origin,
-                    deps.env.now_iso,
-                );
-                self.rollback.settle();
-                target.projection = projection;
-                target.refetched = true;
-                self.phase = RepairPhase::InspectTarget(target);
-                Ok(None)
-            }
-            Err(err) if is_fetch_inaccessible_error(&err) => {
-                let write_refusal =
-                    is_forbidden_error(&err) || matches!(err, SyncError::ContainerAuthorAccess(_));
-                Err(inaccessible_fetch_error(target.container_id, write_refusal))
-            }
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    pub(in crate::sync) fn step_fetch_target_container<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        (container_id, needed_by): (String, NeededBy),
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut StringSet,
-    ) -> Result<Option<HttpRequest>, RepairStepError> {
-        match sub.step(deps, incoming, warmed_users) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchTargetContainer {
-                    container_id,
-                    sub,
-                    needed_by,
+                self.phase = match fetch {
+                    ContainerFetchKind::RefetchFolder(mut state) => {
+                        report_older_group_keys(
+                            deps.storage,
+                            &projection,
+                            &state.known,
+                            deps.env.api_origin,
+                            deps.env.now_iso,
+                        );
+                        self.rollback.settle();
+                        state.target.projection = projection;
+                        state.target.refetched = true;
+                        RepairPhase::InspectTarget(state.target)
+                    }
+                    ContainerFetchKind::Target { container_id, .. } => RepairPhase::InspectTarget(
+                        Box::new(TargetRepairState::fetched(container_id, projection)),
+                    ),
+                    ContainerFetchKind::StaleLevel(state) => {
+                        self.rollback.settle();
+                        RepairPhase::PlanRekey {
+                            target: state.target,
+                            level: state.level,
+                            stale_proj: projection,
+                        }
+                    }
                 };
-                Ok(Some(req))
-            }
-            Ok(SyncStepProgress::Done(proj)) => {
-                self.phase = RepairPhase::InspectTarget(Box::new(TargetRepairState::fetched(
-                    container_id,
-                    proj,
-                )));
                 Ok(None)
             }
             Err(err) if is_fetch_inaccessible_error(&err) => {
-                let write_refusal =
-                    is_forbidden_error(&err) || matches!(err, SyncError::ContainerAuthorAccess(_));
+                let (container_id, write_refusal) = match fetch {
+                    ContainerFetchKind::RefetchFolder(state) => {
+                        (state.target.container_id, is_access_refusal(&err))
+                    }
+                    ContainerFetchKind::Target { container_id, .. } => {
+                        (container_id, is_access_refusal(&err))
+                    }
+                    ContainerFetchKind::StaleLevel(state) => {
+                        let target_ref =
+                            VerifiedContainerProjectionRef::from_verified(&state.target.projection);
+                        let refusal =
+                            is_possible_write_refusal(deps.exec, target_ref, &state.level.id, &err);
+                        (state.level.id, refusal)
+                    }
+                };
                 Err(inaccessible_fetch_error(container_id, write_refusal))
-            }
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(in crate::sync) fn step_fetch_stale_level<P: StepPorts>(
-        &mut self,
-        deps: &mut StepRuntimeDeps<'_, P>,
-        target: Box<TargetRepairState>,
-        level: Level,
-        mut sub: Box<FetchVerifiedProjectionStep>,
-        incoming: Option<Result<HttpResponse, PortError>>,
-        warmed_users: &mut StringSet,
-    ) -> Result<Option<HttpRequest>, RepairStepError> {
-        match sub.step(deps, incoming, warmed_users) {
-            Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = RepairPhase::FetchStaleLevelContainer { target, level, sub };
-                Ok(Some(req))
-            }
-            Ok(SyncStepProgress::Done(stale_proj)) => {
-                self.rollback.settle();
-                self.phase = RepairPhase::PlanRekey {
-                    target,
-                    level,
-                    stale_proj,
-                };
-                Ok(None)
-            }
-            Err(err) if is_fetch_inaccessible_error(&err) => {
-                let write_refusal =
-                    is_possible_write_refusal(deps.exec, &target.projection, &level.id, &err);
-                Err(inaccessible_fetch_error(level.id, write_refusal))
             }
             Err(err) => Err(err.into()),
         }

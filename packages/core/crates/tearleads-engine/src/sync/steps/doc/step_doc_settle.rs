@@ -14,6 +14,7 @@ use crate::sync::documents::document_stale_heal_support::try_recover_inline_dek_
 use crate::sync::documents::document_sync_wire::DocumentSyncConflictKind;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::runner::executor_doc::MAX_STATE_STALE_RETRIES;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
@@ -113,7 +114,9 @@ impl DocumentSyncStepMachine {
         if self.must_check_write_access(deps.exec, &proj)? {
             return Ok(None);
         }
-        if matches!(entry, PassEntry::Fresh) && needs_repair(deps, &proj)? {
+        if matches!(entry, PassEntry::Fresh)
+            && needs_repair(deps, VerifiedDocumentHeadRef::from_verified(&proj))?
+        {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair: false,

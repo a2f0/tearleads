@@ -7,7 +7,6 @@ use tearleads_core::canonical::StringSet;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
-use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use crate::sync::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use crate::sync::mutations::ancestor_repair::is_rekey_inaccessible_error;
@@ -44,6 +43,7 @@ use crate::sync::steps::repair::step_recipient_refresh::{
 use crate::sync::steps::repair::step_repair::{
     CarriedReads, RekeyContext, RepairDocumentAncestorsStep, RepairPhase,
 };
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::steps::repair::step_repair_people::NeededBy;
 use crate::sync::steps::repair::step_repair_staged::{
     StagedRepairCreate, StagedRepairPhase, build_stage_create_request,
@@ -129,14 +129,9 @@ pub(in crate::sync) fn rekey_error(err: SyncError, stale_level_id: &str) -> Sync
 
 pub(in crate::sync) fn build_primary_rekey_request<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    stale_proj: &Value,
+    stale_proj: VerifiedContainerProjectionRef<'_>,
 ) -> Result<(String, ContainerRotationPlan, HttpRequest), SyncError> {
-    let stale_leaf = stale_proj
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|path| path.last()?.get("state"))
-        .ok_or_else(|| SyncError::protocol("stale container projection missing signed state"))?;
-    let stale_org_id = req_field(stale_leaf, "organizationId", "stale container state")?;
+    let stale_org_id = stale_proj.stale_leaf_org_id()?;
     let histories = deps.exec.chain_histories_for_org(Some(stale_org_id));
     let checkpoints = RecipientCheckpoints::load(deps.storage)?.with_user_histories(&histories);
     drop(histories);
@@ -147,7 +142,7 @@ pub(in crate::sync) fn build_primary_rekey_request<P: StepPorts>(
                 build_container_rekey_plan(
                     deps.crypto,
                     deps.rng,
-                    &ctx.rotation_input(stale_proj, None, &checkpoints, known_keks),
+                    &ctx.rotation_input(stale_proj.as_value(), None, &checkpoints, known_keks),
                 )
             })?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
@@ -220,7 +215,11 @@ pub(in crate::sync) fn collect_carried_signer_reads<P: StepPorts>(
             projection,
             &deps.exec.signers_for_org(org),
         ));
-        outdated.add_groups(projection, deps.exec, &checkpoints);
+        outdated.add_groups(
+            VerifiedContainerProjectionRef::from_verified(projection),
+            deps.exec,
+            &checkpoints,
+        );
         collect_projection_group_refs(projection, &mut referenced_groups);
     }
     let reads = DeferredSignerRefreshStep::of_signers(
@@ -294,7 +293,11 @@ fn named_people<P: StepPorts>(
     let checkpoints = RecipientCheckpoints::load(deps.storage)?;
     let mut people = OutdatedRecipients::default();
     for projection in served_by_id.values() {
-        people.add_people(projection, deps.exec, &checkpoints);
+        people.add_people(
+            VerifiedContainerProjectionRef::from_verified(projection),
+            deps.exec,
+            &checkpoints,
+        );
     }
     Ok(people)
 }
@@ -370,8 +373,9 @@ impl RepairDocumentAncestorsStep {
         served_by_id: &BTreeMap<String, Value>,
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         // The server was asked for the folders below since the rekey was planned.
-        if Self::is_overtaken(deps, &ctx.target, &ctx.level, &ctx.stale_proj)?
-            || !OutdatedRecipients::of_folder(deps, &ctx.stale_proj)?.is_empty()
+        let stale_ref = VerifiedContainerProjectionRef::from_verified(&ctx.stale_proj);
+        if Self::is_overtaken(deps, &ctx.target, &ctx.level, stale_ref)?
+            || !OutdatedRecipients::of_folder(deps, stale_ref)?.is_empty()
         {
             self.read_target_again(ctx.target, &ctx.level);
             return Ok(None);
@@ -397,9 +401,9 @@ impl RepairDocumentAncestorsStep {
                 return Ok(None);
             }
         }
-        let (_, plan, _) = build_primary_rekey_request(deps, &ctx.stale_proj).map_err(|err| {
-            classify_rekey_error(deps.exec, &ctx.target.projection, &ctx.level.id, err)
-        })?;
+        let target_ref = VerifiedContainerProjectionRef::from_verified(&ctx.target.projection);
+        let (_, plan, _) = build_primary_rekey_request(deps, stale_ref)
+            .map_err(|err| classify_rekey_error(deps.exec, target_ref, &ctx.level.id, err))?;
         *ctx.primary_plan = plan;
         let planned = plan_carried_rekeys_local(deps, &ctx.primary_plan, &unique_ids, served_by_id);
         // Planning moved the checkpoints of the folders it accepted.
@@ -453,7 +457,7 @@ impl RepairDocumentAncestorsStep {
             }
             Err(err) => Err(classify_rekey_error(
                 deps.exec,
-                &ctx.target.projection,
+                target_ref,
                 &ctx.level.id,
                 err,
             )),

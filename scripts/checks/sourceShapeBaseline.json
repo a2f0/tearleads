@@ -254,13 +254,6 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": 15,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_codec.rs": 8,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_signers.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_recipient_refresh.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_recipient_refresh_repairs.rs": 11,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_recipient_refresh_report.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_carried.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_people.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_staged_retry.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_targets.rs": 7,
     "packages/core/crates/tearleads-engine/src/sync/transport/manifest_epoch.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/transport/primitives.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/trust/auth.rs": 3,
@@ -703,12 +696,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_post.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/repair/step_repair_targets.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/step_http_blocking.rs": {
       "rustTooManyArguments": 5
