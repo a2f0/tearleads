@@ -387,7 +387,7 @@ impl DrainPullPagesStep {
         if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
             let status =
                 parse_signed_name_status(&self.doc_projection, &self.local_id, &self.document_id);
-            require_signed_name(&self.app_kind, status)?;
+            require_signed_name(status)?;
         }
         let (mut frontier, mut sent_cursor) = if let Some(verify) = self.verify.as_mut() {
             if stale_attempt > 0 {

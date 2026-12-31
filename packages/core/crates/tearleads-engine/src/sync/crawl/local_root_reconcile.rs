@@ -25,7 +25,7 @@ pub(crate) use crate::sync::crawl::places::lineage_parse::{
     parse_lineage_bundle_ref_map,
 };
 pub use crate::sync::crawl::places::lineage_parse::{
-    VerifiedContainerProjectionLineage, parse_container_projection_lineage,
+    ParsedContainerProjectionLineage, parse_container_projection_lineage,
 };
 use crate::sync::ids::{ContainerId, OrganizationId};
 
@@ -174,7 +174,7 @@ pub(crate) fn organization_root(
 /// Returns [`SyncError::Crypto`] when the target does not match identity or
 /// topology, or its history does not reach the first manifest.
 pub fn verify_root_projection(
-    lineage: &VerifiedContainerProjectionLineage<'_>,
+    lineage: &ParsedContainerProjectionLineage<'_>,
     expected_root_id: &str,
     expected_org_id: &str,
 ) -> Result<VerifiedSessionRoot, SyncError> {
@@ -205,7 +205,7 @@ pub fn verify_root_projection(
 /// Returns [`SyncError::Crypto`] when the target does not match identity,
 /// topology, or creator-signer requirements.
 pub fn verify_root_reconciliation_target(
-    lineage: &VerifiedContainerProjectionLineage<'_>,
+    lineage: &ParsedContainerProjectionLineage<'_>,
     expected_root_id: &str,
     expected_org_id: &str,
     session_user_id: &str,
@@ -268,7 +268,7 @@ pub(in crate::sync) fn root_creator_in_history(
 /// # Errors
 /// Returns [`SyncError::Crypto`] on identity, topology, slot, or creator mismatch.
 pub fn verify_system_reconciliation_target(
-    lineage: &VerifiedContainerProjectionLineage<'_>,
+    lineage: &ParsedContainerProjectionLineage<'_>,
     expected_container_id: &str,
     expected_root_id: &str,
     expected_org_id: &str,

@@ -25,14 +25,13 @@ use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringMap;
 
-use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
 pub(in crate::sync) use crate::sync::crawl::container_path_access::{
     confirm_signed_container_path_access, confirm_signed_projection_access,
 };
 pub(in crate::sync) use crate::sync::crawl::places::roles_parse::{
-    ParsedSignedContainerState, SignedNameStatus, VerifiedProjectionKind,
+    ParsedProjectionKind, ParsedSignedContainerState, SignedNameStatus,
     parse_signed_container_state, parse_signed_name_status, parse_signed_path_naming,
     signed_metadata_document_id,
 };
@@ -191,13 +190,9 @@ pub(in crate::sync) const fn is_signed_name_of(status: SignedNameStatus) -> bool
     matches!(status, SignedNameStatus::MatchesDocument)
 }
 
-/// Fails if `status` does not confirm the folder's signed name document. Other
-/// documents pass.
-pub(in crate::sync) fn require_signed_name(
-    app_kind: &str,
-    status: SignedNameStatus,
-) -> Result<(), SyncError> {
-    if app_kind != CONTAINER_METADATA_APP_KIND || is_signed_name_of(status) {
+/// Fails if `status` does not confirm the folder's signed name document.
+pub(in crate::sync) fn require_signed_name(status: SignedNameStatus) -> Result<(), SyncError> {
+    if is_signed_name_of(status) {
         return Ok(());
     }
     Err(SyncError::protocol(
@@ -217,10 +212,10 @@ impl ProjectionTarget {
     /// than the one asked for. Once verified, the folder corrects what a listing
     /// said about it. The query stays as it is, since a retry asks for the name
     /// again.
-    pub(in crate::sync) fn answered_by(&self, kind: VerifiedProjectionKind) -> Cow<'_, Self> {
+    pub(in crate::sync) fn answered_by(&self, kind: ParsedProjectionKind) -> Cow<'_, Self> {
         match self {
             Self::ContainerMetadata { container_id, .. }
-                if matches!(kind, VerifiedProjectionKind::Container) =>
+                if matches!(kind, ParsedProjectionKind::Container) =>
             {
                 Cow::Owned(Self::Container(container_id.clone()))
             }

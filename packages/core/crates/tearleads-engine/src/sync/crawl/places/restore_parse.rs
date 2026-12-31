@@ -123,11 +123,11 @@ fn collect_strings(value: &Value, found: &mut StringSet) {
     }
 }
 
-/// Borrowed leaf-state fields extracted from a verified container projection
-/// during restoration verdict checks.
+/// Borrowed leaf-state fields decoded from a container projection during
+/// restoration verdict checks. Does not imply signature verification on its own.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]
-pub(in crate::sync) struct VerifiedRestoredFolderLeaf<'a> {
+pub(in crate::sync) struct ParsedRestoredFolderLeaf<'a> {
     pub(in crate::sync) container_id: Option<&'a str>,
     pub(in crate::sync) organization_id: Option<&'a str>,
     pub(in crate::sync) parent_id: Option<&'a str>,
@@ -135,30 +135,30 @@ pub(in crate::sync) struct VerifiedRestoredFolderLeaf<'a> {
     pub(in crate::sync) system_slot: Option<&'a str>,
 }
 
-/// Parsed verified container projection for restoration checks, pairing
-/// extracted leaf fields with a borrowed reference to the verified JSON value
-/// required by `tearleads-core` path access resolution.
+/// Decoded container projection for restoration checks, pairing extracted leaf
+/// fields with a borrowed reference to the underlying JSON value required by
+/// `tearleads-core` path access resolution.
 #[derive(Clone, Copy)]
-pub(in crate::sync) struct VerifiedRestoredFolder<'a> {
-    pub(in crate::sync) leaf: VerifiedRestoredFolderLeaf<'a>,
+pub(in crate::sync) struct ParsedRestoredFolder<'a> {
+    pub(in crate::sync) leaf: ParsedRestoredFolderLeaf<'a>,
     raw: &'a Value,
 }
 
-impl<'a> VerifiedRestoredFolder<'a> {
+impl<'a> ParsedRestoredFolder<'a> {
     #[must_use]
     pub(in crate::sync) const fn raw(self) -> &'a Value {
         self.raw
     }
 }
 
-/// Extracts leaf container fields from a verified container projection.
+/// Extracts leaf container fields from a container projection.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if the projection has no leaf `state`.
 #[inline(never)]
-pub(in crate::sync) fn parse_verified_restored_folder(
+pub(in crate::sync) fn parse_restored_folder(
     projection: &Value,
-) -> Result<VerifiedRestoredFolder<'_>, SyncError> {
+) -> Result<ParsedRestoredFolder<'_>, SyncError> {
     let state = projection
         .get("path")
         .and_then(Value::as_array)
@@ -166,8 +166,8 @@ pub(in crate::sync) fn parse_verified_restored_folder(
         .and_then(|bundle| bundle.get("state"))
         .ok_or_else(|| SyncError::protocol("verified folder has no state"))?;
     let signed = |name| state.get(name).and_then(Value::as_str);
-    Ok(VerifiedRestoredFolder {
-        leaf: VerifiedRestoredFolderLeaf {
+    Ok(ParsedRestoredFolder {
+        leaf: ParsedRestoredFolderLeaf {
             container_id: signed("containerId"),
             organization_id: signed("organizationId"),
             parent_id: signed("parentContainerId"),

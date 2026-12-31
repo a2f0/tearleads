@@ -25,9 +25,7 @@ use super::containers_restore::{
     RestorationVerdict, groups_on_path, judge_listed_container, show_restored_container,
 };
 use crate::sync::SyncError;
-use crate::sync::crawl::places::restore_parse::{
-    parse_path_group_refs, parse_verified_restored_folder,
-};
+use crate::sync::crawl::places::restore_parse::{parse_path_group_refs, parse_restored_folder};
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
@@ -387,7 +385,7 @@ impl ContainerRestorationStep {
         }
         let VerifiedFolder { owed, projection } = folder;
         let listed = listed_container(&owed)?;
-        let verdict = parse_verified_restored_folder(&projection).and_then(|parsed| {
+        let verdict = parse_restored_folder(&projection).and_then(|parsed| {
             judge_listed_container(deps.exec, listed, parsed, &self.groups_read)
         });
         let why = match verdict {

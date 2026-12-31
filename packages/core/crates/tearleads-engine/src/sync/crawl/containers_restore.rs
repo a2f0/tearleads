@@ -23,7 +23,7 @@ use crate::sync::crawl::containers_apply::{
     ParentLanePageApplyOptions, ParentLanePageBuffer, apply_listed_containers_in_tx,
 };
 use crate::sync::crawl::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
-use crate::sync::crawl::places::restore_parse::VerifiedRestoredFolder;
+use crate::sync::crawl::places::restore_parse::ParsedRestoredFolder;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::resolve_author_access_on_projection;
@@ -46,7 +46,7 @@ pub(in crate::sync) enum RestorationVerdict {
 pub(in crate::sync) fn judge_listed_container(
     exec: &DefaultSyncLaneExecutor,
     listed: ContainerSummaryWire,
-    folder: VerifiedRestoredFolder<'_>,
+    folder: ParsedRestoredFolder<'_>,
     groups_read: &StringMap<bool>,
 ) -> Result<RestorationVerdict, SyncError> {
     let leaf = folder.leaf;

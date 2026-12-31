@@ -1,12 +1,16 @@
 //! Wire-boundary parsers for container birth-manifest lineage and root/system
 //! reconciliation targets consumed by `local_root_reconcile`.
+//!
+//! These parsers only decode JSON structure without verifying signatures;
+//! cryptographic verification remains the responsibility of callers.
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
-/// Borrowed lineage and topology fields extracted from one verified container
-/// manifest bundle, alongside a reference to the original JSON bundle for
-/// callers that also inspect full signed event/body payloads.
+/// Borrowed lineage and topology fields decoded from one container manifest
+/// bundle JSON object, alongside a reference to the underlying JSON bundle for
+/// callers that also inspect event/body payloads. Does not imply cryptographic
+/// verification on its own.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ContainerLineageBundle<'a> {
     pub(crate) manifest_hash: Option<&'a str>,
@@ -24,17 +28,18 @@ pub(crate) struct ContainerLineageBundle<'a> {
 }
 
 impl<'a> ContainerLineageBundle<'a> {
-    /// Returns the original verified container manifest bundle JSON.
+    /// Returns the underlying container manifest bundle JSON (verified only if
+    /// the caller verified the source projection or stored bundle).
     #[must_use]
     pub(crate) const fn raw(self) -> &'a Value {
         self.raw
     }
 }
 
-/// Parsed verified `ContainerWriterProjection` path and hash-indexed history
-/// bundles for root and system container reconciliation verification.
+/// Parsed `ContainerWriterProjection` path and hash-indexed history bundles
+/// for root and system container reconciliation checks.
 #[derive(Debug)]
-pub struct VerifiedContainerProjectionLineage<'a> {
+pub struct ParsedContainerProjectionLineage<'a> {
     pub(crate) path: Option<Vec<ContainerLineageBundle<'a>>>,
     pub(crate) bundles_by_hash: StringMap<ContainerLineageBundle<'a>>,
 }
@@ -78,13 +83,13 @@ pub(crate) fn parse_container_lineage_bundle(bundle: &Value) -> ContainerLineage
     }
 }
 
-/// Parses all container manifest bundles carried by a verified
+/// Parses all container manifest bundles carried by a
 /// `ContainerWriterProjection` (`path` and `containerKeks[*].containerManifestHistory`).
 #[inline(never)]
 #[must_use]
 pub fn parse_container_projection_lineage(
     projection: &Value,
-) -> VerifiedContainerProjectionLineage<'_> {
+) -> ParsedContainerProjectionLineage<'_> {
     let mut bundles_by_hash = StringMap::new();
     let path = projection.get("path").and_then(Value::as_array).map(|arr| {
         arr.iter()
@@ -112,7 +117,7 @@ pub fn parse_container_projection_lineage(
             }
         }
     }
-    VerifiedContainerProjectionLineage {
+    ParsedContainerProjectionLineage {
         path,
         bundles_by_hash,
     }

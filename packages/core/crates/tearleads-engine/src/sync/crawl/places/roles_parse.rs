@@ -9,7 +9,7 @@ use crate::sync::crawl::places::places_parse::{SignedGrantRef, parse_state_direc
 /// Wire payload kind returned by a container/document projection query.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]
-pub(in crate::sync) enum VerifiedProjectionKind {
+pub(in crate::sync) enum ParsedProjectionKind {
     /// Payload carries a `documentManifest` (document or metadata projection).
     Document,
     /// Payload carries a container path without `documentManifest`.
@@ -18,11 +18,11 @@ pub(in crate::sync) enum VerifiedProjectionKind {
 
 /// Classifies whether `projection` is a document or container projection.
 #[must_use]
-pub(in crate::sync) fn projection_kind(projection: &Value) -> VerifiedProjectionKind {
+pub(in crate::sync) fn projection_kind(projection: &Value) -> ParsedProjectionKind {
     if projection.get("documentManifest").is_some() {
-        VerifiedProjectionKind::Document
+        ParsedProjectionKind::Document
     } else {
-        VerifiedProjectionKind::Container
+        ParsedProjectionKind::Container
     }
 }
 
@@ -106,14 +106,23 @@ pub(in crate::sync) fn parse_signed_path_naming<'a>(
     Some((path, parse_signed_container_state(state)))
 }
 
-/// Classifies a verified projection against expected `(container_id, document_id)`
-/// metadata-document identity.
+/// Classifies a projection payload against expected `(container_id, document_id)`
+/// metadata-document identity. Document projections (`documentManifest` present)
+/// are checked solely via `authorizingContainerPaths`; container-only projections
+/// (`documentManifest` absent) check whether the leaf head names another document.
 #[inline(never)]
 pub(in crate::sync) fn parse_signed_name_status(
     projection: &Value,
     container_id: &str,
     document_id: &str,
 ) -> SignedNameStatus {
+    if projection.get("documentManifest").is_some() {
+        return if signed_path_naming_raw(projection, container_id, document_id).is_some() {
+            SignedNameStatus::MatchesDocument
+        } else {
+            SignedNameStatus::Unmatched
+        };
+    }
     if let Some(state) = projection
         .get("path")
         .and_then(Value::as_array)
@@ -127,13 +136,7 @@ pub(in crate::sync) fn parse_signed_name_status(
             return SignedNameStatus::ContainerNamesOtherDocument;
         }
     }
-    if projection.get("documentManifest").is_some()
-        && signed_path_naming_raw(projection, container_id, document_id).is_some()
-    {
-        SignedNameStatus::MatchesDocument
-    } else {
-        SignedNameStatus::Unmatched
-    }
+    SignedNameStatus::Unmatched
 }
 
 /// The document that a folder's signed head names as the folder's name.

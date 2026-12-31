@@ -179,10 +179,7 @@ impl RepairDocumentAncestorsStep {
         if app_kind != crate::editing::CONTAINER_METADATA_APP_KIND {
             return Ok(());
         }
-        require_signed_name(
-            app_kind,
-            parse_signed_name_status(newer, local_id, document_id),
-        )
+        require_signed_name(parse_signed_name_status(newer, local_id, document_id))
     }
 
     /// Finds the folders to repair. Reads the document again first if one of them lacks

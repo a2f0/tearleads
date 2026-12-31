@@ -206,7 +206,7 @@ impl DocumentSyncStepMachine {
             return Ok(());
         }
         let status = parse_signed_name_status(newer, &self.local_id, &self.document_id);
-        require_signed_name(&self.app_kind, status)
+        require_signed_name(status)
     }
 
     /// Whether the document that is held is the one that the folder's signed head names.

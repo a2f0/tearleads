@@ -261,7 +261,7 @@ pub(in crate::sync) fn ensure_verified_document_placeholder_projection<S: Storag
         if crate::sync::containers::container_roles::names_another_document(status) {
             return Ok(false);
         }
-        crate::sync::containers::container_roles::require_signed_name(app_kind, status)?;
+        crate::sync::containers::container_roles::require_signed_name(status)?;
         return Ok(true);
     }
     if crate::sync::runner::executor_doc_adopt_move::is_superseded_doc_row(
