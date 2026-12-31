@@ -23,7 +23,7 @@ fn read_listing(folders: &[(&str, Option<&str>)]) -> (NativeCallbackHost, WasmEn
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let (request, _, _, _) = crate::test_host::find_proto_http(&asked).unwrap();
     let status = deliver_http_json(&host, &mut state, request, 200, &listed_folders(folders));
     (host, state, status)
 }
@@ -156,9 +156,8 @@ fn a_refresh_waits_for_unsettled_listed_access_metadata_read() {
 
     let finish_empty_refresh = |host: &NativeCallbackHost, state: &mut WasmEngineState| {
         let asked = ask_for_listing(host, state);
-        let (request, _, _, _) = find_http_effect(&asked).unwrap();
-        let empty =
-            crate::sync::intents::tests_intent_replay_extra::empty_parent_pages_for_request(&asked);
+        let (request, _, _, body) = crate::test_host::find_proto_http(&asked).unwrap();
+        let empty = crate::sync::intents::tests_intent_replay_extra::empty_parent_pages(&body);
         deliver_http_json(host, state, request, 200, &empty)
     };
 

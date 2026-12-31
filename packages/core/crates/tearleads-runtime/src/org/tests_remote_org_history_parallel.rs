@@ -442,20 +442,27 @@ fn parallel_org_history_cancels_all_sibling_slots_atomically_on_refusal_offline_
     );
 
     // 2 & 3. Offline suspension and logout each emit exactly ONE cancelled result for 4 slots.
-    for (cmd, params) in [
-        ("syncSetOnline", json!({ "online": false })),
-        ("syncLogout", json!({ "revokeSession": false })),
-    ] {
+    for is_logout in [false, true] {
         let (h, mut st, _fix, wf_id, _inflight, _) = start_six_group_parallel_fanout(false);
-        let res = call_ok(&h, &mut st, cmd, &params);
-        let cancelled = res["cancelledWorkflowResults"].as_array().unwrap();
+        let res = if is_logout {
+            crate::test_host::sync_logout_with_revoke_proto(&h, &mut st, Some(false))
+        } else {
+            crate::test_host::sync_set_online_proto(&h, &mut st, false)
+        };
         assert_eq!(
-            cancelled.len(),
+            res.cancelled_workflow_results.len(),
             1,
-            "{cmd}: expected 1 cancelled result, got {cancelled:?}"
+            "is_logout={is_logout}: expected 1 cancelled result, got {:?}",
+            res.cancelled_workflow_results
         );
-        assert_eq!(cancelled[0]["requestId"], wf_id);
-        assert_eq!(res["activeHttpRequestIds"], json!([]));
+        let cancelled_id = match res.cancelled_workflow_results[0].result.as_ref() {
+            Some(tearleads_proto::engine::v1::sync_workflow_result::Result::RemoteWorkflow(wf)) => {
+                wf.request_id
+            }
+            other => panic!("expected remote workflow result, got {other:?}"),
+        };
+        assert_eq!(cancelled_id, Some(wf_id));
+        assert_eq!(res.active_http_request_ids.len(), 0);
     }
 }
 

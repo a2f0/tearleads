@@ -193,13 +193,14 @@ fn a_share_that_is_sent_again_keeps_what_was_learned_in_the_meantime() {
 
     let _ = known_states(&mut shared).insert(learned.clone(), state_of(&learned));
     let Groups { host, state, .. } = &mut shared.groups;
-    let session = json!({
-        "userId": USER_ID,
-        "token": "tok-new",
-        "issuedAtMs": 1_775_044_800_500_u64,
-        "loginWsTicket": { "ticket": "ws-2", "issuedAtMs": 1_775_044_800_500_u64 },
-    });
-    let _ = call_ok(host, state, "syncSetSession", &session);
+    let _ = crate::test_host::sync_set_session_proto(
+        host,
+        state,
+        USER_ID,
+        "tok-new",
+        1_775_044_800_500_u64,
+        Some("ws-2"),
+    );
     let stale = json!({ "error": "stale", "code": CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED });
     let read_again = deliver_json(host, state, id, 409, &stale);
     let without = json!({

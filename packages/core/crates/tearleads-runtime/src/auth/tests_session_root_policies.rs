@@ -430,13 +430,14 @@ fn a_session_refresh_wakes_a_backed_off_listed_root_check() {
     let _ = answer_projection(&check.host, &mut check.state, &step, 403, &refused);
     assert_eq!(selected_root(&check.host, &check.state), None);
 
-    let session = json!({
-        "userId": USER_ID,
-        "token": "bearer-live-2",
-        "issuedAtMs": check.host.now_ms(),
-        "loginWsTicket": { "ticket": "ws-live-2", "issuedAtMs": check.host.now_ms() },
-    });
-    let _ = call_ok(&check.host, &mut check.state, "syncSetSession", &session);
+    let _ = crate::test_host::sync_set_session_proto(
+        &check.host,
+        &mut check.state,
+        USER_ID,
+        "bearer-live-2",
+        check.host.now_ms(),
+        Some("ws-live-2"),
+    );
     let resumed = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
     let (_, _, url, body) = find_http_effect(&resumed).expect("woken without waiting");
     assert!(

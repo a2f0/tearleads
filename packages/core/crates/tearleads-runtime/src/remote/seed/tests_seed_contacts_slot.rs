@@ -6,7 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
@@ -26,7 +26,7 @@ use crate::remote::seed::tests_seed_local::{
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::{NativeCallbackHost, assert_proto_err_tag, save_test_device_enrollment};
 
 const TRUST_DOMAIN: &str = "https://api.example.test";
@@ -164,15 +164,13 @@ fn local_seed_resolves_epoch1_v2_contacts_slot_from_active_sync_origin() {
     let mut h = SeedSlotHarness::new();
     let epoch1_seed = [0x33_u8; 32];
     h.save_enrollment(DeviceEnrollmentStatus::Enrolled, &[epoch1_seed]);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_init_origin_proto(
         &h.host,
         &mut h.state,
-        "syncInit",
-        &json!({
-            "apiOrigin": TRUST_DOMAIN,
-            "userId": USER_ID,
-            "deviceId": "dev-seed-slot-1",
-        }),
+        TRUST_DOMAIN,
+        None,
+        USER_ID,
+        "dev-seed-slot-1",
     );
 
     let slot = h.seed_and_read_contacts_slot(None);

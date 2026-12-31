@@ -379,21 +379,19 @@ fn sync_refresh_root_lane_refuses_policy_clear_when_offline_or_logged_out() {
         .as_mut()
         .unwrap()
         .merge_group_policy(make_group_ref(GROUP_A));
-    for (cmd, params, expected_tag, expect_live_policy) in [
-        (
-            "syncSetOnline",
-            json!({ "online": false }),
-            "sync_offline",
-            true,
-        ),
-        (
-            "syncLogout",
-            json!({ "revokeSession": false }),
-            "sync_logged_out",
-            false,
-        ),
+    for (is_logout, expected_tag, expect_live_policy) in [
+        (false, "sync_offline", true),
+        (true, "sync_logged_out", false),
     ] {
-        let _ = call_ok(&engine.host, &mut engine.state, cmd, &params);
+        let _ = if is_logout {
+            crate::test_host::sync_logout_with_revoke_proto(
+                &engine.host,
+                &mut engine.state,
+                Some(false),
+            )
+        } else {
+            crate::test_host::sync_set_online_proto(&engine.host, &mut engine.state, false)
+        };
         let err = try_proto_refresh(&mut engine, None, true).unwrap_err();
         assert!(
             err.to_string().contains(expected_tag),

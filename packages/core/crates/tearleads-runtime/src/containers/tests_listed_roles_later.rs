@@ -27,12 +27,12 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync::intents::sync_intent_lanes::ReplayWorkItem;
 use crate::sync::intents::tests_intent_replay_extra::{
-    empty_parent_pages_for_request, upsert_synced_ctr,
+    empty_parent_pages, empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
 use crate::sync::tests_owed_reads::seed_read_name;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{NativeCallbackHost, deliver_http_json_proto, find_proto_http};
 use crate::tests_proto_dispatch::ProtoHarness;
 
 /// The session ended after the listing and before the signed head. The folder's
@@ -86,7 +86,7 @@ fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let (request, _, _, _) = find_proto_http(&asked).unwrap();
     let listed = deliver_http_json(
         &host,
         &mut state,
@@ -119,9 +119,9 @@ fn a_refresh_still_checks_a_listed_role_while_another_listing_is_refused() {
     // A second refresh while that document listing still backs off also stays in
     // progress until the role is checked (confirming once settled).
     let asked = ask_for_listing(&host, &mut state);
-    let (request, _, url, _) = find_http_effect(&asked).unwrap();
+    let (request, _, url, body) = find_proto_http(&asked).unwrap();
     assert!(url.ends_with("/containers/parent-lanes/query"), "{url}");
-    let unchanged = empty_parent_pages_for_request(&asked);
+    let unchanged = empty_parent_pages(&body);
     let answered = deliver_http_json(&host, &mut state, request, 200, &unchanged);
     assert_eq!(answered["rootRefreshInProgress"], true, "{answered}");
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
@@ -149,7 +149,7 @@ fn a_role_that_was_claimed_among_the_roots_holds_no_create_for_good() {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let (request, _, _, _) = find_proto_http(&asked).unwrap();
     let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
     let shared = page["results"][1]["page"]["items"].take();
     page["results"][0]["page"]["items"] = shared;
@@ -178,7 +178,7 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
         let (host, mut state, _actor) = setup_authed_engine(false);
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
         let asked = ask_for_listing(&host, &mut state);
-        let (request, _, _, _) = find_http_effect(&asked).unwrap();
+        let (request, _, _, _) = find_proto_http(&asked).unwrap();
         let mut page = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
         page["results"][1]["page"]["hasMore"] = json!(true);
         page["results"][1]["page"]["nextWatermark"] = json!({ "id": FOLDER_ID, "updatedAt": NOW });
@@ -210,7 +210,13 @@ fn a_role_from_a_page_before_a_failed_one_holds_no_create_for_good() {
 }
 
 /// Signs in, and reads a listing that has one more root, with `system_slot`.
-fn read_listed_root(system_slot: &str) -> (NativeCallbackHost, WasmEngineState, Value) {
+fn read_listed_root(
+    system_slot: &str,
+) -> (
+    NativeCallbackHost,
+    WasmEngineState,
+    tearleads_proto::engine::v1::SyncStatus,
+) {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let mut status = ask_for_listing(&host, &mut state);
@@ -220,11 +226,15 @@ fn read_listed_root(system_slot: &str) -> (NativeCallbackHost, WasmEngineState, 
     answer["results"][0]["page"]["items"] = items;
     answer["results"][1]["page"]["items"] = json!([]);
     // The new root is asked for its own children next.
-    while let Some((request, _, url, _)) = find_http_effect(&status)
+    while let Some((request, _, url, _)) = find_proto_http(&status)
         && url.ends_with("/containers/parent-lanes/query")
     {
-        status = deliver_http_json(&host, &mut state, request, 200, &answer);
-        answer = empty_parent_pages_for_request(&status);
+        status = deliver_http_json_proto(&host, &mut state, request, 200, &answer);
+        if let Some((_, _, next_url, next_body)) = find_proto_http(&status)
+            && next_url.ends_with("/containers/parent-lanes/query")
+        {
+            answer = empty_parent_pages(&next_body);
+        }
     }
     (host, state, status)
 }
@@ -234,7 +244,7 @@ fn read_listed_root(system_slot: &str) -> (NativeCallbackHost, WasmEngineState, 
 #[test]
 fn a_refresh_waits_for_a_role_that_is_claimed_among_the_roots() {
     let (host, mut state, listed) = read_listed_root(SLOT);
-    assert_eq!(listed["rootRefreshInProgress"], true, "{listed}");
+    assert!(listed.root_refresh_in_progress, "{listed:?}");
     let mut storage = HostStoragePort::new(&host);
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();
@@ -249,9 +259,9 @@ fn a_refresh_waits_for_a_role_that_arrives_after_its_parents_listing() {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
     let asked = ask_for_listing(&host, &mut state);
-    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let (request, _, _, body) = find_proto_http(&asked).unwrap();
     let listed = listed_folders(&[(FOLDER_ID, Some(SLOT))]);
-    let mut first = empty_parent_pages_for_request(&asked);
+    let mut first = empty_parent_pages(&body);
     for result in first["results"].as_array_mut().unwrap() {
         if result["laneId"] == "root" {
             result["page"]["hasMore"] = json!(true);
@@ -328,8 +338,8 @@ fn the_folder_of_group_names_is_not_taken_for_the_accounts_root() {
 fn a_refresh_does_not_wait_for_the_folder_of_group_names() {
     let slot = derive_organization_metadata_container_system_slot(ORG_ID).unwrap();
     let (host, _state, listed) = read_listed_root(&slot);
-    assert_eq!(listed["rootRefreshInProgress"], false, "{listed}");
-    assert_eq!(listed["rootListingConfirmed"], true);
+    assert!(!listed.root_refresh_in_progress, "{listed:?}");
+    assert!(listed.root_listing_confirmed);
     let mut storage = HostStoragePort::new(&host);
     let open = find_container_role_claim(&mut storage, FOLDER_ID).unwrap();
     assert_eq!(open, Some(slot), "the role is still unproven");

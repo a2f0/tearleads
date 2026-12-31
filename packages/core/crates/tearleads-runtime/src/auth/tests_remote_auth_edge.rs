@@ -95,7 +95,7 @@ fn every_way_to_log_out_forgets_the_folder_names_that_no_notice_shows() {
             assert_eq!(run(r#"SELECT 1 FROM "folders_left_out""#).len(), 2);
             let _ = deliver_json(&host, &mut state, first_http(&sent).0, status, &json!({}));
         } else {
-            let _ = call_ok(&host, &mut state, "syncLogout", &json!({}));
+            let _ = crate::test_host::sync_logout_proto(&host, &mut state);
         }
         let rows = run(r#"SELECT container_id AS id FROM "folders_left_out""#);
         assert_eq!(rows.len(), 1, "{answer:?}: {rows:?}");

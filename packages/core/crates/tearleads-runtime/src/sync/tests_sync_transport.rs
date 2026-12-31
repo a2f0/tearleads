@@ -21,27 +21,37 @@ use crate::sync::tests_live_sync_fixtures::{
 use crate::test_host::{NativeCallbackHost, list_security_incidents_proto};
 use crate::tests_proto_dispatch::ProtoHarness;
 
-/// Starts a root-lane crawl and returns its status with the request in flight.
-fn start_root_crawl() -> (NativeCallbackHost, WasmEngineState, Value) {
+/// Starts a root-lane crawl and returns its in-flight HTTP request id.
+fn start_root_crawl() -> (NativeCallbackHost, WasmEngineState, u64) {
     let (host, mut state, _actor) = setup_authed_engine(false);
     upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-    let crawl = call_ok(
+    let crawl = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": false }),
+        &crate::test_host::sync_refresh_root_req(false, None),
     );
-    (host, state, crawl)
+    let request_id = crate::test_host::find_send_http_effect(&crawl)
+        .expect("request in flight")
+        .request_id;
+    (host, state, request_id)
 }
 
-fn fail_transport(host: &NativeCallbackHost, state: &mut WasmEngineState, status: &Value) -> Value {
-    let (request_id, _, _, _) = find_http_effect(status).expect("request in flight");
+fn fail_transport_id(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    request_id: u64,
+) -> Value {
     call_ok(
         host,
         state,
         "syncDeliverHttpError",
         &json!({ "requestId": request_id, "message": "Failed to fetch" }),
     )
+}
+
+fn fail_transport(host: &NativeCallbackHost, state: &mut WasmEngineState, status: &Value) -> Value {
+    let (request_id, _, _, _) = find_http_effect(status).expect("request in flight");
+    fail_transport_id(host, state, request_id)
 }
 
 fn set_online(host: &NativeCallbackHost, state: &mut WasmEngineState, online: bool) -> Value {
@@ -90,9 +100,9 @@ fn a_refused_live_sync_makes_the_page_read_its_folders_again() {
 
 #[test]
 fn transport_failure_is_retried_without_attention_and_clears_on_reconnect() {
-    let (host, mut state, crawl) = start_root_crawl();
+    let (host, mut state, request_id) = start_root_crawl();
 
-    let failed = fail_transport(&host, &mut state, &crawl);
+    let failed = fail_transport_id(&host, &mut state, request_id);
     assert!(failed["primaryAttention"].is_null(), "{failed}");
     let errors = failed["lastLaneErrors"].as_object().unwrap();
     assert!(!errors.is_empty(), "the retrying lane stays visible");
@@ -118,8 +128,7 @@ fn transport_failure_is_retried_without_attention_and_clears_on_reconnect() {
 
 #[test]
 fn refusal_outlives_a_later_transport_failure_until_the_lane_succeeds() {
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let (host, mut state, request_id) = start_root_crawl();
     let refused = deliver_http_json(
         &host,
         &mut state,
@@ -139,8 +148,7 @@ fn refusal_outlives_a_later_transport_failure_until_the_lane_succeeds() {
 
 #[test]
 fn response_the_host_rejected_still_needs_attention() {
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let (host, mut state, request_id) = start_root_crawl();
     let rejected = call_ok(
         &host,
         &mut state,
@@ -159,8 +167,7 @@ fn response_the_host_rejected_still_needs_attention() {
 #[test]
 fn protobuf_delivery_separates_transport_failures_from_rejected_responses() {
     for (response_rejected, attention) in [(false, None), (true, Some("server_rejected"))] {
-        let (host, state, crawl) = start_root_crawl();
-        let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+        let (host, state, request_id) = start_root_crawl();
         let mut harness = ProtoHarness { host, state };
         let response: SyncDeliverHttpErrorResponse = harness
             .call(
@@ -302,8 +309,7 @@ fn adoption_cooldown_does_not_block_document_or_attachment_sync_lanes() {
 #[test]
 fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
     for status in [408_u16, 429, 500, 502, 503, 504, 522] {
-        let (host, mut state, crawl) = start_root_crawl();
-        let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+        let (host, mut state, request_id) = start_root_crawl();
         let failed = deliver_http_json(
             &host,
             &mut state,
@@ -322,8 +328,7 @@ fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
     }
 
     // Captive portal returning 200 text/html is treated as transient network failure.
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let (host, mut state, request_id) = start_root_crawl();
     let portal = call_ok(
         &host,
         &mut state,
@@ -343,8 +348,7 @@ fn transient_http_statuses_and_captive_portal_html_raise_no_attention() {
 
 #[test]
 fn unauthorized_sync_response_stays_quiet_without_raising_attention() {
-    let (host, mut state, crawl) = start_root_crawl();
-    let (request_id, _, _, _) = find_http_effect(&crawl).unwrap();
+    let (host, mut state, request_id) = start_root_crawl();
     let unauthorized = deliver_http_json(
         &host,
         &mut state,
@@ -366,8 +370,7 @@ fn unauthorized_sync_response_stays_quiet_without_raising_attention() {
     // `401 session_refresh_required` hands off to SessionRenewal quietly without
     // raising `primaryAttention` (`sign_in_required` here because no device
     // enrollment is installed in `start_root_crawl`).
-    let (host2, mut state2, crawl2) = start_root_crawl();
-    let (req2, _, _, _) = find_http_effect(&crawl2).unwrap();
+    let (host2, mut state2, req2) = start_root_crawl();
     let refresh = deliver_http_json(
         &host2,
         &mut state2,

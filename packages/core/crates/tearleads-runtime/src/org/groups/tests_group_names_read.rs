@@ -168,19 +168,21 @@ impl Names {
     /// Runs sync until it has nothing more to send, and returns what it asked for the
     /// names: the ID of a principal, or the query for the container.
     fn step(&mut self) -> Vec<String> {
-        let next = self.call("syncStep", &json!({}));
+        let next = crate::test_host::sync_step_proto(&self.device.host, &mut self.device.state);
         self.answer_all(next)
     }
 
-    fn answer_all(&mut self, mut next: Value) -> Vec<String> {
+    fn answer_all(&mut self, mut next: tearleads_proto::engine::v1::SyncStatus) -> Vec<String> {
         let mut asked = Vec::new();
         self.changed.clear();
         loop {
-            self.changed += &next["effects"].to_string();
-            if next["activeHttpRequestIds"] == json!([]) {
+            for eff in &next.effects {
+                let _ = std::fmt::Write::write_fmt(&mut self.changed, format_args!("{eff:?}"));
+            }
+            if next.active_http_request_ids.is_empty() {
                 return asked;
             }
-            let (id, _, url, _) = first_http(&next);
+            let (id, _, url, _) = crate::test_host::find_proto_http(&next).expect("sendHttp");
             let (status, answer) = self.answer(&url).map_or_else(
                 || (503, json!({ "error": "not now" })),
                 |answer| {
@@ -192,7 +194,13 @@ impl Names {
             );
             let Groups { host, state, .. } = &mut self.device;
             host.advance_ms(self.answers_after_ms);
-            next = deliver_json(host, state, id, status, &answer);
+            next = crate::test_host::deliver_http_json_proto(
+                host,
+                state,
+                id,
+                u32::from(status),
+                &answer,
+            );
         }
     }
 
@@ -275,11 +283,12 @@ fn sync_still_reads_the_names_after_it_was_started_again() {
     for (user_id, reads) in [(USER_ID, true), (BOB_ID, false)] {
         let mut names = Names::of(USER_ID);
         names.want();
-        let start = json!({ "apiOrigin": API, "userId": user_id, "deviceId": "dev-1" });
-        let _ = names.call("syncInit", &start);
-        let session =
-            json!({ "userId": user_id, "token": "tok-2", "issuedAtMs": 1_775_044_800_000_u64 });
-        let next = names.call("syncSetSession", &session);
+        let next = crate::test_host::sync_start_session_proto(
+            &names.device.host,
+            &mut names.device.state,
+            (API, user_id, "dev-1"),
+            ("tok-2", 1_775_044_800_000_u64, None),
+        );
         let mut asked = names.answer_all(next);
         names.install_keys(user_id);
         asked.extend(names.step());
@@ -480,15 +489,24 @@ fn names_wait_for_a_connection_and_for_the_end_of_a_pause() {
     );
 
     // The connection goes while the first request is out.
-    let mut next = names.call("syncStep", &json!({}));
-    while names.answer(&first_http(&next).2).is_none() {
-        let (id, ..) = first_http(&next);
+    let mut next = crate::test_host::sync_step_proto(&names.device.host, &mut names.device.state);
+    while let Some((id, _, url, _)) = crate::test_host::find_proto_http(&next)
+        && names.answer(&url).is_none()
+    {
         let Groups { host, state, .. } = &mut names.device;
-        next = deliver_json(host, state, id, 503, &json!({ "error": "not now" }));
+        next = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            id,
+            503,
+            &json!({ "error": "not now" }),
+        );
     }
-    let _ = names.call("syncSetOnline", &json!({ "online": false }));
+    let _ =
+        crate::test_host::sync_set_online_proto(&names.device.host, &mut names.device.state, false);
     assert_eq!(names.shown(), unread());
-    let next = names.call("syncSetOnline", &json!({ "online": true }));
+    let next =
+        crate::test_host::sync_set_online_proto(&names.device.host, &mut names.device.state, true);
     let mut asked = names.answer_all(next);
     asked.extend(names.step());
     assert_eq!(names.shown(), family(), "{asked:?}");
@@ -498,15 +516,15 @@ fn names_wait_for_a_connection_and_for_the_end_of_a_pause() {
 fn nobody_reads_names_for_who_signed_out() {
     let mut names = Names::of(USER_ID);
     names.want();
-    let next = names.call("syncLogout", &json!({}));
+    let next = crate::test_host::sync_logout_proto(&names.device.host, &mut names.device.state);
     let mut asked = names.answer_all(next);
     // Bob signs in with the same app, and shows no groups.
-    let start =
-        json!({ "apiOrigin": "https://api.example", "userId": BOB_ID, "deviceId": "dev-1" });
-    let _ = names.call("syncInit", &start);
-    let session =
-        json!({ "userId": BOB_ID, "token": "tok-bob", "issuedAtMs": 1_775_044_800_000_u64 });
-    let next = names.call("syncSetSession", &session);
+    let next = crate::test_host::sync_start_session_proto(
+        &names.device.host,
+        &mut names.device.state,
+        ("https://api.example", BOB_ID, "dev-1"),
+        ("tok-bob", 1_775_044_800_000_u64, None),
+    );
     asked.extend(names.answer_all(next));
     names.install_keys(BOB_ID);
     asked.extend(names.step());

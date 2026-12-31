@@ -158,7 +158,7 @@ fn dirty_slices_for_sync_command(
                 SliceId::SystemMonitor,
             ]
         }
-        "syncInit" | "syncSetSession" | "syncInstallCredentials" | "syncLogout" => {
+        "syncInstallCredentials" => {
             vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,
@@ -168,7 +168,6 @@ fn dirty_slices_for_sync_command(
             ]
         }
         "syncRequestCrawl"
-        | "syncRefreshRootLane"
         | "syncRequestDocumentSync"
         | "remoteContainerMutation"
         | "remoteAuthWorkflow"
@@ -181,11 +180,7 @@ fn dirty_slices_for_sync_command(
             push_effect_slices(result, &mut slices);
             slices
         }
-        "syncStep"
-        | "syncDeliverHttpResponse"
-        | "syncDeliverHttpError"
-        | "syncOnWsOpen"
-        | "syncOnWsFrame" => {
+        "syncStep" | "syncDeliverHttpResponse" | "syncDeliverHttpError" => {
             let mut slices = Vec::new();
             push_effect_slices(result, &mut slices);
             if sync_status_changed || !slices.is_empty() {

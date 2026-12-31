@@ -62,15 +62,18 @@ pub(crate) fn acknowledge_open_ws(host: &NativeCallbackHost, state: &mut WasmEng
         "declarationId": decl_id,
         "containerIds": [],
     });
-    let mut step = call_ok(
+    let mut step = crate::test_host::sync_on_ws_frame_proto(
         host,
         state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
+        &serde_json::to_string(&ack).unwrap(),
     );
-    assert_eq!(step["realtimeState"], "acknowledged", "{step}");
+    assert_eq!(
+        step.realtime_state(),
+        tearleads_proto::engine::v1::RealtimeState::Acknowledged,
+        "{step:?}"
+    );
     for _ in 0..8 {
-        let Some((req_id, _, url, body)) = find_http_effect(&step) else {
+        let Some((req_id, _, url, body)) = crate::test_host::find_proto_http(&step) else {
             return;
         };
         let reply = if url.ends_with("/organization-memberships") {
@@ -80,9 +83,9 @@ pub(crate) fn acknowledge_open_ws(host: &NativeCallbackHost, state: &mut WasmEng
         } else {
             panic!("unexpected initial ack request: {url}");
         };
-        step = deliver_http_json(host, state, req_id, 200, &reply);
+        step = crate::test_host::deliver_http_json_proto(host, state, req_id, 200, &reply);
     }
-    panic!("initial ack did not settle: {step}");
+    panic!("initial ack did not settle: {step:?}");
 }
 
 pub(crate) fn setup_acknowledged_engine() -> (NativeCallbackHost, WasmEngineState, LiveActor) {
@@ -99,31 +102,25 @@ pub(crate) fn start_authed_engine(
 ) -> WasmEngineState {
     let mut state = WasmEngineState::new();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_init_origin_proto(
         host,
         &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example",
-            "appKind": "documents",
-            "userId": USER_ID,
-            "deviceId": DEV_ID,
-        }),
+        "https://api.example",
+        Some("documents"),
+        USER_ID,
+        DEV_ID,
     );
-    let _ = call_ok(
+    let _ = crate::test_host::sync_set_session_proto(
         host,
         &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": USER_ID,
-            "token": "bearer-live-1",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
-        }),
+        USER_ID,
+        "bearer-live-1",
+        host.now_ms(),
+        Some("ws-live-1"),
     );
     // Advance once to open WS so structural/doc lanes are unblocked.
-    let _ = call_ok(host, &mut state, "syncStep", &json!({}));
-    let _ = call_ok(host, &mut state, "syncOnWsOpen", &json!({}));
+    let _ = crate::test_host::sync_step_proto(host, &mut state);
+    let _ = crate::test_host::sync_on_ws_open_proto(host, &mut state);
     if install_creds {
         let st = call_ok(
             host,
@@ -479,9 +476,12 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     assert_eq!(err_empty["code"], "invalid_params");
 
     // Logout drops the executor (zeroizing keys on drop) and refuses further authenticated steps.
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
-    assert_eq!(logged_out["lifecycle"], "logged_out");
-    assert_eq!(logged_out["credentialsInstalled"], false);
+    let logged_out = crate::test_host::sync_logout_proto(&host, &mut state);
+    assert_eq!(
+        logged_out.lifecycle(),
+        tearleads_proto::engine::v1::SyncLifecycle::LoggedOut
+    );
+    assert!(!logged_out.credentials_installed);
     assert!(
         state.sync.as_ref().unwrap().executor.is_none(),
         "syncLogout must drop the installed DefaultSyncLaneExecutor"

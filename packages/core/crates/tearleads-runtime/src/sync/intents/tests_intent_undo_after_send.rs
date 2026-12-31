@@ -127,24 +127,21 @@ fn deliver_unsigned_listing_for_f1(
     let mut row = stored.unwrap();
     row.access_state_hash = Some(existing_hash.clone());
     let _ = upsert_document(&mut storage, &row).unwrap();
-    let mut step = call_ok(
+    let mut step = crate::test_host::sync_on_ws_frame_proto(
         host,
         state,
-        "syncOnWsFrame",
-        &json!({
-            "text": serde_json::to_string(&json!({
-                "type": "document_mutation_created",
-                "documentId": MOVE_DOC_ID,
-                "containerIds": [MOVE_F1],
-                "eventType": "document.link",
-            }))
-            .unwrap()
-        }),
+        &serde_json::to_string(&json!({
+            "type": "document_mutation_created",
+            "documentId": MOVE_DOC_ID,
+            "containerIds": [MOVE_F1],
+            "eventType": "document.link",
+        }))
+        .unwrap(),
     );
     let f1_lane = format!("docs:{MOVE_F1}");
     let mut delivered = false;
     for _ in 0..8 {
-        let Some((req, _, url, body)) = find_http_effect(&step) else {
+        let Some((req, _, url, body)) = crate::test_host::find_proto_http(&step) else {
             break;
         };
         if !delivered && url.ends_with("/containers/documents/query") {
@@ -170,16 +167,28 @@ fn deliver_unsigned_listing_for_f1(
                 })
                 .collect();
             delivered = lanes.iter().any(|l| l["laneId"].as_str() == Some(&f1_lane));
-            step = deliver_http_json(host, state, req, 200, &json!({ "results": results }));
+            step = crate::test_host::deliver_http_json_proto(
+                host,
+                state,
+                req,
+                200,
+                &json!({ "results": results }),
+            );
             continue;
         }
         assert!(url.contains("/containers/"), "unexpected url {url}");
-        step = deliver_http_json(host, state, req, 200, &nothing_listed(&body));
+        step = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req,
+            200,
+            &nothing_listed(&body),
+        );
     }
     assert!(delivered, "expected unsigned folder listing crawl");
     assert!(
-        find_http_effect(&step).is_none(),
-        "unsigned listing crawl should settle cleanly: {step}"
+        crate::test_host::find_send_http_effect(&step).is_none(),
+        "unsigned listing crawl should settle cleanly: {step:?}"
     );
 }
 

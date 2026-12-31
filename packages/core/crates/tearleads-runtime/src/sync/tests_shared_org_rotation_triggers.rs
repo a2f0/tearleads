@@ -21,7 +21,10 @@ use crate::auth::tests_remote_pairing_fixtures::{
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::proto_dispatch::dispatch_engine_proto_with_state;
-use crate::sync::tests_live_sync_fixtures::send_known_containers_ack;
+use crate::test_host::{
+    deliver_http_json_proto, find_send_http_effect, find_send_ws_text_effect,
+    send_known_containers_ack_proto, sync_on_ws_frame_proto, sync_on_ws_open_proto,
+};
 
 fn pin_link_identity(install: &mut Install, user_id: &str) {
     let (sign_pk, _) = ml_dsa87_keygen(&[91_u8; 32]).unwrap();
@@ -59,11 +62,9 @@ pub(super) fn enrolled_sync_install() -> (RootKeys, MockAuthServer, Install) {
 }
 
 pub(super) fn send_key_epoch_hint(inst: &mut Install, user_id: &str, epoch: u32) {
-    let frame = json!({
-        "text": json!({ "type": "user_key_epoch_changed", "userId": user_id, "keyEpoch": epoch })
-            .to_string(),
-    });
-    let _ = call_ok(&inst.host, &mut inst.state, "syncOnWsFrame", &frame);
+    let text = json!({ "type": "user_key_epoch_changed", "userId": user_id, "keyEpoch": epoch })
+        .to_string();
+    let _ = sync_on_ws_frame_proto(&inst.host, &mut inst.state, &text);
 }
 
 pub(super) fn shared_rotation_due_at(inst: &Install) -> Option<u64> {
@@ -212,22 +213,34 @@ fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
         200,
         &json!({ "ticket": "ws-t2" }),
     );
-    let opened = call_ok(&laptop.host, &mut laptop.state, "syncOnWsOpen", &json!({}));
-    let send_text = opened["effects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["type"] == "sendWebSocket")
-        .and_then(|e| e["text"].as_str())
+    let opened = sync_on_ws_open_proto(&laptop.host, &mut laptop.state);
+    let send_text = find_send_ws_text_effect(&opened)
         .expect("declare_known_containers on ws open")
         .to_owned();
-    let acked = send_known_containers_ack(&laptop.host, &mut laptop.state, &send_text);
-    let mut after_ack = drain_root_crawl(&mut laptop, acked);
-    if let Some(req) = pending(&after_ack)
+    let mut after_ack =
+        send_known_containers_ack_proto(&laptop.host, &mut laptop.state, &send_text);
+    for _ in 0..8 {
+        let Some(req) = find_send_http_effect(&after_ack) else {
+            break;
+        };
+        if req.url.contains("/containers/parent-lanes/query") {
+            let rid = req.request_id;
+            after_ack = deliver_http_json_proto(
+                &laptop.host,
+                &mut laptop.state,
+                rid,
+                200,
+                &json!({ "results": [{ "laneId": "root", "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null } }] }),
+            );
+        } else {
+            break;
+        }
+    }
+    if let Some(req) = find_send_http_effect(&after_ack)
         && req.url.contains("/organization-memberships")
     {
-        after_ack = deliver_memberships(&mut laptop, req.id, &[(TEAM_ORG, false)]);
-        let _ = drain_root_crawl(&mut laptop, after_ack);
+        let after_mem = deliver_memberships(&mut laptop, req.request_id, &[(TEAM_ORG, false)]);
+        let _ = drain_root_crawl(&mut laptop, after_mem);
     }
 
     advance_and_expect_device_state_look(
@@ -277,14 +290,13 @@ fn leaving_and_verified_pin_and_removal_drive_shared_org_rotation() {
     );
 
     // Leaving TEAM_ORG via memberships refresh clears its refusals immediately.
-    let refresh_frame = call_ok(
+    let refresh_frame = sync_on_ws_frame_proto(
         &laptop.host,
         &mut laptop.state,
-        "syncOnWsFrame",
-        &json!({ "text": format!(r#"{{"type":"organization_memberships_changed","userId":"{TEST_USER_ID}"}}"#) }),
+        &format!(r#"{{"type":"organization_memberships_changed","userId":"{TEST_USER_ID}"}}"#),
     );
-    let mem_req = pending(&refresh_frame).expect("memberships refresh after ws hint");
-    let _ = deliver_memberships(&mut laptop, mem_req.id, &[]);
+    let mem_req = find_send_http_effect(&refresh_frame).expect("memberships refresh after ws hint");
+    let _ = deliver_memberships(&mut laptop, mem_req.request_id, &[]);
     assert_eq!(
         read_system_monitor_refusals(&laptop.host, &mut laptop.state),
         Vec::new()
