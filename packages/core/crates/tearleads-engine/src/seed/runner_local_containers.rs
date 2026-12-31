@@ -202,44 +202,38 @@ pub(super) fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
     )
 }
 
-/// Ensures the local Trash child system container exists under `root_id`,
+/// Ensures the local Trash child system container exists under `input.root_id`,
 /// reusing an existing container carrying the organization's Trash slot.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
     storage: &mut S,
-    organization_id: &str,
-    root_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
-    sync_mode: LocalSeedSyncMode,
+    input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
 ) -> Result<String, SeedError> {
-    let trash_slot = derive_organization_trash_system_slot(organization_id);
-    let children = list_child_containers(storage, root_id)?;
+    let trash_slot = derive_organization_trash_system_slot(input.organization_id);
+    let children = list_child_containers(storage, input.root_id)?;
     if let Some(existing) = children
         .iter()
         .find(|c| c.system_slot.as_deref() == Some(trash_slot.as_str()))
     {
-        if sync_mode == LocalSeedSyncMode::DeviceFirstSync {
+        if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
             ensure_local_container_create_intent(
                 storage,
                 existing,
-                root_id,
-                signing_private_key,
+                input.root_id,
+                input.signing_private_key,
                 timestamp_iso,
             )?;
         }
         return Ok(existing.id.clone());
     }
-    let container_id = derive_system_container_id(root_id, &trash_slot);
+    let container_id = derive_system_container_id(input.root_id, &trash_slot);
     if let Some(existing) = get_container(storage, &container_id)? {
-        if sync_mode == LocalSeedSyncMode::DeviceFirstSync {
+        if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
             ensure_local_container_create_intent(
                 storage,
                 &existing,
-                root_id,
-                signing_private_key,
+                input.root_id,
+                input.signing_private_key,
                 timestamp_iso,
             )?;
         }
@@ -249,16 +243,16 @@ pub(super) fn ensure_trash_container_local<S: StoragePort + ?Sized>(
         storage,
         SystemContainerCreateSpec {
             container_id: &container_id,
-            organization_id,
-            root_id,
+            organization_id: input.organization_id,
+            root_id: input.root_id,
             system_slot: trash_slot,
             display_name: TRASH_CONTAINER_NAME,
             icon: TRASH_CONTAINER_ICON,
             rng_purpose: "trash-create",
-            signing_private_key,
-            writer_user_id,
-            runtime_peer_seed,
-            sync_mode,
+            signing_private_key: input.signing_private_key,
+            writer_user_id: input.writer_user_id,
+            runtime_peer_seed: input.runtime_peer_seed,
+            sync_mode: input.sync_mode,
             timestamp_iso,
         },
     )

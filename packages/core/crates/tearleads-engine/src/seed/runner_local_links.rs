@@ -31,7 +31,7 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use super::SeedError;
 use super::document_local_helpers::is_container_metadata_ready_for_seed_backfill;
 use super::documents::ContinuityFolder;
-use super::runner::LocalSeedSyncMode;
+use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput};
 use super::runner_local_v9::{SeedDeterministicRng, effective_runtime_seed};
 
 /// Packs `(local_id, expected_document_id)` into a `String` so symbolic doc-ref
@@ -47,20 +47,20 @@ fn decode_seeded_doc_ref(encoded: &str) -> (&str, &str) {
 /// Applies `folder.linked_documents` multi-folder DAG links and
 /// `folder.primary_document` container-metadata entries locally using the
 /// device's real per-record peer ID.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>(
     storage: &mut S,
     folders: &[ContinuityFolder],
     prefix: &str,
     folder_ids_by_path: &StringMap<String>,
     doc_refs_by_symbolic_id: &StringMap<String>,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
-    sync_mode: LocalSeedSyncMode,
+    input: &SeedContinuityLocalInput<'_>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
-    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
+    let rt_seed = effective_runtime_seed(
+        input.runtime_peer_seed,
+        input.signing_private_key,
+        input.writer_user_id,
+    );
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
         let Some(folder_id) = folder_ids_by_path.get(&path_key) else {
@@ -82,16 +82,16 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
                     storage,
                     &row,
                     folder_id,
-                    signing_private_key,
+                    input.signing_private_key,
                     timestamp_iso,
                 )?;
-            } else if sync_mode == LocalSeedSyncMode::DeviceFirstSync {
+            } else if input.sync_mode == LocalSeedSyncMode::DeviceFirstSync {
                 queue_unsynced_document_folder_link(
                     storage,
                     &row,
                     expected_doc_id,
                     folder_id,
-                    signing_private_key,
+                    input.signing_private_key,
                     timestamp_iso,
                 )?;
             }
@@ -111,8 +111,7 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
                     folder_id,
                     &row,
                     expected_doc_id,
-                    signing_private_key,
-                    writer_user_id,
+                    input,
                     &rt_seed,
                     timestamp_iso,
                 )?;
@@ -124,10 +123,7 @@ pub(super) fn apply_local_folder_links_and_primary_docs<S: StoragePort + ?Sized>
             &format!("{path_key}/"),
             folder_ids_by_path,
             doc_refs_by_symbolic_id,
-            signing_private_key,
-            writer_user_id,
-            runtime_peer_seed,
-            sync_mode,
+            input,
             timestamp_iso,
         )?;
     }
@@ -289,14 +285,12 @@ fn queue_unsynced_document_folder_link<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder_id: &str,
     doc_row: &DocumentRecord,
     primary_doc_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
+    input: &SeedContinuityLocalInput<'_>,
     runtime_seed: &str,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
@@ -306,15 +300,19 @@ fn ensure_local_primary_document_metadata<S: StoragePort + ?Sized>(
     if !is_container_metadata_ready_for_seed_backfill(storage, &container)? {
         return Ok(());
     }
-    let mut rng =
-        SeedDeterministicRng::new(signing_private_key, "primary-doc", folder_id, timestamp_iso);
+    let mut rng = SeedDeterministicRng::new(
+        input.signing_private_key,
+        "primary-doc",
+        folder_id,
+        timestamp_iso,
+    );
     let writer = resolve_record_writer(
         storage,
         &mut rng,
         CONTAINER_METADATA_APP_KIND,
         folder_id,
         runtime_seed,
-        Some(writer_user_id),
+        Some(input.writer_user_id),
     )?;
     let recon = reconstruct_document_from_storage(
         storage,
