@@ -13,9 +13,7 @@ use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_
 
 use crate::containers::commands_container_delete_purge::on_remote_container_delete_purge_committed;
 use crate::host_bridge::HostStoragePort;
-use crate::sync::intents::tests_pending_sync_status::{
-    DOC_ID_2, Harness, has_lane_error, json_pairs,
-};
+use crate::sync::intents::tests_pending_sync_status::{DOC_ID_2, Harness, proto_pairs};
 use crate::sync::tests_live_sync::{DOC_ID, ORG_ID};
 use crate::test_host::{NativeCallbackHost, clear_remote_sync_state_proto};
 
@@ -99,10 +97,14 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     let _ = h.req_att("loc-2", DOC_ID_2);
     let _ = h.req_doc("loc-4", DOC_ID_4);
     let mut step_status = h.step();
-    while let Some(req_id) = step_status["pendingHttpRequestId"].as_u64() {
+    while let Some(req_id) = step_status.pending_http_request_id {
         step_status = h.fail_http(req_id, "transient fail");
     }
-    assert!(has_lane_error(&step_status, &format!("doc:{DOC_ID_4}")));
+    assert!(
+        step_status
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID_4}"))
+    );
     h.set_pause(true);
     let _ = h.req_doc("loc-5", DOC_ID_5);
     let _ = h.step();
@@ -165,7 +167,11 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     let _ = h.req_doc("loc-reset", DOC_ID);
     let fail_id = h.step_req();
     let failed = h.fail_http(fail_id, "transient error");
-    assert!(has_lane_error(&failed, &format!("doc:{DOC_ID}")));
+    assert!(
+        failed
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID}"))
+    );
 
     let _ = h.req_doc("loc-reset", DOC_ID);
     let req_id = h.step_req();
@@ -192,12 +198,12 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
     let _ = h.set_online(false);
     let back = h.set_online(true);
     assert_eq!(
-        json_pairs(&back, "pendingDocumentSyncs"),
+        proto_pairs(&back.pending_document_syncs),
         Vec::<(String, String)>::new()
     );
-    assert!(back["lastLaneErrors"].as_object().unwrap().is_empty());
+    assert!(back.last_lane_errors.is_empty());
     h.assert_pending(&[], &[]);
-    if let Some(ws_req) = back["pendingHttpRequestId"].as_u64() {
+    if let Some(ws_req) = back.pending_http_request_id {
         let _ = h.fail_http(ws_req, "ws ticket skipped");
     }
     let _ = h.fail_http(req_id, "late after reset");

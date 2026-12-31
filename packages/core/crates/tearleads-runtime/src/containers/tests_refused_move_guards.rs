@@ -38,7 +38,7 @@ fn a_listing_of_a_newer_move_cancels_the_refused_one() {
     world.assert_parked(FOLDER);
     let moved = listed(FOLDER, ELSEWHERE, "admin");
     world.server.listed = vec![moved];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    world.crawl(Some(ELSEWHERE), None);
     assert_eq!(world.run(), NOTHING);
 
     assert_eq!(world.queued_move(FOLDER), None);
@@ -54,7 +54,7 @@ fn a_false_unsigned_listing_cannot_cancel_a_refused_move() {
     // Server lies in an unsigned listing while the signed projection still puts
     // `FOLDER` under `ROOT_ID`.
     world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    world.crawl(Some(ELSEWHERE), None);
     let _ = world.run();
     world.assert_parked(FOLDER);
     assert_eq!(
@@ -72,7 +72,7 @@ fn a_false_unsigned_listing_cannot_cancel_a_refused_move() {
     // signed projection must neither send `/move` nor drop the parked move.
     let _ = world.server.folders.remove(FOLDER);
     world.server.listed = vec![listed(FOLDER, DEST, "admin")];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": DEST }));
+    world.crawl(Some(DEST), None);
     assert_eq!(world.run(), NOTHING);
     world.assert_parked(FOLDER);
     assert_eq!(
@@ -133,7 +133,7 @@ fn a_newer_move_listed_after_the_wake_still_wins() {
     assert_eq!(woken.sync_status, LocalIntentSyncStatus::Pending);
 
     world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    world.crawl(Some(ELSEWHERE), None);
     let _ = world.run();
     assert!(world.server.listed.is_empty(), "the listing was asked for");
     assert_eq!(
@@ -227,7 +227,7 @@ fn a_superseded_move_under_an_unheld_parent_stays_parked_and_crawls_ancestors() 
     // Once `ELSEWHERE`'s listing hydrates `UNHELD_PARENT`, the parked cancelled
     // move wakes, reparents `FOLDER` under `UNHELD_PARENT`, and settles cleanly.
     world.server.listed = vec![listed(UNHELD_PARENT, ELSEWHERE, "admin")];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    world.crawl(Some(ELSEWHERE), None);
     assert_eq!(world.run(), NOTHING);
     assert_eq!(world.queued_move(FOLDER), None);
     assert_eq!(world.parent_of(FOLDER).as_deref(), Some(UNHELD_PARENT));
@@ -258,7 +258,7 @@ fn a_listing_outside_the_signed_place_ends_the_refused_move() {
     save_signed_place(&mut storage, FOLDER, Some(ROOT_ID), "[]").unwrap();
 
     world.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    world.crawl(Some(ELSEWHERE), None);
 
     assert_newer_move_wins(&mut world);
 }
@@ -285,7 +285,7 @@ fn a_newer_move_still_wins_when_the_old_destination_is_missing_locally() {
     let mut back = restored(FOLDER);
     back["parentId"] = json!(ELSEWHERE);
     world.server.listed = vec![back];
-    let _ = world.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
+    world.crawl(Some(ELSEWHERE), None);
     assert_eq!(world.run(), NOTHING);
     assert_eq!(world.parent_of(DEST), None, "old destination gone locally");
     assert_eq!(world.queued_move(FOLDER), None);
@@ -470,7 +470,7 @@ fn a_paused_org_quarantined_woken_move_sends_no_http_requests() {
     world2.remove(FOLDER, "access_revoked");
     world2.set_pause(ORG_ID, true);
     world2.server.listed = vec![restored(FOLDER)];
-    let _ = world2.call("syncRequestCrawl", &json!({}));
+    world2.crawl(None, None);
     assert_eq!(world2.run(), NOTHING);
     world2.assert_parked(FOLDER);
 }

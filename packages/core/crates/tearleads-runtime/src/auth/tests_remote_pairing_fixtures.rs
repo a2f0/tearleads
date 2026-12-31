@@ -438,6 +438,35 @@ pub(crate) fn drive_workflow(
     panic!("workflow exceeded 32 HTTP steps");
 }
 
+pub(crate) fn drive_workflow_proto(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    mut status: tearleads_proto::engine::v1::SyncStatus,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    let mut captured_wf = None;
+    for _ in 0..32 {
+        if captured_wf.is_none() && status.last_workflow_result.is_some() {
+            captured_wf = status.last_workflow_result.clone();
+        }
+        let Some((req_id, method, url, body)) = crate::test_host::find_proto_http(&status) else {
+            if let Some(wf) = captured_wf {
+                status.last_workflow_result = Some(wf);
+            }
+            return status;
+        };
+        let (code, resp_json) = server.handle(&method, &url, &body);
+        status = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req_id,
+            u32::from(code),
+            &resp_json,
+        );
+    }
+    panic!("workflow exceeded 32 HTTP steps");
+}
+
 pub(crate) fn answer_request(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,

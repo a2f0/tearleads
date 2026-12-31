@@ -196,8 +196,7 @@ fn a_note_held_for_a_strangers_document_is_freed_with_its_text() {
 
     // The incident names the note, once, and no later edit leaves.
     seed_local_doc(&host, &mut state, LOCAL_ID, "a private note, continued");
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_eq!(server.read_sent(), Vec::<String>::new());
     let [incident] = &incidents(&host)[..] else {
@@ -264,8 +263,7 @@ fn a_reset_does_not_turn_somebody_elses_document_into_a_note_made_here() {
     // Its creator was first to create it again. The copy here keeps its text.
     server.create_status = already_exists();
     server.pushed.clear();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_eq!(server.read_sent(), Vec::<String>::new());
     assert_parked_foreign_doc(&host, doc_id);
@@ -405,8 +403,7 @@ fn listing_every_folder_from_the_start_binds_no_note_that_waits_for_its_create()
         server.urls.iter().filter(lists).count()
     };
     server.urls.clear();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     let note = |host: &NativeCallbackHost| {
         let mut storage = HostStoragePort::new(host);
@@ -426,7 +423,7 @@ fn listing_every_folder_from_the_start_binds_no_note_that_waits_for_its_create()
     assert_eq!(owed, vec![ROOT_ID.to_owned()], "the folder stays owed");
 
     server.create_status = already_exists();
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_syncs(&host, &server, LOCAL_ID);
     let owed = list_owed_document_lane_containers(&mut storage).unwrap();

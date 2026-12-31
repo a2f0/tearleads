@@ -77,12 +77,7 @@ fn ambiguous_push_committed_before_503_does_not_duplicate_own_post_seed_edit() {
     );
 
     // Retry on Device A (committed_version and last_commit_lsn are still None!).
-    let _ = call_ok(
-        &env.host_a,
-        &mut env.state_a,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_a, &mut env.state_a, None);
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
     assert_eq!(
         list_queued_history_updates(
@@ -262,12 +257,7 @@ fn empty_shell_first_push_failure_preserves_seed_additions_when_base_arrives_bef
 
     // Device A's base founding update lands on server before Device B retries.
     env.server.docs.get_mut(&note_doc_id).unwrap().updates = base_updates;
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b, None);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     env.pull_on_a(&[(&note_local, &note_doc_id)]);
 

@@ -177,15 +177,12 @@ fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
     assert!(pending(&started).is_some());
 
     // Going offline interrupts the in-flight look cleanly without recording a lane failure.
-    let offline = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
+    let offline = crate::test_host::sync_set_online_proto(&laptop.host, &mut laptop.state, false);
     assert!(
-        offline["lastLaneErrors"]["shared_key_rotation:org-team"].is_null(),
-        "interrupted look must not record a failure: {offline}"
+        !offline
+            .last_lane_errors
+            .contains_key("shared_key_rotation:org-team"),
+        "interrupted look must not record a failure: {offline:?}"
     );
     assert_eq!(
         laptop
@@ -199,17 +196,13 @@ fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
     );
 
     // Returning online and re-acknowledging WS retries after min_interval (250ms).
-    let back_online = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncSetOnline",
-        &json!({ "online": true }),
-    );
-    let ticket_req = pending(&back_online).expect("ws ticket on reconnect");
+    let back_online =
+        crate::test_host::sync_set_online_proto(&laptop.host, &mut laptop.state, true);
+    let ticket_req = find_send_http_effect(&back_online).expect("ws ticket on reconnect");
     let _ = deliver_json(
         &laptop.host,
         &mut laptop.state,
-        ticket_req.id,
+        ticket_req.request_id,
         200,
         &json!({ "ticket": "ws-t2" }),
     );
@@ -335,12 +328,7 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
 
     // Queue a background crawl; once the foreground read finishes, the crawl must
     // start right away (not stall behind a 2s drain lease), followed by TEAM_ORG.
-    let _ = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncRequestCrawl",
-        &json!({}),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&laptop.host, &mut laptop.state, None, None);
     let after_read = laptop.deliver_transient_error(read_req_id);
     assert_eq!(
         after_read["canStartForegroundConcurrent"], true,
@@ -372,12 +360,7 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
         draining["canStartForegroundConcurrent"], false,
         "overdue shared-org look must take an exclusive drain lease: {draining}"
     );
-    let _ = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncRequestCrawl",
-        &json!({}),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&laptop.host, &mut laptop.state, None, None);
     let after_overdue_read = laptop.deliver_transient_error(overdue_read_id);
     let overdue_look = pending(&after_overdue_read)
         .expect("overdue shared-org look must claim the slot ahead of queued crawl");
@@ -444,12 +427,7 @@ fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
     assert_eq!(shared_rotation_due_at(&laptop), None);
 
     // Going offline clears hinted epochs.
-    let _ = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
+    let _ = crate::test_host::sync_set_online_proto(&laptop.host, &mut laptop.state, false);
     assert!(
         laptop
             .state

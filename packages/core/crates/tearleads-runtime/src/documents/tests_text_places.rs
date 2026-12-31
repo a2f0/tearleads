@@ -141,29 +141,6 @@ impl Server {
         (503, json!({ "error": "offline" }))
     }
 
-    fn collect_effects(
-        step: &Value,
-        queue: &mut std::collections::VecDeque<(u64, String, Value)>,
-        open_ws: &mut bool,
-    ) {
-        if let Some(effects) = step["effects"].as_array() {
-            for eff in effects {
-                if eff["type"] == "sendHttp" {
-                    let id = eff["requestId"].as_u64().unwrap();
-                    let url = eff["url"].as_str().unwrap().to_owned();
-                    let body = eff["bodyBase64"].as_str().map_or(Value::Null, |b64| {
-                        let raw = tearleads_core::keying::base64::decode_canonical_base64(b64)
-                            .unwrap_or_default();
-                        serde_json::from_slice(&raw).unwrap_or(Value::Null)
-                    });
-                    queue.push_back((id, url, body));
-                } else if eff["type"] == "connectWebSocket" {
-                    *open_ws = true;
-                }
-            }
-        }
-    }
-
     fn collect_proto_effects(
         step: &tearleads_proto::engine::v1::SyncStatus,
         queue: &mut std::collections::VecDeque<(u64, String, Value)>,
@@ -183,7 +160,7 @@ impl Server {
     }
 
     fn serve(&mut self, host: &NativeCallbackHost, state: &mut WasmEngineState) {
-        let step = call_ok(host, state, "syncStep", &json!({}));
+        let step = crate::test_host::sync_step_proto(host, state);
         self.serve_from(host, state, &step);
     }
 
@@ -191,11 +168,11 @@ impl Server {
         &mut self,
         host: &NativeCallbackHost,
         state: &mut WasmEngineState,
-        initial: &Value,
+        initial: &tearleads_proto::engine::v1::SyncStatus,
     ) {
         let mut queue = std::collections::VecDeque::new();
         let mut open_ws = false;
-        Self::collect_effects(initial, &mut queue, &mut open_ws);
+        Self::collect_proto_effects(initial, &mut queue, &mut open_ws);
         for _ in 0..80 {
             if open_ws {
                 open_ws = false;
@@ -204,8 +181,8 @@ impl Server {
                 continue;
             }
             if queue.is_empty() {
-                let step = call_ok(host, state, "syncStep", &json!({}));
-                Self::collect_effects(&step, &mut queue, &mut open_ws);
+                let step = crate::test_host::sync_step_proto(host, state);
+                Self::collect_proto_effects(&step, &mut queue, &mut open_ws);
                 if open_ws {
                     continue;
                 }
@@ -214,8 +191,14 @@ impl Server {
                 return;
             };
             let (status, answer) = self.answer(&url, &body);
-            let step = deliver_http_json(host, state, id, status, &answer);
-            Self::collect_effects(&step, &mut queue, &mut open_ws);
+            let step = crate::test_host::deliver_http_json_proto(
+                host,
+                state,
+                id,
+                u32::from(status),
+                &answer,
+            );
+            Self::collect_proto_effects(&step, &mut queue, &mut open_ws);
         }
         panic!("the device does not come to rest: {:?}", self.sent);
     }
@@ -269,12 +252,7 @@ fn device_showing_plans(
         sent: Vec::new(),
         asked: Vec::new(),
     };
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "parentId": ROOT_ID }),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, Some(ROOT_ID), None);
     server.serve(&host, &mut state);
     assert_eq!(server.sent, Vec::new());
     (host, state, server)

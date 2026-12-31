@@ -22,9 +22,10 @@ pub(crate) use crate::test_host_mutations::{
     move_container_proto, open_session_proto, open_session_res_proto, patch_fields_edit,
     purge_container_res_proto, purge_document_proto, relink_document_proto, relink_links_req,
     relink_move_req, relink_replace_req, relink_req, remove_attachments_edit,
-    start_purge_rpc_proto, start_purge_rpc_res_proto, sync_install_credentials_proto,
-    sync_install_credentials_res_proto, sync_install_enrolled_creds_proto,
-    sync_refresh_root_lane_proto, sync_refresh_root_req, sync_request_doc_proto,
+    start_purge_rpc_proto, start_purge_rpc_res_proto, sync_deliver_http_error_req_proto,
+    sync_install_credentials_proto, sync_install_credentials_res_proto,
+    sync_install_enrolled_creds_proto, sync_refresh_root_lane_proto, sync_refresh_root_req,
+    sync_request_crawl_req_proto, sync_request_doc_proto, sync_reset_crawl_proto,
     sync_set_session_req_proto, sync_start_session_proto, sync_status_res_proto, upsert_row_edit,
     upsert_synced_container_proto, upsert_synced_ctr_req,
 };

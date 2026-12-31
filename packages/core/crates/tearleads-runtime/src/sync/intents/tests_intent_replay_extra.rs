@@ -255,7 +255,7 @@ fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
     for (stale_fails, confirm_child) in [(true, true), (false, false)] {
         let (host, mut state, _actor) = setup_authed_engine(false);
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
-        let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+        let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
         let stale_step = call_ok(&host, &mut state, "syncStep", &json!({}));
         let (stale_req, _, _, _) = find_http_effect(&stale_step).expect("epoch-0 root crawl");
         let started = crate::test_host::sync_refresh_root_lane_proto(

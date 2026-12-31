@@ -187,7 +187,7 @@ fn interrupted_crawl_runs_again_after_the_renewal() {
         true,
         &json!({ "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 } }),
     );
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     let crawl = sync.call("syncStep", &json!({}));
     let (crawl_id, _, crawl_url, _) = first_http(&crawl);
     let challenge = sync.expire(crawl_id);
@@ -208,7 +208,7 @@ fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
         "laneId": "root",
         "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
     }] });
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     let first = sync.call("syncStep", &json!({}));
     let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
     let declared = sync.deliver(first_http(&first).0, 200, &empty_root);
@@ -333,9 +333,14 @@ fn only_a_missing_answer_is_retried_without_limit() {
                 break;
             }
             let (request_id, _, _, _) = first_http(&status);
-            sync.call(
-                "syncDeliverHttpError",
-                &json!({ "requestId": request_id, "message": "failed", "responseRejected": rejected }),
+            let _ = crate::test_host::sync_deliver_http_error_req_proto(
+                &sync.host,
+                &mut sync.state,
+                &tearleads_proto::engine::v1::SyncDeliverHttpErrorRequest {
+                    request_id,
+                    message: "failed".to_owned(),
+                    response_rejected: rejected,
+                },
             );
             sync.host.advance_ms(60_000);
             status = sync.call("syncStep", &json!({}));
@@ -409,10 +414,11 @@ fn sign_in_and_offline_during_a_renewal_supersede_it() {
 
     let mut sync = Sync::open(true, &json!({}));
     sync.refuse_first_request();
-    let offline = sync.call("syncSetOnline", &json!({ "online": false }));
-    assert!(offline["lastWorkflowResult"].is_null(), "{offline}");
-    let online = sync.call("syncSetOnline", &json!({ "online": true }));
-    let done = sync.finish_renewal(&online);
+    let offline = crate::test_host::sync_set_online_proto(&sync.host, &mut sync.state, false);
+    assert_eq!(offline.last_workflow_result, None, "{offline:?}");
+    let online = crate::test_host::sync_set_online_proto(&sync.host, &mut sync.state, true);
+    let http = require_send_http_effect(&online);
+    let done = sync.finish_renewal_from_challenge(http.request_id, &http.url);
     assert!(done["renewedSessionWorkflowId"].is_u64());
 }
 
