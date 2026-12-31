@@ -9,7 +9,7 @@ import {
   cleanupPaneTestEnvironment,
   getPaneStatusText,
   renderPane,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment);
 

@@ -17,7 +17,7 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import type { AppHostConfig } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";

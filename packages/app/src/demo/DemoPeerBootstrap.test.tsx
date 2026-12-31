@@ -6,7 +6,7 @@ import type { PropsWithChildren } from "react";
 import {
   createIdleEngineSyncStatus,
   createMockEngineClient,
-} from "../../test/helpers/mockEngineClient";
+} from "../../test/helpers/engine/mockEngineClient";
 import * as CryptoSessionProvider from "../providers/crypto/CryptoSessionProvider";
 import * as UseIdentityEngineClient from "../providers/engine/useIdentityEngineClient";
 import * as LogProvider from "../providers/logging/LogProvider";

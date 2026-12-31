@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
+import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -18,7 +18,7 @@ import {
   renderPane,
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { getApiRequestMetrics } from "../../../providers/api/apiRequestMetrics";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

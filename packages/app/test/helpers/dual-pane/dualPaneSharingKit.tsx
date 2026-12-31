@@ -2,16 +2,16 @@ import { expect } from "bun:test";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { settleAppTestRuntimeInAct } from "../appRuntimeIdle";
-import {
-  requestPath,
-  summarizeProxiedApiRequests,
-  truncateText,
-} from "../dualPaneRequestSummary";
-import { createPeerIdentityLink } from "../identityLinkFixtures";
+import { createPeerIdentityLink } from "../identity/identityLinkFixtures";
 import {
   getProxiedApiNetworkActivitySnapshot,
   listProxiedApiRequests,
 } from "../msw/server";
+import {
+  requestPath,
+  summarizeProxiedApiRequests,
+  truncateText,
+} from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
 import {
   getExplorerSidebarItem,

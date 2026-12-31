@@ -15,17 +15,17 @@ import {
   createNoteInContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import {
-  requestPath,
-  summarizeProxiedApiRequests,
-} from "../../../../test/helpers/dualPaneRequestSummary";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+import {
+  requestPath,
+  summarizeProxiedApiRequests,
+} from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

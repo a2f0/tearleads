@@ -22,15 +22,15 @@ import {
   readPaneExplorerDocumentIdentity,
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   getProxiedApiNetworkActivitySnapshot,
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const WAIT_OPTIONS = { timeout: DUAL_PANE_TEST_TIMEOUT_MS };
 const HOME = { "Street address": "12 King Street", "Postal code": "00123" };

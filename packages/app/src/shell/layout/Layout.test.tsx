@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { fireEvent, render } from "@testing-library/react";
 import { createTestAppHostConfig } from "../../../test/helpers/appTestHostConfig";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { cleanupPaneTestEnvironment } from "../../../test/helpers/paneTestUtils";
-import { forceMobileRoutedTier } from "../../../test/helpers/routedPaneTestUtils";
+import { cleanupPaneTestEnvironment } from "../../../test/helpers/pane/paneTestUtils";
+import { forceMobileRoutedTier } from "../../../test/helpers/pane/routedPaneTestUtils";
 import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
 import {
   createLegalTermsAgreementStore,

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
+import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -13,8 +13,8 @@ import {
   openContacts,
   openExplorer,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { EXPLORER_LABELS } from "../../../mini-apps/explorer/labels";

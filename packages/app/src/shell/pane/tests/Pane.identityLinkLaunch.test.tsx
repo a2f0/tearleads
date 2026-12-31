@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import { mockIdentityLink } from "../../../../test/helpers/mockIdentityLink";
+import { mockIdentityLink } from "../../../../test/helpers/identity/mockIdentityLink";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
-} from "../../../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";

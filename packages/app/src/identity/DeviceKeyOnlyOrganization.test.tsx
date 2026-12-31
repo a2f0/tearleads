@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { parseArtifactSigner } from "@tearleads/crypto";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { createDeviceKeyOnlyInstall } from "../../test/helpers/deviceKeyOnlyInstall";
 import {
   interact,
   openWindowMenuDialog,
@@ -14,6 +13,7 @@ import {
   openOrgManager,
   shareContainerWithGroup,
 } from "../../test/helpers/dual-pane/dualPaneSharingKit";
+import { createDeviceKeyOnlyInstall } from "../../test/helpers/identity/deviceKeyOnlyInstall";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -27,12 +27,12 @@ import {
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-} from "../../test/helpers/paneLifecycleTestUtils";
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
-} from "../../test/helpers/paneTestUtils";
+} from "../../test/helpers/pane/paneTestUtils";
 import type { AppHostConfig } from "../host/AppHostConfig";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

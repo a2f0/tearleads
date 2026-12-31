@@ -4,8 +4,8 @@ import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   confirmRecoveryKeyBackup,
   RECOVERY_KEY_BACKUP_AGREEMENT_LABEL,
-} from "../../../../test/helpers/accountNamePrompt";
-import { openIdentityManagerFromPane } from "../../../../test/helpers/identityPaneTestUtils";
+} from "../../../../test/helpers/identity/accountNamePrompt";
+import { openIdentityManagerFromPane } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
@@ -17,7 +17,7 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPersistedPaneLocalIdentity,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { compactIdentifier } from "../sessions/IdentityManagerSessionDisplay";
 
 // A menu renders its options after the click; under CI load that can lag.

@@ -8,7 +8,7 @@ import {
   createPurchases,
   OPTION,
   renderBillingActions,
-} from "../../../../test/helpers/billingActionsTestKit";
+} from "../../../../test/helpers/billing/billingActionsTestKit";
 
 afterEach(() => cleanup());
 

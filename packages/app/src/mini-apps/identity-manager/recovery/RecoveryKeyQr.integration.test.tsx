@@ -2,13 +2,13 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import encodeQR from "qr";
-import { TestWebSocket } from "../../../../test/helpers/identityManagerTestRuntime";
+import { TestWebSocket } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   renderRecoveryKeyView,
-} from "../../../../test/helpers/recoveryKeyTestKit";
-import { installRecoveryQrCamera } from "../../../../test/helpers/recoveryQrCameraTestKit";
+} from "../../../../test/helpers/identity/recoveryKeyTestKit";
+import { installRecoveryQrCamera } from "../../../../test/helpers/identity/recoveryQrCameraTestKit";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 

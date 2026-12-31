@@ -3,9 +3,9 @@ import {
   saveSystemMonitorMode,
   systemMonitorModeStorageKey,
 } from "../../src/mini-apps/system-monitor/systemMonitorMode";
+import { resolveTestHostProfile } from "./identity/manualIdentityProfile";
+import { createSharedMemoryLocalKeyringFactory } from "./identity/sharedMemoryLocalKeyring";
 import { createInMemoryEngineClientFactory } from "./inMemoryEngineClientFactory";
-import { resolveTestHostProfile } from "./manualIdentityProfile";
-import { createSharedMemoryLocalKeyringFactory } from "./sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "./testHostConfig";
 
 // In windowed mode the System Monitor (worker status + boot log) defaults to a

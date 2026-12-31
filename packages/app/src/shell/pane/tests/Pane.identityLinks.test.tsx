@@ -23,15 +23,15 @@ import {
   importPeerIntoRoster,
 } from "../../../../test/helpers/dual-pane/dualPaneRosterKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { createPeerIdentityLink } from "../../../../test/helpers/identityLinkFixtures";
-import { mockClipboardWrites } from "../../../../test/helpers/identityLinkResolverTestKit";
+import { createPeerIdentityLink } from "../../../../test/helpers/identity/identityLinkFixtures";
+import { mockClipboardWrites } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const browser = window as typeof window & {
   happyDOM: { setURL: (url: string) => void };

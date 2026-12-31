@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import type { ContainerInfo } from "@tearleads/client-sdk";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../../test/helpers/engine/mockEngineClient";
 import {
   containerInfo,
   grant,
@@ -19,9 +20,8 @@ import {
   READ_MODEL_WITH_GROUPS,
   rows,
   shareIsOff,
-} from "../../../../../test/helpers/containerInfoPanelKit";
+} from "../../../../../test/helpers/explorer/containerInfoPanelKit";
 import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
-import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as IdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import {
   CONTAINER_INFO_COLLECT_MS,

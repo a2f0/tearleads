@@ -3,16 +3,16 @@ import type { Tearleads } from "@tearleads/client-sdk";
 import { generateSigningSeedAndKeyPair } from "@tearleads/crypto";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
-import { installIdentityDataTestStorage } from "../../../../test/helpers/identityDataTestStorage";
+import { installIdentityDataTestStorage } from "../../../../test/helpers/identity/identityDataTestStorage";
 import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
-import { PANE_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/paneTestUtils";
+import { PANE_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/pane/paneTestUtils";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../components/shared/DestroyKeyPackageConfirmationDialog";
 import { useDatabase } from "../../../providers/db/DatabaseProvider";
 import { sqliteDbNameForSigningFingerprint } from "../../../providers/db/sqliteDbName";

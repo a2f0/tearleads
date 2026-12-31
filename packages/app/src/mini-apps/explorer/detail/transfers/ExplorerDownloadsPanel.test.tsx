@@ -17,7 +17,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../../../test/helpers/engine/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import {
   type ExplorerDownloadDestinations,

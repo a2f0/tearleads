@@ -7,6 +7,7 @@ import {
   waitForSinglePaneProvisioning,
 } from "../../../../test/helpers/dual-pane/dualPaneCore";
 import { openMiniApp } from "../../../../test/helpers/dual-pane/dualPaneMiniAppKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -17,16 +18,15 @@ import {
   unmountLifecyclePane,
   waitForLifecycleConnection,
   waitForLifecycleSettled,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { writersInAttribution } from "../../../../test/helpers/rowWriters";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import { peerSeedScopeForNamespace } from "../../../providers/engine/runtime/appRuntimeEngineEffects";
 
 const NOT_VERIFIED = ", writer not verified";

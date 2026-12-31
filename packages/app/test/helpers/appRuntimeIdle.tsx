@@ -3,7 +3,7 @@ import { act } from "@testing-library/react";
 import { useEffect } from "react";
 import { useIdentityEngineClient } from "../../src/providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../src/providers/sdk/TearleadsProvider";
-import { observeIdentityLinkRuntime } from "./identityLinkFixtures";
+import { observeIdentityLinkRuntime } from "./identity/identityLinkFixtures";
 import { getProxiedApiNetworkActivitySnapshot } from "./msw/server";
 
 interface AppTestRuntimeSettleOptions {

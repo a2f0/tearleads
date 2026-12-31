@@ -5,7 +5,7 @@ import {
   type EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import {

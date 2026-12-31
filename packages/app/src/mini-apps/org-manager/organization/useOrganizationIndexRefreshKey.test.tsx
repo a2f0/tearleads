@@ -7,7 +7,7 @@ import {
   type Tearleads,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import * as identityEngine from "../../../providers/engine/useIdentityEngineClient";
 import { useOrganizationIndexRefreshKey } from "./useOrganizationIndexRefreshKey";
 

@@ -4,7 +4,7 @@ import {
   answerAccountNamePrompt,
   chooseNewIdentity,
   confirmRecoveryKeyBackup,
-} from "../../../../test/helpers/accountNamePrompt";
+} from "../../../../test/helpers/identity/accountNamePrompt";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -14,8 +14,8 @@ import {
   createDelayedLoadLocalKeyringFactory,
   createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
-} from "../../../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
 import { useCryptoSession } from "../../../providers/crypto/CryptoSessionProvider";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
 import {

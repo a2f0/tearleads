@@ -3,7 +3,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import {
   createExplorerModel,
   renderExplorerRoutedChrome,
-} from "../../../test/helpers/explorerRoutedChromeTestUtils";
+} from "../../../test/helpers/explorer/explorerRoutedChromeTestUtils";
 import { EXPLORER_LABELS } from "./labels";
 
 afterEach(() => cleanup());

@@ -6,12 +6,12 @@ import {
 import type { DocumentContentKeyKeyring } from "@tearleads/crypto";
 import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { transactionHoldsLock } from "../../../utils/transactionLocks";
-import { accessManifestHeadLockKey } from "./accessManifestHeadLocks";
 import {
   type DocumentContentKeyTargetEnvelope,
   type StoredDocumentContentKeyBundle,
   sortTargetEnvelopes,
 } from "./documentContentKeyTargets";
+import { accessManifestHeadLockKey } from "./manifests/accessManifestHeadLocks";
 
 /** A stored target envelope, as a read or an insert's `RETURNING` selects it. */
 export const documentContentKeyTargetColumns = {

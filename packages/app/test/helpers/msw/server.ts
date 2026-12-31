@@ -1,7 +1,7 @@
 import { afterAll } from "bun:test";
 import { http } from "msw";
 import { setupServer } from "msw/node";
-import { rootConsoleHandlers } from "../rootConsoleHandlers";
+import { rootConsoleHandlers } from "../root/rootConsoleHandlers";
 import { recordUnhandledRequest } from "../unhandledRequests";
 import { authHandlers, resetMockAuth } from "./authHandlers";
 import {

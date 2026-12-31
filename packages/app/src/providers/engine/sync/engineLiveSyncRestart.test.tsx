@@ -5,7 +5,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
   LiveSyncHarness,
   makeLiveSyncFixture,
-} from "../../../../test/helpers/engineLiveSyncFixtures";
+} from "../../../../test/helpers/engine/engineLiveSyncFixtures";
 
 afterEach(cleanup);
 

@@ -8,8 +8,8 @@ import {
   clickPaneAppMenuItem,
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
-import { createPaneTestWindowingConfig } from "../../../../test/helpers/paneWindowingTestProvider";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { createPaneTestWindowingConfig } from "../../../../test/helpers/pane/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { DeveloperModeProvider } from "../../../providers/developer-mode/DeveloperModeProvider";
 import {

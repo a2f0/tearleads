@@ -1,25 +1,25 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../../test/helpers/dual-pane/dualPaneCore";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
-import {
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../../test/helpers/paneLifecycleTestUtils";
-import {
-  cleanupPaneTestEnvironment,
-  createTestHostConfig,
-  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-  waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
 import {
   approvePairing,
   expectPlatforms,
   pairInstall,
   signedIn,
   TIMEOUT,
-} from "../../../../test/helpers/removedInstallKit";
+} from "../../../../test/helpers/identity/removedInstallKit";
+import {
+  MOCK_SERVER_RESET_TIMEOUT_MS,
+  useTestApiAppHandlers,
+} from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
+import { renderLifecyclePane } from "../../../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  createTestHostConfig,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+  waitForPaneRuntimeToSettle,
+} from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

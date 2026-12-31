@@ -7,14 +7,14 @@ import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
   cleanupIdentityManagerTestEnvironment,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
 import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
-} from "../../../test/helpers/pairDeviceTestKit";
+} from "../../../test/helpers/identity/pairDeviceTestKit";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,

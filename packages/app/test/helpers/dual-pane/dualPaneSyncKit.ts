@@ -6,13 +6,13 @@ import {
   listAppTestSyncLaneErrorsSince,
   waitForAppTestRuntimeToSettle,
 } from "../appRuntimeIdle";
+import { listProxiedApiRequests } from "../msw/server";
 import {
   type ProxiedApiRequest,
   requestPath,
   summarizeProxiedApiRequests,
   truncateText,
-} from "../dualPaneRequestSummary";
-import { listProxiedApiRequests } from "../msw/server";
+} from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
 import {
   DUAL_PANE_TEST_TIMEOUT_MS,

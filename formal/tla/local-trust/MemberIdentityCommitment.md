@@ -27,7 +27,7 @@ over the Rust core's
 [`entry.rs`](../../../packages/core/crates/tearleads-core/src/keying/principal/policy/entry.rs)
 and [`transition.rs`](../../../packages/core/crates/tearleads-core/src/keying/principal/policy/transition.rs),
 [`principalPolicyTransition.ts`](../../../packages/crypto/src/keying/principalPolicy/principalPolicyTransition.ts),
-[API transition validation](../../../packages/api/src/access/shared/internal/principalStateValidation.ts),
+[API transition validation](../../../packages/api/src/access/shared/internal/principals/principalStateValidation.ts),
 [API registered-key validation](../../../packages/api/src/workflows/principals/principalIdentityBundles.ts),
 and [chain admission](../../../packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs).
 The map checker verifies symbol existence, not call-site equivalence.

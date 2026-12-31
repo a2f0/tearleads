@@ -2,24 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { waitFor, within } from "@testing-library/react";
 import { openIdentityManagerForPane } from "../../test/helpers/dual-pane/dualPaneCore";
 import { restorePaneRecoveryKey } from "../../test/helpers/dual-pane/dualPaneRecoveryKit";
-import { execSqlInTestEngineNamespace } from "../../test/helpers/inMemoryEngineClientFactory";
-import {
-  listProxiedApiRequests,
-  MOCK_SERVER_RESET_TIMEOUT_MS,
-  useTestApiAppHandlers,
-} from "../../test/helpers/msw/server";
-import {
-  expectNoLateLifecycleRequests,
-  renderLifecyclePane,
-  setLifecycleNetworkMode,
-  unmountLifecyclePane,
-  waitForLifecycleQuiet,
-  waitForLifecycleSettled,
-} from "../../test/helpers/paneLifecycleTestUtils";
-import {
-  cleanupPaneTestEnvironment,
-  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../test/helpers/paneTestUtils";
 import {
   deviceCards,
   expectNotes,
@@ -33,7 +15,25 @@ import {
   TIMEOUT,
   waitForCreatedAccount,
   writeNote,
-} from "../../test/helpers/removedInstallKit";
+} from "../../test/helpers/identity/removedInstallKit";
+import { execSqlInTestEngineNamespace } from "../../test/helpers/inMemoryEngineClientFactory";
+import {
+  listProxiedApiRequests,
+  MOCK_SERVER_RESET_TIMEOUT_MS,
+  useTestApiAppHandlers,
+} from "../../test/helpers/msw/server";
+import {
+  expectNoLateLifecycleRequests,
+  renderLifecyclePane,
+  setLifecycleNetworkMode,
+  unmountLifecyclePane,
+  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+} from "../../test/helpers/pane/paneTestUtils";
 import { DEVICE_REMOVED_MESSAGE } from "./autoAuthentication";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

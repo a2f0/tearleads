@@ -16,7 +16,7 @@ import { installCompactDomInspect } from "./test/helpers/compactDomInspect";
 import {
   cleanUpTestEngineVaults,
   takeTestEngineVaultMisuses,
-} from "./test/helpers/testEngineVaultHooks";
+} from "./test/helpers/engine/testEngineVaultHooks";
 import { takeUnhandledRequests } from "./test/helpers/unhandledRequests";
 
 const REPO_PACKAGES_DIR = fileURLToPath(new URL("..", import.meta.url));

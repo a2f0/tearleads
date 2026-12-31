@@ -13,7 +13,7 @@ import {
   OPTION,
   renderFlow,
   stubTearleads,
-} from "../directCheckoutTestKit";
+} from "../billing/directCheckoutTestKit";
 import { createHostConfigForTest } from "../testHostConfig";
 
 type DirectCheckoutFlowState = ReturnType<typeof useDirectCheckoutFlow>;

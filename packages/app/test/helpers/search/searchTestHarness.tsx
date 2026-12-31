@@ -23,7 +23,7 @@ import { AppNavigationTestProvider } from "../appNavigationTestProvider";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
-} from "../fakeDocumentIndexes";
+} from "../engine/fakeDocumentIndexes";
 import { createMiniApps } from "../miniAppBusFixtures";
 
 export interface Deferred<T> {

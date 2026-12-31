@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
 import { createOrganizationGroupOperation } from "@tearleads/validators/operation";
-import { requestPath } from "./dualPaneRequestSummary";
+import { requestPath } from "./pane/dualPaneRequestSummary";
 import type { ProxiedApiRequest } from "./proxiedApiResponse";
 
 export interface ExpectedWorkflowMutation {

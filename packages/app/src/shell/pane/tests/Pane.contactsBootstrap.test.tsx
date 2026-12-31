@@ -4,7 +4,7 @@ import { createOrganizationViaEngine } from "@tearleads/client-sdk/engine-workfl
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect, useLayoutEffect, useState } from "react";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
+import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -18,8 +18,8 @@ import {
   openExplorer,
   openNotes,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { CONTACTS_LABELS } from "../../../mini-apps/contacts/labels";
 import {

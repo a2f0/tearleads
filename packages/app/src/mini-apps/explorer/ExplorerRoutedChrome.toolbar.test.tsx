@@ -5,7 +5,7 @@ import { useMemo } from "react";
 import {
   createExplorerModel,
   renderExplorerRoutedChrome,
-} from "../../../test/helpers/explorerRoutedChromeTestUtils";
+} from "../../../test/helpers/explorer/explorerRoutedChromeTestUtils";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "./labels";
 

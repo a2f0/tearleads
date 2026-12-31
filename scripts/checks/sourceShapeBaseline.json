@@ -39,10 +39,8 @@
     ]
   },
   "directoryFileCounts": {
-    "packages/api/src/access/shared/internal": 84,
     "packages/api/test/helpers": 174,
-    "packages/app-web/e2e": 121,
-    "packages/app/test/helpers": 108
+    "packages/app-web/e2e": 121
   },
   "fileSizes": {
     "agent-tool.json": {

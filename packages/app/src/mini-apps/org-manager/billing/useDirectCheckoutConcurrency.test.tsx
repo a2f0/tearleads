@@ -11,7 +11,7 @@ import {
   renderFlow,
   restoreDirectCheckoutSpies,
   stubTearleads,
-} from "../../../../test/helpers/directCheckoutTestKit";
+} from "../../../../test/helpers/billing/directCheckoutTestKit";
 import { openCollectingCheckout } from "../../../../test/helpers/org-manager/directCheckoutHarness";
 
 afterEach(restoreDirectCheckoutSpies);
