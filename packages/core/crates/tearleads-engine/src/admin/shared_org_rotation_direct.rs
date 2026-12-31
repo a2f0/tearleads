@@ -21,7 +21,9 @@ use super::shared_org_rotation::KeyRenewal;
 use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_members::Progress;
 use super::shared_org_rotation_refusals::may_be_outdated;
-use super::shared_org_rotation_served_folder::{VerifiedFolderProjection, unverified_named_people};
+use super::shared_org_rotation_served_folder::{
+    FolderProjectionView, VerifiedFolderProjection, unverified_named_people,
+};
 use crate::sync::mutations::ContainerMutationContext;
 use crate::sync::projections::query_container_writer_projections;
 use crate::sync::projections_wire::{
@@ -203,7 +205,9 @@ where
                     projection,
                     ..
                 } => {
-                    people.extend(unverified_named_people(&projection));
+                    people.extend(unverified_named_people(
+                        FolderProjectionView::from_projection(&projection),
+                    ));
                     let sink = std::cell::RefCell::new(
                         crate::sync::executor::SignedAccessSideEffects::default(),
                     );

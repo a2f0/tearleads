@@ -1,13 +1,11 @@
 //! Pending blob deletion types, wire parser, and organization listing
 //! (`GET /organizations/{id}/blobs/pending-deletion`).
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort};
 
 use super::http::AdminHttpClient;
-use super::wire::{
-    opt_str, push_query_param, req_array, req_non_empty_str, req_obj, req_str, req_u64,
-};
+pub(crate) use super::org_create::parse::parse_pending_blob_deletions_page;
+use super::wire::push_query_param;
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Lifecycle status of a pending blob deletion entry.
@@ -143,40 +141,6 @@ pub(crate) fn validate_pending_blob_deletions_query(
         )));
     }
     Ok(())
-}
-
-pub(crate) fn parse_pending_blob_deletions_page(
-    value: &Value,
-) -> Result<PendingBlobDeletionsPage, SyncError> {
-    let ctx = "pending_blob_deletions";
-    let root = req_obj(value, ctx)?;
-    let arr = req_array(root, "blobs", ctx)?;
-    let mut blobs = Vec::with_capacity(arr.len());
-    for item in arr {
-        let obj = req_obj(item, "pending_blob_deletions.item")?;
-        let raw_status = req_str(obj, "status", ctx)?;
-        let status = PendingBlobDeletionStatus::parse(&raw_status).ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "invalid pending blob deletion status '{raw_status}'"
-            ))
-        })?;
-        blobs.push(PendingBlobDeletion {
-            blob_id: req_non_empty_str(obj, "blobId", ctx)?,
-            organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-            byte_length: req_u64(obj, "byteLength", ctx)?,
-            status,
-            dereferenced_at: opt_str(obj, "dereferencedAt", ctx)?,
-            eligible_after: opt_str(obj, "eligibleAfter", ctx)?,
-            reclaim_attempted_at: opt_str(obj, "reclaimAttemptedAt", ctx)?,
-            pruned_at: opt_str(obj, "prunedAt", ctx)?,
-            object_delete_attempted_at: opt_str(obj, "objectDeleteAttemptedAt", ctx)?,
-        });
-    }
-    let next_after_id = opt_str(root, "nextAfterId", ctx)?;
-    Ok(PendingBlobDeletionsPage {
-        blobs,
-        next_after_id,
-    })
 }
 
 #[cfg(test)]

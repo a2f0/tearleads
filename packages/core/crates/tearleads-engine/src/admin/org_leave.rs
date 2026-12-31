@@ -11,10 +11,10 @@ use tearleads_core::pqc::{ml_dsa87_sign, ml_dsa87_verify};
 use zeroize::Zeroizing;
 
 use super::http::AdminHttpClient;
-use super::org_grants::{OrganizationMembership, parse_membership};
+use super::org_create::parse::parse_membership;
+use super::org_grants::OrganizationMembership;
 use super::policy_types::PrincipalSigner;
-use super::wire::{req_non_empty_str, req_obj, req_u64};
-use crate::sync::{SyncError, artifact_from_json, hex_lower, is_sha256_hex, validate_path_segment};
+use crate::sync::{SyncError, artifact_from_json, hex_lower, validate_path_segment};
 
 /// Reserved Members group head pinned inside a signed leave request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,54 +69,6 @@ impl OrganizationLeaveRequest {
             "signerKeyFingerprint": &self.signer_key_fingerprint,
             "signature": &self.signature,
         }
-    }
-
-    /// Parses a wire `OrganizationLeaveRequest` JSON object.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Protocol`] if any field is missing or malformed.
-    pub fn from_json(value: &Value) -> Result<Self, SyncError> {
-        let ctx = "organization_leave_request";
-        let obj = req_obj(value, ctx)?;
-        let mh_val = obj
-            .get("membersHead")
-            .ok_or_else(|| SyncError::protocol("leave request missing membersHead"))?;
-        let mh = req_obj(mh_val, "organization_leave_request.membersHead")?;
-        let fp = req_non_empty_str(obj, "signerKeyFingerprint", ctx)?;
-        if !is_sha256_hex(&fp) {
-            return Err(SyncError::protocol(
-                "leave request signerKeyFingerprint must be 64-hex",
-            ));
-        }
-        let version = req_u64(mh, "version", ctx)?;
-        let key_epoch = req_u64(mh, "keyEpoch", ctx)?;
-        if version < 1 || key_epoch < 1 {
-            return Err(SyncError::protocol(
-                "leave request membersHead version and keyEpoch must be >= 1",
-            ));
-        }
-        let mh_state_hash = req_non_empty_str(mh, "stateHash", ctx)?;
-        let mh_key_fp = req_non_empty_str(mh, "keyFingerprint", ctx)?;
-        if !is_sha256_hex(&mh_state_hash) || !is_sha256_hex(&mh_key_fp) {
-            return Err(SyncError::protocol(
-                "leave request membersHead stateHash and keyFingerprint must be 64-hex",
-            ));
-        }
-        Ok(Self {
-            organization_id: req_non_empty_str(obj, "organizationId", ctx)?,
-            user_id: req_non_empty_str(obj, "userId", ctx)?,
-            requested_at: req_non_empty_str(obj, "requestedAt", ctx)?,
-            members_head: OrganizationLeaveMembersHead {
-                principal_id: req_non_empty_str(mh, "principalId", ctx)?,
-                version,
-                key_epoch,
-                state_hash: mh_state_hash,
-                key_fingerprint: mh_key_fp,
-            },
-            signer_device_id: req_non_empty_str(obj, "signerDeviceId", ctx)?,
-            signer_key_fingerprint: fp,
-            signature: req_non_empty_str(obj, "signature", ctx)?,
-        })
     }
 }
 

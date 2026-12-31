@@ -13,6 +13,7 @@ use tearleads_client::repos::org_read_model::{
 };
 
 use super::http::AdminHttpClient;
+pub use super::org_create::parse::parse_organization_data_usage;
 pub use super::org_device_usage::{
     OrganizationDeviceDataUsage, OrganizationDeviceDocumentDataUsage,
     OrganizationDeviceDocumentUsageCategoryBreakdown, measure_organization_device_data_usage,
@@ -23,7 +24,6 @@ pub use super::pending_blobs::{
     PendingBlobDeletionsQuery, list_accessible_organization_pending_blob_deletions,
     list_organization_pending_blob_deletions,
 };
-use super::wire::{req_array, req_non_empty_str, req_obj, req_str, req_u64};
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Document usage category matching `ORGANIZATION_DOCUMENT_USAGE_CATEGORIES`.
@@ -129,101 +129,6 @@ pub enum OrgDataUsageSyncOutcome {
     /// `organization_presentation_access_denied`); denial recorded and local
     /// snapshot purged.
     AccessDenied,
-}
-
-/// Parses and validates an `OrganizationDataUsageResponse` wire payload,
-/// verifying all four unique categories and exact total sums.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if any field, category set, or sum invariant fails.
-pub fn parse_organization_data_usage(value: &Value) -> Result<OrganizationDataUsage, SyncError> {
-    let ctx = "org_data_usage";
-    let root = req_obj(value, ctx)?;
-    let organization_id = req_non_empty_str(root, "organizationId", ctx)?;
-    let blobs_obj = req_obj(
-        root.get("blobs")
-            .ok_or_else(|| SyncError::protocol("org_data_usage missing blobs"))?,
-        "org_data_usage.blobs",
-    )?;
-    let blobs = OrganizationBlobDataUsage {
-        blob_count: req_u64(blobs_obj, "blobCount", "org_data_usage.blobs")?,
-        byte_length: req_u64(blobs_obj, "byteLength", "org_data_usage.blobs")?,
-    };
-    let docs_obj = req_obj(
-        root.get("documents")
-            .ok_or_else(|| SyncError::protocol("org_data_usage missing documents"))?,
-        "org_data_usage.documents",
-    )?;
-    let breakdown_arr = req_array(docs_obj, "breakdown", "org_data_usage.documents")?;
-    if breakdown_arr.len() != ALL_DOCUMENT_USAGE_CATEGORIES.len() {
-        return Err(SyncError::Protocol(format!(
-            "org_data_usage breakdown must have {} entries",
-            ALL_DOCUMENT_USAGE_CATEGORIES.len()
-        )));
-    }
-    let mut seen = [false; 4];
-    let mut breakdown = Vec::with_capacity(breakdown_arr.len());
-    let mut sum_bytes = 0_u128;
-    let mut sum_docs = 0_u128;
-    let mut sum_updates = 0_u128;
-    for item in breakdown_arr {
-        let entry = req_obj(item, "org_data_usage.breakdown")?;
-        let raw_cat = req_str(entry, "category", "org_data_usage.breakdown")?;
-        let category = OrganizationDocumentUsageCategory::parse(&raw_cat).ok_or_else(|| {
-            SyncError::Protocol(format!("unknown document usage category '{raw_cat}'"))
-        })?;
-        let Some(slot) = seen.get_mut(category as usize) else {
-            return Err(SyncError::Protocol(format!(
-                "unknown document usage category '{raw_cat}'"
-            )));
-        };
-        if *slot {
-            return Err(SyncError::Protocol(format!(
-                "duplicate document usage category '{raw_cat}'"
-            )));
-        }
-        *slot = true;
-        let byte_length = req_u64(entry, "byteLength", "org_data_usage.breakdown")?;
-        let document_count = req_u64(entry, "documentCount", "org_data_usage.breakdown")?;
-        let update_count = req_u64(entry, "updateCount", "org_data_usage.breakdown")?;
-        sum_bytes += u128::from(byte_length);
-        sum_docs += u128::from(document_count);
-        sum_updates += u128::from(update_count);
-        breakdown.push(OrganizationDocumentUsageCategoryBreakdown {
-            category,
-            byte_length,
-            document_count,
-            update_count,
-        });
-    }
-    let doc_bytes = req_u64(docs_obj, "byteLength", "org_data_usage.documents")?;
-    let doc_count = req_u64(docs_obj, "documentCount", "org_data_usage.documents")?;
-    let update_count = req_u64(docs_obj, "updateCount", "org_data_usage.documents")?;
-    if u128::from(doc_bytes) != sum_bytes
-        || u128::from(doc_count) != sum_docs
-        || u128::from(update_count) != sum_updates
-    {
-        return Err(SyncError::protocol(
-            "organization document usage totals do not match breakdown sums",
-        ));
-    }
-    let total_byte_length = req_u64(root, "totalByteLength", ctx)?;
-    if u128::from(total_byte_length) != u128::from(doc_bytes) + u128::from(blobs.byte_length) {
-        return Err(SyncError::protocol(
-            "organization totalByteLength does not equal documents + blobs byteLength",
-        ));
-    }
-    Ok(OrganizationDataUsage {
-        organization_id,
-        blobs,
-        documents: OrganizationDocumentDataUsage {
-            breakdown,
-            byte_length: doc_bytes,
-            document_count: doc_count,
-            update_count,
-        },
-        total_byte_length,
-    })
 }
 
 /// Fetches `GET /organizations/{organization_id}/data-usage`, validates all

@@ -4,13 +4,13 @@
 //! the organization's policy says which groups are Admins and Members, and the policy of any
 //! other group holds its name.
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use super::group_change_reads::GroupNow;
 use super::group_metadata::{GroupNameFailure, open_group_name, trimmed_group_name};
 use super::group_names::ContainerKeys;
 use super::policy_history_directory::GroupRole;
+pub use super::policy_mutations::parse::UnverifiedContainerProjectionWire;
 use crate::sync::mutations::query_single_container_projection;
 use crate::sync::{MutationPorts, SyncError};
 
@@ -24,7 +24,10 @@ pub fn is_chosen_group<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     group: &GroupNow,
     chosen: &str,
-    open_container: impl FnOnce(&mut S, &Value) -> Result<ContainerKeys, SyncError>,
+    open_container: impl FnOnce(
+        &mut S,
+        UnverifiedContainerProjectionWire<'_>,
+    ) -> Result<ContainerKeys, SyncError>,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -59,7 +62,10 @@ where
                 ports.held,
                 container_id,
             )?;
-            open_container(ports.storage, &found)
+            open_container(
+                ports.storage,
+                UnverifiedContainerProjectionWire::from_wire(&found),
+            )
         },
     );
     match opened {

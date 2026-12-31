@@ -11,7 +11,7 @@ use super::shared_org_rotation_current_groups::CurrentGroups;
 use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_members::{Progress, admit_recipients};
 use super::shared_org_rotation_refusals::refuse_folder;
-use super::shared_org_rotation_served_folder::VerifiedFolderProjection;
+use super::shared_org_rotation_served_folder::{FolderProjectionView, VerifiedFolderProjection};
 use crate::sync::mutations::{
     UserEncryptionTarget, is_missing_projection_signer, missing_projection_signer,
     recite_held_pinned_descendants, rekey_container,
@@ -163,7 +163,9 @@ where
         // Folders above it may have been outdated and have new keys as well, even if this one
         // was refused then.
         let above = match &rekeyed {
-            Ok(rekeyed) => projection.changed_above(&rekeyed.writer_projection),
+            Ok(rekeyed) => projection.changed_above(FolderProjectionView::from_projection(
+                &rekeyed.writer_projection,
+            )),
             Err(_) if self.effects.new_keks.len() > keys_before => projection.folders_above(),
             Err(_) => Vec::new(),
         };

@@ -8,7 +8,7 @@ use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
-use super::wire::{req_array, req_non_empty_str, req_obj, req_str, req_u64};
+use super::wire::{req_array, req_non_empty_str, req_obj, req_u64};
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::{SyncError, hex_lower};
 
@@ -200,23 +200,6 @@ impl PrincipalHeadRef {
             state_hash,
             key_fingerprint,
         })
-    }
-
-    /// Parses wire JSON into [`PrincipalHeadRef`].
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Protocol`] if fields are missing or invalid.
-    pub fn from_json(value: &Value) -> Result<Self, SyncError> {
-        let ctx = "principal_head_ref";
-        let obj = req_obj(value, ctx)?;
-        Self::new_validated(
-            req_str(obj, "principalType", ctx)?,
-            req_non_empty_str(obj, "principalId", ctx)?,
-            req_u64(obj, "version", ctx)?,
-            req_u64(obj, "keyEpoch", ctx)?,
-            req_non_empty_str(obj, "stateHash", ctx)?,
-            req_non_empty_str(obj, "keyFingerprint", ctx)?,
-        )
     }
 }
 
