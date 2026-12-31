@@ -3,12 +3,14 @@
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_child_containers;
 
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
-    NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
+    ContainerDisplayTarget, NamedContainerOutcome, NamedContainerTarget,
+    create_or_fetch_named_container, ensure_container_metadata_committed,
 };
 use super::deterministic::{
     TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME, derive_organization_trash_system_slot,
@@ -33,6 +35,11 @@ where
 {
     let trash_slot = derive_organization_trash_system_slot(input.organization_id);
     let children = list_child_containers(storage, input.root_id)?;
+    let display = ContainerDisplayTarget {
+        display_name: TRASH_CONTAINER_NAME,
+        icon: Some(TRASH_CONTAINER_ICON),
+    };
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
     if let Some(existing) = children
         .iter()
         .find(|c| c.system_slot.as_deref() == Some(trash_slot.as_str()))
@@ -44,23 +51,18 @@ where
             )));
         }
         let proj = current_container_projection(
-            storage,
-            sync_client,
-            held_citations,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
             &mut input.container_projections,
             &existing.id,
             &input.mutation_ctx,
         )?;
         ensure_container_metadata_committed(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
+            &mut lane,
             &existing.id,
             proj.as_value(),
-            TRASH_CONTAINER_NAME,
-            Some(TRASH_CONTAINER_ICON),
+            display,
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
@@ -68,16 +70,13 @@ where
     }
     let trash_id = crate::auth::derive_system_container_id(input.root_id, &trash_slot);
     let proj = match create_or_fetch_named_container(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+        &mut lane,
         input.root_projection.clone(),
-        &trash_id,
-        Some(&trash_slot),
-        TRASH_CONTAINER_NAME,
-        Some(TRASH_CONTAINER_ICON),
+        &NamedContainerTarget {
+            container_id: &trash_id,
+            system_slot: Some(&trash_slot),
+            display,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )? {

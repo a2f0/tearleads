@@ -30,7 +30,8 @@ pub use super::document_create_plan::{
     SeededDocumentCreatePlan, build_seeded_document_create_plan,
 };
 pub use super::document_local_helpers::{
-    LocalSeedContainersReport, apply_file_addition_to_doc, apply_file_addition_to_doc_with_options,
+    FileAdditionApplyOptions, LocalSeedContainersContext, LocalSeedContainersReport,
+    apply_file_addition_to_doc, apply_file_addition_to_doc_with_options,
     apply_note_addition_to_doc, create_seeded_containers_local, deterministic_addition_row_id,
 };
 use super::document_local_persist::{

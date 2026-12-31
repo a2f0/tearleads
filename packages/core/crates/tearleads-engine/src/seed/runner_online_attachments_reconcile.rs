@@ -26,7 +26,7 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::container_metadata::extract_container_path_refs;
-use super::container_metadata_pull::pull_and_apply_verified_doc_pages;
+use super::container_metadata_pull::{DocPullTarget, pull_and_apply_verified_doc_pages};
 use super::documents::PreparedAttachment;
 use super::runner_online::SeedContinuityOnlineInput;
 
@@ -142,11 +142,13 @@ where
         sync_client,
         crypto,
         rng,
-        "documents",
-        local_id,
-        document_id,
-        Some(container_projection),
-        &doc_proj,
+        &DocPullTarget {
+            app_kind: "documents",
+            local_id,
+            document_id,
+            extra_container_projection: Some(container_projection),
+            doc_projection: &doc_proj,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;

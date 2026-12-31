@@ -7,6 +7,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use crate::crdt::derive_peer_id;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
 };
@@ -32,24 +33,44 @@ pub(super) struct PulledDocSummary {
     pub(super) accepted_update_count: usize,
 }
 
+/// Document identity and verified projections for pulling remote updates.
+pub(super) struct DocPullTarget<'a> {
+    pub(super) app_kind: &'a str,
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) extra_container_projection: Option<&'a Value>,
+    pub(super) doc_projection: &'a Value,
+}
+
+/// Container metadata projections for pulling committed display fields.
+pub(super) struct ContainerMetadataPullTarget<'a> {
+    pub(super) container_id: &'a str,
+    pub(super) metadata_doc_id: &'a str,
+    pub(super) writer_projection: &'a Value,
+    pub(super) doc_projection: &'a Value,
+}
+
+struct DekLogState<'a> {
+    unwrapped: UnwrappedDocDek<'a>,
+    unwrapped_keks: tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    fetched: bool,
+    historical_bundles: Vec<Value>,
+    deks: crate::sync::projections_logs::RecoveredDocumentDeks,
+}
+
 /// Pulls, verifies `WriteHeader` signatures, decrypts, and applies every remote
-/// update for `(app_kind, local_id, document_id)` from `doc_projection`.
+/// update for `target` from `target.doc_projection`.
 ///
 /// Unwraps container KEKs across every authorizing container path in
-/// `doc_projection` (plus `extra_container_projection` when supplied), verifies
-/// cursor monotonicity on pagination, and leaves the applied history persisted
-/// in SQLite for reconstruction.
-#[allow(clippy::too_many_arguments)]
+/// `target.doc_projection` (plus `target.extra_container_projection` when
+/// supplied), verifies cursor monotonicity on pagination, and leaves the
+/// applied history persisted in SQLite for reconstruction.
 pub(super) fn pull_and_apply_verified_doc_pages<S, H, K, C, R>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    extra_container_projection: Option<&Value>,
-    doc_projection: &Value,
+    target: &DocPullTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<PulledDocSummary, SeedError>
@@ -62,27 +83,34 @@ where
 {
     let unwrapped_keks = unwrap_pull_keks(
         crypto,
-        extra_container_projection,
-        doc_projection,
+        target.extra_container_projection,
+        target.doc_projection,
         mutation_ctx,
         known_keks,
     )?;
-
-    let unwrapped = unwrap_doc_projection_dek(document_id, doc_projection, &unwrapped_keks)?;
-    let mut deks =
-        recover_unwrapped_doc_deks(crypto, document_id, &unwrapped, &[], &unwrapped_keks)?;
-    let (link_set_hash, target_hash) = extract_frontier_hashes(doc_projection)?;
-    let normalized_proj = normalize_doc_projection_ids(doc_projection, document_id);
+    let unwrapped =
+        unwrap_doc_projection_dek(target.document_id, target.doc_projection, &unwrapped_keks)?;
+    let deks =
+        recover_unwrapped_doc_deks(crypto, target.document_id, &unwrapped, &[], &unwrapped_keks)?;
+    let mut dek_state = DekLogState {
+        unwrapped,
+        unwrapped_keks,
+        fetched: false,
+        historical_bundles: Vec::new(),
+        deks,
+    };
+    let (link_set_hash, target_hash) = extract_frontier_hashes(target.doc_projection)?;
+    let normalized_proj = normalize_doc_projection_ids(target.doc_projection, target.document_id);
     let own_peer_id = random_peer_id(rng)?;
-    let new_row_salt = draw_new_row_salt(storage, rng, app_kind, local_id)?;
-    let (mut pull_cursor, mut fetched_dek_log, mut historical_bundles) = (None, false, Vec::new());
+    let new_row_salt = draw_new_row_salt(storage, rng, target.app_kind, target.local_id)?;
+    let mut pull_cursor = None;
     let (mut last_commit_lsn, mut first_accepted_writer_user_id, mut accepted_update_count) =
         (None, None, 0_usize);
 
     for page_idx in 0..MAX_DOCUMENT_PULL_PAGES {
         let frontier = build_pull_frontier(
-            document_id,
-            unwrapped.epoch,
+            target.document_id,
+            dek_state.unwrapped.epoch,
             &link_set_hash,
             &target_hash,
             pull_cursor.as_deref(),
@@ -91,25 +119,17 @@ where
         if response.commit_lsn_tracked && response.commit_lsn.is_some() {
             last_commit_lsn.clone_from(&response.commit_lsn);
         }
-        let missing_epoch = response
-            .updates
-            .iter()
-            .any(|u| !deks.by_epoch.contains_key(&u.content_key_epoch()));
         ensure_deks_for_page(
             storage,
             sync_client,
             crypto,
-            document_id,
-            &unwrapped,
-            &unwrapped_keks,
-            missing_epoch,
-            &mut fetched_dek_log,
-            &mut historical_bundles,
-            &mut deks,
+            target.document_id,
+            &response.updates,
+            &mut dek_state,
         )?;
         let page_auths = build_document_write_authorizations_for_updates(
             crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&normalized_proj),
-            crate::sync::HistoricalContentKeyBundlesRef::from_slice(&historical_bundles),
+            crate::sync::HistoricalContentKeyBundlesRef::from_slice(&dek_state.historical_bundles),
             &response.updates,
             mutation_ctx.group_policies,
         )?;
@@ -118,11 +138,11 @@ where
             crypto,
             &response,
             &ApplyPulledPageInput {
-                app_kind,
-                local_id,
+                app_kind: target.app_kind,
+                local_id: target.local_id,
                 organization_id: &mutation_ctx.author.organization_id,
                 own_peer_id,
-                deks: &deks,
+                deks: &dek_state.deks,
                 writer_public_keys: mutation_ctx.signer_public_keys,
                 document_authorizations: &page_auths,
                 is_first_page: page_idx == 0,
@@ -146,13 +166,14 @@ where
             });
         }
         pull_cursor = next_pull_cursor(
-            document_id,
+            target.document_id,
             pull_cursor.as_deref(),
             response.pull_page.next_cursor,
         )?;
     }
     Err(SeedError::Sync(SyncError::Protocol(format!(
-        "document pull exceeded {MAX_DOCUMENT_PULL_PAGES} pages for {document_id}"
+        "document pull exceeded {MAX_DOCUMENT_PULL_PAGES} pages for {}",
+        target.document_id
     ))))
 }
 
@@ -214,18 +235,13 @@ fn random_peer_id<R: RngPort + ?Sized>(rng: &mut R) -> Result<u64, SeedError> {
     Ok(derive_peer_id(&peer_seed))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_deks_for_page<S, H, K, C>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     document_id: &str,
-    unwrapped: &UnwrappedDocDek<'_>,
-    unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    missing_epoch: bool,
-    fetched_dek_log: &mut bool,
-    historical_bundles: &mut Vec<Value>,
-    deks: &mut crate::sync::projections_logs::RecoveredDocumentDeks,
+    updates: &[crate::sync::document_sync_wire::DocumentSyncUpdateWire],
+    state: &mut DekLogState<'_>,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -233,18 +249,21 @@ where
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    if missing_epoch && !*fetched_dek_log {
-        *fetched_dek_log = true;
+    let missing_epoch = updates
+        .iter()
+        .any(|u| !state.deks.by_epoch.contains_key(&u.content_key_epoch()));
+    if missing_epoch && !state.fetched {
+        state.fetched = true;
         let (log_epochs, recovered) = fetch_and_recover_dek_log(
             storage,
             sync_client,
             crypto,
             document_id,
-            unwrapped,
-            unwrapped_keks,
+            &state.unwrapped,
+            &state.unwrapped_keks,
         )?;
-        *historical_bundles = log_epochs;
-        *deks = recovered;
+        state.historical_bundles = log_epochs;
+        state.deks = recovered;
     }
     Ok(())
 }
@@ -262,16 +281,9 @@ fn extract_first_accepted_writer(
         .map(str::to_owned)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn pull_remote_container_metadata<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    container_id: &str,
-    metadata_doc_id: &str,
-    writer_projection: &Value,
-    doc_projection: &Value,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &ContainerMetadataPullTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(Option<String>, Option<String>), SeedError>
@@ -283,17 +295,19 @@ where
     R: RngPort + ?Sized,
 {
     let _ = pull_and_apply_verified_doc_pages(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        CONTAINER_METADATA_APP_KIND,
-        container_id,
-        metadata_doc_id,
-        Some(writer_projection),
-        doc_projection,
+        lane.storage,
+        lane.client,
+        lane.crypto,
+        lane.rng,
+        &DocPullTarget {
+            app_kind: CONTAINER_METADATA_APP_KIND,
+            local_id: target.container_id,
+            document_id: target.metadata_doc_id,
+            extra_container_projection: Some(target.writer_projection),
+            doc_projection: target.doc_projection,
+        },
         mutation_ctx,
         known_keks,
     )?;
-    read_display_from_storage(storage, container_id)
+    read_display_from_storage(lane.storage, target.container_id)
 }

@@ -15,7 +15,9 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::{format_utc_iso_date, format_utc_iso_timestamp};
-use super::document_local_helpers::create_seeded_containers_local_with_sync_mode;
+use super::document_local_helpers::{
+    LocalSeedContainersContext, create_seeded_containers_local_with_sync_mode,
+};
 use super::documents::{continuity_documents, continuity_folders, trash_seed_documents};
 pub use super::documents_prepare::founding_seed_matches;
 use super::roster::{MemberRegistrar, RosterProvisioningContext};
@@ -241,12 +243,14 @@ where
     let folders = continuity_folders(&assets.spec, &reference_date)?;
     let folder_report = create_seeded_containers_local_with_sync_mode(
         storage,
-        input.organization_id,
-        input.root_id,
-        input.signing_private_key,
-        input.writer_user_id,
-        input.runtime_peer_seed,
         &folders,
+        &LocalSeedContainersContext {
+            organization_id: input.organization_id,
+            root_id: input.root_id,
+            signing_private_key: input.signing_private_key,
+            writer_user_id: input.writer_user_id,
+            runtime_peer_seed: input.runtime_peer_seed,
+        },
         input.sync_mode,
         &timestamp_iso,
     )?;
