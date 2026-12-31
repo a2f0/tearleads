@@ -75,17 +75,23 @@ fn create_container_with_metadata_document_verifies_and_persists_atomically() {
     let clock = FixedClock(1_000);
     let created = {
         let mut client = authed_mock_client(&mut http, &clock);
-        create_container(
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
             &mut db,
             &mut client,
             &crypto,
             &mut rng,
             &mut held,
+        );
+        let spec = crate::sync::mutations::CreateContainerSpec {
+            container_id: Some("ctr-child"),
+            metadata_document_id: Some("doc-meta-child"),
+            system_slot: None,
+            initial_group_grants: &[],
+        };
+        create_container(
+            &mut lane,
             root.writer_projection.clone(),
-            Some("ctr-child"),
-            Some("doc-meta-child"),
-            None,
-            &[],
+            &spec,
             &ctx,
             &mut known_keks,
         )
@@ -286,11 +292,13 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     let share_ack = {
         let mut client = authed_mock_client(&mut http, &clock);
         share_container(
-            &mut db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut held,
+            &mut crate::sync::mutations::SyncLanePorts::new(
+                &mut db,
+                &mut client,
+                &crypto,
+                &mut rng,
+                &mut held,
+            ),
             "ctr-root",
             root.writer_projection.clone(),
             &ContainerShareRecipient::User {
@@ -382,12 +390,9 @@ fn assert_tampered_share_ack_refused(
         json_resp(200, &ack)
     });
     let mut client = authed_mock_client(&mut http_bad, clock);
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(db, &mut client, &crypto, rng, held);
     let bad_err = share_container(
-        db,
-        &mut client,
-        &crypto,
-        rng,
-        held,
+        &mut lane,
         "ctr-root",
         root_v2.writer_projection,
         &ContainerShareRecipient::User {
@@ -479,13 +484,11 @@ fn verify_group_share_and_bob_revoke(
     });
     let revoked = {
         let mut client_rev = authed_mock_client(&mut http_rev, clock);
+        let mut lane =
+            crate::sync::mutations::SyncLanePorts::new(db, &mut client_rev, crypto, rng, held);
         revoke_container(
-            db,
-            &mut client_rev,
-            crypto,
-            rng,
-            held,
-            &shared_proj,
+            &mut lane,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&shared_proj),
             "user",
             "bob",
             ctx,

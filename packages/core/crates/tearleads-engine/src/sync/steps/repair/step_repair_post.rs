@@ -120,7 +120,10 @@ impl RepairDocumentAncestorsStep {
                     AfterRecite::Continue => {
                         if self.document_id.is_none()
                             && let Some(proj) = self.result.as_ref()
-                            && projection_path_intersects(proj, |cid| recited_ids.contains(cid))
+                            && projection_path_intersects(
+                                crate::sync::mutations::ContainerProjectionWire::from_wire(proj),
+                                |cid| recited_ids.contains(cid),
+                            )
                             && let Some(cid) = proj.get("containerId").and_then(Value::as_str)
                         {
                             self.phase = RepairPhase::RefreshDocumentProjection(Box::new(

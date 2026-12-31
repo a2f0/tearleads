@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_support::req_field;
+use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::stale_levels::{container_id, path_states};
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::trust::parse::trust_projection_parse::named_devices;
@@ -90,6 +91,12 @@ impl<'a> VerifiedContainerProjectionRef<'a> {
     #[must_use]
     pub(crate) const fn as_value(self) -> &'a Value {
         self.0
+    }
+
+    /// Borrows the verified projection as a typed [`ContainerProjectionWire`].
+    #[must_use]
+    pub(in crate::sync) const fn as_wire(self) -> ContainerProjectionWire<'a> {
+        ContainerProjectionWire::from_wire(self.0)
     }
 
     /// Extracts the required signed `organizationId` from the leaf `path` state.

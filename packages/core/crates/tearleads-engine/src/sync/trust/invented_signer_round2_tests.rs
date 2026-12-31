@@ -312,7 +312,10 @@ fn accept_document_skips_unreferenced_authorizing_path_and_checks_public_folders
     }
     let ctx = here.lane.mutation_context(SIGNED_AT);
     let refused = ctx
-        .accept_document(&mut here.org.storage, &doc_with_extra)
+        .accept_document(
+            &mut here.org.storage,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&doc_with_extra),
+        )
         .unwrap_err();
     assert!(refused.to_string().contains("not linked to"), "{refused:?}");
     assert!(
@@ -321,15 +324,25 @@ fn accept_document_skips_unreferenced_authorizing_path_and_checks_public_folders
             .is_none(),
         "accept_document must not advance unreferenced authorizingContainerPaths"
     );
-    ctx.accept(&mut here.org.storage, &newest).unwrap();
+    ctx.accept(
+        &mut here.org.storage,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&newest),
+    )
+    .unwrap();
     assert_refused(
         "accept_document rollback",
-        ctx.accept_document(&mut here.org.storage, &stale_public),
+        ctx.accept_document(
+            &mut here.org.storage,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&stale_public),
+        ),
         KeyingVerificationCode::Rollback,
     );
     assert_refused(
         "accept_document equivocation",
-        ctx.accept_document(&mut here.org.storage, &fork_public),
+        ctx.accept_document(
+            &mut here.org.storage,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&fork_public),
+        ),
         KeyingVerificationCode::Equivocation,
     );
 }

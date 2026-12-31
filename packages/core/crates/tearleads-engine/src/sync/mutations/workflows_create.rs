@@ -15,7 +15,6 @@ use super::super::document_push::{
     settle_committed_initial_seed_update,
 };
 use super::super::document_write::DocumentCreatePlanExpectation;
-use super::super::http::SyncHttpClient;
 use super::super::projections_wire::HeldProjectionCitations;
 use super::ack_persist::{
     MetadataDocumentBundleWire, persist_acknowledged_container_create_atomically,
@@ -27,7 +26,7 @@ use super::author::GroupPrincipalPolicyRef;
 use super::plan_create::{
     ChildContainerCreateInput, ContainerCreatePlan, build_child_container_create_plan,
 };
-use super::plan_helpers::read_projection_leaf;
+use super::plan_helpers::read_projection_leaf_wire;
 use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
 use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
@@ -66,6 +65,27 @@ impl fmt::Debug for CreatedContainerResult {
     }
 }
 
+/// Target identifiers, optional system slot, and initial group grants for [`create_container`].
+#[derive(Clone, Copy, Default)]
+pub struct CreateContainerSpec<'a> {
+    /// Optional explicit container ID (`UUIDv4` minted if `None`).
+    pub container_id: Option<&'a str>,
+    /// Optional explicit metadata document ID (`UUIDv4` minted if `None`).
+    pub metadata_document_id: Option<&'a str>,
+    /// Optional system slot (`sys_v1_...`; requires `Admin` on parent path).
+    pub system_slot: Option<&'a str>,
+    /// Optional initial managed-principal direct grants `(policy, access_level)`.
+    pub initial_group_grants: &'a [(&'a GroupPrincipalPolicyRef, &'a str)],
+}
+
+impl fmt::Debug for CreateContainerSpec<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateContainerSpec")
+            .field("container_id", &self.container_id)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Creates a child container and its paired metadata document via
 /// `POST /containers/with-metadata-document`, repairing any stale parent KEK
 /// chain first, correlating both acknowledgements, and persisting checkpoints,
@@ -74,18 +94,10 @@ impl fmt::Debug for CreatedContainerResult {
 /// # Errors
 /// Returns [`SyncError`] on ancestor repair refusal, HTTP error, ack mismatch,
 /// or SQLite persistence failure.
-#[allow(clippy::too_many_arguments)]
 pub fn create_container<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     parent_projection: Value,
-    container_id: Option<&str>,
-    metadata_document_id: Option<&str>,
-    system_slot: Option<&str>,
-    initial_group_grants: &[(&GroupPrincipalPolicyRef, &str)],
+    spec: &CreateContainerSpec<'_>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<CreatedContainerResult, SyncError>
@@ -97,25 +109,25 @@ where
     R: RngPort + ?Sized,
 {
     let parent = ctx
-        .accept_held(storage, client, held, Cow::Owned(parent_projection))?
+        .accept_held_on_lane(ports, Cow::Owned(parent_projection))?
         .into_owned();
     let renewed = projection_for_wrapping(
-        &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+        ports,
         ContainerProjectionWire::from_wire(&parent),
         ctx,
         known_keks,
     )?;
     let current_parent = renewed.unwrap_or(parent);
-    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let checkpoints = RecipientCheckpoints::load(ports.storage)?;
     let ctr_plan = build_child_container_create_plan(
-        crypto,
-        rng,
+        ports.crypto,
+        ports.rng,
         &ChildContainerCreateInput {
-            container_id,
-            metadata_document_id,
-            system_slot,
+            container_id: spec.container_id,
+            metadata_document_id: spec.metadata_document_id,
+            system_slot: spec.system_slot,
             parent_projection: &current_parent,
-            initial_group_grants,
+            initial_group_grants: spec.initial_group_grants,
             author: ctx.author,
             caller_keys: ctx.caller_keys,
             group_policies: ctx.group_policies,
@@ -124,25 +136,23 @@ where
             signed_at: ctx.now_iso,
         },
     )?;
-    let meta_plan = build_metadata_document_create_plan(rng, &ctr_plan, ctx.author, ctx.now_iso)?;
+    let meta_plan =
+        build_metadata_document_create_plan(ports.rng, &ctr_plan, ctx.author, ctx.now_iso)?;
     let meta_seed = build_optional_metadata_seed(
-        storage,
-        crypto,
-        rng,
-        container_id,
+        ports.storage,
+        ports.crypto,
+        ports.rng,
+        spec.container_id,
         &ctr_plan,
         &meta_plan,
         ctx,
     )?;
-    let payload = build_create_container_payload(
-        &ctr_plan.request,
-        &meta_plan.request,
-        system_slot,
-        meta_seed.as_ref(),
-    );
-    let resp = client
+    let payload =
+        build_create_container_payload(&ctr_plan, &meta_plan, spec.system_slot, meta_seed.as_ref());
+    let resp = ports
+        .client
         .post_json_verified(
-            storage,
+            ports.storage,
             "/containers/with-metadata-document",
             Some(&payload),
             true,
@@ -162,25 +172,29 @@ where
         ContainerMutationAckWire::from_wire(&resp),
     )?;
     persist_acknowledged_container_create_atomically(
-        storage,
+        ports.storage,
         &ctr_plan.head,
         MetadataDocumentBundleWire::from_wire(&meta_plan.manifest_bundle),
         &ack,
         ctx.now_iso,
     )?;
-    ctx.confirm_signed_access(storage, &ctr_plan.writer_projection)?;
+    ctx.confirm_signed_access(
+        ports.storage,
+        ContainerProjectionWire::from_wire(&ctr_plan.writer_projection),
+    )?;
     settle_created_metadata_seed(
-        storage,
-        container_id,
+        ports.storage,
+        spec.container_id,
         &meta_plan.document_id,
         meta_seed.as_ref(),
         &ack,
-        client
+        ports
+            .client
             .transparency_coords()
             .get_for_doc_epoch(&meta_plan.document_id, 1),
         ctx.now_iso,
     )?;
-    cache_created_container_artifacts(held, known_keks, &ctr_plan, &meta_plan.manifest_bundle);
+    cache_created_container_artifacts(ports.held_citations, known_keks, &ctr_plan, &meta_plan);
     Ok(CreatedContainerResult {
         ack,
         container_kek: ctr_plan.container_kek,
@@ -207,7 +221,9 @@ where
     let Some(cid) = container_id else {
         return Ok(None);
     };
-    let leaf = read_projection_leaf(&ctr_plan.writer_projection)?;
+    let leaf = read_projection_leaf_wire(ContainerProjectionWire::from_wire(
+        &ctr_plan.writer_projection,
+    ))?;
     let dep_hashes = leaf.unique_sorted_path_hashes(None)?;
     let meta_req_bytes = serde_json::to_vec(&meta_plan.request)
         .map_err(|e| SyncError::Protocol(format!("serialize metadata create failed: {e}")))?
@@ -234,14 +250,14 @@ where
 }
 
 fn build_create_container_payload(
-    ctr_request: &Value,
-    meta_request: &Value,
+    ctr_plan: &ContainerCreatePlan,
+    meta_plan: &MetadataDocumentCreatePlan,
     system_slot: Option<&str>,
     meta_seed: Option<&PreparedInitialSeedUpdate>,
 ) -> Value {
     let mut payload = crate::json_obj! {
-        "container": ctr_request,
-        "metadataDocument": meta_request,
+        "container": &ctr_plan.request,
+        "metadataDocument": &meta_plan.request,
     };
     if let (Some(slot), Some(obj)) = (system_slot, payload.as_object_mut()) {
         obj.insert("systemSlot".to_owned(), Value::String(slot.to_owned()));
@@ -287,7 +303,7 @@ fn cache_created_container_artifacts(
     held: &mut HeldProjectionCitations,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     ctr_plan: &ContainerCreatePlan,
-    meta_manifest_bundle: &Value,
+    meta_plan: &MetadataDocumentCreatePlan,
 ) {
     let _ = known_keks.insert(
         ctr_plan.container_key_epoch_id.clone(),
@@ -296,7 +312,7 @@ fn cache_created_container_artifacts(
     if let Ok(served) = served_bundle_from_plan_head(&ctr_plan.head) {
         held.insert_served_bundle(served);
     }
-    if let Ok(served) = to_served_access_manifest_bundle(meta_manifest_bundle) {
+    if let Ok(served) = to_served_access_manifest_bundle(&meta_plan.manifest_bundle) {
         held.insert_served_bundle(served);
     }
 }

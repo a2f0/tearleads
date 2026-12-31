@@ -151,7 +151,7 @@ pub(in crate::sync) fn build_primary_rekey_request<P: StepPorts>(
                 build_container_rekey_plan(
                     deps.crypto,
                     deps.rng,
-                    &ctx.rotation_input(stale_proj.as_value(), None, &checkpoints, known_keks),
+                    &ctx.rotation_input(stale_proj.as_wire(), None, &checkpoints, known_keks),
                 )
             })?;
     validate_path_segment(&plan.head.container_id, "containerId")?;

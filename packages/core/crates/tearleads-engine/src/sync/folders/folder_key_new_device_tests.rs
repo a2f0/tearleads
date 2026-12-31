@@ -59,7 +59,13 @@ pub(super) fn share_at(
     };
     let aes = &PureRustBulkCrypto;
     share_container(
-        l.db, l.client, aes, l.rng, l.held, id, held, &recipient, None, &ctx, keks,
+        &mut crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
+        id,
+        held,
+        &recipient,
+        None,
+        &ctx,
+        keks,
     )
     .map(drop)
 }

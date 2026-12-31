@@ -16,9 +16,21 @@ use super::wire_types::{is_already_deleted_container_error, is_outdated_state_er
 /// How often the folder is read before a deletion that is stale each time is given up.
 const MAX_READS: usize = 2;
 
-/// Deletes the folder `container_id` on the server, and returns when that was,
+/// Target folder, optional required ancestor, and signing timestamp for
+/// [`super::delete_container::delete_container_on_server`].
+#[derive(Debug, Clone, Copy)]
+pub struct DeleteContainerTarget<'a> {
+    /// Target container ID to delete.
+    pub container_id: &'a str,
+    /// Optional ancestor container ID that must still contain the folder.
+    pub required_ancestor_id: Option<&'a str>,
+    /// Current ISO-8601 UTC timestamp for signatures and fallback deletion time.
+    pub now_iso: &'a str,
+}
+
+/// Deletes the folder `target.container_id` on the server, and returns when that was,
 /// which may have been before. Returns `None`, and deletes nothing, if the folder
-/// no longer lies in `required_ancestor_id`.
+/// no longer lies in `target.required_ancestor_id`.
 ///
 /// The signature names the place of the folder. It is signed for the place that this
 /// device has verified last, and for the one the server has now if that is another.
@@ -26,16 +38,13 @@ const MAX_READS: usize = 2;
 /// # Errors
 /// Returns [`SyncError`] if the folder cannot be read or verified, if the author may
 /// not delete it, or if the server refuses the deletion.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn delete_container_signed<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     held: &mut HeldProjectionCitations,
-    container_id: &str,
-    required_ancestor_id: Option<&str>,
-    now_iso: &str,
+    target: &DeleteContainerTarget<'_>,
 ) -> Result<Option<String>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -43,9 +52,9 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    validate_path_segment(container_id, "containerId")?;
+    validate_path_segment(target.container_id, "containerId")?;
     let mut known = exec
-        .cached_container_projection(storage, container_id)?
+        .cached_container_projection(storage, target.container_id)?
         .cloned();
     let mut reads = 0;
     loop {
@@ -58,8 +67,8 @@ where
                 storage,
                 client,
                 held,
-                container_id,
-                now_iso,
+                target.container_id,
+                target.now_iso,
             )
         };
         let outcome = projection.and_then(|projection| {
@@ -68,16 +77,14 @@ where
                 storage,
                 client,
                 rng,
-                &projection,
-                &DeleteContainerTarget {
-                    container_id,
-                    required_ancestor_id,
-                    now_iso,
-                },
+                ContainerProjectionWire::from_wire(&projection),
+                target,
             )
         });
         let outcome = match outcome {
-            Err(ref err) if is_already_deleted_container_error(err) => Ok(Some(now_iso.to_owned())),
+            Err(ref err) if is_already_deleted_container_error(err) => {
+                Ok(Some(target.now_iso.to_owned()))
+            }
             outcome => outcome,
         };
         let outdated = matches!(&outcome, Err(err) if is_outdated_state_error(err));
@@ -88,7 +95,7 @@ where
                 Ok(None) | Err(SyncError::ContainerAuthorAccess(_))
             );
         if outdated || retry_cached || matches!(outcome, Ok(Some(_))) {
-            exec.remove_verified_container_projection(container_id);
+            exec.remove_verified_container_projection(target.container_id);
         }
         match outcome {
             Err(_) if outdated && reads < MAX_READS => {}
@@ -98,18 +105,12 @@ where
     }
 }
 
-struct DeleteContainerTarget<'a> {
-    container_id: &'a str,
-    required_ancestor_id: Option<&'a str>,
-    now_iso: &'a str,
-}
-
 fn sign_and_delete<S, H, K, R>(
     exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     target: &DeleteContainerTarget<'_>,
 ) -> Result<Option<String>, SyncError>
 where
@@ -120,7 +121,7 @@ where
 {
     let Some(request) = build_container_delete_request(
         rng,
-        ContainerProjectionWire::from_wire(projection),
+        projection,
         target.required_ancestor_id,
         exec.author(),
         exec.group_policies(),

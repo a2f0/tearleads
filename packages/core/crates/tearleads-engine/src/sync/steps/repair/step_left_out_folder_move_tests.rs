@@ -147,14 +147,19 @@ fn run_move_against_mock(
     });
     let ctx = team.lane.mutation_context(SIGNED_AT);
     let mut known_keks = StringMap::new();
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(seed);
+    let mut held = HeldProjectionCitations::default();
     let outcome = move_container(
-        &mut team.here.storage,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(seed),
-        &mut HeldProjectionCitations::default(),
-        source,
-        dest,
+        &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut team.here.storage,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(source),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(dest),
         false,
         &ctx,
         &mut known_keks,

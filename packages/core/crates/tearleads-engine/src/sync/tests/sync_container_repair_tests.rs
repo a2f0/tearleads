@@ -64,12 +64,15 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     let mut http = DynamicMockHttp::new(|req| handle_repair_http(&state, req));
     let share_ack = {
         let mut client = authed_mock_client(&mut http, &clock);
-        share_container(
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
             &mut db,
             &mut client,
             &crypto,
             &mut rng,
             &mut held,
+        );
+        share_container(
+            &mut lane,
             "ctr-leaf",
             leaf_stale.clone(),
             &ContainerShareRecipient::User {

@@ -10,7 +10,9 @@ use self::parse::RekeyedFolderProjectionRef;
 pub(super) use self::parse::UnverifiedServedFolderWire;
 use super::member_key_look::WrappedMember;
 use crate::sync::SyncError;
-use crate::sync::mutations::{ContainerMutationContext, RotatedContainerResult};
+use crate::sync::mutations::{
+    ContainerMutationContext, ContainerProjectionWire, RotatedContainerResult,
+};
 
 /// Container projection that has passed organization scope validation and
 /// [`ContainerMutationContext::accept`], preventing unverified server answers
@@ -31,7 +33,7 @@ impl VerifiedFolderProjection {
     ) -> Result<Self, (Value, SyncError)> {
         if let Err(err) = UnverifiedServedFolderWire::from_wire(&projection)
             .check_organization(&ctx.author.organization_id)
-            .and_then(|()| ctx.accept(storage, &projection))
+            .and_then(|()| ctx.accept(storage, ContainerProjectionWire::from_wire(&projection)))
         {
             return Err((projection, err));
         }
@@ -40,6 +42,10 @@ impl VerifiedFolderProjection {
 
     pub(super) const fn as_value(&self) -> &Value {
         &self.0
+    }
+
+    pub(super) const fn as_wire(&self) -> ContainerProjectionWire<'_> {
+        ContainerProjectionWire::from_wire(&self.0)
     }
 
     /// Whom the key of the verified folder is wrapped for by name, and for which key.

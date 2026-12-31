@@ -145,8 +145,11 @@ pub(in crate::sync) fn has_outdated_folders<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     doc_projection: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    let projection = DocumentProjectionWire::from_wire(doc_projection.as_projection());
-    match StaleDocumentFolders::of(deps.storage, projection, deps.exec.group_policies()) {
+    match StaleDocumentFolders::of(
+        deps.storage,
+        doc_projection.as_wire(),
+        deps.exec.group_policies(),
+    ) {
         Ok(stale) => Ok(!stale.linked.is_empty()),
         // The repair reads the group again before it compares.
         Err(SyncError::RecipientBehind(_)) => Ok(true),

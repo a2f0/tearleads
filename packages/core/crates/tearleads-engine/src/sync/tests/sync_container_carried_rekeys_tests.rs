@@ -96,12 +96,14 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     let mut client = authed_mock_client(&mut http, &clock);
 
     let rotated = rekey_container(
-        &mut db,
-        &mut client,
-        &crypto,
-        &mut rng,
-        &mut held,
-        &root.writer_projection,
+        &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut db,
+            &mut client,
+            &crypto,
+            &mut rng,
+            &mut held,
+        ),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
         None,
         &ctx,
         &mut known_keks,
@@ -336,11 +338,13 @@ fn descendant_409_parser_and_share_target_mismatch_refused() {
     let mut client = authed_mock_client(&mut http_noop, &clock);
     assert!(matches!(
         share_container(
-            &mut db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut held,
+            &mut crate::sync::mutations::SyncLanePorts::new(
+                &mut db,
+                &mut client,
+                &crypto,
+                &mut rng,
+                &mut held,
+            ),
             "ctr-wrong-id",
             root.writer_projection,
             &ContainerShareRecipient::User {
@@ -441,11 +445,13 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     });
     let mut c_share = authed_mock_client(&mut http_share_409, &clock);
     let share_ack = share_container(
-        &mut db,
-        &mut c_share,
-        &crypto,
-        &mut rng,
-        &mut held,
+        &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut db,
+            &mut c_share,
+            &crypto,
+            &mut rng,
+            &mut held,
+        ),
         "ctr-root",
         root.writer_projection,
         &ContainerShareRecipient::User {

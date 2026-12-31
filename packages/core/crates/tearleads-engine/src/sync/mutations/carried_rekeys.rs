@@ -358,7 +358,7 @@ where
         let rot_input =
             input
                 .ctx
-                .rotation_input(rebased.as_value(), None, &checkpoints, &known_keks);
+                .rotation_input(rebased.as_wire(), None, &checkpoints, &known_keks);
         let rekey_plan = build_container_rekey_plan(crypto, rng, &rot_input)?;
         let _ = known_keks.insert(
             rekey_plan.container_key_epoch_id.clone(),

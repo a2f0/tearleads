@@ -238,9 +238,9 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
         "systemSlot": leaf.system_slot,
         "containerKeyEpochId": leaf.key_epoch_id,
         "containerKeyPublicKey": leaf.key_public_key,
-        "directGrants": leaf.state_array_or_raw("directGrants"),
-        "referencedPrincipalHeads": leaf.state_array_or_raw("referencedPrincipalHeads"),
-        "referencedUserDeviceHeads": leaf.state_array_or_raw("referencedUserDeviceHeads"),
+        "directGrants": leaf.state_field_or_empty_array("directGrants"),
+        "referencedPrincipalHeads": leaf.state_field_or_empty_array("referencedPrincipalHeads"),
+        "referencedUserDeviceHeads": leaf.state_field_or_empty_array("referencedUserDeviceHeads"),
     })?;
     let request = crate::json_obj! {
         "body": &body,

@@ -292,14 +292,17 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
             let mut known_keks = acct.sync.executor.known_container_keks().clone();
             let mut held_citations = std::mem::take(&mut acct.sync.held_citations);
             let ctx = acct.sync.executor.mutation_context(&now_iso);
-            let res = move_container(
+            let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
                 mv_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
                 rng,
                 &mut held_citations,
-                &src_proj,
-                &dst_proj,
+            );
+            let res = move_container(
+                &mut lane,
+                tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(&src_proj),
+                tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(&dst_proj),
                 false,
                 &ctx,
                 &mut known_keks,
@@ -413,17 +416,17 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 signed_access_sink: None,
                 now_iso: &now_iso,
             };
-            let created = create_container(
+            let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
                 dev_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
                 rng,
                 &mut held_citations,
+            );
+            let created = create_container(
+                &mut lane,
                 root_proj,
-                None,
-                None,
-                None,
-                &[],
+                &tearleads_engine::sync::mutations::CreateContainerSpec::default(),
                 &ctx,
                 &mut known_keks,
             );
