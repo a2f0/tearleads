@@ -7,7 +7,7 @@ import { useIdentityEngineClient } from "./useIdentityEngineClient";
 /**
  * Returns the platform-operator `Root` API client backed by the Rust engine's
  * `remoteRootAdmin` workflow when `EngineProvider` has an open client, or the
- * legacy `tearleads.root` facade otherwise.
+ * `tearleads.root` facade otherwise.
  */
 export function useRootAdminClient(): Tearleads["root"] {
   const tearleads = useTearleads();

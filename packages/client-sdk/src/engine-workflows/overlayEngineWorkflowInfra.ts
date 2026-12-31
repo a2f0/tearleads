@@ -9,8 +9,8 @@ export interface EngineWorkflowInfraOverlay {
 /**
  * Projects the active Rust-engine `dbStatus`/`execSql`/`blobStore`
  * infrastructure overlay onto a `Tearleads` workflow runtime snapshot so
- * stores reading `runtime.infra` do not observe `"idle"` or an empty legacy
- * blob store when legacy SQLite is disabled in `"rust-engine"` mode.
+ * stores reading `runtime.infra` observe the active Rust engine readiness and
+ * blob store rather than the idle shell defaults.
  */
 export function withEngineWorkflowInfraOverlay<
   TRuntime extends {

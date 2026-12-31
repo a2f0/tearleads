@@ -242,7 +242,7 @@ test("finishBackupExport failure after a saved stream logs and aborts best-effor
   });
 });
 
-test("legacy FileSaver without saveFileStream uses single-buffer exportLocalBackupViaEngineClient fallback", async () => {
+test("FileSaver without saveFileStream uses single-buffer exportLocalBackupViaEngineClient fallback", async () => {
   const { client, commands } = makeExportClient();
   const saved: SaveFileRequest[] = [];
   const result = await exportLocalBackupToFileSaver(client, {

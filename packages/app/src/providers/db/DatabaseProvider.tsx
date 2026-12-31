@@ -54,7 +54,7 @@ export function useDatabase(): DatabaseContextValue {
  * Shared local vault readiness gate across identity/auth hooks: true when the
  * Rust engine bridge is open and schema-migrated (`rustEngineBacked &&
  * status === "ready" && engineClient !== null`), or when a test supplies a
- * mocked legacy `dbClient`.
+ * mocked `dbClient`.
  */
 export function useVaultReady(expectedSigningFingerprint?: string | null) {
   const {

@@ -66,16 +66,16 @@ folder](./verification.md).
 
 ## The API
 
-`POST /containers/:containerId/delete` takes the signed event and replaces
-`DELETE /containers/:containerId`. In the transaction of today it also checks
-the signature, and that every state on the path is the current one. If not, it
-answers `409 container_mutation_state_stale`, and the client reads the path and
-signs again. The query parameter `requiredAncestorId` goes away, because the
-signed path already says where the folder is.
+`POST /containers/:containerId/delete` takes the signed `container.delete` event.
+In the deletion transaction it verifies the signature and checks that every state
+on the path is the current one. If not, it answers
+`409 container_mutation_state_stale`, and the client reads the path and signs
+again. Because the signed path establishes the folder's location, no
+`requiredAncestorId` query parameter is used.
 
-The event goes into `access_events`, where the terminal events of documents are.
-The signed states of a deleted folder are kept already. No table is added. The
-unsigned tombstones stay what they are: a hint for the listing.
+The event is stored in `access_events` alongside terminal document purge events,
+while the signed states of a deleted folder remain retained. The unsigned
+tombstones stay a hint for container listings.
 
 ### Serving The Proof
 
@@ -206,32 +206,10 @@ signature shows that an admin wanted the folder gone, not that it was empty.
   organization, together with the server. A folder that is still there has the
   same limit at first sight.
 
-## Folders Deleted Before
+What a peer does with a tombstone is unchanged: it hides the folder, deletes no
+local work, and shows the folder again after a verified read. A proof adds
+nothing there.
 
-They have no proof, and none can be made honestly: whoever signed one now would
-sign the server's word. A client that demands proofs could not change a group
-with such a grant. So the client rule must not reach users before the data has
-been reset, which this project does for incompatible changes. Until then the API
-and the signing client can ship without harm.
-
-## Steps
-
-Each step is a pull request of its own and leaves `main` working.
-
-1. This design and its model.
-2. The event and its verifier in `tearleads-core`, its wrapper in
-   `@tearleads/crypto`, and shared test vectors.
-3. The API: the signed route beside the unsigned one, and the proof in the
-   projection query.
-4. The client engine signs deletions, and the unsigned route goes away.
-5. The client engine demands the proof in key changes, and then drops old grants.
-   These are two pull requests. The first is the step that needs the reset. It
-   updates TLP-06, the security boundary and the model's seams.
-
-What a peer does with a tombstone does not change. It hides the folder, deletes
-no local work, and shows the folder again after a verified read. A proof would
-add nothing there.
-
-The proof must fit into the engine's size limit in CI. Its path has the form of
-a folder projection, so the engine should verify it with the code for those and
-add only the event and the table above.
+The proof fits within the engine's size limit in CI. Its path has the form of a
+folder projection, so the engine verifies it with the same path verification
+code and adds only the event check and the table above.

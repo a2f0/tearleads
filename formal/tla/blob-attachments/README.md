@@ -67,6 +67,6 @@ and stage cleanup across the database and object store.
 [`PendingBlobDeletionVisibility.tla`](./PendingBlobDeletionVisibility.tla)
 models permission-scoped pending-deletion visibility for ordinary organization
 members across detach, live-state GC pruning with transient document provenance,
-physical object deletion, document and organization purge, legacy pruned rows,
-authority changes, and tampered read projections.
+physical object deletion, document and organization purge, unprovenanced pruned
+rows, authority changes, and tampered read projections.
 See the [mapping and negative controls](./PendingBlobDeletionVisibility.md).

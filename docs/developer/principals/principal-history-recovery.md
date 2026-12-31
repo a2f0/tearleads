@@ -22,7 +22,7 @@ runs the same read in one call.
   verified format-v2 prefix in `principal_history_prefixes` matches the local
   checkpoint and its Merkle frontier recomputes the stored root
   ([`policy_history_resume.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_history_resume.rs)).
-  Any corrupt, incomplete, or legacy format-v1 prefix falls back cleanly to a
+  Any corrupt, incomplete, or obsolete format-v1 prefix falls back cleanly to a
   full walk from version 1 (`afterVersion = 0`). One that stops early leaves
   nothing of the history behind.
 - Each page is checked before the next one is asked for: the signatures, the

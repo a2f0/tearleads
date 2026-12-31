@@ -18,7 +18,7 @@ async function openSettings(page: Page) {
   return settings;
 }
 
-test("designed wallpapers switch, persist, and leave legacy choices reachable", async ({
+test("designed wallpapers switch, persist, and leave classic choices reachable", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1400, height: 900 });

@@ -38,7 +38,7 @@ const DOCUMENT_HISTORY_PLAY_STEP_MILLISECONDS = 250;
 export interface DocumentHistoryControls {
   /**
    * Live SQLite-backed Rust `"document-history"` ViewModel slice when
-   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   * `EngineProvider` has an open `EngineClient`, or `null` when closed.
    */
   readonly engineSlice?: EngineSliceView<"document-history"> | null | undefined;
   /** Reopen the history, picking up edits made since the capture. */

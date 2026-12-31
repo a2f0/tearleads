@@ -37,7 +37,7 @@ export interface FavoritesContextValue {
   readonly addFavorite: (target: FavoriteTarget) => void;
   /**
    * Live SQLite-backed Rust `"favorites"` ViewModel slice when `EngineProvider`
-   * has an open `EngineClient`, or `null` when running in legacy mode.
+   * has an open `EngineClient`, or `null` when closed.
    */
   readonly engineSlice: EngineSliceView<"favorites"> | null;
   readonly favorites: ReadonlyArray<FavoriteRecord>;

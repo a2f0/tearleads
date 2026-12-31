@@ -271,7 +271,7 @@ interface ActiveHttpMetricMeasurement {
  * Mirrors HTTP requests executed by the Rust sync/workflow runner into the
  * host's {@link ApiRequestMetrics} ledger so System Monitor request counts,
  * endpoint timings, and per-resource in-flight spinners reflect Rust engine
- * network activity identically to legacy `ApiClient` traffic.
+ * network activity.
  */
 export function useEngineHttpMetricsBridge(input: {
   readonly apiBaseUrl: string;

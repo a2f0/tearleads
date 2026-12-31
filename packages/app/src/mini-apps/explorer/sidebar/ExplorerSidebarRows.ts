@@ -48,7 +48,7 @@ function partitionRecoveryEntries(entries: ReadonlyArray<ExplorerTreeEntry>) {
 // Groups the root entries for section headings: the user's own roots stay
 // unlabelled; each *foreign* org whose display name has decrypted gets its own
 // heading; foreign orgs whose name has not resolved yet collapse into the
-// single legacy "Shared with me" bucket; Recovery is always pinned in its own
+// single fallback "Shared with me" bucket; Recovery is always pinned in its own
 // bottom section rather than sorted alphabetically among user folders.
 function getExplorerSidebarRootGroups(params: {
   entries: ReadonlyArray<ExplorerTreeEntry>;

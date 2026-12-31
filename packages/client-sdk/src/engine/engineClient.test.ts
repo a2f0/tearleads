@@ -118,7 +118,7 @@ describe("engineClientMachine", () => {
     expect(done.effect).toEqual({ type: "SCHEDULE_REFETCH" });
   });
 
-  test("canonicalizes slice param keys and normalizes canonical + legacy invalidations", () => {
+  test("canonicalizes slice param keys and retains only canonical slice invalidations", () => {
     expect(canonicalizeSliceKey("explorer", undefined)).toBe("explorer");
     expect(canonicalizeSliceKey("explorer", {})).toBe("explorer");
     expect(

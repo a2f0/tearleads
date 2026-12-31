@@ -139,8 +139,8 @@ Rules for the member-scoped view:
   `(blob_id, organization_id, document_id)` rows into
   `blob_deletion_document_provenance` atomically before deleting detached
   bindings, and clears them atomically when physical object deletion completes
-  (and on document or organization purge). Legacy pruned rows written before
-  provenance retention and blobs orphaned by `document.purge` have no live
+  (and on document or organization purge). Pruned rows without recorded
+  provenance and blobs orphaned by `document.purge` have no live
   provenance rows and fail closed for non-admin members rather than treating
   organization ownership as member authorization.
 - **Sealed cursors:** Member continuation cursors are AES-256-GCM sealed with a

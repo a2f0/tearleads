@@ -241,7 +241,7 @@ export function createEngineBrowserSeedAccounts(
     async withSession() {
       throwIfSeedAborted(options.signal);
       throw new Error(
-        "Legacy in-memory database seed account sessions have been retired in Rust engine mode.",
+        "In-memory database seed account sessions have been retired in Rust engine mode.",
       );
     },
   };

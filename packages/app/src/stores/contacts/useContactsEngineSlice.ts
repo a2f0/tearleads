@@ -29,9 +29,9 @@ export function toContactAvatarRef(
 
 /**
  * Projects Rust `"contacts"` slice summaries into {@link ContactEntry} rows
- * matching the legacy SQLite contact projection shape, carrying projected row
- * avatars and preserving per-document `rows`, `avatar`, and `serverCopy`
- * hydrated by open contact document stores.
+ * matching the contact projection shape, carrying projected row avatars and
+ * preserving per-document `rows`, `avatar`, and `serverCopy` hydrated by open
+ * contact document stores.
  * The slice can know an id before or after the open document does, so its
  * `documentId` says nothing about those rows.
  */
@@ -76,7 +76,7 @@ export function mapEngineContactsToEntries(
 
 /**
  * Subscribes to the live SQLite-backed Rust `"contacts"` ViewModel slice when
- * `EngineProvider` has an open `EngineClient`, or returns `null` in legacy mode.
+ * `EngineProvider` has an open `EngineClient`, or returns `null` when closed.
  */
 function useContactsEngineSlice(
   params?: EngineSliceParamsMap["contacts"],
@@ -99,9 +99,9 @@ export function useContactsEngineState(input: {
         : undefined,
     [input.contactsContainerId],
   );
-  // If a ready legacy tree has no Contacts container yet, avoid querying every
-  // container unfiltered; in rust-engine mode (legacy tree disabled/unready),
-  // subscribe without a legacy container id so Rust contacts still populate.
+  // If a ready container tree has no Contacts container yet, avoid querying
+  // every container unfiltered; while the tree is still unready, subscribe
+  // without a container id so Rust contacts still populate.
   const engineSlice = useContactsEngineSlice(contactsSliceParams, {
     enabled:
       input.contactsContainerId !== null || !input.containerContentsReady,

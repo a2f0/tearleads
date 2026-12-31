@@ -53,7 +53,7 @@ export { DEFAULT_DOCUMENT_ID };
 export interface AppDocumentContextValue extends DocumentContextValue {
   /**
    * Live SQLite-backed Rust `"document-session"` ViewModel slice when
-   * `EngineProvider` has an open `EngineClient`, or `null` in legacy mode.
+   * `EngineProvider` has an open `EngineClient`, or `null` when closed.
    */
   readonly engineSlice: EngineSliceView<"document-session"> | null;
   /** Local SQLite document ID backing the mounted session, when known. */
@@ -140,9 +140,9 @@ function useResolvedDocumentsRuntime(
         : tearleads.documents.workflowRuntime(containerId),
     [containerId, tearleads],
   );
-  // In rust-engine mode, DatabaseProvider overlays dbStatus onto
-  // RuntimeContext without mutating legacy tearleads.database, so project that
-  // readiness onto the workflow runtime handed to EngineDocumentStore.
+  // DatabaseProvider overlays dbStatus onto RuntimeContext without mutating
+  // tearleads.database, so project that readiness onto the workflow runtime
+  // handed to EngineDocumentStore.
   return useMemo<DocumentsRuntime>(
     () =>
       engineClient

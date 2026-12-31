@@ -8,7 +8,7 @@
  * (600,000 iterations), and per-chunk AES-256-GCM authenticated over the file
  * header and chunk header as AAD.
  *
- * Pre-v19 backups are strictly refused without legacy conversion.
+ * Pre-v19 backups are strictly refused.
  */
 export const BACKUP_FORMAT_VERSION = 19;
 
