@@ -110,7 +110,7 @@ What a check costs is in the
 ### Shared organizations
 
 The Rust engine
-([`shared_org_rotation_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/shared_org_rotation_retry.rs))
+([`shared_org_rotation_retry.rs`](../../../packages/core/crates/tearleads-runtime/src/sync/rotation/shared_org_rotation_retry.rs))
 follows every organization that the user has not paused, including a personal
 organization with invited members. A host has nothing to mount. The engine
 checks when realtime is acknowledged, when organization read models or verified
