@@ -115,9 +115,15 @@ interface UserSystemContainerDefinition {
 
 export interface UserSystemContainer {
   /**
+   * True when signed out without epoch-1 keys so an offline backup restore
+   * can locate its restored synced v2 Contacts folder under the verified root
+   * before first sign-in.
+   */
+  readonly allowOfflineRestoredContactsLookup?: boolean | undefined;
+  /**
    * True when this install does not yet hold the enrolled epoch-1 key
-   * (signed-out / pre-enrollment) and therefore cannot derive the v2 slot
-   * of a synced Contacts folder restored offline from backup.
+   * (`contactsV2Slot === null`). Signed-in bootstrap and promotion hold until
+   * enrollment supplies v2 (TLP-03-R14).
    */
   readonly awaitingEnrolledSlot?: boolean | undefined;
   readonly icon: string | null;
@@ -352,9 +358,14 @@ export async function deriveUserSystemContainers({
       const preEnrollmentSystemSlots =
         kind === "contacts" ? preEnrollmentContactsSlots : undefined;
       const awaitingEnrolledSlot =
-        kind === "contacts" && contactsV2Slot === null && !isAuthenticated;
+        kind === "contacts" && contactsV2Slot === null;
+      const allowOfflineRestoredContactsLookup =
+        awaitingEnrolledSlot && !isAuthenticated;
       return [
         {
+          ...(allowOfflineRestoredContactsLookup
+            ? { allowOfflineRestoredContactsLookup: true }
+            : {}),
           ...(awaitingEnrolledSlot ? { awaitingEnrolledSlot: true } : {}),
           icon,
           kind,

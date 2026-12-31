@@ -53,6 +53,25 @@ import {
 const SystemBootstrapContext =
   createContext<SystemBootstrapContextValue | null>(null);
 
+function isAwaitingEnrolledContacts(input: {
+  readonly apiBaseUrl: string | null | undefined;
+  readonly engineClient: EngineClient | null;
+  readonly engineEnrollment: ReturnType<typeof useEngineDeviceEnrollment>;
+  readonly runtime: ReturnType<typeof useTearleadsRuntime>;
+  readonly systemContainers: ReadonlyArray<UserSystemContainer>;
+}): boolean {
+  if (isAwaitingUserEncryptionKeysForRuntime(input)) return true;
+  if (!input.runtime.auth.isAuthenticated) return false;
+  const contacts = findUserSystemContainer(input.systemContainers, "contacts");
+  if (contacts?.awaitingEnrolledSlot) return true;
+  const enrolledV2 =
+    input.engineEnrollment.enrollment?.status === "enrolled" &&
+    typeof input.engineEnrollment.enrollment.contactsSystemSlotV2 === "string"
+      ? input.engineEnrollment.enrollment.contactsSystemSlotV2
+      : null;
+  return Boolean(enrolledV2 && contacts && contacts.systemSlot !== enrolledV2);
+}
+
 function useSystemBootstrapInput(input: {
   readonly awaitingUserEncryptionKeys: boolean;
   readonly bootstrapContacts: boolean | null;
@@ -216,11 +235,12 @@ export function SystemBootstrapProvider({
   });
   const identityTransitionInFlight = useOptionalIdentityTransitionInFlight();
   const authenticationInFlight = useOptionalCryptoAuthenticationInFlight();
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeysForRuntime({
+  const awaitingUserEncryptionKeys = isAwaitingEnrolledContacts({
     apiBaseUrl: hostConfig?.apiBaseUrl,
     engineClient,
     engineEnrollment,
     runtime: appData,
+    systemContainers,
   });
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
     awaitingUserEncryptionKeys,

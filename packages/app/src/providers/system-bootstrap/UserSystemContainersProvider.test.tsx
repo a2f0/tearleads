@@ -305,6 +305,7 @@ test("derives secret-keyed v2 Contacts for seedless devices and ignores synced v
     "contacts",
   );
   expect(signedOutContacts?.awaitingEnrolledSlot).toBe(true);
+  expect(signedOutContacts?.allowOfflineRestoredContactsLookup).toBe(true);
   const restoredSyncedV2 = [
     {
       id: "restored-synced-v2",
@@ -345,7 +346,10 @@ test("derives secret-keyed v2 Contacts for seedless devices and ignores synced v
     signedInUnenrolled,
     "contacts",
   );
-  expect(signedInUnenrolledContacts?.awaitingEnrolledSlot).toBeUndefined();
+  expect(signedInUnenrolledContacts?.awaitingEnrolledSlot).toBe(true);
+  expect(
+    signedInUnenrolledContacts?.allowOfflineRestoredContactsLookup,
+  ).toBeUndefined();
   expect(
     findUserSystemContainerNode(
       [

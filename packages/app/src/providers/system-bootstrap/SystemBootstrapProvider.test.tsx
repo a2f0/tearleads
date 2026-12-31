@@ -15,6 +15,7 @@ import {
   type EngineClient,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import * as ContactsStoreForContainer from "../../stores/contacts/useContactsStoreForContainer";
 import * as DeviceFirstProvider from "../../stores/device-first/DeviceFirstProvider";
 import * as UseEngineDeviceEnrollment from "../engine/useEngineDeviceEnrollment";
@@ -170,12 +171,6 @@ function mountSignedInInstall(input: {
       apiBaseUrl: input.apiBaseUrl,
     } as ReturnType<typeof AppHostConfigProvider.useOptionalAppHostConfig>);
   }
-  if (input.engineEnrollment !== undefined) {
-    spyOn(
-      UseEngineDeviceEnrollment,
-      "useEngineDeviceEnrollment",
-    ).mockReturnValue(input.engineEnrollment);
-  }
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue(runtime);
   spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     documents: {
@@ -191,10 +186,17 @@ function mountSignedInInstall(input: {
     >,
   );
   const systemContainers = [input.spec];
-  spyOn(
+  const getSystemContainers = spyOn(
     UserSystemContainersProvider,
     "useUserSystemContainers",
   ).mockReturnValue(systemContainers);
+  const engineEnrollmentSpy =
+    input.engineEnrollment !== undefined
+      ? spyOn(
+          UseEngineDeviceEnrollment,
+          "useEngineDeviceEnrollment",
+        ).mockReturnValue(input.engineEnrollment)
+      : null;
 
   const statuses: string[] = [];
   function Status() {
@@ -202,17 +204,25 @@ function mountSignedInInstall(input: {
     if (statuses.at(-1) !== status) statuses.push(status);
     return null;
   }
-  render(
+  const view = render(
     <SystemBootstrapProvider accountListingRetryMs={RETRY_MS}>
       <Status />
     </SystemBootstrapProvider>,
   );
   return {
+    engineEnrollmentSpy,
     ensureSystemContainer,
     errors,
+    getSystemContainers,
     logged,
     publish,
     refreshRootLane,
+    rerender: () =>
+      view.rerender(
+        <SystemBootstrapProvider accountListingRetryMs={RETRY_MS}>
+          <Status />
+        </SystemBootstrapProvider>,
+      ),
     selfContactFolders,
     statuses,
   };
@@ -286,13 +296,14 @@ test("a paired install adopts the account's v2 Contacts without creating a dupli
 
 test("a signed-in Rust-engine install without enrollment holds Contacts bootstrap and promotion until v2 arrives", async () => {
   const v1OnlySpec: UserSystemContainer = {
+    awaitingEnrolledSlot: true,
     icon: "theme:address-book",
     kind: "contacts",
     name: "Contacts",
     provisionedAtOrganizationCreation: false,
     systemSlot: V1_SLOT,
   };
-  const fakeEngine = {} as EngineClient;
+  const { client: fakeEngine } = createFakeEngineClient();
 
   // Empty account + no local copy: must not create a v1 Contacts folder.
   const emptyInstall = mountSignedInInstall({
@@ -307,24 +318,60 @@ test("a signed-in Rust-engine install without enrollment holds Contacts bootstra
   expect(emptyInstall.ensureSystemContainer).not.toHaveBeenCalled();
   cleanup();
 
-  // Listed v2 account folder + pre-existing local-only v1 copy: must neither
-  // create another v1 copy nor promote/upload the v1 copy before v2 arrives.
-  const accountV2 = accountNode("account-v2", V2_SLOT);
+  // Pre-existing local-only v1 copy on an empty account:
+  // 1) Unenrolled: holds both bootstrap and promotion.
   const localV1 = systemNode({
     id: "local-v1",
     name: "Contacts",
     slot: V1_SLOT,
     status: "local-only",
   });
-  const localV1Install = mountSignedInInstall({
+  const install = mountSignedInInstall({
     apiBaseUrl: "https://api.test",
     engineClient: fakeEngine,
     engineEnrollment: { enrollment: null, loaded: true },
     initialNodes: [localV1],
-    listings: [[accountV2]],
+    listings: [[localV1]],
     spec: v1OnlySpec,
     userEncryptionSecretKeys: undefined,
   });
   await advance(RETRY_MS * 4);
-  expect(localV1Install.ensureSystemContainer).not.toHaveBeenCalled();
+  expect(install.ensureSystemContainer).not.toHaveBeenCalled();
+
+  // 2) Enrollment resolves to v2 before UserSystemContainersProvider finishes
+  //    updating its spec (still v1-only): must STILL hold rather than uploading v1!
+  install.engineEnrollmentSpy?.mockReturnValue({
+    enrollment: {
+      chainStateHash: "hash-1",
+      chainVersion: 1,
+      contactsSystemSlotV2: V2_SLOT,
+      deviceId: "dev-1",
+      encapsulationPublicKey: "enc-pub",
+      identityTrustDomain: "https://api.test",
+      keyEpochCount: 1,
+      keyRotationMarked: false,
+      signingPublicKey: "sig-pub",
+      status: "enrolled",
+      updatedAt: "2026-12-29T00:00:00Z",
+      userId: "user-1",
+    },
+    loaded: true,
+  });
+  install.rerender();
+  await advance(RETRY_MS * 4);
+  expect(install.ensureSystemContainer).not.toHaveBeenCalled();
+
+  // 3) Once UserSystemContainersProvider publishes the v2 spec, promotion
+  //    upgrades the local v1 copy onto V2_SLOT.
+  install.getSystemContainers.mockReturnValue([contactsSpec()]);
+  install.rerender();
+  await advance(RETRY_MS * 4);
+  expect(install.ensureSystemContainer).toHaveBeenCalledWith(
+    V2_SLOT,
+    "Contacts",
+    {
+      icon: "theme:address-book",
+      localCopyId: "local-v1",
+    },
+  );
 });

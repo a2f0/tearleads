@@ -227,7 +227,7 @@ export function findUserSystemContainerNode<
   rootContainerId?: string | null | undefined,
 ): T | null {
   if (!systemContainer || !nodes) return null;
-  if (systemContainer.awaitingEnrolledSlot) {
+  if (systemContainer.allowOfflineRestoredContactsLookup) {
     const restoredSynced = findRestoredSyncedContactsNode(
       nodes,
       systemContainer.systemSlot,

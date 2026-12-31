@@ -1,5 +1,8 @@
 import { findUserSystemContainerNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
-import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
+import {
+  findUserSystemContainer,
+  type UserSystemContainer,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -38,6 +41,7 @@ import {
 // principal exactly like a normal child create, so promotion under an org-managed
 // (admins-group) root is correct, not skippable.
 interface PromotionScope {
+  readonly contactsSystemSlot: UserSystemContainer["systemSlot"] | null;
   readonly currentOrganizationId: string | null | undefined;
   readonly currentRootContainerId: string | null | undefined;
   readonly enabled: boolean;
@@ -50,6 +54,7 @@ function isSamePromotionScope(a: PromotionScope, b: PromotionScope): boolean {
     b.enabled &&
     b.isAuthenticated &&
     b.store === a.store &&
+    b.contactsSystemSlot === a.contactsSystemSlot &&
     b.currentOrganizationId === a.currentOrganizationId &&
     b.currentRootContainerId === a.currentRootContainerId
   );
@@ -136,7 +141,7 @@ function startPendingSystemContainerPromotions(input: {
   for (const systemContainer of input.systemContainers) {
     if (
       systemContainer.kind === "contacts" &&
-      input.awaitingUserEncryptionKeys
+      (input.awaitingUserEncryptionKeys || systemContainer.awaitingEnrolledSlot)
     ) {
       continue;
     }
@@ -244,20 +249,18 @@ export function usePromoteLocalSystemContainers(
     accountListingRetryMs,
     enabled && isAuthenticated && online,
   );
-  const scopeRef = useRef<PromotionScope>({
-    currentOrganizationId,
-    currentRootContainerId,
-    enabled,
-    isAuthenticated,
-    store,
-  });
-  scopeRef.current = {
+  const contactsSystemSlot =
+    findUserSystemContainer(systemContainers, "contacts")?.systemSlot ?? null;
+  const currentScope: PromotionScope = {
+    contactsSystemSlot,
     currentOrganizationId,
     currentRootContainerId,
     enabled,
     isAuthenticated,
     store,
   };
+  const scopeRef = useRef<PromotionScope>(currentScope);
+  scopeRef.current = currentScope;
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -268,6 +271,7 @@ export function usePromoteLocalSystemContainers(
   useEffect(() => {
     if (!enabled || !isAuthenticated || !snapshotReady) return;
     const capturedScope: PromotionScope = {
+      contactsSystemSlot,
       currentOrganizationId,
       currentRootContainerId,
       enabled,
@@ -293,6 +297,7 @@ export function usePromoteLocalSystemContainers(
     // every unrelated store update.
   }, [
     awaitingUserEncryptionKeys,
+    contactsSystemSlot,
     enabled,
     currentOrganizationId,
     currentRootContainerId,
