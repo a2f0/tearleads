@@ -1,42 +1,14 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, test } from "bun:test";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runEpochCommand } from "./command";
+import { useEpochTempDir, writeSamplePlansReport } from "./epochTestFixtures";
 import type { EpochManifest } from "./schema";
 
-const tempDirs: string[] = [];
-
-async function makeTempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "tearleads-multi-epoch-"));
-  tempDirs.push(dir);
-  return dir;
-}
-
-afterEach(async () => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop();
-    if (dir) await rm(dir, { recursive: true, force: true });
-  }
-});
+const makeTempDir = useEpochTempDir("tearleads-multi-epoch-");
 
 function writePlans(sortQueries: number, path: string): Promise<void> {
-  return writeFile(
-    path,
-    JSON.stringify({
-      scenario: "postgres-query-plans",
-      revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      dirty: false,
-      summary: {
-        inspected: 25,
-        planned: 23,
-        skipped: 2,
-        seqScanQueries: 0,
-        sortQueries,
-        plans: [],
-      },
-    }),
-  );
+  return writeSamplePlansReport(path, { sortQueries });
 }
 
 describe("multi-epoch ledger behavior", () => {

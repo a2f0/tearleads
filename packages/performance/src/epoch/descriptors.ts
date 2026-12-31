@@ -4,348 +4,323 @@ import {
   sharedCanarySumPair,
   sharedScenarioSumPair,
 } from "./descriptorPickers";
-import type { MetricDescriptor } from "./metricDescriptor";
+import {
+  buildMetricDescriptor,
+  type MetricDescriptor,
+  type MetricDimension,
+} from "./metricDescriptor";
 import { probeMetricDescriptors } from "./probeDescriptors";
+import type {
+  EpochCanariesMetrics,
+  EpochCanaryEntry,
+  EpochScenarioEntry,
+  EpochScenariosMetrics,
+  EpochSnapshot,
+} from "./schema";
+
+type SharedCanaryField = Exclude<
+  keyof EpochCanaryEntry & keyof EpochCanariesMetrics,
+  "canary"
+>;
+type SharedScenarioField = Exclude<
+  keyof EpochScenarioEntry & keyof EpochScenariosMetrics,
+  "scenario"
+>;
+
+const simpleSpecs: readonly (readonly [
+  key: string,
+  dimension: MetricDimension,
+  label: string,
+  unit: string,
+  direction: "lower-is-better" | "neutral",
+  pick: (s: EpochSnapshot) => number | null | undefined,
+])[] = [
+  [
+    "inventory.postgres.tables",
+    "Schema",
+    "API Postgres tables",
+    "tables",
+    "neutral",
+    (s) => s.inventory?.postgres.tables,
+  ],
+  [
+    "inventory.postgres.indexes",
+    "Schema",
+    "API Postgres indexes",
+    "indexes",
+    "neutral",
+    (s) => s.inventory?.postgres.indexes,
+  ],
+  [
+    "inventory.postgres.duplicateIndexes",
+    "Schema",
+    "API duplicate indexes",
+    "indexes",
+    "lower-is-better",
+    (s) => s.inventory?.postgres.duplicateIndexes,
+  ],
+  [
+    "inventory.sqlite.totalTables",
+    "Schema",
+    "Client SQLite tables",
+    "tables",
+    "neutral",
+    (s) => s.inventory?.sqlite.totalTables,
+  ],
+  [
+    "inventory.openapi.unreadLeads",
+    "Schema",
+    "Unread 2xx OpenAPI fields",
+    "fields",
+    "lower-is-better",
+    (s) => s.inventory?.openapi.unreadResponseFieldLeads,
+  ],
+  [
+    "inventory.canaries.driftedPhases",
+    "Schema",
+    "Drifted canary ceilings",
+    "phases",
+    "lower-is-better",
+    (s) => s.inventory?.canaries.driftedPhases,
+  ],
+];
+
+const canarySpecs: readonly (readonly [
+  key: string,
+  dimension: MetricDimension,
+  label: string,
+  unit: string,
+  noiseThresholdPct: number,
+  mode:
+    | { readonly kind: "sum"; readonly field: SharedCanaryField }
+    | { readonly kind: "max"; readonly field: SharedCanaryField }
+    | {
+        readonly kind: "aggregate";
+        readonly pick: (c: EpochCanariesMetrics) => number | null;
+      },
+])[] = [
+  [
+    "canaries.requests",
+    "Wire",
+    "Canary requests",
+    "reqs",
+    0,
+    { kind: "sum", field: "requests" },
+  ],
+  [
+    "canaries.requestBytes",
+    "Wire",
+    "Canary request bytes",
+    "B",
+    0.5,
+    { kind: "sum", field: "requestBytes" },
+  ],
+  [
+    "canaries.responseBytes",
+    "Wire",
+    "Canary response bytes",
+    "B",
+    0.5,
+    { kind: "sum", field: "responseBytes" },
+  ],
+  [
+    "canaries.redundantBytes",
+    "Wire",
+    "Canary redundant response bytes",
+    "B",
+    0.5,
+    { kind: "sum", field: "redundantBytes" },
+  ],
+  [
+    "canaries.exactHeadRereads",
+    "Wire",
+    "Exact-head policy re-reads",
+    "reads",
+    0,
+    { kind: "sum", field: "exactHeadRereads" },
+  ],
+  [
+    "canaries.apiStatements",
+    "API DB",
+    "Canary API SQL statements",
+    "stmts",
+    0.5,
+    { kind: "sum", field: "apiStatements" },
+  ],
+  [
+    "canaries.apiTxStatements",
+    "API DB",
+    "Canary API in-tx statements",
+    "stmts",
+    0.5,
+    { kind: "sum", field: "apiTxStatements" },
+  ],
+  [
+    "canaries.apiLockHoldStatements",
+    "API DB",
+    "Canary API lock-hold statements",
+    "stmts",
+    0.5,
+    { kind: "aggregate", pick: (c) => c.apiLockHoldStatements },
+  ],
+  [
+    "canaries.apiPureReadRepeats",
+    "API DB",
+    "Canary API pure read repeats",
+    "repeats",
+    1,
+    { kind: "sum", field: "apiPureReadRepeats" },
+  ],
+  [
+    "canaries.clientSqlStatements",
+    "Client SQLite",
+    "Canary client SQLite statements",
+    "stmts",
+    1,
+    { kind: "sum", field: "clientSqlStatements" },
+  ],
+  [
+    "canaries.clientSqlTxControls",
+    "Client SQLite",
+    "Canary SQLite tx controls",
+    "stmts",
+    1,
+    { kind: "aggregate", pick: (c) => c.clientSqlTxControls },
+  ],
+  [
+    "canaries.clientSqlDurationMs",
+    "Client SQLite",
+    "Canary SQLite total duration",
+    "ms",
+    5,
+    { kind: "aggregate", pick: (c) => c.clientSqlDurationMs },
+  ],
+  [
+    "canaries.clientSqlMaxHoldMs",
+    "Client SQLite",
+    "Canary SQLite max lock hold",
+    "ms",
+    10,
+    { kind: "max", field: "clientSqlMaxHoldMs" },
+  ],
+];
+
+const planSpecs: readonly (readonly [
+  key: string,
+  label: string,
+  pick: (s: EpochSnapshot) => number | undefined,
+])[] = [
+  [
+    "plans.seqScanQueries",
+    "Postgres generic Seq Scans",
+    (s) => s.plans?.seqScanQueries,
+  ],
+  [
+    "plans.sortQueries",
+    "Postgres generic Sort plans",
+    (s) => s.plans?.sortQueries,
+  ],
+  [
+    "plans.materializeQueries",
+    "Postgres generic Materialize plans",
+    (s) => s.plans?.materializeQueries,
+  ],
+];
+
+const scenarioSpecs: readonly (readonly [
+  key: string,
+  label: string,
+  unit: string,
+  noiseThresholdPct: number,
+  field: SharedScenarioField,
+])[] = [
+  [
+    "scenarios.requests",
+    "Bob-and-Alice HTTP requests",
+    "reqs",
+    0.5,
+    "requests",
+  ],
+  [
+    "scenarios.apiStatements",
+    "Bob-and-Alice API statements",
+    "stmts",
+    0.5,
+    "apiStatements",
+  ],
+  [
+    "scenarios.pureReadRepeats",
+    "Bob-and-Alice pure read repeats",
+    "repeats",
+    1,
+    "pureReadRepeats",
+  ],
+  [
+    "scenarios.clientSqlStatements",
+    "Bob-and-Alice client SQLite",
+    "stmts",
+    0.5,
+    "clientSqlStatements",
+  ],
+];
 
 /** Canonical cross-dimension scorecard tracked across every epoch snapshot. */
 export const epochMetricDescriptors: readonly MetricDescriptor[] = [
-  {
-    key: "inventory.postgres.tables",
-    dimension: "Schema",
-    label: "API Postgres tables",
-    unit: "tables",
-    direction: "neutral",
-    noiseThresholdPct: 0,
-    pick: (s) => s.inventory?.postgres.tables,
-  },
-  {
-    key: "inventory.postgres.indexes",
-    dimension: "Schema",
-    label: "API Postgres indexes",
-    unit: "indexes",
-    direction: "neutral",
-    noiseThresholdPct: 0,
-    pick: (s) => s.inventory?.postgres.indexes,
-  },
-  {
-    key: "inventory.postgres.duplicateIndexes",
-    dimension: "Schema",
-    label: "API duplicate indexes",
-    unit: "indexes",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.inventory?.postgres.duplicateIndexes,
-  },
-  {
-    key: "inventory.sqlite.totalTables",
-    dimension: "Schema",
-    label: "Client SQLite tables",
-    unit: "tables",
-    direction: "neutral",
-    noiseThresholdPct: 0,
-    pick: (s) => s.inventory?.sqlite.totalTables,
-  },
-  {
-    key: "inventory.openapi.unreadLeads",
-    dimension: "Schema",
-    label: "Unread 2xx OpenAPI fields",
-    unit: "fields",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.inventory?.openapi.unreadResponseFieldLeads,
-  },
-  {
-    key: "inventory.canaries.driftedPhases",
-    dimension: "Schema",
-    label: "Drifted canary ceilings",
-    unit: "phases",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.inventory?.canaries.driftedPhases,
-  },
-  {
-    key: "canaries.requests",
-    dimension: "Wire",
-    label: "Canary requests",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.canaries?.requests,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.requests,
-        (e) => e.requests,
-      ),
-  },
-  {
-    key: "canaries.requestBytes",
-    dimension: "Wire",
-    label: "Canary request bytes",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.canaries?.requestBytes,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.requestBytes,
-        (e) => e.requestBytes,
-      ),
-  },
-  {
-    key: "canaries.responseBytes",
-    dimension: "Wire",
-    label: "Canary response bytes",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.canaries?.responseBytes,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.responseBytes,
-        (e) => e.responseBytes,
-      ),
-  },
-  {
-    key: "canaries.redundantBytes",
-    dimension: "Wire",
-    label: "Canary redundant response bytes",
-    unit: "B",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.canaries?.redundantBytes,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.redundantBytes,
-        (e) => e.redundantBytes,
-      ),
-  },
-  {
-    key: "canaries.exactHeadRereads",
-    dimension: "Wire",
-    label: "Exact-head policy re-reads",
-    unit: "reads",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.canaries?.exactHeadRereads,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.exactHeadRereads,
-        (e) => e.exactHeadRereads,
-      ),
-  },
-  {
-    key: "canaries.apiStatements",
-    dimension: "API DB",
-    label: "Canary API SQL statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.canaries?.apiStatements,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.apiStatements,
-        (e) => e.apiStatements,
-      ),
-  },
-  {
-    key: "canaries.apiTxStatements",
-    dimension: "API DB",
-    label: "Canary API in-tx statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.canaries?.apiTxStatements,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.apiTxStatements,
-        (e) => e.apiTxStatements,
-      ),
-  },
-  {
-    key: "canaries.apiLockHoldStatements",
-    dimension: "API DB",
-    label: "Canary API lock-hold statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.canaries?.apiLockHoldStatements,
-    pickPair: (b, a) =>
-      matchingCanaryAggregatePair(b, a, (c) => c.apiLockHoldStatements),
-  },
-  {
-    key: "canaries.apiPureReadRepeats",
-    dimension: "API DB",
-    label: "Canary API pure read repeats",
-    unit: "repeats",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1,
-    pick: (s) => s.canaries?.apiPureReadRepeats,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.apiPureReadRepeats,
-        (e) => e.apiPureReadRepeats,
-      ),
-  },
-  {
-    key: "canaries.clientSqlStatements",
-    dimension: "Client SQLite",
-    label: "Canary client SQLite statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1,
-    pick: (s) => s.canaries?.clientSqlStatements,
-    pickPair: (b, a) =>
-      sharedCanarySumPair(
-        b,
-        a,
-        (c) => c.clientSqlStatements,
-        (e) => e.clientSqlStatements,
-      ),
-  },
-  {
-    key: "canaries.clientSqlTxControls",
-    dimension: "Client SQLite",
-    label: "Canary SQLite tx controls",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1,
-    pick: (s) => s.canaries?.clientSqlTxControls,
-    pickPair: (b, a) =>
-      matchingCanaryAggregatePair(b, a, (c) => c.clientSqlTxControls),
-  },
-  {
-    key: "canaries.clientSqlDurationMs",
-    dimension: "Client SQLite",
-    label: "Canary SQLite total duration",
-    unit: "ms",
-    direction: "lower-is-better",
-    noiseThresholdPct: 5,
-    pick: (s) => s.canaries?.clientSqlDurationMs,
-    pickPair: (b, a) =>
-      matchingCanaryAggregatePair(b, a, (c) => c.clientSqlDurationMs),
-  },
-  {
-    key: "canaries.clientSqlMaxHoldMs",
-    dimension: "Client SQLite",
-    label: "Canary SQLite max lock hold",
-    unit: "ms",
-    direction: "lower-is-better",
-    noiseThresholdPct: 10,
-    pick: (s) => s.canaries?.clientSqlMaxHoldMs,
-    pickPair: (b, a) =>
-      sharedCanaryMaxPair(
-        b,
-        a,
-        (c) => c.clientSqlMaxHoldMs,
-        (e) => e.clientSqlMaxHoldMs,
-      ),
-  },
-  {
-    key: "plans.seqScanQueries",
-    dimension: "Plans",
-    label: "Postgres generic Seq Scans",
-    unit: "queries",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.plans?.seqScanQueries,
-  },
-  {
-    key: "plans.sortQueries",
-    dimension: "Plans",
-    label: "Postgres generic Sort plans",
-    unit: "queries",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.plans?.sortQueries,
-  },
-  {
-    key: "plans.materializeQueries",
-    dimension: "Plans",
-    label: "Postgres generic Materialize plans",
-    unit: "queries",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0,
-    pick: (s) => s.plans?.materializeQueries,
-  },
-  {
-    key: "scenarios.requests",
-    dimension: "Scenarios",
-    label: "Bob-and-Alice HTTP requests",
-    unit: "reqs",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.scenarios?.requests,
-    pickPair: (b, a) =>
-      sharedScenarioSumPair(
-        b,
-        a,
-        (s) => s.requests,
-        (e) => e.requests,
-      ),
-  },
-  {
-    key: "scenarios.apiStatements",
-    dimension: "Scenarios",
-    label: "Bob-and-Alice API statements",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.scenarios?.apiStatements,
-    pickPair: (b, a) =>
-      sharedScenarioSumPair(
-        b,
-        a,
-        (s) => s.apiStatements,
-        (e) => e.apiStatements,
-      ),
-  },
-  {
-    key: "scenarios.pureReadRepeats",
-    dimension: "Scenarios",
-    label: "Bob-and-Alice pure read repeats",
-    unit: "repeats",
-    direction: "lower-is-better",
-    noiseThresholdPct: 1,
-    pick: (s) => s.scenarios?.pureReadRepeats,
-    pickPair: (b, a) =>
-      sharedScenarioSumPair(
-        b,
-        a,
-        (s) => s.pureReadRepeats,
-        (e) => e.pureReadRepeats,
-      ),
-  },
-  {
-    key: "scenarios.clientSqlStatements",
-    dimension: "Scenarios",
-    label: "Bob-and-Alice client SQLite",
-    unit: "stmts",
-    direction: "lower-is-better",
-    noiseThresholdPct: 0.5,
-    pick: (s) => s.scenarios?.clientSqlStatements,
-    pickPair: (b, a) =>
-      sharedScenarioSumPair(
-        b,
-        a,
-        (s) => s.clientSqlStatements,
-        (e) => e.clientSqlStatements,
-      ),
-  },
+  ...simpleSpecs.map(([key, dimension, label, unit, direction, pick]) =>
+    buildMetricDescriptor(
+      { key, dimension, label, unit, direction, noiseThresholdPct: 0 },
+      pick,
+    ),
+  ),
+  ...canarySpecs.map(
+    ([key, dimension, label, unit, noiseThresholdPct, mode]) => {
+      const meta = { key, dimension, label, unit, noiseThresholdPct };
+      if (mode.kind === "aggregate") {
+        return buildMetricDescriptor(
+          meta,
+          (s) => (s.canaries ? mode.pick(s.canaries) : undefined),
+          (b, a) => matchingCanaryAggregatePair(b, a, mode.pick),
+        );
+      }
+      const pairFn =
+        mode.kind === "sum" ? sharedCanarySumPair : sharedCanaryMaxPair;
+      return buildMetricDescriptor(
+        meta,
+        (s) => s.canaries?.[mode.field],
+        (b, a) =>
+          pairFn(
+            b,
+            a,
+            (c) => c[mode.field],
+            (e) => e[mode.field],
+          ),
+      );
+    },
+  ),
+  ...planSpecs.map(([key, label, pick]) =>
+    buildMetricDescriptor(
+      {
+        key,
+        dimension: "Plans",
+        label,
+        unit: "queries",
+        noiseThresholdPct: 0,
+      },
+      pick,
+    ),
+  ),
+  ...scenarioSpecs.map(([key, label, unit, noiseThresholdPct, field]) =>
+    buildMetricDescriptor(
+      { key, dimension: "Scenarios", label, unit, noiseThresholdPct },
+      (s) => s.scenarios?.[field],
+      (b, a) =>
+        sharedScenarioSumPair(
+          b,
+          a,
+          (s) => s[field],
+          (e) => e[field],
+        ),
+    ),
+  ),
   ...probeMetricDescriptors,
 ];

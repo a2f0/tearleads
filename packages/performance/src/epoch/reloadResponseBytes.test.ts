@@ -1,8 +1,8 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compareSnapshots } from "./analyze";
+import { useEpochTempDir } from "./epochTestFixtures";
 import { extractReloadMetrics } from "./extractProbes";
 import { formatEpochTrendsMarkdown } from "./markdown";
 import {
@@ -12,11 +12,7 @@ import {
 } from "./schema";
 import { parseReloadSection, parseRotationsSection } from "./validateSnapshot";
 
-const tempDirs: string[] = [];
-afterEach(async () => {
-  for (const dir of tempDirs.splice(0))
-    await rm(dir, { recursive: true, force: true });
-});
+const makeTempDir = useEpochTempDir("tearleads-reload-bytes-");
 
 function reloadRow(medianResponseBytes?: number): EpochReloadRow {
   return {
@@ -48,8 +44,7 @@ function snapshot(id: string, reload: EpochReloadRow): EpochSnapshot {
 }
 
 test("extracts a reload's response bytes when its report counted them", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "tearleads-reload-bytes-"));
-  tempDirs.push(dir);
+  const dir = await makeTempDir();
   const row = {
     documents: 100,
     folders: 10,
@@ -127,8 +122,7 @@ test("compares settled reload bytes only when both snapshots have them", () => {
 });
 
 test("keeps the bytes PostgreSQL returned, from a reload's measurements", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "tearleads-reload-pg-bytes-"));
-  tempDirs.push(dir);
+  const dir = await makeTempDir();
   const row = {
     documents: 100,
     folders: 10,
