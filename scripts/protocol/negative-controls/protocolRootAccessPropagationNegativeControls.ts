@@ -1,7 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const ROOT_ACCESS_MODULE = "formal/tla/document-sync/RootAccessPropagation.tla";
-const ROOT_ACCESS_CONFIG = "formal/tla/document-sync/RootAccessPropagation.cfg";
+const ROOT_ACCESS_MODULE =
+  "formal/tla/document-sync/sharing/RootAccessPropagation.tla";
+const ROOT_ACCESS_CONFIG =
+  "formal/tla/document-sync/sharing/RootAccessPropagation.cfg";
 
 function rootAccessControl(
   id: string,

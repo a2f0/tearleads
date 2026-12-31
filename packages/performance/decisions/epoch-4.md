@@ -35,8 +35,9 @@ database and protocol audit proposals across `#3507`, `#3515`, `#3518`, `#3519`,
   - Keep `bumpMetadataSyncSeq` for uncounted hints and startup restores only;
     re-read `owedRead` after `syncContainerMetadataState` saves its cursor,
     settle when `settledFrontierCount >= advertisedUpdateCount`
-    (`formal/tla/document-sync/MetadataListingConvergence.tla`), and guard signal
-    settlement with `metadataListingDebtSeqById` across async SQLite persistence.
+    (`formal/tla/document-sync/listing/MetadataListingConvergence.tla`), and
+    guard signal settlement with `metadataListingDebtSeqById` across async
+    SQLite persistence.
   - Thread `policyOperation` into `verifiedDestination` warmers.
   - Declined piggybacking explicit `store.refresh()` onto an already-started
     crawl so causal read-after-write linearizability stays intact.

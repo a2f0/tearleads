@@ -283,4 +283,4 @@ rules inside its SQLite transaction
   structurally refused move abandonment).
 
 The bounded interleavings are checked by
-[`ContainerClockDiscipline`](../../../formal/tla/local-trust/ContainerClockDiscipline.md).
+[`ContainerClockDiscipline`](../../../formal/tla/local-trust/authoring/ContainerClockDiscipline.md).

@@ -38,10 +38,7 @@
       "./areas/service"
     ]
   },
-  "directoryFileCounts": {
-    "formal/tla/document-sync": 71,
-    "formal/tla/local-trust": 79
-  },
+  "directoryFileCounts": {},
   "fileSizes": {
     "agent-tool.json": {
       "lines": 538,

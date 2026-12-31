@@ -127,7 +127,7 @@ For the full document link, unlink, sync, and purge permission matrix, see
   draining, and keeping the refusal across crawl recovery and discovery until
   the user moves the local copy to another folder or discards it
   ([`adopt_conflicted_document_manifest`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs),
-  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.md)).
+  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/authoring/DocumentCreateAdoption.md)).
 
 ## Atomic Link-Set Blob Rewraps
 
@@ -289,8 +289,8 @@ missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
   [`VoidUpdateProgress.tla`](../../formal/tla/document-sync/VoidUpdateProgress.tla),
   [`DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla),
   and, for lost-response adoption,
-  [`QueuedDocumentCreate.tla`](../../formal/tla/local-trust/QueuedDocumentCreate.tla),
-  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/DocumentCreateAdoption.tla),
+  [`QueuedDocumentCreate.tla`](../../formal/tla/local-trust/authoring/QueuedDocumentCreate.tla),
+  [`DocumentCreateAdoption.tla`](../../formal/tla/local-trust/authoring/DocumentCreateAdoption.tla),
   and the Lean 4 sync-adoption proofs
   ([`DocumentBirth.lean`](../../formal/lean/Tearleads/Sync/DocumentBirth.lean),
   [`DocumentLinkDelta.lean`](../../formal/lean/Tearleads/Sync/DocumentLinkDelta.lean),

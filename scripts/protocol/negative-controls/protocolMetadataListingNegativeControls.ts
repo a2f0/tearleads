@@ -1,17 +1,17 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 const METADATA_LISTING_MODULE =
-  "formal/tla/document-sync/MetadataListingConvergence.tla";
+  "formal/tla/document-sync/listing/MetadataListingConvergence.tla";
 const METADATA_LISTING_CONFIG =
-  "formal/tla/document-sync/MetadataListingConvergence.cfg";
+  "formal/tla/document-sync/listing/MetadataListingConvergence.cfg";
 const METADATA_LISTING_VOIDS_CONFIG =
-  "formal/tla/document-sync/MetadataListingConvergenceVoids.cfg";
+  "formal/tla/document-sync/listing/MetadataListingConvergenceVoids.cfg";
 
 export const METADATA_LISTING_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {
     id: "discovery-publication-without-lock",
-    module: "formal/tla/document-sync/DiscoveryPublication.tla",
-    config: "formal/tla/document-sync/DiscoveryPublication.cfg",
+    module: "formal/tla/document-sync/listing/DiscoveryPublication.tla",
+    config: "formal/tla/document-sync/listing/DiscoveryPublication.cfg",
     constants: { SerializePublication: "FALSE" },
     expect: { kind: "invariant", name: "NeverSkip" },
     why: "A writer can commit its smaller position after the client has paged past another writer's larger position.",

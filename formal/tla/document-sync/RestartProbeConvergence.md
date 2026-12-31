@@ -10,7 +10,7 @@ The document here is one no container listing covers: its scope installs no
 listing authority, its lane was not listed, or its record has not completed a
 pull. A covered document arms neither probe; the listing that follows each
 acknowledgement owes it a read if it moved, as
-[DocumentListingConvergence](./DocumentListingConvergence.md) models.
+[DocumentListingConvergence](./listing/DocumentListingConvergence.md) models.
 
 Restart destroys queued and in-flight process-local work; reopening the row arms
 a startup HTTP probe. A retained disconnect preserves work already accepted by
