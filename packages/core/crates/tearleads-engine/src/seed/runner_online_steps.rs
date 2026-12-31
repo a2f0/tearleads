@@ -5,9 +5,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::ensure_trash_container_online;
@@ -24,24 +22,13 @@ use super::roster_admins::{
 };
 use super::roster_profiles::seed_roster_profiles_online;
 use super::roster_rematerialize::RosterRematContext;
-use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
+use super::runner_online::{OnlineAccountResolver, OnlineSeedCtx, SeedContinuityOnlineReport};
 use super::runner_online_docs::seed_one_document_online;
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
+use super::spec::SeedAssetSource;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn seed_trash_documents_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+    resolver: &OnlineAccountResolver<'_>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
@@ -54,13 +41,19 @@ where
     K: ClockPort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    let trash_docs = trash_seed_documents(&assets.spec)?;
+    let trash_docs = trash_seed_documents(&ctx.assets.spec)?;
     if trash_docs.is_empty() {
         return Ok(());
     }
     on_progress("seed Trash container");
-    let trash_id =
-        ensure_trash_container_online(storage, sync_client, crypto, rng, held_citations, input)?;
+    let trash_id = ensure_trash_container_online(
+        ctx.exec.lane.storage,
+        ctx.exec.lane.client,
+        ctx.exec.lane.crypto,
+        ctx.exec.lane.rng,
+        ctx.exec.lane.held_citations,
+        ctx.exec.input,
+    )?;
     report.trash_container_id = Some(trash_id.clone());
     for (idx, doc_spec) in trash_docs.iter().enumerate() {
         on_progress(&format!(
@@ -70,52 +63,31 @@ where
             doc_spec.key
         ));
         let local_id = seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
+            ctx.exec.input.signing_private_key,
+            ctx.exec.input.root_id,
+            &ctx.assets.dataset_sha256,
             &doc_spec.key,
         )?;
         let doc_id = derive_stable_document_id(&local_id);
-        let resolved_doc =
-            resolve_seed_document_for_account(doc_spec, &doc_id, reference_date, resolve_assignee)?;
-        seed_one_document_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
-            &local_id,
-            &resolved_doc,
-            &trash_id,
-            input,
-            timestamp_iso,
-            report,
+        let resolved_doc = resolve_seed_document_for_account(
+            doc_spec,
+            &doc_id,
+            resolver.reference_date,
+            resolver.resolve_assignee,
         )?;
+        seed_one_document_online(ctx, &local_id, &resolved_doc, &trash_id, report)?;
     }
     Ok(())
 }
 
 /// Gives each group member an account, a roster entry, and a name on it, and
 /// creates the groups.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn seed_roster_online<S, B, H, HA, C, R, K, A, M>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
     admin_client: &mut AdminHttpClient<'_, HA, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
     registrar: &mut M,
-    assets: &LoadedContinuityAssets,
     roster_ctx: &mut RosterProvisioningContext<'_>,
-    input: &mut SeedContinuityOnlineInput<'_>,
     merged_group_policies: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    timestamp_iso: &str,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<RosterSeedReport, SeedError>
 where
@@ -129,8 +101,8 @@ where
     A: SeedAssetSource + ?Sized,
     M: MemberRegistrar + ?Sized,
 {
-    let groups = continuity_groups(&assets.spec)?;
-    let roster_members = collect_roster_members(&assets.spec)?;
+    let groups = continuity_groups(&ctx.assets.spec)?;
+    let roster_members = collect_roster_members(&ctx.assets.spec)?;
     on_progress(&format!(
         "seed roster: {} member(s) across {} group(s)",
         roster_members.len(),
@@ -138,19 +110,19 @@ where
     ));
     let mut report = {
         let mut remat = RosterRematContext::new(
-            storage,
-            sync_client,
-            held_citations,
-            &input.mutation_ctx,
+            ctx.exec.lane.storage,
+            ctx.exec.lane.client,
+            ctx.exec.lane.held_citations,
+            &ctx.exec.input.mutation_ctx,
             merged_group_policies,
-            &mut input.container_projections,
-            &mut input.known_keks,
+            &mut ctx.exec.input.container_projections,
+            &mut ctx.exec.input.known_keks,
         );
         let mut report = provision_roster_groups_with_remat(
             admin_client,
             Some(&mut remat),
-            crypto,
-            rng,
+            ctx.exec.lane.crypto,
+            ctx.exec.lane.rng,
             registrar,
             &groups,
             roster_ctx,
@@ -159,8 +131,8 @@ where
             let _ = ensure_contact_registered_and_admitted(
                 admin_client,
                 Some(&mut remat),
-                crypto,
-                rng,
+                ctx.exec.lane.crypto,
+                ctx.exec.lane.rng,
                 registrar,
                 &member.contact_id,
                 roster_ctx,
@@ -171,50 +143,48 @@ where
         report
     };
     seed_roster_profiles_online(
-        storage,
-        blob_store,
-        sync_client,
+        ctx,
         admin_client,
-        crypto,
-        rng,
-        asset_source,
-        held_citations,
-        assets,
         &roster_members,
         roster_ctx,
-        input,
-        timestamp_iso,
         &mut report,
         on_progress,
     )?;
-    if !assets.spec.admins.is_empty() {
+    if !ctx.assets.spec.admins.is_empty() {
         let refreshed_cids = {
             let mut remat = RosterRematContext::new(
-                storage,
-                sync_client,
-                held_citations,
-                &input.mutation_ctx,
+                ctx.exec.lane.storage,
+                ctx.exec.lane.client,
+                ctx.exec.lane.held_citations,
+                &ctx.exec.input.mutation_ctx,
                 merged_group_policies,
-                &mut input.container_projections,
-                &mut input.known_keks,
+                &mut ctx.exec.input.container_projections,
+                &mut ctx.exec.input.known_keks,
             );
             promote_admins_online(
                 admin_client,
                 Some(&mut remat),
-                crypto,
-                rng,
-                &assets.spec.admins,
+                ctx.exec.lane.crypto,
+                ctx.exec.lane.rng,
+                &ctx.assets.spec.admins,
                 roster_ctx,
                 &mut report,
                 on_progress,
             )?
         };
         if report.admins_promoted > 0 {
-            if let Some(updated_root) = input.container_projections.get(input.root_id).cloned() {
-                input.root_projection = updated_root;
+            if let Some(updated_root) = ctx
+                .exec
+                .input
+                .container_projections
+                .get(ctx.exec.input.root_id)
+                .cloned()
+            {
+                ctx.exec.input.root_projection = updated_root;
             }
-            let root_id = input.root_id;
-            input
+            let root_id = ctx.exec.input.root_id;
+            ctx.exec
+                .input
                 .container_projections
                 .retain(|cid, _| cid == root_id || refreshed_cids.iter().any(|r| r == cid));
         }
@@ -222,22 +192,11 @@ where
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn seed_root_documents_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
     root_docs: &[SeedDocument],
     contacts_container_id: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
+    resolver: &OnlineAccountResolver<'_>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
@@ -260,34 +219,23 @@ where
         let container_id = if doc_spec.kind == "contact" {
             contacts_container_id
         } else {
-            input.root_id
+            ctx.exec.input.root_id
         };
         let local_id = seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
+            ctx.exec.input.signing_private_key,
+            ctx.exec.input.root_id,
+            &ctx.assets.dataset_sha256,
             &doc_spec.key,
         )?;
         let doc_id = derive_stable_document_id(&local_id);
-        let resolved_doc =
-            resolve_seed_document_for_account(doc_spec, &doc_id, reference_date, resolve_assignee)?;
-        let purged_before = report.documents_skipped_purged;
-        seed_one_document_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
-            &local_id,
-            &resolved_doc,
-            container_id,
-            input,
-            timestamp_iso,
-            report,
+        let resolved_doc = resolve_seed_document_for_account(
+            doc_spec,
+            &doc_id,
+            resolver.reference_date,
+            resolver.resolve_assignee,
         )?;
+        let purged_before = report.documents_skipped_purged;
+        seed_one_document_online(ctx, &local_id, &resolved_doc, container_id, report)?;
         if report.documents_skipped_purged == purged_before
             && let Some(ref sym_id) = doc_spec.id
         {
