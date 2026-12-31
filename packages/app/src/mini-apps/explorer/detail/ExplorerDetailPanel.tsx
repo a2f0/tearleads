@@ -2,10 +2,10 @@ import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/Exp
 import { useExplorerDocumentFindHandoff } from "../search/useExplorerDocumentFindHandoff";
 import { ExplorerFolderStatus } from "../shared/ExplorerFolderStatus";
 import { ExplorerNewStructuredDocumentRoutePanel } from "./document/ExplorerNewStructuredDocumentPanel";
+import { isExplorerDocumentViewRoute } from "./ExplorerDocumentRouteDetail";
 import {
   type ExplorerDetailPanelProps,
   type ExplorerDetailRouteViewParams,
-  isExplorerDocumentViewRoute,
   isExplorerSectionsRoute,
   renderExplorerContainerInfoDetail,
   renderExplorerDocumentViewDetail,

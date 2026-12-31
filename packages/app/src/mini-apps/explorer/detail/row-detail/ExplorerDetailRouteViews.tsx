@@ -34,10 +34,7 @@ import { ExplorerContainerDetail } from "../container/ExplorerContainerDetail";
 import { ExplorerContainerInfoPanel } from "../container/ExplorerContainerInfoPanel";
 import { ExplorerDocumentDetail } from "../document/ExplorerDocumentDetail";
 import type { ExplorerDocumentMenuOpener } from "../document/ExplorerDocumentHeader";
-import {
-  ExplorerDocumentRouteDetail,
-  isExplorerDocumentViewRoute,
-} from "../ExplorerDocumentRouteDetail";
+import { ExplorerDocumentRouteDetail } from "../ExplorerDocumentRouteDetail";
 import { ExplorerSectionsPanel } from "../ExplorerSectionsPanel";
 import type { ExplorerDocumentVersionCopy } from "../history/useExplorerDocumentVersionCopy";
 import type { ExplorerDocumentBannerControls } from "../recovery/ExplorerDocumentAttentionBanner";
@@ -65,8 +62,6 @@ export interface ExplorerDetailPanelProps {
   // The open row context menu's target, so the container listing can keep the
   // right-clicked row highlighted while the menu is open (it does not select).
   contextTarget: ExplorerContextMenuTarget | null;
-  // True when the local SQLite database failed to start; gates the whole panel
-  // on an explicit boot error + Retry instead of an endless "Loading...".
   currentOrganizationId: string | null | undefined;
   currentSigningFingerprint: string | null | undefined;
   currentSelfContactLocalId: string | null | undefined;
@@ -428,5 +423,3 @@ export function renderExplorerSelectedNodeDetail(
     </ExplorerFolderView>
   );
 }
-
-export { isExplorerDocumentViewRoute };

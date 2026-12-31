@@ -2,7 +2,7 @@ import type {
   ContainerDocumentQueries,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
 import {
@@ -45,7 +45,10 @@ function updateLinkedContainerIdsMap(
 function useStableRequestedDocumentIds(
   documentSummaries: ReadonlyArray<DocumentSummary>,
 ): ReadonlyArray<string> {
-  const nextRequestedDocumentIds = getRequestedDocumentIds(documentSummaries);
+  const nextRequestedDocumentIds = useMemo(
+    () => getRequestedDocumentIds(documentSummaries),
+    [documentSummaries],
+  );
   // Keep a stable array reference when the sorted document ids are unchanged so
   // the load effect does not re-run on content-equal summary refreshes.
   const requestedDocumentIdsRef = useRef(nextRequestedDocumentIds);
