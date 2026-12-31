@@ -14,7 +14,9 @@ use tearleads_core::keying::KeyingVerificationCode;
 
 use super::deletion::{DeletedFolder, GroupsNow, refusal};
 use crate::sync::SyncError;
-use crate::sync::crawl::container_path_access::container_path_allows_admin;
+use crate::sync::crawl::container_path_access::{
+    VerifiedContainerPathSlice, container_path_allows_admin,
+};
 use crate::sync::deletions::purge_parse::{ParsedDeletionProof, VerifiedCurrentFolder};
 use crate::sync::deletions::purge_path::compare_path;
 use crate::sync::deletions::purge_wire::CanonicalContainerHead;
@@ -200,7 +202,11 @@ fn allows_now(
             });
         }
     }
-    container_path_allows_admin(&entries, signer, groups_now.policies)
+    container_path_allows_admin(
+        VerifiedContainerPathSlice::from_verified(&entries),
+        signer,
+        groups_now.policies,
+    )
 }
 
 #[cfg(test)]

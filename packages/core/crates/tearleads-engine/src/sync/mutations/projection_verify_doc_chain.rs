@@ -15,7 +15,9 @@ use tearleads_core::keying::document::access::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifacts};
 
 use super::super::cited_paths::{
-    CitedPathFloors, build_authorizing_paths_evidence, collect_container_event_dependencies,
+    CitedContainerEntriesRef, CitedContainerHeadsByIdRef, CitedDocumentBundleRef,
+    CitedDocumentBundleSlice, CitedPathFloors, PrincipalPoliciesJsonRef,
+    build_authorizing_paths_evidence, collect_container_event_dependencies,
     collect_document_chain_since, reconstruct_cited_container_paths, record_document_chain_floors,
     select_target_container_path,
 };
@@ -70,20 +72,21 @@ pub(super) fn verify_document_manifest_chain_with_core(
     memo: &mut VerificationMemo,
 ) -> Result<(StringSet, BTreeMap<String, Value>), SyncError> {
     let chain = collect_document_chain_since(
-        input.head_bundle.as_raw(),
-        input.doc_history.as_slice(),
+        CitedDocumentBundleRef::from_verified(input.head_bundle.as_raw()),
+        CitedDocumentBundleSlice::from_wire(input.doc_history.as_slice()),
         input.since,
     )?;
     let policies_json = build_referenced_principal_policies_json(trust.group_policies);
-    let container_event_deps =
-        collect_container_event_dependencies(ctr_bundles_by_hash.as_raw_map());
+    let container_event_deps = collect_container_event_dependencies(
+        CitedContainerEntriesRef::from_verified(ctr_bundles_by_hash.as_raw_map()),
+    );
     let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
     let mut verified_hashes = StringSet::new();
     let mut prev_manifest: Option<Value> = None;
 
     for raw_bundle in chain {
         let verified_event = verify_signed_access_bundle_event(
-            ManifestBundleWire::from_wire(raw_bundle),
+            ManifestBundleWire::from_wire(raw_bundle.as_raw()),
             "document",
             trust.signer_public_keys,
         )?;
@@ -134,9 +137,12 @@ pub(super) fn verify_document_manifest_chain_with_core(
             invoke_core_document_verifier(&CoreDocumentVerifyInput {
                 raw_body: verified_event.raw_body,
                 evidence_json: &evidence_json,
-                paths_json: prev_manifest
-                    .as_ref()
-                    .map(|_| build_authorizing_paths_evidence(&dep_paths, Some(&policies_json))),
+                paths_json: prev_manifest.as_ref().map(|_| {
+                    build_authorizing_paths_evidence(
+                        &dep_paths,
+                        Some(PrincipalPoliciesJsonRef::from_json(&policies_json)),
+                    )
+                }),
                 expected_hash: verified_event.claimed_hash,
                 raw_manifest: verified_event.raw_manifest,
                 expected_document_id: input.expected_document_id,
@@ -212,8 +218,8 @@ pub(super) fn assert_folders_follow_document_history(
         let _ = served.insert(container_id.clone(), folder);
     }
     assert_container_heads_descend_from_floors(
-        &served,
-        &entries,
+        CitedContainerHeadsByIdRef::from_verified(&served),
+        CitedContainerEntriesRef::from_verified(&entries),
         &CitedPathFloors {
             floor_manifest_hashes: bundle_floor_hashes,
             floor_by_container_id: Some(cited_by_container_id),
@@ -283,7 +289,11 @@ fn resolve_event_container_paths(
         floor_by_container_id: Some(floor_by_container_id),
         container_event_dependencies: Some(container_event_deps),
     };
-    let dep_paths = reconstruct_cited_container_paths(&dep_refs, &entries_by_hash, &floors)?;
+    let dep_paths = reconstruct_cited_container_paths(
+        &dep_refs,
+        CitedContainerEntriesRef::from_verified(&entries_by_hash),
+        &floors,
+    )?;
     let target = select_target_container_path(&dep_paths, target_mh)?;
     Ok((dep_paths, target))
 }

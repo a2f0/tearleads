@@ -27,7 +27,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
-use crate::sync::crawl::cited_paths::collect_document_chain_genesis_first;
+use crate::sync::crawl::cited_paths;
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::mutations::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
@@ -359,6 +359,10 @@ fn verify_document_writer_projection_enforces_multi_step_chain_floors_and_refuse
     }
 
     // Sanity check direct helper ordering on newest-first input.
-    let ordered = collect_document_chain_genesis_first(&doc_v3, &[doc_v3_rollback]).unwrap_err();
+    let ordered = cited_paths::collect_document_chain_genesis_first(
+        cited_paths::CitedDocumentBundleRef::from_verified(&doc_v3),
+        cited_paths::CitedDocumentBundleSlice::from_wire(&[doc_v3_rollback]),
+    )
+    .unwrap_err();
     assert!(ordered.to_string().contains("missing predecessor"));
 }

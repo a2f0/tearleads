@@ -7,7 +7,8 @@ use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::cited_paths::{
-    CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
+    CitedContainerEntriesRef, CitedDocumentBundleRef, CitedDocumentBundlesRef, CitedPathFloors,
+    collect_container_event_dependencies, collect_document_manifest_floor_hashes,
     container_path_entry_from_bundle, index_all_verified_projection_manifests,
     index_verified_projection_manifests, intern_container_path_entry, pack_container_paths,
     reconstruct_cited_container_paths,
@@ -174,11 +175,10 @@ impl<'a> VerifiedProjectionManifestIndex<'a> {
         doc_projection: VerifiedDocumentHeadRef<'a>,
         include_public: bool,
     ) -> Self {
-        let raw = doc_projection.as_projection();
         let (doc_by_hash, ctr_by_hash) = if include_public {
-            index_all_verified_projection_manifests(raw)
+            index_all_verified_projection_manifests(doc_projection)
         } else {
-            index_verified_projection_manifests(raw)
+            index_verified_projection_manifests(doc_projection)
         };
         Self {
             doc_by_hash,
@@ -200,7 +200,10 @@ impl<'a> VerifiedProjectionManifestIndex<'a> {
         let state = doc_bundle
             .get("state")
             .ok_or_else(|| SyncError::protocol("document manifest missing state"))?;
-        let floors = collect_document_manifest_floor_hashes(doc_bundle, &self.doc_by_hash)?;
+        let floors = collect_document_manifest_floor_hashes(
+            CitedDocumentBundleRef::from_verified(doc_bundle),
+            CitedDocumentBundlesRef::from_verified(&self.doc_by_hash),
+        )?;
         Ok((
             crate::json_obj! {
                 "manifestHash": manifest_hash,
@@ -213,7 +216,9 @@ impl<'a> VerifiedProjectionManifestIndex<'a> {
     /// Collects event-dependency hashes across all indexed verified container manifests.
     #[must_use]
     pub(crate) fn container_event_dependencies(&self) -> StringMap<Vec<String>> {
-        collect_container_event_dependencies(&self.ctr_by_hash)
+        collect_container_event_dependencies(CitedContainerEntriesRef::from_verified(
+            &self.ctr_by_hash,
+        ))
     }
 
     /// Interns all indexed verified container manifests into `containers`.
@@ -246,7 +251,11 @@ impl<'a> VerifiedProjectionManifestIndex<'a> {
             floor_by_container_id: None,
             container_event_dependencies: Some(container_event_dependencies),
         };
-        let dep_paths = reconstruct_cited_container_paths(dep_hashes, &entries_by_hash, &floors)?;
+        let dep_paths = reconstruct_cited_container_paths(
+            dep_hashes,
+            CitedContainerEntriesRef::from_verified(&entries_by_hash),
+            &floors,
+        )?;
         let (mut containers, chains, flat_paths) = pack_container_paths(&dep_paths);
         let mut index_by_hash = tearleads_core::canonical::collect_btree_map(
             containers.iter().enumerate().filter_map(|(idx, entry)| {
@@ -312,8 +321,10 @@ pub(crate) fn parse_doc_authz_head(
     }
     let index = VerifiedProjectionManifestIndex::from_verified(doc_projection, include_public);
     index.intern_all_containers(&mut containers, &mut index_by_hash)?;
-    let floor_manifest_hashes =
-        collect_document_manifest_floor_hashes(doc_manifest, &index.doc_by_hash)?;
+    let floor_manifest_hashes = collect_document_manifest_floor_hashes(
+        CitedDocumentBundleRef::from_verified(doc_manifest),
+        CitedDocumentBundlesRef::from_verified(&index.doc_by_hash),
+    )?;
     let container_event_dependencies = index.container_event_dependencies();
     Ok(ParsedDocAuthzHead {
         doc_manifest_json: crate::json_obj! {

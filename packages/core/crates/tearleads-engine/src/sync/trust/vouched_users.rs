@@ -337,7 +337,7 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
     } else {
         confirm_signed_projection_access(
             storage,
-            projection,
+            crate::sync::trust::served_organization::ServedProjectionRef::from_wire(projection),
             caller_user_id,
             groups,
             Some(&primary),
@@ -359,7 +359,7 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
             let extra_access = confirm_signed_projection_access(
                 tx,
-                &extra,
+                crate::sync::trust::served_organization::ServedProjectionRef::from_wire(&extra),
                 caller_user_id,
                 groups,
                 Some(&signatures),

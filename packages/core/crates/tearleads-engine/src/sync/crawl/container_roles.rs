@@ -282,11 +282,7 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     if let Some(signed) = parsed_state {
         confirm_signed_container(storage, &signed, now_iso)?;
     }
-    let side_effects = if !caller_user_id.is_empty()
-        && path
-            .iter()
-            .all(|bundle| bundle.get("manifestHash").and_then(Value::as_str).is_some())
-    {
+    let side_effects = if !caller_user_id.is_empty() && path.all_bundles_have_manifest_hash() {
         confirm_signed_container_path_access(
             storage,
             path,
