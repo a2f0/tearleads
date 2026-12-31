@@ -229,21 +229,20 @@ fn bob_gets_no_key_of_a_new_folder() {
         let sent = case.run(lane, &server, |l| {
             let author = l.exec.author_for_organization("org-1");
             let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
-            create_container(
+            let mut lane = crate::sync::mutations::SyncLanePorts::new(
                 l.db,
                 l.client,
                 &PureRustBulkCrypto,
                 l.rng,
                 l.held,
-                folder.clone(),
-                Some("ctr-new"),
-                Some("meta-new"),
-                None,
-                &[],
-                &ctx,
-                keks,
-            )
-            .map(drop)
+            );
+            let spec = crate::sync::mutations::CreateContainerSpec {
+                container_id: Some("ctr-new"),
+                metadata_document_id: Some("meta-new"),
+                system_slot: None,
+                initial_group_grants: &[],
+            };
+            create_container(&mut lane, folder.clone(), &spec, &ctx, keks).map(drop)
         });
         let opened = opened_below(&case, &sent.requests);
         assert_eq!(opened, 0, "{answer:?}: Bob opens the new folder's key");
@@ -305,16 +304,18 @@ fn change_key(
     let aes = &PureRustBulkCrypto;
     let author = l.exec.author_for_organization("org-1");
     let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held);
+    let deep_wire = crate::sync::mutations::ContainerProjectionWire::from_wire(deep);
     match op {
-        "revoke" => revoke_container(
-            l.db, l.client, aes, l.rng, l.held, deep, "user", "bob", &ctx, keks,
-        )
-        .map(drop),
-        "rekey" => {
-            rekey_container(l.db, l.client, aes, l.rng, l.held, deep, None, &ctx, keks).map(drop)
-        }
+        "revoke" => revoke_container(&mut lane, deep_wire, "user", "bob", &ctx, keks).map(drop),
+        "rekey" => rekey_container(&mut lane, deep_wire, None, &ctx, keks).map(drop),
         _ => move_container(
-            l.db, l.client, aes, l.rng, l.held, child, above, false, &ctx, keks,
+            &mut lane,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(child),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(above),
+            false,
+            &ctx,
+            keks,
         )
         .map(drop),
     }

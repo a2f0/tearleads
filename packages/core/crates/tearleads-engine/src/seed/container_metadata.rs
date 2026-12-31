@@ -241,17 +241,23 @@ where
         .and_then(|s| s.get("containerId"))
         .and_then(Value::as_str)
         .map(str::to_owned);
-    match create_container(
+    let spec = crate::sync::mutations::CreateContainerSpec {
+        container_id: Some(container_id),
+        metadata_document_id: None,
+        system_slot,
+        initial_group_grants: &[],
+    };
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(
         storage,
         sync_client,
         crypto,
         rng,
         held_citations,
+    );
+    match create_container(
+        &mut lane,
         parent_projection,
-        Some(container_id),
-        None,
-        system_slot,
-        &[],
+        &spec,
         mutation_ctx,
         known_keks,
     ) {

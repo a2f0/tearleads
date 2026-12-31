@@ -102,14 +102,17 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     ));
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
     let mut client = authed_mock_client(&mut http_unused, &clock);
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(
+        &mut db,
+        &mut client,
+        &crypto,
+        &mut rng,
+        &mut held,
+    );
     assert!(matches!(
         rekey_container(
-            &mut db,
-            &mut client,
-            &crypto,
-            &mut rng,
-            &mut held,
-            &injected,
+            &mut lane,
+            ContainerProjectionWire::from_wire(&injected),
             None,
             &ctx,
             &mut known_keks,

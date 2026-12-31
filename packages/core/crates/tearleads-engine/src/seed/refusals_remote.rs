@@ -233,14 +233,17 @@ where
         || get_container(storage, &trashed_folder_id)?
             .is_some_and(|c| c.parent_id.as_deref() == Some(trash_id));
     if !already_in_trash {
-        let _ = move_container(
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
             storage,
             sync_client,
             crypto,
             rng,
             held_citations,
-            &trashed_folder_proj,
-            &input.trash_projection,
+        );
+        let _ = move_container(
+            &mut lane,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&trashed_folder_proj),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&input.trash_projection),
             false,
             &input.mutation_ctx,
             &mut input.known_keks,
@@ -376,12 +379,15 @@ where
     )?;
 
     if !has_direct_user_read_grant(&folder_proj, &owner_target.user_id) {
-        let _ = share_container(
+        let mut lane = crate::sync::mutations::SyncLanePorts::new(
             collab_storage,
             collab_sync_client,
             crypto,
             rng,
             collab_held_citations,
+        );
+        let _ = share_container(
+            &mut lane,
             &folder_id,
             folder_proj,
             &ContainerShareRecipient::User {

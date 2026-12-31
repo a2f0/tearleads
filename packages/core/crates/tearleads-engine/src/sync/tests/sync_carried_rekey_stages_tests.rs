@@ -419,12 +419,14 @@ fn rekey_container_auto_stages_257_carried_descendants_across_5_chunks() {
     let mut client = authed_mock_client(&mut http, &clock);
 
     let rotated = rekey_container(
-        &mut db,
-        &mut client,
-        &crypto,
-        &mut rng,
-        &mut held,
-        &root.writer_projection,
+        &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut db,
+            &mut client,
+            &crypto,
+            &mut rng,
+            &mut held,
+        ),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
         None,
         &ctx,
         &mut known_keks,

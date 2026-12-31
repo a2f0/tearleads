@@ -25,11 +25,12 @@ use super::wire_types::{
     CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP, is_outdated_state_error,
     park_or_propagate_intent_http_error,
 };
-use super::workflows::{CreatedContainerResult, create_container};
+use super::workflows::{CreateContainerSpec, CreatedContainerResult, create_container};
 use crate::sync::crawl::places::places_parse::parse_signed_child_projection_places;
 use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
 use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
 use crate::sync::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
 const CODE_SYSTEM_SLOT_EXISTS: &str = "container_system_slot_exists";
@@ -200,20 +201,20 @@ where
         ports
             .exec
             .with_org_mutation_context(&author, now_iso, |ctx, known_keks| {
-                create_container(
+                let mut lane = SyncLanePorts::new(
                     ports.storage,
                     ports.client,
                     ports.crypto,
                     ports.rng,
                     ports.held,
-                    parent_proj,
-                    Some(&container.id),
-                    None,
-                    container.system_slot.as_deref(),
-                    &[],
-                    ctx,
-                    known_keks,
-                )
+                );
+                let spec = CreateContainerSpec {
+                    container_id: Some(&container.id),
+                    metadata_document_id: None,
+                    system_slot: container.system_slot.as_deref(),
+                    initial_group_grants: &[],
+                };
+                create_container(&mut lane, parent_proj, &spec, ctx, known_keks)
             })
     })
 }

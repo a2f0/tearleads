@@ -51,7 +51,12 @@ fn replay(case: &mut Removed, server: &Server, held: &Value, target: &Value) -> 
         let author = l.exec.author_for_organization("org-1");
         let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
         let outcome = move_container(
-            l.db, l.client, aes, l.rng, l.held, held, target, true, &ctx, keks,
+            &mut crate::sync::mutations::SyncLanePorts::new(l.db, l.client, aes, l.rng, l.held),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(held),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(target),
+            true,
+            &ctx,
+            keks,
         )?;
         done = matches!(outcome, MovedContainerOutcome::AlreadyApplied(_));
         Ok(())
@@ -193,13 +198,15 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
         let author = l.exec.author_for_organization("org-1");
         let (ctx, keks) = l.exec.split_mutation_context_with_author_mut(&author, NOW);
         let _ = move_container_for_replay(
-            l.db,
-            l.client,
-            &PureRustBulkCrypto,
-            l.rng,
-            l.held,
-            &before,
-            &target_old,
+            &mut crate::sync::mutations::SyncLanePorts::new(
+                l.db,
+                l.client,
+                &PureRustBulkCrypto,
+                l.rng,
+                l.held,
+            ),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&before),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&target_old),
             &ctx,
             keks,
         )?;

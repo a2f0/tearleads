@@ -191,17 +191,17 @@ where
             &trust_scope,
             env.now_iso,
         );
-        create_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             env.store.db_mut(),
             env.client,
             &crypto,
             env.rng,
             &mut env.account.sync.held_citations,
+        );
+        create_container(
+            &mut lane,
             parent_projection,
-            None,
-            None,
-            None,
-            &[],
+            &tearleads_engine::sync::mutations::CreateContainerSpec::default(),
             &mutation_ctx,
             env.known_keks,
         )?

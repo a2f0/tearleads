@@ -163,8 +163,12 @@ impl<'a> ProjectionLeaf<'a> {
         parse_kek_keyring_wire(prev_kr_val)
     }
 
+    /// Clones `self.state[field]` as-is when present, defaulting only missing
+    /// fields to `[]`. Used by `container.recite` so malformed non-array values
+    /// are passed through to `tearleads-core` for rejection instead of being
+    /// silently coerced to an empty array.
     #[must_use]
-    pub(in crate::sync::mutations) fn state_array_or_raw(&self, field: &str) -> Value {
+    pub(in crate::sync::mutations) fn state_field_or_empty_array(&self, field: &str) -> Value {
         self.state
             .get(field)
             .cloned()

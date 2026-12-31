@@ -21,12 +21,14 @@ use super::super::step_projection_checkpoints::{
 };
 use super::super::vouched_users::accept_signed_document;
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef, UserEncryptionTarget};
-use super::plan_helpers::read_projection_leaf;
+use super::plan_helpers::read_projection_leaf_wire;
 use super::plan_rekey::ContainerRotationPlanInput;
+use super::projection_verify::{ContainerProjectionWire, DocumentProjectionWire};
 use super::wraps::CallerUnwrapKeys;
 use crate::sync::crawl::refused_folder::explain_refused_folder;
 use crate::sync::runner::executor_types::SignedAccessSideEffects;
-use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire;
+use crate::sync::transport::lane_ports::SyncLanePorts;
+use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire as TrustDocumentProjectionWire;
 use crate::sync::trust::served_organization::ServedProjectionRef;
 
 /// Shared author identity, unwrap keys, verified recipient directories, and
@@ -59,13 +61,13 @@ impl ContainerMutationContext<'_> {
     #[must_use]
     pub fn rotation_input<'b>(
         &'b self,
-        projection: &'b Value,
+        projection: ContainerProjectionWire<'b>,
         keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,
         checkpoints: &'b RecipientCheckpoints,
         known_keks: &'b StringMap<Zeroizing<[u8; 32]>>,
     ) -> ContainerRotationPlanInput<'b> {
         ContainerRotationPlanInput {
-            projection,
+            projection: projection.as_raw(),
             keyring_entries_override,
             author: self.author,
             caller_keys: self.caller_keys,
@@ -96,11 +98,11 @@ impl ContainerMutationContext<'_> {
     pub(crate) fn accept<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
-        projection: &Value,
+        projection: ContainerProjectionWire<'_>,
     ) -> Result<(), SyncError> {
         let accepted = accept_container_projection(
             storage,
-            crate::sync::ServedProjectionRef::from_wire(projection),
+            crate::sync::ServedProjectionRef::from_wire(projection.as_raw()),
             self.author,
             self.signer_public_keys,
             self.group_policies,
@@ -117,7 +119,7 @@ impl ContainerMutationContext<'_> {
                 Some(unread) => explain_refused_folder(
                     storage,
                     err,
-                    ServedProjectionRef::from_wire(projection),
+                    ServedProjectionRef::from_wire(projection.as_raw()),
                     &self.author.organization_id,
                     self.group_policies,
                     unread,
@@ -133,13 +135,13 @@ impl ContainerMutationContext<'_> {
     pub(crate) fn confirm_signed_access<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
-        projection: &Value,
+        projection: ContainerProjectionWire<'_>,
     ) -> Result<(), SyncError> {
         let side_effects =
             super::super::containers::container_roles::confirm_signed_projection_access(
                 storage,
                 super::super::containers::container_roles::VerifiedAccessProjectionRef::from_verified(
-                    projection,
+                    projection.as_raw(),
                 ),
                 &self.author.signer_user_id,
                 self.group_policies,
@@ -157,15 +159,37 @@ impl ContainerMutationContext<'_> {
     pub(crate) fn accept_document<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
-        projection: &Value,
+        projection: DocumentProjectionWire<'_>,
     ) -> Result<(), SyncError> {
         accept_signed_document(
             storage,
             &Founders::known_to(self.author, false),
-            DocumentProjectionWire::from_wire(projection),
+            TrustDocumentProjectionWire::from_wire(projection.as_raw()),
             self.signer_public_keys,
             self.group_policies,
             self.now_iso,
+        )
+    }
+
+    /// Accepts a projection the caller already held using the I/O handles in `ports`.
+    #[inline]
+    pub(in crate::sync::mutations) fn accept_held_on_lane<'p, S, H, K, C, R>(
+        &self,
+        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+        projection: Cow<'p, Value>,
+    ) -> Result<Cow<'p, Value>, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: tearleads_client::ports::BulkCryptoPort + ?Sized,
+        R: tearleads_client::ports::RngPort + ?Sized,
+    {
+        self.accept_held(
+            ports.storage,
+            ports.client,
+            ports.held_citations,
+            projection,
         )
     }
 
@@ -184,15 +208,16 @@ impl ContainerMutationContext<'_> {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
+        let proj_wire = ContainerProjectionWire::from_wire(&projection);
         if !container_projection_is_current(
             storage,
-            crate::sync::ServedProjectionRef::from_wire(&projection),
+            crate::sync::ServedProjectionRef::from_wire(projection.as_ref()),
         )? {
-            let container_id = read_projection_leaf(&projection)?.container_id;
+            let container_id = read_projection_leaf_wire(proj_wire)?.container_id;
             return fetch_single_container_projection(storage, client, held, container_id, self)
                 .map(Cow::Owned);
         }
-        self.accept(storage, &projection)?;
+        self.accept(storage, proj_wire)?;
         Ok(projection)
     }
 }
@@ -225,7 +250,7 @@ where
     K: ClockPort + ?Sized,
 {
     let projection = query_single_container_projection(storage, client, held, container_id)?;
-    ctx.accept(storage, &projection)?;
+    ctx.accept(storage, ContainerProjectionWire::from_wire(&projection))?;
     Ok(projection)
 }
 
