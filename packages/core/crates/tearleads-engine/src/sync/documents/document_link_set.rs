@@ -36,6 +36,7 @@ use crate::sync::documents::document_link_set_load::{
     unchanged_link_set,
 };
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -100,7 +101,8 @@ where
     // Loading or renewing `target_proj` may warm a newer group key, or the
     // server may have returned a stale linked folder after repair.
     let stale = StaleDocumentFolders::of(ports.storage, t.doc_proj, ports.exec.group_policies())?;
-    assert_linked_folder_keys_current(t.doc_proj, stale)?;
+    let linked_check = parse_linked_folder_keys_check(t.doc_proj)?;
+    assert_linked_folder_keys_current(&linked_check, stale)?;
     attachments.read(
         ports,
         t.document_id,

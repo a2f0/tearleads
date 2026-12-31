@@ -6,18 +6,17 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
+use crate::sync::folders::folder_key_parse::{
+    FolderShareProjection, projection_leaf_names_older_key,
+};
 use crate::sync::mutations::UserEncryptionTarget;
-use crate::sync::mutations::stale_levels::path_states;
-use crate::sync::runner::executor::projection_org_id;
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
 use crate::sync::steps::repair::step_recipient_refresh::{
     MutationPorts, OutdatedRecipients, RecipientReads,
 };
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
 use crate::sync::transport::verified_read::as_contradiction;
-use crate::sync::trust::people_with_newer_keys::{
-    AskedPeopleEvent, lowers_access, names_older_key,
-};
+use crate::sync::trust::people_with_newer_keys::AskedPeopleEvent;
 use crate::sync::trust::recipient_checkpoints::Recipient;
 use crate::sync::{OwnDeviceFault, SyncError};
 
@@ -33,11 +32,6 @@ pub enum FolderForShare {
         /// at fault, so whoever shares the folder has to record it.
         refusal: Option<SyncError>,
     },
-}
-
-fn leaf_names_older_key(projection: &Value, user: &UserEncryptionTarget) -> bool {
-    let leaf = path_states(projection).last();
-    leaf.is_some_and(|state| names_older_key(state, user))
 }
 
 /// Whether the folder may get its key another time, and the `reason` why it got none now
@@ -83,7 +77,7 @@ where
 {
     /// The folder `container_id` with a new key, if `projection` names an older key of
     /// `user` than this one. That copy may be unverified. It is shared as it is if it names
-    /// none, and also if the folder got no key but `access_level` is less than they have.
+    /// none, and also if the folder got no key but `projection.lowers_access()` holds.
     ///
     /// # Errors
     /// Returns [`SyncError::FolderKeyNotRenewed`] if it got no key now but may get one later,
@@ -91,23 +85,19 @@ where
     pub fn folder_for_share(
         &mut self,
         container_id: &str,
-        projection: &Value,
+        projection: &FolderShareProjection,
         user: &UserEncryptionTarget,
-        access_level: &str,
         now_iso: &str,
     ) -> Result<FolderForShare, SyncError> {
-        if !leaf_names_older_key(projection, user) {
+        if !projection.leaf_names_older_key() {
             return Ok(FolderForShare::AsGiven { refusal: None });
         }
-        let org_id = projection_org_id(projection).map(str::to_owned);
+        let org_id = projection
+            .organization_id()
+            .map(|id| id.as_str().to_owned());
         self.renewed_for(org_id.as_deref(), container_id, user, now_iso)
             .map(FolderForShare::Renewed)
-            .or_else(|reason| {
-                let leaf = path_states(projection).last();
-                let gives_less =
-                    leaf.is_some_and(|state| lowers_access(state, &user.user_id, access_level));
-                without_a_key(container_id, gives_less, reason)
-            })
+            .or_else(|reason| without_a_key(container_id, projection.lowers_access(), reason))
     }
 
     /// Reads the devices and the newest key of a user inside `organization_id`.
@@ -166,7 +156,7 @@ where
             let mut step = RepairDocumentAncestorsStep::of_unread_folder(container_id.to_owned())
                 .skip_recite_subtree(container_id.to_owned());
             let folder = self.run_repair_step(&mut step, now_iso)?;
-            if !leaf_names_older_key(&folder, user) {
+            if !projection_leaf_names_older_key(&folder, user) {
                 return Ok(folder);
             }
             let refusal = step.refusal.unwrap_or_else(|| {

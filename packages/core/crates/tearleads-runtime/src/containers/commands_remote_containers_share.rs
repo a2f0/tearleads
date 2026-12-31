@@ -9,7 +9,7 @@ use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::current_folder::access_by_name;
-use tearleads_engine::sync::folder_key_currency::FolderForShare;
+use tearleads_engine::sync::folder_key_currency::{FolderForShare, FolderShareProjection};
 use tearleads_engine::sync::mutations::{
     ContainerMutationContext, ContainerShareRecipient, path_container_ids,
     recite_pinned_descendants_best_effort, share_container,
@@ -104,14 +104,14 @@ pub(crate) fn share_with_person<H: EngineHostCallbacks>(
                 .user_target_for_org(Some(org_id), user_id)
                 .cloned();
             let user = user.as_ref().unwrap_or(&person);
-            let renewed =
-                match ports.folder_for_share(container_id, folder, user, access_level, now_iso)? {
-                    FolderForShare::Renewed(folder) => Some(folder),
-                    FolderForShare::AsGiven { refusal } => {
-                        refused.set(refusal);
-                        None
-                    }
-                };
+            let share_view = FolderShareProjection::inspect(folder, user, access_level);
+            let renewed = match ports.folder_for_share(container_id, &share_view, user, now_iso)? {
+                FolderForShare::Renewed(folder) => Some(folder),
+                FolderForShare::AsGiven { refusal } => {
+                    refused.set(refusal);
+                    None
+                }
+            };
             let folder = renewed.as_ref().unwrap_or(folder);
             attempt_container_mutation(ports, spec, folder, now_iso)
         })?;

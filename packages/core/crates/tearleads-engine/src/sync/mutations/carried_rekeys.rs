@@ -9,7 +9,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
-use super::super::folder_key_currency::outdated_levels;
+use super::super::folders::folder_key_parse::outdated_levels_in_keks;
 use super::super::http::SyncHttpClient;
 use super::super::projections::query_container_writer_projections;
 use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
@@ -118,7 +118,7 @@ pub fn ancestor_projection(descendant: &Value, index: usize) -> Option<Value> {
 #[must_use]
 pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
     let keks = projection.get("containerKeks")?.as_array()?;
-    let outdated = outdated_levels(keks).find(|id| !id.is_empty())?;
+    let outdated = outdated_levels_in_keks(keks).find(|id| !id.is_empty())?;
     let index = keks
         .iter()
         .position(|level| level.get("containerId").and_then(Value::as_str) == Some(outdated))?;

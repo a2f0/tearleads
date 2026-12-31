@@ -25,6 +25,7 @@ use crate::sync::documents::document_stale_heal_support::{
 };
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
@@ -282,7 +283,8 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     after_409_repair: bool,
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
     let stale = StaleDocumentFolders::of(deps.storage, proj, deps.exec.group_policies())?;
-    assert_linked_folder_keys_current(proj, stale)?;
+    let linked_check = parse_linked_folder_keys_check(proj)?;
+    assert_linked_folder_keys_current(&linked_check, stale)?;
     let base_projection_epoch = read_bundle_epoch(proj)?;
     let base_projection_commitment = proj
         .get("contentKeyBundle")

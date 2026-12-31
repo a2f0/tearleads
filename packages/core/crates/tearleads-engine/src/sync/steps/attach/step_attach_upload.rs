@@ -19,6 +19,7 @@ use crate::sync::attachments::{
 use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::signed_places::waits_for_signed_place;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::steps::attach::step_attach_bind::settle_adopt_bindings_response;
@@ -359,7 +360,8 @@ impl UploadPendingAttachmentsStep {
     ) -> Result<(), SyncError> {
         let groups = deps.exec.group_policies();
         let stale = StaleDocumentFolders::of(deps.storage, &self.doc_projection, groups)?;
-        assert_linked_folder_keys_current(&self.doc_projection, stale)
+        let linked_check = parse_linked_folder_keys_check(&self.doc_projection)?;
+        assert_linked_folder_keys_current(&linked_check, stale)
     }
 
     fn step_next_pending<P: StepPorts>(

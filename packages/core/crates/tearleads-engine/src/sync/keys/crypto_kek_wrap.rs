@@ -1,18 +1,16 @@
-//! Container KEK ML-KEM-1024 recipient wrapping/unwrapping, recipient key-epoch
-//! ID derivation, and canonical KEK part hashing via `tearleads-core`.
+//! Container KEK ML-KEM-1024 recipient wrapping/unwrapping and recipient
+//! key-epoch ID derivation.
 
-use serde_json::Value;
 use tearleads_client::ports::RngPort;
 use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
-use tearleads_core::keying::container::kek::{
-    container_kek_keyring_hash, container_kek_predecessor_bridge_hash,
-    container_kek_recipient_target_hash, container_key_epoch_hash,
-};
-use tearleads_core::keying::read_artifact;
 use zeroize::Zeroizing;
 
-use crate::sync::{SyncError, artifact_from_json, hex_lower};
+use crate::sync::SyncError;
+pub use crate::sync::keys::crypto_wire::{
+    compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
+    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+};
 
 /// Output of wrapping a 32-byte container KEK to one ML-KEM-1024 recipient key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,56 +102,4 @@ pub fn unwrap_container_kek_from_wrap(
         .try_into()
         .map_err(|_| SyncError::crypto("unwrapped container KEK is not 32 bytes"))?;
     Ok(Zeroizing::new(arr))
-}
-
-/// Computes `computeContainerKekKeyringHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the keyring fails normalization or hashing.
-pub fn compute_container_kek_keyring_hash(keyring: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(keyring)?;
-    let digest = read_artifact(
-        Some(&art),
-        "containerKekKeyring",
-        container_kek_keyring_hash,
-    )??;
-    Ok(hex_lower(&digest))
-}
-
-/// Computes `computeContainerKekPredecessorBridgeHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the bridge fails normalization or hashing.
-pub fn compute_container_kek_predecessor_bridge_hash(bridge: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(bridge)?;
-    let digest = read_artifact(
-        Some(&art),
-        "containerKekPredecessorBridge",
-        container_kek_predecessor_bridge_hash,
-    )??;
-    Ok(hex_lower(&digest))
-}
-
-/// Computes `computeContainerKeyEpochHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if the key epoch fails normalization or hashing.
-pub fn compute_container_key_epoch_hash(key_epoch: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(key_epoch)?;
-    let digest = read_artifact(Some(&art), "containerKeyEpoch", container_key_epoch_hash)??;
-    Ok(hex_lower(&digest))
-}
-
-/// Computes `computeContainerKekRecipientTargetHash` via `tearleads-core`.
-///
-/// # Errors
-/// Returns [`SyncError`] if targets fail normalization or contain duplicates.
-pub fn compute_container_kek_recipient_target_hash(targets: &Value) -> Result<String, SyncError> {
-    let art = artifact_from_json(targets)?;
-    let digest = read_artifact(
-        Some(&art),
-        "containerKekRecipientTargets",
-        container_kek_recipient_target_hash,
-    )??;
-    Ok(hex_lower(&digest))
 }

@@ -6,8 +6,9 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
-use super::super::folder_group_keys::groups_with_a_newer_key;
-use super::super::folder_key_currency::outdated_levels;
+use super::super::folders::folder_key_parse::{
+    groups_with_a_newer_key_in_state, outdated_levels_in_keks,
+};
 use super::super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use super::super::step_projection_checkpoints::record_keying_security_incident;
 use super::super::step_recipient_refresh::parse_group_head;
@@ -73,7 +74,7 @@ impl StaleLevels {
         let mut stale: Vec<&str> = Vec::new();
         let mut newer_group_keys = StringMap::new();
         for state in path_states(projection) {
-            let outdated = groups_with_a_newer_key(state, groups)?.outdated;
+            let outdated = groups_with_a_newer_key_in_state(state, groups)?.outdated;
             if !outdated.is_empty() {
                 stale.extend(container_id(state));
             }
@@ -82,7 +83,7 @@ impl StaleLevels {
         }
         let keks = projection.get("containerKeks").and_then(Value::as_array);
         let keks = keks.map_or(&[][..], Vec::as_slice);
-        stale.extend(outdated_levels(keks).filter(|id| !id.is_empty()));
+        stale.extend(outdated_levels_in_keks(keks).filter(|id| !id.is_empty()));
         let mut container_ids: Vec<String> = Vec::new();
         for id in path_states(projection).chain(keks).filter_map(container_id) {
             if stale.contains(&id) && !container_ids.iter().any(|it| it == id) {
@@ -114,7 +115,7 @@ impl StaleLevels {
         let Some(leaf) = path_states(projection).last() else {
             return Ok(false);
         };
-        let outdated = groups_with_a_newer_key(leaf, groups)?.outdated;
+        let outdated = groups_with_a_newer_key_in_state(leaf, groups)?.outdated;
         Ok(outdated.into_iter().any(|id| except_group_id != Some(id)))
     }
 }

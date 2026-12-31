@@ -9,10 +9,11 @@ use zeroize::Zeroizing;
 use super::super::SyncError;
 use super::super::crypto_dek::derive_document_content_key_commitment;
 use super::super::crypto_dek_wrap::{
-    DocumentDekWrapTarget, compute_document_content_key_target_hash,
-    sign_document_content_key_bundle, wrap_document_dek_for_container,
+    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
+    wrap_document_dek_for_container,
 };
 use super::super::document_write::random_uuid_v4;
+use super::super::ids::{DocumentId, ManifestHash, OrganizationId};
 use super::author::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
     sign_access_event,
@@ -84,7 +85,7 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
         &document_dek,
     )?;
     let target_hash =
-        compute_document_content_key_target_hash(&Value::Array(vec![envelope.target_ref_json()]))?;
+        DocumentContentKeyTargetEnvelopeWire::compute_target_hash(std::slice::from_ref(&envelope))?;
     let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
     let body = crate::json_obj! {
         "blobRewraps": crate::json_arr![],
@@ -117,26 +118,23 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
         "eventHash": &signed.event_hash,
         "linkedContainerIds": crate::json_arr![leaf.container_id],
     })?;
-    let signed_bundle = sign_document_content_key_bundle(
-        rng,
-        &crate::json_obj! {
-            "version": 1,
-            "documentId": &document_id,
-            "organizationId": leaf.organization_id,
-            "linkSetManifestHash": &derived.manifest_hash,
-            "openingContainerManifestHashes": crate::json_arr![leaf.manifest_hash],
-            "authorizingManifestHashes": dep_hashes,
-            "contentKeyEpoch": 1,
-            "contentKeyCommitment": &commitment,
-            "predecessorBridgeHash": Value::Null,
-            "sealedKeyringHash": Value::Null,
-            "signerUserId": &author.signer_user_id,
-            "signerDeviceId": &author.signer_device_id,
-            "signerKeyFingerprint": author.signer_key_fingerprint(),
-            "signedAt": signed_at,
-        },
-        &author.signer_secret_key,
-    )?;
+    let opening = [leaf.manifest_hash.to_owned()];
+    let signed_bundle = UnsignedDocumentContentKeyBundle {
+        document_id: DocumentId::new(&document_id),
+        organization_id: OrganizationId::new(leaf.organization_id),
+        link_set_manifest_hash: ManifestHash::new(&derived.manifest_hash),
+        opening_container_manifest_hashes: &opening,
+        authorizing_manifest_hashes: &dep_hashes,
+        content_key_epoch: 1,
+        content_key_commitment: &commitment,
+        predecessor_bridge_hash: None,
+        sealed_keyring_hash: None,
+        signer_user_id: &author.signer_user_id,
+        signer_device_id: &author.signer_device_id,
+        signer_key_fingerprint: &author.signer_key_fingerprint(),
+        signed_at,
+    }
+    .sign(rng, &author.signer_secret_key)?;
     assemble_metadata_plan(
         document_id,
         document_dek,

@@ -13,15 +13,14 @@ use crate::sync::documents::document_stale_heal_support::{
     VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash, verified_targets,
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
-use crate::sync::ids::OrganizationId;
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek_seal::{
     DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
     seal_document_dek_predecessor_bridge,
 };
 use crate::sync::keys::crypto_dek_wrap::{
-    DocumentDekWrapTarget, compute_document_content_key_target_hash,
-    compute_document_dek_bridge_hash, compute_document_dek_keyring_hash,
-    sign_document_content_key_bundle, wrap_document_dek_for_container,
+    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
+    compute_document_content_key_target_hash, wrap_document_dek_for_container,
 };
 use crate::sync::keys::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::mutations::ancestor_repair::repair_document_ancestors_standalone;
@@ -45,8 +44,7 @@ pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     expected_target_hash: &str,
 ) -> Result<(Vec<Value>, Vec<String>, String), SyncError> {
-    let mut target_envelopes = Vec::with_capacity(verified_targets.len());
-    let mut target_refs = Vec::with_capacity(verified_targets.len());
+    let mut envelopes = Vec::with_capacity(verified_targets.len());
     let mut opening_hashes = StringSet::new();
     for target in verified_targets {
         let public_key = target.public_key.for_wrapping()?;
@@ -73,11 +71,14 @@ pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
             new_dek,
         )?;
         let _ = opening_hashes.insert(target.manifest_hash.clone());
-        target_refs.push(env.target_ref_json());
-        target_envelopes.push(env.to_json());
+        envelopes.push(env);
     }
     let computed_target_hash =
-        compute_document_content_key_target_hash(&Value::Array(target_refs))?;
+        DocumentContentKeyTargetEnvelopeWire::compute_target_hash(&envelopes)?;
+    let target_envelopes = envelopes
+        .iter()
+        .map(DocumentContentKeyTargetEnvelopeWire::to_json)
+        .collect();
     if computed_target_hash != expected_target_hash {
         return Err(SyncError::crypto(
             "document stale-heal targetHash disagrees with documentKekTargets",
@@ -130,8 +131,7 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
             successor_dek: &spec.new_dek,
         },
     )?;
-    let bridge_json = bridge.to_json();
-    let bridge_hash = compute_document_dek_bridge_hash(&bridge_json)?;
+    let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;
 
     let keyring = seal_document_dek_keyring(
         crypto,
@@ -142,29 +142,24 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
         &spec.new_dek,
         spec.prior_entries,
     )?;
-    let keyring_json = keyring.to_json();
-    let keyring_hash = compute_document_dek_keyring_hash(&keyring_json)?;
+    let (keyring_json, keyring_hash) = keyring.to_json_with_hash()?;
 
-    let signed_bundle = sign_document_content_key_bundle(
-        rng,
-        &crate::json_obj! {
-            "version": 1,
-            "documentId": &spec.document_id,
-            "organizationId": spec.organization_id,
-            "linkSetManifestHash": spec.link_set_manifest_hash,
-            "openingContainerManifestHashes": spec.opening_hashes,
-            "authorizingManifestHashes": spec.auth_hashes,
-            "contentKeyEpoch": spec.next_epoch,
-            "contentKeyCommitment": &spec.next_commitment,
-            "predecessorBridgeHash": bridge_hash,
-            "sealedKeyringHash": keyring_hash,
-            "signerUserId": &spec.author.signer_user_id,
-            "signerDeviceId": &spec.author.signer_device_id,
-            "signerKeyFingerprint": spec.author.signer_key_fingerprint(),
-            "signedAt": spec.signed_at,
-        },
-        &spec.author.signer_secret_key,
-    )?;
+    let signed_bundle = UnsignedDocumentContentKeyBundle {
+        document_id: DocumentId::new(&spec.document_id),
+        organization_id: OrganizationId::new(spec.organization_id),
+        link_set_manifest_hash: ManifestHash::new(spec.link_set_manifest_hash),
+        opening_container_manifest_hashes: &spec.opening_hashes,
+        authorizing_manifest_hashes: &spec.auth_hashes,
+        content_key_epoch: spec.next_epoch,
+        content_key_commitment: &spec.next_commitment,
+        predecessor_bridge_hash: Some(&bridge_hash),
+        sealed_keyring_hash: Some(&keyring_hash),
+        signer_user_id: &spec.author.signer_user_id,
+        signer_device_id: &spec.author.signer_device_id,
+        signer_key_fingerprint: &spec.author.signer_key_fingerprint(),
+        signed_at: spec.signed_at,
+    }
+    .sign(rng, &spec.author.signer_secret_key)?;
     let request_bundle = crate::json_obj! {
         "contentKeyCommitment": &spec.next_commitment,
         "contentKeyEpoch": spec.next_epoch,

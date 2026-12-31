@@ -178,6 +178,16 @@ impl ContainerKekKeyringWire {
             "sealed": &self.sealed,
         }
     }
+
+    /// Serializes this keyring to wire JSON and computes its canonical hash in one pass.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if normalization or hashing fails.
+    pub fn to_json_with_hash(&self) -> Result<(Value, String), SyncError> {
+        let json = self.to_json();
+        let hash = crate::sync::keys::crypto_wire::compute_container_kek_keyring_hash(&json)?;
+        Ok((json, hash))
+    }
 }
 
 /// One predecessor container KEK entry opened from a [`ContainerKekKeyringWire`].
