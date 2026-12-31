@@ -23,6 +23,7 @@ use crate::sync::attachments::{
     open_blob_v2_chunks,
 };
 use crate::sync::documents::document_link_set_load::VerifiedLinkSetDocument;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::hex_lower;
 use crate::sync::runner::executor_authz::build_attachment_document_authorization;
 use crate::sync::runner::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -145,7 +146,7 @@ where
         None
     } else {
         Some(VouchedUsers::compared_for_document(
-            raw_doc,
+            VerifiedDocumentHeadRef::from_verified(raw_doc),
             organization_id,
             &held,
             ports.exec.group_policies(),

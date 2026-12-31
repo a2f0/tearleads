@@ -24,6 +24,7 @@ use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use crate::sync::projections::{deletion, deletion_parse};
 use crate::sync::provenance::access_records as provenance;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
+use crate::sync::steps::repair::step_repair_parse::ContainerProjectionRef;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::root_founders::{Founders, refused_root};
 use crate::sync::trust::served_organization::{
@@ -225,9 +226,8 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
 /// opened, wrapped or rotated.
 ///
 /// # Errors
-/// Returns [`SyncError::RecipientBehind`] if nothing tells who founded the
-/// organization of a new root. A sync pass over the folder finds out. Returns
-/// another [`SyncError`] if verification or a comparison fails.
+/// Returns [`SyncError::RecipientBehind`] if nothing tells who founded the organization of a new
+/// root (a sync pass over the folder finds out), or another [`SyncError`] on failure.
 pub fn accept_container_projection<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: &Value,
@@ -239,7 +239,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     crate::sync::trust::vouched_users::accept_signed_container(
         storage,
         &Founders::known_to(author, false),
-        projection,
+        ContainerProjectionRef::from_wire(projection),
         signer_public_keys,
         group_policies,
         now_iso,

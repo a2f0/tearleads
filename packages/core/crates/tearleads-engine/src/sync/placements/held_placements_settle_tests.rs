@@ -31,6 +31,7 @@ use crate::sync::root_founders::Founders;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for,
 };
+use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire;
 use crate::sync::vouched_users::accept_signed_document;
 use crate::test_support::FixedClock;
 
@@ -49,7 +50,14 @@ fn accept_held(device: &mut Device, head: &Value) -> Result<(), SyncError> {
     let signers = signer_keys_for(&[&world.alice]);
     let founders = Founders::known_to(&world.alice.author, false);
     let (db, groups, now) = (&mut world.db, StringMap::new(), after(0));
-    accept_signed_document(db, &founders, head, &signers, &groups, &now)
+    accept_signed_document(
+        db,
+        &founders,
+        DocumentProjectionWire::from_wire(head),
+        &signers,
+        &groups,
+        &now,
+    )
 }
 
 fn verified(device: &mut Device, note: &Note) -> Vec<String> {

@@ -181,3 +181,57 @@ fn build_updated_doc_projection_carries_bundle_fields_and_updates_paths() {
         "th-next"
     );
 }
+
+#[test]
+fn build_updated_doc_projection_unlinks_and_formats_next_targets() {
+    let prev = sample_doc_projection();
+    let next_target = crate::sync::documents::document_stale_heal_parse::VerifiedDocWrapTarget {
+        id: "ctr-1".to_owned(),
+        manifest_hash: "mh-1".to_owned(),
+        key_epoch_id: "ke-1".to_owned(),
+        key_epoch: 1,
+        public_key: crate::sync::folders::folder_key_currency::FolderPublicKey::from_verified_path(
+            "pk-1", None,
+        ),
+    };
+    let rotated_bundle = json!({
+        "contentKeyEpoch": 4,
+        "targetHash": "th-unlink",
+        "sealedKeyring": { "iv": "kiv-new" },
+        "signedBundle": { "sig": "sb-new" },
+        "targets": [],
+    });
+    let unlinked = build_updated_doc_projection_raw(
+        &UpdatedDocProjectionInput {
+            document_id: DocumentId::new("doc-1"),
+            target_container_id: ContainerId::new("ctr-2"),
+            op: DocumentLinkSetOp::Unlink,
+            next_manifest_hash: ManifestHash::new("dm-3"),
+            next_targets: &[next_target],
+        },
+        &prev,
+        &sample_folder_path("ctr-2", "mh-2"),
+        &json!({ "manifestHash": "dm-3" }),
+        &rotated_bundle,
+    );
+    let auth_after = unlinked["authorizingContainerPaths"].as_array().unwrap();
+    assert_eq!(auth_after.len(), 1);
+    assert_eq!(auth_after[0]["path"][0]["state"]["containerId"], "ctr-1");
+    assert_eq!(
+        unlinked["contentKeyBundle"]["sealedKeyring"]["iv"],
+        "kiv-new"
+    );
+    assert_eq!(
+        unlinked["contentKeyBundle"]["signedBundle"]["sig"],
+        "sb-new"
+    );
+    assert_eq!(
+        unlinked["documentKekTargets"]["targets"],
+        json!([{
+            "containerId": "ctr-1",
+            "containerKeyEpochId": "ke-1",
+            "containerKeyEpoch": 1,
+            "containerManifestHash": "mh-1",
+        }])
+    );
+}

@@ -18,7 +18,9 @@ use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, build_verified_snapshot, verify_device_chain_links,
 };
 use crate::sync::device_chain::FetchedDeviceChainPages;
-use crate::sync::device_chain_step::{DeviceChainPager, same_chain_checkpoint};
+use crate::sync::device_chain_step::{
+    DeviceChainPageWire, DeviceChainPager, same_chain_checkpoint,
+};
 use crate::sync::verified_read::{
     MAX_VERIFIED_READ_RESTARTS, VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep,
     as_contradiction, take_read_response,
@@ -259,7 +261,7 @@ impl VerifiedReadStep for DeviceChainReadStep {
         }
         let resp = take_read_response(incoming)?;
         check_head_user(&resp, &self.user_id)?;
-        if !pager.add_page(&resp)? {
+        if !pager.add_page(DeviceChainPageWire::from_wire(&resp))? {
             let path = pager.path();
             self.pages = Some((checkpoint, pager));
             return Ok(VerifiedReadProgress::Get(path));

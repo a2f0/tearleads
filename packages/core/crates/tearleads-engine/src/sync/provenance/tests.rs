@@ -41,6 +41,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
 };
 use crate::sync::tests::sync_folder_deletion_helpers::sign_deletion;
+use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire;
 use crate::sync::trust::root_founders::Founders;
 use crate::sync::trust::served_organization_tests::fixtures::NOW;
 use crate::sync::trust::served_organization_tests::{
@@ -138,7 +139,15 @@ fn document_projection_refuses_to_persist_uncited_container_history_bundles() {
     let signers = signer_keys_for(&[&world.alice]);
     let groups = StringMap::new();
     let founders = Founders::known_to(&world.alice.author, false);
-    accept_signed_document(&mut world.db, &founders, &doc, &signers, &groups, NOW).unwrap();
+    accept_signed_document(
+        &mut world.db,
+        &founders,
+        DocumentProjectionWire::from_wire(&doc),
+        &signers,
+        &groups,
+        NOW,
+    )
+    .unwrap();
 
     let ctr_rows = list_container_verified_attribution(
         &mut world.db,

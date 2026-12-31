@@ -19,6 +19,8 @@ use crate::sync::trust::device_chain::{
     SyncUserDeviceChainParams, apply_advance_to_chain, fetch_device_chain_pages,
     verify_chain_extends_checkpoint, verify_chain_links,
 };
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
+use crate::sync::trust::parse::device_chain_parse::DeviceChainLinksWire;
 use crate::sync::trust::transparency_gate::{
     RootIdentityTransparencyCheck, TransparencyResponseWire, advance_concurrent_pin_retry,
     capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
@@ -118,7 +120,7 @@ where
         let pin = verify_user_identity_response_unpinned(
             client.api_origin(),
             user_id,
-            &resp,
+            UserIdentityResponseWire::from_wire(&resp),
             provenance,
             now_iso,
             expected,
@@ -142,7 +144,7 @@ where
         let (pin, verified_pop) = verify_user_identity_response_with_pop(
             client.api_origin(),
             user_id,
-            &resp,
+            UserIdentityResponseWire::from_wire(&resp),
             provenance,
             now_iso,
             expected,
@@ -235,7 +237,7 @@ where
         starting_chain: None,
         now_iso,
     };
-    let advance = verify_chain_links(&params, &pages.links)?;
+    let advance = verify_chain_links(&params, DeviceChainLinksWire::from_wire(&pages.links))?;
     let chain =
         apply_advance_to_chain(None, user_id, &root_signing_fp, &root_recovery_fp, &advance)?;
     let head_ver_i64 = i64::try_from(f64_to_u64(chain.head_version)?)

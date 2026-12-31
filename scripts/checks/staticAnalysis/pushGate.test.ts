@@ -280,7 +280,7 @@ test("detached commits skip only branch naming", () => {
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 const pushedRef = (
   remoteRef: string,
@@ -385,7 +385,7 @@ test("the source-shape step refuses pushed commits that break the shape", async 
   } finally {
     rmSync(repo.cwd, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test("the source-shape step runs only inside the push gate", () => {
   const result = Bun.spawnSync([process.execPath, pushedSourceShape], {

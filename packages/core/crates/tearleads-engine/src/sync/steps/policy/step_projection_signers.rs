@@ -25,6 +25,7 @@ use crate::sync::steps::policy::step_projection_codec::{VerifiedServedBatch, is_
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::held_people::{HeldPeople, StoredPeople};
+use crate::sync::trust::parse::trust_projection_parse::VerifiedSignedProjectionRef;
 use crate::sync::trust::vouched_users::{VouchedUsers, accept_served};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
@@ -76,11 +77,13 @@ pub(in crate::sync) fn accept_and_commit_projection<P: StepPorts>(
     let env = &deps.env;
     let (accepted, stored_policy, stored, signed_access) =
         run_sync_savepoint(deps.storage, "accept_signed", |tx| {
+            let primary =
+                VerifiedSignedProjectionRef::from_verified_served(projection, &verified.primary);
             let mut outcome = accept_served(
                 tx,
                 env,
                 &caller_user_id,
-                (target, projection),
+                (target, primary),
                 verified,
                 &held,
                 &merged_groups,

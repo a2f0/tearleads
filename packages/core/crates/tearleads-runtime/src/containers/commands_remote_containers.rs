@@ -16,7 +16,7 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, SyncError};
 use tearleads_engine::sync::{
-    ProjectionSignerWarmup, warm_missing_projection_device_signers_for_org,
+    ProjectionSignerWarmup, ProjectionWireSlice, warm_missing_projection_device_signers_for_org,
 };
 
 pub(crate) use crate::containers::commands_remote_containers_parse::{
@@ -192,7 +192,7 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
             only: None,
             now_iso,
         },
-        &[folder],
+        ProjectionWireSlice::from_refs(&[folder]),
         &mut signers,
         Some(&mut warmed_chains),
     )?;

@@ -1,6 +1,5 @@
 //! Resumable form of [`crate::sync::trust::auth::fetch_and_pin_verified_user_identity`].
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_org_observed_identity_pin,
@@ -8,7 +7,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::pqc::{
     ML_DSA87_PUBLIC_KEY_BYTES, ML_KEM1024_PUBLIC_KEY_BYTES, ml_kem1024_is_valid_public_key,
 };
@@ -21,14 +19,15 @@ use crate::sync::transport::verified_read::{
     VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, run_verified_read, take_read_response,
 };
 use crate::sync::trust::auth::{
-    ExpectedUserIdentityFingerprints, req_non_empty_str, verify_expected_identity_fingerprints,
+    ExpectedUserIdentityFingerprints, verify_expected_identity_fingerprints,
 };
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
 use crate::sync::trust::transparency_gate::{
     RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
     advance_concurrent_pin_retry, capture_global_transparency_request_with_tape,
     enforce_root_identity_transparency_with_tape,
 };
-use crate::sync::{SyncError, artifact_from_json, hex_lower, validate_path_segment};
+use crate::sync::{SyncError, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
 
 const ML_DSA_87_SUITE: &str = "ML-DSA-87";
@@ -37,41 +36,38 @@ const ML_KEM_1024_SUITE: &str = "ML-KEM-1024";
 pub(crate) fn verify_user_identity_response_with_pop(
     api_origin: &str,
     user_id: &str,
-    resp: &Value,
+    resp: UserIdentityResponseWire<'_>,
     provenance: IdentityPinProvenance,
     now_iso: &str,
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<(TrustedUserIdentityPin, VerifiedRootIdentityPop), SyncError> {
-    let resp_user_id = req_non_empty_str(resp, "userId")?;
+    let resp_user_id = resp.user_id()?;
     if resp_user_id != user_id {
         return Err(SyncError::Protocol(format!(
             "user-identity response userId mismatch: expected {user_id}, got {resp_user_id}"
         )));
     }
-    let signing_pk_b64 = req_non_empty_str(resp, "signingPublicKey")?;
-    let signing_fp = req_non_empty_str(resp, "signingKeyFingerprint")?;
-    let enc_pk_b64 = req_non_empty_str(resp, "encapsulationPublicKey")?;
-    let enc_fp = req_non_empty_str(resp, "encapsulationKeyFingerprint")?;
-    let signing_pk = decode_canonical_base64(&signing_pk_b64)
+    let keys = resp.parse_keys()?;
+    let signing_pk = decode_canonical_base64(keys.signing_pk_b64)
         .ok_or_else(|| SyncError::crypto("user signingPublicKey is not canonical base64"))?;
     if signing_pk.len() != ML_DSA87_PUBLIC_KEY_BYTES {
         return Err(SyncError::Crypto(format!(
             "user signingPublicKey must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"
         )));
     }
-    if hex_lower(&sha256_bytes(&signing_pk)) != signing_fp {
+    if hex_lower(&sha256_bytes(&signing_pk)) != keys.signing_fp {
         return Err(SyncError::crypto(
             "user signingKeyFingerprint does not match signingPublicKey",
         ));
     }
-    let enc_pk = decode_canonical_base64(&enc_pk_b64)
+    let enc_pk = decode_canonical_base64(keys.enc_pk_b64)
         .ok_or_else(|| SyncError::crypto("user encapsulationPublicKey is not canonical base64"))?;
     if enc_pk.len() != ML_KEM1024_PUBLIC_KEY_BYTES || !ml_kem1024_is_valid_public_key(&enc_pk) {
         return Err(SyncError::crypto(
             "user encapsulationPublicKey is not a valid ML-KEM-1024 public key",
         ));
     }
-    if hex_lower(&sha256_bytes(&enc_pk)) != enc_fp {
+    if hex_lower(&sha256_bytes(&enc_pk)) != keys.enc_fp {
         return Err(SyncError::crypto(
             "user encapsulationKeyFingerprint does not match encapsulationPublicKey",
         ));
@@ -80,9 +76,9 @@ pub(crate) fn verify_user_identity_response_with_pop(
         api_origin,
         user_id,
         &signing_pk,
-        &signing_fp,
+        keys.signing_fp,
         &enc_pk,
-        &enc_fp,
+        keys.enc_fp,
         expected,
     )?;
     let verified_pop =
@@ -93,11 +89,11 @@ pub(crate) fn verify_user_identity_response_with_pop(
             user_id: user_id.to_owned(),
             format_version: 1,
             signing_suite: ML_DSA_87_SUITE.to_owned(),
-            signing_public_key: signing_pk_b64,
-            signing_key_fingerprint: signing_fp,
+            signing_public_key: keys.signing_pk_b64.to_owned(),
+            signing_key_fingerprint: keys.signing_fp.to_owned(),
             encapsulation_suite: ML_KEM_1024_SUITE.to_owned(),
-            encapsulation_public_key: enc_pk_b64,
-            encapsulation_key_fingerprint: enc_fp,
+            encapsulation_public_key: keys.enc_pk_b64.to_owned(),
+            encapsulation_key_fingerprint: keys.enc_fp.to_owned(),
             first_seen_at: now_iso.to_owned(),
             provenance,
         },
@@ -117,21 +113,9 @@ pub(in crate::sync) fn verify_required_root_identity_pop(
     user_id: &str,
     signing_pk: &[u8],
     enc_pk: &[u8],
-    resp: &Value,
+    resp: UserIdentityResponseWire<'_>,
 ) -> Result<VerifiedRootIdentityPop, SyncError> {
-    let Some(pop_val) = resp.get("rootIdentityPop") else {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::MissingDependency,
-            "user-identity response missing required rootIdentityPop",
-        )));
-    };
-    if !pop_val.is_object() {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            "user-identity rootIdentityPop must be a canonical JSON object",
-        )));
-    }
-    let canonical = artifact_from_json(pop_val)?;
+    let canonical = resp.root_identity_pop_artifact()?;
     let verified = verify_root_identity_pop(
         &canonical.json,
         signing_pk,
@@ -268,7 +252,7 @@ impl UserIdentityReadStep {
         &self,
         api_origin: &str,
         now_iso: &str,
-        resp: &Value,
+        resp: UserIdentityResponseWire<'_>,
     ) -> Result<
         (
             TrustedUserIdentityPin,
@@ -322,7 +306,11 @@ impl VerifiedReadStep for UserIdentityReadStep {
             UserIdentityReadPhase::Idle => self.prepare_request(storage, tape, 0),
             UserIdentityReadPhase::AwaitPlain => {
                 let resp = take_read_response(incoming)?;
-                let (pin, _) = self.verify_response(api_origin, now_iso, &resp)?;
+                let (pin, _) = self.verify_response(
+                    api_origin,
+                    now_iso,
+                    UserIdentityResponseWire::from_wire(&resp),
+                )?;
                 Ok(VerifiedReadProgress::Done(self.store_pin(storage, &pin)?))
             }
             UserIdentityReadPhase::AwaitProof {
@@ -331,7 +319,11 @@ impl VerifiedReadStep for UserIdentityReadStep {
                 ..
             } => {
                 let resp = take_read_response(incoming)?;
-                let (pin, verified_pop) = self.verify_response(api_origin, now_iso, &resp)?;
+                let (pin, verified_pop) = self.verify_response(
+                    api_origin,
+                    now_iso,
+                    UserIdentityResponseWire::from_wire(&resp),
+                )?;
                 let manifest = self.transparency_manifest.as_ref().ok_or_else(|| {
                     SyncError::protocol("user-identity proof phase missing manifest")
                 })?;

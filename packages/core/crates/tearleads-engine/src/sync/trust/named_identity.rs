@@ -9,7 +9,6 @@
 //! shared it has signed. Only devices that have had this state are the person's. That
 //! holds for an identity that was stored earlier as well.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::identity_pins::{
@@ -34,6 +33,7 @@ use crate::sync::trust::device_chain::{
     FetchedDeviceChainPages, PreparedDeviceChainSync, SyncUserDeviceChainParams,
     SyncedUserDeviceChain, verify_device_chain_pages,
 };
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::trust::vouched_users::VouchedUsers;
 use crate::sync::{SyncError, WriterKeyMap, hex_lower};
@@ -62,7 +62,7 @@ impl UnstoredIdentity {
         api_origin: &str,
         organization_id: Option<String>,
         user_id: &str,
-        response: &Value,
+        response: UserIdentityResponseWire<'_>,
         now_iso: &str,
     ) -> Result<Self, SyncError> {
         let pin = verify_user_identity_response_unpinned(
@@ -292,18 +292,6 @@ pub(in crate::sync) fn root_signers(user_id: &str, root_signing_pk: &[u8]) -> Wr
             (id, root_signing_pk.to_vec())
         })
         .collect()
-}
-
-/// The state of `user_id`'s devices that the folder of `projection` names. A verified
-/// folder names one for everybody it is shared with directly.
-pub(in crate::sync) fn named_devices<'p>(projection: &'p Value, user_id: &str) -> Option<&'p str> {
-    let folder = projection.get("path")?.as_array()?.last()?;
-    let heads = folder
-        .pointer("/state/referencedUserDeviceHeads")?
-        .as_array()?;
-    let is_theirs = |head: &&Value| head.get("userId").and_then(Value::as_str) == Some(user_id);
-    let head = heads.iter().find(is_theirs)?;
-    head.get("userDeviceStateHash")?.as_str()
 }
 
 /// Whether `histories` has the devices of `user_id` and they have had every state that

@@ -23,8 +23,11 @@ use super::policy_signer_identities::{
     add_device_signers, authorizing_projection, device_signed_users, knows_signer,
     pinned_chain_target, push_signer,
 };
-use crate::sync::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_response_with_pop};
-use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep};
+use crate::sync::auth::{
+    ExpectedUserIdentityFingerprints, UserIdentityResponseWire,
+    verify_user_identity_response_with_pop,
+};
+use crate::sync::device_chain_step::{DeviceChainPageWire, DeviceChainPager, DeviceChainSyncStep};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::transparency_gate::{
@@ -226,7 +229,7 @@ impl SignerWarmup {
                 api_origin,
                 Some(self.organization_id.clone()),
                 &user_id,
-                &body,
+                UserIdentityResponseWire::from_wire(&body),
                 now_iso,
             )?,
             HeldIdentityGate::Enforced {
@@ -237,7 +240,7 @@ impl SignerWarmup {
                 let (pin, verified_pop) = verify_user_identity_response_with_pop(
                     api_origin,
                     &user_id,
-                    &body,
+                    UserIdentityResponseWire::from_wire(&body),
                     IdentityPinProvenance::Observed,
                     now_iso,
                     ExpectedUserIdentityFingerprints::default(),
@@ -359,7 +362,7 @@ impl SignerWarmup {
                     mut pager,
                 }) => {
                     let is_last = match take_read_response(incoming.take()) {
-                        Ok(body) => pager.add_page(&body)?,
+                        Ok(body) => pager.add_page(DeviceChainPageWire::from_wire(&body))?,
                         Err(SyncError::HttpStatus(http))
                             if http.status == 404 && pager.is_at_first_page() =>
                         {
