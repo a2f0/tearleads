@@ -424,15 +424,17 @@ fn frozen_initial_seed_and_hydrate_local_hold_skip_work_without_network() {
 
     settle_committed_initial_seed_update(
         &mut db,
-        "note",
-        "loc-seed",
-        "doc-seed",
-        "seed-u1",
-        &vv,
-        Some("lsn-1"),
-        None,
-        true,
-        SEC_ENV.now_iso,
+        &crate::sync::documents::document_push_seed::CommittedSeedSettlement {
+            app_kind: "note",
+            local_id: "loc-seed",
+            document_id: crate::sync::ids::DocumentId::new("doc-seed"),
+            seed_update_id: "seed-u1",
+            frontier_vv: &vv,
+            commit_lsn: Some("lsn-1"),
+            attribution: None,
+            record_own_peers: true,
+            now_iso: SEC_ENV.now_iso,
+        },
     )
     .unwrap();
     assert_eq!(

@@ -35,6 +35,14 @@ use view::{
     show_document_access, verify_projection_summary_fields,
 };
 
+struct WarmAttachmentSignersState {
+    doc_projection: Value,
+    summary: VerifiedProjectionSummary,
+    org_id: String,
+    bindings: Vec<BlobAttachmentSummaryWire>,
+    warmup: PeerChainWarmupStep,
+}
+
 enum DocumentAccessPhase {
     FetchProjection {
         fetch: FetchVerifiedProjectionStep,
@@ -43,13 +51,7 @@ enum DocumentAccessPhase {
         doc_projection: Value,
         summary: VerifiedProjectionSummary,
     },
-    WarmAttachmentSigners {
-        doc_projection: Value,
-        summary: VerifiedProjectionSummary,
-        org_id: String,
-        bindings: Vec<BlobAttachmentSummaryWire>,
-        warmup: PeerChainWarmupStep,
-    },
+    WarmAttachmentSigners(WarmAttachmentSignersState),
     Done,
 }
 
@@ -119,21 +121,9 @@ impl ReadDocumentAccessStepMachine {
                 doc_projection,
                 summary,
             } => self.step_fetch_attachments(deps, doc_projection, summary, incoming),
-            DocumentAccessPhase::WarmAttachmentSigners {
-                doc_projection,
-                summary,
-                org_id,
-                bindings,
-                warmup,
-            } => self.step_warm_signers(
-                deps,
-                doc_projection,
-                summary,
-                org_id,
-                bindings,
-                warmup,
-                incoming,
-            ),
+            DocumentAccessPhase::WarmAttachmentSigners(state) => {
+                self.step_warm_signers(deps, state, incoming)
+            }
             DocumentAccessPhase::Done => Err(SyncError::protocol(
                 "ReadDocumentAccessStepMachine stepped after completion",
             )),
@@ -278,51 +268,42 @@ impl ReadDocumentAccessStepMachine {
                 .holding();
         self.step_warm_signers(
             deps,
-            doc_projection,
-            summary,
-            org_id,
-            bindings,
-            warmup,
+            WarmAttachmentSignersState {
+                doc_projection,
+                summary,
+                org_id,
+                bindings,
+                warmup,
+            },
             None,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn step_warm_signers<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: Value,
-        summary: VerifiedProjectionSummary,
-        org_id: String,
-        bindings: Vec<BlobAttachmentSummaryWire>,
-        mut warmup: PeerChainWarmupStep,
+        mut state: WarmAttachmentSignersState,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
-        match warmup.step(deps, incoming, &mut self.warmed_users) {
+        match state.warmup.step(deps, incoming, &mut self.warmed_users) {
             Ok(SyncStepProgress::NeedHttp(req)) => {
-                self.phase = DocumentAccessPhase::WarmAttachmentSigners {
-                    doc_projection,
-                    summary,
-                    org_id,
-                    bindings,
-                    warmup,
-                };
+                self.phase = DocumentAccessPhase::WarmAttachmentSigners(state);
                 Ok(SyncStepProgress::NeedHttp(req))
             }
             Ok(SyncStepProgress::Done(())) => {
-                let held = warmup.take_held();
+                let held = state.warmup.take_held();
                 self.verify_bindings_and_finish(
                     deps,
-                    &doc_projection,
-                    &summary,
-                    &org_id,
-                    &bindings,
+                    &state.doc_projection,
+                    &state.summary,
+                    &state.org_id,
+                    &state.bindings,
                     held,
                 )
             }
             Err(err) => {
                 if is_keying_incident(&err) {
-                    self.record_attachment_incident(deps, &org_id, &err);
+                    self.record_attachment_incident(deps, &state.org_id, &err);
                 }
                 Err(err)
             }

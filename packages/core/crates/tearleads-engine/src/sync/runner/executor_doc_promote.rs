@@ -262,18 +262,17 @@ fn finalize_promoted_local_document<S: StoragePort + ?Sized, R: RngPort + ?Sized
             .verified_transparency_coords()
             .get_for_doc_epoch(&prepared.plan.document_id, 1);
         let seed_attr = s.to_committed_attribution(&create_ack.created_at, coords);
-        settle_committed_initial_seed_update(
-            storage,
-            doc_spec.app_kind,
-            doc_spec.local_id,
-            &prepared.plan.document_id,
-            &s.update_id,
-            &s.frontier_vv,
-            create_ack.seed_commit_lsn.as_deref(),
-            Some(&seed_attr),
-            !s.recovery_republish,
-            doc_spec.now_iso,
-        )?;
+        let settlement =
+            crate::sync::documents::document_push_seed::CommittedSeedSettlement::for_seed(
+                doc_spec.app_kind,
+                doc_spec.local_id,
+                crate::sync::ids::DocumentId::new(&prepared.plan.document_id),
+                s,
+                create_ack.seed_commit_lsn.as_deref(),
+                Some(&seed_attr),
+                doc_spec.now_iso,
+            );
+        settle_committed_initial_seed_update(storage, &settlement)?;
     }
     if committed_doc_id.as_deref() == Some(prepared.plan.document_id.as_str())
         && let Some(primed) =

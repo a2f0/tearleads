@@ -405,41 +405,39 @@ impl DocumentWriteAuthorizationEvidence {
     /// `chains = [[0]]`, `authorizing_container_paths = [0, 1]`).
     #[cfg(test)]
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
-    pub fn single_direct_container(
-        document_id: &str,
-        organization_id: &str,
-        document_manifest_hash: &str,
-        document_target_hash: &str,
-        container_id: &str,
-        container_manifest_hash: &str,
+    pub(crate) fn single_direct_container(
+        spec: &super::document_sync_wire::DirectContainerAuthFixture<'_>,
         direct_grants: &[Value],
-        historical: bool,
     ) -> Self {
+        let (doc_id, org_id, ctr_id) = (
+            spec.document_id.as_str(),
+            spec.organization_id.as_str(),
+            spec.container_id.as_str(),
+        );
         Self {
             document_manifest: serde_json::json!({
-                "manifestHash": document_manifest_hash,
+                "manifestHash": spec.document_manifest_hash,
                 "state": {
-                    "documentId": document_id,
-                    "organizationId": organization_id,
+                    "documentId": doc_id,
+                    "organizationId": org_id,
                     "epoch": 1,
-                    "linkedContainerIds": [container_id],
+                    "linkedContainerIds": [ctr_id],
                 },
             }),
             document_kek_targets: serde_json::json!({
-                "documentId": document_id,
-                "linkSetManifestHash": document_manifest_hash,
-                "documentKeyTargetHash": document_target_hash,
+                "documentId": doc_id,
+                "linkSetManifestHash": spec.document_manifest_hash,
+                "documentKeyTargetHash": spec.document_target_hash,
                 "targets": [{
-                    "containerId": container_id,
-                    "containerManifestHash": container_manifest_hash,
+                    "containerId": ctr_id,
+                    "containerManifestHash": spec.container_manifest_hash,
                 }],
             }),
             containers: vec![serde_json::json!({
-                "manifestHash": container_manifest_hash,
+                "manifestHash": spec.container_manifest_hash,
                 "state": {
-                    "containerId": container_id,
-                    "organizationId": organization_id,
+                    "containerId": ctr_id,
+                    "organizationId": org_id,
                     "parentContainerId": Value::Null,
                     "parentManifestHash": Value::Null,
                     "systemSlot": Value::Null,
@@ -450,7 +448,7 @@ impl DocumentWriteAuthorizationEvidence {
             chains: vec![vec![0]],
             authorizing_container_paths: vec![0, 1],
             principal_policies: None,
-            historical,
+            historical: spec.historical,
             floor_manifest_hashes: Vec::new(),
             container_event_dependencies: tearleads_core::canonical::StringMap::new(),
         }

@@ -21,25 +21,25 @@ use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::document_relink_intent::request_revalidation_for_unreconciled_parked_move;
 
 use crate::sync::SyncError;
-use crate::sync::attachments::{BlobAttachmentSummaryWire, unwrap_blob_content_key_from_targets};
 use crate::sync::crawl::cancelled_moves::{placement_needs_fresh_head, settle_cancelled_placement};
 use crate::sync::crawl::refuted_roles::{
     capture_destination_roles, check_captured_destination_role,
 };
 use crate::sync::documents::document_link_set::attachments::LinkedAttachments;
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
-use crate::sync::documents::document_link_set_blobs::wrap_missing_blob_targets;
+use crate::sync::documents::document_link_set_blobs::{
+    BlobRewrapState, BlobRewrapTarget, find_retained_blob_target, wrap_missing_blob_targets,
+};
 use crate::sync::documents::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
 use crate::sync::mutations::wire_types::classify_parkable_move_error;
 use crate::sync::placements::held_placements::decide_places_by_head;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
 use crate::sync::runner::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use crate::sync::runner::executor_doc_purge::store_links_of_head;
 use crate::sync::steps::policy::step_projection_checkpoints::document_manifest_is_current;
-use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::transport::manifest_epoch::ManifestEpoch;
 
 pub(in crate::sync) fn target_wrap_from_container_projection(
@@ -83,16 +83,10 @@ pub(in crate::sync) fn target_wrap_from_container_projection(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn prepare_blob_rewraps<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    caller_keys: &crate::sync::mutations::wraps::CallerUnwrapKeys,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    target: BlobRewrapTarget<'_>,
     doc_proj: &Value,
-    document_id: &str,
-    organization_id: &str,
     current_linked: &[String],
     next_targets: &[VerifiedDocWrapTarget],
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
@@ -105,6 +99,7 @@ where
     C: tearleads_client::ports::BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let document_id = target.document_id.as_str();
     let LinkedAttachments { bound, proven } = attachments;
     let mut by_blob: tearleads_core::canonical::StringMap<(u32, Vec<Value>)> =
         tearleads_core::canonical::StringMap::new();
@@ -143,21 +138,19 @@ where
         // `wrap_missing_blob_targets`, which runs `ProvenKeys::check` against
         // the signed ciphertext and cross-checks `retained_key`.
         if !missing_targets.is_empty() {
-            let wrapped = wrap_missing_blob_targets(
-                storage,
-                client,
-                crypto,
-                rng,
-                caller_keys,
-                doc_proj,
-                document_id,
-                organization_id,
-                attachment,
+            let mut state = BlobRewrapState {
                 proven,
+                collected_keks,
+                hydrated_history: &mut hydrated_history,
+            };
+            let wrapped = wrap_missing_blob_targets(
+                ports,
+                target,
+                doc_proj,
+                attachment,
                 &missing_targets,
                 retained_key.as_ref(),
-                collected_keks,
-                &mut hydrated_history,
+                &mut state,
             )?;
             target_envelopes.extend(wrapped);
         }
@@ -184,83 +177,6 @@ where
             })
         })
         .collect())
-}
-
-struct RetainedBlobTarget {
-    envelope: Value,
-    unwrapped: Option<Zeroizing<[u8; 32]>>,
-}
-
-fn find_retained_blob_target(
-    binding: &BlobAttachmentSummaryWire,
-    document_id: &str,
-    target: &VerifiedDocWrapTarget,
-    collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<Option<RetainedBlobTarget>, SyncError> {
-    let matches_target = |cand: &Value| {
-        cand.get("bindingId").and_then(Value::as_str) == Some(binding.binding_id.as_str())
-            && cand.get("documentId").and_then(Value::as_str) == Some(document_id)
-            && cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
-            && cand.get("containerKeyEpochId").and_then(Value::as_str)
-                == Some(target.key_epoch_id.as_str())
-    };
-    // Only retain targets committed in the verified `blobKekTargets` projection.
-    let anchored = binding
-        .blob_kek_targets
-        .get("targets")
-        .and_then(Value::as_array)
-        .is_some_and(|arr| arr.iter().any(matches_target));
-    if !anchored {
-        return Ok(None);
-    }
-    let Some(arr) = binding
-        .content_key_bundle
-        .get("targets")
-        .and_then(Value::as_array)
-    else {
-        return Ok(None);
-    };
-    let mut matched: Option<&Value> = None;
-    for cand in arr.iter().filter(|cand| matches_target(cand)) {
-        if matched.is_some() {
-            return Err(SyncError::crypto(
-                "duplicate attachment content-key target envelope",
-            ));
-        }
-        matched = Some(cand);
-    }
-    let Some(cand) = matched else {
-        return Ok(None);
-    };
-    let unwrapped = if collected_keks.contains_key(&target.key_epoch_id) {
-        let parsed =
-            crate::sync::attachments::parse_blob_wrapped_key_targets(std::slice::from_ref(cand));
-        Some(unwrap_blob_content_key_from_targets(
-            crate::sync::ids::BlobId::new(&binding.blob_id),
-            binding.content_key_epoch,
-            &binding.binding_id,
-            crate::sync::ids::DocumentId::new(document_id),
-            &parsed,
-            collected_keks,
-        )?)
-    } else {
-        None
-    };
-    let mut cloned = cand.clone();
-    if let Some(obj) = cloned.as_object_mut() {
-        obj.insert(
-            "containerManifestHash".to_owned(),
-            Value::String(target.manifest_hash.clone()),
-        );
-        obj.insert(
-            "containerKeyEpoch".to_owned(),
-            Value::from(target.key_epoch),
-        );
-    }
-    Ok(Some(RetainedBlobTarget {
-        envelope: cloned,
-        unwrapped,
-    }))
 }
 
 pub(in crate::sync) fn carry_existing_doc_target_envelope(
@@ -307,14 +223,8 @@ pub(in crate::sync) fn persist_link_set_local_ack<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
-#[allow(clippy::too_many_arguments)]
 pub fn replay_document_placement_intent<S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,
     now_iso: &str,
 ) -> Result<bool, SyncError>
@@ -325,11 +235,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
+    let targets = list_intent_link_targets(ports.storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
     if placement_needs_fresh_head(intent, &targets) {
-        exec.remove_verified_doc_projection(&intent.subject_id);
+        ports
+            .exec
+            .remove_verified_doc_projection(&intent.subject_id);
     }
     let folders = |wanted: bool| {
         let matching = targets.iter().filter(|t| t.operation.is_wanted() == wanted);
@@ -349,62 +261,51 @@ where
     if links.is_empty() {
         unlinks.remove(&intent.target_container_id);
     }
-    let chosen_roles = capture_destination_roles(storage, &links)?;
-    match leave_foreign_document_before_move(exec, storage, rng, client, held, intent, now_iso) {
+    let chosen_roles = capture_destination_roles(ports.storage, &links)?;
+    match leave_foreign_document_before_move(
+        ports.exec,
+        ports.storage,
+        ports.rng,
+        ports.client,
+        ports.held,
+        intent,
+        now_iso,
+    ) {
         Ok(false) => {}
         Ok(true) => return Ok(true),
-        Err(e) => return settle_or_propagate_placement_error(exec, storage, intent, e, now_iso),
+        Err(e) => {
+            return settle_or_propagate_placement_error(
+                ports.exec,
+                ports.storage,
+                intent,
+                e,
+                now_iso,
+            );
+        }
     }
     if is_cancelled(intent) {
-        return settle_cancelled_placement(exec, storage, client, held, intent, now_iso);
-    }
-
-    let mut latest_linked: Option<Vec<String>> = None;
-    for cid in &links {
-        if let Err(err) = check_captured_destination_role(storage, &chosen_roles, cid) {
-            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
-        }
-        match mutate_document_link_set(
-            exec,
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            &intent.subject_id,
-            cid,
-            DocumentLinkSetOp::Link,
+        return settle_cancelled_placement(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.held,
+            intent,
             now_iso,
-        ) {
-            Ok(out) => latest_linked = Some(out.linked_container_ids),
-            Err(err) => {
-                return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
-            }
-        }
+        );
     }
-    if intent.replace_linked_containers
-        && let Some(ref current) = latest_linked
+    if let Err(err) =
+        apply_placement_link_set_ops(ports, intent, &links, &mut unlinks, &chosen_roles, now_iso)
     {
-        unlinks.extend(current.iter().filter(|cid| !links.contains(cid)).cloned());
-    }
-    for cid in unlinks.difference(&links) {
-        if let Err(err) = mutate_document_link_set(
-            exec,
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            &intent.subject_id,
-            cid,
-            DocumentLinkSetOp::Unlink,
+        return settle_or_propagate_placement_error(
+            ports.exec,
+            ports.storage,
+            intent,
+            err,
             now_iso,
-        ) {
-            return settle_or_propagate_placement_error(exec, storage, intent, err, now_iso);
-        }
+        );
     }
 
-    let settled = run_in_savepoint(storage, "settle_document_placement", |tx| {
+    let settled = run_in_savepoint(ports.storage, "settle_document_placement", |tx| {
         let deleted = delete_local_intent_cas(
             tx,
             LocalIntentLane::DocumentPlacement,
@@ -418,6 +319,61 @@ where
         Ok(deleted)
     })?;
     Ok(settled)
+}
+
+#[inline]
+fn apply_placement_link_set_ops<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+    intent: &LocalIntentRecord,
+    links: &StringSet,
+    unlinks: &mut StringSet,
+    chosen_roles: &[(String, String)],
+    now_iso: &str,
+) -> Result<(), SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut latest_linked: Option<Vec<String>> = None;
+    for cid in links {
+        check_captured_destination_role(ports.storage, chosen_roles, cid)?;
+        let out = mutate_document_link_set(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            &intent.subject_id,
+            cid,
+            DocumentLinkSetOp::Link,
+            now_iso,
+        )?;
+        latest_linked = Some(out.linked_container_ids);
+    }
+    if intent.replace_linked_containers
+        && let Some(ref current) = latest_linked
+    {
+        unlinks.extend(current.iter().filter(|cid| !links.contains(cid)).cloned());
+    }
+    for cid in unlinks.difference(links) {
+        let _ = mutate_document_link_set(
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
+            &intent.subject_id,
+            cid,
+            DocumentLinkSetOp::Unlink,
+            now_iso,
+        )?;
+    }
+    Ok(())
 }
 
 pub(in crate::sync) fn settle_or_propagate_placement_error<S: StoragePort + ?Sized>(

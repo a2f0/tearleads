@@ -364,9 +364,11 @@ pub(in crate::sync) fn try_judge_and_apply_pulled_document_page_in_window<
     );
     let opened_window = open_pull_read_window_if_needed(
         storage,
-        input.app_kind,
-        input.local_id,
-        &response.document_id,
+        crate::sync::documents::document_loro_isolation::LoroDocScope::new(
+            input.app_kind,
+            input.local_id,
+            crate::sync::ids::DocumentId::new(&response.document_id),
+        ),
         window,
         &response.updates,
         &known_final_voids,

@@ -244,17 +244,18 @@ fn send_move(
     let lane = LocalIntentLane::DocumentPlacement;
     let waiting = get_local_intent(db, lane, &note.id).unwrap().unwrap();
     let mut http = DynamicMockHttp::new(answer);
-    replay_document_placement_intent(
-        &mut device.lane,
-        db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(3),
-        &mut HeldProjectionCitations::default(),
-        &waiting,
-        &after(1),
-    )
-    .unwrap()
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut rng = SplitMixRng(3);
+    let mut held = HeldProjectionCitations::default();
+    let mut ports = crate::sync::MutationPorts {
+        exec: &mut device.lane,
+        storage: db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
+    replay_document_placement_intent(&mut ports, &waiting, &after(1)).unwrap()
 }
 
 /// The move waited for the second factor, and a listing had a tombstone meanwhile. The

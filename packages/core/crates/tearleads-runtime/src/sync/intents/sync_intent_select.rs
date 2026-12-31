@@ -275,16 +275,15 @@ where
                 Ok(encode_move_replay_outcome(out))
             }
             LocalIntentLane::DocumentPlacement => {
-                let settled = replay_document_placement_intent(
-                    self.exec,
-                    self.tx,
-                    self.client,
-                    &PureRustBulkCrypto,
-                    self.rng,
-                    self.held,
-                    intent,
-                    self.now_iso,
-                )?;
+                let mut ports = tearleads_engine::sync::MutationPorts {
+                    exec: self.exec,
+                    storage: self.tx,
+                    client: self.client,
+                    crypto: &PureRustBulkCrypto,
+                    rng: self.rng,
+                    held: self.held,
+                };
+                let settled = replay_document_placement_intent(&mut ports, intent, self.now_iso)?;
                 Ok(json_obj! { "outcome": if settled { "settled" } else { "parked" } })
             }
         }
