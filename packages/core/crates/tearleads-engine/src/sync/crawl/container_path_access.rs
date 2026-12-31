@@ -29,6 +29,7 @@ use crate::sync::{SyncError, artifact_from_json, artifact_undefined};
 /// `tearleads-core`'s canonical `container_path_access` resolver (identical to
 /// `@tearleads/crypto` / TS SDK), checking both direct user grants and
 /// referenced group principal policies and requiring at least `write`.
+#[inline(never)]
 pub(in crate::sync) fn resolve_verified_container_write_access_level(
     ctr_proj: VerifiedContainerProjectionRef<'_>,
     user_id: &str,
@@ -95,7 +96,6 @@ pub(in crate::sync) fn container_path_effective_levels(
     }
     let path_evidence =
         build_current_group_path_evidence(path.as_slice(), user_id, None, group_policies.values())?;
-    let ids = path.container_ids();
     let path_art = artifact_from_json(&Value::Array(path_evidence))?;
     let user_art = artifact_from_json(&Value::String(user_id.to_owned()))?;
     let per_entry = read_artifacts(
@@ -114,17 +114,17 @@ pub(in crate::sync) fn container_path_effective_levels(
         },
     )??;
     let mut running: Option<&'static str> = None;
-    let mut resolved = Vec::with_capacity(ids.len());
-    for (id_opt, entry_level) in ids.into_iter().zip(per_entry) {
+    let mut resolved = Vec::with_capacity(per_entry.len());
+    for (idx, entry_level) in per_entry.into_iter().enumerate() {
         let direct = entry_level.as_deref().map(normalize_effective_access_level);
         if let Some(level) = direct
             && running.is_none_or(|cur| access_level_rank(level) > access_level_rank(cur))
         {
             running = Some(level);
         }
-        if let (Some(container_id), Some(effective)) = (id_opt, running) {
+        if let (Some(container_id), Some(effective)) = (path.container_id_at(idx), running) {
             resolved.push(SignedPathAccess {
-                container_id,
+                container_id: container_id.to_owned(),
                 effective,
                 direct: SignedDirectAccess::from_option(direct),
             });
@@ -136,6 +136,7 @@ pub(in crate::sync) fn container_path_effective_levels(
 /// Computes and persists the caller's verified `effective_access_level` along
 /// every accessible node of a verified signed container `path`, waking any
 /// parked refused folder moves whose verified access was restored.
+#[inline(never)]
 pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     path: VerifiedContainerPathSlice<'_>,
@@ -168,6 +169,7 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
 /// Persists verified caller access levels for all readable signed container
 /// paths in an already-verified (or locally acknowledged) container or document
 /// writer projection.
+#[inline(never)]
 pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>(
     storage: &mut S,
     projection: VerifiedAccessProjectionRef<'_>,

@@ -13,7 +13,7 @@ use crate::sync::SyncError;
 use crate::sync::crawl::places::cited_paths_parse::{
     CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
     CitedContainerHeadsByIdRef, CitedContainerPathSlice, CitedDocumentBundleRef,
-    CitedDocumentBundleSlice, CitedDocumentBundlesRef,
+    CitedDocumentBundleSlice, CitedDocumentBundlesRef, CitedDocumentChain,
 };
 use crate::sync::mutations::projection_verify::MAX_HISTORY_CHAIN_STEPS;
 
@@ -37,6 +37,7 @@ pub(crate) struct CitedPathFloors<'a> {
 /// Returns `true` iff `head` equals `floor` or descends from `floor` through
 /// verified `state.previousManifestHash` links in `entries_by_hash`
 /// (`descendsFrom` in `containerAncestorCitations.ts`).
+#[inline(never)]
 #[must_use]
 pub(crate) fn descends_from(
     entries_by_hash: CitedContainerEntriesRef<'_, '_>,
@@ -74,6 +75,7 @@ pub(crate) fn descends_from(
 /// Enforces `assertContainerHeadsDescendFromFloors` (`documentDependencyPaths.ts`):
 /// every cited container head must descend from both `floor_by_container_id`
 /// and every manifest in `floor_manifest_hashes`.
+#[inline(never)]
 pub(in crate::sync) fn assert_container_heads_descend_from_floors(
     cited_by_container_id: CitedContainerHeadsByIdRef<'_, '_>,
     entries_by_hash: CitedContainerEntriesRef<'_, '_>,
@@ -141,7 +143,10 @@ pub(in crate::sync) fn assert_cited_ancestors_do_not_regress(
         .and_then(|mh| container_event_deps.and_then(|m| m.get(mh)))
         .map_or(&[], Vec::as_slice);
 
-    for (idx, ancestor) in path.iter().take(path.len().saturating_sub(1)).enumerate() {
+    for idx in 0..path.len().saturating_sub(1) {
+        let Some(ancestor) = path.get(idx) else {
+            continue;
+        };
         let Some(anc_cid) = ancestor.container_id() else {
             continue;
         };
@@ -207,6 +212,7 @@ fn verified_cited_head<'a>(
 /// # Errors
 /// Returns [`SyncError::Keying`] (`MissingDependency`) if a non-null
 /// predecessor hash is missing from `doc_by_hash`.
+#[inline(never)]
 pub(crate) fn collect_document_manifest_floor_hashes(
     head: CitedDocumentBundleRef<'_>,
     doc_by_hash: CitedDocumentBundlesRef<'_, '_>,
@@ -218,9 +224,7 @@ pub(crate) fn collect_document_manifest_floor_hashes(
         if !visited.insert(mh.to_owned()) || visited.len() >= MAX_LINEAGE_STEPS {
             break;
         }
-        for dep in current.dependency_manifest_hashes() {
-            let _ = floors.insert(dep.to_owned());
-        }
+        current.insert_dependency_hashes(&mut floors);
         let Some(prev_mh) = current.previous_manifest_hash_state_first() else {
             break;
         };
@@ -242,14 +246,7 @@ pub(crate) fn collect_document_manifest_floor_hashes(
 pub(crate) fn collect_container_event_dependencies(
     ctr_by_hash: CitedContainerBundlesWireRef<'_, '_>,
 ) -> StringMap<Vec<String>> {
-    let mut out = StringMap::new();
-    for (mh, bundle) in ctr_by_hash.iter() {
-        let hashes = bundle.event_dependency_manifest_hashes();
-        if !hashes.is_empty() {
-            let _ = out.insert(mh.to_owned(), hashes);
-        }
-    }
-    out
+    ctr_by_hash.collect_event_dependencies()
 }
 
 /// Orders `head` and `history` from genesis (`previousManifestHash: null`) to
@@ -268,7 +265,7 @@ pub(crate) fn collect_container_event_dependencies(
 pub(in crate::sync) fn collect_document_chain_genesis_first<'a>(
     head: CitedDocumentBundleRef<'a>,
     history: CitedDocumentBundleSlice<'a>,
-) -> Result<Vec<CitedDocumentBundleRef<'a>>, SyncError> {
+) -> Result<CitedDocumentChain<'a>, SyncError> {
     collect_document_chain_since(head, history, None)
 }
 
@@ -278,10 +275,13 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
     head: CitedDocumentBundleRef<'a>,
     history: CitedDocumentBundleSlice<'a>,
     since: Option<&str>,
-) -> Result<Vec<CitedDocumentBundleRef<'a>>, SyncError> {
+) -> Result<CitedDocumentChain<'a>, SyncError> {
     let head_hash = head.require_manifest_hash("document manifest")?;
-    let mut by_hash: StringMap<CitedDocumentBundleRef<'a>> = StringMap::new();
-    for bundle in history.iter() {
+    let mut by_hash: StringMap<&'a Value> = StringMap::new();
+    for idx in 0..history.len() {
+        let Some(bundle) = history.get(idx) else {
+            continue;
+        };
         let mh = bundle.require_manifest_hash("document manifest history")?;
         if mh == head_hash {
             return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -289,7 +289,7 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
                 "document manifest history repeats the current head",
             )));
         }
-        if by_hash.insert(mh.to_owned(), bundle).is_some() {
+        if by_hash.insert(mh.to_owned(), bundle.as_raw()).is_some() {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::DuplicateEntry,
                 "document manifest history contains duplicate manifestHash",
@@ -297,7 +297,7 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
         }
     }
 
-    let mut chain = Vec::with_capacity(history.len() + 1);
+    let mut chain: Vec<&'a Value> = Vec::with_capacity(history.len() + 1);
     let mut seen: StringSet = StringSet::new();
     let mut current = head;
     loop {
@@ -307,7 +307,7 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
                 "document manifest history chain cycle or depth limit exceeded",
             ));
         }
-        chain.push(current);
+        chain.push(current.as_raw());
         if since == Some(mh) {
             break;
         }
@@ -320,11 +320,12 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
             }
             None => break,
             Some(prev_mh) => {
-                current = by_hash.get(prev_mh).copied().ok_or_else(|| {
+                let raw = by_hash.get(prev_mh).copied().ok_or_else(|| {
                     SyncError::Crypto(format!(
                         "document manifest history missing predecessor {prev_mh}"
                     ))
                 })?;
+                current = CitedDocumentBundleRef::from_wire(raw);
             }
         }
     }
@@ -335,7 +336,11 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
     let mut tail = current;
     if since.is_some() {
         while let Some(prev_mh) = tail.previous_manifest_hash_event_first() {
-            let Some(prev) = by_hash.get(prev_mh).copied() else {
+            let Some(prev) = by_hash
+                .get(prev_mh)
+                .copied()
+                .map(CitedDocumentBundleRef::from_wire)
+            else {
                 break;
             };
             if !seen.insert(prev_mh.to_owned()) || seen.len() > MAX_LINEAGE_STEPS {
@@ -352,5 +357,5 @@ pub(in crate::sync) fn collect_document_chain_since<'a>(
         ));
     }
     chain.reverse();
-    Ok(chain)
+    Ok(CitedDocumentChain::from_raw(chain))
 }

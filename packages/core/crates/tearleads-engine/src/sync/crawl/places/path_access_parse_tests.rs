@@ -47,7 +47,8 @@ fn detects_unloaded_or_stale_group_policies_and_builds_path_evidence() {
     });
     let slice = VerifiedContainerPathSlice::from_verified(std::slice::from_ref(&bundle));
     assert!(slice.all_bundles_have_manifest_hash());
-    assert_eq!(slice.container_ids(), vec![Some("ctr-1".to_owned())]);
+    assert_eq!(slice.container_id_at(0), Some("ctr-1"));
+    assert_eq!(slice.container_id_at(1), None);
     assert!(slice.has_unloaded_granted_group(&StringMap::new()));
 
     let mut stale = StringMap::new();

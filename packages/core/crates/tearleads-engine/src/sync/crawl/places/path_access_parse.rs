@@ -102,7 +102,6 @@ impl<'a> VerifiedContainerPathSlice<'a> {
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] if any bundle lacks `manifestHash` or `state`.
-    #[inline(never)]
     pub(in crate::sync) fn extract_path_array_json(
         self,
     ) -> Result<VerifiedPathArrayJson, SyncError> {
@@ -121,7 +120,6 @@ impl<'a> VerifiedContainerPathSlice<'a> {
 
     /// Returns `true` if any node on the path grants access to a group whose
     /// cited policy head is absent or stale relative to `group_policies`.
-    #[inline(never)]
     #[must_use]
     pub(in crate::sync) fn has_unloaded_granted_group(
         self,
@@ -132,19 +130,15 @@ impl<'a> VerifiedContainerPathSlice<'a> {
             .any(|bundle| node_has_unloaded_granted_group(bundle, group_policies))
     }
 
-    /// Extracts each bundle's non-empty `state.containerId` in root-to-leaf order.
+    /// Extracts the non-empty `state.containerId` of the bundle at `idx`.
     #[must_use]
-    pub(in crate::sync) fn container_ids(self) -> Vec<Option<String>> {
+    pub(in crate::sync) fn container_id_at(self, idx: usize) -> Option<&'a str> {
         self.0
-            .iter()
-            .map(|bundle| {
-                bundle
-                    .pointer("/state/containerId")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            })
-            .collect()
+            .get(idx)?
+            .get("state")?
+            .get("containerId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
     }
 }
 

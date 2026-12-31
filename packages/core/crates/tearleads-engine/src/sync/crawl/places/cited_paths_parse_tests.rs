@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
+use tearleads_core::canonical::{StringMap, StringSet};
+
 use super::{
-    CitedContainerEntryRef, CitedDocumentBundleRef, container_path_entry_from_bundle,
-    intern_container_path_entry, read_dependency_hash_strs,
+    CitedContainerBundlesWireRef, CitedContainerEntryRef, CitedDocumentBundleRef,
+    container_path_entry_from_bundle, intern_container_path_entry, read_dependency_hash_strs,
 };
 
 #[test]
@@ -35,9 +37,13 @@ fn parses_container_and_document_entry_views_and_falls_back_cleanly() {
     assert_eq!(view.parent_manifest_hash(), Some("mh-root"));
     assert_eq!(view.previous_manifest_hash(), Some("mh-1"));
     assert_eq!(view.epoch(), Some(2));
+    let mut raw_map = StringMap::new();
+    let _ = raw_map.insert("mh-2".to_owned(), &entry);
     assert_eq!(
-        view.event_dependency_manifest_hashes(),
-        vec!["mh-root".to_owned(), "mh-1".to_owned()]
+        CitedContainerBundlesWireRef::from_wire(&raw_map)
+            .collect_event_dependencies()
+            .get("mh-2"),
+        Some(&vec!["mh-root".to_owned(), "mh-1".to_owned()])
     );
     assert!(
         CitedContainerEntryRef::from_verified(&json!({ "state": { "containerId": "" } }))
@@ -68,7 +74,9 @@ fn parses_container_and_document_entry_views_and_falls_back_cleanly() {
         doc_view.previous_manifest_hash_event_first(),
         Some("doc-event-prev")
     );
-    assert_eq!(doc_view.dependency_manifest_hashes(), vec!["mh-2"]);
+    let mut deps = StringSet::new();
+    doc_view.insert_dependency_hashes(&mut deps);
+    assert_eq!(deps, StringSet::from(["mh-2".to_owned()]));
 
     let doc_state_only_prev = json!({
         "manifestHash": "doc-3",

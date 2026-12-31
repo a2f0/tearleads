@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
+use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal_support::req_field;
@@ -41,55 +41,52 @@ impl<'a> CitedContainerEntryRef<'a> {
     /// Returns [`SyncError::Protocol`] when `state.<field>` is missing or empty.
     #[inline(never)]
     pub(crate) fn state_str(self, field: &str) -> Result<&'a str, SyncError> {
+        self.state_opt_str(field).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "verified container path entry missing state.{field}"
+            ))
+        })
+    }
+
+    fn state_opt_str(self, field: &str) -> Option<&'a str> {
         self.0
             .get("state")
             .and_then(|s| s.get(field))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| {
-                SyncError::Protocol(format!(
-                    "verified container path entry missing state.{field}"
-                ))
-            })
     }
 
     /// Extracts non-empty `state.containerId`.
     #[must_use]
     pub(crate) fn container_id(self) -> Option<&'a str> {
-        non_empty_pointer(self.0, "/state/containerId")
+        self.state_opt_str("containerId")
     }
 
     /// Extracts non-empty `state.parentContainerId`.
     #[must_use]
     pub(crate) fn parent_container_id(self) -> Option<&'a str> {
-        non_empty_pointer(self.0, "/state/parentContainerId")
+        self.state_opt_str("parentContainerId")
     }
 
     /// Extracts non-empty `state.parentManifestHash`.
     #[must_use]
     pub(crate) fn parent_manifest_hash(self) -> Option<&'a str> {
-        non_empty_pointer(self.0, "/state/parentManifestHash")
+        self.state_opt_str("parentManifestHash")
     }
 
     /// Extracts non-empty `state.previousManifestHash`.
     #[must_use]
     pub(crate) fn previous_manifest_hash(self) -> Option<&'a str> {
-        non_empty_pointer(self.0, "/state/previousManifestHash")
+        self.state_opt_str("previousManifestHash")
     }
 
     /// Extracts `state.epoch` as `u64`.
     #[must_use]
     pub(crate) fn epoch(self) -> Option<u64> {
-        self.0.pointer("/state/epoch").and_then(Value::as_u64)
-    }
-
-    /// Extracts non-empty string hashes from `event.event.dependencyManifestHashes`.
-    #[must_use]
-    pub(crate) fn event_dependency_manifest_hashes(self) -> Vec<String> {
-        non_empty_str_array(self.0.pointer("/event/event/dependencyManifestHashes"))
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
+        self.0
+            .get("state")
+            .and_then(|s| s.get("epoch"))
+            .and_then(Value::as_u64)
     }
 }
 
@@ -132,6 +129,7 @@ macro_rules! cited_slice_newtype {
     (
         $(#[$meta:meta])*
         $vis:vis struct $name:ident => $ctor:ident, $item:ident;
+        $($method:ident),*
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy)]
@@ -149,9 +147,19 @@ macro_rules! cited_slice_newtype {
                 self.0.len()
             }
 
-            $vis fn iter(self) -> impl Iterator<Item = $item<'a>> {
-                self.0.iter().map($item)
-            }
+            $(cited_slice_newtype!(@method $vis $item $method);)*
+        }
+    };
+    (@method $vis:vis $item:ident last) => {
+        #[must_use]
+        $vis fn last(self) -> Option<$item<'a>> {
+            self.0.last().map($item)
+        }
+    };
+    (@method $vis:vis $item:ident get) => {
+        #[must_use]
+        $vis fn get(self, idx: usize) -> Option<$item<'a>> {
+            self.0.get(idx).map($item)
         }
     };
 }
@@ -162,13 +170,47 @@ cited_container_map_newtype!(
     get
 );
 
-cited_container_map_newtype!(
-    /// Zero-cost borrowed view over an indexed `manifestHash -> container bundle`
-    /// map before per-bundle verification (for extracting candidate event dependency
-    /// hashes prior to memoized verification).
-    pub(crate) struct CitedContainerBundlesWireRef => from_wire;
-    iter
-);
+/// Zero-cost borrowed view over an indexed `manifestHash -> container bundle`
+/// map before per-bundle verification (for extracting candidate event dependency
+/// hashes prior to memoized verification without exposing verified entry views).
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(crate) struct CitedContainerBundlesWireRef<'m, 'a>(&'m StringMap<&'a Value>);
+
+impl<'m, 'a> CitedContainerBundlesWireRef<'m, 'a> {
+    /// Wraps a `manifestHash -> &Value` map of wire container bundles.
+    #[must_use]
+    pub(crate) const fn from_wire(map: &'m StringMap<&'a Value>) -> Self {
+        Self(map)
+    }
+
+    /// Extracts `manifestHash -> event.event.dependencyManifestHashes` across all
+    /// bundles in this wire map.
+    #[must_use]
+    pub(in crate::sync) fn collect_event_dependencies(self) -> StringMap<Vec<String>> {
+        let mut out = StringMap::new();
+        for (mh, bundle) in self.0 {
+            let Some(items) = event_inner(bundle)
+                .and_then(|ev| ev.get("dependencyManifestHashes"))
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            let mut hashes = Vec::new();
+            for item in items {
+                if let Some(s) = item.as_str()
+                    && !s.is_empty()
+                {
+                    hashes.push(s.to_owned());
+                }
+            }
+            if !hashes.is_empty() {
+                let _ = out.insert(mh.clone(), hashes);
+            }
+        }
+        out
+    }
+}
 
 cited_container_map_newtype!(
     /// Zero-cost borrowed view over a `containerId -> cited head entry` map, distinct
@@ -181,19 +223,8 @@ cited_container_map_newtype!(
 cited_slice_newtype!(
     /// Zero-cost borrowed view over a reconstructed root-to-leaf container path slice.
     pub(in crate::sync) struct CitedContainerPathSlice => from_verified, CitedContainerEntryRef;
+    last, get
 );
-
-impl<'a> CitedContainerPathSlice<'a> {
-    #[must_use]
-    pub(in crate::sync) fn last(self) -> Option<CitedContainerEntryRef<'a>> {
-        self.0.last().map(CitedContainerEntryRef)
-    }
-
-    #[must_use]
-    pub(in crate::sync) fn get(self, idx: usize) -> Option<CitedContainerEntryRef<'a>> {
-        self.0.get(idx).map(CitedContainerEntryRef)
-    }
-}
 
 /// Zero-cost borrowed view over one document manifest bundle JSON object.
 #[derive(Debug, Clone, Copy)]
@@ -234,10 +265,22 @@ impl<'a> CitedDocumentBundleRef<'a> {
         req_field(self.0, "manifestHash", label)
     }
 
-    /// Extracts non-empty string hashes from `event.event.dependencyManifestHashes`.
-    #[must_use]
-    pub(crate) fn dependency_manifest_hashes(self) -> Vec<&'a str> {
-        non_empty_str_array(self.0.pointer("/event/event/dependencyManifestHashes"))
+    /// Inserts non-empty string hashes from `event.event.dependencyManifestHashes`
+    /// into `out` without allocating an intermediate vector.
+    pub(crate) fn insert_dependency_hashes(self, out: &mut StringSet) {
+        let Some(items) = event_inner(self.0)
+            .and_then(|ev| ev.get("dependencyManifestHashes"))
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+        for item in items {
+            if let Some(s) = item.as_str()
+                && !s.is_empty()
+            {
+                let _ = out.insert(s.to_owned());
+            }
+        }
     }
 
     /// Extracts non-empty `state.previousManifestHash`, falling back to
@@ -245,8 +288,9 @@ impl<'a> CitedDocumentBundleRef<'a> {
     #[must_use]
     pub(crate) fn previous_manifest_hash_state_first(self) -> Option<&'a str> {
         self.0
-            .pointer("/state/previousManifestHash")
-            .or_else(|| self.0.pointer("/event/event/previousManifestHash"))
+            .get("state")
+            .and_then(|s| s.get("previousManifestHash"))
+            .or_else(|| event_inner(self.0).and_then(|e| e.get("previousManifestHash")))
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
     }
@@ -255,16 +299,23 @@ impl<'a> CitedDocumentBundleRef<'a> {
     /// document chain ordering).
     #[must_use]
     pub(crate) fn previous_manifest_hash_event_only(self) -> Option<&'a str> {
-        non_empty_pointer(self.0, "/event/event/previousManifestHash")
+        event_inner(self.0)
+            .and_then(|e| e.get("previousManifestHash"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
     }
 
     /// Extracts non-empty `event.event.previousManifestHash`, falling back to
     /// `state.previousManifestHash` (for accounting pre-`since` history tails).
     #[must_use]
     pub(crate) fn previous_manifest_hash_event_first(self) -> Option<&'a str> {
-        self.0
-            .pointer("/event/event/previousManifestHash")
-            .or_else(|| self.0.pointer("/state/previousManifestHash"))
+        event_inner(self.0)
+            .and_then(|e| e.get("previousManifestHash"))
+            .or_else(|| {
+                self.0
+                    .get("state")
+                    .and_then(|s| s.get("previousManifestHash"))
+            })
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
     }
@@ -291,7 +342,31 @@ impl<'m, 'a> CitedDocumentBundlesRef<'m, 'a> {
 cited_slice_newtype!(
     /// Zero-cost borrowed slice of document manifest history bundles.
     pub(in crate::sync) struct CitedDocumentBundleSlice => from_wire, CitedDocumentBundleRef;
+    get
 );
+
+/// Owned genesis-first document manifest chain backed by `Vec<&Value>` to avoid
+/// duplicating `Vec` monomorphizations in WASM while keeping callers typed.
+#[derive(Debug)]
+#[repr(transparent)]
+pub(in crate::sync) struct CitedDocumentChain<'a>(Vec<&'a Value>);
+
+impl<'a> CitedDocumentChain<'a> {
+    #[must_use]
+    pub(in crate::sync) const fn from_raw(bundles: Vec<&'a Value>) -> Self {
+        Self(bundles)
+    }
+
+    #[must_use]
+    pub(in crate::sync) const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[must_use]
+    pub(in crate::sync) fn get(&self, idx: usize) -> Option<CitedDocumentBundleRef<'a>> {
+        self.0.get(idx).copied().map(CitedDocumentBundleRef)
+    }
+}
 
 /// Zero-cost borrowed view over serialized `principalPolicies` directory JSON
 /// passed into inline `AuthorizingPaths` evidence assembly.
@@ -312,23 +387,8 @@ impl<'a> PrincipalPoliciesJsonRef<'a> {
     }
 }
 
-fn non_empty_pointer<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
-
-fn non_empty_str_array(arr: Option<&Value>) -> Vec<&str> {
-    arr.and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+fn event_inner(bundle: &Value) -> Option<&Value> {
+    bundle.get("event")?.get("event")
 }
 
 /// Extracts non-empty string entries from `obj["dependencyManifestHashes"]`,
@@ -338,7 +398,21 @@ fn non_empty_str_array(arr: Option<&Value>) -> Vec<&str> {
 /// malformed or non-string `dependencyManifestHashes` entries.
 #[must_use]
 pub(crate) fn read_dependency_hash_strs(obj: &Value) -> Vec<&str> {
-    non_empty_str_array(obj.get("dependencyManifestHashes"))
+    let Some(items) = obj
+        .get("dependencyManifestHashes")
+        .and_then(Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        if let Some(s) = item.as_str()
+            && !s.is_empty()
+        {
+            out.push(s);
+        }
+    }
+    out
 }
 
 /// Converts a verified container manifest bundle JSON object into its canonical

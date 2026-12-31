@@ -53,6 +53,7 @@ const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 /// Returns [`SyncError::Keying`] or [`SyncError::Protocol`] on missing
 /// container manifests, duplicate heads for one container, lineage rollback,
 /// missing cited ancestors, cycles/depth overflow, or cross-organization paths.
+#[inline(never)]
 pub(crate) fn reconstruct_cited_container_paths(
     dep_hashes: &[&str],
     entries_by_hash: CitedContainerEntriesRef<'_, '_>,
@@ -129,6 +130,7 @@ fn build_cited_path(
 
 /// Deduplicates container path entries into `(containers, chains, authorizingContainerPaths)`
 /// wire arrays for `tearleads-core`'s `AuthorizingPaths::read`.
+#[inline(never)]
 #[must_use]
 pub(crate) fn pack_container_paths(
     paths: &[Vec<Value>],

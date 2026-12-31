@@ -84,7 +84,10 @@ pub(super) fn verify_document_manifest_chain_with_core(
     let mut verified_hashes = StringSet::new();
     let mut prev_manifest: Option<Value> = None;
 
-    for raw_bundle in chain {
+    for idx in 0..chain.len() {
+        let Some(raw_bundle) = chain.get(idx) else {
+            continue;
+        };
         let verified_event = verify_signed_access_bundle_event(
             ManifestBundleWire::from_wire(raw_bundle.as_raw()),
             "document",
