@@ -18,10 +18,9 @@ use crate::sync::attachments::{
     AttachmentAccessMaterial, BlobContentKeyTargetRef, delete_unnamed_local_file,
     list_document_attachments,
 };
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_pull::read_sendable_processed_cursor;
 use crate::sync::folder_key_currency::FolderPublicKey;
-use crate::sync::http::SyncHttpClient;
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
@@ -29,6 +28,7 @@ use super::container_metadata::extract_container_path_refs;
 use super::container_metadata_pull::{DocPullTarget, pull_and_apply_verified_doc_pages};
 use super::documents::PreparedAttachment;
 use super::runner_online::SeedContinuityOnlineInput;
+use super::runner_online_attachments::SeedAttachmentDocTarget;
 
 pub(super) struct BindAttemptState {
     pub(super) vv: String,
@@ -59,15 +59,9 @@ pub(super) fn build_initial_bind_state<S: StoragePort + ?Sized>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn advance_bind_state_after_refusal<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    local_id: &str,
-    document_id: &str,
-    container_id: &str,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &SeedAttachmentDocTarget<'_>,
     container_projection: &Value,
     intent: &DocumentAttachment,
     state: &mut BindAttemptState,
@@ -80,17 +74,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Some((next_vv, next_cursor, next_mh)) = reconcile_seed_doc_after_bind_refusal(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        local_id,
-        document_id,
-        container_projection,
-        intent,
-        input,
-    )?
+    let Some((next_vv, next_cursor, next_mh)) =
+        reconcile_seed_doc_after_bind_refusal(lane, target, container_projection, intent, input)?
     else {
         return Ok(false);
     };
@@ -99,9 +84,9 @@ where
     state.doc_mh = next_mh;
     state.access = build_attachment_access_material(
         input.organization_id,
-        document_id,
+        target.document_id,
         &state.doc_mh,
-        container_id,
+        target.container_id,
         container_projection,
     )?;
     Ok(true)
@@ -111,14 +96,9 @@ where
 /// checks whether the seed attachment slot is still unmodified and unbound.
 /// Returns `Ok(None)` when the slot was removed, renamed, replaced, edited, or
 /// bound remotely so the caller abandons the seed upload cleanly.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reconcile_seed_doc_after_bind_refusal<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    local_id: &str,
-    document_id: &str,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &SeedAttachmentDocTarget<'_>,
     container_projection: &Value,
     intent: &DocumentAttachment,
     input: &mut SeedContinuityOnlineInput<'_>,
@@ -132,23 +112,23 @@ where
 {
     let mut warmed = None;
     let doc_proj = fetch_document_projection_warming_into(
-        storage,
-        sync_client,
-        &mut HeldProjectionCitations::default(),
-        document_id,
+        lane.storage,
+        lane.client,
+        lane.held_citations,
+        target.document_id,
         &input.mutation_ctx,
         &mut warmed,
     )?;
     let effective_ctx = with_warmed_signers(&input.mutation_ctx, warmed.as_ref());
     let _ = pull_and_apply_verified_doc_pages(
-        storage,
-        sync_client,
-        crypto,
-        rng,
+        lane.storage,
+        lane.client,
+        lane.crypto,
+        lane.rng,
         &DocPullTarget {
             app_kind: "documents",
-            local_id,
-            document_id,
+            local_id: target.local_id,
+            document_id: target.document_id,
             extra_container_projection: Some(container_projection),
             doc_projection: &doc_proj,
         },
@@ -156,23 +136,28 @@ where
         &mut input.known_keks,
     )?;
     let recon = reconstruct_document_from_storage(
-        storage,
+        lane.storage,
         "documents",
-        local_id,
-        derive_peer_id(local_id.as_bytes()),
+        target.local_id,
+        derive_peer_id(target.local_id.as_bytes()),
     )?;
     if !slot_matches_seed_intent(&recon.doc, intent) {
         return Ok(None);
     }
-    if list_document_attachments(storage, sync_client, document_id)?
+    if list_document_attachments(lane.storage, lane.client, target.document_id)?
         .iter()
         .any(|remote| remote.slot_id == intent.slot_id)
     {
         return Ok(None);
     }
     let next_vv = encode_version_vector(&recon.doc);
-    let next_cursor =
-        read_sendable_processed_cursor(storage, "documents", local_id, document_id, &next_vv)?;
+    let next_cursor = read_sendable_processed_cursor(
+        lane.storage,
+        "documents",
+        target.local_id,
+        target.document_id,
+        &next_vv,
+    )?;
     let next_mh = doc_proj
         .pointer("/documentManifest/manifestHash")
         .and_then(Value::as_str)

@@ -24,7 +24,7 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 use super::documents::PreparedAttachment;
 use super::held_containers::current_container_projection;
-use super::runner_online::SeedContinuityOnlineInput;
+use super::runner_online::{OnlineDocExec, SeedContinuityOnlineInput};
 use super::runner_online_attachments_reconcile::{
     BindAttemptState, advance_bind_state_after_refusal, bind_exhausted_err,
     build_attachment_access_material, build_initial_bind_state, cleanup_pending,
@@ -33,20 +33,23 @@ use super::runner_online_attachments_reconcile::{
 
 const MAX_SEED_BIND_DOC_REFRESHES: usize = 4;
 
-#[allow(clippy::too_many_arguments)]
+/// Document identity and initial version metadata targeted by online seed
+/// attachment uploads.
+pub(super) struct SeedAttachmentDocTarget<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) document_manifest_hash: &'a str,
+    pub(super) version_vector: &'a str,
+    pub(super) container_id: &'a str,
+}
+
 pub(super) fn resume_existing_doc_vacant_attachments<S, B, H, C, R, K>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
     existing: &DocumentRecord,
     existing_doc_id: &str,
     local_id: &str,
     container_id: &str,
     prepared: &[PreparedAttachment],
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
 ) -> Result<usize, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -59,10 +62,10 @@ where
     if prepared.is_empty() {
         return Ok(0);
     }
-    let linked = list_document_container_links(storage, existing_doc_id)?;
+    let linked = list_document_container_links(exec.lane.storage, existing_doc_id)?;
     let target_container_id = linked
         .iter()
-        .find(|cid| input.container_projections.contains_key(cid.as_str()))
+        .find(|cid| exec.input.container_projections.contains_key(cid.as_str()))
         .or_else(|| linked.first())
         .map_or(container_id, String::as_str);
     let doc_manifest_hash = existing.access_state_hash.as_deref().ok_or_else(|| {
@@ -71,38 +74,23 @@ where
         ))
     })?;
     upload_vacant_seed_attachments(
-        storage,
-        blob_store,
-        sync_client,
-        crypto,
-        rng,
-        local_id,
-        existing_doc_id,
-        doc_manifest_hash,
-        &existing.snapshot_end_version,
-        target_container_id,
+        exec,
+        &SeedAttachmentDocTarget {
+            local_id,
+            document_id: existing_doc_id,
+            document_manifest_hash: doc_manifest_hash,
+            version_vector: &existing.snapshot_end_version,
+            container_id: target_container_id,
+        },
         prepared,
-        input,
-        timestamp_iso,
         true,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn upload_vacant_seed_attachments<S, B, H, C, R, K>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    local_id: &str,
-    document_id: &str,
-    document_manifest_hash: &str,
-    version_vector: &str,
-    container_id: &str,
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    target: &SeedAttachmentDocTarget<'_>,
     prepared: &[PreparedAttachment],
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
     check_remote_bindings: bool,
 ) -> Result<usize, SeedError>
 where
@@ -114,10 +102,10 @@ where
     K: ClockPort + ?Sized,
 {
     let held_slots = collect_held_attachment_slots(
-        storage,
-        sync_client,
-        local_id,
-        document_id,
+        exec.lane.storage,
+        exec.lane.client,
+        target.local_id,
+        target.document_id,
         prepared,
         check_remote_bindings,
     )?;
@@ -130,46 +118,21 @@ where
     let mut uploaded = 0_usize;
     for att in prepared {
         if held_slots.contains(att.intent.slot_id.as_str())
-            || !seed_slot_matches_local_doc(storage, local_id, &att.intent)?
+            || !seed_slot_matches_local_doc(exec.lane.storage, target.local_id, &att.intent)?
         {
             continue;
         }
-        if upload_one_seed_attachment(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            local_id,
-            document_id,
-            document_manifest_hash,
-            version_vector,
-            container_id,
-            att,
-            input,
-            timestamp_iso,
-        )? {
+        if upload_one_seed_attachment(exec, target, att)? {
             uploaded += 1;
         }
     }
     Ok(uploaded)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn upload_one_seed_attachment<S, B, H, C, R, K>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    local_id: &str,
-    document_id: &str,
-    document_manifest_hash: &str,
-    initial_vv: &str,
-    container_id: &str,
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    target: &SeedAttachmentDocTarget<'_>,
     att: &PreparedAttachment,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
 ) -> Result<bool, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -180,52 +143,46 @@ where
     K: ClockPort + ?Sized,
 {
     let (container_projection, access) = current_container_access(
-        storage,
-        sync_client,
-        document_id,
-        document_manifest_hash,
-        container_id,
-        input,
+        exec.lane.storage,
+        exec.lane.client,
+        exec.lane.held_citations,
+        target.document_id,
+        target.document_manifest_hash,
+        target.container_id,
+        exec.input,
     )?;
-    let storage_key = format!("pending-{local_id}-{}", att.intent.slot_id);
-    blob_store.write_blob(&storage_key, &att.bytes)?;
-    let initial_pending = make_pending_record(local_id, att, &storage_key, timestamp_iso);
-    if let Err(err) = upsert_pending_attachment(storage, &initial_pending) {
-        delete_unnamed_local_file(storage, blob_store, &storage_key);
+    let storage_key = format!("pending-{}-{}", target.local_id, att.intent.slot_id);
+    exec.blob_store.write_blob(&storage_key, &att.bytes)?;
+    let initial_pending =
+        make_pending_record(target.local_id, att, &storage_key, exec.timestamp_iso);
+    if let Err(err) = upsert_pending_attachment(exec.lane.storage, &initial_pending) {
+        delete_unnamed_local_file(exec.lane.storage, exec.blob_store, &storage_key);
         return Err(err.into());
     }
 
     let mut state = build_initial_bind_state(
-        storage,
-        local_id,
-        document_id,
-        document_manifest_hash,
-        initial_vv,
+        exec.lane.storage,
+        target.local_id,
+        target.document_id,
+        target.document_manifest_hash,
+        target.version_vector,
         access,
     )?;
     let res = run_seed_bind_retry_loop(
-        storage,
-        blob_store,
-        sync_client,
-        crypto,
-        rng,
+        exec,
+        target,
         &initial_pending,
-        local_id,
-        document_id,
-        container_id,
         container_projection,
         &att.intent,
         &mut state,
-        input,
-        timestamp_iso,
     );
     match res {
         Ok(BindRetryOutcome::Finished { uploaded }) => Ok(uploaded),
         Ok(BindRetryOutcome::Abandon) => {
             cleanup_pending(
-                storage,
-                blob_store,
-                local_id,
+                exec.lane.storage,
+                exec.blob_store,
+                target.local_id,
                 &att.intent.slot_id,
                 &storage_key,
             );
@@ -233,9 +190,9 @@ where
         }
         Err(err) => {
             cleanup_pending(
-                storage,
-                blob_store,
-                local_id,
+                exec.lane.storage,
+                exec.blob_store,
+                target.local_id,
                 &att.intent.slot_id,
                 &storage_key,
             );
@@ -247,6 +204,7 @@ where
 fn current_container_access<S, H, K>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
+    held_citations: &mut HeldProjectionCitations,
     document_id: &str,
     document_manifest_hash: &str,
     container_id: &str,
@@ -260,7 +218,7 @@ where
     let projection = current_container_projection(
         storage,
         sync_client,
-        &mut HeldProjectionCitations::default(),
+        held_citations,
         &mut input.container_projections,
         container_id,
         &input.mutation_ctx,
@@ -290,22 +248,13 @@ enum BindAttempt {
     AccessStale,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_seed_bind_retry_loop<S, B, H, C, R, K>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    target: &SeedAttachmentDocTarget<'_>,
     initial_pending: &PendingAttachmentRecord,
-    local_id: &str,
-    document_id: &str,
-    container_id: &str,
     mut container_projection: Value,
     intent: &crate::crdt::document_shape::DocumentAttachment,
     state: &mut BindAttemptState,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
 ) -> Result<BindRetryOutcome, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -317,50 +266,35 @@ where
 {
     let (mut attempts, mut access_refreshes) = (0, 0);
     while attempts <= MAX_SEED_BIND_DOC_REFRESHES {
-        let pending = load_pending_or_default(storage, local_id, initial_pending)?;
-        let attempt = run_single_bind_attempt(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            pending,
-            document_id,
-            state,
-            input,
-            timestamp_iso,
-        )?;
+        let pending = load_pending_or_default(exec.lane.storage, target.local_id, initial_pending)?;
+        let attempt = run_single_bind_attempt(exec, pending, target.document_id, state)?;
         match attempt {
             BindAttempt::AccessStale if access_refreshes == MAX_ACCESS_STATE_REFRESHES => {
                 return Err(stale_access_exhausted().into());
             }
             BindAttempt::AccessStale => {
                 access_refreshes += 1;
-                let _ = input.container_projections.remove(container_id);
+                let _ = exec.input.container_projections.remove(target.container_id);
                 (container_projection, state.access) = current_container_access(
-                    storage,
-                    sync_client,
-                    document_id,
+                    exec.lane.storage,
+                    exec.lane.client,
+                    exec.lane.held_citations,
+                    target.document_id,
                     &state.doc_mh,
-                    container_id,
-                    input,
+                    target.container_id,
+                    exec.input,
                 )?;
                 continue;
             }
             BindAttempt::DocumentChanged => {
                 access_refreshes = 0;
                 if !advance_bind_state_after_refusal(
-                    storage,
-                    sync_client,
-                    crypto,
-                    rng,
-                    local_id,
-                    document_id,
-                    container_id,
+                    &mut exec.lane,
+                    target,
                     &container_projection,
                     intent,
                     state,
-                    input,
+                    exec.input,
                 )? {
                     return Ok(BindRetryOutcome::Abandon);
                 }
@@ -376,30 +310,23 @@ where
                 AttachmentUploadOutcome::SupersededLocalSlot { .. }
                 | AttachmentUploadOutcome::Abandoned => return Ok(BindRetryOutcome::Abandon),
                 AttachmentUploadOutcome::DocumentChangedExhausted => {
-                    return Err(bind_exhausted_err(document_id));
+                    return Err(bind_exhausted_err(target.document_id));
                 }
             },
         }
         attempts += 1;
     }
-    Err(bind_exhausted_err(document_id))
+    Err(bind_exhausted_err(target.document_id))
 }
 
 /// Uploads the attachment if that is still to be done, and asks once to bind it.
 /// The uploader keeps the database to itself, so what a refusal calls for is
 /// left to the caller. The next attempt resumes the upload.
-#[allow(clippy::too_many_arguments)]
 fn run_single_bind_attempt<S, B, H, C, R, K>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
     pending: PendingAttachmentRecord,
     document_id: &str,
     state: &BindAttemptState,
-    input: &SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
 ) -> Result<BindAttempt, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -411,20 +338,26 @@ where
 {
     let refused = Cell::new(None);
     let outcome = upload_and_bind_document_attachment(
-        AttachmentUploadPorts::new(storage, sync_client, blob_store, crypto, rng),
+        AttachmentUploadPorts::new(
+            exec.lane.storage,
+            exec.lane.client,
+            exec.blob_store,
+            exec.lane.crypto,
+            exec.lane.rng,
+        ),
         AttachmentUploadInput {
             pending,
             document_id,
             expected_binding_id: None,
             initial_access: state.access.clone(),
             signer: AttachmentEventSigner {
-                signer_user_id: &input.mutation_ctx.author.signer_user_id,
-                signer_device_id: &input.mutation_ctx.author.signer_device_id,
-                signer_public_key: &input.mutation_ctx.author.signer_public_key,
-                signer_secret_key: &input.mutation_ctx.author.signer_secret_key,
+                signer_user_id: &exec.input.mutation_ctx.author.signer_user_id,
+                signer_device_id: &exec.input.mutation_ctx.author.signer_device_id,
+                signer_public_key: &exec.input.mutation_ctx.author.signer_public_key,
+                signer_secret_key: &exec.input.mutation_ctx.author.signer_secret_key,
             },
             carried_document_sync: None,
-            now_iso: timestamp_iso,
+            now_iso: exec.timestamp_iso,
         },
         |_client| {
             refused.set(Some(BindAttempt::AccessStale));

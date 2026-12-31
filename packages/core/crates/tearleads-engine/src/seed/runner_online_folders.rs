@@ -4,13 +4,12 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
+use tearleads_core::canonical::StringMap;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
 use crate::sync::coordinator::SyncLanePorts;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
-use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
@@ -24,34 +23,45 @@ use super::roster::RosterProvisioningContext;
 use super::roster_admins::{grant_folder_user_online, member_target_to_user_encryption_target};
 use super::roster_commit::grant_folder_groups_with_policy_commit;
 use super::roster_rematerialize::{RosterRematContext, merge_group_policies_with_named};
-use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
-use super::runner_online_docs::seed_one_document_online;
-use super::spec::{
-    LoadedContinuityAssets, SeedAssetSource, SeedFolderGrant, SeedFolderGrantSubject,
+use super::runner_online::{
+    OnlineAccountResolver, OnlineSeedCtx, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
 };
+use super::runner_online_docs::seed_one_document_online;
+use super::spec::{SeedAssetSource, SeedFolderGrant, SeedFolderGrantSubject};
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn seed_folders_online<S, B, H, HA, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
-    folders: &[ContinuityFolder],
-    prefix: &str,
-    parent_id: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    mut roster_opt: Option<&mut (
-        &mut AdminHttpClient<'_, HA, K>,
-        &mut RosterProvisioningContext<'_>,
+/// Parent folder and positional path prefix for recursive online folder seeding.
+#[derive(Clone, Copy)]
+pub(super) struct FolderTreeScope<'a> {
+    pub(super) prefix: &'a str,
+    pub(super) parent_id: &'a str,
+}
+
+/// Group policy cache and optional roster admin handles used when applying
+/// folder grants during online seeding.
+pub(super) struct OnlineFolderGrantState<'a, 'h, 'r, HA, K>
+where
+    HA: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    pub(super) group_policies_by_name: &'a mut StringMap<GroupPrincipalPolicyRef>,
+    pub(super) roster_opt: Option<(
+        &'a mut AdminHttpClient<'h, HA, K>,
+        &'a mut RosterProvisioningContext<'r>,
     )>,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
+}
+
+struct FolderGrantTarget<'a> {
+    folder: &'a ContinuityFolder,
+    folder_id: &'a str,
+    projection: &'a mut Value,
+}
+
+pub(super) fn seed_folders_online<S, B, H, HA, C, R, K, A>(
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
+    folders: &[ContinuityFolder],
+    scope: FolderTreeScope<'_>,
+    resolver: &OnlineAccountResolver<'_>,
+    grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, K>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
@@ -66,22 +76,18 @@ where
     A: SeedAssetSource + ?Sized,
 {
     for (folder_idx, folder) in folders.iter().enumerate() {
-        let path_key = format!("{prefix}folder/{folder_idx}");
+        let path_key = format!("{}folder/{folder_idx}", scope.prefix);
         let folder_doc_total = folder.notes.len() + folder.files.len() + folder.calendars.len();
         on_progress(&format!(
             "seed folder \"{}\" ({folder_doc_total} document(s))",
             folder.name
         ));
         let Some((folder_id, mut folder_projection)) = ensure_online_folder(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
+            &mut ctx.exec.lane,
             folder,
-            parent_id,
-            group_policies_by_name,
-            input,
+            scope.parent_id,
+            grants.group_policies_by_name,
+            ctx.exec.input,
             report,
         )?
         else {
@@ -91,22 +97,17 @@ where
             .seeded_folder_ids_by_path
             .insert(path_key.clone(), folder_id.clone());
 
-        if !folder.grants.is_empty()
-            && let Some((admin_client, roster_ctx)) = roster_opt.as_deref_mut()
-        {
-            apply_online_folder_grants(
-                storage,
-                sync_client,
-                admin_client,
-                crypto,
-                rng,
-                held_citations,
+        if !folder.grants.is_empty() {
+            let mut target = FolderGrantTarget {
                 folder,
-                &folder_id,
-                &mut folder_projection,
-                group_policies_by_name,
-                roster_ctx,
-                input,
+                folder_id: &folder_id,
+                projection: &mut folder_projection,
+            };
+            apply_online_folder_grants(
+                &mut ctx.exec.lane,
+                &mut target,
+                grants,
+                ctx.exec.input,
                 report,
                 on_progress,
             )?;
@@ -116,42 +117,23 @@ where
         report.folder_files_seeded += folder.files.len();
         report.folder_calendars_seeded += folder.calendars.len();
         seed_folder_documents_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
+            ctx,
             folder,
             &folder_id,
             folder_doc_total,
-            reference_date,
-            resolve_assignee,
-            input,
-            timestamp_iso,
+            resolver,
             report,
             on_progress,
         )?;
         seed_folders_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
+            ctx,
             &folder.folders,
-            &format!("{path_key}/"),
-            &folder_id,
-            reference_date,
-            resolve_assignee,
-            group_policies_by_name,
-            roster_opt.as_deref_mut(),
-            input,
-            timestamp_iso,
+            FolderTreeScope {
+                prefix: &format!("{path_key}/"),
+                parent_id: &folder_id,
+            },
+            resolver,
+            grants,
             report,
             on_progress,
         )?;
@@ -159,23 +141,12 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn seed_folder_documents_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
     folder: &ContinuityFolder,
     folder_id: &str,
     folder_doc_total: usize,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
+    resolver: &OnlineAccountResolver<'_>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
@@ -202,31 +173,20 @@ where
             doc_spec.key
         ));
         let local_id = seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
+            ctx.exec.input.signing_private_key,
+            ctx.exec.input.root_id,
+            &ctx.assets.dataset_sha256,
             &doc_spec.key,
         )?;
         let doc_id = derive_stable_document_id(&local_id);
-        let resolved_doc =
-            resolve_seed_document_for_account(doc_spec, &doc_id, reference_date, resolve_assignee)?;
-        let purged_before = report.documents_skipped_purged;
-        seed_one_document_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
-            &local_id,
-            &resolved_doc,
-            folder_id,
-            input,
-            timestamp_iso,
-            report,
+        let resolved_doc = resolve_seed_document_for_account(
+            doc_spec,
+            &doc_id,
+            resolver.reference_date,
+            resolver.resolve_assignee,
         )?;
+        let purged_before = report.documents_skipped_purged;
+        seed_one_document_online(ctx, &local_id, &resolved_doc, folder_id, report)?;
         if report.documents_skipped_purged == purged_before
             && let Some(ref sym_id) = doc_spec.id
         {
@@ -238,19 +198,10 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_online_folder_grants<S, H, HA, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    folder: &ContinuityFolder,
-    folder_id: &str,
-    folder_projection: &mut Value,
-    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    roster_ctx: &mut RosterProvisioningContext<'_>,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &mut FolderGrantTarget<'_>,
+    grants: &mut OnlineFolderGrantState<'_, '_, '_, HA, K>,
     input: &mut SeedContinuityOnlineInput<'_>,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
@@ -263,13 +214,18 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let owner_group_grants: Vec<SeedFolderGrant> = folder
+    let Some((admin_client, roster_ctx)) = grants.roster_opt.as_mut() else {
+        return Ok(());
+    };
+    let owner_group_grants: Vec<SeedFolderGrant> = target
+        .folder
         .grants
         .iter()
         .filter(|g| g.granted_by.is_none() && matches!(g.subject, SeedFolderGrantSubject::Group(_)))
         .cloned()
         .collect();
-    let owner_user_grants: Vec<(&str, super::spec::SeedFolderAccess)> = folder
+    let owner_user_grants: Vec<(&str, super::spec::SeedFolderAccess)> = target
+        .folder
         .grants
         .iter()
         .filter(|g| g.granted_by.is_none())
@@ -283,32 +239,32 @@ where
     }
     on_progress(&format!(
         "seed folder \"{}\": ensuring {} owner grant(s)",
-        folder.name,
+        target.folder.name,
         owner_group_grants.len() + owner_user_grants.len()
     ));
     if !owner_group_grants.is_empty() {
         let mut remat_policies = merge_group_policies_with_named(
             input.mutation_ctx.group_policies,
-            group_policies_by_name,
+            grants.group_policies_by_name,
         );
         let mut remat = RosterRematContext::new(
-            storage,
-            sync_client,
-            held_citations,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
             &input.mutation_ctx,
             &mut remat_policies,
             &mut input.container_projections,
             &mut input.known_keks,
         );
         let added = grant_folder_groups_with_policy_commit(
-            admin_client,
+            *admin_client,
             &mut remat,
-            crypto,
-            rng,
-            folder_id,
-            folder_projection,
+            lane.crypto,
+            lane.rng,
+            target.folder_id,
+            target.projection,
             &owner_group_grants,
-            group_policies_by_name,
+            grants.group_policies_by_name,
             &input.existing_grants,
             roster_ctx,
         )?;
@@ -316,10 +272,37 @@ where
         if added > 0 {
             let _ = input
                 .container_projections
-                .insert(folder_id.to_owned(), folder_projection.clone());
+                .insert(target.folder_id.to_owned(), target.projection.clone());
         }
     }
-    for (contact_id, access) in owner_user_grants {
+    apply_owner_user_grants(
+        lane,
+        target,
+        &owner_user_grants,
+        grants.group_policies_by_name,
+        roster_ctx,
+        input,
+        report,
+    )
+}
+
+fn apply_owner_user_grants<S, H, K, C, R>(
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &mut FolderGrantTarget<'_>,
+    owner_user_grants: &[(&str, super::spec::SeedFolderAccess)],
+    group_policies_by_name: &StringMap<GroupPrincipalPolicyRef>,
+    roster_ctx: &mut RosterProvisioningContext<'_>,
+    input: &mut SeedContinuityOnlineInput<'_>,
+    report: &mut SeedContinuityOnlineReport,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    for &(contact_id, access) in owner_user_grants {
         let member = report
             .roster
             .as_ref()
@@ -339,13 +322,13 @@ where
             ..input.mutation_ctx
         };
         let added = grant_folder_user_online(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            folder_id,
-            folder_projection,
+            lane.storage,
+            lane.client,
+            lane.crypto,
+            lane.rng,
+            lane.held_citations,
+            target.folder_id,
+            target.projection,
             &recipient,
             access,
             &input.existing_grants,
@@ -361,16 +344,11 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_online_folder<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     folder: &ContinuityFolder,
     parent_id: &str,
-    group_policies_by_name: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    group_policies_by_name: &StringMap<GroupPrincipalPolicyRef>,
     input: &mut SeedContinuityOnlineInput<'_>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<Option<(String, Value)>, SeedError>
@@ -388,7 +366,7 @@ where
         ..input.mutation_ctx
     };
     let folder_id = seed_folder_id(input.signing_private_key, parent_id, &folder.name)?;
-    if let Some(existing) = get_container(storage, &folder_id)? {
+    if let Some(existing) = get_container(lane.storage, &folder_id)? {
         if existing.metadata_document_id.is_none() {
             return Err(SeedError::InvalidSpec(format!(
                 "local seeded folder {folder_id} ({}) has no metadata_document_id; offline demo seeding and online API seeding must use separate databases",
@@ -401,9 +379,9 @@ where
         }
         report.folders_existing += 1;
         let proj = current_container_projection(
-            storage,
-            sync_client,
-            held_citations,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
             &mut input.container_projections,
             &folder_id,
             &effective_ctx,
@@ -411,11 +389,10 @@ where
         let display_name = if let Some(name) = existing.display_name.as_deref() {
             name.to_owned()
         } else {
-            unique_child_folder_name(storage, parent_id, &folder.name)?
+            unique_child_folder_name(lane.storage, parent_id, &folder.name)?
         };
-        let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
         ensure_container_metadata_committed(
-            &mut lane,
+            lane,
             &folder_id,
             proj.as_value(),
             ContainerDisplayTarget {
@@ -436,10 +413,9 @@ where
                 "missing parent container projection for {parent_id}"
             ))
         })?;
-    let display_name = unique_child_folder_name(storage, parent_id, &folder.name)?;
-    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    let display_name = unique_child_folder_name(lane.storage, parent_id, &folder.name)?;
     let outcome = create_or_fetch_named_container(
-        &mut lane,
+        lane,
         &mut parent_proj,
         &NamedContainerTarget {
             container_id: &folder_id,

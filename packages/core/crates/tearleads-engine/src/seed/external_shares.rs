@@ -21,9 +21,17 @@ use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local
 use super::documents::{resolve_seed_document_for_account, seed_file_document, seed_note_document};
 use super::held_containers::current_container_projection;
 use super::roster_commit::share_container_user_with_recovery;
-use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
+use super::runner_online::{
+    OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
+};
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, SeedExternalShare};
+
+struct PeerFolderTarget<'a> {
+    share_index: usize,
+    folder_index: usize,
+    container_id: &'a str,
+}
 
 /// Summary returned by [`seed_external_share_folders_online`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -76,20 +84,31 @@ where
 
     let mut report = ExternalShareSeedReport::default();
     let mut doc_report = SeedContinuityOnlineReport::default();
+    let mut ctx = OnlineSeedCtx {
+        exec: OnlineDocExec {
+            lane: SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations),
+            blob_store,
+            input,
+            timestamp_iso: &timestamp_iso,
+        },
+        asset_source,
+        assets,
+    };
 
     for (folder_idx, share_folder) in share.folders.iter().enumerate() {
-        let folder_id =
-            seed_folder_id(input.signing_private_key, input.root_id, &share_folder.name)?;
-        let Some((created, mut folder_proj)) = ensure_peer_folder(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            &folder_id,
+        let folder_id = seed_folder_id(
+            ctx.exec.input.signing_private_key,
+            ctx.exec.input.root_id,
             &share_folder.name,
-            share_folder.icon.as_deref(),
-            input,
+        )?;
+        let Some((created, mut folder_proj)) = ensure_peer_folder(
+            &mut ctx.exec.lane,
+            &folder_id,
+            ContainerDisplayTarget {
+                display_name: &share_folder.name,
+                icon: share_folder.icon.as_deref(),
+            },
+            ctx.exec.input,
         )?
         else {
             continue;
@@ -99,32 +118,24 @@ where
             report.folders_created += 1;
         }
         report.documents_seeded += seed_peer_folder_documents(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
+            &mut ctx,
             share_folder,
-            share_index,
-            folder_idx,
-            &folder_id,
+            &PeerFolderTarget {
+                share_index,
+                folder_index: folder_idx,
+                container_id: &folder_id,
+            },
             reference_date,
-            &timestamp_iso,
-            input,
             &mut doc_report,
         )?;
-        let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
         if share_container_user_with_recovery(
-            &mut lane,
+            &mut ctx.exec.lane,
             &folder_id,
             &mut folder_proj,
             recipient,
             share_folder.access,
-            &input.mutation_ctx,
-            &mut input.known_keks,
+            &ctx.exec.input.mutation_ctx,
+            &mut ctx.exec.input.known_keks,
         )? {
             report.grants_created += 1;
         }
@@ -133,23 +144,11 @@ where
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn seed_peer_folder_documents<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
     share_folder: &super::spec::SeedExternalShareFolder,
-    share_index: usize,
-    folder_idx: usize,
-    folder_id: &str,
+    target: &PeerFolderTarget<'_>,
     reference_date: &str,
-    timestamp_iso: &str,
-    input: &mut SeedContinuityOnlineInput<'_>,
     doc_report: &mut SeedContinuityOnlineReport,
 ) -> Result<usize, SeedError>
 where
@@ -162,7 +161,10 @@ where
     A: SeedAssetSource + ?Sized,
 {
     let no_assignee = |_: &str| -> Option<String> { None };
-    let prefix = format!("external-share/{share_index}/folder/{folder_idx}");
+    let prefix = format!(
+        "external-share/{}/folder/{}",
+        target.share_index, target.folder_index
+    );
     let mut docs = Vec::with_capacity(
         share_folder.notes.len() + share_folder.files.len() + share_folder.calendars.len(),
     );
@@ -181,44 +183,23 @@ where
     }
     for doc_spec in &docs {
         let local_id = seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
+            ctx.exec.input.signing_private_key,
+            ctx.exec.input.root_id,
+            &ctx.assets.dataset_sha256,
             &doc_spec.key,
         )?;
         let doc_id = derive_stable_document_id(&local_id);
         let resolved =
             resolve_seed_document_for_account(doc_spec, &doc_id, reference_date, &no_assignee)?;
-        seed_one_document_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
-            &local_id,
-            &resolved,
-            folder_id,
-            input,
-            timestamp_iso,
-            doc_report,
-        )?;
+        seed_one_document_online(ctx, &local_id, &resolved, target.container_id, doc_report)?;
     }
     Ok(docs.len())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ensure_peer_folder<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     folder_id: &str,
-    folder_name: &str,
-    folder_icon: Option<&str>,
+    display: ContainerDisplayTarget<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
 ) -> Result<Option<(bool, Value)>, SeedError>
 where
@@ -228,7 +209,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
     if let Some(existing) = get_container(lane.storage, folder_id)? {
         if existing.parent_id.as_deref() != Some(input.root_id) {
             return Ok(None);
@@ -243,30 +223,30 @@ where
         )?;
         let display_name = existing
             .display_name
-            .unwrap_or_else(|| folder_name.to_owned());
+            .unwrap_or_else(|| display.display_name.to_owned());
         ensure_container_metadata_committed(
-            &mut lane,
+            lane,
             folder_id,
             proj.as_value(),
             ContainerDisplayTarget {
                 display_name: &display_name,
-                icon: folder_icon,
+                icon: display.icon,
             },
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
         return Ok(Some((false, proj.into_value())));
     }
-    let display_name = unique_child_folder_name(lane.storage, input.root_id, folder_name)?;
+    let display_name = unique_child_folder_name(lane.storage, input.root_id, display.display_name)?;
     let outcome = create_or_fetch_named_container(
-        &mut lane,
+        lane,
         &mut input.root_projection,
         &NamedContainerTarget {
             container_id: folder_id,
             system_slot: None,
             display: ContainerDisplayTarget {
                 display_name: &display_name,
-                icon: folder_icon,
+                icon: display.icon,
             },
         },
         &input.mutation_ctx,
