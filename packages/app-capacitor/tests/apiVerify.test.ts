@@ -26,7 +26,7 @@ async function verify(
   const root = await createRealTempDir("tearleads-api-verify-");
   const log = resolve(root, "calls.log");
   try {
-    await copyRepoFiles(root, [script]);
+    await copyRepoFiles(root, [script, "scripts/lib/verifyHostname.sh"]);
     await writeExecutables(root, {
       "terraform/scripts/common.sh": [
         "load_secrets_env() { export TF_VAR_domain=fixture.test; }",

@@ -111,7 +111,7 @@ pub use app_network::HttpDeliveryMode;
 pub use app_slices::{SliceParams, SliceSnapshot};
 pub use app_world::AppWorld;
 pub use cluster::{SIM_CONTAINER_ID, SIM_DOC_ID, SIM_ORG_ID, SimAction, SimCluster};
-pub use device::SimDevice;
+pub use device::{SimDevice, SimDeviceConfig};
 pub use device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};
 pub use device_executor::SimLaneExecutor;
 pub use error::SimError;

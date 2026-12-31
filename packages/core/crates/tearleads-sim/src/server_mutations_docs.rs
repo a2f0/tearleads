@@ -11,6 +11,9 @@ use crate::server_http::{audit_org_access, json_response};
 use crate::server_mutations_doc_create::{
     build_doc_kek_targets, derive_doc_manifest_and_bundle, validate_link_set_content_key_bundle,
 };
+use crate::server_projections::{
+    DocManifestDerivationInput, LinkSetCommitInput, LinkSetValidationInput, SimRequestActor,
+};
 use crate::server_types::{SimServer, SimServerDocument};
 use crate::server_verify::{
     require_container_access_and_head, require_org_and_manifest_head, verify_signed_access_event,
@@ -49,14 +52,18 @@ pub(crate) fn handle_document_link_set(
         .unwrap_or_default();
     let (doc, next_linked) = match validate_link_set_request(
         srv,
-        device_id,
-        authed_user,
-        doc_id,
-        &verified.organization_id,
-        target_cid,
-        is_link,
-        verified.previous_manifest_hash.as_deref(),
-        body,
+        &LinkSetValidationInput {
+            actor: SimRequestActor {
+                device_id,
+                authed_user,
+            },
+            doc_id,
+            event_org_id: &verified.organization_id,
+            target_cid,
+            is_link,
+            prev_hash: verified.previous_manifest_hash.as_deref(),
+            body,
+        },
     ) {
         Ok(res) => res,
         Err(resp) => return resp,
@@ -64,20 +71,21 @@ pub(crate) fn handle_document_link_set(
     let next_epoch = u64::try_from(doc.access_epoch)
         .unwrap_or(1)
         .saturating_add(1);
-    let (next_hash, served, bundle_digest) = match derive_doc_manifest_and_bundle(
-        doc_id,
-        &doc.organization_id,
-        next_epoch,
-        Some(&doc.manifest_hash),
-        &verified.event_hash,
-        &next_linked,
-        body,
-        &req_body["event"],
-        req_body.get("expectedManifestHash").and_then(Value::as_str),
-    ) {
-        Ok(res) => res,
-        Err(resp) => return resp,
-    };
+    let (next_hash, served, bundle_digest) =
+        match derive_doc_manifest_and_bundle(&DocManifestDerivationInput {
+            doc_id,
+            org_id: &doc.organization_id,
+            epoch: next_epoch,
+            prev_hash: Some(&doc.manifest_hash),
+            event_hash: &verified.event_hash,
+            linked_ids: &next_linked,
+            body,
+            event: &req_body["event"],
+            expected_hash: req_body.get("expectedManifestHash").and_then(Value::as_str),
+        }) {
+            Ok(res) => res,
+            Err(resp) => return resp,
+        };
     let req_ckb = req_body.get("contentKeyBundle").unwrap_or(&Value::Null);
     let (next_ck_epoch, next_target_hash) =
         match validate_link_set_content_key_bundle(srv, &doc, &next_linked, is_link, req_ckb) {
@@ -86,18 +94,17 @@ pub(crate) fn handle_document_link_set(
         };
     commit_document_link_set_update(
         srv,
-        device_id,
-        doc_id,
-        target_cid,
-        is_link,
-        event_type,
-        &next_hash,
-        &next_linked,
-        served,
-        req_ckb,
-        next_ck_epoch,
-        &next_target_hash,
-        now_iso,
+        &LinkSetCommitInput {
+            ids: (device_id, doc_id, target_cid),
+            is_link,
+            event_type,
+            next_hashes: (&next_hash, &next_target_hash),
+            next_linked: &next_linked,
+            served,
+            req_ckb,
+            next_ck_epoch,
+            now_iso,
+        },
     );
     json_response(
         200,
@@ -112,45 +119,30 @@ pub(crate) fn handle_document_link_set(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn commit_document_link_set_update(
-    srv: &mut SimServer,
-    device_id: &str,
-    doc_id: &str,
-    target_cid: &str,
-    is_link: bool,
-    event_type: &str,
-    next_hash: &str,
-    next_linked: &[String],
-    served: Value,
-    req_ckb: &Value,
-    next_ck_epoch: u32,
-    next_target_hash: &str,
-    now_iso: &str,
-) {
+fn commit_document_link_set_update(srv: &mut SimServer, commit: &LinkSetCommitInput<'_>) {
+    let (device_id, doc_id, target_cid) = commit.ids;
+    let (next_hash, next_target_hash) = commit.next_hashes;
     let prev_ckb = srv
         .projections
         .documents
         .get(doc_id)
         .and_then(|p| p.projection.get("contentKeyBundle"))
         .cloned();
-    update_stored_doc_projection_for_link_set(
-        srv, doc_id, target_cid, is_link, next_hash, served, req_ckb,
-    );
+    update_stored_doc_projection_for_link_set(srv, commit);
     if let Some(d) = srv.documents.get_mut(doc_id) {
-        record_historical_ckb(d, prev_ckb, next_ck_epoch);
-        d.linked_container_ids = next_linked.to_vec();
+        record_historical_ckb(d, prev_ckb, commit.next_ck_epoch);
+        d.linked_container_ids = commit.next_linked.to_vec();
         next_hash.clone_into(&mut d.manifest_hash);
         next_target_hash.clone_into(&mut d.target_hash);
-        d.content_key_epoch = next_ck_epoch;
+        d.content_key_epoch = commit.next_ck_epoch;
         d.access_epoch = d.access_epoch.saturating_add(1);
     }
-    let mut affected = next_linked.to_vec();
+    let mut affected = commit.next_linked.to_vec();
     if !affected.iter().any(|id| id == target_cid) {
         affected.push(target_cid.to_owned());
     }
-    srv.touch_document(doc_id, now_iso);
-    if is_link {
+    srv.touch_document(doc_id, commit.now_iso);
+    if commit.is_link {
         if let Some(tombs) = srv.document_unlink_tombstones.get_mut(target_cid) {
             tombs.remove(doc_id);
         }
@@ -159,10 +151,10 @@ fn commit_document_link_set_update(
         srv.document_unlink_tombstones
             .entry(target_cid.to_owned())
             .or_default()
-            .insert(doc_id.to_owned(), (tomb_order, now_iso.to_owned()));
-        srv.touch_container(target_cid, now_iso);
+            .insert(doc_id.to_owned(), (tomb_order, commit.now_iso.to_owned()));
+        srv.touch_container(target_cid, commit.now_iso);
     }
-    srv.hint_document_mutation(doc_id, &affected, event_type, device_id);
+    srv.hint_document_mutation(doc_id, &affected, commit.event_type, device_id);
 }
 
 /// Enforces epoch-race consistency on `POST /documents/:id/sync` (returning
@@ -313,40 +305,32 @@ fn record_historical_ckb(doc: &mut SimServerDocument, prev: Option<Value>, next_
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_link_set_request(
     srv: &mut SimServer,
-    device_id: &str,
-    authed_user: &str,
-    doc_id: &str,
-    event_org_id: &str,
-    target_cid: &str,
-    is_link: bool,
-    prev_hash: Option<&str>,
-    body: &Value,
+    input: &LinkSetValidationInput<'_>,
 ) -> Result<(SimServerDocument, Vec<String>), HttpResponse> {
-    let Some(doc) = srv.documents.get(doc_id).cloned() else {
+    let Some(doc) = srv.documents.get(input.doc_id).cloned() else {
         return Err(json_response(
             404,
             &json!({ "code": "document_not_found", "error": "missing" }),
         ));
     };
-    if srv.is_metadata_document(doc_id) {
+    if srv.is_metadata_document(input.doc_id) {
         return Err(json_response(
             409,
             &json!({ "error": "Metadata document links cannot be modified" }),
         ));
     }
-    audit_org_access(srv, device_id, &doc.organization_id);
+    audit_org_access(srv, input.actor.device_id, &doc.organization_id);
     require_org_and_manifest_head(
         srv,
         &doc.organization_id,
-        event_org_id,
+        input.event_org_id,
         &doc.manifest_hash,
-        prev_hash,
+        input.prev_hash,
         None,
     )?;
-    if !user_can_write_document(srv, &doc, authed_user) {
+    if !user_can_write_document(srv, &doc, input.actor.authed_user) {
         srv.audit.access_event_rejections = srv.audit.access_event_rejections.saturating_add(1);
         return Err(json_response(
             403,
@@ -355,23 +339,26 @@ fn validate_link_set_request(
     }
     require_container_access_and_head(
         srv,
-        target_cid,
+        input.target_cid,
         &doc.organization_id,
-        authed_user,
-        is_link.then_some("write"),
-        body.get("containerManifestHash").and_then(Value::as_str),
+        input.actor.authed_user,
+        input.is_link.then_some("write"),
+        input
+            .body
+            .get("containerManifestHash")
+            .and_then(Value::as_str),
         true,
     )?;
     let mut next_linked = doc.linked_container_ids.clone();
-    let already_linked = next_linked.iter().any(|id| id == target_cid);
-    if is_link {
+    let already_linked = next_linked.iter().any(|id| id == input.target_cid);
+    if input.is_link {
         if already_linked {
             return Err(json_response(
                 409,
                 &json!({ "error": "Document is already linked to container" }),
             ));
         }
-        next_linked.push(target_cid.to_owned());
+        next_linked.push(input.target_cid.to_owned());
     } else {
         if !already_linked {
             return Err(json_response(
@@ -379,7 +366,7 @@ fn validate_link_set_request(
                 &json!({ "error": "Document is not linked to container" }),
             ));
         }
-        next_linked.retain(|id| id != target_cid);
+        next_linked.retain(|id| id != input.target_cid);
         if next_linked.is_empty() {
             return Err(json_response(
                 409,
@@ -393,15 +380,9 @@ fn validate_link_set_request(
     Ok((doc, next_linked))
 }
 
-fn update_stored_doc_projection_for_link_set(
-    srv: &mut SimServer,
-    doc_id: &str,
-    target_cid: &str,
-    is_link: bool,
-    next_manifest_hash: &str,
-    served: Value,
-    req_ckb: &Value,
-) {
+fn update_stored_doc_projection_for_link_set(srv: &mut SimServer, commit: &LinkSetCommitInput<'_>) {
+    let (_, doc_id, target_cid) = commit.ids;
+    let (next_hash, _) = commit.next_hashes;
     let target_proj = srv.projections.containers.get(target_cid).cloned();
     let Some(doc_proj) = srv.projections.documents.get_mut(doc_id) else {
         return;
@@ -426,7 +407,7 @@ fn update_stored_doc_projection_for_link_set(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    if is_link {
+    if commit.is_link {
         if let Some(ref tp) = target_proj
             && !auth_paths
                 .iter()
@@ -448,7 +429,7 @@ fn update_stored_doc_projection_for_link_set(
     {
         manifest_paths.push(p.clone());
     }
-    let mut merged_ckb = req_ckb.clone();
+    let mut merged_ckb = commit.req_ckb.clone();
     if let Some(obj) = merged_ckb.as_object_mut() {
         obj.insert("documentId".to_owned(), Value::String(doc_id.to_owned()));
         if let Some(prev_ckb) = doc_proj
@@ -470,13 +451,10 @@ fn update_stored_doc_projection_for_link_set(
             }
         }
     }
-    let kek_targets = build_doc_kek_targets(doc_id, next_manifest_hash, &merged_ckb);
+    let kek_targets = build_doc_kek_targets(doc_id, next_hash, &merged_ckb);
     if let Some(obj) = doc_proj.projection.as_object_mut() {
         for (field, val) in [
-            (
-                "documentManifest",
-                Value::String(next_manifest_hash.to_owned()),
-            ),
+            ("documentManifest", Value::String(next_hash.to_owned())),
             ("documentManifestHistory", Value::Array(history)),
             ("authorizingContainerPaths", Value::Array(auth_paths)),
             (
@@ -496,5 +474,5 @@ fn update_stored_doc_projection_for_link_set(
     }
     doc_proj
         .bundles
-        .insert(next_manifest_hash.to_owned(), served);
+        .insert(next_hash.to_owned(), commit.served.clone());
 }

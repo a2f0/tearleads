@@ -30,8 +30,7 @@ is a complete production teardown, wider than this reset: it also deletes the
 downloads bucket with every published release, and the website. Do not use it
 for a reset.
 
-Authoritative details:
-[API persistence](../api/api-persistence.md),
+Authoritative details: [API persistence](../api/api-persistence.md),
 [production Postgres](../../../terraform/stacks/prod/postgres/README.md), and
 [blob storage](../../../terraform/modules/r2-object-storage/README.md).
 
@@ -90,20 +89,21 @@ boundary. Soft reset separately validates the exact resource/action/identity
 scope and binds apply to the inspected bytes. Ordinary saved replacements or
 resource removals are not reclassified as full teardowns by this command.
 
-Before cloud calls, the command checks local credentials and tools, runs
+Before cloud calls, the command checks credentials/tools, runs
 `bun install --frozen-lockfile`, validates transparency config across target
-tiers (`transparency-config`), builds SQLite/SDK runtime dependencies, prepares
-**devkit configuration only** for website Astro discovery, and prebuilds website
-and both browser variants (missing/stale captures fail before cloud calls).
-
-Before downtime it checks database/branch, Cloudflare account, blob bucket,
-migration role, hostnames, healthy endpoints, drift ([exceptions](soft-reset-drift.md)),
-read-only TLS DB access, blobs, Worker secret guards across target tiers
-(including sibling `prod` in `both` mode; export `*_RESET=1`), and an API
-dry-run. Register fresh `logId`s with witnesses beforehand: `deploy-api` runs
-idempotent `ensureTransparencyLog.ts` (no flags) with retry backoff (if quorum
-fails after teardown, re-run `deployApi.sh` with `*_RESET=1`, then finish
-verification/deploys/lock release). Destruction plans match allowlists.
+tiers (`transparency-config`, including `.secrets/<tier>/witness.env` and its
+active-`logId`/key alignment when present), builds SQLite/SDK runtime deps,
+prepares **devkit configuration only**, and prebuilds website and both browser
+variants (missing/stale captures fail early). Before downtime it checks
+database/branch, Cloudflare account, blob bucket, migration role, hostnames,
+healthy endpoints, drift ([exceptions](soft-reset-drift.md)), read-only TLS DB
+access, blobs, Worker secret guards across target tiers (including sibling
+`prod` in `both` mode; export `*_RESET=1`), and API/witness Wrangler dry-runs.
+Register fresh `logId`s with external witnesses — or update
+`.secrets/<tier>/witness.env` so `deploy-witness` syncs them and ensures the
+`witness` domain is attached before `deploy-api` runs `ensureTransparencyLog.ts`
+(if quorum fails after teardown, re-run `deployApi.sh` with `*_RESET=1`, then
+finish verification/deploys/lock release). Destruction plans match allowlists.
 
 The explicit data/deploy sequence is:
 
@@ -116,9 +116,12 @@ The explicit data/deploy sequence is:
    remain, and apply its inspected storage destruction plan.
 4. Generate, validate, and apply saved creation plans through the individual
    PostgreSQL/storage wrappers, requiring a new database branch ID and empty data.
-5. Deploy API through its normal migration/secret reconciliation helper; verify
-   health, snapshot tables, zero non-`job_runs` rows, and journal SQL hashes.
-6. Deploy app/demo (`deployAppWeb.sh`) and website (`--skip-terraform`), verify
+5. When `.secrets/<tier>/witness.env` exists, run `deploy-witness`
+   ([`deployWitness.sh`](../../../packages/witness/scripts/deployWitness.sh))
+   to sync witness slots/logs and attach the `witness` domain before API bootstrap.
+6. Deploy API via its normal migration/secret helper; verify health, snapshot
+   tables, zero non-`job_runs` rows, and journal SQL hashes.
+7. Deploy app/demo (`deployAppWeb.sh`) and website (`--skip-terraform`), verify
    unchanged inventory and HTTP 200 on all four URLs, and write `summary.json`.
 
 PostgreSQL sorts `pg_tables.tablename` in `C` collation, matching the snapshot’s
@@ -478,21 +481,18 @@ before long store uploads.
   retries. Cancellation, provider test-data deletion, and webhook changes require
   explicit scope; a database wipe does not cancel billing. Do not replay old
   events or run chargeable smoke tests implicitly.
-- **Operational leftovers:** compare old Worker/Durable Object/DNS/IAM
-  identities with the new ones and inspect for remnants. Remove only resources
-  proved to belong to this reset and covered by its scope. Check the blob-GC and
-  billing Cron Triggers, failure alerts, and current release/source-map
-  configuration. Preserve historical observability data; label test telemetry
-  when a live diagnostic probe is requested.
+- **Operational leftovers:** compare old and new Worker/Durable Object/DNS/IAM
+  identities and remove only resources proved to belong to this reset. Check
+  blob-GC and billing Cron Triggers, alerts, and release/source-map config.
+  Preserve historical observability data; label any live diagnostic probes.
 
 ## Completion evidence
 
 Follow the [release runbook](greenfield-reset-releases.md) for publications and
-fresh-profile functional verification. Record before/after identities, schema
-and blob checks, HTTP results, and restored protections. Remove this run's
-temporary overrides, locks, and obsolete copies of migration credentials once
-unneeded. Keep a sanitized summary; private plans and logs
-remain sensitive, including database credentials in Terraform outputs.
+fresh-profile checks. Record before/after identities, schema/blob checks, HTTP
+results, and restored protections. Remove temporary overrides, locks, and stale
+migration credentials once unneeded; keep a sanitized summary (private plans and
+logs remain sensitive, including Terraform database credentials).
 
 Report infrastructure and releases separately from retained provider records.
 A successful infrastructure reset does not establish that external providers

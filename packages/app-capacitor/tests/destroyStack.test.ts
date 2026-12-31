@@ -159,6 +159,7 @@ for (const [stack, addresses] of [
   ["storage", ["cloudflare_r2_bucket.blobs"]],
   ["downloads", ["cloudflare_r2_bucket.downloads"]],
   ["edge", []],
+  ["witness", []],
   [
     "website",
     [

@@ -46,22 +46,32 @@ pub(crate) enum CallbackDispatch {
     Delivered(Box<pb::SyncStatus>),
 }
 
+pub(crate) struct DriverCallbackContext<'a> {
+    pub(crate) entry: &'a Arc<NativeEngineEntry>,
+    pub(crate) shared: &'a Arc<Mutex<DriverShared>>,
+    pub(crate) wake: &'a Arc<Condvar>,
+    pub(crate) events: &'a EpochEventSink,
+    pub(crate) expected_generation: u64,
+}
+
 /// Dispatches one engine sync callback under `entry.instance.lock()`, atomically
 /// queuing follow-up transport commands onto `shared.commands` and publishing
 /// committed `InvalidateSlices` and `SyncStatus` push events before releasing
 /// `entry.instance` so both `HostEffect` execution and status snapshots stay
 /// strictly serialized with concurrent host `proto_call`s.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_engine_callback_checked<Req: tearleads_proto::Message>(
-    entry: &Arc<NativeEngineEntry>,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    expected_generation: u64,
+    ctx: &DriverCallbackContext<'_>,
     cancel: Option<&AtomicBool>,
     method: &str,
     req: &Req,
 ) -> CallbackDispatch {
+    let DriverCallbackContext {
+        entry,
+        shared,
+        wake,
+        events,
+        expected_generation,
+    } = *ctx;
     let list_req = encode_rpc_request(
         "tearleads.engine.v1.EngineSliceService/ListSliceRevisions",
         &pb::ListSliceRevisionsRequest {},
@@ -162,11 +172,13 @@ pub(crate) fn dispatch_engine_callback<Req: tearleads_proto::Message>(
     req: &Req,
 ) -> CallbackDispatch {
     dispatch_engine_callback_checked(
-        entry,
-        shared,
-        wake,
-        events,
-        expected_generation,
+        &DriverCallbackContext {
+            entry,
+            shared,
+            wake,
+            events,
+            expected_generation,
+        },
         None,
         method,
         req,

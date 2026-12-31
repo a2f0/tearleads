@@ -18,7 +18,9 @@ use tearleads_engine::sync::projections_wire::{
 
 use crate::server_http::json_response;
 use crate::server_mutations_doc_create::document_kek_targets_json;
-use crate::server_projections::SimSignedProjection;
+use crate::server_projections::{
+    ContainerKekAckInput, ContainerProjectionUpdate, SimSignedProjection,
+};
 use crate::server_types::SimServer;
 
 /// Canonical sorted recipient target entries matching `ack_verify::expected_targets_json`.
@@ -67,18 +69,19 @@ pub(crate) fn canonical_wrap_targets(wraps: &[Value]) -> Result<Vec<Value>, Http
 }
 
 /// Builds a container KEK projection level and the matching `ContainerMutationResponse` ack.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_kek_and_mutation_ack(
-    container_id: &str,
-    org_id: &str,
-    full_bundle: &Value,
-    key_epoch: &Value,
-    keyring: Option<&Value>,
-    wraps: &[Value],
-    manifest_history: &[Value],
-    created_at: &str,
-    updated_at: &str,
+    input: &ContainerKekAckInput<'_>,
 ) -> Result<(Value, Value, Value), HttpResponse> {
+    let ContainerKekAckInput {
+        container_id,
+        org_id,
+        full_bundle,
+        key_epoch,
+        keyring,
+        wraps,
+        manifest_history,
+        timestamps: (created_at, updated_at),
+    } = *input;
     let err400 = |e: String| json_response(400, &json!({ "code": "invalid_request", "error": e }));
     let served =
         to_served_access_manifest_bundle(full_bundle).map_err(|e| err400(e.to_string()))?;
@@ -273,18 +276,20 @@ pub(crate) fn build_manifest_history(
 }
 
 /// Builds a container's signed projection from its optional parent and optional prior projection.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_updated_container_projection(
     srv: &SimServer,
-    cid: &str,
-    org_id: &str,
-    parent_id: Option<&str>,
-    metadata_doc_id: &str,
-    next_hash: &str,
-    served: Value,
-    kek_level: Value,
-    prev_proj: Option<&SimSignedProjection>,
+    update: ContainerProjectionUpdate<'_>,
 ) -> SimSignedProjection {
+    let ContainerProjectionUpdate {
+        cid,
+        org_id,
+        parent_id,
+        metadata_doc_id,
+        next_hash,
+        served,
+        kek_level,
+        prev_proj,
+    } = update;
     let parent_proj = parent_id.and_then(|pid| srv.projections.containers.get(pid));
     let mut path = parent_proj
         .and_then(|p| p.projection.get("path").and_then(Value::as_array))
