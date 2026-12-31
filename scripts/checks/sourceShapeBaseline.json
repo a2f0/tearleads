@@ -41,7 +41,6 @@
   "directoryFileCounts": {
     "formal/tla/document-sync": 71,
     "formal/tla/local-trust": 79,
-    "packages/api-client/src": 129,
     "packages/api/src/access/shared/internal": 84,
     "packages/api/src/routes/containers": 77,
     "packages/api/src/routes/documents": 95,
