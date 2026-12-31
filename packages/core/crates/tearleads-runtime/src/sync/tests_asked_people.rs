@@ -30,7 +30,7 @@ use crate::sync::tests_live_sync::{
     setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok,
+    ContainerFixture, LiveActor, build_doc_projection_for_container,
 };
 use crate::test_host::{
     NativeCallbackHost, find_send_http_effect, remote_container_mutation_proto, sync_step_proto,
@@ -158,10 +158,6 @@ impl Device {
         self.run();
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
-    }
-
     fn disconnect(&mut self) {
         let _ = crate::test_host::sync_on_ws_close_proto(&self.host, &mut self.state, Some(1006));
     }
@@ -286,12 +282,13 @@ impl Device {
         match write {
             Write::Edit => self.edit(NOTE, &text),
             Write::NewNote => {
-                let note = json!({
-                    "localId": text, "containerId": CTR_ID, "organizationId": ORG_ID,
-                    "documentKind": "note", "title": text, "text": text,
-                    "runtimePeerSeed": RUNTIME_SEED,
-                });
-                let _ = self.call("saveDocument", &note);
+                crate::test_host::save_doc_proto(
+                    &self.host,
+                    &mut self.state,
+                    &text,
+                    (None, Some(CTR_ID), Some(ORG_ID)),
+                    (RUNTIME_SEED, &text),
+                );
                 self.run();
             }
             Write::Share => {
@@ -322,12 +319,13 @@ impl Device {
     }
 
     fn queue_note(&mut self, local_id: &str) {
-        let save = json!({
-            "localId": local_id, "containerId": CTR_ID, "organizationId": ORG_ID,
-            "documentKind": "note", "title": local_id, "text": local_id,
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &save);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (None, Some(CTR_ID), Some(ORG_ID)),
+            (RUNTIME_SEED, local_id),
+        );
     }
 
     fn finish_create_and_count_documents(

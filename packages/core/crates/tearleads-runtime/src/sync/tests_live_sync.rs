@@ -155,21 +155,12 @@ pub(crate) fn seed_synced_note(
     local_id: &str,
     text: &str,
 ) {
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents",
-            "localId": local_id,
-            "documentId": DOC_ID,
-            "containerId": CTR_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "note",
-            "title": "Live Sync Note",
-            "text": text,
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        local_id,
+        (Some(DOC_ID), Some(CTR_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, text),
     );
 }
 

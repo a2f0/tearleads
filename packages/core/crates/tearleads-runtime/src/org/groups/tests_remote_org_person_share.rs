@@ -15,6 +15,8 @@ use tearleads_client::repos::verified_manifests::{
 use tearleads_engine::sync::mutations::CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED;
 use tearleads_engine::sync::projections_wire::compute_access_manifest_bundle_digest;
 
+use tearleads_proto::engine::v1 as pb;
+
 use super::super::deleted_folders::store_folder;
 use super::*;
 use crate::remote::tests_remote_mutations_fixtures::build_share_ack;
@@ -22,21 +24,153 @@ use crate::remote::tests_remote_mutations_fixtures::build_share_ack;
 #[path = "tests_remote_org_person_share_recite.rs"]
 mod share_recite;
 
+fn author_from_change(default_alice: &LiveActor, change: &Value) -> pb::SyncAuthorCredentials {
+    let Some(obj) = change.get("author").and_then(Value::as_object) else {
+        return default_alice.proto_author();
+    };
+    let mut author = pb::SyncAuthorCredentials::default();
+    if let Some(s) = obj.get("organizationId").and_then(Value::as_str) {
+        s.clone_into(&mut author.organization_id);
+    }
+    if let Some(s) = obj.get("signerUserId").and_then(Value::as_str) {
+        s.clone_into(&mut author.signer_user_id);
+    }
+    author.signer_device_id = obj
+        .get("signerDeviceId")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    author.use_enrolled_device_signer = obj
+        .get("useEnrolledDeviceSigner")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    author.signer_public_key = obj
+        .get("signerPublicKeyBase64")
+        .and_then(Value::as_str)
+        .map(|b| tearleads_core::keying::base64::decode_canonical_base64(b).unwrap());
+    author.signer_secret_key = obj
+        .get("signerSecretKeyBase64")
+        .and_then(Value::as_str)
+        .map(|b| tearleads_core::keying::base64::decode_canonical_base64(b).unwrap());
+    author
+}
+
+fn proto_status_to_test_json(status: &pb::SyncStatus) -> Value {
+    let effects: Vec<Value> = status
+        .effects
+        .iter()
+        .filter_map(|e| match &e.effect {
+            Some(pb::host_effect::Effect::SendHttp(http)) => {
+                let method = match http.method() {
+                    pb::SyncHttpMethod::Post => "POST",
+                    pb::SyncHttpMethod::Put => "PUT",
+                    pb::SyncHttpMethod::Patch => "PATCH",
+                    pb::SyncHttpMethod::Delete => "DELETE",
+                    pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
+                };
+                let headers: Vec<Value> = http
+                    .headers
+                    .iter()
+                    .map(|h| json!({ "name": h.name, "value": h.value }))
+                    .collect();
+                let body_b64 = http
+                    .body
+                    .as_deref()
+                    .map(tearleads_core::keying::base64::encode_canonical_base64);
+                Some(json!({
+                    "type": "sendHttp",
+                    "requestId": http.request_id,
+                    "method": method,
+                    "url": http.url,
+                    "headers": headers,
+                    "bodyBase64": body_b64,
+                }))
+            }
+            _ => None,
+        })
+        .collect();
+    let last_wf = status
+        .last_workflow_result
+        .as_ref()
+        .and_then(|wf| {
+            let pb::sync_workflow_result::Result::RemoteWorkflow(rw) = wf.result.as_ref()?;
+            let mut obj = json!({
+                "requestId": rw.request_id,
+                "ok": rw.ok,
+                "operation": rw.operation,
+                "error": rw.error,
+                "errorCode": rw.error_code,
+                "status": rw.status,
+            });
+            if let Some(raw) = rw.data_json.as_deref()
+                && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+            {
+                obj["data"] = parsed;
+            }
+            Some(obj)
+        })
+        .unwrap_or(Value::Null);
+    json!({
+        "effects": effects,
+        "activeHttpRequestIds": status.active_http_request_ids,
+        "pendingHttpRequestId": status.pending_http_request_id,
+        "lastWorkflowResult": last_wf,
+    })
+}
+
 impl Groups {
     /// Asks for a person to get or lose the container, as the page does. Alice signs that,
     /// unless `change` names somebody else.
     pub(in super::super) fn ask_access(&mut self, operation: &str, change: &Value) -> Value {
         let alice = live_actor(&self.fx.alice, ORG_ID);
-        let mut params = json!({
-            "operation": operation,
-            "author": alice.credentials_json("seed")["author"],
-            "containerId": CONTAINER_ID,
-        });
-        for (field, value) in change.as_object().unwrap() {
-            params[field] = value.clone();
+        let author = author_from_change(&alice, change);
+        let subject_id = change["subjectId"].as_str().unwrap();
+        let mut req = match operation {
+            "share" => crate::test_host::share_container_req(
+                author,
+                CONTAINER_ID,
+                subject_id,
+                change["accessLevel"].as_str().unwrap(),
+            ),
+            "revoke" => crate::test_host::revoke_container_req(author, CONTAINER_ID, subject_id),
+            other => panic!("unexpected container operation {other}"),
+        };
+        req.claim_token = change
+            .get("claimToken")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        req.now_iso = change
+            .get("nowIso")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let status =
+            crate::test_host::remote_container_mutation_proto(&self.host, &mut self.state, &req);
+        proto_status_to_test_json(&status)
+    }
+
+    pub(super) fn serve_policies_proto(
+        &mut self,
+        server: &NativeCallbackHost,
+        mut next: pb::SyncStatus,
+    ) -> (pb::SyncStatus, Vec<String>) {
+        let mut read = Vec::new();
+        while !next.active_http_request_ids.is_empty() {
+            let (id, _, url, _) = crate::test_host::find_proto_http(&next).unwrap();
+            let path = url.split_once('?').map_or(url.as_str(), |(path, _)| path);
+            let Some(path) = path.strip_suffix("/policy") else {
+                break;
+            };
+            let principal_id = path.rsplit('/').next().unwrap();
+            let answer = served_policy(server, principal_id);
+            read.push(principal_id.to_owned());
+            next = crate::test_host::deliver_http_json_proto(
+                &self.host,
+                &mut self.state,
+                id,
+                200,
+                &answer,
+            );
         }
-        let method = "remoteContainerMutation";
-        call_ok(&self.host, &mut self.state, method, &params)
+        (next, read)
     }
 
     /// Asks for the container to be shared with Bob as `change` says, and answers what the

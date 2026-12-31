@@ -401,18 +401,15 @@ fn sync_now_container_crawl_never_wakes_terminal_doc_limits() {
     for (_, failure_code) in STRUCTURAL_LIMIT_CASES {
         let mut world = World::new();
         let note_id = format!("limited-note-{failure_code}");
-        let _ = world.call(
-            "saveDocument",
-            &json!({
-                "localId": note_id,
-                "containerId": FOLDER,
-                "organizationId": ORG_ID,
-                "documentKind": "note",
-                "title": "Limited",
-                "text": "body",
-                "runtimePeerSeed": RUNTIME_SEED,
-            }),
-        );
+        world.with_host_and_state(|host, state| {
+            crate::test_host::save_doc_proto(
+                host,
+                state,
+                &note_id,
+                (None, Some(FOLDER), Some(ORG_ID)),
+                (RUNTIME_SEED, "body"),
+            );
+        });
         assert!(
             set_document_sync_failure(
                 &mut HostStoragePort::new(world.host()),

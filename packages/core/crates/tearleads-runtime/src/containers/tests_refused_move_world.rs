@@ -24,7 +24,7 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok,
+    ContainerFixture, LiveActor, build_doc_projection_for_container,
 };
 use crate::test_host::{
     NativeCallbackHost, call_proto_ok, deliver_http_json_proto, find_proto_http,
@@ -198,15 +198,6 @@ impl World {
         assert_eq!(world.run(), [sent(FOLDER)], "sent once, then refused");
         world.assert_parked(FOLDER);
         world
-    }
-
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        let done = call_ok(&self.host, &mut self.state, method, params);
-        let mut effects = done["effects"].as_array().into_iter().flatten();
-        if let Some(frame) = effects.find_map(|effect| effect["text"].as_str()) {
-            self.sent_frame = Some(frame.to_owned());
-        }
-        done
     }
 
     pub(crate) fn move_folder(&mut self, folder: &str, parent: &str) {

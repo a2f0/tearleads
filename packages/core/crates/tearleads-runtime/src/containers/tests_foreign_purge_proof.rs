@@ -216,12 +216,13 @@ fn sync_note(
 fn engine_with_synced_note() -> (NativeCallbackHost, WasmEngineState) {
     let (host, mut state, actor) = setup_authed_engine(true);
     let served = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
-    let note = json!({
-        "appKind": "documents", "localId": NOTE, "documentId": DOC_ID, "containerId": CTR_ID,
-        "organizationId": ORG_ID, "documentKind": "note", "title": "Note", "text": "Mine",
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(&host, &mut state, "saveDocument", &note);
+    crate::test_host::save_doc_proto(
+        &host,
+        &mut state,
+        NOTE,
+        (Some(DOC_ID), Some(CTR_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, "Mine"),
+    );
     let _ = sync_note(&host, &mut state, &|path, body| {
         if path.ends_with("/writer-projections/query") {
             return (200, served.projection.clone());

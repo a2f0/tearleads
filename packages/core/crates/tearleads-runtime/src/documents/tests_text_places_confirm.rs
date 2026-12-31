@@ -420,7 +420,14 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
 fn held_only_count_does_not_double_count_truncated_queued_updates() {
     let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
     type_a_new_note(&host, &mut state);
-    save_diary_note(&host, &mut state, "note-second", false, PLANS_ID, None);
+    save_diary_note(
+        &host,
+        &mut state,
+        "note-second",
+        false,
+        PLANS_ID,
+        Vec::new(),
+    );
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 0);
 

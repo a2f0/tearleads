@@ -63,7 +63,7 @@ fn owner_reseed_after_409_adopt_and_503_before_first_sync_preserves_edits() {
     let _ = env.seed_b("maya@v2.example", true);
 
     // Retry sync and pull onto Device A.
-    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b, None);
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b);
     env.sync_b_and_pull_a();
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {

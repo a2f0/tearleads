@@ -130,12 +130,13 @@ impl Device {
     }
 
     fn save_new_note(&mut self, container_id: &Value) {
-        let note = json!({
-            "localId": NEW_NOTE, "containerId": container_id, "organizationId": ORG_ID,
-            "documentKind": "note", "title": "new", "text": "new",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            NEW_NOTE,
+            (None, container_id.as_str(), Some(ORG_ID)),
+            (RUNTIME_SEED, "new"),
+        );
     }
 
     /// Syncs until nothing is asked for any more, while no time passes. Returns

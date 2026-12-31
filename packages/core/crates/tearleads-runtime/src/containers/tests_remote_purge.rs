@@ -32,7 +32,6 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::{PrimaryDocCacheLookup, WasmEngineState};
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{
     NativeCallbackHost, PurgeRpc, assert_proto_err_tag, decode_send_http_body,
     delete_container_proto, deliver_http_json_proto, find_send_http_effect,
@@ -255,11 +254,12 @@ pub(crate) fn setup_trash_tree(
     upsert_synced_ctr(host, state, child_f, Some(parent_f), "Child", None);
     let saved_sync = state.sync.take();
     for (lid, did) in [("l-only", doc_only), ("l-shared", doc_shared)] {
-        let _ = call_ok(
+        crate::test_host::save_doc_proto(
             host,
             state,
-            "saveDocument",
-            &json!({ "localId": lid, "documentId": did, "containerId": child_f, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": lid }),
+            lid,
+            (Some(did), Some(child_f), Some(ORG_ID)),
+            (RUNTIME_SEED, lid),
         );
     }
     state.sync = saved_sync;

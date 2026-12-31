@@ -264,29 +264,31 @@ fn save_diary_note(
     local_id: &str,
     with_server_id: bool,
     folder: &str,
-    attachments: Option<Value>,
+    attachments: Vec<tearleads_proto::engine::v1::DocumentAttachmentInput>,
 ) {
-    let mut payload = json!({
-        "localId": local_id, "containerId": folder, "organizationId": ORG_ID,
-        "documentKind": "note", "title": "diary", "text": "my private text",
-        "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-    });
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(folder),
+        Some(ORG_ID),
+        Some("note"),
+        Some("my private text"),
+    );
+    req.user_id = Some(USER_ID.to_owned());
     if with_server_id {
-        payload["documentId"] = json!(derive_stable_document_id(local_id));
+        req.document_id = Some(derive_stable_document_id(local_id));
     }
-    if let Some(files) = attachments {
-        payload["attachments"] = files;
-    }
-    let _ = call_ok(host, state, "saveDocument", &payload);
+    req.attachments = attachments;
+    let _ = crate::test_host::save_document_proto(host, state, &req);
 }
 
 fn type_a_new_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    save_diary_note(host, state, NEW_NOTE, false, PLANS_ID, None);
+    save_diary_note(host, state, NEW_NOTE, false, PLANS_ID, Vec::new());
 }
 
 /// A note that the server has, in `folder`, with text that waits to be sent.
 fn type_in_a_known_note(host: &NativeCallbackHost, state: &mut WasmEngineState, folder: &str) {
-    save_diary_note(host, state, LOCAL_ID, true, folder, None);
+    save_diary_note(host, state, LOCAL_ID, true, folder, Vec::new());
 }
 
 fn type_in_plans(host: &NativeCallbackHost, state: &mut WasmEngineState) {
@@ -313,10 +315,15 @@ fn attach_file_in(
         LOCAL_ID,
         true,
         folder,
-        Some(json!([{
-            "slotId": slot_id, "name": "scan.pdf", "mimeType": "application/pdf",
-            "byteLength": payload.len(), "contentSha256": digest,
-        }])),
+        vec![crate::test_host::attachment_input_proto(
+            slot_id,
+            None,
+            None,
+            "scan.pdf",
+            Some("application/pdf"),
+            u64::try_from(payload.len()).unwrap(),
+            &digest,
+        )],
     );
     if settle_history {
         // Mark the seed history as settled so Loro retains the attachment slot without queued edits.

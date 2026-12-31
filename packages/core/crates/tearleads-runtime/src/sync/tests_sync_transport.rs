@@ -436,7 +436,7 @@ fn global_sync_now_clears_all_lane_and_ws_backoffs() {
 
     // Calling syncRequestCrawl with resetBackoff: true (explicit user retry)
     // must clear WS reconnect backoff and all failed lane backoffs immediately.
-    let crawl = crate::test_host::sync_reset_crawl_proto(&host, &mut state, None);
+    let crawl = crate::test_host::sync_reset_crawl_proto(&host, &mut state);
     let woken = if crate::test_host::find_send_http_effect(&crawl).is_some() {
         crawl
     } else {

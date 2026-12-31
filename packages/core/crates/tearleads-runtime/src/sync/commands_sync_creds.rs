@@ -1,5 +1,5 @@
 //! Shared credential-install core used by `proto_sync_creds`, wiring authenticated
-//! author, unwrap keys, optional runtime peer seed, and trust maps into
+//! author, unwrap keys, runtime peer seed, and trust maps into
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
 #[cfg(test)]

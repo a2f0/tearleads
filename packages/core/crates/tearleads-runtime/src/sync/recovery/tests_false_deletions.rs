@@ -127,12 +127,13 @@ impl Device {
     }
 
     fn save(&mut self, text: &str) {
-        let note = json!({
-            "appKind": "documents", "localId": NOTE, "documentId": DOC_ID, "containerId": CTR_ID,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "Note", "text": text,
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            NOTE,
+            (Some(DOC_ID), Some(CTR_ID), Some(ORG_ID)),
+            (RUNTIME_SEED, text),
+        );
     }
 
     /// Edits the note while the device is offline.

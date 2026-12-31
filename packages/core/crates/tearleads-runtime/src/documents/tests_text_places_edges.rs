@@ -143,15 +143,12 @@ fn new_note_in_a_new_folder_under_shared_does_not_wait() {
         sent: Vec::new(),
         asked: Vec::new(),
     };
-    let _ = call_ok(
+    crate::test_host::save_user_note_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": NEW_NOTE, "containerId": SUB_ID, "organizationId": ORG_ID,
-            "documentKind": "note", "title": "team note", "text": "shared text",
-            "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        NEW_NOTE,
+        (Some(SUB_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "shared text"),
     );
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/documents"), 1);

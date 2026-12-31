@@ -104,54 +104,16 @@ pub(crate) fn dirty_slices_for_document_write(
     slices
 }
 
-#[cfg(test)]
-fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
-    let kind = params
-        .get("documentKind")
-        .or_else(|| result.get("documentKind"))
-        .and_then(Value::as_str);
-    let contact_touched = result
-        .get("contactChanged")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || result
-            .get("contactProjected")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-    let calendar_touched = result
-        .get("calendarChanged")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || result
-            .get("calendarItemCount")
-            .and_then(Value::as_u64)
-            .is_some_and(|n| n > 0);
-    dirty_slices_for_document_write(kind, calendar_touched, contact_touched)
-}
-
 /// Computes the exact set of [`SliceId`] values affected by a succeeded command.
 #[cfg(test)]
 #[must_use]
 pub(crate) fn dirty_slices_for_command(
     method: &str,
-    params: &Value,
     result: &Value,
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "saveDocument" => dirty_slices_for_save_document(params, result),
-        _ => dirty_slices_for_sync_command(method, result, sync_status_changed),
-    }
-}
-
-#[cfg(test)]
-fn dirty_slices_for_sync_command(
-    method: &str,
-    result: &Value,
-    sync_status_changed: bool,
-) -> Vec<SliceId> {
-    match method {
-        "remoteContainerMutation" | "remoteAuthWorkflow" | "remoteOrgWorkflow" => {
+        "remoteAuthWorkflow" | "remoteOrgWorkflow" => {
             let mut slices = vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,

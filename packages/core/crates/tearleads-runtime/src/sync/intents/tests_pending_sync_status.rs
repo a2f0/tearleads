@@ -5,7 +5,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
 use tearleads_proto::engine::v1::{PendingDocumentSync, SyncStatus};
 
 use crate::auth::session_renewal::{RenewalFailure, SessionEvent};
@@ -13,7 +12,7 @@ use crate::documents::commands_documents::auto_enqueue_document_sync;
 use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::NativeCallbackHost;
 
 pub(crate) const DOC_ID_2: &str = "33333333-4444-4555-8666-888888888888";
@@ -45,21 +44,14 @@ impl Harness {
         );
     }
 
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
-    }
-
     pub(crate) fn seed(&mut self, local_id: &str, document_id: &str) {
         crate::test_host::upsert_container_proto(&self.host, &mut self.state, CTR_ID, ORG_ID, None);
-        let _ = self.call(
-            "saveDocument",
-            &json!({
-                "localId": local_id,
-                "containerId": CTR_ID,
-                "documentId": document_id,
-                "runtimePeerSeed": "seed-pending-status",
-                "text": "initial",
-            }),
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (Some(document_id), Some(CTR_ID), Some(ORG_ID)),
+            ("seed-pending-status", "initial"),
         );
     }
 

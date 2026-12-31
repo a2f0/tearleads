@@ -86,12 +86,12 @@ fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
         .as_mut()
         .unwrap()
         .prime_verified_container_projection("ctr-kept".to_owned(), kept);
-    let query = json!({ "operation": "readFolderAccess", "containerId": "ctr-kept" });
-
-    let found = call_ok(&host, &mut state, "remoteContainerMutation", &query);
-    assert_eq!(found["effects"], json!([]), "{found}");
-    let grants = &found["lastWorkflowResult"]["data"]["grants"];
-    assert_eq!(grants[0]["subjectId"], BOB_ID, "{found}");
+    let found = crate::test_host::read_folder_access_proto(&host, &mut state, "ctr-kept");
+    assert!(found.effects.is_empty(), "{found:?}");
+    let data = crate::test_host::parse_workflow_data_json(
+        crate::test_host::last_remote_workflow_result(&found),
+    );
+    assert_eq!(data["grants"][0]["subjectId"], BOB_ID, "{found:?}");
 
     let _ = advance_access_manifest_checkpoint(
         &mut HostStoragePort::new(&host),
@@ -105,8 +105,8 @@ fn a_kept_container_behind_the_one_verified_is_asked_for_again() {
         },
     )
     .unwrap();
-    let asked = call_ok(&host, &mut state, "remoteContainerMutation", &query);
-    let (_, _, url, _) = first_http(&asked);
+    let asked = crate::test_host::read_folder_access_proto(&host, &mut state, "ctr-kept");
+    let (_, _, url, _) = crate::test_host::find_proto_http(&asked).unwrap();
     assert!(url.ends_with("/writer-projections/query"), "{url}");
 }
 

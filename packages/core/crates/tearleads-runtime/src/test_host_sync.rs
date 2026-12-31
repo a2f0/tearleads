@@ -14,7 +14,7 @@ use crate::test_host_proto::{
 };
 
 pub(crate) const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
-const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
+pub(crate) const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
 pub(crate) const CTR_SVC: &str = "tearleads.engine.v1.EngineContainerService";
 pub(crate) const DOC_SVC: &str = "tearleads.engine.v1.EngineDocumentService";
 
@@ -194,14 +194,7 @@ pub(crate) fn sync_request_crawl_proto(
         container_id: container_id.map(str::to_owned),
         ..Default::default()
     };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncRequestCrawl",
-        &req,
-        |r: pb::SyncRequestCrawlResponse| r.status,
-    )
+    crate::test_host_mutations::sync_request_crawl_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_on_ws_open_proto(
@@ -318,14 +311,7 @@ pub(crate) fn sync_deliver_http_error_proto(
         message: message.to_owned(),
         response_rejected: false,
     };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncDeliverHttpError",
-        &req,
-        |r: pb::SyncDeliverHttpErrorResponse| r.status,
-    )
+    crate::test_host_mutations::sync_deliver_http_error_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_install_basic_author_proto(

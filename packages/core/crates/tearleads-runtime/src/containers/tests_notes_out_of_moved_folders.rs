@@ -16,12 +16,13 @@ const OTHER_DOC: &str = "30000000-0000-4000-8000-000000000001";
 impl Device {
     /// The server has a second note, in `folder`.
     pub(super) fn put_note_into(&mut self, local_id: &str, document_id: &str, folder: &str) {
-        let note = json!({
-            "localId": local_id, "documentId": document_id, "containerId": folder,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let _ = self.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            (Some(document_id), Some(folder), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
     }
 
     pub(super) fn take_note(&mut self, local_id: &str, from: &str, to: &str) {

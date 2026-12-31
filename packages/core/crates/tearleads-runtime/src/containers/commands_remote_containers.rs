@@ -19,8 +19,6 @@ use tearleads_engine::sync::{
     ProjectionSignerWarmup, warm_missing_projection_device_signers_for_org,
 };
 
-#[cfg(test)]
-pub(crate) use crate::containers::commands_remote_containers_parse::parse_container_mutation_spec;
 pub(crate) use crate::containers::commands_remote_containers_parse::{
     ContainerMutationOp, ContainerMutationSpec,
 };

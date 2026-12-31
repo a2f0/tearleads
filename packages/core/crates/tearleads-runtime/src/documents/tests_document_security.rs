@@ -212,10 +212,12 @@ fn updates_that_reuse_this_devices_peer_are_counted() {
     device.sync(&reused, |_| {});
     assert_eq!(device.security().peer_preemption_count, 2);
     // Notices of one note are not those of another.
-    let _ = device.call(
-        "saveDocument",
-        &json!({ "localId": "other", "documentKind": "note", "containerId": CTR_ID,
-            "organizationId": ORG_ID, "text": "Other", "runtimePeerSeed": RUNTIME_SEED }),
+    crate::test_host::save_doc_proto(
+        &device.host,
+        &mut device.state,
+        "other",
+        (None, Some(CTR_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, "Other"),
     );
     let other = device.security_of("other").expect("the other note");
     assert_eq!(other.peer_preemption_count, 0);
@@ -297,10 +299,12 @@ fn a_note_made_here_has_no_commit_position_if_the_server_keeps_none() {
 #[test]
 fn a_note_that_was_never_sent_has_no_values() {
     let mut device = Device::with_shared_note();
-    let _ = device.call(
-        "saveDocument",
-        &json!({ "localId": "local", "documentKind": "note", "containerId": CTR_ID,
-            "organizationId": ORG_ID, "text": "Only here", "runtimePeerSeed": RUNTIME_SEED }),
+    crate::test_host::save_doc_proto(
+        &device.host,
+        &mut device.state,
+        "local",
+        (None, Some(CTR_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, "Only here"),
     );
     assert_eq!(
         device.security_of("local"),

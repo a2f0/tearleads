@@ -24,7 +24,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::sync::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
 use crate::test_host::{
     NativeCallbackHost, assert_proto_err_tag, call_proto_ok, clear_session_proto,
@@ -244,15 +244,12 @@ fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
         },
     );
     let first_local_id = docs.documents[0].local_id.clone();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": first_local_id,
-            "text": "TAMPERED CONTENT",
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        &first_local_id,
+        (None, None, None),
+        (RUNTIME_SEED, "TAMPERED CONTENT"),
     );
     let tampered_verify = seed_verify_local_proto(&host, &mut state, &verify_req).unwrap_err();
     assert_proto_err_tag(

@@ -102,21 +102,15 @@ fn a_local_move_between_repair_recites_does_not_abort_a_share() {
     let alice = live_actor(&shared.groups.fx.alice, ORG_ID);
     let (mut mid_proj, mut leaf_proj, sib1_state, sib2_state) =
         setup_stale_share_tree(&shared, &alice);
-    let mut next = call_ok(
+    let req = crate::test_host::share_container_req(alice.proto_author(), LEAF_ID, BOB_ID, "read");
+    let mut next = crate::test_host::remote_container_mutation_proto(
         &shared.groups.host,
         &mut shared.groups.state,
-        "remoteContainerMutation",
-        &json!({
-            "operation": "share",
-            "author": alice.credentials_json("seed")["author"],
-            "containerId": LEAF_ID,
-            "subjectId": BOB_ID,
-            "accessLevel": "read",
-        }),
+        &req,
     );
     let mut moved_during_recite = false;
-    while next["activeHttpRequestIds"] != json!([]) {
-        let (id, _, url, body) = first_http(&next);
+    while !next.active_http_request_ids.is_empty() {
+        let (id, _, url, body) = crate::test_host::find_proto_http(&next).unwrap();
         let answer = if url.ends_with(&format!("/auth/user-identity/{BOB_ID}")) {
             shared.groups.fx.bob.identity(BOB_ID)
         } else if url.contains(&format!("/auth/device-states/{BOB_ID}")) {
@@ -154,15 +148,18 @@ fn a_local_move_between_repair_recites_does_not_abort_a_share() {
             panic!("unexpected request {url}");
         };
         let Groups { host, state, .. } = &mut shared.groups;
-        next = deliver_json(host, state, id, 200, &answer);
-        if !next["lastWorkflowResult"].is_null() {
+        next = crate::test_host::deliver_http_json_proto(host, state, id, 200, &answer);
+        if next.last_workflow_result.is_some() {
             break;
         }
     }
-    assert_eq!(next["lastWorkflowResult"]["ok"], true, "{next}");
+    assert!(
+        crate::test_host::last_remote_workflow_result(&next).ok,
+        "{next:?}"
+    );
     assert!(
         moved_during_recite,
-        "expected repair recite pass to reach SIB2: {next}"
+        "expected repair recite pass to reach SIB2: {next:?}"
     );
     shared.assert_recited_and_move_intent_kept(&[SIB1_ID, SIB2_ID], SIB1_ID);
 }
