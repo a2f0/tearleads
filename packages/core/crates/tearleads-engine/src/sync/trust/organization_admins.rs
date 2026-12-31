@@ -217,6 +217,10 @@ impl OrganizationDirectory {
     }
 }
 
+/// Zero-sized capability token constructible only inside this module after
+/// [`OrganizationAdmins::of_verified`] verifies founder and directory binding.
+pub(crate) struct VerifiedAdminsAuthorityToken(());
+
 /// An organization's Admins group, verified against the organization's policy.
 ///
 /// Nothing else can vouch for a signer from outside a group.
@@ -236,6 +240,7 @@ impl OrganizationAdmins {
         let admins = &directory.admins;
         directory.check_founder(&admins.principal_id, bundle)?;
         let history = VerifiedPolicyAuthority::from_verified_admins_history(
+            VerifiedAdminsAuthorityToken(()),
             build_external_authority_json(bundle, &admins.principal_id)?,
         );
         Ok(Self { directory, history })

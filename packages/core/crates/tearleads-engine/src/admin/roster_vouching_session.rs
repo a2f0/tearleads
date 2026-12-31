@@ -8,7 +8,7 @@ use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
-use super::policy_history::VerifiedPolicyAuthority;
+use super::policy_history::{VerifiedPolicyAuthority, authority_state_of_entry};
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
@@ -71,9 +71,7 @@ impl VerifiedPolicyEntry {
     }
 
     pub(super) fn to_authority_state(&self) -> Option<Value> {
-        let head = parse_head_from_state(self.0.get("state")?).ok()?;
-        let projection = self.0.get("projection")?;
-        Some(crate::json_obj! { "head": head.to_json(), "projection": projection })
+        authority_state_of_entry(self.0.as_object()?)
     }
 }
 

@@ -258,10 +258,13 @@ fn record_verified_page_entries(
         let leaf = read_artifact(Some(&state_art), "state", history_index_leaf)??;
         walk.leaf_entries.push((hex_lower(&leaf), entry.clone()));
         if latest_authority_entry == Some(idx) {
-            walk.latest_authority = state_val
+            let ea = state_val
                 .get("externalAuthority")
                 .filter(|v| v.is_object())
-                .and_then(|v| PrincipalHeadRef::from_json(v).ok());
+                .ok_or_else(|| {
+                    SyncError::protocol("verified history entry missing externalAuthority")
+                })?;
+            walk.latest_authority = Some(PrincipalHeadRef::from_json(ea)?);
         }
     }
     walk.previous_entry = page.entries.last().cloned();

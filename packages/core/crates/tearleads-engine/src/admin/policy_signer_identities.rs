@@ -99,7 +99,7 @@ pub(super) fn device_signed_users(walk: &HistoryWalkState, page: &VerifiedPageSl
 /// verified once walked).
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(super) struct ProjectionView<'a>(&'a Value);
+pub(super) struct ProjectionView<'a>(pub(super) &'a Value);
 
 /// Borrowed member entry inside a [`ProjectionView`].
 #[derive(Clone, Copy)]

@@ -189,12 +189,17 @@ fn append_history_index_rows<S: StoragePort + ?Sized>(
             right_hash: hex_lower(&n.right),
         })
         .collect();
-    let latest_authority = input.entries.iter().rev().find_map(|entry| {
-        entry
-            .pointer("/state/externalAuthority")
-            .filter(|v| v.is_object())
-            .and_then(|v| PrincipalHeadRef::from_json(v).ok())
-    });
+    let latest_authority = input
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| {
+            entry
+                .pointer("/state/externalAuthority")
+                .filter(|v| v.is_object())
+        })
+        .map(PrincipalHeadRef::from_json)
+        .transpose()?;
     let progress = encode_history_prefix_progress_v2(
         plan.head,
         &root_hex,
