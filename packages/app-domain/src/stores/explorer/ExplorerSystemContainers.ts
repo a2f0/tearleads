@@ -12,6 +12,10 @@ import {
   isUnderForeignSharedRoot,
   type UserSystemContainer,
 } from "../systemContainers";
+import {
+  findRestoredSyncedContactsNode,
+  type RestoredContactsLookupNode,
+} from "./restoredSyncedContacts";
 
 type TrashLookupNode = Pick<
   ContainerNode,
@@ -158,13 +162,7 @@ export function getVisibleExplorerNodes(
 // The minimal node shape this slot lookup reads. Generic over it so the narrow
 // Contacts lookup nodes (a Pick) can reuse the same resolver while Explorer
 // callers, passing full ContainerNodes, keep the full-node return.
-type SystemContainerLookupNode = Pick<
-  ContainerNode,
-  "id" | "organizationId" | "parentId" | "systemSlot"
-> & {
-  readonly name?: string | undefined;
-  readonly syncState?: Pick<ContainerNode["syncState"], "status"> | undefined;
-};
+type SystemContainerLookupNode = RestoredContactsLookupNode;
 
 function findExplorerSystemNodeForSingleSlot<
   T extends SystemContainerLookupNode,
@@ -229,6 +227,15 @@ export function findUserSystemContainerNode<
   rootContainerId?: string | null | undefined,
 ): T | null {
   if (!systemContainer || !nodes) return null;
+  if (systemContainer.awaitingEnrolledSlot) {
+    const restoredSynced = findRestoredSyncedContactsNode(
+      nodes,
+      systemContainer.systemSlot,
+      organizationId,
+      rootContainerId,
+    );
+    if (restoredSynced) return restoredSynced;
+  }
   const current = findExplorerSystemNode(
     nodes,
     systemContainer.systemSlot,

@@ -144,7 +144,7 @@ test("derives user system containers once per identity and organization for all 
   expect(secondConsumerValues.at(-1)).toEqual([]);
 });
 
-test("derives secret-keyed v2 Contacts for seedless devices and preserves existing v1 Contacts continuity", async () => {
+test("derives secret-keyed v2 Contacts for seedless devices and ignores synced v1 while keeping pre-enrollment v1 copies", async () => {
   const epoch1Secret = new Uint8Array(32).fill(0x22);
   const signingPrivateKey = new Uint8Array(32).fill(0x11);
   const orgId = "11111111-1111-4111-8111-111111111111";
@@ -290,6 +290,47 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
   });
   expect(v2Slot && visibleSlots.has(v2Slot)).toBe(true);
   expect(v1Slot && visibleSlots.has(v1Slot)).toBe(false);
+
+  // Signed-out device without epoch-1 keys (for example after restoring a
+  // backup offline on a new device) recognizes a restored synced v2 Contacts
+  // folder under the verified root, but never across a different root.
+  const signedOut = await SystemContainers.deriveUserSystemContainers({
+    epoch1UserEncryptionSecretKey: null,
+    organizationId: orgId,
+    rootContainerId: "root-1",
+    signingPrivateKey,
+  });
+  const signedOutContacts = SystemContainers.findUserSystemContainer(
+    signedOut,
+    "contacts",
+  );
+  expect(signedOutContacts?.awaitingEnrolledSlot).toBe(true);
+  const restoredSyncedV2 = [
+    {
+      id: "restored-synced-v2",
+      name: SystemContainers.CONTACTS_CONTAINER_NAME,
+      organizationId: orgId,
+      parentId: "root-1",
+      syncState: { status: "synced" as const },
+      systemSlot: v2Slot,
+    },
+  ];
+  expect(
+    findUserSystemContainerNode(
+      restoredSyncedV2,
+      signedOutContacts,
+      orgId,
+      "root-1",
+    )?.id,
+  ).toBe("restored-synced-v2");
+  expect(
+    findUserSystemContainerNode(
+      restoredSyncedV2,
+      signedOutContacts,
+      orgId,
+      "other-local-root",
+    ),
+  ).toBeNull();
 });
 
 test("derives identical v2 Contacts slot before and after key-epoch rotation (newest-first keyring)", async () => {

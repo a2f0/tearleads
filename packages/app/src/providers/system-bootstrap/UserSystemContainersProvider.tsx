@@ -39,15 +39,13 @@ function resolvePrecomputedContactsV2Slot(
 function shouldReadEngineEnrollment(input: {
   readonly apiBaseUrl: string | null | undefined;
   readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
-  readonly hasSeedlessEngineIdentity: boolean;
-  readonly isAuthenticated: boolean;
+  readonly hasIdentity: boolean;
   readonly userId: string | null | undefined;
 }): boolean {
   return Boolean(
     input.engineClient &&
       input.apiBaseUrl &&
-      ((input.isAuthenticated && input.userId) ||
-        input.hasSeedlessEngineIdentity),
+      (input.userId || input.hasIdentity),
   );
 }
 
@@ -62,24 +60,24 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
     runtime.crypto.userEncryptionSecretKeys?.at(-1) ?? null;
   const signingPrivateKey =
     runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
-  // Seedless paired/recovered devices hold no root private key in JS, so the
-  // persisted engine enrollment is their sole source for Contacts v2 even while
-  // offline or restoring session state.
-  const hasSeedlessEngineIdentity = Boolean(
-    !signingPrivateKey &&
-      !epoch1UserEncryptionSecretKey &&
-      runtime.crypto.signingFingerprint,
+  // Read persisted engine enrollment whenever an identity is open (including
+  // seedless installs and logged-out enrolled installs) so the v2 Contacts
+  // slot stays active offline and across sign-out reloads.
+  const hasIdentity = Boolean(
+    runtime.crypto.signingFingerprint ||
+      signingPrivateKey ||
+      epoch1UserEncryptionSecretKey,
   );
-  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
-    allowAnyUser: hasSeedlessEngineIdentity,
+  const enrollmentEnabled = shouldReadEngineEnrollment({
     apiBaseUrl: hostConfig?.apiBaseUrl,
-    enabled: shouldReadEngineEnrollment({
-      apiBaseUrl: hostConfig?.apiBaseUrl,
-      engineClient,
-      hasSeedlessEngineIdentity,
-      isAuthenticated: runtime.auth.isAuthenticated,
-      userId: runtime.auth.userId,
-    }),
+    engineClient,
+    hasIdentity,
+    userId: runtime.auth.userId,
+  });
+  const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
+    allowAnyUser: !runtime.auth.userId,
+    apiBaseUrl: hostConfig?.apiBaseUrl,
+    enabled: enrollmentEnabled,
     engineClient,
     userId: runtime.auth.userId,
   });
@@ -92,13 +90,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
   const effectiveRootContainerId = organizationId
     ? null
     : (runtime.state.documentContainerId ?? null);
-  const awaitingEngineEnrollment =
-    Boolean(
-      engineClient &&
-        hostConfig?.apiBaseUrl &&
-        runtime.auth.isAuthenticated &&
-        runtime.auth.userId,
-    ) && !enrollmentLoaded;
+  const awaitingEngineEnrollment = enrollmentEnabled && !enrollmentLoaded;
   const scope = useMemo(
     () =>
       !awaitingEngineEnrollment &&

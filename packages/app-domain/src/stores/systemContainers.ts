@@ -114,6 +114,12 @@ interface UserSystemContainerDefinition {
 }
 
 export interface UserSystemContainer {
+  /**
+   * True when this install does not yet hold the enrolled epoch-1 key
+   * (signed-out / pre-enrollment) and therefore cannot derive the v2 slot
+   * of a synced Contacts folder restored offline from backup.
+   */
+  readonly awaitingEnrolledSlot?: boolean | undefined;
   readonly icon: string | null;
   readonly kind: UserSystemContainerKind;
   readonly name: string;
@@ -343,8 +349,11 @@ export async function deriveUserSystemContainers({
       if (!systemSlot) return [];
       const preEnrollmentSystemSlots =
         kind === "contacts" ? preEnrollmentContactsSlots : undefined;
+      const awaitingEnrolledSlot =
+        kind === "contacts" && contactsV2Slot === null;
       return [
         {
+          ...(awaitingEnrolledSlot ? { awaitingEnrolledSlot: true } : {}),
           icon,
           kind,
           ...(preEnrollmentSystemSlots ? { preEnrollmentSystemSlots } : {}),
