@@ -1,5 +1,6 @@
 //! Protobuf test helpers for container/document delete, purge, and Trash RPCs.
 
+use serde_json::Value;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorResponse;
 
@@ -232,6 +233,12 @@ pub(crate) fn start_purge_rpc_proto(
 ) -> pb::SyncStatus {
     start_purge_rpc_res_proto(host, state, rpc)
         .unwrap_or_else(|err| panic!("start_purge_rpc_proto({rpc:?}) failed: {err:?}"))
+}
+
+pub(crate) fn decode_send_http_body(req: &pb::SendHttpEffect) -> Value {
+    req.body
+        .as_deref()
+        .map_or(Value::Null, |bytes| serde_json::from_slice(bytes).unwrap())
 }
 
 pub(crate) fn expect_local_purge_doc(

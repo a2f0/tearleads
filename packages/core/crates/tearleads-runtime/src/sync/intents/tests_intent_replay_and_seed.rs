@@ -104,7 +104,7 @@ fn remote_delete_container_records_tombstone_and_404_maximal_fence() {
         .expect("folder read")
         .clone();
     assert!(req.url.ends_with("/containers/writer-projections/query"));
-    let body: Value = serde_json::from_slice(req.body.as_deref().unwrap()).unwrap();
+    let body = crate::test_host::decode_send_http_body(&req);
     assert_eq!(body["containerIds"], json!([synced_child]));
 
     // 404 container_not_found still deletes locally and records tombstone fence.

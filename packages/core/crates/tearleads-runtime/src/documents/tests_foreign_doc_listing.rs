@@ -122,7 +122,7 @@ impl Server {
     }
 
     /// Does so from the request that `step` asks for.
-    pub(super) fn serve_from(
+    fn serve_from(
         &mut self,
         host: &NativeCallbackHost,
         state: &mut WasmEngineState,

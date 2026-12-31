@@ -142,7 +142,9 @@ impl LargeTrash {
             meanwhile,
             ..serving(&self.projs, &self.proof)
         };
-        let rpc = PurgeRpc::empty_trash_cont(TRASH, continuation.as_str());
+        let cont =
+            (!continuation.is_null()).then(|| continuation.as_str().expect("string continuation"));
+        let rpc = PurgeRpc::empty_trash_cont(TRASH, cont);
         let start = start_purge_rpc_proto(&self.host, &mut self.state, &rpc);
         let (mut end, ops) = drive_purge_tape(&self.host, &mut self.state, start, &mock);
         let result = last_remote_workflow_result(&end).clone();

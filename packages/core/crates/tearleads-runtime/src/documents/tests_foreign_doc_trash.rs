@@ -93,10 +93,7 @@ fn empty_trash(
         let req = crate::test_host::find_send_http_effect(&step)
             .expect("a request or the result")
             .clone();
-        let body: Value = req
-            .body
-            .as_deref()
-            .map_or(Value::Null, |b| serde_json::from_slice(b).unwrap());
+        let body = crate::test_host::decode_send_http_body(&req);
         let (status, answer) = server.answer(&req.url, &body);
         step = crate::test_host::deliver_http_json_proto(
             host,
@@ -108,11 +105,13 @@ fn empty_trash(
     }
     let result = crate::test_host::last_remote_workflow_result(&step).clone();
     assert!(result.ok, "{result:?}");
-    while let Some(req) = crate::test_host::find_send_http_effect(&step).cloned() {
-        let body: Value = req
-            .body
-            .as_deref()
-            .map_or(Value::Null, |b| serde_json::from_slice(b).unwrap());
+    let mut settled = false;
+    for _ in 0..40 {
+        let Some(req) = crate::test_host::find_send_http_effect(&step).cloned() else {
+            settled = true;
+            break;
+        };
+        let body = crate::test_host::decode_send_http_body(&req);
         let (status, answer) = server.answer(&req.url, &body);
         step = crate::test_host::deliver_http_json_proto(
             host,
@@ -122,6 +121,11 @@ fn empty_trash(
             &answer,
         );
     }
+    assert!(
+        settled,
+        "sync did not settle after emptyTrash: {:?}",
+        server.urls
+    );
     server.serve(host, state);
     let asked = &server.urls[before..];
     let is_about_theirs = |url: &String| url.contains(&server.doc_id);
@@ -284,10 +288,7 @@ fn delete_for_good(
         let req = crate::test_host::find_send_http_effect(&step)
             .expect("a request or the result")
             .clone();
-        let body: Value = req
-            .body
-            .as_deref()
-            .map_or(Value::Null, |b| serde_json::from_slice(b).unwrap());
+        let body = crate::test_host::decode_send_http_body(&req);
         let (status, answer) = if req.url.ends_with("/purge") {
             (200, purge_proof(&server.document, &server.doc_id, &body))
         } else if req.url.ends_with("/delete") {

@@ -288,15 +288,8 @@ pub(crate) fn purge_container_proto(
     state: &mut WasmEngineState,
     container_id: &str,
 ) -> pb::PurgeContainerResponse {
-    call_proto_ok(
-        host,
-        state,
-        "tearleads.engine.v1.EngineContainerService/PurgeContainer",
-        &pb::PurgeContainerRequest {
-            container_id: container_id.to_owned(),
-            continuation: None,
-        },
-    )
+    crate::test_host_mutations::purge_container_res_proto(host, state, container_id, None)
+        .unwrap_or_else(|err| panic!("purge_container_proto({container_id}) failed: {err:?}"))
 }
 
 pub(crate) fn set_container_primary_doc_proto(

@@ -184,7 +184,7 @@ fn start_uncached_delete_to_mutation_step(seed: u8) -> DeleteTapeFixture {
             .contains(&format!("/containers/{CHILD_ID}/delete"))
     );
 
-    let del_body: Value = serde_json::from_slice(del_req.body.as_deref().unwrap()).unwrap();
+    let del_body = crate::test_host::decode_send_http_body(&del_req);
     let delete_req_id = del_req.request_id;
     let event_art = artifact_from_json(&del_body["event"]).unwrap();
     let event_digest = read_artifact(Some(&event_art), "event", |v| {

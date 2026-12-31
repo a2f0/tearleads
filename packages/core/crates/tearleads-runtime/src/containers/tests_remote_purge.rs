@@ -34,16 +34,10 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{
-    NativeCallbackHost, PurgeRpc, assert_proto_err_tag, delete_container_proto,
-    deliver_http_json_proto, find_send_http_effect, last_remote_workflow_result,
-    parse_workflow_data_json, start_purge_rpc_proto, sync_step_proto,
+    NativeCallbackHost, PurgeRpc, assert_proto_err_tag, decode_send_http_body,
+    delete_container_proto, deliver_http_json_proto, find_send_http_effect,
+    last_remote_workflow_result, parse_workflow_data_json, start_purge_rpc_proto, sync_step_proto,
 };
-
-fn decode_send_http_body(req: &pb::SendHttpEffect) -> Value {
-    req.body
-        .as_deref()
-        .map_or(Value::Null, |bytes| serde_json::from_slice(bytes).unwrap())
-}
 
 pub(crate) const TRASH: &str = "20000000-0000-4000-8000-000000000050";
 pub(crate) const PARENT: &str = "20000000-0000-4000-8000-000000000051";
