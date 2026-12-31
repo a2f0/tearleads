@@ -12,7 +12,7 @@ import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readmodel/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readModel/readModelChanges";
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "concurrent recitations recheck the current child head under the mutation lock",

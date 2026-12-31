@@ -24,7 +24,7 @@ import { listUsersReachableFromCurrentGroup } from "./principalReachability";
 import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
-} from "./readmodel/readModelChanges";
+} from "./readModel/readModelChanges";
 
 // A signed request is accepted only near the moment it was signed, so a
 // withdrawn request cannot be filed again by replaying its old signature.

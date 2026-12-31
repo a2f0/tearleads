@@ -11,7 +11,7 @@ import {
 } from "../containers/carriedRekeyStages";
 import { toMutationError } from "../containers/mutations/errors";
 import { OrganizationManagerError } from "../organizations/errors";
-import { loadCommittedReadModelDeltaInTransaction } from "../organizations/readmodel/readModelMutationDelta";
+import { loadCommittedReadModelDeltaInTransaction } from "../organizations/readModel/readModelMutationDelta";
 import {
   lockGroupPolicyRematerializationInTransaction,
   lockGroupReferenceExclusiveInTransaction,

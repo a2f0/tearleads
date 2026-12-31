@@ -9,11 +9,11 @@ import {
 } from "../../../../test/helpers/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
-import { appendOrganizationReadModelChangeInTransaction } from "../../../workflows/organizations/readmodel/readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "../../../workflows/organizations/readModel/readModelChanges";
 import {
   decodeOrganizationReadModelCursor,
   encodeOrganizationReadModelCursor,
-} from "../../../workflows/organizations/readmodel/readModelCursor";
+} from "../../../workflows/organizations/readModel/readModelCursor";
 
 test("an ahead organization read-model cursor requests a reset snapshot", async () => {
   const actor = createTestUser();

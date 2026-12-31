@@ -27,8 +27,8 @@ import {
 } from "../errors";
 import { requireSerializedOrganizationMutationAccess } from "../mutationAccess";
 import { isCurrentOrganizationAdminAuthority } from "../principalPolicyExternalAuthority";
-import { appendOrganizationReadModelChangeInTransaction } from "../readmodel/readModelChanges";
-import { loadCommittedReadModelDeltaInTransaction } from "../readmodel/readModelMutationDelta";
+import { appendOrganizationReadModelChangeInTransaction } from "../readModel/readModelChanges";
+import { loadCommittedReadModelDeltaInTransaction } from "../readModel/readModelMutationDelta";
 import {
   assertCreatedGroupPolicyName,
   assertCreatedGroupPolicyNameKey,

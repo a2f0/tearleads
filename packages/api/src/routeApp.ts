@@ -44,7 +44,7 @@ import {
   resolveCommittedOrganizationReadModelChanges,
 } from "./services/organizations/readModelNotifications";
 import type { ApiServiceRuntime } from "./services/runtime";
-import { collectOrganizationReadModelChanges } from "./workflows/organizations/readmodel/readModelChanges";
+import { collectOrganizationReadModelChanges } from "./workflows/organizations/readModel/readModelChanges";
 import { withActiveTransparencyLogId } from "./workflows/transparency/activeLog";
 
 interface RouteAppOptions {

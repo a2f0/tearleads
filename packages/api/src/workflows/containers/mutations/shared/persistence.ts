@@ -15,7 +15,7 @@ import {
   KeyingReadAccessError,
   resolveReadableContainerAccess,
 } from "../../../keyingReadAccess";
-import { appendOrganizationReadModelChangeInTransaction } from "../../../organizations/readmodel/readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "../../../organizations/readModel/readModelChanges";
 import { enqueueContainerManifestTransparencyLeaf } from "../../../transparency/activeLog";
 import {
   userIdsForGrant,

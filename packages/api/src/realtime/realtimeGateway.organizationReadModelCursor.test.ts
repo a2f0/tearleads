@@ -6,7 +6,7 @@ import {
 import type { ServerWebSocket } from "bun";
 import { createOwnedTree } from "../../test/helpers/ownedContainerTree";
 import { readOrganizationReadModelCursor } from "../services/organizations/orgManager";
-import { encodeOrganizationReadModelCursor } from "../workflows/organizations/readmodel/readModelCursor";
+import { encodeOrganizationReadModelCursor } from "../workflows/organizations/readModel/readModelCursor";
 import { createRealtimeGateway } from "./realtimeGateway";
 import type { WebSocketTicketIdentity } from "./wsIdentity";
 

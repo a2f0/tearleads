@@ -17,7 +17,7 @@ import { OrganizationManagerError } from "./errors";
 import { readStoredLeaveRequest } from "./leaveRequest";
 import { listUsersReachableFromCurrentGroup } from "./principalReachability";
 import { listValidRosterProfileDocumentIds } from "./profiles/rosterProfileDocumentValidity";
-import { recordOrganizationReadModelChangeAudience } from "./readmodel/readModelChanges";
+import { recordOrganizationReadModelChangeAudience } from "./readModel/readModelChanges";
 import type { UserDirectoryRow } from "./users";
 
 type OrganizationRosterEntryRow = typeof organizationRosterEntries.$inferSelect;

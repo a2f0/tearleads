@@ -29,7 +29,7 @@ import { loadArtifactSignerPublicKey } from "../../signerPublicKey";
 import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
-} from "../readmodel/readModelChanges";
+} from "../readModel/readModelChanges";
 import {
   readOrganizationCreationReplay,
   recordOrganizationCreationReplay,

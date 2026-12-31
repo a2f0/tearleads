@@ -23,7 +23,7 @@ import {
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 import { routeApp } from "../../../routeApp";
-import { encodeOrganizationReadModelCursor } from "../../../workflows/organizations/readmodel/readModelCursor";
+import { encodeOrganizationReadModelCursor } from "../../../workflows/organizations/readModel/readModelCursor";
 
 function readModelPath(organizationId: string, cursor?: string): string {
   const path = `/organizations/${organizationId}/read-model`;

@@ -3,8 +3,8 @@ import {
   type CommittedOrganizationReadModelChange,
   listCommittedOrganizationReadModelChanges,
   type ObservedOrganizationReadModelChange,
-} from "../../workflows/organizations/readmodel/readModelChanges";
-import { encodeOrganizationReadModelCursor } from "../../workflows/organizations/readmodel/readModelCursor";
+} from "../../workflows/organizations/readModel/readModelChanges";
+import { encodeOrganizationReadModelCursor } from "../../workflows/organizations/readModel/readModelCursor";
 import type { ApiServiceRuntime } from "../runtime";
 
 export async function resolveCommittedOrganizationReadModelChanges(input: {

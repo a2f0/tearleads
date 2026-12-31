@@ -34,7 +34,7 @@ import {
   storeInitialMemberGroupPolicy,
   syncInitialRosterAndBillingSeats,
 } from "../initialMemberGroupBilling";
-import { loadProvisionedOrganizationReadModelSnapshotInTransaction } from "../readmodel/readModelFeed";
+import { loadProvisionedOrganizationReadModelSnapshotInTransaction } from "../readModel/readModelFeed";
 import { OrganizationProvisioningError } from "./provisionOrganizationError";
 import {
   createInitialOrganizationProfileDocument,

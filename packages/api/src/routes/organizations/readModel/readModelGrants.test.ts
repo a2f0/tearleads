@@ -6,7 +6,7 @@ import {
   loadOrganizationReadModelSnapshot,
 } from "../../../../test/helpers/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
-import { appendOrganizationReadModelChangeInTransaction } from "../../../workflows/organizations/readmodel/readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "../../../workflows/organizations/readModel/readModelChanges";
 
 test("grants invalidations hydrate the whole organization lane", async () => {
   const actor = createTestUser();

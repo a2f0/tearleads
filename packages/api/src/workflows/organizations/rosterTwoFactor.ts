@@ -5,7 +5,7 @@ import type { OrganizationDirectoryUserResponse } from "@tearleads/validators/re
 import { and, eq, ne } from "drizzle-orm";
 import { OrganizationManagerError } from "./errors";
 import { requireSerializedOrganizationMutationAccess } from "./mutationAccess";
-import { appendOrganizationReadModelChangeInTransaction } from "./readmodel/readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "./readModel/readModelChanges";
 import {
   loadOrganizationRosterEntry,
   toOrganizationDirectoryUser,

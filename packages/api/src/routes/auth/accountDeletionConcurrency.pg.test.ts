@@ -42,7 +42,7 @@ import {
   lockSigningKeyClaims,
   lockUserDeviceChain,
 } from "../../workflows/auth/userDevices/store";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readmodel/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readModel/readModelChanges";
 
 const isPostgres = getDefaultApiDatabaseKind() === "postgres";
 const concurrencyTimeoutMs = 30_000;

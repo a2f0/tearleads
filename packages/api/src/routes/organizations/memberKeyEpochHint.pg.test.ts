@@ -10,7 +10,7 @@ import {
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { lockUserDeviceChainsShared } from "../../access/read/userDeviceHeads";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readmodel/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readModel/readModelChanges";
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a busy organization neither blocks a device removal nor deadlocks with it",

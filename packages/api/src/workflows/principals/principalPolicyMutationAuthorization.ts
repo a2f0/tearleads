@@ -16,7 +16,7 @@ import { isCurrentOrganizationAdminAuthority } from "../organizations/principalP
 import {
   lockOrganizationReadModelHeadForUpdateInTransaction,
   lockOrganizationReadModelHeadInTransaction,
-} from "../organizations/readmodel/readModelChanges";
+} from "../organizations/readModel/readModelChanges";
 import type { OrganizationPolicyTarget } from "./principalPolicyAuthorityConstraints";
 import { PrincipalPolicyError } from "./shared";
 

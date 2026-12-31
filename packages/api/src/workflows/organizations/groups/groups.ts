@@ -31,7 +31,7 @@ import {
   organizationManagerErrorFromPolicy,
 } from "../errors";
 import { requireSerializedOrganizationMutationAccess } from "../mutationAccess";
-import { appendOrganizationReadModelChangeInTransaction } from "../readmodel/readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "../readModel/readModelChanges";
 import {
   loadOrganizationGroupCatalog,
   type OrganizationGroupCatalog,

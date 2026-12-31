@@ -26,7 +26,7 @@ import { runUpdateOrganizationProfileWorkflow } from "../../workflows/organizati
 import {
   runGetOrganizationReadModelWorkflow,
   runReadOrganizationReadModelCursorWorkflow,
-} from "../../workflows/organizations/readmodel/readModelFeed";
+} from "../../workflows/organizations/readModel/readModelFeed";
 import { runUpdateOrganizationRosterEntryWorkflow } from "../../workflows/organizations/rosterMutation";
 import { runUpdateOrganizationRosterTwoFactorWorkflow } from "../../workflows/organizations/rosterTwoFactor";
 import type { ApiServiceRuntime } from "../runtime";
