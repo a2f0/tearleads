@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseNightlyProbesHistory } from "../src/nightlyProbes";
-import type { CollectNightlyProbesOptions } from "../src/nightlyProbesCollectorLogic";
+import { parseNightlyProbesHistory } from "../src/probes/nightlyProbes";
+import type { CollectNightlyProbesOptions } from "../src/probes/nightlyProbesCollectorLogic";
 import type {
   NightlyHardwareInfo,
   NightlyProbeName,
-} from "../src/nightlyProbesTypes";
+} from "../src/probes/nightlyProbesTypes";
 import {
   type NightlyCollectorDeps,
   runNightlyProbesCollector,

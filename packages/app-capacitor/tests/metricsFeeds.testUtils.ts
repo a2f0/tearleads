@@ -28,16 +28,16 @@ const PREFLIGHT_SCRIPTS = [
 ].map((name) => `packages/metrics/scripts/${name}`);
 
 const PREFLIGHT_READERS = [
-  "ciDelivery.ts",
-  "ciDeliveryTypes.ts",
-  "ciTimings.ts",
-  "nightlyProbes.ts",
-  "nightlyProbesRegressions.ts",
-  "nightlyProbesTypes.ts",
-  "reviews.ts",
-  "reviewsFields.ts",
-  "reviewsTypes.ts",
-  "reviewsV2.ts",
+  "delivery/ciDelivery.ts",
+  "delivery/ciDeliveryTypes.ts",
+  "delivery/ciTimings.ts",
+  "probes/nightlyProbes.ts",
+  "probes/nightlyProbesRegressions.ts",
+  "probes/nightlyProbesTypes.ts",
+  "reviews/reviews.ts",
+  "reviews/reviewsFields.ts",
+  "reviews/reviewsTypes.ts",
+  "reviews/reviewsV2.ts",
 ].map((name) => `packages/metrics/src/${name}`);
 
 export async function seedMetricsFeedsPreflight(

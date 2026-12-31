@@ -4,14 +4,7 @@
  * Conventional Commit type mix, and optional public repository traffic.
  */
 
-import {
-  DELIVERY_COMMIT_TYPES,
-  type DeliverySizeBucketDef,
-  type DeliveryStats,
-  type DeliverySummary,
-  type DeliveryTraffic,
-} from "./ciDeliveryTypes";
-import type { UnifiedMilestone } from "./milestones";
+import type { UnifiedMilestone } from "../milestones";
 import {
   formatRate,
   formatSpan,
@@ -21,9 +14,16 @@ import {
   renderPanel,
   renderTwoColPanel,
   tableRow,
-} from "./reviewsViewParts";
-import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
-import { escapeHtml, formatIsoDate, formatNumber } from "./web";
+} from "../reviews/reviewsViewParts";
+import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "../svgCharts";
+import { escapeHtml, formatIsoDate, formatNumber } from "../web";
+import {
+  DELIVERY_COMMIT_TYPES,
+  type DeliverySizeBucketDef,
+  type DeliveryStats,
+  type DeliverySummary,
+  type DeliveryTraffic,
+} from "./ciDeliveryTypes";
 
 function roundMinutes(ms: number | null): number {
   return ms === null ? 0 : Math.round((ms / 60_000) * 10) / 10;

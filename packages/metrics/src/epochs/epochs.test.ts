@@ -15,7 +15,7 @@ import {
   summarizeMetricSpan,
 } from "./epochs";
 
-const srcDir = dirname(fileURLToPath(import.meta.url));
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const resultsDir = resolve(srcDir, "..", "..", "performance", "results");
 const perfEpochSrcDir = resolve(
   srcDir,

@@ -5,6 +5,7 @@
  * dependency-cruiser JSON reports.
  */
 
+import type { DayCommitTarget } from "../collectLinesLogic";
 import type {
   ByteSize,
   CodeHealthDay,
@@ -15,7 +16,6 @@ import type {
   SampleCadence,
   StateMachineReading,
 } from "./codeHealthTypes";
-import type { DayCommitTarget } from "./collectLinesLogic";
 
 /** The Monday (UTC) that starts the ISO week of `date` (YYYY-MM-DD). */
 export function isoWeekStart(date: string): string {

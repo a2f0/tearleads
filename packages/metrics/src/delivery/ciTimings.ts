@@ -4,6 +4,19 @@
  */
 
 import {
+  createExternalJsonLoader,
+  expectArray,
+  expectExactObject,
+  expectIso,
+  expectNonNegInt,
+  expectNullableCalendarDate,
+  expectNullableNonNegInt,
+  expectNullableUnitRate,
+  expectUnitRate,
+  parseAscendingSeries,
+  REPO_PATTERN,
+} from "../reviews/reviewsFields";
+import {
   CI_BUCKET_KEYS,
   CI_DAY_KEYS,
   CI_LANE_SHARE_KEYS,
@@ -20,19 +33,6 @@ import {
   type CiTurboRates,
   type CiWorkflowSummary,
 } from "./ciDeliveryTypes";
-import {
-  createExternalJsonLoader,
-  expectArray,
-  expectExactObject,
-  expectIso,
-  expectNonNegInt,
-  expectNullableCalendarDate,
-  expectNullableNonNegInt,
-  expectNullableUnitRate,
-  expectUnitRate,
-  parseAscendingSeries,
-  REPO_PATTERN,
-} from "./reviewsFields";
 
 const ALLOWED_CI_DELIVERY_REPOS: ReadonlySet<string> = new Set([
   "a2f0/tearleads",

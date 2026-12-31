@@ -22,6 +22,7 @@ import {
 const dataPath = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "..",
+  "..",
   "data",
   "formalVerification.json",
 );

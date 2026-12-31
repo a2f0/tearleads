@@ -17,7 +17,7 @@ import {
   renderNightlyProbesSection,
 } from "./nightlyProbesView";
 
-const srcDir = dirname(fileURLToPath(import.meta.url));
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const fixturePath = resolve(srcDir, "fixtures/nightlyProbes.json");
 
 function cloneHistory(history: NightlyProbesHistory): NightlyProbesHistory {

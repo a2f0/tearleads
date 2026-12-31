@@ -5,6 +5,9 @@
  * state-machine leads, workspace topology, and client footprint.
  */
 
+import type { UnifiedMilestone } from "../milestones";
+import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "../svgCharts";
+import { escapeHtml, formatIsoDate, formatNumber } from "../web";
 import {
   renderDependencyTable,
   renderDuplicationTable,
@@ -15,9 +18,6 @@ import type {
   CodeHealthDay,
   CodeHealthHistory,
 } from "./codeHealthTypes";
-import type { UnifiedMilestone } from "./milestones";
-import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
-import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
 interface Series {
   readonly dates: string[];
