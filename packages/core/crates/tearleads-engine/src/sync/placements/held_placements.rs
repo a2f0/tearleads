@@ -28,6 +28,8 @@ mod listing_tests;
 #[cfg(test)]
 #[path = "held_placements_own_move_tests.rs"]
 mod own_move_tests;
+#[path = "held_placements_parse.rs"]
+mod parse;
 #[path = "held_placements_places.rs"]
 mod places;
 #[path = "held_placements_settle.rs"]
@@ -41,11 +43,12 @@ mod step_held_placements;
 #[path = "step_held_placements_tests.rs"]
 mod step_held_placements_tests;
 
-pub(crate) use known::note_known_holds;
-pub(in crate::sync) use known::{KNOWN_HOLDS, is_hidden_since, list_holds_known_to};
+pub(in crate::sync) use known::{is_hidden_since, list_holds_known_to};
 pub(in crate::sync) use listing::{
     hold_listed_tombstones, show_listed_placement, shows_listed_head,
 };
+pub(in crate::sync) use parse::KNOWN_HOLDS;
+pub(crate) use parse::{VerifiedDocumentHeadRef, note_known_holds};
 pub use places::asks_when_opened;
 pub(in crate::sync) use settle::{
     cached_head_for_sync, decide_places_by_head, forget_deleted_note, is_held_head_current,

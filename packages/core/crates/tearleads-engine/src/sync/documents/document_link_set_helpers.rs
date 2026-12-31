@@ -31,8 +31,8 @@ use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_docume
 use crate::sync::documents::document_link_set_blobs::wrap_missing_blob_targets;
 use crate::sync::documents::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
+use crate::sync::held_placements::{VerifiedDocumentHeadRef, decide_places_by_head};
 use crate::sync::mutations::wire_types::classify_parkable_move_error;
-use crate::sync::placements::held_placements::decide_places_by_head;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_adopt_cleanup::leave_foreign_document_before_move;
@@ -484,6 +484,7 @@ pub(in crate::sync) fn settle_or_propagate_placement_error<S: StoragePort + ?Siz
                 };
                 store_links_of_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
                 let subject = &intent.subject_id;
+                let head = VerifiedDocumentHeadRef::from_verified(head);
                 let _ = decide_places_by_head(tx, &local_id, subject, head, now_iso)?;
             } else if !already_refuted {
                 request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;

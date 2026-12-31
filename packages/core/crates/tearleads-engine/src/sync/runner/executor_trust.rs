@@ -8,9 +8,8 @@ use tearleads_client::ports::{ClockPort, HttpPort, PortError, RngPort, StoragePo
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
-
 use crate::sync::SyncError;
-use crate::sync::placements::held_placements::{is_held_head_current, is_hidden_since};
+use crate::sync::held_placements as held;
 use crate::sync::proj::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
     MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations, to_served_access_manifest_bundle,
@@ -413,9 +412,9 @@ impl DefaultSyncLaneExecutor {
         let Some(prefetched) = self.prefetched_doc_projections.remove(document_id) else {
             return Ok(None);
         };
-        let app_kind = &self.default_app_kind;
-        let is_usable = !is_hidden_since(storage, document_id, &prefetched)?
-            && is_held_head_current(storage, app_kind, document_id, &prefetched)?;
+        let head = held::VerifiedDocumentHeadRef::from_verified(&prefetched);
+        let is_usable = !held::is_hidden_since(storage, document_id, head)?
+            && held::is_held_head_current(storage, &self.default_app_kind, document_id, head)?;
         Ok(is_usable.then_some(prefetched))
     }
 }

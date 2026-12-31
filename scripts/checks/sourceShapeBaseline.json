@@ -155,7 +155,6 @@
     "packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs": 3,
     "packages/core/crates/tearleads-engine/src/admin/policy_types.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_served_folder.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths.rs": 18,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs": 13,
     "packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs": 10,
@@ -221,13 +220,7 @@
     "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/mutations/wraps_access.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/placements/held_placements_known.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/placements/held_placements_settle.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/proj/projections_citations.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/provenance/access_records.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/provenance/blob_records.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/provenance/mod.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_authz.rs": 17,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_cache_eviction.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_caches.rs": 3,
@@ -696,9 +689,6 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_attach.rs": {

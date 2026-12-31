@@ -43,7 +43,9 @@ use crate::sync::documents::document_write::{
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
 use crate::sync::ids::ContainerId;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::provenance::access_records::record_verified_bundle_event;
+use crate::sync::provenance::access_records::{
+    extract_access_event_from_bundle, record_verified_access_event,
+};
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Outcome of promoting an existing local-only document via `POST /documents`.
@@ -450,11 +452,11 @@ fn persist_promoted_local_document<S: StoragePort + ?Sized>(
             }],
             now_iso,
         )?;
-        record_verified_bundle_event(
-            tx,
+        let event = extract_access_event_from_bundle(
             &prepared.plan.served_bundle,
             VerifiedAccessObjectKind::Document,
-        )?;
+        );
+        record_verified_access_event(tx, event)?;
         live.restored_from_backup = false;
         live.document_id = Some(document_id.to_owned());
         live.access_epoch = 1;

@@ -7,6 +7,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, get_access_manifest_checkpoint,
 };
+use tearleads_client::repos::container_attribution::VerifiedAccessObjectKind;
 use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::refused_roots::ROOT_REFUSED;
 use tearleads_core::canonical::StringMap;
@@ -20,11 +21,8 @@ pub use crate::sync::documents::document_link_set::submit::record_link_set_rewin
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
-use crate::sync::projections::deletion::compare_deletion;
-use crate::sync::provenance::access_records::{
-    record_verified_bundle_event, record_verified_document_projection_events,
-    record_verified_signature_folders,
-};
+use crate::sync::projections::{deletion::compare_deletion, deletion_parse::ParsedFolderDeletion};
+use crate::sync::provenance::access_records as provenance;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::root_founders::{Founders, refused_root};
@@ -136,11 +134,11 @@ pub(in crate::sync) fn advance_container_path_checkpoints<S: StoragePort + ?Size
             is_newest,
         )?;
         confirm_signed_container(storage, state, now_iso)?;
-        record_verified_bundle_event(
-            storage,
+        let ev = provenance::extract_access_event_from_bundle(
             bundle,
-            tearleads_client::repos::container_attribution::VerifiedAccessObjectKind::Container,
-        )?;
+            VerifiedAccessObjectKind::Container,
+        );
+        provenance::record_verified_access_event(storage, ev)?;
     }
     Ok(())
 }
@@ -210,7 +208,8 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
                 )?;
             }
         }
-        record_verified_document_projection_events(tx, doc_projection, only_folders)?;
+        let events = provenance::extract_document_projection_events(doc_projection, only_folders);
+        provenance::record_verified_document_events(tx, &events)?;
         settle_false_records(tx, false_records, now_iso)
     })
 }
@@ -379,7 +378,7 @@ pub(in crate::sync) fn enforce_container_projection_checkpoint<S: StoragePort + 
         run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
             let false_records = hold_to_known_organization(tx, projection)?;
             advance_container_path_checkpoints(tx, path, &links, only_folders, is_newest, now_iso)?;
-            record_verified_signature_folders(tx, only_folders)?;
+            provenance::record_verified_signature_folders(tx, only_folders)?;
             settle_false_records(tx, false_records, now_iso)
         })?;
     }
@@ -406,7 +405,8 @@ pub(in crate::sync) fn enforce_and_advance_projection_checkpoints<S: StoragePort
             )?;
         }
         ProjectionTarget::DeletedContainer(folder) => {
-            compare_deletion(storage, folder, projection, only_folders)?;
+            let parsed = ParsedFolderDeletion::from_verified(projection);
+            compare_deletion(storage, folder, parsed, only_folders)?;
         }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }

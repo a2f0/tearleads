@@ -18,7 +18,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::evidence::PlacementEvidence::{Claimed, Disputed, Hidden};
 use super::fixtures::{Device, HOME, NONE, Note, OTHER, after, heads_of, list_into, shown};
-use super::store_own_link_set;
+use super::{VerifiedDocumentHeadRef, store_own_link_set};
 
 use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::SyncError;
@@ -39,6 +39,7 @@ fn store_own(device: &mut Device, note: &Note, head: &Value) -> Result<(), SyncE
     let state = &head["documentManifest"]["state"];
     let linked: Vec<String> = serde_json::from_value(state["linkedContainerIds"].clone()).unwrap();
     let db = &mut device.world.db;
+    let head = VerifiedDocumentHeadRef::from_verified(head);
     store_own_link_set(db, "documents", &note.id, &linked, head, &after(0))
 }
 

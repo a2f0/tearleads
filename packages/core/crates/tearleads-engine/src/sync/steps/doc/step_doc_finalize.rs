@@ -20,8 +20,8 @@ use crate::sync::documents::document_stale_heal_support::recover_prior_document_
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::peer_rebase::PeerRefusalKind;
 use crate::sync::documents::tail_settlement::compact_deferred_tail_cas;
+use crate::sync::held_placements::{VerifiedDocumentHeadRef, settle_document_by_verified_head};
 use crate::sync::ids::DocumentId;
-use crate::sync::placements::held_placements::settle_document_by_verified_head;
 use crate::sync::runner::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use crate::sync::steps::doc::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, ProjectionRefreshKind, PullFinishAction,
@@ -288,7 +288,7 @@ impl DocumentSyncStepMachine {
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            proj,
+            VerifiedDocumentHeadRef::from_verified(proj),
             deps.env.now_iso,
         )?;
         let new_rev = random_uuid_v4(deps.rng)?;
