@@ -6,38 +6,30 @@
 //! what follows from it is another: accepting a proof moves no checkpoint, neither of
 //! the deleted folder nor of one above it.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
-use tearleads_client::repos::container_attribution::{
-    VerifiedAccessObjectKind, record_container_verified_attribution,
-};
+use tearleads_client::repos::container_attribution::record_container_verified_attribution;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use super::deletion_parse::VerifiedFolderDeletionRef;
+pub(in crate::sync) use super::deletion_parse::decode_deletion;
 use super::deletion_standing::{
     DeletionStandingPorts, DeletionStandingTarget, signer_is_still_admin,
 };
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_parse::parse_verified_deletion_proof;
-use crate::sync::deletions::purge_wire::parse_manifest_identity;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::proj::projections_citations::{DecodedContainerProjectionItem, UsedHeldCitations};
-use crate::sync::projections_wire::{
-    HeldProjectionCitations, decode_policy_evidence, resolve_bundle_array,
-};
-use crate::sync::provenance::access_records::{
-    RawAccessEventRef, extract_access_event_from_raw, record_verified_signature_folders,
-};
+use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::provenance::access_records::record_verified_signature_folders;
 use crate::sync::step_http::run_step_machine_blocking;
 use crate::sync::step_projection_checkpoints::{
-    collect_container_projection_links, lineage::manifest_descends_from_checkpoint,
-    map_checkpoint_err,
+    lineage::manifest_descends_from_checkpoint, map_checkpoint_err,
 };
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
@@ -56,39 +48,6 @@ pub(crate) fn missing_deletion_proof(container_id: &str) -> SyncError {
     SyncError::Protocol(format!(
         "the server says that folder {container_id} was deleted, but does not show who deleted it"
     ))
-}
-
-/// Decodes the proof that the server sent for `container_id` into the form of a folder.
-/// The event that deleted it is in `deletion`, in the form of a signed state.
-pub(in crate::sync) fn decode_deletion(
-    container_id: &str,
-    wire: &Value,
-    resp: &Value,
-    by_hash: &BTreeMap<String, Value>,
-    held: &HeldProjectionCitations,
-    used: &mut UsedHeldCitations,
-) -> Result<Value, SyncError> {
-    let part = |name: &str| {
-        wire.get(name)
-            .ok_or_else(|| SyncError::Protocol(format!("container deletion missing {name}")))
-    };
-    let organization_id = part("organizationId")?
-        .as_str()
-        .ok_or_else(|| SyncError::protocol("container deletion organizationId must be string"))?;
-    let states =
-        |name: &str| resolve_bundle_array(by_hash, part(name)?, "container deletion manifests");
-    let history = crate::json_obj! {
-        "containerManifestHistory": states("containerManifestHistory")?,
-    };
-    let event = crate::json_obj! { "event": part("event")?, "body": part("body")? };
-    Ok(crate::json_obj! {
-        "containerId": container_id,
-        "organizationId": organization_id,
-        "path": states("path")?,
-        "containerKeks": crate::json_arr![history],
-        "policyEvidence": decode_policy_evidence(resp, organization_id, held, used)?,
-        "deletion": crate::json_obj! { "event": event },
-    })
 }
 
 /// The proof in the answer for `container_id` alone.
@@ -143,6 +102,42 @@ impl ProvenDeletions {
     }
 }
 
+/// I/O ports and citation cache required by [`FolderDeletions::prove`].
+pub struct FolderDeletionProvePorts<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    /// Local SQLite storage port.
+    pub storage: &'a mut S,
+    /// Authenticated sync HTTP client.
+    pub client: &'a mut SyncHttpClient<'c, H, K>,
+    /// Bulk AEAD/hash crypto port.
+    pub crypto: &'a C,
+    /// CSPRNG port.
+    pub rng: &'a mut R,
+    /// Verified held projection citation cache.
+    pub held: &'a mut HeldProjectionCitations,
+}
+
+impl<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> std::fmt::Debug for FolderDeletionProvePorts<'_, '_, S, H, K, C, R>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FolderDeletionProvePorts")
+            .finish_non_exhaustive()
+    }
+}
+
 /// The proofs that came with an answer. Nothing has verified them.
 #[derive(Debug, Default)]
 pub struct FolderDeletions {
@@ -171,14 +166,9 @@ impl FolderDeletions {
     /// Returns [`SyncError::Keying`] if a proof is not valid or contradicts what this
     /// device has verified, which is recorded as a security incident, or another
     /// [`SyncError`] if something cannot be read.
-    #[allow(clippy::too_many_arguments)]
     pub fn prove<S, H, K, C, R>(
         self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held: &mut HeldProjectionCitations,
+        ports: &mut FolderDeletionProvePorts<'_, '_, S, H, K, C, R>,
         ctx: &ContainerMutationContext<'_>,
         groups_now: Option<GroupsNow<'_>>,
         proven: &mut ProvenDeletions,
@@ -198,7 +188,7 @@ impl FolderDeletions {
         if proofs.is_empty() {
             return Ok(());
         }
-        let mut exec = executor_of(ctx, client.transparency_manifest());
+        let mut exec = executor_of(ctx, ports.client.transparency_manifest());
         let mut warmed_users = StringSet::new();
         for (id, proof) in proofs {
             let folder = DeletedFolder {
@@ -214,23 +204,23 @@ impl FolderDeletions {
             step.rollback.judge_from(exec.trust_commit_epoch(), false);
             let proof = run_step_machine_blocking(
                 &mut exec,
-                storage,
-                client,
-                crypto,
-                rng,
-                held,
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                ports.rng,
+                ports.held,
                 ctx.now_iso,
                 |deps, incoming| step.step(deps, incoming, &mut warmed_users),
             )?;
             if let Some(groups_now) = groups_now {
                 let parsed_proof = parse_verified_deletion_proof(&proof)?;
-                let mut ports = DeletionStandingPorts {
+                let mut standing_ports = DeletionStandingPorts {
                     exec: &mut exec,
-                    storage,
-                    client,
-                    crypto,
-                    rng,
-                    held,
+                    storage: ports.storage,
+                    client: ports.client,
+                    crypto: ports.crypto,
+                    rng: ports.rng,
+                    held: ports.held,
                 };
                 let target = DeletionStandingTarget {
                     folder: &folder,
@@ -238,7 +228,7 @@ impl FolderDeletions {
                     groups_now,
                     now_iso: ctx.now_iso,
                 };
-                if signer_is_still_admin(&mut ports, &target)? {
+                if signer_is_still_admin(&mut standing_ports, &target)? {
                     let _ = proven.without_grant.insert(id.clone());
                 }
             }
@@ -269,8 +259,8 @@ fn executor_of(
     exec
 }
 
-/// Holds a verified `deletion` to the organization of `folder` and to what this device has
-/// verified of the folders on its path without advancing checkpoints, and persists verified
+/// Holds a verified `parsed` deletion to the organization of `folder` and to what this device
+/// has verified of the folders on its path without advancing checkpoints, and persists verified
 /// folder and `container.delete` provenance in one savepoint.
 ///
 /// A folder above the deleted one may have changed since. That shows neither that the
@@ -283,15 +273,16 @@ fn executor_of(
 pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder: &DeletedFolder,
-    deletion: &Value,
+    parsed: VerifiedFolderDeletionRef<'_>,
     only_folders: Option<&Signatures>,
 ) -> Result<(), SyncError> {
-    let path = deletion.get("path").and_then(Value::as_array);
-    let path = path.map_or(&[][..], Vec::as_slice);
-    let mut links = StringMap::new();
-    collect_container_projection_links(deletion, &mut links);
-    for (index, bundle) in path.iter().enumerate() {
-        let ident = parse_manifest_identity(bundle, "containerId")?;
+    let mut links: Option<StringMap<(Option<String>, i64)>> = None;
+    let path_len = parsed.path_len();
+    for index in 0..path_len {
+        let Some(entry) = parsed.path_entry(index) else {
+            break;
+        };
+        let ident = entry?;
         if ident.organization_id.as_str() != folder.organization_id {
             return Err(refusal(
                 KeyingVerificationCode::ObjectMismatch,
@@ -308,35 +299,26 @@ pub(in crate::sync) fn compare_deletion<S: StoragePort + ?Sized>(
             continue;
         };
         if ident.epoch < known.epoch {
-            if index + 1 == path.len() {
+            if index + 1 == path_len {
                 return Err(refusal(
                     KeyingVerificationCode::Rollback,
                     "this device has verified a later state of the folder",
                 ));
             }
-        } else if !manifest_descends_from_checkpoint(ident.manifest_hash.as_str(), &known, &links) {
-            return Err(refusal(
-                KeyingVerificationCode::Equivocation,
-                "this device has verified another state of a folder on its path",
-            ));
+        } else {
+            let links = links.get_or_insert_with(|| parsed.collect_links());
+            if !manifest_descends_from_checkpoint(ident.manifest_hash.as_str(), &known, links) {
+                return Err(refusal(
+                    KeyingVerificationCode::Equivocation,
+                    "this device has verified another state of a folder on its path",
+                ));
+            }
         }
     }
     run_sync_savepoint(storage, "proj_del_prov", |tx| {
         record_verified_signature_folders(tx, only_folders)?;
-        if let Some(ev_wrap) = deletion.pointer("/deletion/event")
-            && let Some(event) = ev_wrap.get("event")
-            && let Some(rec) = extract_access_event_from_raw(&RawAccessEventRef {
-                object_kind: VerifiedAccessObjectKind::Container,
-                organization_id: &folder.organization_id,
-                object_id: &folder.id,
-                epoch: 0,
-                manifest_hash: None,
-                event_hash: ev_wrap.get("eventHash").and_then(Value::as_str),
-                event,
-                body: ev_wrap.get("body"),
-            })
-        {
-            record_container_verified_attribution(tx, &[rec])?;
+        if let Some(rec) = parsed.delete_event(folder) {
+            record_container_verified_attribution(tx, std::slice::from_ref(&rec))?;
         }
         Ok(())
     })

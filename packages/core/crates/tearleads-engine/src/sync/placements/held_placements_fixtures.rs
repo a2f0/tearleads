@@ -20,7 +20,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 use super::evidence::PlacementEvidence;
 use super::places::evidence_of;
 use super::step_held_placements::{HeldPlacementOutcome, HeldPlacementStep};
-use super::{note_known_holds, settle_document_by_verified_head};
+use super::{VerifiedDocumentHeadRef, note_known_holds, settle_document_by_verified_head};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::SyncError;
@@ -219,7 +219,8 @@ impl Device {
         let known = list_tombstone_holds_of_document(db, &note.id).unwrap();
         note_known_holds(&mut head, &known);
         let (local, id) = (&note.local_id, &note.id);
-        let _ = settle_document_by_verified_head(db, KIND, local, id, &head, &now).unwrap();
+        let head = VerifiedDocumentHeadRef::from_verified(&head);
+        let _ = settle_document_by_verified_head(db, KIND, local, id, head, &now).unwrap();
     }
 
     /// The user moves the note to [`OTHER`], which waits to be sent.

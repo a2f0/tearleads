@@ -19,7 +19,7 @@ use tearleads_client::repos::tombstone_holds::{
 use tearleads_core::canonical::StringSet;
 
 use super::evidence::MAX_REFUSED_HEAD_READS;
-use super::known::note_known_holds;
+use super::parse::{VerifiedDocumentHeadRef, note_known_holds};
 use super::places::wait_for_next_read_ms;
 use super::settle::{
     count_refused_read, make_way_for_waiting_move, settle_document_by_verified_head,
@@ -331,7 +331,7 @@ impl HeldPlacementStep {
             app_kind,
             &head.local_id,
             &head.document_id,
-            &projection,
+            VerifiedDocumentHeadRef::from_verified(&projection),
             deps.env.now_iso,
         )?;
         // The user has deleted or moved the note meanwhile, or a newer head was verified.

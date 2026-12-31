@@ -58,6 +58,26 @@ pub(crate) struct BlobWrappedKeyTarget {
     pub kem_ciphertext: Option<String>,
 }
 
+/// Borrowed wire JSON payload for an optional carried `documentSync` object
+/// attached to `POST /blobs/{blobId}/attachment-bindings`.
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct CarriedDocumentSyncRef<'a>(&'a Value);
+
+impl<'a> CarriedDocumentSyncRef<'a> {
+    /// Wraps a borrowed wire `documentSync` JSON payload.
+    #[must_use]
+    pub(super) const fn from_ref(value: &'a Value) -> Self {
+        Self(value)
+    }
+
+    /// Clones the underlying wire JSON payload for request-body insertion.
+    #[must_use]
+    pub(super) fn to_owned_value(self) -> Value {
+        self.0.clone()
+    }
+}
+
 /// Verified document-manifest anchor fields extracted from
 /// [`DocumentWriteAuthorizationEvidence::document_manifest`].
 #[derive(Debug, Clone, PartialEq, Eq)]

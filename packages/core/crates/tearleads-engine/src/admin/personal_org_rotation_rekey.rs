@@ -36,7 +36,7 @@ use crate::sync::mutations::{
     ContainerMutationContext, ContainerRotationPlanInput, build_container_rekey_plan,
     path_container_ids,
 };
-use crate::sync::projections::deletion::{GroupsNow, ProvenDeletions};
+use crate::sync::projections::deletion::{FolderDeletionProvePorts, GroupsNow, ProvenDeletions};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 
 /// Max behind-recipient refresh retries per group rotation.
@@ -67,16 +67,14 @@ where
         let accepted = VerifiedRotationProjection::accept(ports.storage, ctx, projection)?;
         let _ = verified.insert(id, accepted);
     }
-    deletions.prove(
-        ports.storage,
-        sync,
-        ports.crypto,
-        ports.rng,
-        ports.held,
-        ctx,
-        groups_now,
-        proven,
-    )?;
+    let mut del_ports = FolderDeletionProvePorts {
+        storage: ports.storage,
+        client: sync,
+        crypto: ports.crypto,
+        rng: ports.rng,
+        held: ports.held,
+    };
+    deletions.prove(&mut del_ports, ctx, groups_now, proven)?;
     Ok(verified)
 }
 

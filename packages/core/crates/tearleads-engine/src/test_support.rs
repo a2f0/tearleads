@@ -36,7 +36,9 @@ use crate::sync::attachments::{
 };
 use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::folder_key_currency::FolderPublicKey;
-use crate::sync::held_placements::{note_known_holds, settle_document_by_verified_head};
+use crate::sync::held_placements::{
+    VerifiedDocumentHeadRef, note_known_holds, settle_document_by_verified_head,
+};
 use crate::sync::hex_lower;
 
 #[path = "test_support_attachments.rs"]
@@ -388,7 +390,8 @@ pub(crate) fn read_document_head(
     let known = list_tombstone_holds_of_document(db, document_id).unwrap();
     note_known_holds(&mut head, &known);
     let id = document_id;
-    let _ = settle_document_by_verified_head(db, app_kind, &local_id, id, &head, now).unwrap();
+    let head = VerifiedDocumentHeadRef::from_verified(&head);
+    let _ = settle_document_by_verified_head(db, app_kind, &local_id, id, head, now).unwrap();
 }
 
 /// Registration has just signed the root, so this device trusts it at once.

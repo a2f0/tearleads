@@ -16,7 +16,9 @@ use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::crawl::containers_wire::ContainerDocumentSummaryWire;
 use crate::sync::documents::document_link_set_helpers::persist_link_set_local_ack;
 use crate::sync::ids::ContainerId;
-use crate::sync::placements::held_placements::settle_document_by_verified_head;
+use crate::sync::placements::held_placements::{
+    VerifiedDocumentHeadRef, settle_document_by_verified_head,
+};
 use crate::sync::runner::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc_with_wm, seed_projection,
 };
@@ -149,8 +151,9 @@ fn a_peers_move_after_several_key_renewals_reaches_the_new_folder() {
         ["shared"]
     );
     let next = head(4, 3, &["archive"]);
+    let next_ref = VerifiedDocumentHeadRef::from_verified(&next);
     let is_settled =
-        settle_document_by_verified_head(&mut db, "documents", "loc-1", "doc-1", &next, NOW);
+        settle_document_by_verified_head(&mut db, "documents", "loc-1", "doc-1", next_ref, NOW);
     assert!(is_settled.unwrap());
     assert_eq!(
         list_document_container_links(&mut db, "doc-1").unwrap(),
