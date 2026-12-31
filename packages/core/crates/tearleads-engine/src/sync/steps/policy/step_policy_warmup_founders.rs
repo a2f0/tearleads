@@ -5,7 +5,6 @@
 //! That is noted for the organization and stops no other folder. Only what concerns
 //! the account or this device ends the batch.
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
@@ -14,6 +13,7 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::SyncError;
 use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
+use crate::sync::steps::policy::step_policy_warmup::parse::ServedProjectionsWire;
 use crate::sync::steps::policy::step_policy_warmup::{BundleTargetKind, GroupPolicyWarmupStep};
 use crate::sync::steps::policy::step_policy_warmup_authority::OrganizationAuthority;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
@@ -54,7 +54,7 @@ impl GroupPolicyWarmupStep {
     pub(in crate::sync) fn read_founders_of<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        projections: &[&Value],
+        projections: ServedProjectionsWire<'_>,
     ) -> Result<(), SyncError> {
         let author = deps.exec.author();
         let pin = get_trusted_user_identity_pin(
@@ -64,7 +64,7 @@ impl GroupPolicyWarmupStep {
         )?;
         let own = pin.is_some_and(|pin| pin.provenance == IdentityPinProvenance::SelfPin);
         let founders = Founders::known_to(author, own);
-        self.founder_reads.waiting = founders.to_ask(deps.storage, projections)?;
+        self.founder_reads.waiting = founders.to_ask(deps.storage, projections.as_slice())?;
         self.staged.founders = founders;
         Ok(())
     }

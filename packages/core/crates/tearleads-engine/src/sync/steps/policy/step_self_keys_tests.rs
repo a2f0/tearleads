@@ -34,7 +34,9 @@ use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::step_self_keys::SelfKeyEpochRefreshStep;
-use crate::sync::steps::policy::step_policy_warmup::{GroupPolicyWarmupStep, PolicyWarmupSubPhase};
+use crate::sync::steps::policy::step_policy_warmup::{
+    GroupPolicyWarmupStep, HistoricalEnvelopeState, PolicyWarmupSubPhase,
+};
 use crate::sync::tests::sync_container_test_helpers::make_group_policy;
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -162,22 +164,24 @@ fn a_forged_link_of_the_own_chain_is_no_incident_of_the_group() {
     let mut step = GroupPolicyWarmupStep::for_targets(&deps, Vec::new());
     step.checking = Some((ORG_ID.to_owned(), GRP_ID.to_owned()));
     step.sub = PolicyWarmupSubPhase::RefreshSelfKeysHistorical {
-        target: ReferencedGroupTarget {
-            organization_id: ORG_ID.to_owned(),
-            head: ExpectedPrincipalHead {
-                principal_type: "group".to_owned(),
-                principal_id: GRP_ID.to_owned(),
-                version: group.version,
-                key_epoch: group.key_epoch,
-                key_fingerprint: group.key_fingerprint.clone(),
-                state_hash: group.state_hash.clone(),
+        state: HistoricalEnvelopeState {
+            target: ReferencedGroupTarget {
+                organization_id: ORG_ID.to_owned(),
+                head: ExpectedPrincipalHead {
+                    principal_type: "group".to_owned(),
+                    principal_id: GRP_ID.to_owned(),
+                    version: group.version,
+                    key_epoch: group.key_epoch,
+                    key_fingerprint: group.key_fingerprint.clone(),
+                    state_hash: group.state_hash.clone(),
+                },
             },
+            ver_i64: 1,
+            head_state_hash: group.state_hash.clone(),
+            policy_ref: group,
+            epoch_id: String::new(),
+            enc_pk_b64: String::new(),
         },
-        ver_i64: 1,
-        head_state_hash: group.state_hash.clone(),
-        policy_ref: group,
-        epoch_id: String::new(),
-        enc_pk_b64: String::new(),
         envelopes: Vec::new(),
         refresh: Box::new(SelfKeyEpochRefreshStep::new()),
     };
