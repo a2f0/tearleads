@@ -239,11 +239,13 @@ fn carried_rekey_stage_stale_skips_strangers_and_user_key_epoch_stale_recognizes
         store.db_mut(),
         &mut client,
         &crypto,
-        &admin_fx.derived,
-        USER_ID,
-        ORG_PERSONAL,
-        101,
-        NOW,
+        crate::online_sync_keys::BootstrapSessionParams {
+            derived: &admin_fx.derived,
+            own_user_id: USER_ID,
+            organization_id: ORG_PERSONAL,
+            own_peer_id: 101,
+            now_iso: NOW,
+        },
     )
     .unwrap();
 

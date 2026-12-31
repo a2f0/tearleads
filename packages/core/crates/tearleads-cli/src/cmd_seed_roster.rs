@@ -488,7 +488,7 @@ pub(crate) fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
         )
         .map_err(CliError::from)
     });
-    registrar.pin_registered_identities(store.db_mut(), params.now_iso)?;
+    registrar.pin_registered_identities(clients.store.db_mut(), run.params.now_iso)?;
     match seed_result {
         Ok(r) => Ok(r),
         Err(err) => Err(registrar.take_deferred_error().unwrap_or(err)),
