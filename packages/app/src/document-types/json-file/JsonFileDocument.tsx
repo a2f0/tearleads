@@ -37,7 +37,7 @@ import {
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import "./JsonFileCompact.css";
 import "./JsonFileDocument.css";
 import { useDebouncedJsonText } from "./useDebouncedJsonText";

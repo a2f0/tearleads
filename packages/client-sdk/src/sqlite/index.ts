@@ -42,21 +42,6 @@ export {
   createCoLocatedRustEngineCoordinator,
 } from "./engine-worker/coLocatedRustEngineCoordinator";
 export {
-  type ClearableEngineBlobStore,
-  type ClosableEngineBlobStore,
-  type CoLocatedRustEnginePushEvent,
-  type CoLocatedRustEngineRequest,
-  type CoLocatedRustEngineResponse,
-  type CoLocatedRustEngineResultPayload,
-  type CoLocatedRustEngineWorkerEvent,
-  type CoLocatedRustEngineWorkerMessage,
-  type CoLocatedRustEngineWorkerState,
-  INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
-  isCoLocatedRustEnginePushEvent,
-  isCoLocatedRustEngineRequest,
-  transitionCoLocatedRustEngineWorkerState,
-} from "./engine-worker/coLocatedRustEngineProtocol";
-export {
   adaptCoLocatedSqliteDatabase,
   type CoLocatedRustEngineWorkerHost,
   type CoLocatedRustEngineWorkerScope,
@@ -107,4 +92,19 @@ export type {
   CoLocatedSqliteDatabase,
   CoLocatedSqliteStatement,
 } from "./engine-worker/protocol";
+export {
+  type ClearableEngineBlobStore,
+  type ClosableEngineBlobStore,
+  type CoLocatedRustEnginePushEvent,
+  type CoLocatedRustEngineRequest,
+  type CoLocatedRustEngineResponse,
+  type CoLocatedRustEngineResultPayload,
+  type CoLocatedRustEngineWorkerEvent,
+  type CoLocatedRustEngineWorkerMessage,
+  type CoLocatedRustEngineWorkerState,
+  INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
+  isCoLocatedRustEnginePushEvent,
+  isCoLocatedRustEngineRequest,
+  transitionCoLocatedRustEngineWorkerState,
+} from "./engine-worker/protocol/coLocatedRustEngineProtocol";
 export { DEFAULT_RUST_ENGINE_WORKER_URL } from "./engine-worker/shortLivedRustEngineWorker";

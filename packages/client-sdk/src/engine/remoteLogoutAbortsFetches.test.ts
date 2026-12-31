@@ -4,9 +4,9 @@ import type {
   EngineRemoteAuthWorkflowInput,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/coLocatedRustAsyncWorkflowDispatch";
-import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { dispatchAsyncWorkflowCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncWorkflowDispatch";
+import { createRunnerDispatchSync } from "../sqlite/engine-worker/dispatch/coLocatedRustDispatchSync";
 import type { DirectEngineHost } from "./engineClientTypes";
 
 const SYNC_CONFIG = {

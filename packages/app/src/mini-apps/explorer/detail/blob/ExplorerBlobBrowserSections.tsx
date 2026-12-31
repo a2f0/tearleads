@@ -15,7 +15,7 @@ import {
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
 } from "../../../../components/mini-app/MiniAppTable";
-import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
+import { getFilePreviewKind } from "../../../../document-types/shared/file/filePreviewKind";
 import {
   MediaPreview,
   type MediaPreviewKind,
@@ -49,7 +49,7 @@ import { useBlobDetailToolbarActions } from "./useBlobDetailToolbarActions";
 
 // pdf.js is heavy, so the viewer loads only when a PDF blob is opened.
 const PdfInlineViewer = lazy(
-  () => import("../../../../document-types/shared/PdfInlineViewer"),
+  () => import("../../../../document-types/shared/file/PdfInlineViewer"),
 );
 
 function BlobMetadataSection(params: {

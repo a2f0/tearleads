@@ -5,7 +5,7 @@ import {
   toFingerprint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createIdentity } from "./index";
+import { createIdentity } from ".";
 import {
   createIdentityKeyPackage,
   IDENTITY_KEY_PACKAGE_FORMAT,

@@ -13,7 +13,7 @@ import {
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 
 function EyeglassPrescription({
   initialEditing,

@@ -4,20 +4,20 @@ import {
   createAsyncEngineHost,
 } from "@tearleads/core/engine-wasm";
 import {
-  dispatchAsyncForwardedEngineCommand,
-  isSyncControlCommand,
-} from "./coLocatedRustAsyncDispatch";
-import type { CoLocatedRustEngineCommand } from "./coLocatedRustCommandTypes";
-import type { EngineDispatchSync } from "./coLocatedRustDispatchSync";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
-import {
   type CoLocatedRustWorkerRequest,
   type CoLocatedRustWorkerResultPayload,
   isCoLocatedRustWorkerResponse,
   zeroFrame,
 } from "./coLocatedRustWorkerProtocol";
-import { describeWorkerError } from "./coLocatedRustWorkerResponses";
+import {
+  dispatchAsyncForwardedEngineCommand,
+  isSyncControlCommand,
+} from "./dispatch/coLocatedRustAsyncDispatch";
+import type { EngineDispatchSync } from "./dispatch/coLocatedRustDispatchSync";
 import { EngineLostError } from "./engineLostError";
+import type { CoLocatedRustEngineCommand } from "./protocol/coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
+import { describeWorkerError } from "./protocol/coLocatedRustWorkerResponses";
 import { isBulkRustCommand } from "./rustCommandTimeout";
 
 type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;

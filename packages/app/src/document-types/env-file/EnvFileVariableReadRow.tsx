@@ -1,5 +1,5 @@
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { TrackerReadCard } from "../shared/TrackerReadCard";
+import { TrackerReadCard } from "../shared/tracker/TrackerReadCard";
 import { EnvFileVariableReadValue } from "./EnvFileVariableReadValue";
 import {
   type EnvVariableRow,

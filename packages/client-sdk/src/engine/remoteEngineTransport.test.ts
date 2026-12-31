@@ -3,6 +3,7 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
+import { createEngineClient, createRemoteEngineTransport } from ".";
 import {
   decodeRpcMethod,
   pbBytes,
@@ -11,7 +12,6 @@ import {
   rpcErr,
   rpcOk,
 } from "./engineProtoWire.testUtils";
-import { createEngineClient, createRemoteEngineTransport } from "./index";
 
 const hasNative = isNativeLibraryAvailable();
 

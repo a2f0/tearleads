@@ -14,11 +14,11 @@ import {
   type TrackerRow,
   toTrackerRows,
   trackerDetailFields,
-} from "../shared/trackerRows";
+} from "../shared/tracker/trackerRows";
 import {
   formatTrackerMeasuredAt,
   TRACKER_EMPTY_VALUE,
-} from "../shared/trackerValues";
+} from "../shared/tracker/trackerValues";
 
 export interface BloodPressureReadingRow extends TrackerRow {
   systolic: string;

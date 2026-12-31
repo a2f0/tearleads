@@ -6,7 +6,7 @@ import {
   createLocalKeyring,
   createMemoryWrappingKeyKeystore,
   type LocalKeyringScope,
-} from "./index";
+} from ".";
 
 const scope: LocalKeyringScope = {
   accountId: "user-1",

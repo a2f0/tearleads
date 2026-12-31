@@ -4,14 +4,14 @@ import {
   type CreateBrowserRustEngineCoordinatorOptions,
   createBrowserRustEngineCoordinator,
 } from "./browserRustEngineCoordinator";
-import {
-  LocalBroadcastHub,
-  TestLockManager,
-} from "./coLocatedEngine.testUtils";
 import type { CoLocatedRustEngineCoordinator } from "./coLocatedRustCoordinatorTypes";
 import type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerClient";
 import type { EngineWaitReason } from "./engineWaitNotice";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
+import {
+  LocalBroadcastHub,
+  TestLockManager,
+} from "./tests/coLocatedEngine.testUtils";
 
 const OPEN_OPTIONS: CoLocatedEngineOpenOptions = {
   cipher: "chacha20",

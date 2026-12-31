@@ -11,7 +11,7 @@ import {
   createRemoteEngineTransport,
   type EngineClientCommandResult,
   type EngineWasmSyncStatus,
-} from "./index";
+} from ".";
 
 const hasNative = isNativeLibraryAvailable();
 

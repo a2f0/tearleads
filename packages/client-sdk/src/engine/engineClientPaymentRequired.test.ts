@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
 import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import { createDirectEngineTransport, createEngineClient } from "./index";
+import { createDirectEngineTransport, createEngineClient } from ".";
 
 const API_ORIGIN = "https://api.example.test";
 

@@ -8,7 +8,7 @@ import { DocumentRowDetail } from "../shared/DocumentRowDetail";
 import {
   resolveTrackerCellWriter,
   resolveTrackerRowWriter,
-} from "../shared/trackerRows";
+} from "../shared/tracker/trackerRows";
 import {
   CONTACT_ADDRESS_FIELD_DESCRIPTORS,
   readContactAddressFields,

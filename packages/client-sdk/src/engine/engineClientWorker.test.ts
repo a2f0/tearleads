@@ -3,13 +3,6 @@ import { resolve } from "node:path";
 import { createAsyncEngineHost } from "@tearleads/core/engine-wasm";
 import { readEngineWasm } from "@tearleads/test-utils";
 import {
-  LocalBroadcastHub,
-  realSqliteWasmBackend,
-  TestLockManager,
-  waitUntil,
-} from "../sqlite/engine-worker/coLocatedEngine.testUtils";
-import { postedCopy } from "../sqlite/engine-worker/coLocatedRustEngine.testUtils";
-import {
   type CoLocatedRustDedicatedWorker,
   createCoLocatedRustEngineCoordinator,
 } from "../sqlite/engine-worker/coLocatedRustEngineCoordinator";
@@ -24,11 +17,18 @@ import type {
 } from "../sqlite/engine-worker/coLocatedRustWorkerProtocol";
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
 import {
+  LocalBroadcastHub,
+  realSqliteWasmBackend,
+  TestLockManager,
+  waitUntil,
+} from "../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
+import { postedCopy } from "../sqlite/engine-worker/tests/coLocatedRustEngine.testUtils";
+import { createEngineClient, createWorkerEngineTransport } from ".";
+import {
   decodeRpcMethod,
   decodeRpcPayloadTag,
   rpcErr,
 } from "./engineProtoWire.testUtils";
-import { createEngineClient, createWorkerEngineTransport } from "./index";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,

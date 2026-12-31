@@ -9,7 +9,7 @@ import {
   createEngineClient,
   createRemoteEngineTransport,
   type EngineWasmSyncStatus,
-} from "./index";
+} from ".";
 
 const hasNative = isNativeLibraryAvailable();
 const CLAIM_TOKEN = "claim-nonce-sdk-auth-org-0123456789abc";
