@@ -419,18 +419,20 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
     let (_, archive_with_default) = crate::backup::codec::encode_backup_archive(
         &PureRustBulkCrypto,
         &mut TestRng(12),
-        &[tbl],
-        &[],
-        &[],
-        &[],
-        BackupSourceMetadata {
-            database_id: None,
-            signing_fingerprint: None,
-            user_agent: None,
+        crate::backup::codec::BackupEncodeInput {
+            tables: &[tbl],
+            indexes: &[],
+            missing_blob_storage_keys: &[],
+            source: &BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+            created_at: "2026-06-15T10:00:00.000Z",
+            password: None,
+            kdf_iterations: None,
         },
-        "2026-06-15T10:00:00.000Z",
-        None,
-        None,
+        &[],
     )
     .unwrap();
     let _ = restore_local_backup(

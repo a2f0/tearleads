@@ -86,57 +86,64 @@ fn remote_version_marker(
         })
 }
 
+/// Snapshot of open editing session fields needed to refresh from SQLite.
+pub(super) struct SessionRefreshState<'a> {
+    pub(super) peer_id: PeerID,
+    pub(super) prev_peer_salt: Option<&'a str>,
+    pub(super) app_kind: &'a str,
+    pub(super) local_id: &'a str,
+    pub(super) last_durable_version: &'a str,
+    pub(super) pending_base_version: &'a str,
+    pub(super) defer_initial_update: bool,
+    pub(super) unsaved_local_edits: bool,
+}
+
 /// Refreshes an open session's metadata, authoritative container placement,
 /// live queued-update status, and remote CRDT updates from SQLite without
 /// discarding staged local edits.
 ///
 /// Returns `Ok(None)` if the underlying `documents` row was deleted.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &LoroDoc,
-    peer_id: PeerID,
-    prev_peer_salt: Option<&str>,
-    app_kind: &str,
-    local_id: &str,
-    last_durable_version: &str,
-    pending_base_version: &str,
-    defer_initial_update: bool,
-    unsaved_local_edits: bool,
+    state: &SessionRefreshState<'_>,
 ) -> Result<Option<StorageRefreshOutcome>, EditingError> {
-    let Some(fresh) = get_document(storage, app_kind, local_id)? else {
+    let Some(fresh) = get_document(storage, state.app_kind, state.local_id)? else {
         return Ok(None);
     };
-    let mut next_pending_base = pending_base_version.to_owned();
-    let mut next_durable = last_durable_version.to_owned();
-    let mut replaced_doc = None;
-    let mut updated_peer_id = None;
-    let was_rebased = fresh.peer_salt.as_deref() != prev_peer_salt
-        || (!last_durable_version.is_empty()
+    let mut next_pending_base = state.pending_base_version.to_owned();
+    let mut next_durable = state.last_durable_version.to_owned();
+    let (mut replaced_doc, mut updated_peer_id) = (None, None);
+    let last_durable = state.last_durable_version;
+    let was_rebased = fresh.peer_salt.as_deref() != state.prev_peer_salt
+        || (!last_durable.is_empty()
             && !fresh.snapshot_end_version.is_empty()
-            && !satisfies_version_vector(Some(&fresh.snapshot_end_version), last_durable_version)
+            && !satisfies_version_vector(Some(&fresh.snapshot_end_version), last_durable)
                 .unwrap_or(true));
     if was_rebased {
         let old_vv = doc.oplog_vv();
         let mut next_doc = LoroDoc::new();
-        merge_storage_history_into_doc(storage, &next_doc, app_kind, local_id)?;
+        merge_storage_history_into_doc(storage, &next_doc, state.app_kind, state.local_id)?;
         let committed_vv = decode_version_vector(fresh.committed_version.as_deref())?;
-        let rebased_peer = if fresh.peer_salt.as_deref() == prev_peer_salt {
-            peer_id
+        let rebased_peer = if fresh.peer_salt.as_deref() == state.prev_peer_salt {
+            state.peer_id
         } else {
+            let is_new = |p: &PeerID| {
+                *p != state.peer_id && !old_vv.contains_key(p) && !committed_vv.contains_key(p)
+            };
             next_doc
                 .oplog_vv()
                 .keys()
                 .copied()
-                .find(|p| *p != peer_id && !old_vv.contains_key(p) && !committed_vv.contains_key(p))
-                .unwrap_or(peer_id)
+                .find(is_new)
+                .unwrap_or(state.peer_id)
         };
         next_doc
             .set_peer_id(rebased_peer)
             .map_err(|err| EditingError::Crdt(err.into()))?;
-        if unsaved_local_edits && !last_durable_version.is_empty() {
+        if state.unsaved_local_edits && !state.last_durable_version.is_empty() {
             doc.commit();
-            let durable_vv = decode_version_vector(Some(last_durable_version))?;
+            let durable_vv = decode_version_vector(Some(state.last_durable_version))?;
             let from = doc.vv_to_frontiers(&durable_vv);
             let durable_doc = LoroDoc::new();
             let snap = Zeroizing::new(export_full_history_snapshot(doc)?);
@@ -154,26 +161,26 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
             next_doc.commit();
         }
         next_durable.clone_from(&fresh.snapshot_end_version);
-        if !defer_initial_update {
+        if !state.defer_initial_update {
             next_pending_base.clear();
-            if let Some(marker) = remote_version_marker(&fresh) {
-                next_pending_base.push_str(marker);
-            }
+            next_pending_base.push_str(remote_version_marker(&fresh).unwrap_or_default());
         }
-        if rebased_peer != peer_id {
+        if rebased_peer != state.peer_id {
             updated_peer_id = Some(rebased_peer);
         }
         replaced_doc = Some(next_doc);
-    } else if fresh.snapshot_end_version != last_durable_version {
-        merge_storage_history_into_doc(storage, doc, app_kind, local_id)?;
+    } else if fresh.snapshot_end_version != state.last_durable_version {
+        merge_storage_history_into_doc(storage, doc, state.app_kind, state.local_id)?;
         next_durable.clone_from(&fresh.snapshot_end_version);
-        if !defer_initial_update && let Some(marker) = remote_version_marker(&fresh) {
-            next_pending_base = merge_version_vectors(&[pending_base_version, marker])?;
+        if !state.defer_initial_update
+            && let Some(marker) = remote_version_marker(&fresh)
+        {
+            next_pending_base = merge_version_vectors(&[state.pending_base_version, marker])?;
         }
     }
     // The birth that this session holds back was queued without it, so its next
     // update starts after what was queued, and after what came in since then.
-    if defer_initial_update
+    if state.defer_initial_update
         && let Some(released) = fresh.pending_base_version.as_deref()
         && !released.is_empty()
         && released != empty_version_vector()
@@ -181,12 +188,12 @@ pub(super) fn refresh_session_from_storage<S: StoragePort + ?Sized>(
         let marker = remote_version_marker(&fresh).unwrap_or(released);
         next_pending_base = merge_version_vectors(&[&next_pending_base, released, marker])?;
     }
-    let projection = if app_kind == DOCUMENTS_APP_KIND {
-        get_document_projection(storage, local_id)?
+    let projection = if state.app_kind == DOCUMENTS_APP_KIND {
+        get_document_projection(storage, state.local_id)?
     } else {
         None
     };
-    let has_queued_updates = has_queued_history_updates(storage, app_kind, local_id)?;
+    let has_queued_updates = has_queued_history_updates(storage, state.app_kind, state.local_id)?;
     let birth_settled = has_queued_updates
         || fresh.document_id.is_some()
         || (!next_pending_base.is_empty() && next_pending_base != empty_version_vector());

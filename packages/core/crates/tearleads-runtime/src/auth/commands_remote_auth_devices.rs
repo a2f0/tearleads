@@ -8,7 +8,8 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_engine::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
-    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, update_user_device_field,
+    DeviceFieldUpdate, UpdateUserDeviceFieldInput, UpdateUserDeviceFieldOutcome,
+    update_user_device_field,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
@@ -160,13 +161,15 @@ pub(crate) fn execute_device_field_update<H: EngineHostCallbacks>(
                 ctx.client,
                 crypto,
                 ctx.rng,
-                user_id,
-                root_signing_public_key,
-                root_recovery_public_key,
-                signer.actor(),
-                target_device_id,
-                update.clone(),
-                ctx.now_iso,
+                UpdateUserDeviceFieldInput {
+                    user_id,
+                    root_signing_public_key,
+                    root_recovery_public_key,
+                    actor: signer.actor(),
+                    target_device_id,
+                    update,
+                    now_iso: ctx.now_iso,
+                },
             )?;
             Ok((
                 field_update_json(outcome),

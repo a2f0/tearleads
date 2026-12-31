@@ -242,9 +242,6 @@
     "packages/core/crates/tearleads-engine/src/auth/device_enrollment_helpers.rs": {
       "rustTooManyArguments": 5
     },
-    "packages/core/crates/tearleads-engine/src/auth/device_field_update.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/auth/device_management.rs": {
       "rustTooManyArguments": 1
     },
@@ -266,18 +263,6 @@
     "packages/core/crates/tearleads-engine/src/auth/device_state_author.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/auth/register_bundle.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/register_containers.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/register_documents.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/register_types.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_enrollment_tests.rs": {
       "rustTooManyArguments": 1
     },
@@ -286,21 +271,6 @@
     },
     "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_pairing_tests.rs": {
       "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/backup/codec.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/blobs/sources.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/blobs/stream.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/editing/document_relink_intent.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/editing/session_refresh.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/container_metadata.rs": {
       "rustTooManyArguments": 2
@@ -493,9 +463,6 @@
     },
     "packages/core/crates/tearleads-engine/src/test_support_attachments.rs": {
       "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/vfs/write.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-native/src/core_abi.rs": {
       "rustTooManyArguments": 2

@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use tearleads_client::repos::attachments::{PendingAttachmentRecord, upsert_pending_attachment};
 
-use crate::backup::codec::{BackupBlobStreamEntry, VecBackupSink, encode_backup_to_sink};
+use crate::backup::codec::{
+    BackupBlobStreamEntry, BackupEncodeInput, VecBackupSink, encode_backup_to_sink,
+};
 use crate::backup::decoder::{
     decode_backup_archive_from_source, inspect_backup_manifest_from_source,
 };
@@ -244,21 +246,23 @@ fn synthetic_over_256_mib_virtual_stream_bounds_chunk_windows_with_no_cap() {
     let (manifest, bytes_written) = encode_backup_to_sink(
         &PureRustBulkCrypto,
         &mut TestRng(9),
-        &[],
-        &[],
+        BackupEncodeInput {
+            tables: &[],
+            indexes: &[],
+            missing_blob_storage_keys: &[],
+            source: &BackupSourceMetadata {
+                database_id: Some("db-huge".to_owned()),
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+            created_at: "2026-06-15T10:20:30.000Z",
+            password: None,
+            kdf_iterations: None,
+        },
         &[BackupBlobStreamEntry {
             storage_key: "att/huge-270m",
             source: &virtual_blob,
         }],
-        &[],
-        BackupSourceMetadata {
-            database_id: Some("db-huge".to_owned()),
-            signing_fingerprint: None,
-            user_agent: None,
-        },
-        "2026-06-15T10:20:30.000Z",
-        None,
-        None,
         &mut recorder,
     )
     .unwrap();

@@ -13,7 +13,7 @@ use crate::sync::attachments::cleanup_prior_thumbnails;
 use crate::sync::hex_lower;
 
 use super::codec::{
-    BackupByteSink, BlobSourceRef, VecBackupSink, create_backup_file_name,
+    BackupByteSink, BackupEncodeInput, BlobSourceRef, VecBackupSink, create_backup_file_name,
     encode_backup_to_sink_with_blobs,
 };
 use super::database::{
@@ -100,17 +100,20 @@ where
         .map(|(key, len)| (key.as_str(), *len))
         .collect();
 
+    let encode_input = BackupEncodeInput {
+        tables: &tables,
+        indexes: &indexes,
+        missing_blob_storage_keys: &missing_keys,
+        source: &options.source,
+        created_at: options.created_at,
+        password: options.password,
+        kdf_iterations: options.kdf_iterations,
+    };
     let (manifest, bytes_written) = encode_backup_to_sink_with_blobs(
         crypto,
         rng,
-        &tables,
-        &indexes,
+        encode_input,
         &descriptors,
-        &missing_keys,
-        options.source.clone(),
-        options.created_at,
-        options.password,
-        options.kdf_iterations,
         sink,
         |_, key| {
             let source = blob_store.open_byte_source(key)?.ok_or_else(|| {

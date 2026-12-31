@@ -3,7 +3,9 @@
 use tearleads_engine::projectors::StringMap;
 
 use tearleads_engine::backup::decoder::{decode_backup_archive, inspect_backup_manifest};
-use tearleads_engine::blobs::envelope::{decrypt_blob_range, read_encrypted_blob_envelope};
+use tearleads_engine::blobs::envelope::{
+    BlobDecryptContext, decrypt_blob_range, read_encrypted_blob_envelope,
+};
 use tearleads_engine::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use tearleads_engine::crdt::document_shape::RawFieldValue;
 use tearleads_engine::crdt::{decode_base64, derive_peer_id, encode_base64};
@@ -137,7 +139,12 @@ pub(crate) fn check_encrypted_blob_envelope_and_tbu_decoder(bytes: &[u8]) {
     let key = [0x42_u8; 32];
     let src = SliceBlobSource(bytes);
     if let Ok(parsed) = read_encrypted_blob_envelope(&src) {
-        let _ = decrypt_blob_range(&src, &parsed, &crypto, &key, "ns", "k", 0, 0);
+        let ctx = BlobDecryptContext {
+            key: &key,
+            namespace: "ns",
+            storage_key: "k",
+        };
+        let _ = decrypt_blob_range(&src, &parsed, &crypto, &ctx, 0, 0);
     }
     let _ = inspect_backup_manifest(&crypto, bytes, None);
     let _ = decode_backup_archive(&crypto, bytes, None);
