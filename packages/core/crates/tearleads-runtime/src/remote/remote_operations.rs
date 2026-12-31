@@ -18,7 +18,9 @@ use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::shared_org_rotation::ROTATION_OPERATION;
 use tearleads_engine::auth::device_management::DeviceFieldUpdate;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::containers::commands_container_delete_purge::ContainerDeletePurgeSpec;
@@ -418,11 +420,10 @@ pub(crate) fn record_workflow_keying_incident<S: StoragePort + ?Sized>(
 ) {
     record_keying_security_incident(
         storage,
-        Some(api_origin),
-        incident_operation(spec.operation_name()),
-        "principal",
-        None,
-        None,
+        &KeyingIncidentSubject::principal(
+            Some(api_origin),
+            incident_operation(spec.operation_name()),
+        ),
         err,
         now_iso,
     );

@@ -26,7 +26,7 @@ impl<'a> ServedProjectionRef<'a> {
 
     /// Returns the underlying projection JSON object.
     #[must_use]
-    pub const fn as_value(self) -> &'a Value {
+    pub(in crate::sync) const fn as_value(self) -> &'a Value {
         self.0
     }
 }

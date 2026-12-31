@@ -291,6 +291,14 @@ impl Here {
     pub(in crate::sync) fn has_verified(&mut self, folder: &Value) {
         let (signers, none) = (signer_keys_for(&[&self.alice]), StringMap::new());
         let (storage, author) = (&mut self.org.storage, &self.alice.author);
-        accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT).unwrap();
+        accept_container_projection(
+            storage,
+            crate::sync::ServedProjectionRef::from_wire(folder),
+            author,
+            &signers,
+            &none,
+            SIGNED_AT,
+        )
+        .unwrap();
     }
 }

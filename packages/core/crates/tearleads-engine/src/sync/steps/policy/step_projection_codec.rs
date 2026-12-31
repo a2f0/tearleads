@@ -25,6 +25,10 @@ use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
 use crate::sync::runner::executor_trust::{
     extract_container_projection_item, extract_document_projection_item,
 };
+use crate::sync::steps::policy::parse::step_projection_parse::{
+    ProjectionQueryResponseWire, attach_authorizing_container_path,
+    projection_has_document_manifest,
+};
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::steps::policy::step_projection_signers::retain_staged_for_group_refs;
 use crate::sync::trust::group_owners::check_group_owners;
@@ -132,13 +136,13 @@ fn batch_failure_to_sync_error(failure: ProjectionBatchFailure) -> SyncError {
 fn decode_document_batch_result(
     primary_id: &str,
     extra_ids: &[String],
-    resp: &Value,
+    resp: ProjectionQueryResponseWire<'_>,
     held: &HeldProjectionCitations,
 ) -> Result<DecodedProjectionQuery, SyncError> {
     let mut ids = Vec::with_capacity(1 + extra_ids.len());
     ids.push(primary_id.to_owned());
     ids.extend(extra_ids.iter().cloned());
-    let batch = decode_document_writer_projections_batch(resp, &ids, held)?;
+    let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
     let mut primary_opt = None;
     let mut extras = Vec::new();
     for item in batch.results {
@@ -170,13 +174,13 @@ fn decode_document_batch_result(
 fn decode_container_batch_result(
     primary_id: &str,
     extra_ids: &[String],
-    resp: &Value,
+    resp: ProjectionQueryResponseWire<'_>,
     held: &HeldProjectionCitations,
 ) -> Result<DecodedProjectionQuery, SyncError> {
     let mut ids = Vec::with_capacity(1 + extra_ids.len());
     ids.push(primary_id.to_owned());
     ids.extend(extra_ids.iter().cloned());
-    let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
+    let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
     let mut primary_opt = None;
     let mut extras = Vec::new();
     for item in batch.results {
@@ -209,56 +213,18 @@ fn decode_container_batch_result(
     Ok((primary, extras, batch.used_citations))
 }
 
-fn attach_authorizing_container_path(
-    metadata_document: Option<Value>,
-    container_id: &str,
-    expected_did: &str,
-    container_proj: &Value,
-) -> Result<Option<Value>, SyncError> {
-    let Some(meta_val) = metadata_document else {
-        return Ok(None);
-    };
-    let Value::Object(mut meta_obj) = meta_val else {
-        return Err(SyncError::Protocol(format!(
-            "container {container_id} metadataDocument must be an object"
-        )));
-    };
-    if meta_obj.get("documentId").and_then(Value::as_str) != Some(expected_did) {
-        return Err(SyncError::Crypto(format!(
-            "container {container_id} metadataDocument documentId disagrees with expected {expected_did}"
-        )));
-    }
-    if signed_metadata_document_id(container_proj) != Some(expected_did) {
-        return Err(SyncError::Crypto(format!(
-            "container {container_id} signed head names another metadata document than {expected_did}"
-        )));
-    }
-    let mut auth_path = container_proj.clone();
-    let policy_evidence = auth_path
-        .as_object_mut()
-        .and_then(|o| o.remove("policyEvidence"));
-    meta_obj.insert(
-        "authorizingContainerPaths".to_owned(),
-        Value::Array(vec![auth_path]),
-    );
-    if let Some(pe) = policy_evidence {
-        meta_obj.insert("policyEvidence".to_owned(), pe);
-    }
-    Ok(Some(Value::Object(meta_obj)))
-}
-
 #[inline(never)]
 fn decode_container_metadata_result(
     container_id: &str,
     document_id: &str,
     extra_containers: &[(String, String)],
-    resp: &Value,
+    resp: ProjectionQueryResponseWire<'_>,
     held: &HeldProjectionCitations,
 ) -> Result<DecodedProjectionQuery, SyncError> {
     let mut ids = Vec::with_capacity(1 + extra_containers.len());
     ids.push(container_id.to_owned());
     ids.extend(extra_containers.iter().map(|(ecid, _)| ecid.clone()));
-    let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
+    let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
     let mut primary_meta = None;
     let mut extras = Vec::with_capacity(1 + extra_containers.len() * 2);
     for item in batch.results {
@@ -302,7 +268,7 @@ fn decode_container_metadata_result(
                     metadata_document,
                     &cid,
                     expected_did,
-                    &container_proj,
+                    Served::from_wire(&container_proj),
                 );
                 extras.push((cid.clone(), container_proj));
                 if is_primary {
@@ -326,13 +292,13 @@ fn decode_container_metadata_result(
 #[inline(never)]
 pub(in crate::sync) fn decode_projection_query_result(
     target: &ProjectionTarget,
-    resp: &Value,
+    resp: ProjectionQueryResponseWire<'_>,
     held: &HeldProjectionCitations,
 ) -> Result<DecodedProjectionQuery, SyncError> {
     match target {
         ProjectionTarget::Document(did) => {
             let ids = [did.clone()];
-            let batch = decode_document_writer_projections_batch(resp, &ids, held)?;
+            let batch = decode_document_writer_projections_batch(resp.as_value(), &ids, held)?;
             let proj = extract_document_projection_item(batch.results, did)?;
             Ok((proj, Vec::new(), batch.used_citations))
         }
@@ -342,13 +308,13 @@ pub(in crate::sync) fn decode_projection_query_result(
         } => decode_document_batch_result(primary_id, extra_ids, resp, held),
         ProjectionTarget::Container(cid) => {
             let ids = [cid.clone()];
-            let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
+            let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
             let proj = extract_container_projection_item(batch.results, cid)?;
             Ok((proj, Vec::new(), batch.used_citations))
         }
         ProjectionTarget::DeletedContainer(DeletedFolder { id: cid, .. }) => {
             let ids = [cid.clone()];
-            let batch = decode_container_writer_projections_batch(resp, &ids, held)?;
+            let batch = decode_container_writer_projections_batch(resp.as_value(), &ids, held)?;
             let proof = extract_deletion(batch.results, cid)?;
             Ok((proof, Vec::new(), batch.used_citations))
         }
@@ -394,7 +360,7 @@ fn with_own_groups<S: StoragePort + ?Sized>(
 pub(in crate::sync) fn is_served_document(
     target: &ProjectionTarget,
     is_extra: bool,
-    projection: &Value,
+    projection: Served<'_>,
 ) -> bool {
     match target {
         ProjectionTarget::Document(_) | ProjectionTarget::DocumentBatch { .. } => true,
@@ -402,7 +368,7 @@ pub(in crate::sync) fn is_served_document(
         | ProjectionTarget::DeletedContainer(_)
         | ProjectionTarget::ContainerBatch { .. } => false,
         ProjectionTarget::ContainerMetadata { .. } => {
-            !is_extra || projection.get("documentManifest").is_some()
+            !is_extra || projection_has_document_manifest(projection)
         }
     }
 }
@@ -410,12 +376,12 @@ pub(in crate::sync) fn is_served_document(
 pub(in crate::sync) fn projection_org_id_for<'a>(
     target: &ProjectionTarget,
     is_extra: bool,
-    p: &'a Value,
+    p: Served<'a>,
 ) -> Option<&'a str> {
     if is_served_document(target, is_extra, p) {
-        projection_org_id(p)
+        projection_org_id(p.as_value())
     } else {
-        container_projection_org_id(p)
+        container_projection_org_id(p.as_value())
     }
 }
 
@@ -428,7 +394,7 @@ pub(in crate::sync) struct VerifiedServedBatch {
 pub(in crate::sync) fn verify_and_filter_staged_batch<S: StoragePort + ?Sized>(
     storage: &mut S,
     target: &ProjectionTarget,
-    projection: &Value,
+    projection: Served<'_>,
     extras: Vec<(String, Value)>,
     staged: &mut StagedGroupPolicyWarmup,
     signers: &crate::sync::WriterKeyMap,
@@ -450,29 +416,35 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
 >(
     storage: &mut S,
     target: &ProjectionTarget,
-    projection: &Value,
+    projection: Served<'_>,
     extras: Vec<(String, Value)>,
     staged: &mut StagedGroupPolicyWarmup,
     signers_for: impl Fn(Option<&str>) -> std::borrow::Cow<'a, crate::sync::WriterKeyMap>,
     groups: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<VerifiedServedBatch, SyncError> {
     let mut verified_extras = Vec::new();
-    check_group_owners(storage, staged, Served::from_wire(projection))?;
+    check_group_owners(storage, staged, projection)?;
     let (extras, mut any_extra_rejected) = with_own_groups(storage, staged, extras)?;
-    let verify = |extra, p: &Value| {
+    let verify = |extra, p: Served<'_>| {
         let signers = signers_for(projection_org_id_for(target, extra, p));
+        let raw = p.as_value();
         if is_served_document(target, extra, p) {
-            Signatures::of_document(pv::DocumentProjectionWire::from_wire(p), &signers, groups)
+            Signatures::of_document(pv::DocumentProjectionWire::from_wire(raw), &signers, groups)
         } else if matches!(target, ProjectionTarget::DeletedContainer(_)) {
-            Signatures::of_deletion(pv::DeletionProjectionWire::from_wire(p), &signers, groups)
+            Signatures::of_deletion(pv::DeletionProjectionWire::from_wire(raw), &signers, groups)
         } else {
-            Signatures::of_container(pv::ContainerProjectionWire::from_wire(p), &signers, groups)
+            Signatures::of_container(
+                pv::ContainerProjectionWire::from_wire(raw),
+                &signers,
+                groups,
+            )
         }
     };
-    let mut hold = |p: &Value| check_organization(storage, &staged.founders, Served::from_wire(p));
+    let mut hold = |p: Served<'_>| check_organization(storage, &staged.founders, p);
     let primary = verify(false, projection)?;
     for (eid, eproj) in extras {
-        match verify(true, &eproj).and_then(|sigs| hold(&eproj).map(|()| sigs)) {
+        let eserved = Served::from_wire(&eproj);
+        match verify(true, eserved).and_then(|sigs| hold(eserved).map(|()| sigs)) {
             Ok(sigs) => verified_extras.push((eid, eproj, sigs)),
             Err(err @ (SyncError::Repo(_) | SyncError::Port(_))) => return Err(err),
             Err(_) => any_extra_rejected = true,
@@ -484,7 +456,7 @@ pub(in crate::sync) fn verify_and_filter_staged_batch_with_signatures<
         for (_, p, _) in &verified_extras {
             founder_orgs.extend(f.relied_on(storage, Served::from_wire(p))?);
         }
-        founder_orgs.extend(f.relied_on(storage, Served::from_wire(projection))?);
+        founder_orgs.extend(f.relied_on(storage, projection)?);
         let mut group_refs = Vec::new();
         for sigs in std::iter::once(&primary).chain(verified_extras.iter().map(|(_, _, s)| s)) {
             group_refs.extend(sigs.group_refs().map(|(o, p)| (o.to_owned(), p.to_owned())));

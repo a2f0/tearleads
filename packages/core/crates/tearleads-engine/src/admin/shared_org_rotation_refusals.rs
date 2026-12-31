@@ -16,7 +16,9 @@ use super::shared_org_rotation::{
 };
 use super::shared_org_rotation_direct::DirectFolder;
 use super::shared_org_rotation_policies::LoadOrganizationError;
-use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::{SyncError, f64_to_u64};
 
 /// What keeps its key.
@@ -88,16 +90,14 @@ pub(super) fn refuse_org_outcome<S: StoragePort + ?Sized>(
     rotated_group_ids: Vec<String>,
     effects: PersonalOrgRotationEffects,
 ) -> SharedOrgRotationOutcome {
-    record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        ROTATION_OPERATION,
-        "principal",
-        err.admin_group_id.as_deref().or(Some(organization_id)),
-        Some(organization_id),
-        &err.error,
-        now_iso,
-    );
+    let subject = KeyingIncidentSubject {
+        trust_domain: Some(api_origin),
+        operation: ROTATION_OPERATION,
+        object_kind: "principal",
+        object_id: err.admin_group_id.as_deref().or(Some(organization_id)),
+        organization_id: Some(organization_id),
+    };
+    record_keying_security_incident(storage, &subject, &err.error, now_iso);
     let group_id = err
         .admin_group_id
         .or_else(|| {
@@ -163,16 +163,14 @@ pub(super) fn refuse_group<S: StoragePort + ?Sized>(
     err: SyncError,
 ) {
     let (group_id, state_hash) = group;
-    record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        ROTATION_OPERATION,
-        "principal",
-        Some(group_id),
-        Some(run.organization_id),
-        &err,
-        run.now_iso,
-    );
+    let subject = KeyingIncidentSubject {
+        trust_domain: Some(api_origin),
+        operation: ROTATION_OPERATION,
+        object_kind: "principal",
+        object_id: Some(group_id),
+        organization_id: Some(run.organization_id),
+    };
+    record_keying_security_incident(storage, &subject, &err, run.now_iso);
     let user_id = named_member(look, state_hash, &err);
     let refusal = KeyRefusal {
         holder: KeyHolder::Group(group_id.to_owned()),
@@ -192,16 +190,14 @@ pub(super) fn refuse_folder<S: StoragePort + ?Sized>(
     user_id: Option<String>,
     err: SyncError,
 ) {
-    record_keying_security_incident(
-        storage,
-        Some(api_origin),
-        ROTATION_OPERATION,
-        "container",
-        Some(folder_id),
-        Some(run.organization_id),
-        &err,
-        run.now_iso,
-    );
+    let subject = KeyingIncidentSubject {
+        trust_domain: Some(api_origin),
+        operation: ROTATION_OPERATION,
+        object_kind: "container",
+        object_id: Some(folder_id),
+        organization_id: Some(run.organization_id),
+    };
+    record_keying_security_incident(storage, &subject, &err, run.now_iso);
     let refusal = KeyRefusal {
         holder: KeyHolder::Folder(folder_id.to_owned()),
         user_id,

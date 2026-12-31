@@ -101,7 +101,7 @@ fn container_projection_refuses_to_persist_uncited_history_bundles() {
     let groups = StringMap::new();
     let _ = accept_container_projection(
         &mut world.db,
-        &proj,
+        crate::sync::ServedProjectionRef::from_wire(&proj),
         &world.alice.author,
         &signers,
         &groups,

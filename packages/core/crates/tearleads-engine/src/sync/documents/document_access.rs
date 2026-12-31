@@ -22,7 +22,9 @@ use crate::sync::runner::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
 };
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
-use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -172,13 +174,16 @@ impl ReadDocumentAccessStepMachine {
                         return Err(SyncError::Crypto(msg));
                     }
                     Err(err) => {
+                        let subject = KeyingIncidentSubject {
+                            trust_domain: Some(deps.env.api_origin),
+                            operation: "document.sync",
+                            object_kind: "document",
+                            object_id: Some(&self.document_id),
+                            organization_id: projection_org_id(doc_projection.as_value()),
+                        };
                         record_keying_security_incident(
                             deps.storage,
-                            Some(deps.env.api_origin),
-                            "document.sync",
-                            "document",
-                            Some(&self.document_id),
-                            projection_org_id(doc_projection.as_value()),
+                            &subject,
                             &err,
                             deps.env.now_iso,
                         );
@@ -398,13 +403,16 @@ impl ReadDocumentAccessStepMachine {
         err: &SyncError,
     ) {
         let mapped = map_attachment_verification_incident(err);
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(deps.env.api_origin),
+            operation: "document.info.attachments",
+            object_kind: "document",
+            object_id: Some(&self.document_id),
+            organization_id: Some(org_id),
+        };
         record_keying_security_incident(
             deps.storage,
-            Some(deps.env.api_origin),
-            "document.info.attachments",
-            "document",
-            Some(&self.document_id),
-            Some(org_id),
+            &subject,
             mapped.as_ref().unwrap_or(err),
             deps.env.now_iso,
         );

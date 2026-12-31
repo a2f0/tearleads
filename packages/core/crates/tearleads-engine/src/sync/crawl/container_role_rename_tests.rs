@@ -177,8 +177,11 @@ fn rename_while_the_note_is_listed(seed: u8, is_note_held: bool) {
     .unwrap();
     if is_note_held {
         let target = ProjectionTarget::Document(NOTE.to_owned());
-        let (note, _, _) =
-            decode_projection_query_result(&target, &server.note.answer, &held).unwrap();
+        let wire =
+            crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(
+                &server.note.answer,
+            );
+        let (note, _, _) = decode_projection_query_result(&target, wire, &held).unwrap();
         exec.insert_prefetched_doc_projection(NOTE.to_owned(), note);
     }
     let mut device = Device {

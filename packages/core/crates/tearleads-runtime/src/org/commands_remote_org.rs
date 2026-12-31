@@ -320,13 +320,17 @@ pub(crate) fn apply_org_read_model_page<H: EngineHostCallbacks>(
             transient_error: false,
         },
         Err(err) => {
+            let subject =
+                tearleads_engine::sync::step_projection_checkpoints::KeyingIncidentSubject {
+                    trust_domain: None,
+                    operation: "principal.policy.recover",
+                    object_kind: "principal",
+                    object_id: Some(&st.organization_id),
+                    organization_id: Some(&st.organization_id),
+                };
             tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
                 &mut storage,
-                None,
-                "principal.policy.recover",
-                "principal",
-                Some(&st.organization_id),
-                Some(&st.organization_id),
+                &subject,
                 &err,
                 &st.now_iso,
             );

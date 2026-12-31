@@ -194,7 +194,9 @@ pub(in crate::sync) fn assert_folders_not_overtaken<S: StoragePort + ?Sized>(
     document: &VerifiedLinkSetDocument,
 ) -> Result<(), SyncError> {
     for folder in linked_folder_paths(document.as_raw()) {
-        if let Some(id) = overtaken_level(storage, folder)? {
+        if let Some(id) =
+            overtaken_level(storage, crate::sync::ServedProjectionRef::from_wire(folder))?
+        {
             return Err(SyncError::RecipientBehind(Recipient::Folder(id)));
         }
     }

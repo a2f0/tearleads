@@ -100,7 +100,7 @@ impl PolicyBundleWire<'_> {
     /// Extracts `(stateHash, version)` from `currentState` when `stateHash` is valid hex.
     #[must_use]
     pub(in crate::sync) fn head(self) -> Option<(String, u64)> {
-        let state = self.0.get("currentState")?;
+        let state = self.as_value().get("currentState")?;
         let hash = state.get("stateHash")?.as_str()?;
         let version = state.get("version")?.as_u64()?;
         is_sha256_hex(hash).then(|| (hash.to_owned(), version))
@@ -110,17 +110,17 @@ impl PolicyBundleWire<'_> {
     /// appending the current state entry when `has_more` is false.
     #[must_use]
     pub(in crate::sync) fn resumed_page_entries(self, has_more: bool) -> Vec<Value> {
-        let mut page_entries = self
-            .0
+        let value = self.as_value();
+        let mut page_entries = value
             .get("previousStates")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
         if !has_more
             && let (Some(st), Some(proj), Some(gr)) = (
-                self.0.get("currentState"),
-                self.0.get("currentProjection"),
-                self.0.get("currentGrants"),
+                value.get("currentState"),
+                value.get("currentProjection"),
+                value.get("currentGrants"),
             )
         {
             page_entries.push(crate::json_obj! {
@@ -140,7 +140,7 @@ impl PolicyBundleWire<'_> {
         author_uid: &str,
         caller: &CallerUnwrapKeys,
     ) -> bool {
-        let Some(envs) = self.0.get("currentMemberEnvelopes").and_then(|v| {
+        let Some(envs) = self.as_value().get("currentMemberEnvelopes").and_then(|v| {
             v.get("envelopes")
                 .and_then(Value::as_array)
                 .or_else(|| v.as_array())
@@ -165,7 +165,7 @@ impl PolicyBundleWire<'_> {
     /// Returns whether `author_uid` appears in `currentProjection`.
     #[must_use]
     pub(in crate::sync) fn current_projection_includes_user(self, author_uid: &str) -> bool {
-        extract_projection_user_ids(self.0.get("currentProjection"))
+        extract_projection_user_ids(self.as_value().get("currentProjection"))
             .iter()
             .any(|uid| uid == author_uid)
     }

@@ -15,7 +15,9 @@ use tearleads_engine::sync::auth::{
     AuthenticateOptions, AuthenticatedSession, TwoFactorCredential, authenticate_with_signing_key,
     logout_session,
 };
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 
 use crate::auth::commands_remote_auth::AuthExecCtx;
@@ -118,11 +120,7 @@ pub(crate) fn record_sign_in_refusal<H: EngineHostCallbacks>(
 ) {
     record_keying_security_incident(
         ctx.storage,
-        Some(ctx.client.api_origin()),
-        "login",
-        "principal",
-        None,
-        None,
+        &KeyingIncidentSubject::principal(Some(ctx.client.api_origin()), "login"),
         err,
         ctx.now_iso,
     );

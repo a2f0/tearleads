@@ -16,6 +16,7 @@ use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_engine::seed::deterministic::derive_organization_system_slot;
+use tearleads_engine::sync::ServedProjectionRef;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::ids::{ContainerId, OrganizationId};
 use tearleads_engine::sync::local_root_reconcile::{
@@ -309,7 +310,7 @@ fn assert_foreign_projection_fails_only_creator_check(
     let exec = state.sync.as_ref().unwrap().executor.as_ref().unwrap();
     accept_container_projection(
         &mut HostStoragePort::new(host),
-        projection,
+        ServedProjectionRef::from_wire(projection),
         exec.author(),
         exec.signer_public_keys(),
         &tearleads_core::canonical::StringMap::new(),

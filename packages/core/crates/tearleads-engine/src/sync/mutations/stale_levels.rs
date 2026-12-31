@@ -10,7 +10,9 @@ use super::super::folders::folder_key_parse::{
     groups_with_a_newer_key_in_state, outdated_levels_in_keks,
 };
 use super::super::recipient_checkpoints::{Recipient, RecipientCheckpoints};
-use super::super::step_projection_checkpoints::record_keying_security_incident;
+use super::super::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use super::super::steps::repair::step_repair_parse::parse_group_head;
 use super::GroupPrincipalPolicyRef;
 
@@ -167,15 +169,13 @@ pub(crate) fn report_older_group_keys<S: StoragePort + ?Sized>(
             KeyingVerificationCode::Rollback,
             format!("folder {container_id} is served with a key from before a group's key change"),
         );
-        record_keying_security_incident(
-            storage,
-            Some(api_origin),
-            "container.destination.verify",
-            "container",
-            Some(container_id),
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(api_origin),
+            operation: "container.destination.verify",
+            object_kind: "container",
+            object_id: Some(container_id),
             organization_id,
-            &SyncError::Keying(refusal),
-            now_iso,
-        );
+        };
+        record_keying_security_incident(storage, &subject, &SyncError::Keying(refusal), now_iso);
     }
 }

@@ -401,7 +401,10 @@ impl RepairDocumentAncestorsStep {
             return Ok(false);
         }
         self.result.as_ref().map_or(Ok(true), |document| {
-            document_projection_is_current(deps.storage, document)
+            document_projection_is_current(
+                deps.storage,
+                crate::sync::ServedProjectionRef::from_wire(document),
+            )
         })
     }
 

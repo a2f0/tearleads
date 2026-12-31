@@ -230,7 +230,7 @@ fn a_kept_document_is_not_used_once_one_of_its_containers_has_changed() {
 
     accept_container_projection(
         &mut world.db,
-        &world.current,
+        crate::sync::ServedProjectionRef::from_wire(&world.current),
         exec.author(),
         exec.signer_public_keys(),
         &StringMap::new(),
@@ -361,15 +361,13 @@ fn a_queued_move_is_refused_on_new_copies_only() {
         for user in [&world.alice, &world.bob] {
             exec.register_user_target(user.target.clone());
         }
-        accept_container_projection(
-            &mut world.db,
-            &world.other.writer_projection,
+        let other = crate::sync::ServedProjectionRef::from_wire(&world.other.writer_projection);
+        let (author, keys, none) = (
             &world.alice.author,
             &exec.signer_public_keys,
-            &StringMap::new(),
-            NOW,
-        )
-        .unwrap();
+            StringMap::new(),
+        );
+        accept_container_projection(&mut world.db, other, author, keys, &none, NOW).unwrap();
         if let Some(child) = held {
             exec.prime_verified_container_projection("ctr-child".to_owned(), child.clone());
             exec.prime_verified_container_projection("ctr-next".to_owned(), next.clone());

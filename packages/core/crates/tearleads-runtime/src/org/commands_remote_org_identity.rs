@@ -260,13 +260,12 @@ pub(crate) fn record_verified_read_incident<H: crate::host_bridge::EngineHostCal
     now_iso: &str,
     err: &SyncError,
 ) {
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
+    use tearleads_engine::sync::step_projection_checkpoints::{
+        KeyingIncidentSubject, record_keying_security_incident,
+    };
+    record_keying_security_incident(
         storage,
-        Some(api_origin),
-        operation,
-        "principal",
-        None,
-        None,
+        &KeyingIncidentSubject::principal(Some(api_origin), operation),
         err,
         now_iso,
     );

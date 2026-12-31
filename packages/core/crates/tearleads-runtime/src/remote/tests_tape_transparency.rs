@@ -19,7 +19,7 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::{ExpectedUserIdentityFingerprints, fetch_and_pin_user_identity};
 use tearleads_engine::sync::device_chain_history::fetch_user_identity_unpinned;
 use tearleads_engine::sync::step_projection_checkpoints::{
-    keying_incident_code, record_keying_security_incident,
+    KeyingIncidentSubject, keying_incident_code, record_keying_security_incident,
 };
 use tearleads_engine::sync::transparency_gate::KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER;
 
@@ -342,11 +342,7 @@ fn tape_savepoint_rollback_preserves_security_incidents() {
         mark_transparency_incident_rolled_back(&mut err);
         record_keying_security_incident(
             &mut storage,
-            Some(RUNTIME_ORIGIN),
-            "auth.user_identity",
-            "principal",
-            None,
-            None,
+            &KeyingIncidentSubject::principal(Some(RUNTIME_ORIGIN), "auth.user_identity"),
             &err,
             &env.now_iso,
         );

@@ -285,8 +285,15 @@ fn a_folder_that_changes_between_two_tries_is_compared_again() {
         }
         let mut tab = Shared(&storage);
         let author = &team.alice.author;
-        accept_container_projection(&mut tab, &needs_key, author, &signers, &groups, SIGNED_AT)
-            .unwrap();
+        accept_container_projection(
+            &mut tab,
+            crate::sync::ServedProjectionRef::from_wire(&needs_key),
+            author,
+            &signers,
+            &groups,
+            SIGNED_AT,
+        )
+        .unwrap();
         cites_an_older_group(newer)
     });
     let result = replay_container_create_intent(

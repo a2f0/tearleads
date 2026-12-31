@@ -15,6 +15,7 @@ use super::super::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
 };
+use super::parse::step_projection_parse::{MutableProjectionWire, ProjectionQueryResponseWire};
 use super::step_policy_warmup::GroupPolicyWarmupStep;
 use super::step_projection_codec::{
     build_projection_query_body, decode_projection_query_result,
@@ -34,6 +35,7 @@ use crate::sync::runner::{
 };
 use crate::sync::transport::verified_read::RollbackCheck;
 use crate::sync::trust::held_people::HeldPeople;
+use crate::sync::trust::served_organization::ServedProjectionRef;
 
 /// Target of [`FetchVerifiedProjectionStep`].
 #[derive(Debug, Clone)]
@@ -57,6 +59,12 @@ pub(in crate::sync) enum ProjectionTarget {
     },
 }
 
+struct PendingProjection {
+    projection: Value,
+    extras: Vec<(String, Value)>,
+    used_citations: UsedHeldCitations,
+}
+
 enum ProjectionStepPhase {
     StartQuery,
     /// The answer came with others.
@@ -70,15 +78,11 @@ enum ProjectionStepPhase {
         is_decode_retry: bool,
     },
     WarmProjectionPeers {
-        projection: Value,
-        extras: Vec<(String, Value)>,
-        used_citations: UsedHeldCitations,
+        pending: PendingProjection,
         warmup: PeerChainWarmupStep,
     },
     WarmGroupPolicies {
-        projection: Value,
-        extras: Vec<(String, Value)>,
-        used_citations: UsedHeldCitations,
+        pending: PendingProjection,
         sub: Box<GroupPolicyWarmupStep>,
     },
 }
@@ -210,7 +214,7 @@ impl FetchVerifiedProjectionStep {
     fn refetch_or_record<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        projection: &Value,
+        projection: ServedProjectionRef<'_>,
         err: SyncError,
         may_be_of_extra: bool,
         warmed_users: &mut StringSet,
@@ -219,7 +223,7 @@ impl FetchVerifiedProjectionStep {
             .inspect_err(|err| {
                 record_projection_incident(
                     deps.storage,
-                    &self.target.answered_by(projection),
+                    &self.target.answered_by(projection.as_value()),
                     deps.env.api_origin,
                     err,
                     deps.env.now_iso,
@@ -273,67 +277,53 @@ impl FetchVerifiedProjectionStep {
                     }
                 }
                 ProjectionStepPhase::WarmProjectionPeers {
-                    projection,
-                    extras,
-                    used_citations,
+                    pending,
                     mut warmup,
                 } => match warmup.step(deps, incoming.take(), warmed_users) {
                     Err(err) => {
-                        self.refetch_or_record(deps, &projection, err, true, warmed_users)?;
+                        let served = ServedProjectionRef::from_wire(&pending.projection);
+                        self.refetch_or_record(deps, served, err, true, warmed_users)?;
                     }
                     Ok(SyncStepProgress::NeedHttp(req)) => {
-                        self.phase = ProjectionStepPhase::WarmProjectionPeers {
-                            projection,
-                            extras,
-                            used_citations,
-                            warmup,
-                        };
+                        self.phase = ProjectionStepPhase::WarmProjectionPeers { pending, warmup };
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(())) => {
                         let held = warmup.take_held();
-                        self.enter_policy_warmup(deps, projection, extras, used_citations, held)?;
+                        self.enter_policy_warmup(deps, pending, held)?;
                     }
                 },
                 ProjectionStepPhase::WarmGroupPolicies {
-                    mut projection,
-                    extras,
-                    used_citations,
+                    mut pending,
                     mut sub,
                 } => match sub.step(deps, incoming.take(), warmed_users) {
                     Ok(SyncStepProgress::NeedHttp(req)) => {
-                        self.phase = ProjectionStepPhase::WarmGroupPolicies {
-                            projection,
-                            extras,
-                            used_citations,
-                            sub,
-                        };
+                        self.phase = ProjectionStepPhase::WarmGroupPolicies { pending, sub };
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(staged)) => {
                         let held = std::mem::take(&mut sub.held);
-                        match self.verify_and_commit(deps, &mut projection, extras, staged, held) {
-                            Ok(()) => return Ok(SyncStepProgress::Done(projection)),
+                        let mut_wire = MutableProjectionWire::from_mut(&mut pending.projection);
+                        match self.verify_and_commit(deps, mut_wire, pending.extras, staged, held) {
+                            Ok(()) => return Ok(SyncStepProgress::Done(pending.projection)),
                             Err(err)
                                 if self.attempt == 0
-                                    && used_citations_non_empty(&used_citations)
+                                    && used_citations_non_empty(&pending.used_citations)
                                     && !is_checkpoint_conflict(&err) =>
                             {
-                                self.ask_again(deps, &used_citations, warmed_users);
+                                self.ask_again(deps, &pending.used_citations, warmed_users);
                             }
                             Err(err) => {
-                                self.refetch_or_record(
-                                    deps,
-                                    &projection,
-                                    err,
-                                    false,
-                                    warmed_users,
-                                )?;
+                                let served = ServedProjectionRef::from_wire(&pending.projection);
+                                self.refetch_or_record(deps, served, err, false, warmed_users)?;
                             }
                         }
                     }
-                    Err(_) if self.attempt == 0 && used_citations_non_empty(&used_citations) => {
-                        self.ask_again(deps, &used_citations, warmed_users);
+                    Err(_)
+                        if self.attempt == 0
+                            && used_citations_non_empty(&pending.used_citations) =>
+                    {
+                        self.ask_again(deps, &pending.used_citations, warmed_users);
                     }
                     Err(err) => self
                         .refetch_unless_final(err, true, warmed_users)
@@ -387,7 +377,11 @@ impl FetchVerifiedProjectionStep {
         warmed_users: &StringSet,
     ) -> Result<Option<tearleads_client::ports::HttpRequest>, SyncError> {
         let resp = decode_step_json_response(raw)?;
-        match decode_projection_query_result(&self.target, &resp, deps.held_citations) {
+        match decode_projection_query_result(
+            &self.target,
+            ProjectionQueryResponseWire::from_wire(&resp),
+            deps.held_citations,
+        ) {
             Ok((projection, extras, used_citations)) => {
                 self.read_signers(deps, projection, extras, used_citations, warmed_users)?;
                 Ok(None)
@@ -433,39 +427,37 @@ impl FetchVerifiedProjectionStep {
         used_citations: UsedHeldCitations,
         warmed_users: &StringSet,
     ) -> Result<(), SyncError> {
-        let mut warmup = read_missing_signers(deps, &projection, &extras, warmed_users)?;
-        if warmup.is_empty() {
-            let held = warmup.take_held();
-            return self.enter_policy_warmup(deps, projection, extras, used_citations, held);
-        }
-        self.phase = ProjectionStepPhase::WarmProjectionPeers {
+        let mut warmup = read_missing_signers(
+            deps,
+            ServedProjectionRef::from_wire(&projection),
+            &extras,
+            warmed_users,
+        )?;
+        let pending = PendingProjection {
             projection,
             extras,
             used_citations,
-            warmup,
         };
+        if warmup.is_empty() {
+            let held = warmup.take_held();
+            return self.enter_policy_warmup(deps, pending, held);
+        }
+        self.phase = ProjectionStepPhase::WarmProjectionPeers { pending, warmup };
         Ok(())
     }
 
     fn enter_policy_warmup<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        projection: Value,
-        extras: Vec<(String, Value)>,
-        used_citations: UsedHeldCitations,
+        pending: PendingProjection,
         held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let raw: Vec<&Value> = std::iter::once(&projection)
-            .chain(extras.iter().map(|(_, e)| e))
+        let raw: Vec<&Value> = std::iter::once(&pending.projection)
+            .chain(pending.extras.iter().map(|(_, e)| e))
             .collect();
         let wire = super::step_policy_warmup::parse::ServedProjectionsWire::from_wire(&raw);
         let sub = Box::new(GroupPolicyWarmupStep::for_served(deps, wire, held)?);
-        self.phase = ProjectionStepPhase::WarmGroupPolicies {
-            projection,
-            extras,
-            used_citations,
-            sub,
-        };
+        self.phase = ProjectionStepPhase::WarmGroupPolicies { pending, sub };
         Ok(())
     }
 
@@ -473,25 +465,26 @@ impl FetchVerifiedProjectionStep {
     fn verify_and_commit<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        projection: &mut Value,
+        projection: MutableProjectionWire<'_>,
         extras: Vec<(String, Value)>,
         mut staged: StagedGroupPolicyWarmup,
         held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let target = self.target.answered_by(projection);
+        let served = projection.as_served();
+        let target = self.target.answered_by(served.as_value());
         let mut merged_groups = deps.exec.group_policies().clone();
         merged_groups.extend(staged.policies.clone());
         let verified = verify_and_filter_staged_batch_with_signatures(
             deps.storage,
             &target,
-            projection,
+            served,
             extras,
             &mut staged,
             |org| held.effective_signers_for_org(deps.exec, org),
             &merged_groups,
         )?;
         let verified_extras =
-            accept_and_commit_projection(deps, &target, projection, verified, staged, held)?;
+            accept_and_commit_projection(deps, &target, served, verified, staged, held)?;
         self.verified_extra_ids = verified_extras.iter().map(|(eid, _)| eid.clone()).collect();
         let known = &self.known_holds;
         cache_accepted_projections(deps, &target, projection, verified_extras, known);

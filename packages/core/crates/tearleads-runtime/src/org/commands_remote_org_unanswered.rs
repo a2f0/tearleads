@@ -18,7 +18,9 @@ use tearleads_engine::admin::policy_journal_settlement::{
     is_resend_refusal, read_organization_history, settle_refused_change,
 };
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 
 use crate::host_bridge::FixedClock;
 use crate::org::groups::commands_remote_org_groups::{CommitReport, CommitResult};
@@ -162,11 +164,10 @@ pub(crate) fn settle_earlier_change<S: StoragePort + ?Sized>(
         Err(error @ SyncError::Keying(_)) => {
             record_keying_security_incident(
                 storage,
-                Some(&scope.identity_trust_domain),
-                "policyJournalRecover",
-                "principal",
-                None,
-                None,
+                &KeyingIncidentSubject::principal(
+                    Some(&scope.identity_trust_domain),
+                    "policyJournalRecover",
+                ),
                 &error,
                 now_iso,
             );

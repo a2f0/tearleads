@@ -378,7 +378,11 @@ fn a_wrong_document_for_another_folder_in_the_answer_is_dropped() {
         extra_containers: vec![("ctr-other".to_owned(), "meta-wrong".to_owned())],
     };
     let held = HeldProjectionCitations::default();
-    let (name, others, _) = decode_projection_query_result(&target, &batch, &held).unwrap();
+    let wire =
+        crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(
+            &batch,
+        );
+    let (name, others, _) = decode_projection_query_result(&target, wire, &held).unwrap();
     assert_eq!(name["documentId"], "meta-ctr-leaf-direct");
     let ids: Vec<&str> = others.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(ids, ["ctr-leaf-direct", "ctr-other"]);
@@ -450,7 +454,11 @@ fn start_with_a_held_name(container_id: &str) -> (String, Option<String>) {
     save_container_role_claim(&mut db, container_id, Some(TRASH)).unwrap();
     let target = ProjectionTarget::Document(name_id.to_owned());
     let mut citations = HeldProjectionCitations::default();
-    let (name, _, _) = decode_projection_query_result(&target, &batch, &citations).unwrap();
+    let wire =
+        crate::sync::steps::policy::parse::step_projection_parse::ProjectionQueryResponseWire::from_wire(
+            &batch,
+        );
+    let (name, _, _) = decode_projection_query_result(&target, wire, &citations).unwrap();
     let mut exec =
         DefaultSyncLaneExecutor::new(actor.author.clone(), actor.caller_keys.clone(), "note", 7);
     exec.insert_prefetched_doc_projection(name_id.to_owned(), name);
