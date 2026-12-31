@@ -131,7 +131,7 @@ its folders get new keys in the same commit. One run sends a limited number of
 requests and rotates at most one group. Once no group is outdated, the look goes
 on to the folders that are shared with a member by name, which no group's
 rotation reaches
-([`shared_org_rotation_direct.rs`](../../../packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_direct.rs)).
+([`shared_org_rotation_direct.rs`](../../../packages/core/crates/tearleads-engine/src/admin/rotation/shared_org_rotation_direct.rs)).
 It reads those of members who have replaced a key, and gives each one that is
 still wrapped for an old key a new one, parents first. The engine keeps what it
 has read until the look is finished, but drops it when the session ends or the
