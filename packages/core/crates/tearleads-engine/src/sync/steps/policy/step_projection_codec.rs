@@ -412,10 +412,11 @@ pub(in crate::sync) fn projection_org_id_for<'a>(
     is_extra: bool,
     p: &'a Value,
 ) -> Option<&'a str> {
+    let served = crate::sync::ServedProjectionRef::from_wire(p);
     if is_served_document(target, is_extra, p) {
-        projection_org_id(p)
+        projection_org_id(served)
     } else {
-        container_projection_org_id(p)
+        container_projection_org_id(served)
     }
 }
 

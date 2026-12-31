@@ -357,9 +357,15 @@ fn step_without_citations<P: StepPorts>(
     let progress = read.step(&mut isolated, incoming, warmed_users)?;
     if let SyncStepProgress::Done(ref projection) = progress {
         if projection.get("documentManifest").is_some() {
-            cache_verified_document_projection(deps.held_citations, projection);
+            cache_verified_document_projection(
+                deps.held_citations,
+                crate::sync::executor::VerifiedDocumentHeadRef::from_verified(projection),
+            );
         } else {
-            cache_verified_container_projection(deps.held_citations, projection);
+            cache_verified_container_projection(
+                deps.held_citations,
+                crate::sync::executor::VerifiedContainerProjectionRef::from_verified(projection),
+            );
         }
     }
     Ok(progress)

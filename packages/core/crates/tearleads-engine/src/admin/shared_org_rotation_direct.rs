@@ -224,7 +224,7 @@ where
                         Err((raw_projection, err)) => {
                             let known = &self.trust.writer_signers;
                             people.extend(collect_missing_projection_signer_users(
-                                &raw_projection,
+                                crate::sync::ServedProjectionRef::from_wire(&raw_projection),
                                 known,
                             ));
                             (container_id, Err(err))

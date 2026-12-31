@@ -254,7 +254,11 @@ fn no_key_is_made_for_a_folder_as_it_was_before_a_removal() {
                     Known::CitedByKey => two.serve_key_cited(older, list),
                 };
                 // Taken at its word, the answer has a key made for the one Bob has.
-                let access = build_attachment_access_material(&served, DOC).unwrap();
+                let access = build_attachment_access_material(
+                    crate::sync::executor::VerifiedDocumentHeadRef::from_verified(&served),
+                    DOC,
+                )
+                .unwrap();
                 let bobs = &leaf(older)["state"]["containerKeyEpochId"];
                 let mut targets = access.wrap_targets.iter();
                 assert!(targets.any(|it| *bobs == it.container_key_epoch_id));

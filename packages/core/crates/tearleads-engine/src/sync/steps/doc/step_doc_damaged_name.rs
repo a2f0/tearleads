@@ -225,10 +225,11 @@ impl DocumentSyncStepMachine {
         deps: &StepRuntimeDeps<'_, P>,
         scratch: &VerifyScratchState,
     ) -> Result<Vec<IncomingAttributionUpdate>, SyncError> {
-        let org_id = self
-            .doc_projection
-            .as_ref()
-            .and_then(crate::sync::runner::executor::projection_org_id);
+        let org_id = self.doc_projection.as_ref().and_then(|p| {
+            crate::sync::runner::executor::projection_org_id(
+                crate::sync::ServedProjectionRef::from_wire(p),
+            )
+        });
         let signers = scratch.held.effective_signers_for_org(deps.exec, org_id);
         let verified_claims =
             crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(

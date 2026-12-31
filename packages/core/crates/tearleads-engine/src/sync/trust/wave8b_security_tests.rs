@@ -314,15 +314,16 @@ fn warm_pinned_root_signers_from_storage_registers_root_and_avoids_network_looku
             },
         }],
     });
+    let served = crate::sync::ServedProjectionRef::from_wire(&proj_citing_root);
     assert_eq!(
-        collect_missing_projection_signer_users(&proj_citing_root, exec.signer_public_keys()),
+        collect_missing_projection_signer_users(served, exec.signer_public_keys()),
         vec!["bob".to_owned()]
     );
     let mut held = HeldProjectionCitations::default();
     let mut deps = sec_deps(&mut exec, &mut db, None, &mut rng, &mut held);
     warm_pinned_root_signers_from_storage(&mut deps, None, &["bob".to_owned()]).unwrap();
     assert_eq!(
-        collect_missing_projection_signer_users(&proj_citing_root, deps.exec.signer_public_keys()),
+        collect_missing_projection_signer_users(served, deps.exec.signer_public_keys()),
         Vec::<String>::new()
     );
 }

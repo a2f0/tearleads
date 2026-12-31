@@ -277,8 +277,9 @@ impl DrainPullPagesStep {
         mut warmup: PeerChainWarmupStep,
     ) -> HeldPeople {
         let mut claim_held = warmup.take_held();
-        if let Some(org_id) = crate::sync::runner::executor::projection_org_id(&self.doc_projection)
-        {
+        if let Some(org_id) = crate::sync::runner::executor::projection_org_id(
+            crate::sync::ServedProjectionRef::from_wire(&self.doc_projection),
+        ) {
             claim_held.retain_vouched_for_document(
                 VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
                 org_id,

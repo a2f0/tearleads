@@ -199,10 +199,10 @@ impl GroupPolicyWarmupStep {
             .policy_signers
             .histories_for_org(org, &histories);
         if let Some(out) = missing_out {
-            *out = collect_missing_policy_bundle_signer_users(bundle.as_value(), &keys, &histories);
+            *out = collect_missing_policy_bundle_signer_users(bundle, &keys, &histories);
             return Ok(Vec::new());
         }
-        resolve_policy_signers_for_bundle(bundle.as_value(), &keys, &histories)
+        resolve_policy_signers_for_bundle(bundle, &keys, &histories)
     }
 
     pub(in crate::sync) fn missing_bundle_signer_users(
@@ -282,7 +282,7 @@ impl GroupPolicyWarmupStep {
         let empty_keys = WriterKeyMap::new();
         let empty_hist = StringMap::new();
         let signers =
-            collect_missing_policy_bundle_signer_users(bundle.as_value(), &empty_keys, &empty_hist);
+            collect_missing_policy_bundle_signer_users(bundle.as_wire(), &empty_keys, &empty_hist);
         let key = principal_history_scope_id(principal_type, principal_id);
         if let Some(entry) = self.staged.policy_signer_refs.get_or_insert_default(&key) {
             for uid in signers {

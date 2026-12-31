@@ -183,7 +183,7 @@ pub(in crate::sync) fn verified_path_leaf_id(
 pub(in crate::sync) fn verified_path_org_id(
     path: VerifiedContainerProjectionRef<'_>,
 ) -> Option<&str> {
-    projection_org_id(path.as_value())
+    projection_org_id(crate::sync::ServedProjectionRef::from_wire(path.as_value()))
 }
 
 /// Returns the leaf signed `organizationId` of a verified container projection path.

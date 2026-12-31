@@ -73,7 +73,7 @@ where
                     ports.storage,
                     ports.client,
                     ports.crypto,
-                    auth_path,
+                    crate::sync::executor::VerifiedContainerProjectionRef::from_verified(auth_path),
                     caller_keys,
                     state.collected_keks,
                     true,

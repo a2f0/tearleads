@@ -28,7 +28,9 @@ use crate::sync::runner::executor_doc_purge::{
     DocumentPurgeSubmitSpec, FetchPurgeProofSpec, fetch_and_verify_purge_proof_impl,
     submit_and_commit_document_purge,
 };
-use crate::sync::runner::executor_keys::verify_and_unwrap_container_impl;
+use crate::sync::runner::executor_keys::{
+    ContainerUnwrapRequest, verify_and_unwrap_container_impl,
+};
 use crate::sync::runner::executor_trust::fetch_and_verify_document_projection;
 use crate::sync::runner::parse::{VerifiedContainerProjectionRef, VerifiedDocumentHeadRef};
 use crate::sync::steps::attach::step_attach::{
@@ -109,9 +111,11 @@ impl DefaultSyncLaneExecutor {
             client,
             crypto,
             held_citations,
-            container_id,
-            recover_history_from_log,
-            now_iso,
+            ContainerUnwrapRequest {
+                container_id,
+                recover_history_from_log,
+                now_iso,
+            },
         )
     }
 

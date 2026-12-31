@@ -163,7 +163,12 @@ where
                         ctx.now_iso,
                     )?;
                 }
-                cache_verified_container_projection(held, &projection);
+                cache_verified_container_projection(
+                    held,
+                    crate::sync::executor::VerifiedContainerProjectionRef::from_verified(
+                        &projection,
+                    ),
+                );
                 if let Ok(served) = served_bundle_from_plan_head(&plan.head) {
                     held.insert_served_bundle(served);
                 }

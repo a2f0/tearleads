@@ -196,7 +196,7 @@ fn finish_inline_dek_check<P: StepPorts>(
     open_bundle_sealed_dek_keyring(
         deps.crypto,
         document_id,
-        bundle.as_raw(),
+        bundle,
         state.current_epoch,
         &state.current_comm,
         &current_dek,

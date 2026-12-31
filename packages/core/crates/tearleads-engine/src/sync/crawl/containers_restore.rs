@@ -118,7 +118,10 @@ pub(in crate::sync) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroup
         .into_iter()
         .flatten()
     {
-        collect_bundle_group_refs(bundle, &mut cited);
+        collect_bundle_group_refs(
+            crate::sync::runner::parse::ServedManifestBundleRef::from_wire(bundle),
+            &mut cited,
+        );
     }
     // Of two states with one number always the same is taken, whichever comes first.
     let mut newest: Vec<ReferencedGroupTarget> = Vec::new();

@@ -248,7 +248,10 @@ where
             for item in served.results {
                 if let DecodedContainerProjectionItem::Projection { projection, .. } = item {
                     let known = &self.trust.writer_signers;
-                    signers.extend(collect_missing_projection_signer_users(&projection, known));
+                    signers.extend(collect_missing_projection_signer_users(
+                        crate::sync::ServedProjectionRef::from_wire(&projection),
+                        known,
+                    ));
                 }
             }
         }
