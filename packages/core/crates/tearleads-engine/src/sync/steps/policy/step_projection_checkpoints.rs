@@ -14,9 +14,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::backup::IncidentRecordingOutcome;
-use crate::sync::crawl::containers::container_roles::{
-    confirm_signed_container, confirm_signed_projection_access,
-};
+use crate::sync::crawl::containers::container_roles as roles;
 pub use crate::sync::documents::document_link_set::submit::record_link_set_rewind_for_document;
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::mutations::projection_signers::Signatures;
@@ -134,7 +132,9 @@ pub(in crate::sync) fn advance_container_path_checkpoints<S: StoragePort + ?Size
             links,
             is_newest,
         )?;
-        confirm_signed_container(storage, state, now_iso)?;
+        roles::parse_signed_container_state(state).map_or(Ok(()), |s| {
+            roles::confirm_signed_container(storage, &s, now_iso)
+        })?;
         let ev = provenance::extract_access_event_from_bundle(
             bundle,
             VerifiedAccessObjectKind::Container,
@@ -241,7 +241,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
         group_policies,
         now_iso,
     )?;
-    confirm_signed_projection_access(
+    roles::confirm_signed_projection_access(
         storage,
         projection,
         &author.signer_user_id,

@@ -7,7 +7,9 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::containers::container_roles::require_signed_name;
+use crate::sync::crawl::containers::container_roles::{
+    parse_signed_name_status, require_signed_name,
+};
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_doc_purge::build_current_frontier;
@@ -383,12 +385,11 @@ impl DrainPullPagesStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         stale_attempt: u32,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        require_signed_name(
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            &self.doc_projection,
-        )?;
+        if self.app_kind == crate::editing::CONTAINER_METADATA_APP_KIND {
+            let status =
+                parse_signed_name_status(&self.doc_projection, &self.local_id, &self.document_id);
+            require_signed_name(status)?;
+        }
         let (mut frontier, mut sent_cursor) = if let Some(verify) = self.verify.as_mut() {
             if stale_attempt > 0 {
                 verify.restart();

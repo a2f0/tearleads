@@ -14,6 +14,7 @@ pub use crate::sync::crawl::containers_types::{
     ContainerSummaryWire, ContainerTombstoneWire, DEFAULT_CONTAINER_READ_LANE_LIMIT,
     MAX_CONTAINER_READ_BATCH_LIMIT, MAX_CONTAINER_READ_LANES, SyncWatermarkWire,
 };
+use crate::sync::crawl::places::restore_parse::parse_watermark_opt;
 use crate::sync::transport::http::SyncHttpClient;
 
 /// Queries `POST /containers/parent-lanes/query`, enforcing lane count, batch
@@ -278,7 +279,7 @@ fn parse_parent_ids_page(
         lane_id,
         items,
         has_more: req_bool(page, "hasMore", "idsPage")?,
-        next_watermark: SyncWatermarkWire::parse_opt(page.get("nextWatermark"), "idsPage")?,
+        next_watermark: parse_watermark_opt(page.get("nextWatermark"), "idsPage")?,
     })
 }
 
@@ -342,7 +343,7 @@ fn parse_parent_full_page(
         items,
         tombstones,
         has_more: req_bool(page, "hasMore", "parent page")?,
-        next_watermark: SyncWatermarkWire::parse_opt(page.get("nextWatermark"), "parent page")?,
+        next_watermark: parse_watermark_opt(page.get("nextWatermark"), "parent page")?,
     })
 }
 
@@ -437,7 +438,7 @@ fn parse_document_page(
         heads,
         tombstones,
         has_more: req_bool(page, "hasMore", "document lane page")?,
-        next_watermark: SyncWatermarkWire::parse_opt(page.get("nextWatermark"), "doc lane page")?,
+        next_watermark: parse_watermark_opt(page.get("nextWatermark"), "doc lane page")?,
     })
 }
 

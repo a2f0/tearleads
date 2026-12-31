@@ -25,13 +25,16 @@ use tearleads_client::repos::typed_places::save_signed_place;
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::canonical::StringMap;
 
-use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
 pub(in crate::sync) use crate::sync::crawl::container_path_access::{
     confirm_signed_container_path_access, confirm_signed_projection_access,
 };
-use crate::sync::crawl::places::places_parse::parse_state_direct_grants;
+pub(in crate::sync) use crate::sync::crawl::places::roles_parse::{
+    ParsedProjectionKind, ParsedSignedContainerState, SignedNameStatus,
+    parse_signed_container_state, parse_signed_name_status, parse_signed_path_naming,
+    signed_metadata_document_id,
+};
 use crate::sync::crawl::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::crawl::signed_places::encode_readers_json;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
@@ -182,55 +185,14 @@ pub(in crate::sync) fn is_listed_role_known<S: StoragePort + ?Sized>(
         || find_container_role_claim(storage, &held.id)?.as_deref() == listed_slot)
 }
 
-/// The signed container path of `container_id` in a verified document projection,
-/// if its leaf names `document_id` as the folder's name.
-fn signed_path_naming<'a>(
-    projection: &'a Value,
-    container_id: &str,
-    document_id: &str,
-) -> Option<(&'a [Value], &'a Value)> {
-    let paths = projection.get("authorizingContainerPaths")?.as_array()?;
-    paths.iter().find_map(|entry| {
-        let path = entry.get("path")?.as_array()?;
-        let state = path.last()?.get("state")?;
-        let is = |field: &str, id: &str| state.get(field).and_then(Value::as_str) == Some(id);
-        (is("containerId", container_id) && is("metadataDocumentId", document_id))
-            .then_some((path.as_slice(), state))
-    })
+/// Whether a classified projection holds the signed name document of the folder.
+pub(in crate::sync) const fn is_signed_name_of(status: SignedNameStatus) -> bool {
+    matches!(status, SignedNameStatus::MatchesDocument)
 }
 
-/// The signed head of `container_id` in a verified document projection, if that
-/// head names `document_id` as the folder's name.
-fn signed_head_naming<'a>(
-    projection: &'a Value,
-    container_id: &str,
-    document_id: &str,
-) -> Option<&'a Value> {
-    signed_path_naming(projection, container_id, document_id).map(|(_, state)| state)
-}
-
-/// Whether a verified projection holds the name of `container_id`. A listing can
-/// give a folder the name document of another one, which verifies as well.
-pub(in crate::sync) fn is_signed_name_of(
-    projection: &Value,
-    container_id: &str,
-    document_id: &str,
-) -> bool {
-    projection.get("documentManifest").is_some()
-        && signed_head_naming(projection, container_id, document_id).is_some()
-}
-
-/// Fails if `projection` is not the name of the folder `local_id`. To be asked of every
-/// copy of a name, as the server can answer differently each time. Other documents pass.
-pub(in crate::sync) fn require_signed_name(
-    app_kind: &str,
-    local_id: &str,
-    document_id: &str,
-    projection: &Value,
-) -> Result<(), SyncError> {
-    if app_kind != CONTAINER_METADATA_APP_KIND
-        || is_signed_name_of(projection, local_id, document_id)
-    {
+/// Fails if `status` does not confirm the folder's signed name document.
+pub(in crate::sync) fn require_signed_name(status: SignedNameStatus) -> Result<(), SyncError> {
+    if is_signed_name_of(status) {
         return Ok(());
     }
     Err(SyncError::protocol(
@@ -240,34 +202,20 @@ pub(in crate::sync) fn require_signed_name(
 
 /// Whether a verified answer to a name query holds the folder itself, because its
 /// signed head names another document than the one asked for.
-pub(in crate::sync) fn names_another_document(
-    projection: &Value,
-    container_id: &str,
-    document_id: &str,
-) -> bool {
-    let leaf = || projection.get("path")?.as_array()?.last()?.get("state");
-    leaf().is_some_and(|state| {
-        let text = |field: &str| state.get(field).and_then(Value::as_str);
-        text("containerId") == Some(container_id)
-            && text("metadataDocumentId").is_some_and(|signed| signed != document_id)
-    })
-}
-
-/// The document that a folder's signed head names as the folder's name.
-pub(in crate::sync) fn signed_metadata_document_id(container_proj: &Value) -> Option<&str> {
-    let leaf = container_proj.get("path")?.as_array()?.last()?;
-    leaf.pointer("/state/metadataDocumentId")?.as_str()
+pub(in crate::sync) const fn names_another_document(status: SignedNameStatus) -> bool {
+    matches!(status, SignedNameStatus::ContainerNamesOtherDocument)
 }
 
 impl ProjectionTarget {
-    /// What `projection` holds as an answer to this query. The answer to a name
-    /// query is only the folder if its signed head names another document than
-    /// the one asked for. Once verified, the folder corrects what a listing said
-    /// about it. The query stays as it is, since a retry asks for the name again.
-    pub(in crate::sync) fn answered_by(&self, projection: &Value) -> Cow<'_, Self> {
+    /// What a payload of `kind` holds as an answer to this query. The answer to
+    /// a name query is only the folder if its signed head names another document
+    /// than the one asked for. Once verified, the folder corrects what a listing
+    /// said about it. The query stays as it is, since a retry asks for the name
+    /// again.
+    pub(in crate::sync) fn answered_by(&self, kind: ParsedProjectionKind) -> Cow<'_, Self> {
         match self {
             Self::ContainerMetadata { container_id, .. }
-                if projection.get("documentManifest").is_none() =>
+                if matches!(kind, ParsedProjectionKind::Container) =>
             {
                 Cow::Owned(Self::Container(container_id.clone()))
             }
@@ -326,10 +274,14 @@ pub(in crate::sync) fn accept_held_name<S: StoragePort + ?Sized>(
     let Some(projection) = held else {
         return Ok((None, SignedAccessSideEffects::default()));
     };
-    let Some((path, state)) = signed_path_naming(&projection, container_id, document_id) else {
+    let Some((path, parsed_state)) =
+        parse_signed_path_naming(&projection, container_id, document_id)
+    else {
         return Ok((None, SignedAccessSideEffects::default()));
     };
-    confirm_signed_container(storage, state, now_iso)?;
+    if let Some(signed) = parsed_state {
+        confirm_signed_container(storage, &signed, now_iso)?;
+    }
     let side_effects = if !caller_user_id.is_empty()
         && path
             .iter()
@@ -372,36 +324,29 @@ pub(in crate::sync) fn accept_held_name_for_step<P: crate::sync::steps::step_htt
     Ok(accepted)
 }
 
-/// Takes a folder's place, role and name document from the state of a verified bundle.
+/// Takes a folder's place, role and name document from a parsed verified bundle state.
 /// If that takes a role away, so is the unsent work that relied on it.
 pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
-    state: &Value,
+    signed: &ParsedSignedContainerState<'_>,
     now_iso: &str,
 ) -> Result<(), RepoError> {
-    let text = |field: &str| state.get(field).and_then(Value::as_str);
-    let (Some(container_id), Some(organization_id), Some(metadata_document_id)) = (
-        text("containerId"),
-        text("organizationId"),
-        text("metadataDocumentId"),
-    ) else {
-        return Ok(());
-    };
-    let readers = encode_readers_json(&parse_state_direct_grants(state));
+    let id = signed.identity;
+    let readers = encode_readers_json(&signed.direct_grants);
     run_in_savepoint(storage, "confirm_signed_container", |tx| {
         let lost_role = confirm_container_identity(
             tx,
             &SignedContainerIdentity {
-                container_id,
-                organization_id,
-                parent_id: text("parentContainerId"),
-                metadata_document_id,
-                system_slot: text("systemSlot"),
+                container_id: id.container_id,
+                organization_id: id.organization_id,
+                parent_id: id.parent_id,
+                metadata_document_id: id.metadata_document_id,
+                system_slot: id.system_slot,
             },
         )?;
-        save_signed_place(tx, container_id, text("parentContainerId"), &readers)?;
+        save_signed_place(tx, id.container_id, id.parent_id, &readers)?;
         match lost_role {
-            Some(slot) => withdraw_work_for_lost_role(tx, container_id, &slot, now_iso),
+            Some(slot) => withdraw_work_for_lost_role(tx, id.container_id, &slot, now_iso),
             None => Ok(()),
         }
     })
