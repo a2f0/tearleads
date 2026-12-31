@@ -1,28 +1,26 @@
 //! Container share (`container.grant`) plan builder (`sharePlanCore.ts` parity).
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
-use tearleads_core::canonical::{StringSet, compare_canonical_strings};
+use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek_wrap::derive_user_recipient_key_epoch_id;
 use super::super::document_write::random_uuid_v4;
-use super::ack_verify::req_str;
 use super::ancestor_repair::carries_direct_grant;
 use super::author::{
     AccessEventSignInput, ContainerDirectGrantInput, ContainerMutationAuthor,
     DerivedAccessManifestResult, GroupPrincipalPolicyRef, SignedAccessEventResult,
     UserEncryptionTarget, derive_container_manifest_from_state, sign_access_event,
 };
-use super::plan_helpers::{
-    ProjectionLeaf, collect_policy_refs_for_paths, manifest_ref_from_bundle,
-    parent_kek_ref_from_level, path_refs_from_bundles, read_projection_leaf, sort_grants_and_heads,
-    unique_sorted_path_hashes,
-};
+use super::codec::plan_wire::DerivedStateWire;
+use super::plan_helpers::{ProjectionLeaf, read_projection_leaf_wire, sort_grants_and_heads};
+use super::projection_verify::ContainerProjectionWire;
 use super::stale_levels::StaleLevels;
 use super::wire_types::ContainerMutationPlanHead;
 use super::wraps::{
@@ -30,7 +28,6 @@ use super::wraps::{
     build_container_group_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::trust::parse::trust_projection_parse::FolderStateRef;
 use crate::sync::trust::people_with_newer_keys::check_named_key;
 
 /// Recipient for a `container.grant` (`share_container`) mutation.
@@ -52,6 +49,60 @@ pub enum ContainerShareRecipient<'a> {
     },
 }
 
+/// Inputs for [`build_container_share_plan`].
+pub struct ContainerSharePlanInput<'a> {
+    /// Verified container writer projection to share.
+    pub projection: ContainerProjectionWire<'a>,
+    /// User or group recipient and access level to grant.
+    pub recipient: &'a ContainerShareRecipient<'a>,
+    /// Author identity and ML-DSA-87 signing keys.
+    pub author: &'a ContainerMutationAuthor,
+    /// Caller ML-KEM secret keys for unwrapping the container KEK.
+    pub caller_keys: &'a CallerUnwrapKeys,
+    /// Current verified group principal policy refs indexed by `principalId`.
+    pub group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
+    /// The newest states this device has verified. No key is wrapped for an older one.
+    pub checkpoints: &'a RecipientCheckpoints,
+    /// Pre-unwrapped container KEKs indexed by `containerKeyEpochId`.
+    pub known_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
+    /// ISO-8601 UTC `signedAt` timestamp.
+    pub signed_at: &'a str,
+}
+
+impl<'a> ContainerSharePlanInput<'a> {
+    /// Builds a share-plan input borrowing signing, unwrap, policy, and time
+    /// context from `ctx`.
+    #[must_use]
+    pub const fn from_context(
+        projection: ContainerProjectionWire<'a>,
+        recipient: &'a ContainerShareRecipient<'a>,
+        ctx: &'a super::workflows::ContainerMutationContext<'a>,
+        checkpoints: &'a RecipientCheckpoints,
+        known_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
+    ) -> Self {
+        Self {
+            projection,
+            recipient,
+            author: ctx.author,
+            caller_keys: ctx.caller_keys,
+            group_policies: ctx.group_policies,
+            checkpoints,
+            known_keks,
+            signed_at: ctx.now_iso,
+        }
+    }
+}
+
+impl fmt::Debug for ContainerSharePlanInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContainerSharePlanInput")
+            .field("recipient", &self.recipient)
+            .field("author", &self.author)
+            .field("known_keks_count", &self.known_keks.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Authored container share plan ready for `POST /containers/{id}/share`.
 #[derive(Debug, Clone)]
 pub struct ContainerSharePlan {
@@ -70,29 +121,23 @@ pub struct ContainerSharePlan {
 /// [`SyncError::Protocol`] if a container on the path lacks the newer key of a group,
 /// [`SyncError::ContainerKekRepairRequired`] if this one lacks a newer key of the user,
 /// or [`SyncError`] on signing/wrapping failure.
-#[allow(clippy::too_many_arguments)]
 pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
-    projection: &Value,
-    recipient: &ContainerShareRecipient<'_>,
-    author: &ContainerMutationAuthor,
-    caller_keys: &CallerUnwrapKeys,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    checkpoints: &RecipientCheckpoints,
-    known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    signed_at: &str,
+    input: &ContainerSharePlanInput<'_>,
 ) -> Result<ContainerSharePlan, SyncError> {
-    let leaf = read_projection_leaf(projection)?;
-    let all_policies: Vec<GroupPrincipalPolicyRef> = group_policies.values().cloned().collect();
+    let raw_projection = input.projection.as_raw();
+    let leaf = read_projection_leaf_wire(input.projection)?;
+    let all_policies: Vec<GroupPrincipalPolicyRef> =
+        input.group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        projection,
-        &author.signer_user_id,
-        &author.organization_id,
+        raw_projection,
+        &input.author.signer_user_id,
+        &input.author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
-    let stale = StaleLevels::compared_with(projection, group_policies)?;
+    let stale = StaleLevels::compared_with(raw_projection, input.group_policies)?;
     if !stale.newer_group_keys.is_empty() {
         return Err(SyncError::Protocol(format!(
             "container {} or one above it needs a new key before it can be shared",
@@ -102,12 +147,16 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     if let ContainerShareRecipient::User {
         target,
         access_level,
-    } = recipient
+    } = input.recipient
     {
-        check_named_key(FolderStateRef::from_state(leaf.state), target, access_level)?;
+        check_named_key(leaf.folder_state_ref(), target, access_level)?;
     }
-    let unwrapped =
-        unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, known_keks)?;
+    let unwrapped = unwrap_container_kek_path_for_mutation(
+        crypto,
+        raw_projection,
+        input.caller_keys,
+        input.known_keks,
+    )?;
     let target_kek = unwrapped.get(leaf.key_epoch_id).ok_or_else(|| {
         SyncError::ContainerKekTargetUnreachable {
             container_id: leaf.container_id.to_owned(),
@@ -115,16 +164,16 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     })?;
     // Whoever gets the first grant here could never rekey a folder above. Later
     // grants find the path current, as no rotation may leave it outdated.
-    if !carries_direct_grant(projection) {
+    if !carries_direct_grant(raw_projection) {
         let _ = leaf.as_parent()?.public_key.for_wrapping()?;
     }
 
-    let spec = ShareRecipientSpec::from_recipient(recipient);
+    let spec = ShareRecipientSpec::from_recipient(input.recipient);
     let (body, signed, next_epoch, derived) =
-        sign_and_derive_share(rng, &leaf, &spec, author, signed_at)?;
-    let (new_wrap, new_user_recipient_key) = match recipient {
+        sign_and_derive_share(rng, &leaf, &spec, input.author, input.signed_at)?;
+    let (new_wrap, new_user_recipient_key) = match input.recipient {
         ContainerShareRecipient::User { target, .. } => {
-            checkpoints.check_target(target)?;
+            input.checkpoints.check_target(target)?;
             let (wrap, urk, _) = build_container_user_wrap(
                 rng,
                 leaf.key_epoch_id,
@@ -132,10 +181,10 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
                 target,
                 target_kek,
             )?;
-            (wrap, Some(urk))
+            (wrap, Some((target.user_id.as_str(), urk)))
         }
         ContainerShareRecipient::Group { policy, .. } => {
-            checkpoints.check_group(policy)?;
+            input.checkpoints.check_group(policy)?;
             let (wrap, _) = build_container_group_wrap(
                 rng,
                 leaf.key_epoch_id,
@@ -146,17 +195,17 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             (wrap, None)
         }
     };
-    assemble_share_plan(
-        &leaf,
-        &spec,
-        group_policies,
+    assemble_share_plan(SharePlanParts {
+        leaf: &leaf,
+        spec: &spec,
+        group_policies: input.group_policies,
         next_epoch,
         body,
         signed,
         derived,
         new_wrap,
-        new_user_recipient_key.as_ref(),
-    )
+        new_user_recipient_key,
+    })
 }
 
 struct ShareRecipientSpec<'a> {
@@ -241,7 +290,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         "referencedPrincipalHead": &spec.ref_principal_head,
         "referencedUserDeviceHead": &spec.ref_user_head,
     };
-    let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
+    let dep_hashes = leaf.unique_sorted_path_hashes(None)?;
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -260,11 +309,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
     )?;
 
     let mut next_grants: Vec<Value> = leaf
-        .state
-        .get("directGrants")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+        .direct_grants_json()
         .into_iter()
         .filter(|g| {
             !(g.get("subjectType").and_then(Value::as_str) == Some(spec.subject_type)
@@ -273,12 +318,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         .collect();
     next_grants.push(spec.grant_json.clone());
 
-    let mut principal_heads: Vec<Value> = leaf
-        .state
-        .get("referencedPrincipalHeads")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut principal_heads = leaf.referenced_principal_heads_json();
     if !spec.ref_principal_head.is_null() {
         principal_heads.retain(|h| {
             !(h.get("principalType").and_then(Value::as_str) == Some("group")
@@ -287,12 +327,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         principal_heads.push(spec.ref_principal_head.clone());
     }
 
-    let mut user_heads: Vec<Value> = leaf
-        .state
-        .get("referencedUserDeviceHeads")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let mut user_heads = leaf.referenced_user_device_heads_json();
     if !spec.ref_user_head.is_null() {
         user_heads.retain(|h| h.get("userId").and_then(Value::as_str) != Some(spec.subject_id));
         user_heads.push(spec.ref_user_head.clone());
@@ -312,7 +347,7 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
         "previousManifestHash": leaf.manifest_hash,
         "eventHash": &signed.event_hash,
         "parentContainerId": leaf.parent_id,
-        "parentManifestHash": leaf.state.get("parentManifestHash").cloned().unwrap_or(Value::Null),
+        "parentManifestHash": leaf.parent_manifest_hash_json(),
         "metadataDocumentId": leaf.metadata_document_id,
         "systemSlot": leaf.system_slot,
         "containerKeyEpochId": leaf.key_epoch_id,
@@ -324,68 +359,64 @@ fn sign_and_derive_share<R: RngPort + ?Sized>(
     Ok((body, signed, next_epoch, derived))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn assemble_share_plan(
-    leaf: &ProjectionLeaf<'_>,
-    spec: &ShareRecipientSpec<'_>,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+struct SharePlanParts<'a> {
+    leaf: &'a ProjectionLeaf<'a>,
+    spec: &'a ShareRecipientSpec<'a>,
+    group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
     next_epoch: u64,
     body: Value,
     signed: SignedAccessEventResult,
     derived: DerivedAccessManifestResult,
     new_wrap: Value,
-    new_user_recipient_key: Option<&Value>,
-) -> Result<ContainerSharePlan, SyncError> {
-    let user_recipient_keys =
-        collect_share_user_recipient_keys(&derived.state, new_user_recipient_key)?;
-    let mut wraps: Vec<Value> = leaf
-        .kek
-        .get("wraps")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    add_recipient_wrap(&mut wraps, new_wrap);
+    new_user_recipient_key: Option<(&'a str, Value)>,
+}
 
-    let key_epoch = leaf
-        .kek
-        .get("keyEpoch")
-        .cloned()
-        .ok_or_else(|| SyncError::protocol("leaf KEK missing keyEpoch"))?;
-    let previous_keyring = leaf.kek.get("keyring").filter(|v| !v.is_null()).cloned();
-    let parent_kek_ref = leaf.parent_kek.map(parent_kek_ref_from_level).transpose()?;
-    let history_refs =
-        collect_same_epoch_history_refs(leaf.manifest_bundle, leaf.kek, leaf.key_epoch_id)?;
-    let extra_pol_slice: Vec<&GroupPrincipalPolicyRef> = spec.extra_policy.into_iter().collect();
-    let policy_refs = collect_policy_refs_for_paths(&[leaf.path], group_policies, &extra_pol_slice);
+fn assemble_share_plan(parts: SharePlanParts<'_>) -> Result<ContainerSharePlan, SyncError> {
+    let user_recipient_keys = collect_share_user_recipient_keys(
+        DerivedStateWire::from_derived(&parts.derived),
+        parts.new_user_recipient_key,
+    )?;
+    let mut wraps = parts.leaf.current_wraps_json();
+    add_recipient_wrap(&mut wraps, parts.new_wrap);
+
+    let key_epoch = parts.leaf.require_key_epoch_json()?;
+    let previous_keyring = parts.leaf.previous_keyring_json();
+    let parent_kek_ref = parts.leaf.parent_kek_ref()?;
+    let history_refs = parts.leaf.collect_same_epoch_history_refs()?;
+    let extra_pol_slice: Vec<&GroupPrincipalPolicyRef> =
+        parts.spec.extra_policy.into_iter().collect();
+    let policy_refs = parts
+        .leaf
+        .collect_policy_refs(None, parts.group_policies, &extra_pol_slice);
 
     let request = crate::json_obj! {
-        "body": &body,
+        "body": &parts.body,
         "containerManifestHistoryRefs": history_refs,
-        "event": &signed.event,
-        "expectedManifestHash": &derived.manifest_hash,
+        "event": &parts.signed.event,
+        "expectedManifestHash": &parts.derived.manifest_hash,
         "keyEpoch": &key_epoch,
         "keyring": Value::Null,
         "parentKekRef": parent_kek_ref,
         "predecessorBridge": Value::Null,
-        "previousContainerPathRefs": path_refs_from_bundles(leaf.path)?,
-        "previousManifestRef": manifest_ref_from_bundle(leaf.manifest_bundle)?,
+        "previousContainerPathRefs": parts.leaf.path_refs()?,
+        "previousManifestRef": parts.leaf.manifest_ref()?,
         "principalPolicyRefs": policy_refs,
         "userRecipientKeys": user_recipient_keys,
         "wraps": &wraps,
     };
     let head = ContainerMutationPlanHead {
-        container_id: leaf.container_id.to_owned(),
-        organization_id: leaf.organization_id.to_owned(),
-        parent_id: leaf.parent_id.map(str::to_owned),
-        metadata_document_id: leaf.metadata_document_id.to_owned(),
-        system_slot: leaf.system_slot.map(str::to_owned),
-        epoch: next_epoch,
-        event_hash: signed.event_hash,
-        manifest_hash: derived.manifest_hash,
-        body,
-        event: signed.event,
-        manifest: derived.manifest,
-        state: derived.state,
+        container_id: parts.leaf.container_id.to_owned(),
+        organization_id: parts.leaf.organization_id.to_owned(),
+        parent_id: parts.leaf.parent_id.map(str::to_owned),
+        metadata_document_id: parts.leaf.metadata_document_id.to_owned(),
+        system_slot: parts.leaf.system_slot.map(str::to_owned),
+        epoch: parts.next_epoch,
+        event_hash: parts.signed.event_hash,
+        manifest_hash: parts.derived.manifest_hash,
+        body: parts.body,
+        event: parts.signed.event,
+        manifest: parts.derived.manifest,
+        state: parts.derived.state,
         key_epoch: Some(key_epoch),
         keyring: None,
         previous_keyring,
@@ -396,54 +427,27 @@ fn assemble_share_plan(
 }
 
 fn collect_share_user_recipient_keys(
-    state: &Value,
-    new_user_recipient_key: Option<&Value>,
+    state: DerivedStateWire<'_>,
+    new_user_recipient_key: Option<(&str, Value)>,
 ) -> Result<Vec<Value>, SyncError> {
-    let direct_user_ids: tearleads_core::canonical::StringSet = state
-        .get("directGrants")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|g| g.get("subjectType").and_then(Value::as_str) == Some("user"))
-        .filter_map(|g| g.get("subjectId").and_then(Value::as_str))
-        .collect();
+    let direct_user_ids = state.direct_user_ids();
     let mut by_user: BTreeMap<String, Value> = BTreeMap::new();
-    if let Some(heads) = state
-        .get("referencedUserDeviceHeads")
-        .and_then(Value::as_array)
-    {
-        for head in heads {
-            let uid = req_str(head, "userId", "referencedUserDeviceHead")?;
-            if !direct_user_ids.contains(uid) {
-                continue;
-            }
-            let state_hash = req_str(head, "userDeviceStateHash", "referencedUserDeviceHead")?;
-            let fp = req_str(head, "keyFingerprint", "referencedUserDeviceHead")?;
-            let ep_u64 = head
-                .get("userKeyEpoch")
-                .and_then(Value::as_u64)
-                .filter(|&e| e >= 1)
-                .ok_or_else(|| {
-                    SyncError::protocol("referencedUserDeviceHead missing userKeyEpoch")
-                })?;
-            let ep = u32::try_from(ep_u64)
-                .map_err(|_| SyncError::protocol("userKeyEpoch exceeds u32"))?;
-            let rec_ep_id = derive_user_recipient_key_epoch_id(uid, ep, state_hash);
-            let _ = by_user.insert(
-                uid.to_owned(),
-                crate::json_obj! {
-                    "userId": uid,
-                    "userDeviceStateHash": state_hash,
-                    "userKeyEpoch": ep,
-                    "recipientKeyEpochId": rec_ep_id,
-                    "recipientKeyFingerprint": fp,
-                },
-            );
-        }
+    for head in state.user_device_heads_for(&direct_user_ids)? {
+        let rec_ep_id =
+            derive_user_recipient_key_epoch_id(head.user_id, head.user_key_epoch, head.state_hash);
+        let _ = by_user.insert(
+            head.user_id.to_owned(),
+            crate::json_obj! {
+                "userId": head.user_id,
+                "userDeviceStateHash": head.state_hash,
+                "userKeyEpoch": head.user_key_epoch,
+                "recipientKeyEpochId": rec_ep_id,
+                "recipientKeyFingerprint": head.key_fingerprint,
+            },
+        );
     }
-    if let Some(urk) = new_user_recipient_key {
-        let uid = req_str(urk, "userId", "new userRecipientKey")?;
-        let _ = by_user.insert(uid.to_owned(), urk.clone());
+    if let Some((uid, urk)) = new_user_recipient_key {
+        let _ = by_user.insert(uid.to_owned(), urk);
     }
     for uid in &direct_user_ids {
         if !by_user.contains_key(uid) {
@@ -460,36 +464,4 @@ fn collect_share_user_recipient_keys(
         )
     });
     Ok(values)
-}
-
-fn collect_same_epoch_history_refs(
-    leaf_bundle: &Value,
-    leaf_kek: &Value,
-    key_epoch_id: &str,
-) -> Result<Vec<Value>, SyncError> {
-    let mut seen = StringSet::new();
-    let mut refs = Vec::new();
-    let leaf_ref = manifest_ref_from_bundle(leaf_bundle)?;
-    if let Some(mh) = leaf_ref.get("manifestHash").and_then(Value::as_str) {
-        let _ = seen.insert(mh.to_owned());
-    }
-    refs.push(leaf_ref);
-    if let Some(hist) = leaf_kek
-        .get("containerManifestHistory")
-        .and_then(Value::as_array)
-    {
-        for bundle in hist {
-            if bundle
-                .get("state")
-                .and_then(|s| s.get("containerKeyEpochId"))
-                .and_then(Value::as_str)
-                == Some(key_epoch_id)
-                && let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str)
-                && seen.insert(mh.to_owned())
-            {
-                refs.push(manifest_ref_from_bundle(bundle)?);
-            }
-        }
-    }
-    Ok(refs)
 }

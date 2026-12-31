@@ -24,7 +24,7 @@ use crate::sync::mutations::author::{
     GroupPrincipalPolicyRef, derive_container_manifest_from_state,
     derive_document_link_set_manifest_from_state,
 };
-use crate::sync::mutations::plan_helpers::build_speculative_kek_level;
+use crate::sync::mutations::plan_helpers::{SpeculativeKekLevelInput, build_speculative_kek_level};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::{json_arr, json_obj};
 
@@ -192,17 +192,17 @@ fn build_container_bundle_and_kek(
         "manifestHash": &derived.manifest_hash,
         "state": derived.state,
     };
-    let kek_level = build_speculative_kek_level(
-        &plan.container_id,
-        &derived.manifest_hash,
+    let kek_level = build_speculative_kek_level(&SpeculativeKekLevelInput {
+        container_id: &plan.container_id,
+        manifest_hash: &derived.manifest_hash,
         key_epoch,
-        1,
-        &plan.container_key_epoch_id,
+        key_epoch_num: 1,
+        key_epoch_id: &plan.container_key_epoch_id,
         parent_key_epoch_id,
-        None,
+        keyring: None,
         wraps,
-        &[],
-    )?;
+        history: &[],
+    })?;
     Ok((manifest_bundle, kek_level))
 }
 

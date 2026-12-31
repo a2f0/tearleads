@@ -10,6 +10,19 @@ pub mod ack_verify;
 pub mod ancestor_repair;
 /// Access event ML-DSA-87 signing and canonical manifest derivation via `tearleads-core`.
 pub mod author;
+pub(in crate::sync::mutations) mod codec {
+    #[path = "ack_parse.rs"]
+    pub(in crate::sync::mutations) mod ack_parse;
+    #[path = "author_wire.rs"]
+    pub(in crate::sync::mutations) mod author_wire;
+    #[cfg(test)]
+    #[path = "codec_tests.rs"]
+    mod codec_tests;
+    #[path = "plan_parse.rs"]
+    pub(in crate::sync::mutations) mod plan_parse;
+    #[path = "plan_wire.rs"]
+    pub(in crate::sync::mutations) mod plan_wire;
+}
 mod carried_rekey_parse;
 /// Carried descendant rekey staging wire helpers, bounded chunking, and ack matching.
 pub mod carried_rekey_stages;
@@ -109,6 +122,9 @@ pub use self::carried_rekeys::{
     path_container_ids, plan_carried_descendant_rekeys, rebase_container_writer_projection,
     submit_rotation_carrying_descendants,
 };
+pub use self::codec::ack_parse::{
+    ContainerMutationAckSliceWire, ContainerMutationAckWire, MetadataDocumentBundleWire,
+};
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
     DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
@@ -136,7 +152,8 @@ pub use self::plan_rekey::{
 };
 pub use self::plan_revoke::build_container_revoke_plan;
 pub use self::plan_share::{
-    ContainerSharePlan, ContainerShareRecipient, build_container_share_plan,
+    ContainerSharePlan, ContainerSharePlanInput, ContainerShareRecipient,
+    build_container_share_plan,
 };
 pub use self::purge_limits::purge_request_limit;
 pub(crate) use self::wire_types::is_stage_overtaken_conflict;
@@ -149,7 +166,8 @@ pub(crate) use self::projection_verify::missing_projection_signer;
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::{
-    DocumentProjectionWire, is_missing_projection_signer, verify_document_writer_projection,
+    ContainerProjectionWire, DocumentProjectionWire, is_missing_projection_signer,
+    verify_document_writer_projection,
 };
 pub(crate) use self::wire_types::is_forbidden_error;
 pub use self::wire_types::{

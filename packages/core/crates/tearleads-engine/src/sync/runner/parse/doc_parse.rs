@@ -281,6 +281,27 @@ pub(crate) struct CreatePlanAssemblyInput<'a> {
     pub(crate) target_path_refs: &'a [Value],
 }
 
+/// Builds the wire JSON for an initial epoch-1 document `contentKeyBundle`.
+#[must_use]
+pub(crate) fn build_initial_content_key_bundle_json(
+    commitment: &str,
+    manifest_hash: &str,
+    signed_bundle: &Value,
+    target_hash: &str,
+    envelope_json: &Value,
+) -> Value {
+    crate::json_obj! {
+        "contentKeyCommitment": commitment,
+        "contentKeyEpoch": 1,
+        "linkSetManifestHash": manifest_hash,
+        "predecessorBridge": Value::Null,
+        "sealedKeyring": Value::Null,
+        "signedBundle": signed_bundle,
+        "targetHash": target_hash,
+        "targets": crate::json_arr![envelope_json],
+    }
+}
+
 /// Assembles the served manifest bundle and `POST /documents` request JSON from
 /// signed create artifacts.
 pub(crate) fn assemble_create_plan_request(
@@ -298,21 +319,19 @@ pub(crate) fn assemble_create_plan_request(
     };
     let served_bundle = to_served_access_manifest_bundle(&manifest_bundle)?;
     let bundle_digest = compute_access_manifest_bundle_digest(&served_bundle)?;
+    let content_key_bundle = build_initial_content_key_bundle_json(
+        input.commitment,
+        &input.derived.manifest_hash,
+        input.signed_bundle,
+        &input.target_hash,
+        input.envelope_json,
+    );
     let request = crate::json_obj! {
         "body": input.body,
         "event": &input.signed.event,
         "expectedManifestHash": &input.derived.manifest_hash,
         "targetContainerPathRefs": input.target_path_refs,
-        "contentKeyBundle": crate::json_obj! {
-            "contentKeyCommitment": input.commitment,
-            "contentKeyEpoch": 1,
-            "linkSetManifestHash": &input.derived.manifest_hash,
-            "predecessorBridge": Value::Null,
-            "sealedKeyring": Value::Null,
-            "signedBundle": input.signed_bundle,
-            "targetHash": &input.target_hash,
-            "targets": crate::json_arr![input.envelope_json],
-        },
+        "contentKeyBundle": content_key_bundle,
     };
     Ok(SignedDocumentCreatePlan {
         document_id: input.document_id,

@@ -37,7 +37,7 @@ use crate::sync::keys::crypto_kek::{
     ContainerKekKeyringWire, compute_container_kek_material_id,
     derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
 };
-use crate::sync::mutations::plan_helpers::build_speculative_kek_level;
+use crate::sync::mutations::plan_helpers::{SpeculativeKekLevelInput, build_speculative_kek_level};
 use crate::sync::mutations::wraps::{
     build_container_group_wrap, build_container_parent_wrap, build_container_user_wrap,
 };
@@ -145,24 +145,25 @@ impl SignedByEve {
                 .unwrap()
                 .clone(),
         );
-        let next_level = build_speculative_kek_level(
+        let key_epoch_json = build_container_key_epoch_json(
             FOLDER,
-            &derived.manifest_hash,
-            &build_container_key_epoch_json(
-                FOLDER,
-                &epoch_id,
-                epoch,
-                &derived.manifest_hash,
-                &signed.event_hash,
-                Some(parent_epoch_id),
-            ),
-            epoch,
             &epoch_id,
+            epoch,
+            &derived.manifest_hash,
+            &signed.event_hash,
             Some(parent_epoch_id),
-            None,
-            &wraps,
-            &history,
-        )
+        );
+        let next_level = build_speculative_kek_level(&SpeculativeKekLevelInput {
+            container_id: FOLDER,
+            manifest_hash: &derived.manifest_hash,
+            key_epoch: &key_epoch_json,
+            key_epoch_num: epoch,
+            key_epoch_id: &epoch_id,
+            parent_key_epoch_id: Some(parent_epoch_id),
+            keyring: None,
+            wraps: &wraps,
+            history: &history,
+        })
         .unwrap();
         let mut projection = folder.clone();
         let leaf = json!({

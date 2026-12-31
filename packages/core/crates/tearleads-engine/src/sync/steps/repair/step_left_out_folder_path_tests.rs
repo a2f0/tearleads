@@ -21,7 +21,8 @@ use crate::sync::SyncError;
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
-    ContainerShareRecipient, build_container_share_plan, projection_with_current_ancestors,
+    ContainerProjectionWire, ContainerSharePlanInput, ContainerShareRecipient,
+    build_container_share_plan, projection_with_current_ancestors,
 };
 use crate::sync::proj::projection_cache_stale_tests::document_in;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
@@ -166,22 +167,21 @@ fn a_share_is_not_planned_under_the_old_key() {
         let plan = |left_out: &LeftOut, folder: &Value| {
             let team = &left_out.team;
             let carol = team.here.carol.actor();
-            build_container_share_plan(
-                &PureRustBulkCrypto,
-                &mut SplitMixRng(8),
-                folder,
-                &ContainerShareRecipient::User {
-                    target: &carol.target,
-                    access_level: "read",
-                },
-                &team.alice.author,
-                &team.alice.caller_keys(),
-                team.lane.group_policies(),
-                &RecipientCheckpoints::none(),
-                &StringMap::new(),
-                SIGNED_AT,
-            )
-            .map(drop)
+            let recipient = ContainerShareRecipient::User {
+                target: &carol.target,
+                access_level: "read",
+            };
+            let input = ContainerSharePlanInput {
+                projection: ContainerProjectionWire::from_wire(folder),
+                recipient: &recipient,
+                author: &team.alice.author,
+                caller_keys: &team.alice.caller_keys(),
+                group_policies: team.lane.group_policies(),
+                checkpoints: &RecipientCheckpoints::none(),
+                known_keks: &StringMap::new(),
+                signed_at: SIGNED_AT,
+            };
+            build_container_share_plan(&PureRustBulkCrypto, &mut SplitMixRng(8), &input).map(drop)
         };
         let refused = plan(&left_out, &left_out.old);
         assert!(

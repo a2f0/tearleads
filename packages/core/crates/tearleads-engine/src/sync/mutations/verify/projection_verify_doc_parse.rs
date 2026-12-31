@@ -3,10 +3,7 @@
 
 use serde_json::Value;
 
-use super::{
-    BundleMapWire, ContainerProjectionWire, DocumentProjectionWire, ManifestBundleSliceWire,
-    ManifestBundleWire,
-};
+use super::{BundleMapWire, DocumentProjectionWire, ManifestBundleSliceWire, ManifestBundleWire};
 use crate::sync::SyncError;
 use crate::sync::mutations::ack_verify::req_str;
 use crate::sync::mutations::wire_types::MAX_CONTAINER_PATH_LENGTH;
@@ -57,13 +54,6 @@ impl<'a> PublicPathsWire<'a> {
 #[repr(transparent)]
 pub(in crate::sync::mutations) struct PublicPathEntryWire<'a>(&'a Value);
 
-/// Parsed fields of a `linkedContainerPublicPaths` entry.
-pub(in crate::sync::mutations) struct ParsedPublicPathEntryWire<'a> {
-    pub(in crate::sync::mutations) container_id: &'a str,
-    pub(in crate::sync::mutations) claimed_key_epoch: u64,
-    pub(in crate::sync::mutations) path: ManifestBundleSliceWire<'a>,
-}
-
 impl<'a> PublicPathEntryWire<'a> {
     #[must_use]
     pub(in crate::sync::mutations) const fn from_wire(entry: &'a Value) -> Self {
@@ -71,10 +61,14 @@ impl<'a> PublicPathEntryWire<'a> {
     }
 
     #[inline(never)]
-    pub(in crate::sync::mutations) fn parse(
+    pub(in crate::sync::mutations) fn require_container_id(self) -> Result<&'a str, SyncError> {
+        req_str(self.0, "containerId", "linkedContainerPublicPaths entry")
+    }
+
+    #[inline(never)]
+    pub(in crate::sync::mutations) fn parse_path_and_epoch(
         self,
-    ) -> Result<ParsedPublicPathEntryWire<'a>, SyncError> {
-        let container_id = req_str(self.0, "containerId", "linkedContainerPublicPaths entry")?;
+    ) -> Result<(ManifestBundleSliceWire<'a>, u64), SyncError> {
         let claimed_key_epoch = self
             .0
             .get("containerKeyEpoch")
@@ -94,11 +88,7 @@ impl<'a> PublicPathEntryWire<'a> {
             .ok_or_else(|| {
                 SyncError::protocol("linkedContainerPublicPaths entry missing valid path")
             })?;
-        Ok(ParsedPublicPathEntryWire {
-            container_id,
-            claimed_key_epoch,
-            path,
-        })
+        Ok((path, claimed_key_epoch))
     }
 }
 
@@ -135,17 +125,8 @@ impl<'a> DocumentProjectionWire<'a> {
         self,
     ) -> Result<DocumentProjectionHeaderWire<'a>, SyncError> {
         let document_id = req_str(self.as_raw(), "documentId", "document projection")?;
-        let doc_manifest = self
-            .as_raw()
-            .get("documentManifest")
-            .map(ManifestBundleWire::from_wire)
-            .ok_or_else(|| SyncError::protocol("document projection missing documentManifest"))?;
-        let doc_history = ManifestBundleSliceWire::from_wire(
-            self.as_raw()
-                .get("documentManifestHistory")
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice),
-        );
+        let doc_manifest = self.require_document_manifest()?;
+        let doc_history = self.document_manifest_history();
         let doc_org_id = doc_manifest
             .as_raw()
             .get("state")
@@ -357,12 +338,4 @@ impl<'a> PurgeHistoryWire<'a> {
             history: ManifestBundleSliceWire::from_wire(list_in(self.0, "documentManifestHistory")),
         }))
     }
-}
-
-/// Convenience alias for `ContainerProjectionWire::from_wire` inside authorizing path loops.
-#[must_use]
-pub(in crate::sync::mutations) const fn authorizing_entry_wire(
-    value: &Value,
-) -> ContainerProjectionWire<'_> {
-    ContainerProjectionWire::from_wire(value)
 }

@@ -6,25 +6,25 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
-use super::ack_verify::req_str;
 #[cfg(test)]
 use super::author::UserEncryptionTarget;
 use super::author::{
     ContainerMutationAuthor, GroupPrincipalPolicyRef, build_container_key_epoch_json,
 };
+use super::codec::plan_wire::policy_evidence_or_default;
 use super::plan_create_assemble::{
     CreatePlanParts, CreateSignSpec, assemble_create_plan, sign_and_derive_create,
 };
 use super::plan_helpers::{
-    collect_policy_refs_for_paths, initial_group_grant_lists, mint_epoch_one_kek,
-    parent_kek_ref_from_level, path_refs_from_bundles, read_projection_leaf,
-    unique_sorted_path_hashes,
+    ProjectionLeaf, initial_group_grant_lists, mint_epoch_one_kek, read_projection_leaf_wire,
 };
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH};
 #[cfg(test)]
 use super::wraps::build_container_user_wrap;
@@ -80,11 +80,11 @@ pub struct ChildContainerCreateInput<'a> {
     /// Caller ML-KEM secret keys for unwrapping parent KEK.
     pub caller_keys: &'a CallerUnwrapKeys,
     /// Group principal policies for author access & request policy refs.
-    pub group_policies: &'a tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    pub group_policies: &'a StringMap<GroupPrincipalPolicyRef>,
     /// The newest states this device has verified. No key is wrapped for an older one.
     pub checkpoints: &'a RecipientCheckpoints,
     /// Pre-unwrapped KEKs indexed by `containerKeyEpochId`.
-    pub known_keks: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    pub known_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
     /// ISO-8601 UTC `signedAt` timestamp.
     pub signed_at: &'a str,
 }
@@ -112,7 +112,8 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
     rng: &mut R,
     input: &ChildContainerCreateInput<'_>,
 ) -> Result<ContainerCreatePlan, SyncError> {
-    let parent = read_projection_leaf(input.parent_projection)?;
+    let parent_wire = ContainerProjectionWire::from_wire(input.parent_projection);
+    let parent = read_projection_leaf_wire(parent_wire)?;
     let (unwrapped, author_access) = validate_child_create_parent(crypto, input, &parent)?;
     let container_id = input
         .container_id
@@ -137,20 +138,22 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
             direct_grants: &direct_grants,
             principal_heads: &principal_heads,
             user_heads: &user_heads,
-            dep_hashes: &unique_sorted_path_hashes(&[parent.path])?,
+            dep_hashes: &parent.unique_sorted_path_hashes(None)?,
             author: input.author,
             signed_at: input.signed_at,
         },
     )?;
     let wraps = build_child_create_wraps(
         rng,
-        &epoch_id,
-        &derived.manifest_hash,
-        &parent,
-        &container_kek,
-        &unwrapped,
-        input.initial_group_grants,
-        input.checkpoints,
+        &ChildCreateWrapSpec {
+            epoch_id: &epoch_id,
+            manifest_hash: &derived.manifest_hash,
+            parent: &parent,
+            container_kek: &container_kek,
+            unwrapped_keks: &unwrapped,
+            initial_group_grants: input.initial_group_grants,
+            checkpoints: input.checkpoints,
+        },
     )?;
     let key_epoch = build_container_key_epoch_json(
         &container_id,
@@ -166,12 +169,13 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
         "expectedManifestHash": &derived.manifest_hash,
         "keyEpoch": &key_epoch,
         "keyring": Value::Null,
-        "parentContainerPathRefs": path_refs_from_bundles(parent.path)?,
-        "parentKekRef": parent_kek_ref_from_level(parent.kek)?,
+        "parentContainerPathRefs": parent.path_refs()?,
+        "parentKekRef": parent.kek_ref()?,
         "predecessorBridge": Value::Null,
-        "principalPolicyRefs": collect_policy_refs_for_paths(&[parent.path], input.group_policies, &extra_policies),
+        "principalPolicyRefs": parent.collect_policy_refs(None, input.group_policies, &extra_policies),
         "wraps": &wraps,
     };
+    let (ancestor_path, ancestor_keks) = parent.path_and_keks();
     assemble_create_plan(CreatePlanParts {
         container_id,
         organization_id: parent.organization_id.to_owned(),
@@ -194,31 +198,21 @@ pub(crate) fn build_child_container_create_plan<C: BulkCryptoPort + ?Sized, R: R
         key_epoch,
         wraps,
         request,
-        ancestor_path: parent.path,
-        ancestor_keks: parent.container_keks,
-        policy_evidence: input
-            .parent_projection
-            .get("policyEvidence")
-            .cloned()
-            .unwrap_or_else(|| {
-                crate::json_obj! {
-                    "organization": Value::Null,
-                    "organizationPayloads": crate::json_arr![],
-                    "groups": crate::json_arr![],
-                }
-            }),
+        ancestor_path,
+        ancestor_keks,
+        policy_evidence: policy_evidence_or_default(parent_wire),
     })
 }
 
-type ContainerKekMap = tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>;
+type ContainerKekMap = StringMap<Zeroizing<[u8; 32]>>;
 type ValidatedChildCreateParent = (ContainerKekMap, ContainerAccessLevel);
 
 fn validate_child_create_parent<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     input: &ChildContainerCreateInput<'_>,
-    parent: &super::plan_helpers::ProjectionLeaf<'_>,
+    parent: &ProjectionLeaf<'_>,
 ) -> Result<ValidatedChildCreateParent, SyncError> {
-    if parent.path.len() >= MAX_CONTAINER_PATH_LENGTH {
+    if parent.path_len() >= MAX_CONTAINER_PATH_LENGTH {
         return Err(SyncError::ContainerPathTooDeep);
     }
     let min_access = if input.system_slot.is_some() {
@@ -244,40 +238,49 @@ fn validate_child_create_parent<C: BulkCryptoPort + ?Sized>(
     Ok((unwrapped, author_access))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ChildCreateWrapSpec<'a> {
+    epoch_id: &'a str,
+    manifest_hash: &'a str,
+    parent: &'a ProjectionLeaf<'a>,
+    container_kek: &'a [u8; 32],
+    unwrapped_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
+    initial_group_grants: &'a [(&'a GroupPrincipalPolicyRef, &'a str)],
+    checkpoints: &'a RecipientCheckpoints,
+}
+
 fn build_child_create_wraps<R: RngPort + ?Sized>(
     rng: &mut R,
-    epoch_id: &str,
-    manifest_hash: &str,
-    parent: &super::plan_helpers::ProjectionLeaf<'_>,
-    container_kek: &[u8; 32],
-    unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    initial_group_grants: &[(&GroupPrincipalPolicyRef, &str)],
-    checkpoints: &RecipientCheckpoints,
+    spec: &ChildCreateWrapSpec<'_>,
 ) -> Result<Vec<Value>, SyncError> {
-    let target = parent.as_parent()?;
+    let target = spec.parent.as_parent()?;
     let parent_pk = target.public_key.for_wrapping()?;
     assert_parent_public_key_matches_held_kek(
-        parent.container_id,
-        parent.key_epoch_id,
+        spec.parent.container_id,
+        spec.parent.key_epoch_id,
         parent_pk,
-        unwrapped_keks,
+        spec.unwrapped_keks,
     )?;
-    let parent_ep_hash = req_str(parent.kek, "keyEpochHash", "parent KEK")?;
+    let parent_ep_hash = spec.parent.key_epoch_hash()?;
     let (parent_wrap, _) = build_container_parent_wrap(
         rng,
-        epoch_id,
-        manifest_hash,
-        parent.container_id,
-        parent.key_epoch_id,
+        spec.epoch_id,
+        spec.manifest_hash,
+        spec.parent.container_id,
+        spec.parent.key_epoch_id,
         parent_ep_hash,
         parent_pk,
-        container_kek,
+        spec.container_kek,
     )?;
     let mut wraps = vec![parent_wrap];
-    for &(pol, _) in initial_group_grants {
-        checkpoints.check_group(pol)?;
-        let (gw, _) = build_container_group_wrap(rng, epoch_id, manifest_hash, pol, container_kek)?;
+    for &(pol, _) in spec.initial_group_grants {
+        spec.checkpoints.check_group(pol)?;
+        let (gw, _) = build_container_group_wrap(
+            rng,
+            spec.epoch_id,
+            spec.manifest_hash,
+            pol,
+            spec.container_kek,
+        )?;
         wraps.push(gw);
     }
     Ok(wraps)

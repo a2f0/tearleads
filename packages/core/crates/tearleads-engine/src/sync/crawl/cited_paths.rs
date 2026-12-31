@@ -310,7 +310,7 @@ fn index_projection_manifests(
     );
     if everything {
         let head = VerifiedDocumentHeadRef::from_verified(doc_projection);
-        let docs_ref = BorrowedVerifiedDocMap::for_verified_head(head, &docs);
+        let docs_ref = BorrowedVerifiedDocMap::from_verified(&docs);
         roots.extend(
             collect_document_cited_folder_hashes(head, docs_ref)
                 .into_iter()
