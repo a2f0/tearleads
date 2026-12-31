@@ -17,7 +17,7 @@ use crate::sync::ids::{BlobId, DocumentId};
 use crate::sync::mutations::{ContainerCreatePlan, ContainerMutationAuthor};
 use crate::sync::tests::sync_container_test_helpers::{make_root_plan, status_resp};
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World};
-use crate::test_support::{AttachmentPlace, TestRng, blob_kek_targets_json};
+use crate::test_support::{AttachmentBindingIds, AttachmentPlace, TestRng, blob_kek_targets_json};
 
 #[path = "document_link_set_blobs_signers_tests.rs"]
 mod signers;
@@ -70,14 +70,9 @@ fn attached_by(
     };
     place.listing(
         &mut TestRng(71),
-        BLOB,
-        BINDING,
-        document_id,
-        "slot-1",
-        manifest_hash,
-        folder_hash.as_str().unwrap(),
-        &KEY,
-        &plan,
+        AttachmentBindingIds::new(BLOB, BINDING, document_id, "slot-1"),
+        (manifest_hash, folder_hash.as_str().unwrap()),
+        (&KEY, &plan),
     )
 }
 

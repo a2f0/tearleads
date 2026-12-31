@@ -32,7 +32,8 @@ use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlob
 use crate::crdt::document_shape::DocumentAttachment;
 use crate::sync::tests::sync_transport_tests::{ScriptedHttp, authed_client};
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TestRng, build_signed_attachment_summary_json, raw_resp,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TestRng,
+    build_signed_attachment_summary_json, raw_resp,
 };
 
 use crate::sync::attachments::{
@@ -238,14 +239,9 @@ impl World {
         let listing = build_signed_attachment_summary_json(
             &self.fx,
             &mut self.rng,
-            blob_id,
-            binding_id,
-            &format!("doc-{name}"),
-            slot_id,
-            &"a".repeat(64),
-            &"b".repeat(64),
-            &[0x61_u8; 32],
-            &plan,
+            AttachmentBindingIds::new(blob_id, binding_id, &format!("doc-{name}"), slot_id),
+            (&"a".repeat(64), &"b".repeat(64)),
+            (&[0x61_u8; 32], &plan),
         );
         let desc = sec_json_resp(
             200,

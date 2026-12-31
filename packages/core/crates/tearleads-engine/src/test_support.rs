@@ -47,7 +47,7 @@ mod attachments;
 mod identity;
 
 pub(crate) use self::attachments::{
-    AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,
+    AttachmentBindingIds, AttachmentPlace, DirectContainerAuthFixture, blob_kek_targets_json,
     build_signed_attachment_summary_json,
 };
 pub(crate) use self::identity::{

@@ -67,6 +67,32 @@ pub(crate) fn blob_kek_targets_json(
     (projection, blob_mh)
 }
 
+/// Identifiers for one attachment binding in [`AttachmentPlace::listing`] and
+/// [`build_signed_attachment_summary_json`].
+#[derive(Clone, Copy)]
+pub(crate) struct AttachmentBindingIds<'a> {
+    pub(crate) blob: &'a str,
+    pub(crate) binding: &'a str,
+    pub(crate) document: &'a str,
+    pub(crate) slot: &'a str,
+}
+
+impl<'a> AttachmentBindingIds<'a> {
+    pub(crate) const fn new(
+        blob: &'a str,
+        binding: &'a str,
+        document: &'a str,
+        slot: &'a str,
+    ) -> Self {
+        Self {
+            blob,
+            binding,
+            document,
+            slot,
+        }
+    }
+}
+
 impl AttachmentPlace<'_> {
     fn target_refs(
         &self,
@@ -100,39 +126,33 @@ impl AttachmentPlace<'_> {
     }
 
     /// The server's list of one attachment, signed in `self`.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn listing(
         &self,
         rng: &mut TestRng,
-        blob_id: &str,
-        binding_id: &str,
-        document_id: &str,
-        slot_id: &str,
-        doc_mh: &str,
-        ctr_mh: &str,
-        content_key: &[u8; 32],
-        plan: &BlobEncryptionPlan,
+        ids: AttachmentBindingIds<'_>,
+        (doc_mh, ctr_mh): (&str, &str),
+        (content_key, plan): (&[u8; 32], &BlobEncryptionPlan),
     ) -> Value {
         let organization_id = self.organization_id;
-        let (targets, pks) = self.target_refs(binding_id, document_id, ctr_mh);
+        let (targets, pks) = self.target_refs(ids.binding, ids.document, ctr_mh);
         let (write_authorization, blob_mh) =
-            blob_kek_targets_json(blob_id, organization_id, binding_id, doc_mh, &targets);
+            blob_kek_targets_json(ids.blob, organization_id, ids.binding, doc_mh, &targets);
         let target_hash = write_authorization["blobKeyTargetHash"]
             .as_str()
             .unwrap()
             .to_owned();
         let wrapped =
-            wrap_blob_content_key_targets(rng, blob_id, 1, content_key, &targets, &pks).unwrap();
+            wrap_blob_content_key_targets(rng, ids.blob, 1, content_key, &targets, &pks).unwrap();
         let bind_ev = sign_blob_attachment_bind_event(
             rng,
             &self.signer,
             &AttachmentEventSignInput {
                 event_id: "ev-ct-1",
                 organization_id,
-                binding_id,
-                blob_id,
-                document_id,
-                slot_id,
+                binding_id: ids.binding,
+                blob_id: ids.blob,
+                document_id: ids.document,
+                slot_id: ids.slot,
                 document_manifest_hash: doc_mh,
                 authorizing_container_manifest_hashes: &[ctr_mh.to_owned()],
                 signed_at: "2026-04-01T00:00:00.000Z",
@@ -145,7 +165,7 @@ impl AttachmentPlace<'_> {
             &self.signer,
             &BlobWriteHeaderSignInput {
                 organization_id,
-                blob_id,
+                blob_id: ids.blob,
                 blob_access_manifest_hash: &blob_mh,
                 content_key_epoch: 1,
                 target_hash: &target_hash,
@@ -165,9 +185,9 @@ impl AttachmentPlace<'_> {
                 .collect(),
         );
         json!({ "attachments": [{
-            "bindingId": binding_id,
-            "blobId": blob_id,
-            "slotId": slot_id,
+            "bindingId": ids.binding,
+            "blobId": ids.blob,
+            "slotId": ids.slot,
             "previousBindingId": Value::Null,
             "documentManifestHash": doc_mh,
             "bindingEvent": {
@@ -187,18 +207,12 @@ impl AttachmentPlace<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_signed_attachment_summary_json(
     fx: &AttachmentTestFixture,
     rng: &mut TestRng,
-    blob_id: &str,
-    binding_id: &str,
-    document_id: &str,
-    slot_id: &str,
-    doc_mh: &str,
-    ctr_mh: &str,
-    content_key: &[u8; 32],
-    plan: &BlobEncryptionPlan,
+    ids: AttachmentBindingIds<'_>,
+    manifests: (&str, &str),
+    payload: (&[u8; 32], &BlobEncryptionPlan),
 ) -> Value {
     AttachmentPlace {
         signer: fx.signer(),
@@ -208,17 +222,7 @@ pub(crate) fn build_signed_attachment_summary_json(
         container_public_key: &fx.kem_pk,
         extra_targets: &[],
     }
-    .listing(
-        rng,
-        blob_id,
-        binding_id,
-        document_id,
-        slot_id,
-        doc_mh,
-        ctr_mh,
-        content_key,
-        plan,
-    )
+    .listing(rng, ids, manifests, payload)
 }
 
 /// Test-only specification for [`crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence::single_direct_container`].

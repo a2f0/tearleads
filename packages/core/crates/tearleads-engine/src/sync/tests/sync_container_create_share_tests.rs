@@ -9,8 +9,8 @@ use tearleads_core::canonical::{
 };
 
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_group_policy, make_root_plan, signer_keys_for,
+    ContainerTestEnv, DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client,
+    make_ctx, make_group_policy, make_root_plan, signer_keys_for,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -270,10 +270,12 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
     let clock = FixedClock(2_000);
 
     assert_tampered_share_ack_refused(
-        &mut open_chacha_db(&dir, "tampered.db", 3),
-        &mut rng,
-        &mut held,
-        &clock,
+        ContainerTestEnv::new(
+            &mut open_chacha_db(&dir, "tampered.db", 3),
+            &mut rng,
+            &mut held,
+            &clock,
+        ),
         &root,
         &bob,
         &ctx,
@@ -337,32 +339,23 @@ fn share_user_and_group_revoke_and_tampered_ack_refusal() {
 
     // Group share plan wraps KEK to group encapsulation key cleanly!
     verify_group_share_and_bob_revoke(
-        &mut db,
-        &mut rng,
-        &mut held,
-        &clock,
+        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
         &root,
-        &grp_pol,
-        &grp_sk,
-        &grp_ep_id,
-        &share_ack,
-        &sent_share["wraps"],
+        (&grp_pol, &grp_sk, &grp_ep_id),
+        (&share_ack, &sent_share["wraps"]),
         &ctx,
         &mut known_keks,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn assert_tampered_share_ack_refused(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
+    env: ContainerTestEnv<'_>,
     root: &crate::sync::mutations::ContainerCreatePlan,
     bob: &UserActor,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
+    let (db, rng, held, clock) = env.parts();
     // Rekey to epoch 2 so the projection carries a real keyring and passes parse_kek_ack,
     // exercising assert_acknowledged_keyring_hash's "replaced its unchanged keyring" refusal.
     let crypto = PureRustBulkCrypto;
@@ -410,21 +403,19 @@ fn assert_tampered_share_ack_refused(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_group_share_and_bob_revoke(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
+    env: ContainerTestEnv<'_>,
     root: &crate::sync::mutations::ContainerCreatePlan,
-    grp_pol: &crate::sync::mutations::GroupPrincipalPolicyRef,
-    grp_sk: &[u8],
-    grp_ep_id: &str,
-    share_ack: &crate::sync::mutations::ContainerMutationAck,
-    shared_wraps: &Value,
+    (grp_pol, grp_sk, grp_ep_id): (
+        &crate::sync::mutations::GroupPrincipalPolicyRef,
+        &[u8],
+        &str,
+    ),
+    (share_ack, shared_wraps): (&crate::sync::mutations::ContainerMutationAck, &Value),
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
+    let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
     let grp_recipient = ContainerShareRecipient::Group {
         policy: grp_pol,

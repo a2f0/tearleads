@@ -20,8 +20,8 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use super::sync_document_voids_tests::{
-    build_encrypted_wire_update, make_apply_input, make_doc_auths, make_single_dek,
-    make_writer_keys,
+    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
+    make_single_dek, make_writer_keys,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::{
@@ -106,14 +106,10 @@ impl Reader {
     fn seal(&mut self, id: &str, update: &[u8], tampered: bool) -> DocumentSyncUpdateWire {
         build_encrypted_wire_update(
             &mut self.rng,
-            DOC,
-            "org-1",
-            id,
-            1,
+            WireUpdateTarget::new(DOC, "org-1", id, 1),
             &DEK,
             update,
-            &self.writer_public,
-            &self.writer_secret,
+            (&self.writer_public, &self.writer_secret),
             tampered,
         )
     }
