@@ -106,15 +106,6 @@
     "packages/app/src/mini-apps/explorer/hooks/useExplorerPanelState.ts": {
       "biomeIgnore": 1
     },
-    "packages/app/src/mini-apps/org-manager/hooks/useOrgManagerMutations.ts": {
-      "biomeIgnore": 1
-    },
-    "packages/app/src/mini-apps/org-manager/model/useOrgManagerModel.ts": {
-      "biomeIgnore": 1
-    },
-    "packages/app/src/mini-apps/org-manager/refreshers/useOrgManagerRefreshers.ts": {
-      "biomeIgnore": 1
-    },
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
       "biomeIgnore": 1
     },

@@ -6,46 +6,11 @@ import { useOrgManagerRosterTwoFactor } from "../directory/useOrgManagerRosterTw
 import { useOrgManagerMembershipMutations } from "../groups/useOrgManagerMembershipMutations";
 import { groupSignedName } from "../labels";
 import type { OrgManagerMutationsParams } from "./orgManagerMutationsTypes";
-import { runScopedOrgMutation } from "./runScopedOrgMutation";
+import { useOrgManagerGroupMutations } from "./useOrgManagerGroupMutations";
 import { useOrgManagerRevokeGrant } from "./useOrgManagerRevokeGrant";
 
-// biome-ignore lint/complexity/noExcessiveLinesPerFunction: Colocates org-manager write actions that share setters and refresh sequencing.
 export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
-  const {
-    addUserId,
-    appData,
-    canDeleteGroup,
-    canDisableRosterUsers,
-    canImportRosterUser,
-    directory,
-    groupNameDraft,
-    groups,
-    importUserIdDraft,
-    invalidateSelectedGroupDetails,
-    keyCapabilities,
-    memberGroupId,
-    members,
-    orgManagerActions,
-    profileDisplayNamesByUserId,
-    refreshDirectoryAndGroups,
-    refreshSelectedGroupDetails,
-    refreshSelectedUserDetail,
-    selectGroup,
-    selectUser,
-    selectedGroupId,
-    selectedGroupIdRef,
-    selectedGroupIsAdminsGroup,
-    selectedGroupIsMembersGroup,
-    selectedUserIdRef,
-    sendDialogEvent,
-    setAddUserId,
-    setError,
-    setGrants,
-    setGroupPolicyHistory,
-    setMembers,
-    setMutating,
-    setUserDetail,
-  } = params;
+  const { orgManagerActions } = params;
   const { logError } = useLog();
   const operationScope = useMemo(
     () => orgManagerActions.captureOperationScope(),
@@ -58,189 +23,22 @@ export function useOrgManagerMutations(params: OrgManagerMutationsParams) {
     [operationScope, orgManagerActions],
   );
 
-  const { canDecrypt, canSign } = keyCapabilities;
-  const createGroup = useCallback(async () => {
-    if (
-      !appData.auth.organizationId ||
-      !appData.auth.userId ||
-      !canSign ||
-      !canDecrypt ||
-      groupNameDraft.trim().length === 0
-    ) {
-      return;
-    }
-    const operationOrganizationId = appData.auth.organizationId;
-    await runScopedOrgMutation({
-      isOperationActive,
-      logError,
-      operationOrganizationId,
-      run: async () => {
-        const createdGroup = await orgManagerActions.createGroup(
-          groupNameDraft.trim(),
-        );
-        if (!isOperationActive(operationOrganizationId)) {
-          return;
-        }
-        sendDialogEvent({ dialog: "createGroup", type: "close" });
-        await refreshDirectoryAndGroups({
-          afterMutation: true,
-          mutationResult: createdGroup,
-        });
-        if (!isOperationActive(operationOrganizationId)) {
-          return;
-        }
-        selectGroup(createdGroup.groupId);
-      },
-      setError,
-      setMutating,
-    });
-  }, [
-    appData.auth.organizationId,
-    appData.auth.userId,
-    canDecrypt,
-    canSign,
-    groupNameDraft,
-    isOperationActive,
-    logError,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    selectGroup,
-    sendDialogEvent,
-    setError,
-    setMutating,
-  ]);
-
-  const deleteGroup = useCallback(
-    async (groupId: string) => {
-      const targetGroup =
-        groups.find((group) => group.groupId === groupId) ?? null;
-      if (!targetGroup || !canDeleteGroup(targetGroup)) {
-        return;
-      }
-      const operationOrganizationId = targetGroup.organizationId;
-      await runScopedOrgMutation({
-        isOperationActive,
-        logError,
-        operationOrganizationId,
-        run: async () => {
-          const wasSelectedGroup = selectedGroupIdRef.current === groupId;
-          if (wasSelectedGroup) {
-            selectGroup(null);
-            setMembers(null);
-            setGroupPolicyHistory(null);
-          }
-
-          await orgManagerActions.deleteGroup(groupId);
-          if (!isOperationActive(operationOrganizationId)) {
-            return;
-          }
-          await refreshDirectoryAndGroups({
-            afterMutation: true,
-            skipNextGroupDetailsEffect: true,
-          });
-        },
-        setError,
-        setMutating,
-      });
-    },
-    [
-      canDeleteGroup,
-      groups,
-      isOperationActive,
-      logError,
-      orgManagerActions,
-      refreshDirectoryAndGroups,
-      selectGroup,
-      selectedGroupIdRef,
-      setError,
-      setGroupPolicyHistory,
-      setMembers,
-      setMutating,
-    ],
-  );
-
-  const importRosterUser = useImportRosterIdentityLink({
-    appData,
-    canImportRosterUser,
-    directory,
-    importUserIdDraft,
-    keyCapabilities,
-    memberGroupId,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    refreshSelectedUserDetail,
-    selectUser,
-    sendDialogEvent,
-    setError,
-    setMutating,
-    isOperationActive,
-    logError,
-  });
-
+  const shared = { ...params, isOperationActive, logError };
+  const { createGroup, deleteGroup } = useOrgManagerGroupMutations(shared);
+  const importRosterUser = useImportRosterIdentityLink(shared);
   const { addUser, removeMember } = useOrgManagerMembershipMutations({
-    addUserId,
-    appData,
-    directory,
-    invalidateSelectedGroupDetails,
-    isOperationActive,
-    keyCapabilities,
-    logError,
-    memberGroupId,
-    members,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    refreshSelectedGroupDetails,
-    selectedGroupId,
+    ...shared,
     // A group without a readable signed name cannot be acted on by name.
     selectedGroupName: groupSignedName(
-      groups.find((group) => group.groupId === selectedGroupId),
+      params.groups.find((group) => group.groupId === params.selectedGroupId),
     ),
-    selectedGroupIsAdminsGroup,
-    selectedGroupIsMembersGroup,
-    setAddUserId,
-    setError,
-    setMutating,
   });
-
-  const disableRosterUser = useOrgManagerDisableRosterUser({
-    appData,
-    canDisableRosterUsers,
-    directory,
-    groups,
-    invalidateSelectedGroupDetails,
-    logError,
-    memberGroupId,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    refreshSelectedGroupDetails,
-    refreshSelectedUserDetail,
-    selectedUserIdRef,
-    setError,
-    setMutating,
-    isOperationActive,
-  });
-  const setRosterTwoFactorRequired = useOrgManagerRosterTwoFactor({
-    directory,
-    isOperationActive,
-    logError,
-    orgManagerActions,
-    refreshDirectoryAndGroups,
-    refreshSelectedUserDetail,
-    setError,
-    setMutating,
-  });
+  const disableRosterUser = useOrgManagerDisableRosterUser(shared);
+  const setRosterTwoFactorRequired = useOrgManagerRosterTwoFactor(shared);
   const revokeGrant = useOrgManagerRevokeGrant({
-    currentUserId: appData.auth.userId,
-    directory,
-    groups,
-    isOperationActive,
-    organizationId: appData.auth.organizationId,
-    orgManagerActions,
-    profileDisplayNamesByUserId,
-    setError,
-    setGrants,
-    setMutating,
-    setUserDetail,
+    ...shared,
+    currentUserId: params.appData.auth.userId,
+    organizationId: params.appData.auth.organizationId,
   });
 
   return {
