@@ -15,7 +15,7 @@ import {
   createContainerWriterProjectionContext,
 } from "../../containers/writerProjection";
 import { resolveReadableContainerAccessBatch } from "../../keyingReadAccess";
-import { readOrganizationGroupLiveness } from "../../organizations/groupTombstone";
+import { readOrganizationGroupLiveness } from "../../organizations/groups/groupTombstone";
 import { PrincipalPolicyError } from "../shared";
 import {
   ancestorsOrSelf,

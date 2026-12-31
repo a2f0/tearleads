@@ -19,7 +19,7 @@ import { teardownContainerMetadataDocument } from "../documents/mutations/purgeD
 import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
-} from "../organizations/readModelChanges";
+} from "../organizations/readModel/readModelChanges";
 import { enqueueContainerDeletePurgeProofLeaves } from "../transparency/activeLog";
 import type { CanonicalTransparencyLeaf } from "../transparency/leafTypes";
 import { userIdsByContainerPath } from "./containerPathUsers";

@@ -4,12 +4,12 @@ import { compareCanonicalStrings } from "@tearleads/crypto";
 import type { OrganizationDirectoryResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { OrganizationManagerError } from "./errors";
-import { isOrganizationProfileDocument } from "./profileDocumentValidity";
+import { isOrganizationProfileDocument } from "./profiles/profileDocumentValidity";
+import { listValidRosterProfileDocumentIds } from "./profiles/rosterProfileDocumentValidity";
 import {
   listOrganizationRosterEntries,
   toOrganizationDirectoryUser,
 } from "./roster";
-import { listValidRosterProfileDocumentIds } from "./rosterProfileDocumentValidity";
 import { loadUsersById } from "./users";
 
 type OrganizationDirectoryUser = OrganizationDirectoryResponse["users"][number];

@@ -7,7 +7,7 @@ import {
 import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
 import type { StoredPrincipalState } from "../../access/read/principalStateStore";
-import { isOrganizationGroupMetadataKey } from "../organizations/groupMetadataKeyScope";
+import { isOrganizationGroupMetadataKey } from "../organizations/groups/groupMetadataKeyScope";
 import { PrincipalPolicyError } from "./shared";
 
 /** Membership and grant updates preserve the signed, encrypted group metadata. */

@@ -21,7 +21,7 @@ import { reconcileOrganizationBillingSeats } from "../../billing/organizationSea
 import {
   appendOrganizationReadModelChangeInTransaction,
   recordOrganizationReadModelChangeAudience,
-} from "../../organizations/readModelChanges";
+} from "../../organizations/readModel/readModelChanges";
 
 async function releaseResidualSharedOrganizationSeat(input: {
   readonly now: Date;

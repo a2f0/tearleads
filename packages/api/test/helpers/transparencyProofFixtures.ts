@@ -23,7 +23,7 @@ import invariant from "invariant";
 import { getCurrentPrincipalState } from "../../src/access/read/principalStateStore";
 import { createRouteApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
-import { loadAuthoritativeOrganizationGroupHeads } from "../../src/workflows/organizations/organizationGroupDirectoryValidation";
+import { loadAuthoritativeOrganizationGroupHeads } from "../../src/workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
 import {
   C2SP_COSIGNATURE_V1_SIG_TYPE,

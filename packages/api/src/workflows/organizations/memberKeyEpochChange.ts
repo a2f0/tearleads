@@ -11,7 +11,7 @@ import {
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { textExpression } from "../../utils/postgresSql";
 import { resolveMissingContainerAncestorPaths } from "../containers/containerAncestorPaths";
-import { appendOrganizationReadModelChangeInTransaction } from "./readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "./readModel/readModelChanges";
 
 const MAX_KEY_EPOCH_HINT_CONTAINERS = 1_000;
 

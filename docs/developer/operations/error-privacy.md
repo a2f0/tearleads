@@ -45,7 +45,7 @@ strings. Every sink follows an allowlist-first policy:
 | Unhandled errors (`createApiErrorHandler`) | API callers | [`errorHandler.ts`](../../../packages/api/src/diagnostics/errorHandler.ts) answers fixed generic messages (`Internal Server Error`, `Database temporarily unavailable`, `Request body too large`) and only forwards `.message` for explicit entitlement errors. |
 | Document update envelope validation | Authenticated callers | [`outgoingUpdateShape.ts`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateShape.ts) returns the fixed 400 message `Document update envelope is invalid` instead of echoing parser details or untrusted JSON keys. |
 | Carried document content-key bundle hashing | Authenticated callers | [`documentContentKeyBundleVerification.ts`](../../../packages/api/src/access/shared/internal/documentContentKeyBundleVerification.ts) converts only `KeyingVerificationError` into a 400 `DocumentContentKeyBundleError`; unexpected runtime errors propagate to `createApiErrorHandler`. |
-| Group policy metadata validation | Registration and org callers | [`groupPolicyName.ts`](../../../packages/api/src/workflows/organizations/groupPolicyName.ts) allowlists only fixed format error strings from `readGroupMetadata` and maps malformed JSON, UTF-8, or base64 failures to fixed `Invalid group metadata`. |
+| Group policy metadata validation | Registration and org callers | [`groupPolicyName.ts`](../../../packages/api/src/workflows/organizations/groups/groupPolicyName.ts) allowlists only fixed format error strings from `readGroupMetadata` and maps malformed JSON, UTF-8, or base64 failures to fixed `Invalid group metadata`. |
 | Webhook retry responses | Stripe and RevenueCat | Webhook handlers return only fixed literal retry reasons; internal `OrganizationManagerError` messages on ignored transfers are neither persisted nor returned in HTTP bodies. |
 
 ### Acceptable and already-bounded sinks
@@ -71,4 +71,4 @@ persisted columns, root operator views, or HTTP error responses:
 - [`billingErrorPrivacy.test.ts`](../../../packages/api/src/services/billing/billingErrorPrivacy.test.ts)
 - [`outgoingUpdateShape.test.ts`](../../../packages/api/src/workflows/documents/mutations/outgoingUpdateShape.test.ts)
 - [`documentContentKeyBundleVerification.test.ts`](../../../packages/api/src/access/shared/internal/documentContentKeyBundleVerification.test.ts)
-- [`groupPolicyName.test.ts`](../../../packages/api/src/workflows/organizations/groupPolicyName.test.ts)
+- [`groupPolicyName.test.ts`](../../../packages/api/src/workflows/organizations/groups/groupPolicyName.test.ts)

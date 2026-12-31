@@ -152,7 +152,7 @@ read access. Group deletion also rejects built-in groups and current container
 grants, and principals contain only direct users (no nested group edges). Roster
 updates only replace a profile-document pointer. These guards live in
 [`principalPolicyAuthorityConstraints.ts`](../../../packages/api/src/workflows/principals/principalPolicyAuthorityConstraints.ts),
-[`groupDeletion.ts`](../../../packages/api/src/workflows/organizations/groupDeletion.ts),
+[`groupDeletion.ts`](../../../packages/api/src/workflows/organizations/groups/groupDeletion.ts),
 and
 [`rosterMutation.ts`](../../../packages/api/src/workflows/organizations/rosterMutation.ts);
 those operations need no interest invalidation.

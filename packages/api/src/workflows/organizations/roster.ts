@@ -16,8 +16,8 @@ import { uniqueSortedStrings } from "../../utils/array";
 import { OrganizationManagerError } from "./errors";
 import { readStoredLeaveRequest } from "./leaveRequest";
 import { listUsersReachableFromCurrentGroup } from "./principalReachability";
-import { recordOrganizationReadModelChangeAudience } from "./readModelChanges";
-import { listValidRosterProfileDocumentIds } from "./rosterProfileDocumentValidity";
+import { listValidRosterProfileDocumentIds } from "./profiles/rosterProfileDocumentValidity";
+import { recordOrganizationReadModelChangeAudience } from "./readModel/readModelChanges";
 import type { UserDirectoryRow } from "./users";
 
 type OrganizationRosterEntryRow = typeof organizationRosterEntries.$inferSelect;

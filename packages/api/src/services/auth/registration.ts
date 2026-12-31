@@ -13,7 +13,7 @@ import {
   runRegistrationWorkflow,
 } from "../../workflows/auth/registration";
 import { issueSignInChallenge } from "../../workflows/auth/signInChallenge";
-import { toOrganizationProvisioningResponse } from "../../workflows/organizations/provisionOrganizationResponse";
+import { toOrganizationProvisioningResponse } from "../../workflows/organizations/provision/provisionOrganizationResponse";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolveProvisioningTransparencyProof } from "../transparency/objectProofAttachment";
 

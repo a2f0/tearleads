@@ -48,8 +48,8 @@ import {
   runCommitUserDeviceStateWorkflow,
   UserDeviceStateRequestError,
 } from "../../workflows/auth/userDevices/commit";
-import { runCreateOrganizationWorkflow } from "../../workflows/organizations/createOrganization";
-import { OrganizationProvisioningError } from "../../workflows/organizations/provisionOrganizationError";
+import { runCreateOrganizationWorkflow } from "../../workflows/organizations/provision/createOrganization";
+import { OrganizationProvisioningError } from "../../workflows/organizations/provision/provisionOrganizationError";
 
 test("refuses root operator deletion with 409 account_delete_root_forbidden", async () => {
   const rootUser = createTestUser();

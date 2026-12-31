@@ -32,12 +32,12 @@ import { isCanonicalLowercaseUuid } from "../../utils/postgresSql";
 import {
   type OrganizationProvisioningSigner,
   provisionOrganizationInTransaction,
-} from "../organizations/provisionOrganization";
+} from "../organizations/provision/provisionOrganization";
 import {
   OrganizationProvisioningError,
   toOrganizationProvisioningError,
-} from "../organizations/provisionOrganizationError";
-import { validateOrganizationProvisioningInput } from "../organizations/provisionOrganizationValidation";
+} from "../organizations/provision/provisionOrganizationError";
+import { validateOrganizationProvisioningInput } from "../organizations/provision/provisionOrganizationValidation";
 import { enqueueRootIdentityPopTransparencyLeaf } from "../transparency/activeLog";
 import { soleDevice } from "./userDevices/commit";
 import {
