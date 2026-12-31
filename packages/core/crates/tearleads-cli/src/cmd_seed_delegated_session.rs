@@ -19,16 +19,16 @@ use tearleads_engine::admin::policy_types::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::roster::{
-    RosterProvisioningContext, grant_folder_group_with_policy_commit_online,
-    grant_folder_user_online,
+    FolderGroupPolicyCommitRequest, RosterOnlineMutationState, RosterProvisioningContext,
+    grant_folder_group_with_policy_commit_online, grant_folder_user_online,
 };
 use tearleads_engine::seed::spec::SeedFolderGrantSubject;
+use tearleads_engine::sync::ContainerUnwrapRequest;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use tearleads_engine::sync::mutations::{GroupPrincipalPolicyRef, SyncLanePorts};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
-use zeroize::Zeroizing;
 
 use crate::cmd_seed_delegated_grants::{
     self as delegated, CoAdminIdentity, DelegatedGrantsReport, DelegatedGrantsScope,
@@ -83,6 +83,21 @@ struct CoAdminClients<
     session: &'a mut CliSyncSession,
 }
 
+impl<H: HttpPort + ?Sized, HA: HttpPort + ?Sized, K: ClockPort + ?Sized>
+    CoAdminClients<'_, '_, '_, H, HA, K>
+{
+    fn unwrap_container(&mut self, container_id: &str, now_iso: &str) -> Result<Value, CliError> {
+        let verified = self.session.executor.verify_and_unwrap_container(
+            self.store.db_mut(),
+            self.client,
+            &PureRustBulkCrypto,
+            &mut self.session.held_citations,
+            ContainerUnwrapRequest::with_history(container_id, now_iso),
+        )?;
+        Ok(verified.projection)
+    }
+}
+
 struct CoAdminGrantPorts<
     'a,
     'b,
@@ -98,10 +113,8 @@ struct CoAdminGrantPorts<
 }
 
 struct CoAdminGrantState<'a> {
-    mutation_ctx: &'a ContainerMutationContext<'a>,
+    mutation: RosterOnlineMutationState<'a>,
     held_citations: &'a mut HeldProjectionCitations,
-    container_projections: &'a mut BTreeMap<String, Value>,
-    known_keks: &'a mut StringMap<Zeroizing<[u8; 32]>>,
     group_policies_by_name: &'a mut StringMap<GroupPrincipalPolicyRef>,
     existing_grants: &'a [OrgContainerGrantRow],
     roster_ctx: &'a mut RosterProvisioningContext<'a>,
@@ -186,7 +199,6 @@ fn prepare_co_admin_org_state<
     admin_user_id: &str,
 ) -> Result<CoAdminOrgState, CliError> {
     let (scope, now_iso) = (input.scope, input.now_iso);
-    let crypto = PureRustBulkCrypto;
     let org_id = scope.owner.org_id;
     let OrgReadModelReconcileOutcome::Reconciled { snapshot, .. } =
         reconcile_organization_read_model(
@@ -221,16 +233,7 @@ fn prepare_co_admin_org_state<
         &descriptor.member_group_id,
         "Co-admin missing verified Members group policy snapshot.",
     )?;
-    let _ = clients.session.executor.verify_and_unwrap_container(
-        clients.store.db_mut(),
-        clients.client,
-        &crypto,
-        &mut clients.session.held_citations,
-        tearleads_engine::sync::ContainerUnwrapRequest::with_history(
-            scope.org_metadata_container_id,
-            now_iso,
-        ),
-    )?;
+    let _ = clients.unwrap_container(scope.org_metadata_container_id, now_iso)?;
     let existing_custom_groups = delegated::collect_existing_custom_groups(
         &descriptor,
         org_id,
@@ -277,7 +280,6 @@ fn unwrap_co_admin_target_containers<
     existing_custom_groups: &StringMap<CurrentPrincipalPolicySnapshot>,
 ) -> Result<BTreeMap<String, Value>, CliError> {
     let (scope, tasks, now_iso) = (input.scope, input.tasks, input.now_iso);
-    let crypto = PureRustBulkCrypto;
     let org_id = scope.owner.org_id;
     let mut containers_to_unwrap: BTreeSet<String> = BTreeSet::new();
     for task in tasks {
@@ -307,14 +309,8 @@ fn unwrap_co_admin_target_containers<
     }
     let mut container_projections = BTreeMap::new();
     for cid in &containers_to_unwrap {
-        let verified = clients.session.executor.verify_and_unwrap_container(
-            clients.store.db_mut(),
-            clients.client,
-            &crypto,
-            &mut clients.session.held_citations,
-            tearleads_engine::sync::ContainerUnwrapRequest::with_history(cid, now_iso),
-        )?;
-        let _ = container_projections.insert(cid.clone(), verified.projection);
+        let proj = clients.unwrap_container(cid, now_iso)?;
+        let _ = container_projections.insert(cid.clone(), proj);
     }
     Ok(container_projections)
 }
@@ -394,10 +390,12 @@ fn apply_co_admin_grant_tasks<
             rng,
         };
         let mut grant_state = CoAdminGrantState {
-            mutation_ctx: &mutation_ctx,
+            mutation: RosterOnlineMutationState {
+                mutation_ctx: &mutation_ctx,
+                container_projections: &mut state.container_projections,
+                known_keks: &mut known_keks,
+            },
             held_citations: &mut held_citations,
-            container_projections: &mut state.container_projections,
-            known_keks: &mut known_keks,
             group_policies_by_name: &mut group_policies_by_name,
             existing_grants: &state.existing_grants,
             roster_ctx: &mut roster_ctx,
@@ -424,6 +422,7 @@ fn apply_one_co_admin_grant_task<
 ) -> Result<(), CliError> {
     let crypto = PureRustBulkCrypto;
     let mut folder_proj = state
+        .mutation
         .container_projections
         .get(&task.folder_id)
         .cloned()
@@ -435,25 +434,30 @@ fn apply_one_co_admin_grant_task<
         })?;
     match &task.grant.subject {
         SeedFolderGrantSubject::Group(group_name) => {
-            if grant_folder_group_with_policy_commit_online(
+            let mut lane = SyncLanePorts::new(
                 ports.store.db_mut(),
                 ports.client,
-                ports.admin_client,
                 &crypto,
                 ports.rng,
                 state.held_citations,
-                state.mutation_ctx,
-                state.container_projections,
-                state.known_keks,
-                &task.folder_id,
-                &mut folder_proj,
+            );
+            let request = FolderGroupPolicyCommitRequest {
+                folder_id: &task.folder_id,
                 group_name,
-                task.grant.access,
+                access: task.grant.access,
+                existing_grants: state.existing_grants,
+            };
+            if grant_folder_group_with_policy_commit_online(
+                &mut lane,
+                ports.admin_client,
+                &mut state.mutation,
+                &request,
+                &mut folder_proj,
                 state.group_policies_by_name,
-                state.existing_grants,
                 state.roster_ctx,
             )? {
                 let _ = state
+                    .mutation
                     .container_projections
                     .insert(task.folder_id.clone(), folder_proj);
                 report.group_grants += 1;
@@ -481,10 +485,10 @@ fn apply_one_co_admin_grant_task<
                 &recipient,
                 task.grant.access,
                 state.existing_grants,
-                state.mutation_ctx,
+                state.mutation.mutation_ctx,
                 state.roster_ctx,
-                state.container_projections,
-                state.known_keks,
+                state.mutation.container_projections,
+                state.mutation.known_keks,
             )? {
                 report.user_grants += 1;
             }

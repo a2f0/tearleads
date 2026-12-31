@@ -432,21 +432,21 @@ fn extend_history_incrementally(
 }
 
 /// Mutable trust maps updated by [`carry_over_user_trust_maps`].
-pub(in crate::sync) struct UserTrustMapsMut<'a>(
-    pub(in crate::sync) &'a mut StringMap<TrustedUserChainHistory>,
-    pub(in crate::sync) &'a mut StringMap<UserDeviceChain>,
-    pub(in crate::sync) &'a mut StringMap<UserEncryptionTarget>,
-    pub(in crate::sync) &'a mut WriterKeyMap,
-);
+pub(in crate::sync) struct UserTrustMapsMut<'a> {
+    pub(in crate::sync) histories: &'a mut StringMap<TrustedUserChainHistory>,
+    pub(in crate::sync) chains: &'a mut StringMap<UserDeviceChain>,
+    pub(in crate::sync) targets: &'a mut StringMap<UserEncryptionTarget>,
+    pub(in crate::sync) signers: &'a mut WriterKeyMap,
+}
 
 /// Read-only source trust maps copied from by [`carry_over_user_trust_maps`].
 #[derive(Clone, Copy)]
-pub(in crate::sync) struct UserTrustMapsRef<'a>(
-    pub(in crate::sync) &'a StringMap<TrustedUserChainHistory>,
-    pub(in crate::sync) &'a StringMap<UserDeviceChain>,
-    pub(in crate::sync) &'a StringMap<UserEncryptionTarget>,
-    pub(in crate::sync) &'a WriterKeyMap,
-);
+pub(in crate::sync) struct UserTrustMapsRef<'a> {
+    pub(in crate::sync) histories: &'a StringMap<TrustedUserChainHistory>,
+    pub(in crate::sync) chains: &'a StringMap<UserDeviceChain>,
+    pub(in crate::sync) targets: &'a StringMap<UserEncryptionTarget>,
+    pub(in crate::sync) signers: &'a WriterKeyMap,
+}
 
 /// Carries over verified chains, targets, and signer keys from `prev` into
 /// `cur`, optionally skipping users already present in `skip_users`.
@@ -457,32 +457,32 @@ pub(in crate::sync) fn carry_over_user_trust_maps(
     skip_users: Option<&StringMap<TrustedUserChainHistory>>,
 ) {
     let skipped = |uid: &str| skip_users.is_some_and(|m| m.contains_key(uid));
-    for (uid, hist) in prev.0 {
+    for (uid, hist) in prev.histories {
         if skipped(uid) {
             continue;
         }
-        let cur_h = cur.0.get(uid);
-        if let Some(prev_chain) = prev.1.get(uid) {
+        let cur_h = cur.histories.get(uid);
+        if let Some(prev_chain) = prev.chains.get(uid) {
             if cur_h.is_some_and(|c| c.head_version() > hist.head_version()) {
                 continue;
             }
-            let _ = cur.0.insert(uid.clone(), hist.clone());
-            let _ = cur.1.insert(uid.clone(), prev_chain.clone());
-            if let Some(key) = prev.2.get(uid)
+            let _ = cur.histories.insert(uid.clone(), hist.clone());
+            let _ = cur.chains.insert(uid.clone(), prev_chain.clone());
+            if let Some(key) = prev.targets.get(uid)
                 && cur
-                    .2
+                    .targets
                     .get(uid)
                     .is_none_or(|o| o.user_key_epoch < key.user_key_epoch)
             {
-                let _ = cur.2.insert(uid.clone(), key.clone());
+                let _ = cur.targets.insert(uid.clone(), key.clone());
             }
         } else if cur_h.is_none() {
-            let _ = cur.0.insert(uid.clone(), hist.clone());
+            let _ = cur.histories.insert(uid.clone(), hist.clone());
         }
     }
-    for (id, pk) in prev.3 {
-        if !skipped(&id.writer_user_id) && !cur.3.contains_key(id) {
-            let _ = cur.3.insert(id.clone(), pk.clone());
+    for (id, pk) in prev.signers {
+        if !skipped(&id.writer_user_id) && !cur.signers.contains_key(id) {
+            let _ = cur.signers.insert(id.clone(), pk.clone());
         }
     }
 }

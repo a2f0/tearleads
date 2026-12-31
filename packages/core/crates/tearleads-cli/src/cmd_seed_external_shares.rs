@@ -7,13 +7,13 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::deterministic::derive_member_recovery_key;
 use tearleads_engine::seed::external_shares::seed_external_share_folders_online;
 use tearleads_engine::seed::roster::{
-    MemberRegistrar, RegisteredSeedMember, admit_member_to_roster_online,
-    member_target_to_user_encryption_target,
+    MemberRegistrar, RegisteredSeedMember, RosterOnlineMutationState,
+    admit_member_to_roster_online, member_target_to_user_encryption_target,
 };
 use tearleads_engine::seed::runner::SeedContinuityOnlineInput;
 use tearleads_engine::seed::spec::SeedExternalShare;
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::mutations::UserEncryptionTarget;
+use tearleads_engine::sync::mutations::{SyncLanePorts, UserEncryptionTarget};
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 
@@ -356,16 +356,22 @@ fn admit_owner_and_seed_peer_folders<H: HttpPort + ?Sized, HA: HttpPort + ?Sized
                 checkpoints,
                 ctx.params.now_iso,
             );
-            let _ = admit_member_to_roster_online(
+            let mut lane = SyncLanePorts::new(
                 clients.store.db_mut(),
                 clients.client,
-                clients.admin_client,
                 &crypto,
                 clients.rng,
                 &mut held_citations,
-                &mutation_ctx,
-                &mut container_projections,
-                &mut known_keks,
+            );
+            let mut mutation_state = RosterOnlineMutationState {
+                mutation_ctx: &mutation_ctx,
+                container_projections: &mut container_projections,
+                known_keks: &mut known_keks,
+            };
+            let _ = admit_member_to_roster_online(
+                &mut lane,
+                clients.admin_client,
+                &mut mutation_state,
                 ctx.owner_member,
                 &mut roster_ctx,
             )?;

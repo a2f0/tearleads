@@ -158,7 +158,7 @@ signerKeyFingerprint}` under the `tearleads.organization-leave-request.v3` domai
 ([`organization.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/organization.rs))
 with the install's enrolled device key, which stays in the engine (or with the
 root key when no device is enrolled;
-[`org_leave.rs`](../../packages/core/crates/tearleads-engine/src/admin/org_leave.rs)).
+[`org_leave.rs`](../../packages/core/crates/tearleads-engine/src/admin/org/org_leave.rs)).
 `membersHead` is the exact [head](../glossary/sync.md#head)
 of the reserved Members group in that policy. The member files it with
 `PUT /organization-memberships/{organizationId}/leave-request`; `DELETE`
@@ -188,7 +188,7 @@ member's [trusted](../developer/client-sdk/trusted-user-identity.md),
 [pinned](../glossary/principals.md#identity-pin) root identity and verified
 [user device chain](../developer/user-device-state.md) (requiring the signing
 device to be active at the chain head in
-[`verify_organization_leave_request`](../../packages/core/crates/tearleads-engine/src/admin/org_leave.rs)),
+[`verify_organization_leave_request`](../../packages/core/crates/tearleads-engine/src/admin/org/org_leave.rs)),
 never the signing key served beside it, so a server cannot present a request
 the member never made.
 

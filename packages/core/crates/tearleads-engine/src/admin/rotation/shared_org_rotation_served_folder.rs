@@ -3,7 +3,7 @@
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 
-#[path = "org/served_folder_parse.rs"]
+#[path = "../org/served_folder_parse.rs"]
 mod parse;
 
 use self::parse::RekeyedFolderProjectionRef;
