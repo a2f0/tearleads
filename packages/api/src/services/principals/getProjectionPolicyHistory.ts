@@ -1,8 +1,8 @@
 import type { ProjectionPolicyHistoryQuery } from "@tearleads/validators/operation";
 import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type { PrincipalPolicySnapshotPageResponse } from "@tearleads/validators/response";
-import { readProjectionPolicyHistoryGrant } from "../../workflows/principals/projectionPolicyHistoryGrant";
-import { runReadProjectionPolicyHistoryWorkflow } from "../../workflows/principals/readProjectionPolicyHistory";
+import { readProjectionPolicyHistoryGrant } from "../../workflows/principals/projection/projectionPolicyHistoryGrant";
+import { runReadProjectionPolicyHistoryWorkflow } from "../../workflows/principals/projection/readProjectionPolicyHistory";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   resolvePrincipalPolicyTransparencyProof,

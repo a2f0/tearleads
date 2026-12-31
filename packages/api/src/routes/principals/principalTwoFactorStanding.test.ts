@@ -20,8 +20,8 @@ import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/r
 import { enableTwoFactorForTest } from "../../../test/helpers/twoFactor";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
-import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/getCurrentPrincipalPolicy";
-import { issueProjectionPolicyHistoryGrant } from "../../workflows/principals/projectionPolicyHistoryGrant";
+import { issueProjectionPolicyHistoryGrant } from "../../workflows/principals/projection/projectionPolicyHistoryGrant";
+import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/reads/getCurrentPrincipalPolicy";
 
 async function expectTwoFactorRequired(
   response: Response,

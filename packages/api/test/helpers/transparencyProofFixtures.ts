@@ -24,7 +24,7 @@ import { getCurrentPrincipalState } from "../../src/access/read/principalStateSt
 import { createRouteApp } from "../../src/routeApp";
 import { getDefaultApiServiceRuntime } from "../../src/services/runtime";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../src/workflows/organizations/organizationGroupDirectoryValidation";
-import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/getCurrentPrincipalPolicy";
+import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
 import {
   C2SP_COSIGNATURE_V1_SIG_TYPE,
   computeC2spKeyId,

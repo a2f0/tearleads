@@ -16,7 +16,7 @@ import {
 import {
   loadPrincipalAuthorizationPoliciesForReferences,
   PrincipalPolicyProjectionError,
-} from "../../principals/principalPolicyProjection";
+} from "../../principals/reads/principalPolicyProjection";
 import { loadStoredAccessEventSigner } from "../../signerPublicKey";
 import { toVerifiedContainerManifest } from "./records";
 import {

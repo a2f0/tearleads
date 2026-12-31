@@ -12,7 +12,7 @@ import {
 } from "../../access/read/principalStateStore";
 import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { currentPrincipalStateHashSql } from "../principals/currentPrincipalStateSql";
-import { getVerifiedPrincipalPolicyForStateWithExecutor } from "../principals/getCurrentPrincipalPolicy";
+import { getVerifiedPrincipalPolicyForStateWithExecutor } from "../principals/reads/getCurrentPrincipalPolicy";
 import { PrincipalPolicyError } from "../principals/shared";
 import { OrganizationManagerError } from "./errors";
 import {

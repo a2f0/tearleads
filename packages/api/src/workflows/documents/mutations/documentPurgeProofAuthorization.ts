@@ -12,7 +12,7 @@ import {
 } from "../../containers/writerProjection";
 import { loadContainerManifestBundleByHash } from "../../containers/writerProjection/accessPaths";
 import { verifyStoredContainerManifest } from "../../containers/writerProjection/storedManifestVerification";
-import { loadPrincipalPolicySelections } from "../../principals/principalPolicySelections";
+import { loadPrincipalPolicySelections } from "../../principals/reads/principalPolicySelections";
 import {
   collectPurgeProofPrincipalReferences,
   type DocumentPurgeAuthorizationMaterial,
