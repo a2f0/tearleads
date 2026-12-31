@@ -164,10 +164,12 @@ pub(super) fn relabel(projection: &Value, rewrapped: Option<&[u8; 32]>) -> Value
                     &mut SplitMixRng(0xB0B),
                     wrap["containerKeyEpochId"].as_str().unwrap(),
                     wrap["wrapManifestHash"].as_str().unwrap(),
-                    parent_state["containerId"].as_str().unwrap(),
-                    &parent_id,
-                    parent_hash.as_str().unwrap(),
-                    parent_state["containerKeyPublicKey"].as_str().unwrap(),
+                    &crate::sync::mutations::ParentContainerWrapTarget {
+                        container_id: parent_state["containerId"].as_str().unwrap(),
+                        key_epoch_id: &parent_id,
+                        key_epoch_hash: parent_hash.as_str().unwrap(),
+                        public_key_b64: parent_state["containerKeyPublicKey"].as_str().unwrap(),
+                    },
                     kek,
                 )
                 .unwrap();

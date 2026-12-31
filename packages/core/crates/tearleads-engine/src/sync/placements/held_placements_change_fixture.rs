@@ -61,18 +61,19 @@ pub(super) fn send_change(
         }
         status_resp(200, &json!({ "attachments": [] }))
     });
-    let sent = mutate_document_link_set(
+    let clock = FixedClock(2_000);
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut rng = SplitMixRng(0x9EE5 + note.heads.len() as u64);
+    let mut citations = HeldProjectionCitations::default();
+    let mut ports = crate::sync::MutationPorts::new(
         lane,
         db,
-        &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+        &mut client,
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0x9EE5 + note.heads.len() as u64),
-        &mut HeldProjectionCitations::default(),
-        &note.id,
-        folder,
-        op,
-        &after(0),
+        &mut rng,
+        &mut citations,
     );
+    let sent = mutate_document_link_set(&mut ports, &note.id, folder, op, &after(0));
     assert!(sent.unwrap().mutated);
     let next = lane.cached_verified_doc_projection(&note.id).unwrap();
     note.heads.push(next.clone());

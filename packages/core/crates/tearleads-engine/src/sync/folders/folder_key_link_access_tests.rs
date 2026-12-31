@@ -30,11 +30,15 @@ fn assert_refused_at_a_look(
 ) {
     let server = Server::of(&[&case.stale, home], Some(document));
     let sent = case.run(lane, &server, |l| {
-        let (aes, op) = (&PureRustBulkCrypto, DocumentLinkSetOp::Link);
-        mutate_document_link_set(
-            l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, SUB, op, NOW,
-        )
-        .map(drop)
+        let mut ports = crate::sync::MutationPorts::new(
+            l.exec,
+            l.db,
+            l.client,
+            &PureRustBulkCrypto,
+            l.rng,
+            l.held,
+        );
+        mutate_document_link_set(&mut ports, DOCUMENT, SUB, DocumentLinkSetOp::Link, NOW).map(drop)
     });
     assert!(
         matches!(sent.result, Err(SyncError::ContainerAuthorAccess(_))),

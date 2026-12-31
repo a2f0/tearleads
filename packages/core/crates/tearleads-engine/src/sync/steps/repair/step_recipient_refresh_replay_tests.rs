@@ -151,11 +151,15 @@ fn create(
 ) -> Result<(), SyncError> {
     let storage = &mut team.here.storage;
     let intent = queue_a_folder(storage, rng);
-    let (lane, crypto) = (&mut team.lane, &PureRustBulkCrypto);
-    replay_container_create_intent(
-        lane, storage, client, crypto, rng, held, &intent, false, SIGNED_AT,
-    )
-    .map(drop)
+    let mut ports = crate::sync::MutationPorts::new(
+        &mut team.lane,
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        rng,
+        held,
+    );
+    replay_container_create_intent(&mut ports, &intent, false, SIGNED_AT).map(drop)
 }
 
 fn move_into(
@@ -176,10 +180,17 @@ fn replay_move(
     rng: &mut SplitMixRng,
     held: &mut Held,
 ) -> Result<(), SyncError> {
-    let (lane, storage, crypto) = (&mut team.lane, &mut team.here.storage, &PureRustBulkCrypto);
+    let storage = &mut team.here.storage;
     let intent = queued(storage, LocalIntentLane::ContainerMove, id);
-    replay_container_move_intent(lane, storage, client, crypto, rng, held, &intent, SIGNED_AT)
-        .map(drop)
+    let mut ports = crate::sync::MutationPorts::new(
+        &mut team.lane,
+        storage,
+        client,
+        &PureRustBulkCrypto,
+        rng,
+        held,
+    );
+    replay_container_move_intent(&mut ports, &intent, SIGNED_AT).map(drop)
 }
 
 /// Links a document that is in a folder which needs a new key first.
@@ -189,10 +200,20 @@ fn link(
     rng: &mut SplitMixRng,
     held: &mut Held,
 ) -> Result<(), SyncError> {
-    let (id, op) = ("meta-ctr-team", DocumentLinkSetOp::Link);
-    let (lane, storage, crypto) = (&mut team.lane, &mut team.here.storage, &PureRustBulkCrypto);
+    let mut ports = crate::sync::MutationPorts::new(
+        &mut team.lane,
+        &mut team.here.storage,
+        client,
+        &PureRustBulkCrypto,
+        rng,
+        held,
+    );
     mutate_document_link_set(
-        lane, storage, client, crypto, rng, held, id, "ctr-mine", op, SIGNED_AT,
+        &mut ports,
+        "meta-ctr-team",
+        "ctr-mine",
+        DocumentLinkSetOp::Link,
+        SIGNED_AT,
     )
     .map(drop)
 }
@@ -289,17 +310,18 @@ fn a_folder_that_changes_between_two_tries_is_compared_again() {
             .unwrap();
         cites_an_older_group(newer)
     });
-    let result = replay_container_create_intent(
+    let mut shared_storage = Shared(&storage);
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut held = Held::default();
+    let mut ports = crate::sync::MutationPorts::new(
         lane,
-        &mut Shared(&storage),
-        &mut authed_mock_client(&mut http, &CLOCK),
+        &mut shared_storage,
+        &mut client,
         &PureRustBulkCrypto,
         rng,
-        &mut Held::default(),
-        &intent,
-        false,
-        SIGNED_AT,
+        &mut held,
     );
+    let result = replay_container_create_intent(&mut ports, &intent, false, SIGNED_AT);
     let sent = Repaired::new(http.requests, result.map(drop));
     assert_eq!(opened(&sent.writes, &invented.ep1_secret), 0);
     assert_eq!(sent.writes.len(), 1, "{:?}", sent.result);

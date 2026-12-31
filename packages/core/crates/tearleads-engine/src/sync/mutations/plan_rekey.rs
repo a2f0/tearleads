@@ -171,7 +171,7 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     let all_policies: Vec<GroupPrincipalPolicyRef> =
         input.group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        input.projection,
+        proj_wire,
         &input.author.signer_user_id,
         &input.author.organization_id,
         ContainerAccessLevel::Write,
@@ -179,7 +179,7 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
-        input.projection,
+        proj_wire,
         input.caller_keys,
         input.known_keks,
     )?;
@@ -226,14 +226,18 @@ pub fn build_container_rekey_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
             new_parent_manifest_hash: parent_manifest_hash,
             parent_target: leaf.parent_target()?,
             unwrapped_keks: &unwrapped,
-            dest_leaf: None,
-            dest_projection: None,
+            destination: None,
             direct_grants,
             referenced_principal_heads,
             referenced_user_device_heads,
             effective_access_level: "write",
         },
     )
+}
+
+pub(super) struct MoveDestination<'a> {
+    pub(super) leaf: &'a ProjectionLeaf<'a>,
+    pub(super) projection: ContainerProjectionWire<'a>,
 }
 
 pub(super) struct RotationFinalizeInput<'a> {
@@ -246,8 +250,7 @@ pub(super) struct RotationFinalizeInput<'a> {
     pub(super) new_parent_manifest_hash: Option<&'a str>,
     pub(super) parent_target: Option<ParentTarget<'a>>,
     pub(super) unwrapped_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
-    pub(super) dest_leaf: Option<&'a ProjectionLeaf<'a>>,
-    pub(super) dest_projection: Option<ContainerProjectionWire<'a>>,
+    pub(super) destination: Option<MoveDestination<'a>>,
     pub(super) direct_grants: Vec<Value>,
     pub(super) referenced_principal_heads: Vec<Value>,
     pub(super) referenced_user_device_heads: Vec<Value>,
@@ -258,7 +261,8 @@ pub(super) fn finalize_rotation_plan<R: RngPort + ?Sized>(
     rng: &mut R,
     spec: &RotationFinalizeInput<'_>,
 ) -> Result<ContainerRotationPlan, SyncError> {
-    let dep_hashes = spec.leaf.unique_sorted_path_hashes(spec.dest_leaf)?;
+    let dest_leaf = spec.destination.as_ref().map(|d| d.leaf);
+    let dep_hashes = spec.leaf.unique_sorted_path_hashes(dest_leaf)?;
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
         rng,
@@ -348,6 +352,7 @@ fn build_rotation_plan_output(
     spec: &RotationFinalizeInput<'_>,
     out: RotationPlanArtifacts,
 ) -> Result<ContainerRotationPlan, SyncError> {
+    let dest_leaf = spec.destination.as_ref().map(|d| d.leaf);
     let mut request = crate::json_obj! {
         "body": &spec.body,
         "event": &out.signed.event,
@@ -358,11 +363,11 @@ fn build_rotation_plan_output(
         "predecessorBridge": &spec.rotated.bridge_json,
         "previousContainerPathRefs": spec.leaf.path_refs()?,
         "previousManifestRef": spec.leaf.manifest_ref()?,
-        "principalPolicyRefs": spec.leaf.collect_policy_refs(spec.dest_leaf, spec.input.group_policies, &[]),
+        "principalPolicyRefs": spec.leaf.collect_policy_refs(dest_leaf, spec.input.group_policies, &[]),
         "userRecipientKeys": out.wraps_out.user_recipient_keys,
         "wraps": &out.wraps_out.wraps,
     };
-    if let (Some(dest), Some(obj)) = (spec.dest_leaf, request.as_object_mut()) {
+    if let (Some(dest), Some(obj)) = (dest_leaf, request.as_object_mut()) {
         obj.insert(
             "destinationParentContainerPathRefs".to_owned(),
             Value::Array(dest.path_refs()?),
@@ -392,7 +397,7 @@ fn build_rotation_plan_output(
         &head,
         spec.rotated.next_key_epoch,
         &spec.rotated.next_epoch_id,
-        spec.dest_projection,
+        spec.destination.as_ref().map(|d| d.projection),
     )?;
     Ok(ContainerRotationPlan {
         head,

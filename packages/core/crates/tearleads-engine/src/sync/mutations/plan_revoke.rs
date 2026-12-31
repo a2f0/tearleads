@@ -33,7 +33,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
     let all_policies: Vec<GroupPrincipalPolicyRef> =
         input.group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        input.projection,
+        proj_wire,
         &input.author.signer_user_id,
         &input.author.organization_id,
         ContainerAccessLevel::Admin,
@@ -52,7 +52,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
     }
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
-        input.projection,
+        proj_wire,
         input.caller_keys,
         input.known_keks,
     )?;
@@ -111,8 +111,7 @@ pub fn build_container_revoke_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
             new_parent_manifest_hash: parent_manifest_hash,
             parent_target: leaf.parent_target()?,
             unwrapped_keks: &unwrapped,
-            dest_leaf: None,
-            dest_projection: None,
+            destination: None,
             direct_grants,
             referenced_principal_heads,
             referenced_user_device_heads,

@@ -162,7 +162,7 @@ pub(in crate::sync) fn init_stale_heal_state<P: StepPorts>(
     let parsed = parse_stale_heal_init(doc_head)?;
     let collected_keks = collect_document_container_keks(
         deps.crypto,
-        doc_head.as_projection(),
+        doc_head.as_wire(),
         deps.exec.caller_keys(),
         deps.exec.known_container_keks(),
     )?;
@@ -270,8 +270,8 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     pass: PushPassSlice<'_>,
     material: PushDekMaterial,
 ) -> Result<(HttpRequest, PendingPushMeta), SyncError> {
-    let proj = target.doc_head.as_projection();
-    let stale = StaleDocumentFolders::of(deps.storage, proj, deps.exec.group_policies())?;
+    let (proj, wire) = (target.doc_head.as_projection(), target.doc_head.as_wire());
+    let stale = StaleDocumentFolders::of(deps.storage, wire, deps.exec.group_policies())?;
     let linked_check = parse_linked_folder_keys_check(proj)?;
     assert_linked_folder_keys_current(&linked_check, stale)?;
     let base_projection_epoch = read_bundle_epoch(target.doc_head)?;

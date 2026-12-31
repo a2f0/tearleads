@@ -142,8 +142,13 @@ pub(in crate::sync) fn rekeyed_in(
 ) -> Value {
     let keys = readers[0].caller_keys();
     let none = StringMap::new();
-    let before =
-        unwrap_container_kek_path_for_mutation(&PureRustBulkCrypto, folder, &keys, &none).unwrap();
+    let before = unwrap_container_kek_path_for_mutation(
+        &PureRustBulkCrypto,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
+        &keys,
+        &none,
+    )
+    .unwrap();
     let targets = readers.iter();
     let targets = targets.map(|it| (it.target.user_id.clone(), it.target.clone()));
     let leaf = folder["path"].as_array().unwrap().last().unwrap();
@@ -214,13 +219,16 @@ impl Here {
         let mut rng = SplitMixRng(0x11CC);
         let mut held = HeldProjectionCitations::default();
         let folder_id = folder["containerId"].as_str().unwrap();
-        let _ = mutate_document_link_set(
+        let mut ports = crate::sync::MutationPorts::new(
             &mut lane,
             &mut maker.org.storage,
             &mut client,
             &PureRustBulkCrypto,
             &mut rng,
             &mut held,
+        );
+        let _ = mutate_document_link_set(
+            &mut ports,
             id,
             folder_id,
             DocumentLinkSetOp::Link,

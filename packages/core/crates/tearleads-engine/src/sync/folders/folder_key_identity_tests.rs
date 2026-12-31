@@ -46,19 +46,16 @@ const ALL_WORK: [(&str, bool, Work); 4] = [
 
 fn create_the_folder(l: &mut Lane<'_, '_>) -> Result<(), SyncError> {
     let intent = get_local_intent(l.db, LocalIntentLane::ContainerCreate, NEW_FOLDER);
-    let (intent, aes) = (intent.unwrap().unwrap(), &PureRustBulkCrypto);
-    replay_container_create_intent(
-        l.exec, l.db, l.client, aes, l.rng, l.held, &intent, false, NOW,
-    )
-    .map(drop)
+    let intent = intent.unwrap().unwrap();
+    let mut ports =
+        crate::sync::MutationPorts::new(l.exec, l.db, l.client, &PureRustBulkCrypto, l.rng, l.held);
+    replay_container_create_intent(&mut ports, &intent, false, NOW).map(drop)
 }
 
 fn link_to(l: &mut Lane<'_, '_>, folder: &str) -> Result<(), SyncError> {
-    let (aes, op) = (&PureRustBulkCrypto, DocumentLinkSetOp::Link);
-    mutate_document_link_set(
-        l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, folder, op, NOW,
-    )
-    .map(drop)
+    let mut ports =
+        crate::sync::MutationPorts::new(l.exec, l.db, l.client, &PureRustBulkCrypto, l.rng, l.held);
+    mutate_document_link_set(&mut ports, DOCUMENT, folder, DocumentLinkSetOp::Link, NOW).map(drop)
 }
 
 /// `SUB` is shared with `dana`. A note and a folder wait to be made there.

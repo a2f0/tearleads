@@ -87,6 +87,14 @@ impl<'a> VerifiedDocumentHeadRef<'a> {
         self.0
     }
 
+    /// Returns this verified projection as a [`crate::sync::mutations::DocumentProjectionWire`].
+    #[must_use]
+    pub(in crate::sync) const fn as_wire(
+        self,
+    ) -> crate::sync::mutations::DocumentProjectionWire<'a> {
+        crate::sync::mutations::DocumentProjectionWire::from_wire(self.0)
+    }
+
     /// Views this verified document head for local [`KNOWN_HOLDS`] checks.
     #[must_use]
     pub(super) const fn known_holds(self) -> KnownHoldsHead<'a> {

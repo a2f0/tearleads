@@ -170,10 +170,9 @@ impl Link {
             replay_document_placement_intent(&mut ports, intent, NOW)
         } else {
             let link = DocumentLinkSetOp::Link;
-            mutate_document_link_set(
-                exec, db, client, crypto, rng, held, DOCUMENT, TARGET, link, NOW,
-            )
-            .map(|outcome| outcome.mutated)
+            let mut ports = crate::sync::MutationPorts::new(exec, db, client, crypto, rng, held);
+            mutate_document_link_set(&mut ports, DOCUMENT, TARGET, link, NOW)
+                .map(|outcome| outcome.mutated)
         };
         let is_read = |req: &&RecordedRequest| req.url.ends_with("/writer-projections/query");
         self.reads = http.requests.iter().filter(is_read).count();
