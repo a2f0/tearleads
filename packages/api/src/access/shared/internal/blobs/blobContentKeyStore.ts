@@ -9,6 +9,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { computeBlobContentKeyTargetHash } from "@tearleads/crypto";
 import { and, desc, eq, inArray, max } from "drizzle-orm";
+import { createContentKeyStore } from "../contentKeyStore";
 import {
   assertSubmittedTargetsMatchCurrent,
   assertTargetHashMatches,
@@ -29,7 +30,6 @@ import {
   BlobKekTargetError,
   resolveCurrentBlobKekTargets,
 } from "./blobKekTargets";
-import { createContentKeyStore } from "./contentKeyStore";
 
 export type {
   BlobContentKeyTargetEnvelope,

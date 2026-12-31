@@ -1,1 +1,1 @@
-export { upsertPrincipalHistoryIndexNodes } from "../shared/internal/principalHistoryIndexStore";
+export { upsertPrincipalHistoryIndexNodes } from "../shared/internal/principals/principalHistoryIndexStore";

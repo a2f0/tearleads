@@ -7,14 +7,14 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   type DocumentSyncErrorCode,
 } from "@tearleads/validators/response";
+import { resolveCurrentContainerKekTargetsWithPathsMapped } from "./containerKekTargets";
+import { assertExpectedTargetHashCurrent } from "./contentKeyTargetPolicy";
 import {
   type DocumentHeadWithLinks,
   getCurrentDocumentHeadsWithLinks,
   getCurrentDocumentHeadWithLinks,
-} from "./accessManifestHeadReads";
-import { storedDocumentHeadWithLinks } from "./accessManifestStore";
-import { resolveCurrentContainerKekTargetsWithPathsMapped } from "./containerKekTargets";
-import { assertExpectedTargetHashCurrent } from "./contentKeyTargetPolicy";
+} from "./manifests/accessManifestHeadReads";
+import { storedDocumentHeadWithLinks } from "./manifests/accessManifestStore";
 
 export class DocumentKekTargetError extends Error {
   constructor(

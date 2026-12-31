@@ -5,7 +5,7 @@ import type {
   ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import { and, eq, or, type SQL, sql } from "drizzle-orm";
-import { uniqueSortedStrings } from "../../../utils/array";
+import { uniqueSortedStrings } from "../../../../utils/array";
 import {
   principalStateSelect,
   type StoredPrincipalState,

@@ -1,10 +1,10 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
-import type { getCurrentAccessManifestHeads } from "./accessManifestHeadReads";
-import type { listAccessManifestDocumentLinkProjections } from "./accessManifestProjectionReads";
 import {
   type resolveCurrentContainerKekTargets,
   resolveCurrentContainerKekTargetsWithPathsMapped,
-} from "./containerKekTargets";
+} from "../containerKekTargets";
+import type { getCurrentAccessManifestHeads } from "../manifests/accessManifestHeadReads";
+import type { listAccessManifestDocumentLinkProjections } from "../manifests/accessManifestProjectionReads";
 
 type AccessManifestHeadMap = Awaited<
   ReturnType<typeof getCurrentAccessManifestHeads>

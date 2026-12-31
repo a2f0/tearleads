@@ -9,8 +9,8 @@ import type {
 } from "@tearleads/crypto";
 import { compareCanonicalStrings } from "@tearleads/crypto";
 import { sql } from "drizzle-orm";
-import { ByteBudgetCache } from "../../../utils/byteBudgetCache";
-import { sha256Hex } from "../../../utils/sha256";
+import { ByteBudgetCache } from "../../../../utils/byteBudgetCache";
+import { sha256Hex } from "../../../../utils/sha256";
 import type { StoredPrincipalStatePayload } from "./principalStateRecords";
 
 export interface CachedPrincipalPolicyArtifacts {

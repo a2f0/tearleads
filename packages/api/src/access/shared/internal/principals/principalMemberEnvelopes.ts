@@ -10,6 +10,12 @@ import {
 } from "@tearleads/crypto";
 import { and, eq } from "drizzle-orm";
 import {
+  loadCurrentUserDeviceHeads,
+  loadUserDeviceStatesByHash,
+  type StoredUserDeviceStateRef,
+  userDeviceStateRefKey,
+} from "../userDeviceHeads";
+import {
   getCurrentPrincipalState,
   listCurrentPrincipalProjectionMembers,
 } from "./principalStateReads";
@@ -17,12 +23,6 @@ import type {
   StoredPrincipalProjectionMember,
   StoredPrincipalState,
 } from "./principalStateRecords";
-import {
-  loadCurrentUserDeviceHeads,
-  loadUserDeviceStatesByHash,
-  type StoredUserDeviceStateRef,
-  userDeviceStateRefKey,
-} from "./userDeviceHeads";
 
 interface StoredPrincipalProjection {
   readonly state: StoredPrincipalState;

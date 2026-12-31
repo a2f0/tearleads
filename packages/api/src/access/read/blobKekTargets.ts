@@ -2,4 +2,4 @@ export {
   BlobKekTargetError,
   prefetchBlobKekTargets,
   resolveCurrentBlobKekTargets,
-} from "../shared/internal/blobKekTargets";
+} from "../shared/internal/blobs/blobKekTargets";

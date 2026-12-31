@@ -2,7 +2,7 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import { and, asc, eq, gt, inArray, lte } from "drizzle-orm";
-import { beginPrincipalHistoryVerification } from "../../../utils/principalHistoryWork";
+import { beginPrincipalHistoryVerification } from "../../../../utils/principalHistoryWork";
 import {
   loadPrincipalHistoryArtifacts,
   PRINCIPAL_HISTORY_BATCH_SIZE,

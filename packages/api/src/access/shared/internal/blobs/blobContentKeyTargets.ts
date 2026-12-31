@@ -3,8 +3,8 @@ import {
   computeBlobContentKeyTargetHash,
   type KeyingCanonicalJson,
 } from "@tearleads/crypto";
+import { createContentKeyTargetPolicy } from "../contentKeyTargetPolicy";
 import type { ResolvedBlobKekTargets } from "./blobKekTargets";
-import { createContentKeyTargetPolicy } from "./contentKeyTargetPolicy";
 
 export type CurrentBlobKekTargets = ResolvedBlobKekTargets;
 

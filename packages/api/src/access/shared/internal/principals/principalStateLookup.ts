@@ -1,7 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { uniqueSortedStrings } from "../../../utils/array";
+import { uniqueSortedStrings } from "../../../../utils/array";
 import {
   type PrincipalStateReference,
   principalStateReferenceKey,

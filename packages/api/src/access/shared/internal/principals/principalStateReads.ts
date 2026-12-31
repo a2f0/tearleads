@@ -6,7 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { ManagedRecipientPrincipalType } from "@tearleads/crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { uniqueSortedStrings } from "../../../utils/array";
+import { uniqueSortedStrings } from "../../../../utils/array";
 import { listProjectionMembersForState } from "./principalProjectionStore";
 import {
   principalProjectionMemberSelect,

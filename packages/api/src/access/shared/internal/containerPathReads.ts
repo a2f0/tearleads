@@ -13,8 +13,8 @@ import {
 import {
   type StoredAccessManifestBundle,
   transactionAccessManifestBundles,
-} from "./accessManifestBundleCache";
-import { toStoredAccessManifestBundle } from "./accessManifestBundleReads";
+} from "./manifests/accessManifestBundleCache";
+import { toStoredAccessManifestBundle } from "./manifests/accessManifestBundleReads";
 
 function toPathRowsWithBundles(
   executor: DatabaseSession,

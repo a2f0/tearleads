@@ -5,9 +5,9 @@ import {
   throwPrincipalPolicyValidationError,
 } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
-import { isCanonicalStoredUuid } from "./canonicalStoredUuid";
-import { loadDeviceSignerKey } from "./deviceSignerKey";
-import { loadSignerRow } from "./signerRows";
+import { isCanonicalStoredUuid } from "../canonicalStoredUuid";
+import { loadDeviceSignerKey } from "../deviceSignerKey";
+import { loadSignerRow } from "../signerRows";
 
 export type LoadedPrincipalStateSigner =
   | {
