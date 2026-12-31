@@ -106,9 +106,10 @@ fi
 WORKER_EXISTS=false
 SECRET_LIST_STATUS=0
 SECRET_LIST_OUTPUT="$(cd "$WITNESS_DIR" && bunx --no-install wrangler secret list --env "$TIER" --format json 2>&1)" || SECRET_LIST_STATUS=$?
+SECRET_LIST_PLAIN="$(printf '%s\n' "$SECRET_LIST_OUTPUT" | sed -E $'s/\x1b\\[[0-9;]*[A-Za-z]//g')"
 if [[ "$SECRET_LIST_STATUS" -eq 0 ]]; then
   WORKER_EXISTS=true
-elif grep -Eq 'code: (10007|10090)\]' <<<"$SECRET_LIST_OUTPUT"; then
+elif grep -Eq "code: (10007|10090)\]|Worker \"tearleads-witness-${TIER}\" \(env: ${TIER}\) not found\." <<<"$SECRET_LIST_PLAIN"; then
   WORKER_EXISTS=false
 else
   printf '%s\n' "$SECRET_LIST_OUTPUT" >&2
