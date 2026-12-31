@@ -19,8 +19,11 @@ use crate::sync::runner::executor_principals::{
 use crate::sync::runner::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
 };
+use crate::sync::steps::policy::parse::step_projection_parse::MutableProjectionWire;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
-use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::steps::policy::step_projection_codec::{VerifiedServedBatch, is_served_document};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::transport::remote_reset::run_sync_savepoint;
@@ -33,13 +36,16 @@ use crate::sync::trust::vouched_users::{VouchedUsers, accept_served};
 /// whom this device does not know yet are held back.
 pub(in crate::sync) fn read_missing_signers<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     extras: &[(String, Value)],
     warmed_users: &StringSet,
 ) -> Result<PeerChainWarmupStep, SyncError> {
     let mut scoped_missing = Vec::new();
-    for one in std::iter::once(projection).chain(extras.iter().map(|(_, extra)| extra)) {
-        let served = crate::sync::ServedProjectionRef::from_wire(one);
+    for served in std::iter::once(projection).chain(
+        extras
+            .iter()
+            .map(|(_, extra)| ServedProjectionRef::from_wire(extra)),
+    ) {
         let org = projection_org_id(served);
         let mut missing =
             collect_missing_projection_signer_users(served, &deps.exec.signers_for_org(org));
@@ -61,16 +67,14 @@ pub(in crate::sync) fn read_missing_signers<P: StepPorts>(
 pub(in crate::sync) fn accept_and_commit_projection<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     target: &ProjectionTarget,
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     verified: VerifiedServedBatch,
     mut staged: StagedGroupPolicyWarmup,
     held: HeldPeople,
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
-    let primary_founder_orgs = staged
-        .founders
-        .relied_on(deps.storage, ServedProjectionRef::from_wire(projection))?;
+    let primary_founder_orgs = staged.founders.relied_on(deps.storage, projection)?;
     let mut extra_founder_orgs: tearleads_core::canonical::StringMap<Vec<String>> =
         tearleads_core::canonical::StringMap::new();
     for (id, extra, _) in &verified.extras {
@@ -86,8 +90,10 @@ pub(in crate::sync) fn accept_and_commit_projection<P: StepPorts>(
     let env = &deps.env;
     let (accepted, stored_policy, stored, signed_access) =
         run_sync_savepoint(deps.storage, "accept_signed", |tx| {
-            let primary =
-                VerifiedSignedProjectionRef::from_verified_served(projection, &verified.primary);
+            let primary = VerifiedSignedProjectionRef::from_verified_served(
+                projection.as_value(),
+                &verified.primary,
+            );
             let mut outcome = accept_served(
                 tx,
                 env,
@@ -129,10 +135,11 @@ pub(in crate::sync) fn accept_and_commit_projection<P: StepPorts>(
 pub(in crate::sync) fn cache_accepted_projections<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     target: &ProjectionTarget,
-    projection: &mut Value,
+    mut projection: MutableProjectionWire<'_>,
     extras: Vec<(String, Value)>,
     known: &[ContainerDocumentTombstoneHold],
 ) {
+    let projection = projection.as_mut();
     note_known_holds(projection, known);
     let (held, exec) = (&mut *deps.held_citations, &mut *deps.exec);
     match target {
@@ -154,7 +161,7 @@ pub(in crate::sync) fn cache_accepted_projections<P: StepPorts>(
     }
     for (id, mut extra) in extras {
         note_known_holds(&mut extra, known);
-        if is_served_document(target, true, &extra) {
+        if is_served_document(target, true, ServedProjectionRef::from_wire(&extra)) {
             cache_verified_document_projection(
                 held,
                 crate::sync::executor::VerifiedDocumentHeadRef::from_verified(&extra),
@@ -279,11 +286,13 @@ pub(in crate::sync) fn record_projection_incident<S: StoragePort + ?Sized>(
     };
     record_keying_security_incident(
         storage,
-        Some(api_origin),
-        operation,
-        object_kind,
-        Some(object_id),
-        None,
+        &KeyingIncidentSubject {
+            trust_domain: Some(api_origin),
+            operation,
+            object_kind,
+            object_id: Some(object_id),
+            organization_id: None,
+        },
         err,
         now_iso,
     );

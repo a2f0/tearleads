@@ -289,16 +289,14 @@ fn keeps_the_note(world: &mut World, expected: (&str, &str), subject: (&str, &st
         "{operation}: {refusal:?}"
     );
     // The sync of the document records how it ended, unless a read has done that.
-    record_keying_security_incident(
-        &mut world.db,
-        Some(ORIGIN),
-        "document.sync",
-        "document",
-        Some(DOC),
-        None,
-        &refusal,
-        NOW_ISO,
-    );
+    let incident_subject = crate::sync::step_projection_checkpoints::KeyingIncidentSubject {
+        trust_domain: Some(ORIGIN),
+        operation: "document.sync",
+        object_kind: "document",
+        object_id: Some(DOC),
+        organization_id: None,
+    };
+    record_keying_security_incident(&mut world.db, &incident_subject, &refusal, NOW_ISO);
     let incidents = list_security_incidents(&mut world.db, 10).unwrap();
     let [incident] = incidents.as_slice() else {
         panic!("{operation}: {incidents:?}");

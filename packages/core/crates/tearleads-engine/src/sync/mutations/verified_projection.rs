@@ -53,8 +53,14 @@ impl VerifiedWriterProjection {
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
         now_iso: &str,
     ) -> Result<(Self, SignedAccessSideEffects), SyncError> {
-        let side_effects =
-            accept_container_projection(storage, &raw, author, signers, group_policies, now_iso)?;
+        let side_effects = accept_container_projection(
+            storage,
+            crate::sync::ServedProjectionRef::from_wire(&raw),
+            author,
+            signers,
+            group_policies,
+            now_iso,
+        )?;
         Ok((Self(raw), side_effects))
     }
 

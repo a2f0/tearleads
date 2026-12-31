@@ -8,7 +8,6 @@ use tearleads_client::ports::{ClockPort, HttpPort, PortError, RngPort, StoragePo
 use tearleads_core::canonical::StringSet;
 
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::SyncError;
 use crate::sync::held_placements as held;
 use crate::sync::proj::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -24,6 +23,7 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 };
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::{ServedProjectionRef as ServedRef, SyncError};
 
 pub(in crate::sync) struct NoopRng;
 
@@ -393,10 +393,11 @@ impl DefaultSyncLaneExecutor {
         storage: &mut S,
         container_id: &str,
     ) -> Result<Option<&Value>, SyncError> {
-        match self.verified_container_projections.get(container_id) {
-            Some(cached) if container_projection_is_current(storage, cached)? => Ok(Some(cached)),
-            _ => Ok(None),
-        }
+        let Some(cached) = self.verified_container_projections.get(container_id) else {
+            return Ok(None);
+        };
+        let is_current = container_projection_is_current(storage, ServedRef::from_wire(cached))?;
+        Ok(is_current.then_some(cached))
     }
 
     /// The cached projection of a document, unless this device has verified a
@@ -409,12 +410,11 @@ impl DefaultSyncLaneExecutor {
         storage: &mut S,
         document_id: &str,
     ) -> Result<Option<Value>, SyncError> {
-        match self.verified_doc_projections.get(document_id) {
-            Some(cached) if document_projection_is_current(storage, cached)? => {
-                Ok(Some(cached.clone()))
-            }
-            _ => Ok(None),
-        }
+        let Some(cached) = self.verified_doc_projections.get(document_id) else {
+            return Ok(None);
+        };
+        let is_current = document_projection_is_current(storage, ServedRef::from_wire(cached))?;
+        Ok(is_current.then(|| cached.clone()))
     }
 
     /// Takes the projection prefetched for a document's next sync, on the same

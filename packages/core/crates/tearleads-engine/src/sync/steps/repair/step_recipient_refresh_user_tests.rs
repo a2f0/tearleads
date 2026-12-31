@@ -274,7 +274,15 @@ fn another_lane_reads(
         if has_changed.get() {
             let signers = lane.signer_public_keys().clone();
             let (author, none) = (&alice.author, StringMap::new());
-            accept_container_projection(db, changed, author, &signers, &none, SIGNED_AT).unwrap();
+            accept_container_projection(
+                db,
+                crate::sync::ServedProjectionRef::from_wire(changed),
+                author,
+                &signers,
+                &none,
+                SIGNED_AT,
+            )
+            .unwrap();
             lane.note_trust_commit();
         }
     }

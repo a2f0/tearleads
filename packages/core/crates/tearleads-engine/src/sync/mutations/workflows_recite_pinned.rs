@@ -14,7 +14,9 @@ use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
-use super::super::step_projection_checkpoints::record_keying_security_incident;
+use super::super::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use super::wire_types::{
     ContainerRotationAck, MAX_CONTAINER_PATH_LENGTH, MAX_RECITES_PER_PASS,
     classify_container_mutation_http_error,
@@ -402,16 +404,14 @@ where
         (Err(RepoError::InvalidInput(_)), Some(err)) if err.is_step_http_yield() => Err(err),
         (Err(RepoError::Storage(err)), Some(captured)) if err.is_storage_full() => Err(captured),
         (Err(RepoError::InvalidInput(_)), Some(err)) => {
-            record_keying_security_incident(
-                storage,
-                Some(client.api_origin()),
-                "container.recite",
-                "container",
-                changed.first().map(String::as_str),
-                Some(organization_id),
-                &err,
-                ctx.now_iso,
-            );
+            let subject = KeyingIncidentSubject {
+                trust_domain: Some(client.api_origin()),
+                operation: "container.recite",
+                object_kind: "container",
+                object_id: changed.first().map(String::as_str),
+                organization_id: Some(organization_id),
+            };
+            record_keying_security_incident(storage, &subject, &err, ctx.now_iso);
             Ok(Vec::new())
         }
         (recited, _) => Ok(recited?),

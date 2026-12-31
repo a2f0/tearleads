@@ -53,9 +53,10 @@ impl Circle {
         exec.signer_public_keys = signer_keys_for(&[&world.alice, &world.bob]);
         exec.register_user_target(world.alice.target.clone());
         exec.register_user_target(world.bob.target.clone());
+        let other = crate::sync::ServedProjectionRef::from_wire(&world.other.writer_projection);
         accept_container_projection(
             &mut world.db,
-            &world.other.writer_projection,
+            other,
             &world.alice.author,
             &exec.signer_public_keys,
             &StringMap::new(),
@@ -201,7 +202,15 @@ fn replay_with_a_later_move(
     let dest = folder_in(&mut TestRng(94), &moved, "ctr-dest", alice);
     let signers = &circle.exec.signer_public_keys;
     let (db, author) = (&mut circle.world.db, &circle.world.alice.author);
-    accept_container_projection(db, &shelf, author, signers, &StringMap::new(), NOW).unwrap();
+    accept_container_projection(
+        db,
+        crate::sync::ServedProjectionRef::from_wire(&shelf),
+        author,
+        signers,
+        &StringMap::new(),
+        NOW,
+    )
+    .unwrap();
     seed_container(db, "ctr-shelf", "org-1", None, true);
 
     let was_dest_read = Cell::new(false);

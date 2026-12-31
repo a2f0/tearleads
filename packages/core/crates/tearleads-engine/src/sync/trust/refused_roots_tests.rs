@@ -12,7 +12,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::sync::SyncError;
-use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::trust::served_organization_tests::fixtures::note_row;
 use crate::test_support::{TempTestDir, open_chacha_db, seed_container};
 
@@ -51,8 +53,14 @@ fn refuse(db: &mut NativeSqliteConnection, kind: &str, id: &str) {
         KeyingVerificationCode::SignerMismatch,
         format!("a root folder is not by the founder of its organization: {ORG}/{MADE_UP}"),
     ));
-    let origin = Some("https://api.tearleads.test");
-    record_keying_security_incident(db, origin, "document.sync", kind, Some(id), None, &err, NOW);
+    let subject = KeyingIncidentSubject {
+        trust_domain: Some("https://api.tearleads.test"),
+        operation: "document.sync",
+        object_kind: kind,
+        object_id: Some(id),
+        organization_id: None,
+    };
+    record_keying_security_incident(db, &subject, &err, NOW);
 }
 
 fn shown(db: &mut NativeSqliteConnection) -> Vec<String> {

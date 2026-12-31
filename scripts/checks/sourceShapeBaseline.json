@@ -140,13 +140,7 @@
     "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_delete.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move.rs": 6,
     "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": 15,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_codec.rs": 8,
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_signers.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/transport/manifest_epoch.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/transport/primitives.rs": 1
+    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs": 2
   },
   "suppressions": {
     "packages/app/src/mini-apps/explorer/Explorer.tsx": {
@@ -484,9 +478,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
       "rustTooManyArguments": 8
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/step_http_blocking.rs": {
       "rustTooManyArguments": 5

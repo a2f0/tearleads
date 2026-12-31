@@ -323,16 +323,14 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
     for err in non_incident_errors {
         let sync_err = err.into_sync_error();
         assert_eq!(keying_incident_code(&sync_err), None);
-        record_keying_security_incident(
-            &mut db,
-            Some("https://api.tearleads.test"),
-            "sync.test",
-            "unknown",
-            Some(GLOBAL_LOG),
-            None,
-            &sync_err,
-            "2026-12-29T12:00:00.000Z",
-        );
+        let subject = crate::sync::step_projection_checkpoints::KeyingIncidentSubject {
+            trust_domain: Some("https://api.tearleads.test"),
+            operation: "sync.test",
+            object_kind: "unknown",
+            object_id: Some(GLOBAL_LOG),
+            organization_id: None,
+        };
+        record_keying_security_incident(&mut db, &subject, &sync_err, "2026-12-29T12:00:00.000Z");
     }
     assert_eq!(list_security_incidents(&mut db, 10).unwrap(), []);
 
@@ -348,13 +346,16 @@ fn converted_transparency_sync_errors_do_not_trigger_duplicate_or_false_incident
     )
     .into_sync_error();
     assert_eq!(keying_incident_code(&failed_err), Some("rollback"));
+    let retry_subject = crate::sync::step_projection_checkpoints::KeyingIncidentSubject {
+        trust_domain: Some("https://api.tearleads.test"),
+        operation: "sync.test",
+        object_kind: "container",
+        object_id: Some("caller-obj-ignored"),
+        organization_id: None,
+    };
     record_keying_security_incident(
         &mut db,
-        Some("https://api.tearleads.test"),
-        "sync.test",
-        "container",
-        Some("caller-obj-ignored"),
-        None,
+        &retry_subject,
         &failed_err,
         "2026-12-29T12:00:00.000Z",
     );

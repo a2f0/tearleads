@@ -259,7 +259,10 @@ where
     }
     let mut container = Cow::Borrowed(candidate);
     if !container.has_current_group_keys(directory)?
-        || !container_projection_is_current(storage, &container.0)?
+        || !container_projection_is_current(
+            storage,
+            crate::sync::ServedProjectionRef::from_wire(&container.0),
+        )?
     {
         let state = container.metadata_container_state(directory)?;
         let id = state.get("containerId").and_then(Value::as_str);
@@ -289,7 +292,7 @@ where
     let policies = &directory.policies;
     let signed_access = accept_container_projection(
         storage,
-        &container.0,
+        crate::sync::ServedProjectionRef::from_wire(&container.0),
         verify.author,
         signers,
         policies,

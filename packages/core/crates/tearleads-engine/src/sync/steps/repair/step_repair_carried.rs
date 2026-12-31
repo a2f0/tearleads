@@ -277,7 +277,7 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
             let served_ref = ServedProjectionRef::from_wire(served);
             check_group_owners(tx, &staged, served_ref)?;
             check_organization(tx, &founders, served_ref)?;
-            enforce_container_projection_checkpoint(tx, served, Some(&sigs), true, now_iso)?;
+            enforce_container_projection_checkpoint(tx, served_ref, Some(&sigs), true, now_iso)?;
             signatures.push(sigs);
         }
         let mut vouched =

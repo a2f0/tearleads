@@ -14,7 +14,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::step_projection_checkpoints::{
-    keying_incident_code, record_keying_security_incident,
+    KeyingIncidentSubject, keying_incident_code, record_keying_security_incident,
 };
 use tearleads_engine::sync::verified_read::{MAX_VERIFIED_READ_RESTARTS, is_rollback_refusal};
 
@@ -462,16 +462,14 @@ impl WasmSyncRuntime {
     ) {
         let api_origin = &self.engine.config().api_origin;
         if keying_incident_code(err).is_some() {
-            record_keying_security_incident(
-                storage,
-                Some(api_origin),
-                run.check.operation(),
-                "principal",
-                Some(object_id),
-                Some(&run.organization_id),
-                err,
-                &run.now_iso,
-            );
+            let subject = KeyingIncidentSubject {
+                trust_domain: Some(api_origin),
+                operation: run.check.operation(),
+                object_kind: "principal",
+                object_id: Some(object_id),
+                organization_id: Some(&run.organization_id),
+            };
+            record_keying_security_incident(storage, &subject, err, &run.now_iso);
         } else if matches!(err, SyncError::Crypto(_)) {
             let _ = append_security_incident(
                 storage,

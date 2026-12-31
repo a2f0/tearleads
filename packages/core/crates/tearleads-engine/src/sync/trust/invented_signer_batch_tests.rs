@@ -59,7 +59,7 @@ impl Here {
                     let signers = deps.exec.signer_public_keys();
                     accept_container_projection(
                         deps.storage,
-                        folder,
+                        crate::sync::ServedProjectionRef::from_wire(folder),
                         author,
                         signers,
                         &none,

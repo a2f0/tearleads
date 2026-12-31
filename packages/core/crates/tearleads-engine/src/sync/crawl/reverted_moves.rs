@@ -103,7 +103,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if !container_projection_is_current(ports.storage, &projection)? {
+    if !container_projection_is_current(
+        ports.storage,
+        crate::sync::ServedProjectionRef::from_wire(&projection),
+    )? {
         projection = fetch_and_verify_container_projection(
             ports.exec,
             ports.storage,

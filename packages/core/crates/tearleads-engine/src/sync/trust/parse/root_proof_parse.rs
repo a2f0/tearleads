@@ -1,5 +1,5 @@
 //! Explicit wire-JSON parsing boundary for personal root-key-signed epoch-1
-//! `container.create` proofs in [`crate::sync::trust::session_root_proof`].
+//! `container.create` proofs in [`crate::sync::trust::session_root::proof`].
 
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
@@ -87,3 +87,7 @@ pub(in crate::sync) fn extract_root_birth_from_stored_bundles<'a>(
         body: event_obj.get("body")?,
     })
 }
+
+#[cfg(test)]
+#[path = "root_proof_parse_tests.rs"]
+mod tests;

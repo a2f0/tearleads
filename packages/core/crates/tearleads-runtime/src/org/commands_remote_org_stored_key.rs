@@ -7,7 +7,7 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident;
+use tearleads_engine::sync::step_projection_checkpoints::record_principal_security_incident;
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
 use crate::sync::sync_effects::StepHttpPort;
@@ -63,13 +63,10 @@ pub(crate) fn keep_verified_key_state<H: EngineHostCallbacks>(
         }
         _ => return Err(err),
     };
-    record_keying_security_incident(
+    record_principal_security_incident(
         storage,
         Some(client.as_sync_client().api_origin()),
         "provisionOrganization",
-        "principal",
-        None,
-        None,
         &err,
         now_iso,
     );
