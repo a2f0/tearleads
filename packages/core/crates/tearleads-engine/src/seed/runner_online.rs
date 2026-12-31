@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
+use crate::sync::WriterKeyMap;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 
@@ -46,6 +47,7 @@ where
     pub(super) blob_store: &'a mut B,
     pub(super) input: &'a mut SeedContinuityOnlineInput<'in_a>,
     pub(super) timestamp_iso: &'a str,
+    pub(super) warmed_signers: Option<WriterKeyMap>,
 }
 
 /// Shared execution ports plus Continuity asset access threaded through online
@@ -100,6 +102,27 @@ pub struct SeedContinuityOnlineInput<'a> {
     pub owner_self_contact_local_id: Option<&'a str>,
     /// Optional base64 ML-KEM-1024 root encapsulation public key stamped on `spec.owner`.
     pub owner_encapsulation_public_key_b64: Option<&'a str>,
+}
+
+impl SeedContinuityOnlineInput<'_> {
+    /// Returns the root container projection from `self.container_projections[root_id]`
+    /// (which takes precedence whenever populated), falling back to `self.root_projection`.
+    pub(super) fn latest_root_projection(&self) -> &Value {
+        self.container_projections
+            .get(self.root_id)
+            .unwrap_or(&self.root_projection)
+    }
+
+    /// Records `projection` for `container_id` in `self.container_projections`
+    /// and keeps `self.root_projection` synchronized when `container_id == root_id`.
+    pub(super) fn record_container_projection(&mut self, container_id: &str, projection: Value) {
+        if container_id == self.root_id {
+            self.root_projection = projection.clone();
+        }
+        let _ = self
+            .container_projections
+            .insert(container_id.to_owned(), projection);
+    }
 }
 
 impl std::fmt::Debug for SeedContinuityOnlineInput<'_> {
@@ -209,6 +232,7 @@ where
         tearleads_core::canonical::StringMap::new();
     let mut merged_group_policies = input.mutation_ctx.group_policies.clone();
     let mut merged_user_targets = input.mutation_ctx.user_targets.clone();
+    let mut warmed_signers = None;
     let roster_report = if let Some((admin_client, registrar, roster_ctx)) = roster_opt.as_mut() {
         let r = {
             let mut ctx = OnlineSeedCtx {
@@ -217,18 +241,21 @@ where
                     blob_store,
                     input: &mut input,
                     timestamp_iso: &timestamp_iso,
+                    warmed_signers: warmed_signers.take(),
                 },
                 asset_source,
                 assets: &assets,
             };
-            seed_roster_online(
+            let res = seed_roster_online(
                 &mut ctx,
                 admin_client,
                 *registrar,
                 roster_ctx,
                 &mut merged_group_policies,
                 on_progress,
-            )?
+            );
+            warmed_signers = ctx.exec.warmed_signers;
+            res?
         };
         pin_roster_group_owners(lane.storage, roster_ctx)?;
         group_policies_by_name = r.group_policies_by_name.clone();
@@ -268,6 +295,7 @@ where
             blob_store,
             input: &mut effective_input,
             timestamp_iso: &timestamp_iso,
+            warmed_signers,
         },
         asset_source,
         assets: &assets,

@@ -95,6 +95,7 @@ where
             blob_store,
             input,
             timestamp_iso: &timestamp_iso,
+            warmed_signers: None,
         },
         asset_source,
         assets: target.assets,
@@ -114,6 +115,7 @@ where
                 icon: share_folder.icon.as_deref(),
             },
             ctx.exec.input,
+            &mut ctx.exec.warmed_signers,
         )?
         else {
             continue;
@@ -206,6 +208,7 @@ fn ensure_peer_folder<S, H, K, C, R>(
     folder_id: &str,
     display: ContainerDisplayTarget<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
+    warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
 ) -> Result<Option<(bool, Value)>, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -225,6 +228,7 @@ where
             &mut input.container_projections,
             folder_id,
             &input.mutation_ctx,
+            warmed_signers,
         )?;
         let display_name = existing
             .display_name
@@ -242,13 +246,11 @@ where
         )?;
         return Ok(Some((false, proj.into_value())));
     }
-    if let Some(latest_root) = input.container_projections.get(input.root_id) {
-        input.root_projection = latest_root.clone();
-    }
+    let mut root_proj = input.latest_root_projection().clone();
     let display_name = unique_child_folder_name(lane.storage, input.root_id, display.display_name)?;
     let outcome = create_or_fetch_named_container(
         lane,
-        &mut input.root_projection,
+        &mut root_proj,
         &NamedContainerTarget {
             container_id: folder_id,
             system_slot: None,
@@ -260,9 +262,7 @@ where
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
-    let _ = input
-        .container_projections
-        .insert(input.root_id.to_owned(), input.root_projection.clone());
+    input.record_container_projection(input.root_id, root_proj);
     let (created, proj) = match outcome {
         NamedContainerOutcome::Created(p) => (true, p),
         NamedContainerOutcome::ExistingInPlace(p) => (false, p),

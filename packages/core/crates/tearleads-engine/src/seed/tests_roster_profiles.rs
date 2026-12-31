@@ -232,6 +232,7 @@ impl ProfilesFixture {
                 blob_store: &mut blobs,
                 input: &mut input,
                 timestamp_iso: NOW_ISO,
+                warmed_signers: None,
             },
             asset_source: &mut source,
             assets: &assets,

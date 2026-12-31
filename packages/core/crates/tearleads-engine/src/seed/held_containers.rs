@@ -5,18 +5,20 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
-use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, VerifiedWriterProjection};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_projection_checkpoints::container_projection_is_current;
+use crate::sync::{SyncError, WriterKeyMap};
 
 use super::resilience::{
-    fetch_container_projection_warming, warm_projection_signers, with_warmed_signers,
+    fetch_container_projection_warming_into, warm_projection_signers, with_warmed_signers,
 };
 
 /// The copy in `held`, or one that the server sends if there is none or this
-/// device has verified a newer state since, verified against `ctx` on each call.
+/// device has verified a newer state since, verified against `ctx` while
+/// reusing and updating `warmed_slot` so newly enrolled pinned-user device
+/// chains are fetched and verified at most once across repeated reads.
 pub(super) fn current_container_projection<S, H, K>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -24,6 +26,7 @@ pub(super) fn current_container_projection<S, H, K>(
     held: &mut BTreeMap<String, Value>,
     container_id: &str,
     ctx: &ContainerMutationContext<'_>,
+    warmed_slot: &mut Option<WriterKeyMap>,
 ) -> Result<VerifiedWriterProjection, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -36,17 +39,17 @@ where
             crate::sync::ServedProjectionRef::from_wire(copy),
         )?
     {
-        let mut warmed = None;
-        warm_projection_signers(storage, sync_client, copy, ctx, &mut warmed)?;
-        let warmed_ctx = with_warmed_signers(ctx, warmed.as_ref());
+        warm_projection_signers(storage, sync_client, copy, ctx, warmed_slot)?;
+        let warmed_ctx = with_warmed_signers(ctx, warmed_slot.as_ref());
         return VerifiedWriterProjection::accept(storage, &warmed_ctx, copy.clone());
     }
-    let verified = fetch_container_projection_warming(
+    let verified = fetch_container_projection_warming_into(
         storage,
         sync_client,
         held_citations,
         container_id,
         ctx,
+        warmed_slot,
     )?;
     let _ = held.insert(container_id.to_owned(), verified.as_value().clone());
     Ok(verified)
@@ -93,6 +96,7 @@ mod tests {
                 &mut held,
                 "ctr-root",
                 &ctx,
+                &mut None,
             )
             .unwrap();
             let current = world.current.pointer("/path/0/manifestHash");
@@ -117,6 +121,7 @@ mod tests {
             &mut held,
             "ctr-root",
             &unpinned,
+            &mut None,
         )
         .unwrap_err();
         assert!(

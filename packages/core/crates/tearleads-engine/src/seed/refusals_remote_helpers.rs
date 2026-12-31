@@ -211,6 +211,7 @@ where
     })?;
     let container_id =
         projection_leaf_container_id(target.container_projection).unwrap_or(target.root_id);
+    let mut warmed = None;
     match create_seeded_document_with_recovery(
         lane,
         container_id,
@@ -223,6 +224,7 @@ where
         },
         mutation_ctx,
         known_keks,
+        &mut warmed,
     )? {
         SeededDocCreateOutcome::Created {
             ack,
@@ -263,6 +265,7 @@ where
                 },
                 mutation_ctx,
                 known_keks,
+                &mut warmed,
                 target.ts,
             )?;
             Ok(document_id)
