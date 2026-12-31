@@ -1,5 +1,6 @@
-//! Explicit JSON parsing boundary for purge placement views, verified folder
-//! paths/histories, continuation tokens, and folder-deletion standing inputs.
+//! Explicit JSON parsing and checkpoint-verification boundary for purge
+//! placement views, verified folder paths/histories, continuation tokens,
+//! folder-deletion standing inputs, and private-constructor [`VerifiedContainerPath`].
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
@@ -9,7 +10,6 @@ use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::crawl::cited_paths::container_path_entry_from_bundle;
 use crate::sync::deletions::purge_standing::contradiction;
-use crate::sync::deletions::purge_types::VerifiedContainerPath;
 use crate::sync::deletions::purge_wire::{
     CanonicalContainerHead, parse_manifest_identity, parse_wire_container_path,
 };
@@ -296,7 +296,40 @@ pub(in crate::sync) fn parse_verified_deletion_proof(
     })
 }
 
+/// Verified container-path JSON array (`[{ manifestHash, state, ... }]`)
+/// produced either from a verified writer projection inside `tearleads-engine`
+/// or by verifying every entry's derived manifest hash against local
+/// `access_manifest_checkpoints`.
+///
+/// The inner [`Value`] is private to this module so no caller outside its
+/// verifying constructors can wrap arbitrary JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct VerifiedContainerPath(Value);
+
 impl VerifiedContainerPath {
+    /// Parses this verified path into [`CanonicalContainerHead`] entries.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if any entry fails canonical hash validation.
+    pub(in crate::sync) fn to_canonical_heads(
+        &self,
+    ) -> Result<Vec<CanonicalContainerHead>, SyncError> {
+        parse_wire_container_path(self.as_slice())
+    }
+
+    /// Returns the underlying JSON array value for `tearleads-core` artifact calls.
+    #[must_use]
+    pub const fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// Returns the validated container-path entries slice.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Value] {
+        self.0.as_array().map_or(&[][..], Vec::as_slice)
+    }
+
     /// Builds a [`VerifiedContainerPath`] from canonical container heads, populating
     /// each entry's canonical `{ manifestHash, state, principals }` shape via
     /// [`container_path_entry_from_bundle`].
@@ -313,7 +346,7 @@ impl VerifiedContainerPath {
             .iter()
             .map(|head| container_path_entry_from_bundle(&head.entry))
             .collect();
-        Ok(Self::from_verified_entries(entries?))
+        Ok(Self(Value::Array(entries?)))
     }
 
     /// Verifies that `entries` is a non-empty JSON array of container bundles
@@ -377,7 +410,7 @@ impl VerifiedContainerPath {
             }
             verified.push(entry);
         }
-        Ok(Self::from_verified_entries(verified))
+        Ok(Self(Value::Array(verified)))
     }
 
     /// Extracts and validates the authorizing container path from an already
@@ -414,6 +447,6 @@ impl VerifiedContainerPath {
         if !valid {
             return Err(SyncError::protocol("invalid verified container path"));
         }
-        Ok(Self::from_verified_value(entries))
+        Ok(Self(entries))
     }
 }

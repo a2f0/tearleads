@@ -6,12 +6,12 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_parse::{
-    parse_purge_selection_continuation, parse_verified_deletion_proof,
+    VerifiedCurrentFolder, parse_purge_selection_continuation, parse_verified_deletion_proof,
 };
 use crate::sync::deletions::purge_wire::{
     CanonicalContainerHead, ParsedPurgeProof, parse_manifest_identity,
 };
-use crate::sync::ids::{DocumentId, OrganizationId};
+use crate::sync::ids::{ContainerId, DocumentId, OrganizationId};
 use crate::sync::tests::sync_projections_verify_tests::build_signed_root_container_bundle;
 
 fn valid_root_container_bundle() -> Value {
@@ -150,31 +150,79 @@ fn parsed_purge_proof_rejects_wrong_document_org_or_hash() {
     assert_eq!(parsed.doc_epoch, 2);
     assert_eq!(parsed.reclaimed_blob_storage_keys, vec!["blob-a"]);
 
+    let wrong_doc = ParsedPurgeProof::parse_for_commit(
+        &proof,
+        DocumentId::new("doc-2"),
+        OrganizationId::new("org-1"),
+    )
+    .unwrap_err();
     assert!(
-        ParsedPurgeProof::parse_for_commit(
-            &proof,
-            DocumentId::new("doc-2"),
-            OrganizationId::new("org-1"),
-        )
-        .is_err()
+        matches!(wrong_doc, SyncError::Protocol(ref msg) if msg.contains("wrong document")),
+        "got {wrong_doc:?}"
     );
+
+    let wrong_org = ParsedPurgeProof::parse_for_commit(
+        &proof,
+        DocumentId::new("doc-1"),
+        OrganizationId::new("org-2"),
+    )
+    .unwrap_err();
     assert!(
-        ParsedPurgeProof::parse_for_commit(
-            &proof,
-            DocumentId::new("doc-1"),
-            OrganizationId::new("org-2"),
-        )
-        .is_err()
+        matches!(wrong_org, SyncError::Protocol(ref msg) if msg.contains("another organization")),
+        "got {wrong_org:?}"
     );
 
     let mut bad_hash = proof;
     bad_hash["documentManifest"]["manifestHash"] = json!("not-a-sha256-hex");
+    let bad_hash_err = ParsedPurgeProof::parse_for_commit(
+        &bad_hash,
+        DocumentId::new("doc-1"),
+        OrganizationId::new("org-1"),
+    )
+    .unwrap_err();
     assert!(
-        ParsedPurgeProof::parse_for_commit(
-            &bad_hash,
-            DocumentId::new("doc-1"),
-            OrganizationId::new("org-1"),
-        )
-        .is_err()
+        matches!(bad_hash_err, SyncError::Protocol(ref msg) if msg.contains("manifestHash")),
+        "got {bad_hash_err:?}"
     );
+}
+
+#[test]
+fn verified_current_folder_truncates_heads_at_target_while_keeping_full_kek_history() {
+    let h_root = "1".repeat(64);
+    let h_mid = "2".repeat(64);
+    let h_leaf = "3".repeat(64);
+    let h_prev = "4".repeat(64);
+    let projection = json!({
+        "path": [
+            { "manifestHash": h_root, "state": { "containerId": "root", "organizationId": "org-1", "epoch": 1 } },
+            { "manifestHash": h_mid, "state": { "containerId": "mid", "organizationId": "org-1", "epoch": 2 } },
+            { "manifestHash": h_leaf, "state": { "containerId": "leaf", "organizationId": "org-1", "epoch": 2 } }
+        ],
+        "containerKeks": [
+            {
+                "containerManifestHistory": [
+                    {
+                        "manifestHash": h_leaf,
+                        "state": {
+                            "containerId": "leaf",
+                            "organizationId": "org-1",
+                            "epoch": 2,
+                            "previousManifestHash": h_prev
+                        }
+                    }
+                ]
+            }
+        ]
+    });
+    let folder =
+        VerifiedCurrentFolder::from_verified_projection(&projection, Some(ContainerId::new("mid")))
+            .unwrap();
+    let head_ids: Vec<&str> = folder
+        .heads
+        .iter()
+        .map(|h| h.container_id().as_str())
+        .collect();
+    assert_eq!(head_ids, vec!["root", "mid"]);
+    assert_eq!(folder.history_bundles.len(), 1);
+    assert_eq!(folder.history_links.get(&h_leaf), Some(&(Some(h_prev), 2)));
 }

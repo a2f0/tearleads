@@ -11,56 +11,11 @@ use std::fmt;
 use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 
+use crate::sync::WriterKeyMap;
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
-use crate::sync::deletions::purge_wire::{CanonicalContainerHead, parse_wire_container_path};
+pub use crate::sync::deletions::purge_parse::VerifiedContainerPath;
 use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
-use crate::sync::{SyncError, WriterKeyMap};
-
-/// Verified container-path JSON array (`[{ manifestHash, state, ... }]`)
-/// produced either from a verified writer projection inside `tearleads-engine`
-/// or by verifying every entry's derived manifest hash against local
-/// `access_manifest_checkpoints`.
-///
-/// The inner [`Value`] is private so callers cannot pass an arbitrary JSON
-/// value directly into [`crate::sync::purge::verify_and_commit_document_purge_proof`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[repr(transparent)]
-pub struct VerifiedContainerPath(Value);
-
-impl VerifiedContainerPath {
-    #[must_use]
-    pub(super) const fn from_verified_value(value: Value) -> Self {
-        Self(value)
-    }
-
-    #[must_use]
-    pub(super) const fn from_verified_entries(entries: Vec<Value>) -> Self {
-        Self(Value::Array(entries))
-    }
-
-    /// Parses this verified path into [`CanonicalContainerHead`] entries.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if any entry fails canonical hash validation.
-    pub(in crate::sync) fn to_canonical_heads(
-        &self,
-    ) -> Result<Vec<CanonicalContainerHead>, SyncError> {
-        parse_wire_container_path(self.as_slice())
-    }
-
-    /// Returns the underlying JSON array value for `tearleads-core` artifact calls.
-    #[must_use]
-    pub const fn as_value(&self) -> &Value {
-        &self.0
-    }
-
-    /// Returns the validated container-path entries slice.
-    #[must_use]
-    pub fn as_slice(&self) -> &[Value] {
-        self.0.as_array().map_or(&[][..], Vec::as_slice)
-    }
-}
 
 /// Inputs for verifying and committing a terminal document purge proof.
 #[derive(Clone, Copy)]

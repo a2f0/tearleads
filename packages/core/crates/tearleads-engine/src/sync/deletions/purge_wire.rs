@@ -1,8 +1,8 @@
-//! Explicit wire-JSON parsing boundary for document purge proofs and manifest
-//! identities.
+//! Explicit wire-JSON boundary for document purge proofs, manifest
+//! identities, and the wire commit entrypoint.
 //!
-//! All untrusted wire `serde_json::Value` parsing for `sync/deletions` lives
-//! here (and in `purge_parse.rs`) so verification, standing, and settlement
+//! Untrusted wire `serde_json::Value` proof parsing lives here (and in
+//! `purge_parse.rs`) so internal verification, standing, and settlement
 //! modules operate strictly on typed domain structs and borrowed ID newtypes.
 
 use serde_json::{Map, Value};
@@ -128,11 +128,13 @@ impl CanonicalContainerHead {
         Self::from_verified_entry(&entry)
     }
 
-    /// Parses identity metadata from an already-verified `{ manifestHash, state }` entry.
+    /// Parses identity metadata from an already-verified `{ manifestHash, state }` entry
+    /// without re-deriving `manifestHash`. Callers must only pass entries produced from
+    /// an already-verified projection or `from_wire_bundle`.
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] on malformed manifest entry JSON.
-    pub(in crate::sync) fn from_verified_entry(entry: &Value) -> Result<Self, SyncError> {
+    pub(super) fn from_verified_entry(entry: &Value) -> Result<Self, SyncError> {
         let ident = parse_manifest_identity(entry, "containerId")?;
         Ok(Self {
             container_id: ident.object_id.to_owned(),
