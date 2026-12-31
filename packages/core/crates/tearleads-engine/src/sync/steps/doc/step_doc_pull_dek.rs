@@ -105,7 +105,7 @@ pub(crate) fn unwrap_current_projection_dek<'a, P: StepPorts>(
         }
     }
     let bundle = ContentKeyBundleWire::require_from_head(doc_head)?;
-    let epoch = read_bundle_epoch(doc_projection)?;
+    let epoch = read_bundle_epoch(doc_head)?;
     let commitment = bundle.require_commitment()?;
     let dek = unwrap_document_dek_from_targets(
         document_id,
@@ -308,8 +308,10 @@ pub(in crate::sync) fn apply_pulled_page_and_next_frontier<P: StepPorts>(
         .peer_id_for_document(deps.storage, app_kind, local_id)?;
     let new_row_salt = draw_new_row_salt(deps.storage, deps.rng, app_kind, local_id)?;
     let auths = build_document_write_authorizations_for_updates(
-        doc_projection,
-        &page.response.content_key_bundles,
+        doc_head,
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(
+            &page.response.content_key_bundles,
+        ),
         &page.response.updates,
         deps.exec.group_policies(),
     )?;

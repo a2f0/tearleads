@@ -66,21 +66,24 @@ impl KnownHoldsHead<'_> {
 }
 
 /// Borrowed view of a verified document writer projection used to settle local
-/// placement holds and document access metadata.
+/// placement holds, build write authorizations, and update document access metadata.
+///
+/// Callers must pass only projections obtained from the executor's cryptographic
+/// verification path.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(crate) struct VerifiedDocumentHeadRef<'a>(&'a Value);
+pub struct VerifiedDocumentHeadRef<'a>(&'a Value);
 
 impl<'a> VerifiedDocumentHeadRef<'a> {
     /// Wraps an already-verified document writer projection JSON value.
     #[must_use]
-    pub(crate) const fn from_verified(projection: &'a Value) -> Self {
+    pub const fn from_verified(projection: &'a Value) -> Self {
         Self(projection)
     }
 
     /// Returns the underlying verified projection JSON for downstream storage/checkpoint helpers.
     #[must_use]
-    pub(in crate::sync) const fn as_projection(self) -> &'a Value {
+    pub(crate) const fn as_projection(self) -> &'a Value {
         self.0
     }
 

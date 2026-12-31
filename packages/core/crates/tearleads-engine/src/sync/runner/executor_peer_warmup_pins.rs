@@ -1,7 +1,6 @@
 //! Identity-pin resolution, root-signer warming, and refusal recording helpers
 //! for [`super::PeerChainWarmupStep`].
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_org_observed_identity_pin,
@@ -16,6 +15,7 @@ use crate::sync::auth::{ExpectedUserIdentityFingerprints, verify_user_identity_r
 use crate::sync::device_chain_step::PinScope;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::named_identity::root_signers;
+use crate::sync::runner::parse::UnverifiedPeerIdentityResponseWire;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::step_projection_checkpoints::{
     KeyingIncidentSubject, record_keying_security_incident,
@@ -90,15 +90,16 @@ pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     organization_id: Option<&str>,
     user_id: &str,
-    response: &Value,
+    response: UnverifiedPeerIdentityResponseWire<'_>,
     captured_pins: Option<&TapeCapturedTransparency>,
     defer_pin: bool,
 ) -> Result<PeerIdentityTransparencyOutcome, SyncError> {
     let (origin, now_iso) = (deps.env.api_origin, deps.env.now_iso);
+    let raw_response = response.as_value();
     let (pin, verified_pop) = verify_user_identity_response_with_pop(
         origin,
         user_id,
-        UserIdentityResponseWire::from_wire(response),
+        UserIdentityResponseWire::from_wire(raw_response),
         IdentityPinProvenance::Observed,
         now_iso,
         ExpectedUserIdentityFingerprints::default(),
@@ -119,7 +120,7 @@ pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
             captured,
             deps.exec.transparency_tape_mut(),
             &check,
-            TransparencyResponseWire::from_response(response),
+            TransparencyResponseWire::from_response(raw_response),
             |tx| {
                 if defer_pin {
                     Ok(None)

@@ -114,11 +114,10 @@ pub(in crate::sync) fn build_raw_pull_frontier(
     document_id: &str,
     doc_head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<DocumentPullFrontier, SyncError> {
-    let doc_projection = doc_head.as_projection();
-    let (expected_ls, expected_th) = pull_frontier_expectations(doc_projection)?;
+    let (expected_ls, expected_th) = pull_frontier_expectations(doc_head)?;
     Ok(DocumentPullFrontier {
         document_id: document_id.to_owned(),
-        content_key_epoch: read_bundle_epoch(doc_projection)?,
+        content_key_epoch: read_bundle_epoch(doc_head)?,
         expected_link_set_manifest_hash: expected_ls,
         expected_target_hash: expected_th,
         local_version_vector: None,
@@ -232,8 +231,10 @@ pub(in crate::sync) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
     let auths = build_document_write_authorizations_for_updates(
-        doc_projection,
-        &page.response.content_key_bundles,
+        VerifiedDocumentHeadRef::from_verified(doc_projection),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(
+            &page.response.content_key_bundles,
+        ),
         &page.response.updates,
         deps.exec.group_policies(),
     )?;

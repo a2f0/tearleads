@@ -16,6 +16,7 @@ use tearleads_engine::seed::verify::{
     verify_document_attachments_online_with_resolver,
 };
 use tearleads_engine::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
+use tearleads_engine::sync::executor::VerifiedDocumentHeadRef;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
@@ -110,6 +111,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         .signers_for_org(Some(&run.account.author.organization_id));
     let (db, blobs) = run.store.split_mut();
     let executor = &run.account.sync.executor;
+    let doc_head = VerifiedDocumentHeadRef::from_verified(projection);
     let verified_bytes = verify_document_attachments_online_with_resolver(
         db,
         blobs,
@@ -121,7 +123,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         &fixture.document.key,
         &attachments_to_verify,
         doc_auth,
-        |manifest_hash| executor.attachment_document_authorization(projection, manifest_hash),
+        |manifest_hash| executor.attachment_document_authorization(doc_head, manifest_hash),
         signers.as_ref(),
         &keks_flat,
         run.now_iso,

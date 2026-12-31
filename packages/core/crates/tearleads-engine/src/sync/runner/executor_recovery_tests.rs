@@ -417,8 +417,8 @@ fn historical_authorization_builder_verifies_and_rejects_tampered_target_hash() 
     };
 
     let valid = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
         &[make_update(&expected_target_hash)],
         &StringMap::new(),
     )
@@ -428,8 +428,8 @@ fn historical_authorization_builder_verifies_and_rejects_tampered_target_hash() 
     assert!(valid.get(&hist_key).unwrap().historical);
 
     let tampered = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
         &[make_update(&"f".repeat(64))],
         &StringMap::new(),
     )

@@ -28,11 +28,12 @@ use super::purge_limits::has_room;
 use super::wire_types::{
     is_already_purged_or_missing_doc_error, is_impossible_unlink_error, keeps_one_item,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
 use crate::sync::runner::executor_doc_purge::{
-    submit_and_commit_document_purge, sync_document_links,
+    DocumentPurgeSubmitSpec, submit_and_commit_document_purge, sync_document_links,
 };
 
 enum DocPurgeDisposition {
@@ -70,24 +71,27 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let current_head = VerifiedDocumentHeadRef::from_verified(current);
     if links.outside.is_empty() && !shown.is_elsewhere {
         return match submit_and_commit_document_purge(
             exec,
             storage,
             client,
             rng,
-            "documents",
-            local_id,
-            document_id,
-            current,
-            &shown.expected,
-            now_iso,
+            &DocumentPurgeSubmitSpec {
+                app_kind: "documents",
+                local_id,
+                document_id,
+                doc_projection: current_head,
+                expected: &shown.expected,
+                now_iso,
+            },
         )? {
             DocumentPurgeOutcome::Purged(_) => Ok(DocPurgeDisposition::Purged),
             DocumentPurgeOutcome::Kept => Ok(DocPurgeDisposition::Kept),
         };
     }
-    sync_document_links(storage, local_id, document_id, current, now_iso)?;
+    sync_document_links(storage, local_id, document_id, current_head, now_iso)?;
     Ok(if shown.is_signed_elsewhere_only(links) {
         DocPurgeDisposition::Unlinked
     } else {
@@ -151,16 +155,16 @@ where
             }
         };
         let note = HeldNote::new("documents", local_id, document_id);
-        if is_freed_before_purge(exec, storage, rng, client, note, &current, now_iso)? {
+        let doc_ref = VerifiedDocumentHeadRef::from_verified(&current);
+        if is_freed_before_purge(exec, storage, rng, client, note, doc_ref, now_iso)? {
             return Ok(DocPurgeDisposition::Kept);
         }
         // Again after every answer, since the user goes on working meanwhile.
         let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
             return Ok(DocPurgeDisposition::Gone);
         };
-        let links = shown
-            .expected
-            .split_links(&crate::sync::deletions::purge_parse::parse_doc_placement_view(&current)?);
+        let view = crate::sync::deletions::purge_parse::parse_doc_placement_view(&current)?;
+        let links = shown.expected.split_links(&view);
         if unlink_count > 0 {
             show_where_still_linked(
                 storage,

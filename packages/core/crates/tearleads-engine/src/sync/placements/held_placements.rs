@@ -48,7 +48,8 @@ pub(in crate::sync) use listing::{
     hold_listed_tombstones, show_listed_placement, shows_listed_head,
 };
 pub(in crate::sync) use parse::KNOWN_HOLDS;
-pub(crate) use parse::{VerifiedDocumentHeadRef, note_known_holds};
+pub use parse::VerifiedDocumentHeadRef;
+pub(crate) use parse::note_known_holds;
 pub use places::asks_when_opened;
 pub(in crate::sync) use settle::{
     cached_head_for_sync, decide_places_by_head, forget_deleted_note, is_held_head_current,

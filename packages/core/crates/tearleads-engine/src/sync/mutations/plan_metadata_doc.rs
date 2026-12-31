@@ -181,21 +181,19 @@ fn assemble_metadata_plan(
         &manifest_bundle,
     )?)?;
     let envelope_json = parts.envelope.to_json();
+    let content_key_bundle = crate::sync::runner::parse::build_initial_content_key_bundle_json(
+        &parts.commitment,
+        &parts.derived.manifest_hash,
+        &parts.signed_bundle.signed_bundle,
+        &parts.target_hash,
+        &envelope_json,
+    );
     let request = crate::json_obj! {
         "body": parts.body,
         "event": parts.signed.event,
         "expectedManifestHash": &parts.derived.manifest_hash,
         "targetContainerPathRefs": parts.target_path_refs,
-        "contentKeyBundle": crate::json_obj! {
-            "contentKeyCommitment": parts.commitment,
-            "contentKeyEpoch": 1,
-            "linkSetManifestHash": &parts.derived.manifest_hash,
-            "predecessorBridge": Value::Null,
-            "sealedKeyring": Value::Null,
-            "signedBundle": parts.signed_bundle.signed_bundle,
-            "targetHash": &parts.target_hash,
-            "targets": crate::json_arr![envelope_json],
-        },
+        "contentKeyBundle": content_key_bundle,
     };
     Ok(MetadataDocumentCreatePlan {
         document_id: parts.document_id,

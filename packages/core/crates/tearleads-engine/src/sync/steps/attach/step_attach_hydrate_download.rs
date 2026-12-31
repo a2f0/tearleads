@@ -313,7 +313,7 @@ pub(in crate::sync) fn persist_hydrated_attachment_slot<P: StepPorts>(
     ciphertext: &[u8],
 ) -> Result<Option<HydratedAttachmentDownload>, SyncError> {
     let doc_auth = crate::sync::runner::executor_authz::build_attachment_document_authorization(
-        doc_projection.as_projection(),
+        doc_projection,
         &binding.document_manifest_hash,
         deps.exec.group_policies(),
     )?;
@@ -403,7 +403,6 @@ pub(in crate::sync) fn verify_attachment_binding_with_held_people<P: StepPorts>(
     binding: &BlobAttachmentSummaryWire,
     mut held: HeldPeople,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    let projection = doc_projection.as_projection();
     let vouched = VouchedUsers::compared_for_document(
         doc_projection,
         organization_id,
@@ -411,7 +410,7 @@ pub(in crate::sync) fn verify_attachment_binding_with_held_people<P: StepPorts>(
         deps.exec.group_policies(),
     )?;
     let doc_auth = crate::sync::runner::executor_authz::build_attachment_document_authorization(
-        projection,
+        doc_projection,
         &binding.document_manifest_hash,
         deps.exec.group_policies(),
     )?;

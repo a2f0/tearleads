@@ -31,7 +31,9 @@ pub(in crate::sync) fn resolve_verified_container_write_access_level(
     user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<&'static str, SyncError> {
-    let path = extract_verified_container_path_json(ctr_proj)?;
+    let path = extract_verified_container_path_json(
+        crate::sync::runner::parse::VerifiedPathProjectionRef::from_verified(ctr_proj),
+    )?;
     let write = Some(ContainerAccessLevel::Write);
     let level = container_path_level(&path, user_id, Some("container"), write, group_policies)
         .map_err(|e| SyncError::Crypto(format!("container path write access refused: {e}")))?;
@@ -69,7 +71,10 @@ pub(in crate::sync) fn container_path_allows_admin(
     user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<bool, SyncError> {
-    let path = extract_verified_container_path_json(&crate::json_obj! { "path": path })?;
+    let wrapped = crate::json_obj! { "path": path };
+    let path = extract_verified_container_path_json(
+        crate::sync::runner::parse::VerifiedPathProjectionRef::from_verified(&wrapped),
+    )?;
     let label = Some("container");
     let level = container_path_level(&path, user_id, label, None, group_policies)?;
     Ok(level.as_deref() == Some("admin"))

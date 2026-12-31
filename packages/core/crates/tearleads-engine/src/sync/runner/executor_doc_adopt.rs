@@ -16,6 +16,7 @@ use crate::sync::crawl::containers_types::build_discovered_document_record;
 use crate::sync::crawl::containers_wire::ContainerDocumentSummaryWire;
 use crate::sync::crawl::listing_reads::owe_first_document_read;
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::held_placements::VerifiedDocumentHeadRef as DocHead;
 use crate::sync::placements::held_placements::shows_listed_head;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -184,7 +185,7 @@ where
         BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids } => (birth_linked_ids, true),
     };
     let (current_linked, access_epoch, access_hash) =
-        extract_adopted_manifest_meta(&doc_proj, container_id);
+        extract_adopted_manifest_meta(DocHead::from_verified(&doc_proj), container_id);
     if let Some(early) = resolve_existing_remote_conflict(
         storage,
         app_kind,

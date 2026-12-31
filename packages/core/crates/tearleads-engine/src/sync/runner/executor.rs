@@ -35,6 +35,7 @@ use crate::sync::runner::executor_doc_pull::resolve_document_peer_id_with_seed;
 pub use crate::sync::runner::executor_types::{
     CreatedDocumentResult, SignedAccessSideEffects, SyncExecutorStats, VerifiedContainerProjection,
 };
+pub use crate::sync::runner::parse::{VerifiedContainerProjectionRef, VerifiedDocumentHeadRef};
 use crate::sync::trust::device_chain::SyncedUserDeviceChain;
 use crate::sync::trust::people_with_newer_keys::{AskedPeople, KeptFolderKeys};
 pub use crate::sync::trust::people_with_newer_keys::{

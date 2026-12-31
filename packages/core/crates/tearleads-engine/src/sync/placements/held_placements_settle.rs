@@ -124,7 +124,7 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
         {
             return Ok(false);
         }
-        sync_document_access_metadata(tx, app_kind, local_id, document_id, projection, now_iso)?;
+        sync_document_access_metadata(tx, app_kind, local_id, document_id, head, now_iso)?;
         if app_kind == CONTAINER_METADATA_APP_KIND {
             return Ok(true);
         }

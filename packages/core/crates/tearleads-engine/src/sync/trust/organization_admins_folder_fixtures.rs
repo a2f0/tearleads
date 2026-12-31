@@ -416,11 +416,11 @@ impl Install {
             &mut authed_mock_client(&mut http, &CLOCK),
             &mut SplitMixRng(0xCE4),
             &mut HeldProjectionCitations::default(),
-            "documents",
-            "local-later",
-            FOLDER,
-            None,
-            SIGNED_AT,
+            crate::sync::runner::executor_doc_ops::CreateDocumentInContainerInput::for_test_doc(
+                "local-later",
+                FOLDER,
+                SIGNED_AT,
+            ),
         );
         let sent = http
             .requests
