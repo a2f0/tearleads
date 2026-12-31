@@ -8,7 +8,7 @@ use crate::cmd_account::{run_ls, run_orgs, run_whoami};
 use crate::cmd_backup::{BackupCommandOptions, BackupSourceMode, run_backup, run_restore};
 use crate::cmd_fs::run_fs;
 use crate::cmd_identity::{run_identities, run_login, run_logout, run_switch};
-use crate::cmd_keepass_export::run_export_keepass;
+use crate::cmd_keepass_export::{KeepassCommandArgs, run_export_keepass};
 use crate::cmd_keepass_restore::run_restore_keepass;
 use crate::cmd_matrix_secrets::{run_export_matrix_secrets, run_restore_matrix_secrets};
 use crate::cmd_register::run_register;
@@ -215,9 +215,11 @@ fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         } => run_restore_keepass(
             env,
             global,
-            &file,
-            name.as_deref(),
-            key_file.as_deref(),
+            &KeepassCommandArgs {
+                file: &file,
+                folder_name_override: name.as_deref(),
+                key_file_path: key_file.as_deref(),
+            },
             tracer,
             io,
         ),
@@ -228,9 +230,11 @@ fn dispatch_data_command<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         } => run_export_keepass(
             env,
             global,
-            &file,
-            name.as_deref(),
-            key_file.as_deref(),
+            &KeepassCommandArgs {
+                file: &file,
+                folder_name_override: name.as_deref(),
+                key_file_path: key_file.as_deref(),
+            },
             tracer,
             io,
         ),

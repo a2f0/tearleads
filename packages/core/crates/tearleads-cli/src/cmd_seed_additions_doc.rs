@@ -35,7 +35,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 
-use crate::cmd_seed_additions::{OrderedAuthorTasks, PendingMemberTask};
+use crate::cmd_seed_additions::{AdditionsCollector, OwnerAdditionsSession, PendingMemberTask};
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
@@ -52,22 +52,32 @@ fn why_unsent(store: &mut NativeAccountStore, local_id: &str) -> Result<String, 
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Authenticated member session ports for pulling and pushing one collaborative task.
+pub(crate) struct MemberSyncSession<
+    'a,
+    'b,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    pub(crate) session: &'a mut CliSyncSession,
+    pub(crate) store: &'a mut NativeAccountStore,
+    pub(crate) client: &'a mut SyncHttpClient<'b, H, K>,
+    pub(crate) rng: &'a mut R,
+}
+
 pub(crate) fn apply_one_member_task<
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 >(
-    session: &mut CliSyncSession,
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
-    rng: &mut R,
+    member: &mut MemberSyncSession<'_, '_, H, K, R>,
     member_user_id: &str,
     derived: &DerivedIdentity,
     task: &PendingMemberTask,
     now_iso: &str,
 ) -> Result<bool, CliError> {
+    let crypto = PureRustBulkCrypto;
     let (owner_local_id, document_id) = match task {
         PendingMemberTask::Note {
             local_id,
@@ -84,11 +94,11 @@ pub(crate) fn apply_one_member_task<
     // as a listing does. The owner's local id only names the rows of an addition.
     let local_id = document_id;
     if matches!(
-        session.pull_single_document(
-            store.db_mut(),
-            client,
+        member.session.pull_single_document(
+            member.store.db_mut(),
+            member.client,
             &crypto,
-            rng,
+            member.rng,
             local_id,
             document_id,
             now_iso,
@@ -98,12 +108,17 @@ pub(crate) fn apply_one_member_task<
         return Ok(false);
     }
 
-    let peer_id =
-        session
-            .executor
-            .peer_id_for_document(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
-    let recon =
-        reconstruct_document_from_storage(store.db_mut(), DOCUMENTS_APP_KIND, local_id, peer_id)?;
+    let peer_id = member.session.executor.peer_id_for_document(
+        member.store.db_mut(),
+        DOCUMENTS_APP_KIND,
+        local_id,
+    )?;
+    let recon = reconstruct_document_from_storage(
+        member.store.db_mut(),
+        DOCUMENTS_APP_KIND,
+        local_id,
+        peer_id,
+    )?;
     let before_vv = encode_version_vector(&recon.doc);
     let changed = match task {
         PendingMemberTask::Note { text, .. } => apply_note_addition_to_doc(&recon.doc, text)?,
@@ -133,11 +148,7 @@ pub(crate) fn apply_one_member_task<
         return Ok(false);
     }
     queue_and_push_member_delta(
-        session,
-        store,
-        client,
-        crypto,
-        rng,
+        member,
         local_id,
         document_id,
         &recon.doc,
@@ -147,26 +158,22 @@ pub(crate) fn apply_one_member_task<
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: RngPort + ?Sized>(
-    session: &mut CliSyncSession,
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
-    rng: &mut R,
+    member: &mut MemberSyncSession<'_, '_, H, K, R>,
     local_id: &str,
     document_id: &str,
     doc: &loro::LoroDoc,
     before_vv: &str,
     now_iso: &str,
 ) -> Result<(), CliError> {
+    let crypto = PureRustBulkCrypto;
     let delta_bytes =
         export_updates_since(doc, Some(before_vv)).map_err(|e| CliError::Runtime(e.to_string()))?;
     let meta =
         get_import_blob_metadata(&delta_bytes).map_err(|e| CliError::Runtime(e.to_string()))?;
-    let update_id = random_uuid_v4(rng)?;
+    let update_id = random_uuid_v4(member.rng)?;
     append_history_updates(
-        store.db_mut(),
+        member.store.db_mut(),
         &[DocumentHistoryUpdate {
             id: format!("local:{update_id}"),
             app_kind: DOCUMENTS_APP_KIND.to_owned(),
@@ -183,18 +190,19 @@ fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
             },
         }],
     )?;
-    let _ = session.sync_single_document(
-        store.db_mut(),
-        client,
+    let _ = member.session.sync_single_document(
+        member.store.db_mut(),
+        member.client,
         &crypto,
-        rng,
+        member.rng,
         local_id,
         document_id,
         now_iso,
     )?;
-    let remaining = list_queued_history_updates(store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
+    let remaining =
+        list_queued_history_updates(member.store.db_mut(), DOCUMENTS_APP_KIND, local_id)?;
     if !remaining.is_empty() {
-        let reason = why_unsent(store, local_id)?;
+        let reason = why_unsent(member.store, local_id)?;
         return Err(CliError::Runtime(format!(
             "member failed to settle update to {document_id} ({} queued remaining: {reason})",
             remaining.len()
@@ -206,16 +214,12 @@ fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
 /// Pulls remote updates for collaborative docs in unmoved seeded folders via the
 /// owner's open session so persistent-store reruns see existing member additions
 /// (and remote moves) without signing in each member again.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn refresh_owner_collaborative_docs<
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 >(
-    store: &mut NativeAccountStore,
-    owner_client: &mut SyncHttpClient<'_, H, K>,
-    owner_rng: &mut R,
-    owner_sync: &mut CliSyncSession,
+    owner: &mut OwnerAdditionsSession<'_, '_, H, K, R>,
     targets: &BTreeMap<String, (String, String)>,
     now_iso: &str,
     tracer: &Tracer,
@@ -228,11 +232,11 @@ pub(crate) fn refresh_owner_collaborative_docs<
         .map(|(doc_id, (_, local_id))| (local_id.clone(), doc_id.clone()))
         .collect();
     let crypto = PureRustBulkCrypto;
-    let _ = owner_sync.sync_documents_batch(
-        store,
-        owner_client,
+    let _ = owner.sync.sync_documents_batch(
+        owner.store,
+        owner.client,
         &crypto,
-        owner_rng,
+        owner.rng,
         &pairs,
         DocumentBatchSyncOptions {
             attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
@@ -246,38 +250,30 @@ pub(crate) fn refresh_owner_collaborative_docs<
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
     owner_db: &mut S,
-    own_peer_id: PeerID,
-    owner_root_id: &str,
     folder_id: &str,
-    owner_signing_sk: &[u8],
-    dataset_sha256: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     files: &[ContinuityFolderFile],
-    out: &mut OrderedAuthorTasks,
-    moved_docs: &mut usize,
+    collector: &mut AdditionsCollector<'_>,
 ) -> Result<(), CliError> {
     for file in files {
         if file.additions.is_empty() {
             continue;
         }
         let local_id = seed_local_id(
-            owner_signing_sk,
-            owner_root_id,
-            dataset_sha256,
+            collector.owner_signing_sk,
+            collector.owner_root_id,
+            collector.dataset_sha256,
             &file.document.key,
         )?;
         let doc_id = derive_stable_document_id(&local_id);
         let Some(doc) = load_owner_doc_in_folder(
             owner_db,
-            own_peer_id,
+            collector.own_peer_id,
             &local_id,
             &doc_id,
             folder_id,
-            moved_docs,
+            collector.moved_docs,
         )?
         else {
             continue;
@@ -300,8 +296,8 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
                 &file.document.kind,
                 add,
                 &doc_id,
-                reference_date,
-                resolve_assignee,
+                collector.reference_date,
+                collector.resolve_assignee,
             )?);
         }
         let resolved_adds: Vec<SeedFileAddition> =
@@ -326,7 +322,7 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
                         r_idx,
                         row_ids.get(r_idx).and_then(Option::as_deref),
                         &relative_row_keys,
-                        owner_signing_sk,
+                        collector.owner_signing_sk,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -341,7 +337,7 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
             )
             .is_some()
             {
-                out.push(
+                collector.out.push(
                     &add.author,
                     PendingMemberTask::File {
                         local_id: local_id.clone(),
@@ -359,36 +355,30 @@ pub(crate) fn collect_folder_file_additions<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
     owner_db: &mut S,
-    own_peer_id: PeerID,
-    owner_root_id: &str,
     folder_id: &str,
-    owner_signing_sk: &[u8],
-    dataset_sha256: &str,
     calendars: &[ContinuityFolderCalendar],
-    out: &mut OrderedAuthorTasks,
-    moved_docs: &mut usize,
+    collector: &mut AdditionsCollector<'_>,
 ) -> Result<(), CliError> {
     for cal in calendars {
         if cal.additions.is_empty() {
             continue;
         }
         let local_id = seed_local_id(
-            owner_signing_sk,
-            owner_root_id,
-            dataset_sha256,
+            collector.owner_signing_sk,
+            collector.owner_root_id,
+            collector.dataset_sha256,
             &cal.document.key,
         )?;
         let doc_id = derive_stable_document_id(&local_id);
         let Some(doc) = load_owner_doc_in_folder(
             owner_db,
-            own_peer_id,
+            collector.own_peer_id,
             &local_id,
             &doc_id,
             folder_id,
-            moved_docs,
+            collector.moved_docs,
         )?
         else {
             continue;
@@ -419,7 +409,7 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
                         r_idx,
                         None,
                         &relative_row_keys,
-                        owner_signing_sk,
+                        collector.owner_signing_sk,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -434,7 +424,7 @@ pub(crate) fn collect_folder_calendar_additions<S: StoragePort + ?Sized>(
             )
             .is_some()
             {
-                out.push(
+                collector.out.push(
                     &add.author,
                     PendingMemberTask::File {
                         local_id: local_id.clone(),
