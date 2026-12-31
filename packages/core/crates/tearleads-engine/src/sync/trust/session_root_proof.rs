@@ -104,7 +104,35 @@ pub fn verify_personal_root_proof(
     }
     let event: Value = serde_json::from_str(&proof.event_json).ok()?;
     let body: Value = serde_json::from_str(&proof.body_json).ok()?;
-    if !matches_personal_root_event(&event, proof, &root_fp) || !matches_personal_root_body(&body) {
+    let event_obj = event.as_object()?;
+    let body_obj = body.as_object()?;
+    let parsed_event = PersonalRootCreateEvent {
+        signer_device_id: event_obj.get("signerDeviceId").and_then(Value::as_str)?,
+        event_type: event_obj.get("eventType").and_then(Value::as_str),
+        object_kind: event_obj.get("objectKind").and_then(Value::as_str),
+        object_id: event_obj.get("objectId").and_then(Value::as_str),
+        organization_id: event_obj.get("organizationId").and_then(Value::as_str),
+        has_previous_manifest_hash: event_obj
+            .get("previousManifestHash")
+            .is_some_and(|v| !v.is_null()),
+        signer_user_id: event_obj.get("signerUserId").and_then(Value::as_str),
+        signer_key_fingerprint: event_obj
+            .get("signerKeyFingerprint")
+            .and_then(Value::as_str),
+    };
+    let parsed_body = PersonalRootCreateBody {
+        event_type: body_obj.get("eventType").and_then(Value::as_str),
+        has_parent_container_id: body_obj
+            .get("parentContainerId")
+            .is_some_and(|v| !v.is_null()),
+        has_parent_manifest_hash: body_obj
+            .get("parentManifestHash")
+            .is_some_and(|v| !v.is_null()),
+        has_system_slot: body_obj.get("systemSlot").is_some_and(|v| !v.is_null()),
+    };
+    if !matches_personal_root_event(&parsed_event, proof, &root_fp)
+        || !matches_personal_root_body(&parsed_body)
+    {
         return None;
     }
     let ev_art = artifact_from_json(&event).ok()?;
@@ -128,32 +156,49 @@ pub fn verify_personal_root_proof(
     Some(proof.signer_user_id.clone())
 }
 
-fn matches_personal_root_event(event: &Value, proof: &PersonalRootProof, root_fp: &str) -> bool {
-    let is_null_or_absent = |field: &str| event.get(field).is_none_or(Value::is_null);
-    let Some(device_id) = event.get("signerDeviceId").and_then(Value::as_str) else {
-        return false;
-    };
-    let root_device_ok = parse_artifact_signer(device_id) == ArtifactSigner::Root
-        && device_id
+struct PersonalRootCreateEvent<'a> {
+    signer_device_id: &'a str,
+    event_type: Option<&'a str>,
+    object_kind: Option<&'a str>,
+    object_id: Option<&'a str>,
+    organization_id: Option<&'a str>,
+    has_previous_manifest_hash: bool,
+    signer_user_id: Option<&'a str>,
+    signer_key_fingerprint: Option<&'a str>,
+}
+
+struct PersonalRootCreateBody<'a> {
+    event_type: Option<&'a str>,
+    has_parent_container_id: bool,
+    has_parent_manifest_hash: bool,
+    has_system_slot: bool,
+}
+
+fn matches_personal_root_event(
+    event: &PersonalRootCreateEvent<'_>,
+    proof: &PersonalRootProof,
+    root_fp: &str,
+) -> bool {
+    let root_device_ok = parse_artifact_signer(event.signer_device_id) == ArtifactSigner::Root
+        && event
+            .signer_device_id
             .strip_prefix("signing-key:")
             .is_none_or(|suffix| suffix == root_fp);
     root_device_ok
-        && event.get("eventType").and_then(Value::as_str) == Some("container.create")
-        && event.get("objectKind").and_then(Value::as_str) == Some("container")
-        && event.get("objectId").and_then(Value::as_str) == Some(proof.container_id.as_str())
-        && event.get("organizationId").and_then(Value::as_str)
-            == Some(proof.organization_id.as_str())
-        && is_null_or_absent("previousManifestHash")
-        && event.get("signerUserId").and_then(Value::as_str) == Some(proof.signer_user_id.as_str())
-        && event.get("signerKeyFingerprint").and_then(Value::as_str) == Some(root_fp)
+        && event.event_type == Some("container.create")
+        && event.object_kind == Some("container")
+        && event.object_id == Some(proof.container_id.as_str())
+        && event.organization_id == Some(proof.organization_id.as_str())
+        && !event.has_previous_manifest_hash
+        && event.signer_user_id == Some(proof.signer_user_id.as_str())
+        && event.signer_key_fingerprint == Some(root_fp)
 }
 
-fn matches_personal_root_body(body: &Value) -> bool {
-    let is_null_or_absent = |field: &str| body.get(field).is_none_or(Value::is_null);
-    body.get("eventType").and_then(Value::as_str) == Some("container.create")
-        && is_null_or_absent("parentContainerId")
-        && is_null_or_absent("parentManifestHash")
-        && is_null_or_absent("systemSlot")
+fn matches_personal_root_body(body: &PersonalRootCreateBody<'_>) -> bool {
+    body.event_type == Some("container.create")
+        && !body.has_parent_container_id
+        && !body.has_parent_manifest_hash
+        && !body.has_system_slot
 }
 
 /// Checks whether `(organization_id, container_id)` has a non-superseded

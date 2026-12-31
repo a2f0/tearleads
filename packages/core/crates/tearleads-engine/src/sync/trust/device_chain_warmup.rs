@@ -50,13 +50,26 @@ where
     warm_missing_projection_device_signers_for_org(
         storage,
         client,
-        org_id,
+        ProjectionSignerWarmup {
+            organization_id: org_id,
+            only,
+            now_iso,
+        },
         projections,
-        only,
         signers,
         None,
-        now_iso,
     )
+}
+
+/// Scope and timestamp for [`warm_missing_projection_device_signers_for_org`].
+#[derive(Debug, Clone, Copy)]
+pub struct ProjectionSignerWarmup<'a> {
+    /// Optional organization scope for organization-observed identity pins.
+    pub organization_id: Option<&'a str>,
+    /// Optional allow-list restricting which users' device chains are warmed.
+    pub only: Option<&'a StringSet>,
+    /// Current ISO-8601 wall-clock timestamp.
+    pub now_iso: &'a str,
 }
 
 /// One warmed peer device chain alongside its optional organization pin scope
@@ -64,22 +77,19 @@ where
 pub(crate) type WarmedScopedChain = (Option<String>, Vec<u8>, SyncedUserDeviceChain);
 
 /// Like [`warm_missing_projection_device_signers`], honoring organization-scoped
-/// observed pins for `organization_id` and recording each warmed chain's scope
+/// observed pins for `scope.organization_id` and recording each warmed chain's scope
 /// (`None` for a global pin, `Some(organization_id)` for an org-observed pin) in
 /// `warmed_chains` when supplied.
 ///
 /// # Errors
 /// As for [`warm_missing_projection_device_signers`].
-#[allow(clippy::too_many_arguments)]
 pub fn warm_missing_projection_device_signers_for_org<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    organization_id: Option<&str>,
+    scope: ProjectionSignerWarmup<'_>,
     projections: &[&Value],
-    only: Option<&StringSet>,
     signers: &mut WriterKeyMap,
     mut warmed_chains: Option<&mut Vec<WarmedScopedChain>>,
-    now_iso: &str,
 ) -> Result<(), SyncError>
 where
     S: StoragePort + ?Sized,
@@ -90,13 +100,13 @@ where
     for proj in projections {
         missing.extend(collect_missing_projection_device_chain_users(proj, signers));
     }
-    if let Some(trusted) = only {
+    if let Some(trusted) = scope.only {
         missing.retain(|user_id| trusted.contains(user_id));
     }
     if missing.is_empty() {
         return Ok(());
     }
-    let org_id = organization_id.filter(|id| !id.is_empty());
+    let org_id = scope.organization_id.filter(|id| !id.is_empty());
     let mut scratch_histories = StringMap::new();
     for uid in missing {
         let (pin, scope_org) =
@@ -122,7 +132,7 @@ where
                 root_signing_public_key: &root_sig,
                 root_recovery_public_key: &root_rec,
                 starting_chain: None,
-                now_iso,
+                now_iso: scope.now_iso,
             },
         ) {
             Ok(synced) => synced,

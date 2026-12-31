@@ -19,10 +19,12 @@ use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{create_document_with_peer_id, export_all_updates};
 use crate::sync::SyncError;
-use crate::sync::coordinator::{SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor};
+use crate::sync::coordinator::{
+    AttachmentSyncTarget, DocumentSyncTarget, SyncEngine, SyncEngineConfig, SyncEngineDeps,
+    SyncLaneExecutor, SyncLanePorts,
+};
 use crate::sync::coordinator_lanes::{SyncLaneKind, SyncLaneScheduler};
-use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
-use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::http::{LoginWsTicket, SessionContext};
 use crate::test_support::{
     FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container, seed_document_stub,
 };
@@ -44,17 +46,10 @@ where
 {
     fn sync_document(
         &mut self,
-        _storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        _app_kind: &str,
-        _local_id: &str,
-        document_id: &str,
-        _now_iso: &str,
+        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        if self.fail_doc_id.as_deref() == Some(document_id) {
+        if self.fail_doc_id.as_deref() == Some(target.document_id.as_str()) {
             return Err(SyncError::http_status(
                 400,
                 Some("bad_request".to_owned()),
@@ -63,23 +58,19 @@ where
                 None,
             ));
         }
-        self.synced_docs.push(document_id.to_owned());
+        self.synced_docs
+            .push(target.document_id.as_str().to_owned());
         Ok(())
     }
 
     fn sync_attachments(
         &mut self,
-        _storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
+        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         _blob_store: &mut B,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        _local_id: &str,
-        document_id: &str,
-        _now_iso: &str,
+        target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        self.synced_attachments.push(document_id.to_owned());
+        self.synced_attachments
+            .push(target.document_id.as_str().to_owned());
         Ok(())
     }
 }

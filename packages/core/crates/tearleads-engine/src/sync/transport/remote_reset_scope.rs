@@ -107,6 +107,16 @@ pub(in crate::sync) struct PurgeReplacementIdMaps {
     pub(in crate::sync) document_recovery_ids: StringMap<String>,
 }
 
+/// Shared snapshot, replacement-ID maps, and wall-clock timestamp threaded
+/// across remote-reset document/container rebind and republish steps.
+pub(in crate::sync) struct ResetExecutionContext<'a> {
+    pub(in crate::sync) snapshot: &'a RemoteSyncStateSnapshot,
+    pub(in crate::sync) replacement_ids: Option<&'a PurgeReplacementIdMaps>,
+    pub(in crate::sync) existing_container_ids: Option<&'a StringSet>,
+    pub(in crate::sync) doc_targets: Option<&'a StringMap<String>>,
+    pub(in crate::sync) now_iso: &'a str,
+}
+
 pub(in crate::sync) fn col_text(row: &SqlRow, col: &str) -> Option<String> {
     match row.columns.get(col) {
         Some(SqlValue::Text(s)) => Some(s.clone()),
