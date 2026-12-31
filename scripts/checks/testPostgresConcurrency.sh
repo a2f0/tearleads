@@ -51,13 +51,13 @@ fi
 # itself only runs the multi-connection concurrency tests.
 cd packages/api
 exec bun test \
-  src/routes/documents/primaryOnlyConsistency.pg.test.ts \
-  src/routes/documents/primaryOnlySync.pg.test.ts \
-  src/routes/documents/primaryOnlySeeds.pg.test.ts \
-  src/routes/documents/primaryOnlyBlobSync.pg.test.ts \
-  src/routes/documents/primaryOnlyPagination.pg.test.ts \
-  src/routes/documents/primaryOnlyReaders.pg.test.ts \
-  src/routes/documents/primaryOnlyFallback.pg.test.ts \
+  src/routes/documents/primary/primaryOnlyConsistency.pg.test.ts \
+  src/routes/documents/primary/primaryOnlySync.pg.test.ts \
+  src/routes/documents/primary/primaryOnlySeeds.pg.test.ts \
+  src/routes/documents/primary/primaryOnlyBlobSync.pg.test.ts \
+  src/routes/documents/primary/primaryOnlyPagination.pg.test.ts \
+  src/routes/documents/primary/primaryOnlyReaders.pg.test.ts \
+  src/routes/documents/primary/primaryOnlyFallback.pg.test.ts \
   src/worker/workerRuntime.pg.test.ts \
   src/worker/workerRuntime.interest.pg.test.ts \
   src/worker/workerRuntime.hibernation.pg.test.ts \
@@ -76,23 +76,23 @@ exec bun test \
   src/routes/principals/principalHistoryProcessRecovery.test.ts \
   src/routes/documents/accessMutationConcurrency.pg.test.ts \
   src/routes/documents/deleteCreateConcurrency.pg.test.ts \
-  src/routes/documents/linkBlobRewrapConcurrency.pg.test.ts \
-  src/routes/documents/linkDeleteConcurrency.pg.test.ts \
-  src/routes/documents/lockedHeadConcurrency.pg.test.ts \
+  src/routes/documents/links/linkBlobRewrapConcurrency.pg.test.ts \
+  src/routes/documents/links/linkDeleteConcurrency.pg.test.ts \
+  src/routes/documents/heads/lockedHeadConcurrency.pg.test.ts \
   src/routes/documents/metadataDeleteCreateConcurrency.pg.test.ts \
   src/routes/documents/deletedContainerReferences.test.ts \
-  src/routes/documents/grantSyncConcurrency.pg.test.ts \
-  src/routes/documents/groupRotationSyncConcurrency.pg.test.ts \
-  src/routes/documents/lostAcknowledgmentConcurrency.pg.test.ts \
-  src/routes/documents/purgeSyncConcurrency.pg.test.ts \
-  src/routes/documents/unlinkSyncConcurrency.pg.test.ts \
-  src/routes/documents/syncPaginationConcurrency.pg.test.ts \
-  src/routes/documents/queryDocumentPullsConcurrency.pg.test.ts \
-  src/routes/documents/syncProcessedThroughRace.pg.test.ts \
-  src/routes/documents/syncProcessedThrough.test.ts \
-  src/routes/documents/syncPagination.test.ts \
-  src/routes/documents/syncMinLsnGuards.test.ts \
-  src/routes/documents/syncConcurrency.pg.test.ts \
+  src/routes/documents/sync/grantSyncConcurrency.pg.test.ts \
+  src/routes/documents/sync/groupRotationSyncConcurrency.pg.test.ts \
+  src/routes/documents/sync/lostAcknowledgmentConcurrency.pg.test.ts \
+  src/routes/documents/purge/purgeSyncConcurrency.pg.test.ts \
+  src/routes/documents/links/unlinkSyncConcurrency.pg.test.ts \
+  src/routes/documents/sync/syncPaginationConcurrency.pg.test.ts \
+  src/routes/documents/sync/queryDocumentPullsConcurrency.pg.test.ts \
+  src/routes/documents/sync/syncProcessedThroughRace.pg.test.ts \
+  src/routes/documents/sync/syncProcessedThrough.test.ts \
+  src/routes/documents/sync/syncPagination.test.ts \
+  src/routes/documents/sync/syncMinLsnGuards.test.ts \
+  src/routes/documents/sync/syncConcurrency.pg.test.ts \
   src/services/blobs/bindDocumentSyncLockOrder.pg.test.ts \
   src/services/blobs/bindDocumentVersionRace.pg.test.ts \
   src/services/blobs/multipartStageCleanup.pg.test.ts \
@@ -125,6 +125,6 @@ exec bun test \
   src/workflows/organizations/organizationProfileUnlinkRace.pg.test.ts \
   src/workflows/organizations/rosterProfilePurgeRace.pg.test.ts \
   src/workflows/organizations/rosterProfileUnlinkRace.pg.test.ts \
-  src/workflows/principals/principalHistoryConcurrency.pg.test.ts \
-  src/workflows/principals/principalHistoryPrefetch.test.ts \
+  src/workflows/principals/history/principalHistoryConcurrency.pg.test.ts \
+  src/workflows/principals/history/principalHistoryPrefetch.test.ts \
   src/workflows/containers/deleteContainerTimestamp.pg.test.ts

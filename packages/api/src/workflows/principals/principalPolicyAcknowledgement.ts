@@ -3,7 +3,7 @@ import type {
   PrincipalPolicyMutationResponse,
 } from "@tearleads/validators/response";
 import type { StoredPrincipalState } from "../../access/read/principalStateStore";
-import { principalHistoryHead } from "./principalHistoryRecords";
+import { principalHistoryHead } from "./history/principalHistoryRecords";
 
 /**
  * Acknowledge a stored state by its head. The author already holds every signed

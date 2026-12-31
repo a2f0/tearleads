@@ -8,7 +8,7 @@ import {
 import {
   OrganizationBillingStatusSchema,
   OrganizationBillingSubscriptionSourceSchema,
-} from "../organizationBilling";
+} from "../billing/organizationBilling";
 import { SESSION_ERROR_CODES } from "./sessionFailure";
 
 export const ACCOUNT_DELETE_ERROR_CODES = {

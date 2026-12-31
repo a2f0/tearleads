@@ -21,7 +21,7 @@ import {
 import {
   isListContainerDocumentLanesResponse,
   ListContainerDocumentLanesResponseSchema,
-} from "../response/containerDocumentLanes";
+} from "../response/containers/containerDocumentLanes";
 import { loosePlainObject } from "../schema";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { MAX_CONTAINER_KEY_EPOCH } from "../util";

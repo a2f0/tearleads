@@ -14,7 +14,7 @@ import {
   storeVerifiedPrincipalStateInTransaction,
 } from "../../src/access/write/principalStateStore";
 import { parseOrganizationAuthorityDescriptor } from "../../src/workflows/organizations/organizationAuthorityDescriptor";
-import { storeVerifiedPrincipalDirectoryBindings } from "../../src/workflows/principals/storeVerifiedPrincipalDirectoryBindings";
+import { storeVerifiedPrincipalDirectoryBindings } from "../../src/workflows/principals/projection/storeVerifiedPrincipalDirectoryBindings";
 import {
   type FixtureProjectionMember,
   registeredProjection,

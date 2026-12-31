@@ -1,7 +1,7 @@
 import type { PrincipalMemberEnvelopesQuery } from "@tearleads/validators/operation";
 import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type { CurrentPrincipalMemberEnvelopesResponse } from "@tearleads/validators/response";
-import { runReadPrincipalMemberEnvelopesWorkflow } from "../../workflows/principals/readPrincipalMemberEnvelopes";
+import { runReadPrincipalMemberEnvelopesWorkflow } from "../../workflows/principals/reads/readPrincipalMemberEnvelopes";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolvePrincipalPolicyTransparencyProof } from "../transparency/proofAttachment";
 

@@ -17,7 +17,7 @@ import {
   lockGroupReferenceExclusiveInTransaction,
   sortGroupReferenceIds,
 } from "./groupReferenceLock";
-import { runPrincipalHistoryTransaction } from "./principalHistoryTransaction";
+import { runPrincipalHistoryTransaction } from "./history/principalHistoryTransaction";
 import {
   lockOrganizationGroupMutationInTransaction,
   lockPrincipalMutationInTransaction,

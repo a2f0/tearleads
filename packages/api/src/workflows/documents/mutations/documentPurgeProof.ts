@@ -20,9 +20,9 @@ import {
   ContainerWriterProjectionError,
   createContainerWriterProjectionContext,
 } from "../../containers/writerProjection";
-import { runPrincipalHistoryTransaction } from "../../principals/principalHistoryTransaction";
-import { loadPrincipalPolicySelections } from "../../principals/principalPolicySelections";
-import { loadPurgePolicyEvidence } from "../../principals/purgePolicyEvidence";
+import { runPrincipalHistoryTransaction } from "../../principals/history/principalHistoryTransaction";
+import { loadPurgePolicyEvidence } from "../../principals/projection/purgePolicyEvidence";
+import { loadPrincipalPolicySelections } from "../../principals/reads/principalPolicySelections";
 import {
   StoredDocumentManifestError,
   verifyStoredDocumentManifest,

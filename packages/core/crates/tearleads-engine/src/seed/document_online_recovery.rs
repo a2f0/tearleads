@@ -97,6 +97,7 @@ pub(super) fn recover_409_online_document<S, H, K, C, R>(
     founding_check: &FoundingContentCheck<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
     now_iso: &str,
 ) -> Result<RecoveredOnlineDocument, SeedError>
 where
@@ -106,16 +107,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut warmed = None;
     let doc_projection = fetch_document_projection_warming_into(
         lane.storage,
         lane.client,
         lane.held_citations,
         target.document_id,
         mutation_ctx,
-        &mut warmed,
+        warmed_signers,
     )?;
-    let effective_ctx = with_warmed_signers(mutation_ctx, warmed.as_ref());
+    let effective_ctx = with_warmed_signers(mutation_ctx, warmed_signers.as_ref());
     let (manifest_hash, linked_container_ids) =
         extract_verified_doc_manifest_meta(&doc_projection, target.organization_id)?;
     let manifest_epoch = ManifestEpoch::of_projection(&doc_projection)?;

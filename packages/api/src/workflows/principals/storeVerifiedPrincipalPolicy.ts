@@ -16,14 +16,14 @@ import {
   enqueuePrincipalPolicyTransparencyLeaf,
   resolveActiveTransparencyLogId,
 } from "../transparency/activeLog";
+import { getVerifiedPrincipalHistory } from "./history/getVerifiedPrincipalHistory";
+import { withPrincipalHistorySuccessorStep } from "./history/principalHistoryExecution";
+import { assertPrincipalIdentityBundles } from "./principalIdentityBundles";
+import { storeVerifiedPrincipalDirectoryBindings } from "./projection/storeVerifiedPrincipalDirectoryBindings";
 import {
   getVerifiedPrincipalPolicyForStateWithExecutor,
   verifyStoredPrincipalPolicyForStateWithExecutor,
-} from "./getCurrentPrincipalPolicy";
-import { getVerifiedPrincipalHistory } from "./getVerifiedPrincipalHistory";
-import { withPrincipalHistorySuccessorStep } from "./principalHistoryExecution";
-import { assertPrincipalIdentityBundles } from "./principalIdentityBundles";
-import { storeVerifiedPrincipalDirectoryBindings } from "./storeVerifiedPrincipalDirectoryBindings";
+} from "./reads/getCurrentPrincipalPolicy";
 
 async function verifyStrictAdminsAuthority(
   tx: DatabaseTransaction,

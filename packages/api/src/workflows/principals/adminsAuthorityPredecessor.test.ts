@@ -10,13 +10,13 @@ import { getCurrentPrincipalState } from "../../access/read/principalStateStore"
 import {
   preparePrincipalHistory,
   principalHistoryPreparationBudget,
-} from "./preparePrincipalHistory";
-import { withBoundedPrincipalHistory } from "./principalHistoryExecution";
-import { PrincipalHistoryPreparationRequired } from "./principalHistoryPreparationRequest";
+} from "./history/preparePrincipalHistory";
+import { withBoundedPrincipalHistory } from "./history/principalHistoryExecution";
+import { PrincipalHistoryPreparationRequired } from "./history/principalHistoryPreparationRequest";
 import {
   PrincipalHistoryContinuation,
   runPrincipalHistoryTransaction,
-} from "./principalHistoryTransaction";
+} from "./history/principalHistoryTransaction";
 import { storeVerifiedPrincipalPolicyInTransaction } from "./storeVerifiedPrincipalPolicy";
 
 /** An Admins-shaped history whose strict authority prefix was never prepared. */

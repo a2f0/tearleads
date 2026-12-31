@@ -3,7 +3,7 @@ import {
   createContainerWriterProjectionResponse,
   createDocumentWriterProjectionResponse,
   jsonRoundTrip,
-} from "../operation/openApiTestFixtures";
+} from "../operation/openapi/openApiTestFixtures";
 import type { PrincipalStatePayloadResponse } from "./principalSnapshot";
 import type { ProjectionPolicyEvidenceResponse } from "./projectionPolicyEvidence";
 import {

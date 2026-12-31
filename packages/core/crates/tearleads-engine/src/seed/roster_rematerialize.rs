@@ -286,6 +286,7 @@ where
     let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
     let mut targets: Vec<(usize, String, String, VerifiedWriterProjection)> =
         Vec::with_capacity(commit.grants.len());
+    let mut warmed = None;
     for grant in commit.grants {
         let proj = current_container_projection(
             remat.storage,
@@ -294,6 +295,7 @@ where
             remat.container_projections,
             &grant.container_id,
             &verify_ctx,
+            &mut warmed,
         )?;
         let depth = proj.path_depth();
         targets.push((

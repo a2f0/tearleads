@@ -9,7 +9,7 @@ import {
   MAX_DOCUMENT_SYNC_REQUEST_BYTES,
   MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
 } from "../util/documentSyncLimits";
-import { isDocumentSyncRequest } from "./index";
+import { isDocumentSyncRequest } from ".";
 import {
   createDocumentContentKeyBundle,
   createDocumentContentKeyTarget,

@@ -23,7 +23,7 @@ import {
   uploadCarriedRekeyStageChunkOperation,
 } from "./carriedRekeyStages";
 import { operationRequestPath, operationRoutePath } from "./definition";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import { expectSessionContracts } from "./operationContract.testUtils";
 
 const stageId = "11111111-1111-4111-8111-111111111111";

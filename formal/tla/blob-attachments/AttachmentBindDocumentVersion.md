@@ -99,7 +99,7 @@ cover both interleavings and a bind queued behind an update's head lock, and
 refuses a bind and a detach behind an overclaim without a cursor or with one
 the document does not hold, still refuses an honest edit committed after the
 cursor, and accepts both once the cursor passes the overclaim. The
-[`falseSpanAttachment`](../../../packages/bob-and-alice/src/scenarios/falseSpanAttachment.test.ts)
+[`falseSpanAttachment`](../../../packages/bob-and-alice/src/scenarios/attribution/falseSpanAttachment.test.ts)
 scenario has a real reader void a real false-span update and then bind an
 attachment to the document. The Rust online seed regressions in
 [`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests_online_races.rs)

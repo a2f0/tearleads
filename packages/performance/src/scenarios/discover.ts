@@ -23,11 +23,12 @@ export async function discoverScenarios(
   root = bobAndAliceRoot,
 ): Promise<Scenario[]> {
   const dir = resolve(root, "src/scenarios");
-  const files = await readdir(dir);
+  const files = await readdir(dir, { recursive: true });
   const scenarios: Scenario[] = [];
-  for (const name of files) {
-    if (!/\.test\.ts$/u.test(name)) continue;
-    const file = `src/scenarios/${name}`;
+  for (const entry of files) {
+    const normalized = entry.replaceAll("\\", "/");
+    if (!/\.test\.ts$/u.test(normalized)) continue;
+    const file = `src/scenarios/${normalized}`;
     scenarios.push({ name: scenarioName(file), file });
   }
   if (scenarios.length === 0) {

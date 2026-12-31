@@ -9,7 +9,7 @@ import {
   type User,
   World,
 } from "../harness/world";
-import { committedLinks } from "./createRetryAfterPeerChange.testUtils";
+import { committedLinks } from "./creates/createRetryAfterPeerChange.testUtils";
 
 let world: World | null = null;
 afterEach(() => {

@@ -7,16 +7,16 @@ import { isElectrobunSentryTarget } from "../src/diagnostics/sentryTarget";
 import {
   hostedSentryEndpoint,
   type SentryUploadEndpoint,
-} from "./sentryCliUpload";
-import { desktopSentryCommit } from "./sentryReleaseSource";
+} from "./sentry/sentryCliUpload";
+import { desktopSentryCommit } from "./sentry/sentryReleaseSource";
 import {
   assertNoBunLaunchVariables,
   type Environment,
   prepareSourceMapUpload,
   readReleaseSecrets,
   uploadReleaseSourceMaps,
-} from "./sentryReleaseUpload";
-import { assertStagedSourceMaps } from "./sentrySourceMaps";
+} from "./sentry/sentryReleaseUpload";
+import { assertStagedSourceMaps } from "./sentry/sentrySourceMaps";
 
 // Linux Docker builds and Windows Actions builds have neither upload tokens
 // nor a Git checkout. The container stages the maps (withSentryReleaseEnv.ts, deferred),

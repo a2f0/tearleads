@@ -252,7 +252,7 @@ Clients **MUST** key retry, rebase, adoption, and deletion solely on exact HTTP
 status plus normative code (from
 [`documentSyncError.ts`](../../packages/validators/src/response/documentSyncError.ts)
 and
-[`documentMutationError.ts`](../../packages/validators/src/response/documentMutationError.ts));
+[`documentMutationError.ts`](../../packages/validators/src/response/documents/documentMutationError.ts));
 missing or unknown codes **MUST** fail closed as terminal errors (`TLP-04-R13`):
 
 | Status & Code | Meaning | Normative Client Action |

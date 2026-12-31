@@ -5,7 +5,7 @@ export {
   RevenueCatWebhookResponseSchema,
   type StripeWebhookResponse,
   StripeWebhookResponseSchema,
-} from "../billingWebhooks";
+} from "../billing/billingWebhooks";
 export {
   type BillingErrorResponse,
   BillingErrorResponseSchema,
@@ -23,7 +23,7 @@ export {
   OrganizationBillingSubscriptionSourceSchema,
   type PaymentRequiredErrorResponse,
   PaymentRequiredErrorResponseSchema,
-} from "../organizationBilling";
+} from "../billing/organizationBilling";
 export {
   isOrganizationBillingHistoryResponse,
   type OrganizationBillingHistoryCategory,
@@ -38,19 +38,19 @@ export {
   OrganizationBillingHistoryProviderSchema,
   type OrganizationBillingHistoryResponse,
   OrganizationBillingHistoryResponseSchema,
-} from "../organizationBillingHistory";
+} from "../billing/organizationBillingHistory";
 export {
   isOrganizationBillingManagementUrlResponse,
   type OrganizationBillingManagementUrlResponse,
   OrganizationBillingManagementUrlResponseSchema,
-} from "../organizationBillingManagementUrl";
+} from "../billing/organizationBillingManagementUrl";
 export {
   isOrganizationNativePurchaseEligibilityResponse,
   type OrganizationNativePurchaseEligibilityResponse,
   OrganizationNativePurchaseEligibilityResponseSchema,
   type OrganizationNativePurchaseIneligibilityReason,
   OrganizationNativePurchaseIneligibilityReasonSchema,
-} from "../organizationNativePurchaseEligibility";
+} from "../billing/organizationNativePurchaseEligibility";
 export {
   isStripeCancelResponse,
   isStripeCheckoutIntentResponse,
@@ -74,4 +74,4 @@ export {
   StripePlanChangeResponseSchema,
   type StripeSyncOptionResponse,
   StripeSyncOptionResponseSchema,
-} from "../stripeCheckout";
+} from "../billing/stripeCheckout";

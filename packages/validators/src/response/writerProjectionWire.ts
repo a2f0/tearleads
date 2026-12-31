@@ -10,7 +10,7 @@ import {
   type ContainerKeyingPathResponse,
   type ContainerKeyingPathWireResponse,
   isCitedContainerKekLevel,
-} from "./container";
+} from "./containers/container";
 import {
   acceptDecodedProjection,
   deriveDecodedProjection,

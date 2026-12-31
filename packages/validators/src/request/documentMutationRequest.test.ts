@@ -11,7 +11,7 @@ import {
   isDocumentCreateRequest,
   isDocumentLinkSetMutationRequest,
   isDocumentSyncRequest,
-} from "./index";
+} from ".";
 import {
   createBlobContentKeyBundle,
   createContainerMutationRequest,

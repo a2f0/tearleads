@@ -10,7 +10,7 @@ import {
   createOrganizationBillingResponseFixture,
   expectSchemaPreservesIdentity,
 } from "../response/response.testFixtures";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import {
   claimNativeOrganizationSubscriptionOperation,
   getOrganizationBillingHistoryOperation,

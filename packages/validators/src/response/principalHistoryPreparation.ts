@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
 import { loosePlainObject, sha256HexStringSchema } from "../schema";
-import { BillingErrorCodeSchema } from "./organizationBilling";
+import { BillingErrorCodeSchema } from "./billing/organizationBilling";
 
 /** Sent only after the attempted operation has rolled back completely. */
 export const PrincipalHistoryPreparationResponseSchema = z.strictObject({

@@ -3,15 +3,15 @@ import type {
   ContainerKekWireLevel,
   ContainerKeyingPathResponse,
   ContainerWriterProjectionResponse,
-} from "./container";
+} from "./containers/container";
 import {
   type ContainerDeletionProof,
   type DecodedContainerDeletionProof,
   decodeFailedContainerItem,
   encodeFailedContainerItem,
   type FailedContainerBatchItem,
-} from "./containerDeletionProofWire";
-import type { DocumentWriterProjectionResponse } from "./documentMutation";
+} from "./containers/containerDeletionProofWire";
+import type { DocumentWriterProjectionResponse } from "./documents/documentMutation";
 import { containerKeyingPathReferences } from "./manifestBundleReferences";
 import {
   decodeProjectionPolicyEvidence,

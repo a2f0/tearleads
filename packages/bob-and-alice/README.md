@@ -199,7 +199,7 @@ for [#2646](https://github.com/a2f0/tearleads/issues/2646),
 ### Lost organization-create response
 
 [#2893](https://github.com/a2f0/tearleads/issues/2893) is covered by
-[`organizationCreationRetry.test.ts`](src/scenarios/organizationCreationRetry.test.ts),
+[`organizationCreationRetry.test.ts`](src/scenarios/organizations/organizationCreationRetry.test.ts),
 with retries in the same runtime and after `Device.restart()`. The real
 `POST /organizations` commits before the proxy withholds its response and
 returns a transport 503. The SDK returns `null` and has not persisted the new

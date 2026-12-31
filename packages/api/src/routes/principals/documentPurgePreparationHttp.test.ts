@@ -13,7 +13,7 @@ import { and, eq } from "drizzle-orm";
 import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
 import { createLongPurgeHistoryFixture } from "../../../test/helpers/principalPurgeHistory";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
-import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
+import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 
 async function discardVerificationHints() {
   await db.delete(principalHistoryProgress);

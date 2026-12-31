@@ -163,11 +163,12 @@ where
         .fill_bytes(&mut peer_seed)
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
-    let (doc_projection, warmed_signers, pulled) = pull_owner_remote_updates(
+    let (doc_projection, pulled) = pull_owner_remote_updates(
         &mut exec.lane,
         target.local_id,
         target.document_id,
         exec.input,
+        &mut exec.warmed_signers,
     )?;
     let recon = reconstruct_document_from_storage(
         exec.lane.storage,
@@ -193,7 +194,6 @@ where
             exec,
             target,
             doc_projection,
-            warmed_signers.as_ref(),
             &recon.doc,
             recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
             peer_id,
@@ -299,7 +299,6 @@ fn push_and_persist_owner_merge_online<S, B, H, C, R, K>(
     exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
     target: &OwnerSelfContactTarget<'_>,
     doc_projection: serde_json::Value,
-    warmed_signers: Option<&crate::sync::WriterKeyMap>,
     doc: &loro::LoroDoc,
     expected_rev: Option<&str>,
     peer_id: u64,
@@ -322,7 +321,7 @@ where
         &doc_projection,
         Some(end_vv.clone()),
     )?;
-    let effective_ctx = with_warmed_signers(&exec.input.mutation_ctx, warmed_signers);
+    let effective_ctx = with_warmed_signers(&exec.input.mutation_ctx, exec.warmed_signers.as_ref());
     let doc_id = DocumentId::new(target.document_id);
     let spec = StaleHealPushSpec::new("documents", target.local_id, doc_id, &base_frontier);
     let pushed = push_queued_document_updates_with_heal(
@@ -359,6 +358,7 @@ where
             target.local_id,
             target.document_id,
             exec.input,
+            &mut exec.warmed_signers,
         )?;
         Some(reconstruct_document_from_storage(
             exec.lane.storage,
@@ -397,14 +397,8 @@ fn pull_owner_remote_updates<S, H, C, R, K>(
     local_id: &str,
     document_id: &str,
     input: &mut SeedContinuityOnlineInput<'_>,
-) -> Result<
-    (
-        serde_json::Value,
-        Option<crate::sync::WriterKeyMap>,
-        PulledDocSummary,
-    ),
-    SeedError,
->
+    warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
+) -> Result<(serde_json::Value, PulledDocSummary), SeedError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -412,16 +406,15 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let mut warmed = None;
     let doc_projection = fetch_document_projection_warming_into(
         lane.storage,
         lane.client,
         lane.held_citations,
         document_id,
         &input.mutation_ctx,
-        &mut warmed,
+        warmed_signers,
     )?;
-    let effective_ctx = with_warmed_signers(&input.mutation_ctx, warmed.as_ref());
+    let effective_ctx = with_warmed_signers(&input.mutation_ctx, warmed_signers.as_ref());
     let pulled = pull_and_apply_verified_doc_pages(
         lane.storage,
         lane.client,
@@ -437,5 +430,5 @@ where
         &effective_ctx,
         &mut input.known_keks,
     )?;
-    Ok((doc_projection, warmed, pulled))
+    Ok((doc_projection, pulled))
 }

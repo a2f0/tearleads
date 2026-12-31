@@ -375,7 +375,7 @@ bug the test correctly detected.
   warnings, and a DOM dump truncated before the organization selector. On
   current `main` the file passed 50 of 50 local runs (20 alone, 30 in six
   concurrent loops). The end of
-  [`organizationProfileDevices.test.ts`](../../../packages/bob-and-alice/src/scenarios/organizationProfileDevices.test.ts)
+  [`organizationProfileDevices.test.ts`](../../../packages/bob-and-alice/src/scenarios/organizations/organizationProfileDevices.test.ts)
   waits for such a name now. If that fails, capture what the device lists and
   whether it has the profile document.
 - [`waitForBusyPaint.test.ts`](../../../packages/app/src/components/mini-app/overlays/waitForBusyPaint.test.ts)
@@ -403,7 +403,7 @@ bug the test correctly detected.
   `laptop`'s peer ID exceeds `phone`'s (widening the race with a temporary 503
   on the metadata pull reproduced `laptop="Shelf"` / `phone="Shelf"` directly).
   Both `folderChangedMeanwhile.test.ts` and
-  [`restoredBackupKeepsReading.test.ts`](../../../packages/bob-and-alice/src/scenarios/restoredBackupKeepsReading.test.ts)
+  [`restoredBackupKeepsReading.test.ts`](../../../packages/bob-and-alice/src/scenarios/backup/restoredBackupKeepsReading.test.ts)
   now await `readFolderName` matching the initial name before calling
   `renameContainer` so the rename causally descends from the initial name.
 

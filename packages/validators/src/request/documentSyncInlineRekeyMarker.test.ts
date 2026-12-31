@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import {
   createContainerMutation,
   createSyncRequest,
-} from "../operation/openApiTestFixtures";
-import { isDocumentSyncRequest } from "./index";
+} from "../operation/openapi/openApiTestFixtures";
+import { isDocumentSyncRequest } from ".";
 
 test("inline rekey markers accompany exactly nonempty rekey batches", () => {
   const {

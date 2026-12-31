@@ -31,7 +31,7 @@ import {
   assertCurrentContainerPathRefGroups,
   loadCurrentDocumentManifest,
 } from "../../documents/mutations";
-import { loadPrincipalPoliciesForContainerPaths } from "../../principals/principalPolicyProjection";
+import { loadPrincipalPoliciesForContainerPaths } from "../../principals/reads/principalPolicyProjection";
 import { lockAttachmentAuthorizationHeadsForShare } from "./authorizationLocks";
 import {
   readBindBodyClaim,

@@ -10,7 +10,7 @@ import {
 import { organizationProvisioningCommittedUpdateIdsRefinement } from "../organizationProvisioningRefinements";
 import { authChallengeHexStringSchema, loosePlainObject } from "../schema";
 import { isWalLsnString, WAL_LSN_PATTERN } from "../util/walLsn";
-import { addCommitLsnIssues } from "./documentSyncSchema";
+import { addCommitLsnIssues } from "./documents/documentSyncSchema";
 import {
   addCommittedUpdateIdIssues,
   organizationProvisioningResponseShape,

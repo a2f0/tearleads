@@ -25,7 +25,7 @@ import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { getCurrentPrincipalState } from "../../src/access/read/principalStateStore";
 import { parseOrganizationAuthorityDescriptor } from "../../src/workflows/organizations/organizationAuthorityDescriptor";
-import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/getCurrentPrincipalPolicy";
+import { getPrincipalPolicyForStateWithExecutor } from "../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
 import { groupPolicyPayload } from "./groupPolicyPayload";
 import { registeredProjection } from "./policyProjection";
 import { requestPreparedPrincipalPolicy } from "./principalHistoryRequest";
