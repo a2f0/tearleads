@@ -20,6 +20,7 @@ use crate::editing::DOCUMENTS_APP_KIND;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor_doc_adopt_move::has_replayable_placement_intent;
 use crate::sync::runner::executor_doc_purge::show_where_head_names;
+use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 
 /// The folder that `head` allows a document to be taken out of next, if any.
 /// Its last folder is left for a purge. None is taken if this device showed the
@@ -87,13 +88,9 @@ where
         shown.retain(|linked| linked != folder);
         unsent = Some(shown);
     }
+    let mut ports = MutationPorts::new(exec, storage, client, crypto, rng, held);
     let outcome = mutate_document_link_set(
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
+        &mut ports,
         document_id,
         folder,
         DocumentLinkSetOp::Unlink.only_if(&|storage: &mut S, requests, head| {

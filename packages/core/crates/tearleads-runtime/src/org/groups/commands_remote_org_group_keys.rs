@@ -100,7 +100,7 @@ pub(crate) fn open_container_keys<S: StoragePort + ?Sized>(
     let _ = open_missing_group_keys(storage, organization_id, projection, &mut keys);
     unwrap_container_kek_path_for_mutation(
         &PureRustBulkCrypto,
-        projection,
+        tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(projection),
         &keys,
         &StringMap::new(),
     )

@@ -96,7 +96,7 @@ pub(crate) fn unwrap_current_projection_dek<'a, P: StepPorts>(
     if recollect {
         let collected = collect_document_container_keks(
             deps.crypto,
-            doc_projection,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(doc_projection),
             deps.exec.caller_keys(),
             deps.exec.known_container_keks(),
         )?;

@@ -29,6 +29,7 @@ use super::plan_create::{
 };
 use super::plan_helpers::read_projection_leaf;
 use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
 use crate::sync::documents::document_push_seed::{
@@ -37,6 +38,7 @@ use crate::sync::documents::document_push_seed::{
 use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_citations::to_served_access_manifest_bundle;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Output of [`create_container`].
 pub struct CreatedContainerResult {
@@ -97,8 +99,12 @@ where
     let parent = ctx
         .accept_held(storage, client, held, Cow::Owned(parent_projection))?
         .into_owned();
-    let renewed =
-        projection_for_wrapping(storage, client, crypto, rng, held, &parent, ctx, known_keks)?;
+    let renewed = projection_for_wrapping(
+        &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+        ContainerProjectionWire::from_wire(&parent),
+        ctx,
+        known_keks,
+    )?;
     let current_parent = renewed.unwrap_or(parent);
     let checkpoints = RecipientCheckpoints::load(storage)?;
     let ctr_plan = build_child_container_create_plan(

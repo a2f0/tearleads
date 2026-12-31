@@ -11,19 +11,16 @@ use tearleads_core::keying::{
 
 use super::super::{SyncError, artifact_from_json};
 use super::author::GroupPrincipalPolicyRef;
+use super::projection_verify::ContainerProjectionWire;
 use crate::sync::crawl::container_path_access::build_current_group_path_evidence;
 
 fn build_author_path_evidence(
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     author_user_id: &str,
     author_organization_id: &str,
     group_policies: &[GroupPrincipalPolicyRef],
 ) -> Result<Vec<Value>, SyncError> {
-    let path = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|arr| !arr.is_empty())
-        .ok_or_else(|| SyncError::protocol("projection missing non-empty path"))?;
+    let path = projection.require_path()?;
     build_current_group_path_evidence(
         path,
         author_user_id,
@@ -41,7 +38,7 @@ fn build_author_path_evidence(
 /// [`SyncError::ContainerAuthorAccess`] when access is insufficient, or
 /// [`SyncError::Protocol`] if the projection is malformed.
 pub fn resolve_author_access_on_projection(
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     author_user_id: &str,
     author_organization_id: &str,
     minimum_access: ContainerAccessLevel,
@@ -102,7 +99,7 @@ pub fn resolve_author_access_on_projection(
 /// [`SyncError::ContainerAuthorAccess`] when access is insufficient, or
 /// [`SyncError::Protocol`] if the projection is malformed.
 pub fn assert_author_access_on_projection(
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     author_user_id: &str,
     author_organization_id: &str,
     minimum_access: ContainerAccessLevel,
@@ -123,33 +120,9 @@ pub fn assert_author_access_on_projection(
 /// excluding `current_epoch_id`.
 #[must_use]
 pub fn collect_signed_history_epoch_ids(
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     target_container_id: &str,
     current_epoch_id: &str,
 ) -> StringSet {
-    let mut ids = StringSet::new();
-    if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
-        for kek in keks {
-            if let Some(hist) = kek
-                .get("containerManifestHistory")
-                .and_then(Value::as_array)
-            {
-                for bundle in hist {
-                    let st = bundle.get("state");
-                    if st
-                        .and_then(|s| s.get("containerId"))
-                        .and_then(Value::as_str)
-                        == Some(target_container_id)
-                        && let Some(ep_id) = st
-                            .and_then(|s| s.get("containerKeyEpochId"))
-                            .and_then(Value::as_str)
-                        && ep_id != current_epoch_id
-                    {
-                        let _ = ids.insert(ep_id.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    ids
+    projection.collect_signed_history_epoch_ids(target_container_id, current_epoch_id)
 }

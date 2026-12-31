@@ -44,11 +44,9 @@ pub use crate::sync::documents::document_link_set_parse::{
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::ids::{ContainerId, DocumentId, ManifestHash, OrganizationId};
+use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
-use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
-use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::recipient_checkpoints::Recipient;
 use crate::sync::validate_path_segment;
 
@@ -108,7 +106,11 @@ where
     // Loading or renewing `target_proj` may warm a newer group key, or the
     // server may have returned a stale linked folder after repair.
     let raw_doc = t.doc_proj.as_raw();
-    let stale = StaleDocumentFolders::of(ports.storage, raw_doc, ports.exec.group_policies())?;
+    let stale = StaleDocumentFolders::of(
+        ports.storage,
+        DocumentProjectionWire::from_wire(raw_doc),
+        ports.exec.group_policies(),
+    )?;
     let linked_check = parse_linked_folder_keys_check(raw_doc)?;
     assert_linked_folder_keys_current(&linked_check, stale)?;
     attachments.read(
@@ -234,14 +236,8 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP refusal, verification failure, crypto error, or SQLite error.
-#[allow(clippy::too_many_arguments)]
 pub fn mutate_document_link_set<'w, S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     document_id: &str,
     target_container_id: &str,
     change: impl Into<DocumentLinkSetChange<'w, S>>,
@@ -254,22 +250,8 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut ports = MutationPorts {
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-    };
     let change = change.into();
-    mutate_document_link_set_inner(
-        &mut ports,
-        document_id,
-        target_container_id,
-        &change,
-        now_iso,
-    )
+    mutate_document_link_set_inner(ports, document_id, target_container_id, &change, now_iso)
 }
 
 #[inline(never)]

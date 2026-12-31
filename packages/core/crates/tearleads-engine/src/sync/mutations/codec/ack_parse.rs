@@ -65,6 +65,46 @@ pub(in crate::sync::mutations) struct ParsedPlanKeyEpoch<'a> {
     pub(in crate::sync::mutations) expected_epoch_hash: String,
 }
 
+/// Lazy wire JSON view over the `metadataDocument` half of a compound create ack.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::sync::mutations) struct MetadataDocAckWire<'a>(&'a Value);
+
+impl<'a> MetadataDocAckWire<'a> {
+    /// Parses required metadata-document acknowledgement fields after container verification.
+    #[inline(never)]
+    pub(in crate::sync::mutations) fn parse(
+        self,
+    ) -> Result<ParsedMetadataDocAckWire<'a>, SyncError> {
+        let field = |k| req_str(self.0, k, "metadata document ack").map(str::to_owned);
+        let (id, bundle_digest, event_hash, manifest_hash, target_hash, created_at) = (
+            field("id")?,
+            field("bundleDigest")?,
+            field("eventHash")?,
+            field("manifestHash")?,
+            field("targetHash")?,
+            field("createdAt")?,
+        );
+        let content_key_epoch =
+            crate::sync::documents::document_stale_heal_parse::req_positive_u32(
+                self.0,
+                "contentKeyEpoch",
+                "metadata document ack missing contentKeyEpoch",
+                "metadata contentKeyEpoch exceeds u32",
+            )?;
+        Ok(ParsedMetadataDocAckWire {
+            id,
+            bundle_digest,
+            content_key_epoch,
+            event_hash,
+            manifest_hash,
+            target_hash,
+            created_at,
+            raw: self.0,
+        })
+    }
+}
+
 /// Parsed metadata-document half of a compound container+metadata create ack.
 pub(in crate::sync::mutations) struct ParsedMetadataDocAckWire<'a> {
     pub(in crate::sync::mutations) id: String,
@@ -143,11 +183,12 @@ impl<'a> ContainerMutationAckWire<'a> {
         ContainerMutationAckSliceWire(slice)
     }
 
-    /// Parses the `(container, metadataDocument)` halves of a compound create ack.
+    /// Splits the `(container, metadataDocument)` halves of a compound create ack
+    /// without eagerly parsing metadata fields before container crypto checks.
     #[inline(never)]
     pub(in crate::sync::mutations) fn parse_create_parts(
         self,
-    ) -> Result<(Self, ParsedMetadataDocAckWire<'a>), SyncError> {
+    ) -> Result<(Self, MetadataDocAckWire<'a>), SyncError> {
         let ctr_resp = self
             .0
             .get("container")
@@ -155,38 +196,7 @@ impl<'a> ContainerMutationAckWire<'a> {
         let meta_resp = self.0.get("metadataDocument").ok_or_else(|| {
             SyncError::protocol("container create response missing metadataDocument")
         })?;
-        let field = |k| req_str(meta_resp, k, "metadata document ack").map(str::to_owned);
-        let (id, bundle_digest, event_hash, manifest_hash, target_hash, created_at) = (
-            field("id")?,
-            field("bundleDigest")?,
-            field("eventHash")?,
-            field("manifestHash")?,
-            field("targetHash")?,
-            field("createdAt")?,
-        );
-        let content_key_epoch = u32::try_from(
-            meta_resp
-                .get("contentKeyEpoch")
-                .and_then(Value::as_u64)
-                .filter(|&e| e >= 1)
-                .ok_or_else(|| {
-                    SyncError::protocol("metadata document ack missing contentKeyEpoch")
-                })?,
-        )
-        .map_err(|_| SyncError::protocol("metadata contentKeyEpoch exceeds u32"))?;
-        Ok((
-            Self(ctr_resp),
-            ParsedMetadataDocAckWire {
-                id,
-                bundle_digest,
-                content_key_epoch,
-                event_hash,
-                manifest_hash,
-                target_hash,
-                created_at,
-                raw: meta_resp,
-            },
-        ))
+        Ok((Self(ctr_resp), MetadataDocAckWire(meta_resp)))
     }
 }
 
@@ -208,6 +218,13 @@ impl<'a> ContainerMutationAckSliceWire<'a> {
         index: usize,
     ) -> Option<ContainerMutationAckWire<'a>> {
         self.0.get(index).map(ContainerMutationAckWire)
+    }
+
+    pub(in crate::sync::mutations) fn iter(
+        self,
+    ) -> std::iter::Map<std::slice::Iter<'a, Value>, fn(&'a Value) -> ContainerMutationAckWire<'a>>
+    {
+        self.0.iter().map(ContainerMutationAckWire)
     }
 }
 

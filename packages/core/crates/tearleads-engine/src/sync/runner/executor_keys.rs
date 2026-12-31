@@ -13,6 +13,7 @@ use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, open_document_dek_keyring,
 };
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
+use crate::sync::mutations::ContainerProjectionWire;
 use crate::sync::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::projections::{
@@ -101,7 +102,7 @@ where
 {
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
-        projection.as_projection().as_raw(),
+        ContainerProjectionWire::from_wire(projection.as_projection().as_raw()),
         caller_keys,
         known_keks,
     )?;

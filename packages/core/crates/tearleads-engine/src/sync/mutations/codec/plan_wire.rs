@@ -164,6 +164,14 @@ impl<'a> ProjectionLeaf<'a> {
     }
 
     #[must_use]
+    pub(in crate::sync::mutations) fn state_array_or_raw(&self, field: &str) -> Value {
+        self.state
+            .get(field)
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()))
+    }
+
+    #[must_use]
     pub(in crate::sync::mutations) fn direct_grants_json(&self) -> Vec<Value> {
         self.state
             .get("directGrants")

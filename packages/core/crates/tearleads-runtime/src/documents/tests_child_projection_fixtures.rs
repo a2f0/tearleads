@@ -55,10 +55,12 @@ fn build_fixture_kek_entry(
             rng,
             key_epoch_id,
             manifest_hash,
-            pid,
-            &p.key_epoch_id,
-            p_keh,
-            &p.key_pk_b64,
+            &tearleads_engine::sync::mutations::ParentContainerWrapTarget {
+                container_id: pid,
+                key_epoch_id: &p.key_epoch_id,
+                key_epoch_hash: p_keh,
+                public_key_b64: &p.key_pk_b64,
+            },
             kek,
         )
         .unwrap();

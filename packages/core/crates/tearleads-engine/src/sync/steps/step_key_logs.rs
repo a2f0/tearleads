@@ -283,7 +283,7 @@ impl HydrateContainerKeksStep {
     ) -> Result<HydrateKeksPhase, SyncError> {
         let collected = collect_document_container_keks(
             deps.crypto,
-            &self.doc_projection,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&self.doc_projection),
             deps.exec.caller_keys(),
             deps.exec.known_container_keks(),
         )?;
@@ -426,7 +426,7 @@ impl HydrateContainerKeksStep {
         let caller = deps.exec.caller_keys().clone();
         let unwrapped = unwrap_container_kek_path_for_mutation(
             deps.crypto,
-            path_proj.as_value(),
+            crate::sync::mutations::ContainerProjectionWire::from_wire(path_proj.as_value()),
             &caller,
             deps.exec.known_container_keks(),
         )?;

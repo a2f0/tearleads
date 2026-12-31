@@ -265,13 +265,16 @@ where
                 let chosen_refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
                 choose_folders(store.db_mut(), &row.local_id, &chosen_refs)?;
             }
-            let outcome = mutate_document_link_set(
+            let mut ports = tearleads_engine::sync::MutationPorts::new(
                 &mut account.sync.executor,
                 store.db_mut(),
                 client,
                 &crypto,
                 rng,
                 &mut account.sync.held_citations,
+            );
+            let outcome = mutate_document_link_set(
+                &mut ports,
                 doc_id,
                 folder_id,
                 DocumentLinkSetOp::Link,

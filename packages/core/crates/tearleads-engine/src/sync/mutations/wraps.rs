@@ -11,51 +11,61 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::crypto_kek::{
-    ContainerKekKeyringWire, compute_container_kek_material_id,
-    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
-    unwrap_container_kek_parent_wrap,
+    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    open_container_kek_keyring, unwrap_container_kek_parent_wrap,
 };
 use super::super::crypto_kek_wrap::{
     derive_principal_recipient_key_epoch_id, derive_user_recipient_key_epoch_id,
     unwrap_container_kek_from_wrap, wrap_container_kek_for_recipient,
 };
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
+use super::codec::wraps_parse::KekPathLevelWire;
+use super::projection_verify::ContainerProjectionWire;
 pub use super::wraps_access::{
     assert_author_access_on_projection, collect_signed_history_epoch_ids,
     resolve_author_access_on_projection,
 };
+
+/// Parent container KEK wrapping target for [`build_container_parent_wrap`].
+#[derive(Debug, Clone, Copy)]
+pub struct ParentContainerWrapTarget<'a> {
+    /// Parent container ID.
+    pub container_id: &'a str,
+    /// Parent KEK epoch ID (`v2:...`).
+    pub key_epoch_id: &'a str,
+    /// Parent `keyEpochHash` commitment.
+    pub key_epoch_hash: &'a str,
+    /// Base64-encoded parent ML-KEM-1024 public key.
+    pub public_key_b64: &'a str,
+}
 
 /// Wraps `container_kek` to a parent container's ML-KEM-1024 public key, returning
 /// `(wrap_json, recipient_target_json)`.
 ///
 /// # Errors
 /// Returns [`SyncError`] if parent public key decoding or encapsulation fails.
-#[allow(clippy::too_many_arguments)]
 pub fn build_container_parent_wrap<R: RngPort + ?Sized>(
     rng: &mut R,
     container_key_epoch_id: &str,
     manifest_hash: &str,
-    parent_container_id: &str,
-    parent_key_epoch_id: &str,
-    parent_key_epoch_hash: &str,
-    parent_public_key_b64: &str,
+    parent: &ParentContainerWrapTarget<'_>,
     container_kek: &[u8; 32],
 ) -> Result<(Value, Value), SyncError> {
-    let parent_pk = decode_canonical_base64(parent_public_key_b64)
+    let parent_pk = decode_canonical_base64(parent.public_key_b64)
         .ok_or_else(|| SyncError::crypto("invalid base64 parent container public key"))?;
     let wrapped = wrap_container_kek_for_recipient(rng, &parent_pk, container_kek)?;
     let target = crate::json_obj! {
         "recipientKind": "container",
-        "recipientId": parent_container_id,
-        "recipientKeyEpochId": parent_key_epoch_id,
-        "recipientKeyFingerprint": parent_key_epoch_hash,
+        "recipientId": parent.container_id,
+        "recipientKeyEpochId": parent.key_epoch_id,
+        "recipientKeyFingerprint": parent.key_epoch_hash,
     };
     let wrap = crate::json_obj! {
         "containerKeyEpochId": container_key_epoch_id,
         "recipientKind": "container",
-        "recipientId": parent_container_id,
-        "recipientKeyEpochId": parent_key_epoch_id,
-        "recipientKeyFingerprint": parent_key_epoch_hash,
+        "recipientId": parent.container_id,
+        "recipientKeyEpochId": parent.key_epoch_id,
+        "recipientKeyFingerprint": parent.key_epoch_hash,
         "kemCipherText": wrapped.kem_ciphertext_b64,
         "wrappedKey": wrapped.wrapped_key_b64,
         "wrapManifestHash": manifest_hash,
@@ -241,72 +251,47 @@ pub fn assert_parent_public_key_matches_held_kek(
 /// projection is malformed.
 pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     caller_keys: &CallerUnwrapKeys,
     known_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>, SyncError> {
-    let keks = projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .filter(|arr| !arr.is_empty())
-        .ok_or_else(|| SyncError::protocol("projection missing non-empty containerKeks"))?;
-    let path = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|arr| arr.len() == keks.len())
-        .ok_or_else(|| SyncError::protocol("projection path length must match containerKeks"))?;
+    let pairs = projection.parse_kek_path_pairs()?;
     let mut unwrapped = known_keks.clone();
     let mut by_epoch_container: StringMap<String> = StringMap::new();
+    let mut target_id = "";
+    let mut target_epoch_id = "";
 
-    for (bundle, level) in path.iter().zip(keks.iter()) {
-        let container_id = level
-            .get("containerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::protocol("KEK level missing containerId"))?;
-        let epoch_id = level
-            .get("containerKeyEpochId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::protocol("KEK level missing containerKeyEpochId"))?;
-        let epoch_u64 = level
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("KEK level missing positive containerKeyEpoch"))?;
-        let key_epoch = u32::try_from(epoch_u64)
-            .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
-        let _ = by_epoch_container.insert(epoch_id.to_owned(), container_id.to_owned());
+    for pair in pairs.iter() {
+        let level = pair.parse_level()?;
+        target_id = level.container_id;
+        target_epoch_id = level.key_epoch_id;
+        let _ =
+            by_epoch_container.insert(level.key_epoch_id.to_owned(), level.container_id.to_owned());
 
-        let held_kek = if let Some(existing) = unwrapped.get(epoch_id).cloned() {
-            if compute_container_kek_material_id(container_id, key_epoch, &existing)? != epoch_id {
+        let held_kek = if let Some(existing) = unwrapped.get(level.key_epoch_id).cloned() {
+            if compute_container_kek_material_id(level.container_id, level.key_epoch, &existing)?
+                != level.key_epoch_id
+            {
                 return Err(SyncError::Crypto(format!(
-                    "known KEK for {container_id} does not match {epoch_id}"
+                    "known KEK for {} does not match {}",
+                    level.container_id, level.key_epoch_id
                 )));
             }
             Some(existing)
-        } else if let Some(recovered) = try_unwrap_level_wraps(
-            level,
-            container_id,
-            key_epoch,
-            epoch_id,
-            caller_keys,
-            &unwrapped,
-            &by_epoch_container,
-        )? {
-            let _ = unwrapped.insert(epoch_id.to_owned(), recovered.clone());
+        } else if let Some(recovered) =
+            try_unwrap_level_wraps(level, caller_keys, &unwrapped, &by_epoch_container)?
+        {
+            let _ = unwrapped.insert(level.key_epoch_id.to_owned(), recovered.clone());
             Some(recovered)
         } else {
             None
         };
         if let Some(kek) = held_kek.as_ref() {
-            verify_bundle_public_key_matches_kek(bundle, container_id, epoch_id, kek)?;
-            if key_epoch >= 2 {
+            verify_bundle_public_key_matches_kek(level, kek)?;
+            if level.key_epoch >= 2 {
                 collect_level_keyring_history(
                     crypto,
                     level,
-                    container_id,
-                    key_epoch,
                     kek,
                     &mut unwrapped,
                     &mut by_epoch_container,
@@ -315,17 +300,6 @@ pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
         }
     }
 
-    let target = keks
-        .last()
-        .ok_or_else(|| SyncError::protocol("projection containerKeks empty"))?;
-    let target_id = target
-        .get("containerId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let target_epoch_id = target
-        .get("containerKeyEpochId")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
     if !unwrapped.contains_key(target_epoch_id) {
         return Err(SyncError::ContainerKekTargetUnreachable {
             container_id: target_id.to_owned(),
@@ -336,121 +310,102 @@ pub fn unwrap_container_kek_path_for_mutation<C: BulkCryptoPort + ?Sized>(
 
 fn collect_level_keyring_history<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    level: &Value,
-    container_id: &str,
-    key_epoch: u32,
+    level: KekPathLevelWire<'_>,
     current_kek: &[u8; 32],
     unwrapped: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     by_epoch_container: &mut StringMap<String>,
 ) -> Result<(), SyncError> {
-    let Some(kr) = level.get("keyring").filter(|v| !v.is_null()) else {
+    let Some(wire) = level.parse_optional_keyring()? else {
         return Ok(());
     };
-    let wire = parse_kek_keyring_wire_value(kr).ok_or_else(|| {
-        SyncError::Protocol(format!("malformed container keyring for {container_id}"))
-    })?;
-    let hist = open_container_kek_keyring(crypto, &wire, key_epoch, current_kek)?;
+    let hist = open_container_kek_keyring(crypto, &wire, level.key_epoch, current_kek)?;
     for entry in hist {
-        if compute_container_kek_material_id(container_id, entry.key_epoch, &entry.key_material)?
-            != entry.container_key_epoch_id
+        if compute_container_kek_material_id(
+            level.container_id,
+            entry.key_epoch,
+            &entry.key_material,
+        )? != entry.container_key_epoch_id
         {
             return Err(SyncError::Crypto(format!(
-                "container {container_id} keyring entry {} failed material ID check",
-                entry.container_key_epoch_id
+                "container {} keyring entry {} failed material ID check",
+                level.container_id, entry.container_key_epoch_id
             )));
         }
         let _ = by_epoch_container.insert(
             entry.container_key_epoch_id.clone(),
-            container_id.to_owned(),
+            level.container_id.to_owned(),
         );
         let _ = unwrapped.insert(entry.container_key_epoch_id, entry.key_material);
     }
     Ok(())
 }
 
-fn parse_kek_keyring_wire_value(val: &Value) -> Option<ContainerKekKeyringWire> {
-    Some(ContainerKekKeyringWire {
-        version: u32::try_from(val.get("version")?.as_u64()?).ok()?,
-        sealing_suite: val.get("sealingSuite")?.as_str()?.to_owned(),
-        container_id: val.get("containerId")?.as_str()?.to_owned(),
-        container_key_epoch_id: val.get("containerKeyEpochId")?.as_str()?.to_owned(),
-        iv: val.get("iv")?.as_str()?.to_owned(),
-        sealed: val.get("sealed")?.as_str()?.to_owned(),
-    })
-}
-
 fn verify_bundle_public_key_matches_kek(
-    bundle: &Value,
-    container_id: &str,
-    epoch_id: &str,
+    level: KekPathLevelWire<'_>,
     kek: &[u8; 32],
 ) -> Result<(), SyncError> {
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("path bundle missing state"))?;
-    if state.get("containerId").and_then(Value::as_str) != Some(container_id)
-        || state.get("containerKeyEpochId").and_then(Value::as_str) != Some(epoch_id)
-    {
-        return Err(SyncError::Crypto(format!(
-            "container {container_id} path state disagrees with containerKek {epoch_id}"
-        )));
-    }
-    let claimed_pk = state
-        .get("containerKeyPublicKey")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("path state missing containerKeyPublicKey"))?;
-    let derived = derive_container_kek_wrapping_key_pair(container_id, kek)?;
+    let claimed_pk = level.parse_state_public_key()?;
+    let derived = derive_container_kek_wrapping_key_pair(level.container_id, kek)?;
     if encode_canonical_base64(&derived.public_key) != claimed_pk {
         return Err(SyncError::Crypto(format!(
-            "container {container_id} public key disagrees with unwrapped KEK {epoch_id}"
+            "container {} public key disagrees with unwrapped KEK {}",
+            level.container_id, level.key_epoch_id
         )));
     }
     Ok(())
 }
 
 fn try_unwrap_level_wraps(
-    level: &Value,
-    container_id: &str,
-    key_epoch: u32,
-    expected_epoch_id: &str,
+    level: KekPathLevelWire<'_>,
     caller_keys: &CallerUnwrapKeys,
     unwrapped: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     by_epoch_container: &StringMap<String>,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
-    let Some(wraps) = level.get("wraps").and_then(Value::as_array) else {
-        return Ok(None);
-    };
-    for wrap in wraps {
-        let (Some(kind), Some(rec_id), Some(rec_ep_id), Some(rec_fp), Some(kem_ct), Some(wk)) = (
-            wrap.get("recipientKind").and_then(Value::as_str),
-            wrap.get("recipientId").and_then(Value::as_str),
-            wrap.get("recipientKeyEpochId").and_then(Value::as_str),
-            wrap.get("recipientKeyFingerprint").and_then(Value::as_str),
-            wrap.get("kemCipherText").and_then(Value::as_str),
-            wrap.get("wrappedKey").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let candidate = match kind {
-            "container" => unwrapped.get(rec_ep_id).and_then(|parent_kek| {
-                let parent_cid = by_epoch_container
-                    .get(rec_ep_id)
-                    .map_or(rec_id, String::as_str);
-                unwrap_container_kek_parent_wrap(parent_cid, parent_kek, kem_ct, wk).ok()
-            }),
+    for wrap in level.wraps() {
+        let candidate = match wrap.recipient_kind {
+            "container" => unwrapped
+                .get(wrap.recipient_key_epoch_id)
+                .and_then(|parent_kek| {
+                    let parent_cid = by_epoch_container
+                        .get(wrap.recipient_key_epoch_id)
+                        .map_or(wrap.recipient_id, String::as_str);
+                    unwrap_container_kek_parent_wrap(
+                        parent_cid,
+                        parent_kek,
+                        wrap.kem_ciphertext,
+                        wrap.wrapped_key,
+                    )
+                    .ok()
+                }),
             "user" => caller_keys
                 .user_secret_keys_by_fingerprint
-                .get(rec_fp)
-                .and_then(|sk| unwrap_container_kek_from_wrap(sk, rec_fp, kem_ct, wk).ok()),
+                .get(wrap.recipient_key_fingerprint)
+                .and_then(|sk| {
+                    unwrap_container_kek_from_wrap(
+                        sk,
+                        wrap.recipient_key_fingerprint,
+                        wrap.kem_ciphertext,
+                        wrap.wrapped_key,
+                    )
+                    .ok()
+                }),
             "group" => caller_keys
                 .group_secret_keys_by_epoch_id
-                .get(rec_ep_id)
-                .and_then(|sk| unwrap_container_kek_from_wrap(sk, rec_fp, kem_ct, wk).ok()),
+                .get(wrap.recipient_key_epoch_id)
+                .and_then(|sk| {
+                    unwrap_container_kek_from_wrap(
+                        sk,
+                        wrap.recipient_key_fingerprint,
+                        wrap.kem_ciphertext,
+                        wrap.wrapped_key,
+                    )
+                    .ok()
+                }),
             _ => None,
         };
         if let Some(kek) = candidate
-            && compute_container_kek_material_id(container_id, key_epoch, &kek)?
-                == expected_epoch_id
+            && compute_container_kek_material_id(level.container_id, level.key_epoch, &kek)?
+                == level.key_epoch_id
         {
             return Ok(Some(kek));
         }

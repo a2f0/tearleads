@@ -138,18 +138,18 @@ fn relink(
         status_resp(200, &json!({ "attachments": [] }))
     });
     let clock = FixedClock(2_000);
-    let result = mutate_document_link_set(
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut rng = SplitMixRng(0x4E1 + op as u64);
+    let mut held = HeldProjectionCitations::default();
+    let mut ports = crate::sync::MutationPorts::new(
         exec,
         &mut world.db,
-        &mut authed_mock_client(&mut http, &clock),
+        &mut client,
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0x4E1 + op as u64),
-        &mut HeldProjectionCitations::default(),
-        document_id,
-        "ctr-other",
-        op,
-        NOW,
+        &mut rng,
+        &mut held,
     );
+    let result = mutate_document_link_set(&mut ports, document_id, "ctr-other", op, NOW);
     (http.requests, result.map(drop))
 }
 
@@ -177,13 +177,19 @@ fn a_refused_link_change_is_signed_again_only_if_it_is_still_wanted() {
             }
         });
         let clock = FixedClock(2_000);
-        let outcome = mutate_document_link_set(
+        let mut client = authed_mock_client(&mut http, &clock);
+        let mut rng = SplitMixRng(0x4E1);
+        let mut held = HeldProjectionCitations::default();
+        let mut ports = crate::sync::MutationPorts::new(
             &mut exec,
             &mut world.db,
-            &mut authed_mock_client(&mut http, &clock),
+            &mut client,
             &PureRustBulkCrypto,
-            &mut SplitMixRng(0x4E1),
-            &mut HeldProjectionCitations::default(),
+            &mut rng,
+            &mut held,
+        );
+        let outcome = mutate_document_link_set(
+            &mut ports,
             &id,
             "ctr-other",
             DocumentLinkSetOp::Link.only_if(&|_, _, _| Ok(wanted_again || !refused.get())),
@@ -280,13 +286,20 @@ fn replay_move(
         encode_container_query_response(&found)
     });
     let clock = FixedClock(2_000);
+    let (mut client, mut rng, mut held) = (
+        authed_mock_client(&mut http, &clock),
+        SplitMixRng(0x30E),
+        HeldProjectionCitations::default(),
+    );
     let result = replay_container_move_intent(
-        exec,
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0x30E),
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::MutationPorts::new(
+            exec,
+            &mut world.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
         &intent,
         NOW,
     );

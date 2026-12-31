@@ -219,7 +219,11 @@ fn build_stale_three_level_tree(
         rebase_container_writer_projection(&leaf.writer_projection, &root_v2.writer_projection)
             .unwrap();
     for folder in [&mid_stale, &leaf_stale] {
-        let stale = StaleLevels::compared_with(folder, ctx.group_policies).unwrap();
+        let stale = StaleLevels::compared_with(
+            crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
+            ctx.group_policies,
+        )
+        .unwrap();
         assert_eq!(stale.container_ids, ["ctr-mid"]);
     }
     let leaf_with_direct =
@@ -252,12 +256,10 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
         )
     });
     let mut c403 = authed_mock_client(&mut http_403, clock);
+    let mut lane_ports =
+        crate::sync::mutations::SyncLanePorts::new(db, &mut c403, crypto, rng, held);
     let err = projection_with_current_ancestors(
-        db,
-        &mut c403,
-        crypto,
-        rng,
-        held,
+        &mut lane_ports,
         "ctr-leaf",
         leaf_stale,
         &bob_ctx,
@@ -271,11 +273,7 @@ fn verify_inaccessible_ancestor_refusal_and_fallback(
 
     // A folder with a direct grant of its own may get another one: the server decides.
     let fallback_proj = projection_with_current_ancestors(
-        db,
-        &mut c403,
-        crypto,
-        rng,
-        held,
+        &mut lane_ports,
         "ctr-leaf",
         leaf_with_direct,
         &bob_ctx,

@@ -1,7 +1,7 @@
 //! Immutable user identity pins (`trusted_user_identity_pins`) and verified
 //! user device-chain checkpoints (`user_device_chain_checkpoints`).
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, SqlValue, StoragePort, StorageRef};
 use tearleads_core::canonical::StringSet;
 
 use super::org_identity_pins::{
@@ -90,6 +90,15 @@ pub fn get_trusted_user_identity_pin<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     user_id: &str,
 ) -> Result<Option<TrustedUserIdentityPin>, RepoError> {
+    get_trusted_user_identity_pin_dyn(&mut StorageRef(storage), identity_trust_domain, user_id)
+}
+
+#[inline(never)]
+pub(super) fn get_trusted_user_identity_pin_dyn(
+    storage: &mut dyn StoragePort,
+    identity_trust_domain: &str,
+    user_id: &str,
+) -> Result<Option<TrustedUserIdentityPin>, RepoError> {
     let res = exec_sql(
         storage,
         r#"SELECT identity_trust_domain, user_id, format_version, signing_suite, signing_public_key, signing_key_fingerprint, encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, first_seen_at, provenance FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
@@ -152,6 +161,12 @@ pub fn list_verified_user_ids<S: StoragePort + ?Sized>(
         .collect()
 }
 
+const SELECT_BOUND_USER_SQL: &str = concat!(
+    r#"SELECT user_id FROM "trusted_user_identity_pins" "#,
+    "WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 ",
+    "ORDER BY first_seen_at ASC, user_id ASC LIMIT 1",
+);
+
 /// Reads the pinned `user_id` bound to `(identity_trust_domain, signing_key_fingerprint)`.
 ///
 /// # Errors
@@ -161,19 +176,26 @@ pub fn get_bound_user_id_for_signing_key<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     signing_key_fingerprint: &str,
 ) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT user_id FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 ORDER BY first_seen_at ASC, user_id ASC LIMIT 1"#,
-        text_bindings(&[identity_trust_domain, signing_key_fingerprint]),
-    )?;
+    let mut s = StorageRef(storage);
+    get_bound_user_id_for_signing_key_dyn(&mut s, identity_trust_domain, signing_key_fingerprint)
+}
+
+#[inline(never)]
+pub(super) fn get_bound_user_id_for_signing_key_dyn(
+    storage: &mut dyn StoragePort,
+    identity_trust_domain: &str,
+    signing_key_fingerprint: &str,
+) -> Result<Option<String>, RepoError> {
+    let bindings = text_bindings(&[identity_trust_domain, signing_key_fingerprint]);
+    let res = exec_sql(storage, SELECT_BOUND_USER_SQL, bindings)?;
     res.rows
         .first()
         .map(|row| req_text(row, "trusted_user_identity_pins", "user_id"))
         .transpose()
 }
 
-fn read_other_signing_key_holders<S: StoragePort + ?Sized>(
-    tx: &mut S,
+fn read_other_signing_key_holders(
+    tx: &mut dyn StoragePort,
     pin: &TrustedUserIdentityPin,
 ) -> Result<(Option<IdentityPinProvenance>, Option<String>), RepoError> {
     let holders = exec_sql(
@@ -201,8 +223,8 @@ fn read_other_signing_key_holders<S: StoragePort + ?Sized>(
     Ok((max_prov, conflict_user_id))
 }
 
-fn apply_trusted_pin_upsert_decision<S: StoragePort + ?Sized>(
-    tx: &mut S,
+fn apply_trusted_pin_upsert_decision(
+    tx: &mut dyn StoragePort,
     pin: &TrustedUserIdentityPin,
     existing: Option<TrustedUserIdentityPin>,
     conflict_user_id: Option<String>,
@@ -220,7 +242,7 @@ fn apply_trusted_pin_upsert_decision<S: StoragePort + ?Sized>(
             SqlValue::Text(pin.user_id.clone()),
         ]
     };
-    let clear_org = |tx: &mut S, clear: bool| -> Result<(), RepoError> {
+    let clear_org = |tx: &mut dyn StoragePort, clear: bool| -> Result<(), RepoError> {
         if clear {
             clear_org_observed_pins_superseded_by(
                 tx,
@@ -323,6 +345,14 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     pin: &TrustedUserIdentityPin,
 ) -> Result<TrustedUserIdentityPin, RepoError> {
+    upsert_trusted_user_identity_pin_dyn(&mut StorageRef(storage), pin)
+}
+
+#[inline(never)]
+fn upsert_trusted_user_identity_pin_dyn(
+    storage: &mut dyn StoragePort,
+    pin: &TrustedUserIdentityPin,
+) -> Result<TrustedUserIdentityPin, RepoError> {
     if pin.format_version != 1 {
         return apply_trusted_pin_upsert_decision(
             storage,
@@ -333,7 +363,8 @@ pub fn upsert_trusted_user_identity_pin<S: StoragePort + ?Sized>(
         );
     }
     run_in_savepoint(storage, "upsert_identity_pin", |tx| {
-        let existing = get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?;
+        let existing =
+            get_trusted_user_identity_pin_dyn(tx, &pin.identity_trust_domain, &pin.user_id)?;
         let existing_summary = existing
             .as_ref()
             .map(|row| (row.provenance, pin_keys_match(row, pin)));

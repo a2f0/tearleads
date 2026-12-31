@@ -68,7 +68,7 @@ impl Rotated {
         let projection = document_projection(document, &[&self.shared], &[], bundle);
         let folder_keys = collect_document_container_keks(
             &PureRustBulkCrypto,
-            &projection,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&projection),
             &self.folder.bob.caller_keys(),
             &StringMap::new(),
         )

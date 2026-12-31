@@ -437,7 +437,7 @@ impl DocumentSyncStepMachine {
                 let proj = self.current_projection()?.clone();
                 state.collected_keks = collect_document_container_keks(
                     deps.crypto,
-                    &proj,
+                    crate::sync::mutations::DocumentProjectionWire::from_wire(&proj),
                     deps.exec.caller_keys(),
                     deps.exec.known_container_keks(),
                 )?;

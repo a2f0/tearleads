@@ -11,7 +11,9 @@ use crate::sync::documents::document_link_set_load::{
 use crate::sync::documents::document_link_set_parse::{
     ParsedDocLinkState, folder_leaf_id, for_each_folder_write_group,
 };
-use crate::sync::mutations::{GroupPrincipalPolicyRef, assert_author_access_on_projection};
+use crate::sync::mutations::{
+    ContainerProjectionWire, GroupPrincipalPolicyRef, assert_author_access_on_projection,
+};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::steps::repair::step_recipient_refresh::{
@@ -125,7 +127,7 @@ fn assert_may_write_with(
     policies: &[GroupPrincipalPolicyRef],
 ) -> Result<(), SyncError> {
     assert_author_access_on_projection(
-        folder.as_raw(),
+        ContainerProjectionWire::from_wire(folder.as_raw()),
         &exec.author().signer_user_id,
         organization_id,
         ContainerAccessLevel::Write,

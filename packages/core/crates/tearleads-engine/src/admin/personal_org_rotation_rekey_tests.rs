@@ -52,7 +52,7 @@ fn a_folder_between_two_granted_ones_gets_a_new_key_too() {
     let keys = alice.caller_keys();
     let old = unwrap_container_kek_path_for_mutation(
         &PureRustBulkCrypto,
-        &between,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&between),
         &keys,
         &StringMap::new(),
     )

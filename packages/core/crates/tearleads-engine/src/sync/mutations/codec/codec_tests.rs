@@ -5,6 +5,9 @@ use super::author_wire::ReferencedPrincipalHeadRef;
 use super::plan_parse::{parse_kek_keyring_wire, read_projection_leaf};
 use super::plan_wire::DirectGrantsWire;
 use crate::sync::SyncError;
+use crate::sync::document_write::DocumentCreatePlanExpectation;
+use crate::sync::mutations::ack_verify::parse_and_verify_container_create_ack;
+use crate::sync::mutations::wire_types::ContainerMutationPlanHead;
 
 #[test]
 fn referenced_principal_head_ref_parses_valid_and_rejects_partial() {
@@ -150,5 +153,112 @@ fn projection_leaf_and_keyring_parsers_reject_overflow_and_missing_fields() {
             .user_grant_ids()
             .unwrap(),
         vec!["u-1"]
+    );
+}
+
+#[test]
+fn create_ack_checks_container_crypto_before_metadata_fields() {
+    let hex64 = "a".repeat(64);
+    let plan = ContainerMutationPlanHead {
+        container_id: "ctr-expected".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: None,
+        metadata_document_id: "doc-1".to_owned(),
+        system_slot: None,
+        epoch: 1,
+        event_hash: hex64.clone(),
+        manifest_hash: hex64.clone(),
+        body: json!({}),
+        event: json!({}),
+        manifest: json!({}),
+        state: json!({}),
+        key_epoch: None,
+        keyring: None,
+        previous_keyring: None,
+        wraps: Vec::new(),
+        effective_access_level: "admin".to_owned(),
+    };
+    let meta_expected = DocumentCreatePlanExpectation {
+        expected_document_id: "doc-1",
+        expected_content_key_epoch: 1,
+        expected_bundle_digest: &hex64,
+        expected_event_hash: &hex64,
+        expected_manifest_hash: &hex64,
+        expected_target_hash: &hex64,
+        expected_seed_update_id: None,
+    };
+    let ack = json!({
+        "container": {
+            "bundleDigest": &hex64,
+            "containerId": "ctr-wrong",
+            "organizationId": "org-1",
+            "parentId": null,
+            "systemSlot": null,
+            "manifestHead": { "epoch": 1, "manifestHash": &hex64 },
+            "eventHash": &hex64,
+            "createdAt": "2026-01-01T00:00:00Z",
+            "updatedAt": "2026-01-01T00:00:00Z"
+        },
+        "metadataDocument": {}
+    });
+    let err = parse_and_verify_container_create_ack(
+        &plan,
+        &meta_expected,
+        ContainerMutationAckWire::from_wire(&ack),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, SyncError::Crypto(msg) if msg.contains("identity or systemSlot mismatch")),
+        "container Crypto mismatch must take precedence over malformed metadataDocument fields, got {err:?}"
+    );
+}
+
+#[test]
+fn wraps_parse_enforces_path_kek_match_and_state_array_preserves_non_arrays() {
+    use crate::sync::mutations::{ContainerProjectionWire, DocumentProjectionWire};
+
+    let mismatched = json!({ "path": [{}], "containerKeks": [{}, {}] });
+    assert!(
+        ContainerProjectionWire::from_wire(&mismatched)
+            .parse_kek_path_pairs()
+            .is_err()
+    );
+    let missing_auth = json!({});
+    assert!(
+        DocumentProjectionWire::from_wire(&missing_auth)
+            .authorizing_container_paths()
+            .is_err()
+    );
+    let adopt_missing = json!({ "metadataDocument": { "documentManifest": {} } });
+    assert!(
+        ContainerProjectionWire::from_wire(&adopt_missing)
+            .parse_adoptable_metadata()
+            .is_err()
+    );
+    let non_array_grants = json!({
+        "path": [{
+            "manifestHash": "mh-1",
+            "state": {
+                "containerId": "ctr-1",
+                "organizationId": "org-1",
+                "metadataDocumentId": "doc-1",
+                "epoch": 1,
+                "containerKeyPublicKey": "pk-1",
+                "directGrants": "not-an-array"
+            }
+        }],
+        "containerKeks": [{
+            "containerKeyEpoch": 1,
+            "containerKeyEpochId": "ke-1"
+        }]
+    });
+    let leaf = read_projection_leaf(&non_array_grants).unwrap();
+    assert_eq!(
+        leaf.state_array_or_raw("directGrants"),
+        json!("not-an-array")
+    );
+    assert_eq!(
+        leaf.state_array_or_raw("referencedPrincipalHeads"),
+        json!([])
     );
 }
