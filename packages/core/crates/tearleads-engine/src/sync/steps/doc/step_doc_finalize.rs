@@ -196,7 +196,7 @@ impl DocumentSyncStepMachine {
                         self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
                     }
                     ProjectionRefreshKind::EpochAhead { old_epoch } => {
-                        let fresh_epoch = read_bundle_epoch(&refreshed)?;
+                        let fresh_epoch = read_bundle_epoch(head)?;
                         if fresh_epoch < old_epoch {
                             record_content_key_rewind_incident(
                                 deps.storage,
@@ -223,7 +223,7 @@ impl DocumentSyncStepMachine {
                         old_commitment,
                         original_error,
                     } => {
-                        let fresh_epoch = read_bundle_epoch(&refreshed)?;
+                        let fresh_epoch = read_bundle_epoch(head)?;
                         let fresh_comm = refreshed
                             .get("contentKeyBundle")
                             .and_then(read_bundle_commitment)

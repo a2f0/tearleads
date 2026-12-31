@@ -21,6 +21,7 @@ use crate::sync::runner::executor_authz::extract_verified_container_path_json;
 use crate::sync::runner::executor_principal_signers::{
     ReferencedGroupTarget, collect_projection_group_refs,
 };
+use crate::sync::runner::parse::VerifiedPathProjectionRef;
 use crate::sync::steps::policy::step_projection_checkpoints::collect_container_projection_links;
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -414,35 +415,28 @@ impl VerifiedContainerPath {
         Ok(Self(Value::Array(verified)))
     }
 
-    /// Extracts and validates the authorizing container path from an already
-    /// verified container or document writer projection.
+    /// Extracts and validates the authorizing container path from a verified projection.
     ///
     /// # Errors
     /// Returns [`SyncError`] if the projection omits or carries a malformed path.
     pub(crate) fn from_verified_projection(projection: &Value) -> Result<Self, SyncError> {
-        let entries = extract_verified_container_path_json(projection)?;
+        let proj = VerifiedPathProjectionRef::from_verified(projection);
+        let entries = extract_verified_container_path_json(proj)?;
+        let non_empty = |s: &Value, k| {
+            s.get(k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.is_empty())
+        };
         let valid = entries.as_array().is_some_and(|items| {
             !items.is_empty()
                 && items.iter().all(|entry| {
-                    let Some(obj) = entry.as_object() else {
-                        return false;
-                    };
-                    let has_hash = obj
+                    entry
                         .get("manifestHash")
                         .and_then(Value::as_str)
-                        .is_some_and(is_sha256_hex);
-                    let has_state = obj
-                        .get("state")
-                        .and_then(Value::as_object)
-                        .is_some_and(|s| {
-                            s.get("containerId")
-                                .and_then(Value::as_str)
-                                .is_some_and(|id| !id.is_empty())
-                                && s.get("organizationId")
-                                    .and_then(Value::as_str)
-                                    .is_some_and(|id| !id.is_empty())
-                        });
-                    has_hash && has_state
+                        .is_some_and(is_sha256_hex)
+                        && entry.get("state").is_some_and(|s| {
+                            non_empty(s, "containerId") && non_empty(s, "organizationId")
+                        })
                 })
         });
         if !valid {

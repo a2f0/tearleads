@@ -106,8 +106,8 @@ fn root_update_write_header_and_collector_accept_non_device_writer_device_id() {
         "root-key update with non-device writerDeviceId must not be reported missing"
     );
     let auths = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
         std::slice::from_ref(&legacy_wire),
         &StringMap::new(),
     )
@@ -123,8 +123,8 @@ fn root_update_write_header_and_collector_accept_non_device_writer_device_id() {
         "device:<uuid>:<hash> signer must not be satisfied by the root key"
     );
     let auths_bogus = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
         std::slice::from_ref(&bogus_wire),
         &StringMap::new(),
     )

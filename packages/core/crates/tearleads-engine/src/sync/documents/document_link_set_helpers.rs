@@ -346,7 +346,8 @@ pub(in crate::sync) fn settle_or_propagate_placement_error<S: StoragePort + ?Siz
     // verified a newer one since, a listing has the note read again instead.
     let head = exec.get_verified_doc_projection_for_reconcile(&intent.subject_id);
     let head = head.filter(|head| {
-        let (folders, _, _) = extract_adopted_manifest_meta(head, "");
+        let (folders, _, _) =
+            extract_adopted_manifest_meta(VerifiedDocumentHeadRef::from_verified(head), "");
         !cancelled && folders.iter().any(|folder| !folder.is_empty())
     });
     let head = match head {
@@ -382,9 +383,9 @@ pub(in crate::sync) fn settle_or_propagate_placement_error<S: StoragePort + ?Siz
                     _ => find_document_by_server_id(tx, app_kind, &intent.subject_id)?
                         .map_or_else(String::new, |doc| doc.local_id),
                 };
-                store_links_of_head(tx, &local_id, &intent.subject_id, head, now_iso)?;
                 let subject = &intent.subject_id;
                 let head = VerifiedDocumentHeadRef::from_verified(head);
+                store_links_of_head(tx, &local_id, subject, head, now_iso)?;
                 let _ = decide_places_by_head(tx, &local_id, subject, head, now_iso)?;
             } else if !already_refuted {
                 request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso)?;

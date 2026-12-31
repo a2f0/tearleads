@@ -11,8 +11,9 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::Value;
 
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_doc_adopt_move::extract_adopted_manifest_meta;
+use crate::sync::runner::parse::doc_parse::collect_doc_projection_path_container_ids;
 
 const MAX_RECENT_EVICTIONS: usize = 64;
 
@@ -132,7 +133,7 @@ impl ProjectionCacheState {
         &self,
         since_epoch: u64,
         document_id: &str,
-        projection: &Value,
+        projection: VerifiedDocumentHeadRef<'_>,
     ) -> bool {
         match self.evictions_since(since_epoch) {
             EvictionReplayBatch::None => false,
@@ -154,37 +155,8 @@ impl ProjectionCacheState {
     }
 }
 
-pub(in crate::sync) fn extract_doc_projection_path_container_ids(projection: &Value) -> StringSet {
-    let mut ids = StringSet::new();
-    let (linked, _, _) = extract_adopted_manifest_meta(projection, "");
-    for cid in linked {
-        if !cid.is_empty() {
-            let _ = ids.insert(cid);
-        }
-    }
-    for field in ["authorizingContainerPaths", "linkedContainerPublicPaths"] {
-        let Some(entries) = projection.get(field).and_then(Value::as_array) else {
-            continue;
-        };
-        for entry in entries {
-            if let Some(cid) = entry.get("containerId").and_then(Value::as_str)
-                && !cid.is_empty()
-            {
-                let _ = ids.insert(cid.to_owned());
-            }
-            if let Some(path) = entry.get("path").and_then(Value::as_array) {
-                for bundle in path {
-                    if let Some(cid) = bundle
-                        .get("state")
-                        .and_then(|s| s.get("containerId"))
-                        .and_then(Value::as_str)
-                        && !cid.is_empty()
-                    {
-                        let _ = ids.insert(cid.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    ids
+pub(in crate::sync) fn extract_doc_projection_path_container_ids(
+    projection: VerifiedDocumentHeadRef<'_>,
+) -> StringSet {
+    collect_doc_projection_path_container_ids(projection)
 }

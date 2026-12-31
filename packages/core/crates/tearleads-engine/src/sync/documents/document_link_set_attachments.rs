@@ -152,12 +152,13 @@ where
             ports.exec.group_policies(),
         )?)
     };
+    let doc_head = VerifiedDocumentHeadRef::from_verified(raw_doc);
     let base_signers = ports.exec.signers_for_org(Some(organization_id));
     let signers = held.signers_for_org(Some(organization_id), &base_signers);
     let mut bound = Vec::with_capacity(listed.len());
     for binding in listed {
-        let authorization = build_attachment_document_authorization(
-            raw_doc,
+        let auth = build_attachment_document_authorization(
+            doc_head,
             &binding.document_manifest_hash,
             ports.exec.group_policies(),
         )?;
@@ -165,7 +166,7 @@ where
             document_id,
             &binding.slot_id,
             organization_id,
-            &authorization,
+            &auth,
             &signers,
         )?;
         bound.push(BoundAttachment(binding));

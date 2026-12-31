@@ -439,12 +439,12 @@ fn verify_active_bindings<P: StepPorts>(
     bindings: &[BlobAttachmentSummaryWire],
     held: &HeldPeople,
 ) -> Result<Option<VouchedUsers>, SyncError> {
-    let raw = doc_projection.as_value();
+    let doc_head = VerifiedDocumentHeadRef::from_verified(doc_projection.as_value());
     let vouched = if held.is_empty() {
         None
     } else {
         Some(VouchedUsers::compared_for_document(
-            VerifiedDocumentHeadRef::from_verified(raw),
+            doc_head,
             org_id,
             held,
             deps.exec.group_policies(),
@@ -453,7 +453,7 @@ fn verify_active_bindings<P: StepPorts>(
     let signers = held.effective_signers_for_org(deps.exec, Some(org_id));
     for binding in bindings {
         let authorization = build_attachment_document_authorization(
-            raw,
+            doc_head,
             &binding.document_manifest_hash,
             deps.exec.group_policies(),
         )?;

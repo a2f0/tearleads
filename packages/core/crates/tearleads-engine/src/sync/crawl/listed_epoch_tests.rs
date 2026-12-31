@@ -81,7 +81,15 @@ fn synced_device(head: &Value) -> NativeSqliteConnection {
         "judge",
     )
     .unwrap();
-    sync_document_access_metadata(&mut db, "documents", "loc-1", "doc-1", head, NOW).unwrap();
+    sync_document_access_metadata(
+        &mut db,
+        "documents",
+        "loc-1",
+        "doc-1",
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(head),
+        NOW,
+    )
+    .unwrap();
     db
 }
 

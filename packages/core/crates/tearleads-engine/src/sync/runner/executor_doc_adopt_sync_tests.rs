@@ -23,6 +23,7 @@ use tearleads_client::repos::watermarks::{
 };
 
 use crate::editing::{RelinkDocumentInput, relink_document};
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_doc_adopt_cleanup::discard_unedited_discovery_shell;
 use crate::sync::runner::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc, apply_single_listed_doc_with_wm, park_move_as_denied,
@@ -41,6 +42,8 @@ fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() 
         }
     });
 
+    let head_ref = VerifiedDocumentHeadRef::from_verified(&head_json);
+
     // 1. Pending move drafts -> archive: finalize_sync must NOT revert links to drafts,
     //    and moving back archive -> drafts must cancel cleanly with no Unlink(drafts).
     let mut conn = setup_adopted_move("local-fin-p", "doc-fin-p", "intent-fin-p");
@@ -49,7 +52,7 @@ fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() 
         "documents",
         "local-fin-p",
         "doc-fin-p",
-        &head_json,
+        head_ref,
         NOW,
     )
     .unwrap();
@@ -98,7 +101,7 @@ fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() 
         "documents",
         "local-fin-b",
         "doc-fin-b",
-        &head_json,
+        head_ref,
         NOW,
     )
     .unwrap();
@@ -115,7 +118,7 @@ fn finalize_sync_preserves_pending_or_blocked_placement_and_reconciles_parked() 
         "documents",
         "local-fin-d",
         "doc-fin-d",
-        &head_json,
+        head_ref,
         NOW,
     )
     .unwrap();

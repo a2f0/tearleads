@@ -89,7 +89,16 @@ fn a_head_that_was_asked_for_before_a_tombstone_does_not_answer_it() {
             // its requests, with the time of its start.
             let db = &mut device.world.db;
             let _ = list_into(db, HOME, &[], &gone, 1);
-            sync_document_links(db, &note.local_id, &note.id, &note.heads[0], &after(0)).unwrap();
+            sync_document_links(
+                db,
+                &note.local_id,
+                &note.id,
+                crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(
+                    &note.heads[0],
+                ),
+                &after(0),
+            )
+            .unwrap();
         } else {
             if case == "refused move" {
                 device.move_to_other(&note);

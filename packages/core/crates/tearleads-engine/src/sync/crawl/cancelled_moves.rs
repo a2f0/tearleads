@@ -113,7 +113,9 @@ where
                     app_kind,
                     &row.local_id,
                     document_id,
-                    &projection,
+                    crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(
+                        &projection,
+                    ),
                     now_iso,
                 )?;
                 let _ = recompute_documents_effective_access_for_server_ids(tx, &[document_id])?;

@@ -372,7 +372,9 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
                 APP_KIND,
                 &doc_id,
                 &provision.alice.organization_id,
-                &folder_proj_bob.projection,
+                tearleads_engine::sync::executor::VerifiedContainerProjectionRef::from_verified(
+                    &folder_proj_bob.projection,
+                ),
                 None,
                 &NOW_ISO,
             )
