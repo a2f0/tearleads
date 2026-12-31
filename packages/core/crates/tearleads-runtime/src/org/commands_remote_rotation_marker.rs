@@ -23,28 +23,25 @@ use tearleads_client::repos::principal_policy::{
     clear_principal_mutation_journal, get_principal_mutation_journal,
 };
 use tearleads_client::repos::{device_enrollments as enroll_repo, org_ops};
-use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_journal::{
     is_initial_refusal_status, principal_mutation_journal_scope_id,
 };
 use tearleads_engine::auth::unanswered_rotation::{UnansweredRotation, settle_unanswered_rotation};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::auth::commands_remote_enrollment_precommit as enroll_precommit;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, exec_flush_personal_org_rotation,
 };
 use crate::org::commands_remote_org_local::OrgWorkflowSpec;
+use crate::org::commands_remote_org_mutations::OrgWorkflowExecCtx;
 use crate::remote::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, RemoteTapeSpec, TapeRun, encode_sync_error_payload,
     is_mutating_http_request, push_invalidation_effect, run_in_commit_savepoint,
 };
-use crate::sync::sync_effects::StepHttpPort;
 
 /// Snapshot of `organization_provisioning_attempts` from before this tape run
 /// first pre-committed a row ahead of `POST /organizations`, paired with the
@@ -409,25 +406,18 @@ pub(crate) fn refuse_unmarked_request(
 
 /// Rotates the groups that still have an older user key. It settles a marked
 /// rotation first, so that the keys below are the user's newest.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn exec_settled_personal_org_rotation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &FlushPersonalOrgRotationSpec,
-    now_ms: u64,
-    now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     if !spec.include_all_members {
         let settled = settle_unanswered_rotation(
-            storage,
-            client.as_sync_client_mut(),
+            ctx.storage,
+            ctx.client.as_sync_client_mut(),
             &PureRustBulkCrypto,
             &spec.user_id,
-            i64::try_from(now_ms).unwrap_or(i64::MAX),
-            now_iso,
+            i64::try_from(ctx.now_ms).unwrap_or(i64::MAX),
+            ctx.now_iso,
         )?;
         let ended = match settled {
             UnansweredRotation::Settled => None,
@@ -442,5 +432,5 @@ pub(crate) fn exec_settled_personal_org_rotation<H: EngineHostCallbacks>(
             ));
         }
     }
-    exec_flush_personal_org_rotation(storage, client, rng, held, executor, spec, now_ms, now_iso)
+    exec_flush_personal_org_rotation(ctx, spec)
 }

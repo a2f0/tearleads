@@ -21,6 +21,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::org::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, exec_flush_personal_org_rotation,
 };
+use crate::org::commands_remote_org_mutations::OrgWorkflowExecCtx;
 use crate::org::commands_remote_rotation_marker::clean_up_unfinished_run;
 use crate::remote::remote_operations::incident_operation;
 use crate::remote::remote_secrets::encode_step_limit_result;
@@ -116,14 +117,16 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
     slices: &mut Vec<&'static str>,
 ) -> Result<bool, SyncError> {
     match exec_flush_personal_org_rotation(
-        exec.storage,
-        exec.admin,
-        exec.rng,
-        exec.held,
-        exec.executor.as_deref_mut(),
+        OrgWorkflowExecCtx {
+            storage: exec.storage,
+            client: exec.admin,
+            rng: exec.rng,
+            held: exec.held,
+            executor: exec.executor.as_deref_mut(),
+            now_ms: exec.now_ms,
+            now_iso: exec.now_iso,
+        },
         rot_spec,
-        exec.now_ms,
-        exec.now_iso,
     ) {
         Ok((rot_data, rot_slices)) => {
             push_unique_slices(slices, rot_slices);

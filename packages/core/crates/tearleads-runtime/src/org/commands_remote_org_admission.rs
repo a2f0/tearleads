@@ -25,12 +25,12 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::ids::OrganizationId;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 use crate::auth::commands_remote_auth_parse::OwnedDeviceActor;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort};
+use crate::org::commands_remote_org_mutations::OrgWorkflowExecCtx;
 use crate::org::groups::commands_remote_org_group_keys::adopt_committed_groups;
 use crate::sync::sync_effects::StepHttpPort;
 use crate::sync::sync_stored_device::DeviceChangeSigner;
@@ -247,23 +247,17 @@ pub(crate) fn encode_shared_rotation(
 }
 
 /// Looks at a shared organization if a look is due, and rotates what it finds.
-#[allow(clippy::too_many_arguments)]
 fn exec_shared_rotation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &FlushPersonalOrgRotationSpec,
-    now_ms: u64,
-    now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let api_origin = client.as_sync_client().api_origin().to_owned();
-    let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
-    let session = executor
+    let api_origin = ctx.client.as_sync_client().api_origin().to_owned();
+    let now_epoch_ms = i64::try_from(ctx.now_ms).unwrap_or(i64::MAX);
+    let session = ctx
+        .executor
         .ok_or_else(|| SyncError::protocol("a shared rotation needs a signed-in session"))?;
     let start = begin_key_look(
-        storage,
+        ctx.storage,
         session,
         &api_origin,
         &spec.organization_id,
@@ -278,16 +272,16 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
         }
     };
     // Only now, because it derives the user's keys.
-    let signer = collect_rotation_signer(storage, &api_origin, spec, Some(&*session))?;
+    let signer = collect_rotation_signer(ctx.storage, &api_origin, spec, Some(&*session))?;
     session.evict_stale_key_look_chains_for_org(&spec.organization_id, &facts.reasons);
     let look = session.unfinished_key_look_mut();
     let actor = rotation_actor(spec, &signer);
     let mut ports = RotationPorts {
-        storage,
-        client,
+        storage: ctx.storage,
+        client: ctx.client,
         crypto: &PureRustBulkCrypto,
-        rng,
-        held,
+        rng: ctx.rng,
+        held: ctx.held,
     };
     let outcome = rotate_stale_shared_org_groups(
         &mut ports,
@@ -295,20 +289,20 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
         &OrgRotationContext {
             actor: &actor,
             organization_id: OrganizationId::new(&spec.organization_id),
-            now_ms,
-            now_iso,
+            now_ms: ctx.now_ms,
+            now_iso: ctx.now_iso,
         },
     )?;
     apply_rotation_effects(
-        storage,
+        ctx.storage,
         Some(&mut *session),
         &spec.organization_id,
         &signer.user_secret_keys_by_fingerprint,
         &outcome.effects,
-        now_iso,
+        ctx.now_iso,
     );
     record_finished_key_look(
-        storage,
+        ctx.storage,
         session,
         &KeyLookScope {
             api_origin: &api_origin,
@@ -322,38 +316,31 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     Ok(encode_shared_rotation(&outcome))
 }
 
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &FlushPersonalOrgRotationSpec,
-    now_ms: u64,
-    now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     if spec.include_all_members {
-        return exec_shared_rotation(storage, client, rng, held, executor, spec, now_ms, now_iso);
+        return exec_shared_rotation(ctx, spec);
     }
-    let api_origin = client.as_sync_client().api_origin().to_owned();
-    let signer = collect_rotation_signer(storage, &api_origin, spec, executor.as_deref())?;
+    let api_origin = ctx.client.as_sync_client().api_origin().to_owned();
+    let signer = collect_rotation_signer(ctx.storage, &api_origin, spec, ctx.executor.as_deref())?;
     let actor = rotation_actor(spec, &signer);
     let mut ports = RotationPorts {
-        storage,
-        client,
+        storage: ctx.storage,
+        client: ctx.client,
         crypto: &PureRustBulkCrypto,
-        rng,
-        held,
+        rng: ctx.rng,
+        held: ctx.held,
     };
     let outcome = flush_pending_personal_org_rotation(
         &mut ports,
         &OrgRotationContext {
             actor: &actor,
             organization_id: OrganizationId::new(&spec.organization_id),
-            now_ms,
-            now_iso,
+            now_ms: ctx.now_ms,
+            now_iso: ctx.now_iso,
         },
         spec.explicit_current_key_epoch,
     )?;
@@ -372,12 +359,12 @@ pub(crate) fn exec_flush_personal_org_rotation<H: EngineHostCallbacks>(
             effects,
         } => {
             apply_rotation_effects(
-                storage,
-                executor,
+                ctx.storage,
+                ctx.executor,
                 &spec.organization_id,
                 &signer.user_secret_keys_by_fingerprint,
                 &effects,
-                now_iso,
+                ctx.now_iso,
             );
             Ok((
                 tearleads_engine::json_obj! {

@@ -34,6 +34,14 @@ use crate::sync::sync_effects::{
 use crate::sync::sync_lanes::LaneStartOutcome;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::DriverEvent;
+use crate::sync::sync_step_setup::LaneAdmitCtx;
+
+pub(crate) struct LiveDocSyncTarget<'a> {
+    pub(crate) app_kind: String,
+    pub(crate) local_id: &'a str,
+    pub(crate) document_id: &'a str,
+    pub(crate) doubtful_orgs: Option<Vec<String>>,
+}
 
 pub(crate) fn live_sync_invalidation_effect() -> HostEffect {
     let keys = [
@@ -95,23 +103,22 @@ impl LiveSyncOp {
 }
 
 impl WasmSyncRuntime {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_live_document_sync<H: EngineHostCallbacks>(
         &mut self,
-        host: &H,
-        sync_deps: &mut SyncHostDeps<'_>,
-        now_ms: u64,
+        ctx: &mut LaneAdmitCtx<'_, '_, H>,
         admitted: &AdmittedLane,
-        app_kind: String,
-        local_id: &str,
-        document_id: &str,
-        doubtful_orgs: Option<Vec<String>>,
-        effects: &mut Vec<HostEffect>,
+        target: LiveDocSyncTarget<'_>,
     ) -> LaneStartOutcome {
+        let LiveDocSyncTarget {
+            app_kind,
+            local_id,
+            document_id,
+            doubtful_orgs,
+        } = target;
         let prefetches = if doubtful_orgs.is_some() {
             crate::sync::sync_step_setup::DocSyncPrefetches::default()
         } else {
-            self.select_doc_sync_prefetches(host, now_ms, &app_kind, local_id, document_id)
+            self.select_doc_sync_prefetches(ctx.host, ctx.now_ms, &app_kind, local_id, document_id)
         };
         let (extra_pull_targets, extra_prefetch_meta, extra_prefetch_ids) = (
             prefetches.pull_targets,
@@ -119,7 +126,7 @@ impl WasmSyncRuntime {
             prefetches.doc_ids,
         );
         let (was_queued_for_download, was_refused) = {
-            let mut storage = HostStoragePort::new(host);
+            let mut storage = HostStoragePort::new(ctx.host);
             match get_document(&mut storage, &app_kind, local_id)
                 .ok()
                 .flatten()
@@ -149,7 +156,7 @@ impl WasmSyncRuntime {
             machine,
             cancelled: false,
         });
-        self.advance_live_sync(host, sync_deps, now_ms, op, None, effects)
+        self.advance_live_sync(ctx.host, ctx.sync_deps, ctx.now_ms, op, None, ctx.effects)
     }
 
     pub(crate) fn finish_live_document_sync<H: EngineHostCallbacks>(

@@ -63,21 +63,37 @@ fn build_doc_event_bundle(
     (derived.manifest_hash, bundle)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct DocProjectionIds<'a> {
+    org_id: &'a str,
+    document_id: &'a str,
+    commitment: &'a str,
+    target_hash: &'a str,
+}
+
+struct DocProjectionContainers<'a> {
+    ancestors: &'a [&'a ContainerFixture],
+    all: &'a [&'a ContainerFixture],
+    active: &'a [&'a ContainerFixture],
+}
+
+struct DocProjectionKeys<'a> {
+    target_refs: &'a [Value],
+    wraps: &'a [DocumentContentKeyTargetEnvelopeWire],
+    signed_bundle: &'a Value,
+    bundle_hash: &'a str,
+}
+
 fn assemble_doc_projection(
-    (org_id, document_id, commitment, target_hash): (&str, &str, &str, &str),
+    ids: &DocProjectionIds<'_>,
     head: (&str, &Value),
     history: &[(&str, &Value)],
-    ancestors: &[&ContainerFixture],
-    all_ctrs: &[&ContainerFixture],
-    active_ctrs: &[&ContainerFixture],
-    target_refs: &[Value],
-    wraps: &[DocumentContentKeyTargetEnvelopeWire],
-    (signed_bundle, bundle_hash): (&Value, &str),
+    ctrs: &DocProjectionContainers<'_>,
+    keys: &DocProjectionKeys<'_>,
 ) -> Value {
-    let mut bundles_map: serde_json::Map<String, Value> = ancestors
+    let mut bundles_map: serde_json::Map<String, Value> = ctrs
+        .ancestors
         .iter()
-        .chain(all_ctrs)
+        .chain(ctrs.all)
         .map(|c| {
             (
                 c.manifest_hash.clone(),
@@ -88,34 +104,35 @@ fn assemble_doc_projection(
     for &(mh, b) in history.iter().chain(std::iter::once(&head)) {
         bundles_map.insert(mh.to_owned(), to_served_access_manifest_bundle(b).unwrap());
     }
-    let active_mhs: Vec<String> = active_ctrs
+    let active_mhs: Vec<String> = ctrs
+        .active
         .iter()
         .map(|c| c.manifest_hash.clone())
         .collect();
     let hist_mhs: Vec<&str> = history.iter().map(|&(mh, _)| mh).collect();
     json!({
         "bundles": bundles_map, "omittedBundles": [],
-        "policyEvidenceByOrganization": { org_id: { "organizationPayloads": [] } },
+        "policyEvidenceByOrganization": { ids.org_id: { "organizationPayloads": [] } },
         "results": [{
-            "documentId": document_id,
+            "documentId": ids.document_id,
             "projection": {
-                "documentId": document_id, "organizationId": org_id, "documentManifest": head.0,
+                "documentId": ids.document_id, "organizationId": ids.org_id, "documentManifest": head.0,
                 "documentManifestHistory": hist_mhs, "documentContainerManifestHistory": [],
-                "documentManifestContainerPaths": all_ctrs.iter().map(|c| c.path_hashes()).collect::<Vec<_>>(),
-                "authorizingContainerPaths": active_ctrs.iter().map(|c| c.proj_wire.clone()).collect::<Vec<_>>(),
+                "documentManifestContainerPaths": ctrs.all.iter().map(|c| c.path_hashes()).collect::<Vec<_>>(),
+                "authorizingContainerPaths": ctrs.active.iter().map(|c| c.proj_wire.clone()).collect::<Vec<_>>(),
                 "linkedContainerPublicPaths": [],
                 "documentKekTargets": {
-                    "documentId": document_id, "linkSetManifestHash": head.0,
-                    "documentKeyTargetHash": target_hash, "linkedContainerManifestHashes": active_mhs,
-                    "linkedContainerKeyEpochIds": active_ctrs.iter().map(|c| c.key_epoch_id.clone()).collect::<Vec<_>>(),
-                    "targets": target_refs,
+                    "documentId": ids.document_id, "linkSetManifestHash": head.0,
+                    "documentKeyTargetHash": ids.target_hash, "linkedContainerManifestHashes": active_mhs,
+                    "linkedContainerKeyEpochIds": ctrs.active.iter().map(|c| c.key_epoch_id.clone()).collect::<Vec<_>>(),
+                    "targets": keys.target_refs,
                 },
                 "contentKeyBundle": {
-                    "documentId": document_id, "contentKeyEpoch": 1, "contentKeyCommitment": commitment,
-                    "linkSetManifestHash": head.0, "targetHash": target_hash,
-                    "signedBundle": signed_bundle, "bundleHash": bundle_hash,
+                    "documentId": ids.document_id, "contentKeyEpoch": 1, "contentKeyCommitment": ids.commitment,
+                    "linkSetManifestHash": head.0, "targetHash": ids.target_hash,
+                    "signedBundle": keys.signed_bundle, "bundleHash": keys.bundle_hash,
                     "predecessorBridge": Value::Null, "sealedKeyring": Value::Null,
-                    "targets": wraps.iter().map(DocumentContentKeyTargetEnvelopeWire::to_json).collect::<Vec<_>>(),
+                    "targets": keys.wraps.iter().map(DocumentContentKeyTargetEnvelopeWire::to_json).collect::<Vec<_>>(),
                 },
             },
         }],
@@ -247,15 +264,25 @@ pub(crate) fn sign_document_into_second(
     .unwrap();
     let earlier: Vec<_> = history.iter().map(|(h, b)| (h.as_str(), b)).collect();
     assemble_doc_projection(
-        (org_id, document_id, &commitment, &target_hash),
+        &DocProjectionIds {
+            org_id,
+            document_id,
+            commitment: &commitment,
+            target_hash: &target_hash,
+        },
         (&head_hash, &head),
         &earlier,
-        &[from],
-        &[from, to],
-        &heads,
-        &refs,
-        &wraps,
-        (&signed.signed_bundle, &signed.bundle_hash),
+        &DocProjectionContainers {
+            ancestors: &[from],
+            all: &[from, to],
+            active: &heads,
+        },
+        &DocProjectionKeys {
+            target_refs: &refs,
+            wraps: &wraps,
+            signed_bundle: &signed.signed_bundle,
+            bundle_hash: &signed.bundle_hash,
+        },
     )
 }
 
@@ -315,15 +342,25 @@ pub(crate) fn sign_document_in(
     )
     .unwrap();
     assemble_doc_projection(
-        (org_id, document_id, &comm_only, &th_o),
+        &DocProjectionIds {
+            org_id,
+            document_id,
+            commitment: &comm_only,
+            target_hash: &th_o,
+        },
         (&mho, &bo),
         &[],
-        ancestors,
-        &[folder],
-        &[folder],
-        &refs_o,
-        &wraps_o,
-        (&sb_o.signed_bundle, &sb_o.bundle_hash),
+        &DocProjectionContainers {
+            ancestors,
+            all: &[folder],
+            active: &[folder],
+        },
+        &DocProjectionKeys {
+            target_refs: &refs_o,
+            wraps: &wraps_o,
+            signed_bundle: &sb_o.signed_bundle,
+            bundle_hash: &sb_o.bundle_hash,
+        },
     )
 }
 
@@ -410,15 +447,25 @@ pub(crate) fn build_trash_purge_projections(
     )
     .unwrap();
     let shared_proj = assemble_doc_projection(
-        (org_id, doc_shared, &comm_shared, &th_s),
+        &DocProjectionIds {
+            org_id,
+            document_id: doc_shared,
+            commitment: &comm_shared,
+            target_hash: &th_s,
+        },
         (&mh2, &b2),
         &[(&mh1, &b1)],
-        &ancestors,
-        &[c0, c1],
-        &[c0, c1],
-        &refs_s,
-        &wraps_s,
-        (&sb_s.signed_bundle, &sb_s.bundle_hash),
+        &DocProjectionContainers {
+            ancestors: &ancestors,
+            all: &[c0, c1],
+            active: &[c0, c1],
+        },
+        &DocProjectionKeys {
+            target_refs: &refs_s,
+            wraps: &wraps_s,
+            signed_bundle: &sb_s.signed_bundle,
+            bundle_hash: &sb_s.bundle_hash,
+        },
     );
     let (mh3, b3) = build_doc_event_bundle(
         &mut rng,
@@ -451,15 +498,25 @@ pub(crate) fn build_trash_purge_projections(
     )
     .unwrap();
     let shared_after = assemble_doc_projection(
-        (org_id, doc_shared, &comm_shared, &th_a),
+        &DocProjectionIds {
+            org_id,
+            document_id: doc_shared,
+            commitment: &comm_shared,
+            target_hash: &th_a,
+        },
         (&mh3, &b3),
         &[(&mh1, &b1), (&mh2, &b2)],
-        &ancestors,
-        &[c0, c1],
-        &[keep_ctr],
-        &refs_a,
-        &wraps_a,
-        (&sb_a.signed_bundle, &sb_a.bundle_hash),
+        &DocProjectionContainers {
+            ancestors: &ancestors,
+            all: &[c0, c1],
+            active: &[keep_ctr],
+        },
+        &DocProjectionKeys {
+            target_refs: &refs_a,
+            wraps: &wraps_a,
+            signed_bundle: &sb_a.signed_bundle,
+            bundle_hash: &sb_a.bundle_hash,
+        },
     );
     let mut only_in_child = |id: &str| {
         sign_document_in(

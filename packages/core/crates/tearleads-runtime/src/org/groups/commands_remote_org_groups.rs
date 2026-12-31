@@ -30,13 +30,13 @@ use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, UserEncryptionTarget,
 };
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{MutationPorts, RecipientReads, SyncError};
 
 use crate::containers::commands_remote_containers::{current_user_targets, merge_caller_keys};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::org::commands_remote_org::unanswered::settle_earlier_change;
+use crate::org::commands_remote_org_mutations::OrgWorkflowExecCtx;
 use crate::org::groups::commands_remote_org_group_keys::{
     adopt_committed_groups, keep_new_group_name, open_container_keys,
 };
@@ -54,7 +54,7 @@ mod folders;
 use access::joining;
 pub(crate) use basis::ChangeBasis;
 use basis::Settled;
-use folders::{Submission, submit_with_containers};
+use folders::{GroupCommitContainers, GroupCommitPorts, Submission, submit_with_containers};
 
 pub(crate) type CommitReport = (Value, Vec<&'static str>);
 pub(crate) type CommitResult = Result<CommitReport, SyncError>;
@@ -151,14 +151,9 @@ fn finish_commit<H: EngineHostCallbacks>(
 
 /// Seals the name of a new group with the current key of the organization's metadata
 /// container. Returns `None` if another group has the name already.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn seal_new_group_name<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    exec: &mut DefaultSyncLaneExecutor,
+    ports: &mut GroupCommitPorts<'_, '_, '_, '_, H>,
     spec: &GroupCommitSpec,
     organization_state_hash: &str,
     name: &str,
@@ -167,37 +162,46 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
 ) -> Result<Option<String>, SyncError> {
     let organization_id = &spec.scope.organization_id;
     let directory = directory_group_policies(
-        storage,
+        ports.storage,
         organization_id,
         organization_state_hash,
         caller_keys,
     )?;
-    let mut signers = exec.signers_for_org(Some(organization_id)).into_owned();
-    let client = client.as_sync_client_mut();
-    let found = find_metadata_container(storage, client, held, &directory)?;
+    let mut signers = ports
+        .exec
+        .signers_for_org(Some(organization_id))
+        .into_owned();
+    let client = ports.client.as_sync_client_mut();
+    let found = find_metadata_container(ports.storage, client, ports.held, &directory)?;
     let verify = MetadataContainerVerifyContext {
         directory: &directory,
         author: spec.author.loaded()?,
         now_iso,
     };
-    let (container, signed_access) =
-        current_metadata_container(storage, client, held, &found, &verify, &mut signers)?;
-    exec.record_signed_access_side_effects(signed_access);
+    let (container, signed_access) = current_metadata_container(
+        ports.storage,
+        client,
+        ports.held,
+        &found,
+        &verify,
+        &mut signers,
+    )?;
+    ports.exec.record_signed_access_side_effects(signed_access);
     let crypto = &PureRustBulkCrypto;
     let keys = open_container_keys(
-        storage,
+        ports.storage,
         None,
         organization_id,
         container.as_value(),
         caller_keys.clone(),
     )?;
-    if is_group_name_in_use(storage, crypto, &directory, name, &keys)? {
+    if is_group_name_in_use(ports.storage, crypto, &directory, name, &keys)? {
         return Ok(None);
     }
     let group_id = &spec.group_id;
     seal_group_name(
         crypto,
-        rng,
+        ports.rng,
         organization_id,
         group_id,
         name,
@@ -208,13 +212,8 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
 }
 
 /// What the commit changes. Returns `None` if another group has the name of the new one.
-#[allow(clippy::too_many_arguments)]
 fn change_to_author<'a, H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    exec: &mut DefaultSyncLaneExecutor,
+    ports: &mut GroupCommitPorts<'_, '_, '_, '_, H>,
     spec: &'a GroupCommitSpec,
     organization_state_hash: &str,
     user_targets: &StringMap<UserEncryptionTarget>,
@@ -223,14 +222,12 @@ fn change_to_author<'a, H: EngineHostCallbacks>(
 ) -> Result<Option<Cow<'a, GroupCommitChange>>, SyncError> {
     let change = match &spec.change {
         RequestedGroupChange::Edit(change) => return Ok(Some(Cow::Borrowed(change))),
-        RequestedGroupChange::AddUser { user_id } => joining(storage, spec, user_id, user_targets)?,
+        RequestedGroupChange::AddUser { user_id } => {
+            joining(ports.storage, spec, user_id, user_targets)?
+        }
         RequestedGroupChange::Create { name } => {
             let sealed = seal_new_group_name(
-                storage,
-                client,
-                rng,
-                held,
-                exec,
+                ports,
                 spec,
                 organization_state_hash,
                 name,
@@ -262,27 +259,30 @@ pub(crate) fn ask_again() -> CommitReport {
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if nobody is signed in, and the error of a read.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &GroupCommitSpec,
-    now_iso: &str,
 ) -> CommitResult {
-    let exec =
-        executor.ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
-    if let Some(answer) = settle_earlier_change(storage, client, spec, now_iso)? {
+    let now_iso = ctx.now_iso;
+    let exec = ctx
+        .executor
+        .ok_or_else(|| SyncError::protocol("a group change needs a signed-in session"))?;
+    if let Some(answer) = settle_earlier_change(ctx.storage, ctx.client, spec, now_iso)? {
         return Ok(answer);
     }
+    let mut ports = GroupCommitPorts {
+        storage: ctx.storage,
+        client: ctx.client,
+        rng: ctx.rng,
+        held: ctx.held,
+        exec,
+    };
     let mut reads = RecipientReads::default();
     let mut basis = ChangeBasis::NOTHING_READ;
     let mut failed = None;
     loop {
-        match basis.settle(storage, client, rng, held, exec, spec, now_iso) {
+        match basis.settle(&mut ports, spec, now_iso) {
             Ok(Settled::Ready) => {}
             Ok(Settled::Answered(answer)) => return Ok(answer),
             // The page asks again only if nothing was tried yet. Each run counts its conflicts
@@ -297,46 +297,44 @@ pub(crate) fn execute_group_commit<H: EngineHostCallbacks>(
             Err(err) => return Err(err),
         }
         let on = basis.state_hash()?;
-        let (err, report) =
-            match attempt_group_commit(storage, client, rng, held, exec, spec, on, now_iso) {
-                Ok(CommitAttempt::Finished(report)) => return Ok(report),
-                Ok(CommitAttempt::Refused(err)) => {
-                    let report = encode_uncommitted("initial_refusal", spec, &err, false);
-                    (err, Some(report))
-                }
-                Err(err @ SyncError::MembersChanged) => {
-                    // The admin decides again, by the list as it is now.
-                    let (organization_id, user_id) =
-                        (&spec.scope.organization_id, &spec.scope.user_id);
-                    let _ = reconcile_organization_read_model(
-                        storage,
-                        client,
-                        organization_id,
-                        user_id,
-                        now_iso,
-                    )?;
-                    return Ok(encode_uncommitted("initial_refusal", spec, &err, false));
-                }
-                Err(err) => (err, None),
-            };
-        // The folders may have got new keys already, which makes the copies of them older.
-        exec.clear_prefetched_doc_caches();
-        let mut ports = MutationPorts {
-            exec: &mut *exec,
-            storage: &mut *storage,
-            client: client.as_sync_client_mut(),
-            crypto: &PureRustBulkCrypto,
-            rng: &mut *rng,
-            held: &mut *held,
+        let (err, report) = match attempt_group_commit(&mut ports, spec, on, now_iso) {
+            Ok(CommitAttempt::Finished(report)) => return Ok(report),
+            Ok(CommitAttempt::Refused(err)) => {
+                let report = encode_uncommitted("initial_refusal", spec, &err, false);
+                (err, Some(report))
+            }
+            Err(err @ SyncError::MembersChanged) => {
+                // The admin decides again, by the list as it is now.
+                let (organization_id, user_id) = (&spec.scope.organization_id, &spec.scope.user_id);
+                let _ = reconcile_organization_read_model(
+                    ports.storage,
+                    ports.client,
+                    organization_id,
+                    user_id,
+                    now_iso,
+                )?;
+                return Ok(encode_uncommitted("initial_refusal", spec, &err, false));
+            }
+            Err(err) => (err, None),
         };
-        let is_refreshed = ports.refresh_named_by_in(
+        // The folders may have got new keys already, which makes the copies of them older.
+        ports.exec.clear_prefetched_doc_caches();
+        let mut mports = MutationPorts {
+            exec: ports.exec,
+            storage: ports.storage,
+            client: ports.client.as_sync_client_mut(),
+            crypto: &PureRustBulkCrypto,
+            rng: ports.rng,
+            held: ports.held,
+        };
+        let is_refreshed = mports.refresh_named_by_in(
             Some(&spec.scope.organization_id),
             &err,
             &mut reads,
             now_iso,
         )?;
         let is_tried_again = if is_refreshed {
-            match basis.reset_if_organization_moved(storage, &spec.scope.organization_id)? {
+            match basis.reset_if_organization_moved(ports.storage, &spec.scope.organization_id)? {
                 basis::OrgBasisCheck::Unchanged | basis::OrgBasisCheck::Reset => true,
                 basis::OrgBasisCheck::Exhausted => false,
             }
@@ -373,26 +371,18 @@ fn policy_signer<'a, H: EngineHostCallbacks>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn attempt_group_commit<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    exec: &mut DefaultSyncLaneExecutor,
+    ports: &mut GroupCommitPorts<'_, '_, '_, '_, H>,
     spec: &GroupCommitSpec,
     organization_state_hash: &str,
     now_iso: &str,
 ) -> Result<CommitAttempt, SyncError> {
-    let user_targets = current_user_targets(storage, exec, Some(&spec.scope.organization_id))?;
+    let user_targets =
+        current_user_targets(ports.storage, ports.exec, Some(&spec.scope.organization_id))?;
     let author = spec.author.loaded()?;
-    let mut caller_keys = merge_caller_keys(&spec.caller_keys, Some(exec.caller_keys()));
+    let mut caller_keys = merge_caller_keys(&spec.caller_keys, Some(ports.exec.caller_keys()));
     let Some(change) = change_to_author(
-        storage,
-        client,
-        rng,
-        held,
-        exec,
+        ports,
         spec,
         organization_state_hash,
         &user_targets,
@@ -405,14 +395,14 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
     };
     let mut without_grant = StringSet::new();
     let (mutation, group_head, outcome) = loop {
-        let signer = policy_signer(author, spec, storage)?;
+        let signer = policy_signer(author, spec, ports.storage)?;
         let AuthoredGroupCommit {
             mut mutation,
             group_head,
             containers,
         } = author_group_commit(
-            storage,
-            rng,
+            ports.storage,
+            ports.rng,
             &signer,
             &GroupCommitInput {
                 organization_id: &spec.scope.organization_id,
@@ -426,18 +416,22 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
             },
         )?;
         let submission = match &containers {
-            None => Submission::Sent(submit_group_commit(storage, client, rng, spec, &mutation)?),
-            Some(containers) => submit_with_containers(
-                storage,
-                client,
-                rng,
-                held,
-                exec,
+            None => Submission::Sent(submit_group_commit(
+                ports.storage,
+                ports.client,
+                ports.rng,
                 spec,
-                &user_targets,
-                containers,
+                &mutation,
+            )?),
+            Some(containers) => submit_with_containers(
+                ports,
+                spec,
+                &GroupCommitContainers {
+                    user_targets: &user_targets,
+                    containers,
+                    group_head: group_head.as_ref(),
+                },
                 &mut mutation,
-                group_head.as_ref(),
                 now_iso,
             )?,
         };
@@ -453,8 +447,8 @@ fn attempt_group_commit<H: EngineHostCallbacks>(
         }
     };
     finish_attempt(
-        storage,
-        exec,
+        ports.storage,
+        ports.exec,
         spec,
         &mutation,
         group_head.as_ref(),

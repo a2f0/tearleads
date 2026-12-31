@@ -26,7 +26,9 @@ use crate::auth::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::org::commands_remote_org::OrgWorkflowSpec;
 use crate::remote::commands_remote::RemoteTapeRawOutput;
-use crate::remote::commands_remote_dispatch::{TapeStepInput, dispatch_tape_spec};
+use crate::remote::commands_remote_dispatch::{
+    TapeDispatchPorts, TapeStepInput, dispatch_tape_spec,
+};
 use crate::remote::commands_remote_tape_step::record_workflow_keying_incident;
 use crate::remote::remote_secrets::{RemoteResultMeta, encode_step_limit_result};
 use crate::remote::remote_tape::{
@@ -384,14 +386,11 @@ fn evaluate<H: EngineHostCallbacks>(
         std::mem::take(&mut st.transparency_snapshots),
     );
     let mut rng = HostRng::with_tape(host, &mut st.rng_tape);
+    let mut held = HeldProjectionCitations::default();
     let result = dispatch_tape_spec(
-        tx,
+        &mut TapeDispatchPorts::new(tx, &mut http, FixedClock(st.now_ms), &mut rng, &mut held),
         input.api_origin,
         input.session,
-        &mut http,
-        FixedClock(st.now_ms),
-        &mut rng,
-        &mut HeldProjectionCitations::default(),
         executor,
         auth_scratch,
         &TapeStepInput {
