@@ -73,6 +73,20 @@ pub fn verified_seed_storage_keys(
     Ok(storage_keys)
 }
 
+/// Document identity and expected attachments for online attachment verification.
+pub struct OnlineAttachmentVerifyTarget<'a> {
+    /// Local document ID in SQLite.
+    pub local_id: &'a str,
+    /// Server document ID.
+    pub document_id: &'a str,
+    /// Owning organization ID.
+    pub organization_id: &'a str,
+    /// Continuity fixture key used in error diagnostics.
+    pub fixture_key: &'a str,
+    /// Expected attachments prepared from the Continuity dataset.
+    pub prepared: &'a [PreparedAttachment],
+}
+
 /// Verifies attachment bindings and downloads/hydrates every attachment for a
 /// synced document via `sync::attachments::list_document_attachments` and
 /// `hydrate_document_attachments`, checking SHA-256 and every plaintext byte.
@@ -80,21 +94,13 @@ pub fn verified_seed_storage_keys(
 /// # Errors
 /// Returns [`SeedError`] on missing binding, signature/decryption refusal, or
 /// byte mismatch.
-#[allow(clippy::too_many_arguments)]
 pub fn verify_document_attachments_online<S, B, H, K, C>(
     storage: &mut S,
     blob_store: &mut B,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    local_id: &str,
-    document_id: &str,
-    organization_id: &str,
-    fixture_key: &str,
-    prepared: &[PreparedAttachment],
-    document_authorization: &DocumentWriteAuthorizationEvidence,
-    signer_public_keys: &crate::sync::WriterKeyMap,
-    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    now_iso: &str,
+    target: &OnlineAttachmentVerifyTarget<'_>,
+    auth: OnlineAttachmentVerifyAuth<'_>,
 ) -> Result<u64, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -108,17 +114,33 @@ where
         blob_store,
         sync_client,
         crypto,
-        local_id,
-        document_id,
-        organization_id,
-        fixture_key,
-        prepared,
-        document_authorization,
-        |_manifest_hash| Ok(document_authorization.clone()),
-        signer_public_keys,
-        container_keks_by_epoch_id,
-        now_iso,
+        target,
+        auth,
+        |_manifest_hash| Ok(auth.document_authorization.clone()),
     )
+}
+
+impl std::fmt::Debug for OnlineAttachmentVerifyTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnlineAttachmentVerifyTarget")
+            .field("document_id", &self.document_id)
+            .field("fixture_key", &self.fixture_key)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Authorization evidence, verification keys, and clock context for online
+/// attachment verification.
+#[derive(Clone, Copy)]
+pub struct OnlineAttachmentVerifyAuth<'a> {
+    /// Current document write authorization evidence.
+    pub document_authorization: &'a DocumentWriteAuthorizationEvidence,
+    /// Trusted writer signing public keys indexed by writer identity.
+    pub signer_public_keys: &'a crate::sync::WriterKeyMap,
+    /// Known container KEKs indexed by container key epoch ID.
+    pub container_keks_by_epoch_id: &'a tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    /// Current UTC ISO-8601 timestamp for hydration metadata.
+    pub now_iso: &'a str,
 }
 
 /// Variant of [`verify_document_attachments_online`] that resolves a
@@ -129,22 +151,14 @@ where
 /// # Errors
 /// Returns [`SeedError`] on missing binding, authorization lookup failure,
 /// signature/decryption refusal, or byte mismatch.
-#[allow(clippy::too_many_arguments)]
 pub fn verify_document_attachments_online_with_resolver<S, B, H, K, C, F>(
     storage: &mut S,
     blob_store: &mut B,
     sync_client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    local_id: &str,
-    document_id: &str,
-    organization_id: &str,
-    fixture_key: &str,
-    prepared: &[PreparedAttachment],
-    document_authorization: &DocumentWriteAuthorizationEvidence,
+    target: &OnlineAttachmentVerifyTarget<'_>,
+    auth: OnlineAttachmentVerifyAuth<'_>,
     resolve_authorization: F,
-    signer_public_keys: &crate::sync::WriterKeyMap,
-    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    now_iso: &str,
 ) -> Result<u64, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -154,7 +168,8 @@ where
     C: BulkCryptoPort + ?Sized,
     F: FnMut(&str) -> Result<DocumentWriteAuthorizationEvidence, SyncError>,
 {
-    let slots: Vec<DocumentAttachmentSlotIntent> = prepared
+    let slots: Vec<DocumentAttachmentSlotIntent> = target
+        .prepared
         .iter()
         .map(|att| DocumentAttachmentSlotIntent {
             slot_id: att.intent.slot_id.clone(),
@@ -163,7 +178,7 @@ where
             max_encrypted_bytes: None,
         })
         .collect();
-    let held_before = list_attachment_blob_projections(storage, local_id)?;
+    let held_before = list_attachment_blob_projections(storage, target.local_id)?;
     let held_map = tearleads_core::canonical::StringMap::from_pairs(
         held_before
             .iter()
@@ -182,32 +197,37 @@ where
         blob_store,
         crypto,
         HydrateAttachmentsInput {
-            local_id,
-            document_id,
-            organization_id,
+            local_id: target.local_id,
+            document_id: target.document_id,
+            organization_id: target.organization_id,
             slots: &slots,
             held_slots: &held_map,
-            document_authorization,
-            signer_public_keys,
-            container_keks_by_epoch_id,
+            document_authorization: auth.document_authorization,
+            signer_public_keys: auth.signer_public_keys,
+            container_keks_by_epoch_id: auth.container_keks_by_epoch_id,
             rejected_served_bindings: &mut rejected,
-            now_iso,
+            now_iso: auth.now_iso,
         },
         resolve_authorization,
     )?;
 
-    let remote_bindings = list_remote_document_attachments(storage, sync_client, document_id)?;
-    let held_after = list_attachment_blob_projections(storage, local_id)?;
-    let expected_slot_ids: Vec<&str> = prepared.iter().map(|p| p.intent.slot_id.as_str()).collect();
+    let remote_bindings =
+        list_remote_document_attachments(storage, sync_client, target.document_id)?;
+    let held_after = list_attachment_blob_projections(storage, target.local_id)?;
+    let expected_slot_ids: Vec<&str> = target
+        .prepared
+        .iter()
+        .map(|p| p.intent.slot_id.as_str())
+        .collect();
     let storage_keys = verified_seed_storage_keys(
-        fixture_key,
+        target.fixture_key,
         &expected_slot_ids,
         &remote_bindings,
         &held_after,
     )?;
     let mut total_bytes = 0_u64;
-    for att in prepared {
-        let label = format!("{fixture_key} / {}", att.intent.name);
+    for att in target.prepared {
+        let label = format!("{} / {}", target.fixture_key, att.intent.name);
         let Some(storage_key) = storage_keys.get(&att.intent.slot_id) else {
             return Err(SeedError::VerificationFailed(format!(
                 "Attachment storage key differs: {label}"
@@ -237,6 +257,14 @@ pub(super) fn apply_expected_note_additions(
     }
     expected.text = Some(text);
     expected
+}
+
+impl std::fmt::Debug for OnlineAttachmentVerifyAuth<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OnlineAttachmentVerifyAuth")
+            .field("now_iso", &self.now_iso)
+            .finish_non_exhaustive()
+    }
 }
 
 pub(super) fn apply_expected_file_additions(

@@ -18,8 +18,11 @@ use super::documents::{
     ContinuityFolder, ContinuityFolderFile, SeedRelativeDates, resolve_file_addition_for_account,
     resolve_seed_document_for_account,
 };
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
-use super::verify::{VerifySeedLocalInput, VerifySeedReport, verify_one_document_local};
+use super::spec::SeedAssetSource;
+use super::verify::{
+    VerifyDocTarget, VerifyLocalContext, VerifyLocalPorts, VerifySeedReport,
+    verify_one_document_local,
+};
 use super::verify_online::{apply_expected_file_additions, apply_expected_note_additions};
 
 pub(super) fn find_seeded_trash_container<S: StoragePort + ?Sized>(
@@ -44,18 +47,12 @@ pub(super) fn find_seeded_trash_container<S: StoragePort + ?Sized>(
         .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Trash folder.".to_owned()))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_folders_local<S, B, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
+    ports: &mut VerifyLocalPorts<'_, S, B, A>,
+    ctx: &VerifyLocalContext<'_>,
     folders: &[ContinuityFolder],
     parent_id: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     doc_refs_by_symbolic_id: &mut StringMap<String>,
-    input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
 where
@@ -64,8 +61,8 @@ where
     A: SeedAssetSource + ?Sized,
 {
     for folder in folders {
-        let folder_id = seed_folder_id(input.signing_private_key, parent_id, &folder.name)?;
-        let ctr = get_container(storage, &folder_id)?.ok_or_else(|| {
+        let folder_id = seed_folder_id(ctx.input.signing_private_key, parent_id, &folder.name)?;
+        let ctr = get_container(ports.storage, &folder_id)?.ok_or_else(|| {
             SeedError::VerificationFailed(format!("Missing seeded folder: {}", folder.name))
         })?;
         if ctr.parent_id.as_deref() != Some(parent_id) {
@@ -82,23 +79,21 @@ where
         }
         report.folders_verified += 1;
         for note in &folder.notes {
-            let expected_content = if input.expect_member_additions && !note.additions.is_empty() {
-                apply_expected_note_additions(&note.document, &note.additions)
-            } else {
-                note.document.clone()
-            };
+            let expected_content =
+                if ctx.input.expect_member_additions && !note.additions.is_empty() {
+                    apply_expected_note_additions(&note.document, &note.additions)
+                } else {
+                    note.document.clone()
+                };
             let doc_ref = verify_one_document_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
-                &note.document,
-                &expected_content,
-                None,
-                &folder_id,
-                reference_date,
-                resolve_assignee,
-                input,
+                ports,
+                ctx,
+                VerifyDocTarget {
+                    founding_spec: &note.document,
+                    content_spec: &expected_content,
+                    local_id_override: None,
+                    expected_folder: &folder_id,
+                },
                 report,
             )?;
             if let Some(ref sym_id) = note.document.id {
@@ -107,21 +102,17 @@ where
         }
         for file in &folder.files {
             verify_folder_file_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
+                ports,
+                ctx,
                 file,
                 &folder_id,
-                reference_date,
-                resolve_assignee,
                 doc_refs_by_symbolic_id,
-                input,
                 report,
             )?;
         }
         for cal in &folder.calendars {
-            let expected_content = if input.expect_member_additions && !cal.additions.is_empty() {
+            let expected_content = if ctx.input.expect_member_additions && !cal.additions.is_empty()
+            {
                 let rel_keys = cal
                     .document
                     .relative_dates
@@ -132,49 +123,35 @@ where
                 cal.document.clone()
             };
             let _ = verify_one_document_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
-                &cal.document,
-                &expected_content,
-                None,
-                &folder_id,
-                reference_date,
-                resolve_assignee,
-                input,
+                ports,
+                ctx,
+                VerifyDocTarget {
+                    founding_spec: &cal.document,
+                    content_spec: &expected_content,
+                    local_id_override: None,
+                    expected_folder: &folder_id,
+                },
                 report,
             )?;
         }
         verify_folders_local(
-            storage,
-            blob_store,
-            asset_source,
-            assets,
+            ports,
+            ctx,
             &folder.folders,
             &folder_id,
-            reference_date,
-            resolve_assignee,
             doc_refs_by_symbolic_id,
-            input,
             report,
         )?;
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_folder_file_local<S, B, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
+    ports: &mut VerifyLocalPorts<'_, S, B, A>,
+    ctx: &VerifyLocalContext<'_>,
     file: &ContinuityFolderFile,
     folder_id: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     doc_refs_by_symbolic_id: &mut StringMap<String>,
-    input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
 where
@@ -183,19 +160,19 @@ where
     A: SeedAssetSource + ?Sized,
 {
     let local_id = seed_local_id(
-        input.signing_private_key,
-        input.root_id,
-        &assets.dataset_sha256,
+        ctx.input.signing_private_key,
+        ctx.input.root_id,
+        &ctx.assets.dataset_sha256,
         &file.document.key,
     )?;
     let doc_id = derive_stable_document_id(&local_id);
     let base_resolved = resolve_seed_document_for_account(
         &file.document,
         &doc_id,
-        reference_date,
-        resolve_assignee,
+        ctx.reference_date,
+        ctx.resolve_assignee,
     )?;
-    let expected_content = if input.expect_member_additions && !file.additions.is_empty() {
+    let expected_content = if ctx.input.expect_member_additions && !file.additions.is_empty() {
         let mut resolved_adds = Vec::with_capacity(file.additions.len());
         let mut any_relative_due = base_resolved.relative_dates.is_some();
         for add in &file.additions {
@@ -211,8 +188,8 @@ where
                 &file.document.kind,
                 add,
                 &doc_id,
-                reference_date,
-                resolve_assignee,
+                ctx.reference_date,
+                ctx.resolve_assignee,
             )?;
             resolved_adds.push(ra);
         }
@@ -233,17 +210,14 @@ where
         base_resolved
     };
     let verified_doc_ref = verify_one_document_local(
-        storage,
-        blob_store,
-        asset_source,
-        assets,
-        &file.document,
-        &expected_content,
-        None,
-        folder_id,
-        reference_date,
-        resolve_assignee,
-        input,
+        ports,
+        ctx,
+        VerifyDocTarget {
+            founding_spec: &file.document,
+            content_spec: &expected_content,
+            local_id_override: None,
+            expected_folder: folder_id,
+        },
         report,
     )?;
     if let Some(ref sym_id) = file.document.id {

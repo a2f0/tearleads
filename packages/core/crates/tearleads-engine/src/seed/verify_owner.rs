@@ -181,17 +181,21 @@ fn check_owner_attachments(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct LocalAttachmentVerifyTarget<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) fixture_key: &'a str,
+    pub(super) is_owner: bool,
+    pub(super) allow_unhydrated_remote_blobs: bool,
+}
+
 /// Verifies local active attachment blob projections and plaintext bytes for a
 /// seeded document, skipping owner photo slots the user removed from `doc` and
 /// unhydrated remote owner blobs pending normal hydration.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_local_document_attachments<S, B>(
     storage: &mut S,
     blob_store: &mut B,
-    local_id: &str,
-    fixture_key: &str,
-    is_owner: bool,
-    allow_unhydrated_remote_blobs: bool,
+    target: LocalAttachmentVerifyTarget<'_>,
     prepared: &[PreparedAttachment],
     doc: &LoroDoc,
     report: &mut VerifySeedReport,
@@ -200,13 +204,13 @@ where
     S: StoragePort + ?Sized,
     B: BlobStorePort + ?Sized,
 {
-    let held = list_attachment_blob_projections(storage, local_id)?;
+    let held = list_attachment_blob_projections(storage, target.local_id)?;
     let by_slot = StringMap::from_pairs(
         held.iter()
             .filter(|r| r.detached_at.is_none())
             .map(|r| (r.slot_id.clone(), r)),
     );
-    let doc_slots: StringSet = if is_owner {
+    let doc_slots: StringSet = if target.is_owner {
         list_document_attachments(doc)
             .into_iter()
             .map(|a| a.slot_id)
@@ -215,12 +219,12 @@ where
         StringSet::new()
     };
     for att in prepared {
-        if is_owner && !doc_slots.contains(att.intent.slot_id.as_str()) {
+        if target.is_owner && !doc_slots.contains(att.intent.slot_id.as_str()) {
             continue;
         }
-        let label = format!("{fixture_key} / {}", att.intent.name);
+        let label = format!("{} / {}", target.fixture_key, att.intent.name);
         let Some(&rec) = by_slot.get(att.intent.slot_id.as_str()) else {
-            if allow_unhydrated_remote_blobs {
+            if target.allow_unhydrated_remote_blobs {
                 continue;
             }
             return Err(SeedError::VerificationFailed(format!(

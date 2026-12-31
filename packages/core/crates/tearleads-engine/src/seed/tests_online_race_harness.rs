@@ -312,7 +312,6 @@ fn unwrap_test_doc_dek(
         .unwrap()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sign_encrypted_update_json(
     rng: &mut TestRng,
     signer: &UserActor,
@@ -381,24 +380,33 @@ fn sign_encrypted_update_json(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct PeerUpdateTarget<'a> {
+    pub(super) root_kek_epoch_id: &'a str,
+    pub(super) root_kek: &'a [u8; 32],
+    pub(super) doc_id: &'a str,
+    pub(super) doc_proj: &'a Value,
+}
+
 pub(super) fn build_signed_peer_update(
     rng: &mut TestRng,
     alice: &UserActor,
-    root_kek_epoch_id: &str,
-    root_kek: &[u8; 32],
-    doc_id: &str,
-    doc_proj: &Value,
+    target: PeerUpdateTarget<'_>,
     existing_updates: &[Value],
     mutate_doc: impl FnOnce(&LoroDoc),
 ) -> Value {
     let crypto = PureRustBulkCrypto;
-    let dek = unwrap_test_doc_dek(doc_id, doc_proj, root_kek_epoch_id, root_kek);
+    let dek = unwrap_test_doc_dek(
+        target.doc_id,
+        target.doc_proj,
+        target.root_kek_epoch_id,
+        target.root_kek,
+    );
     let doc = create_document(b"peer-device-edit").unwrap();
     for u in existing_updates {
         let meta = DocumentUpdateRecordMeta {
             organization_id: "org-1",
-            document_id: doc_id,
+            document_id: target.doc_id,
             content_key_epoch: 1,
             update_id: u["id"].as_str().unwrap(),
             partial_start_vv: u["partialStartVersionVector"].as_str().unwrap(),
@@ -419,7 +427,15 @@ pub(super) fn build_signed_peer_update(
     mutate_doc(&doc);
     let delta = doc.export(ExportMode::updates(&before)).unwrap();
     let update_id = random_uuid_v4(rng).unwrap();
-    sign_encrypted_update_json(rng, alice, doc_id, doc_proj, &dek, &update_id, &delta)
+    sign_encrypted_update_json(
+        rng,
+        alice,
+        target.doc_id,
+        target.doc_proj,
+        &dek,
+        &update_id,
+        &delta,
+    )
 }
 
 pub(super) fn build_forged_founding_update(

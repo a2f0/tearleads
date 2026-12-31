@@ -306,7 +306,6 @@ fn online_seeding_retries_failed_metadata_push_commits_names_and_rejects_db_mixi
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn assert_local_online_db_mixing_rejected(
     dir: &TempTestDir,
     rng: &mut TestRng,
