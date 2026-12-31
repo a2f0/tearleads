@@ -18,8 +18,8 @@ use crate::host_bridge::{
 };
 use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
 use crate::sync::recovery::sync_root_membership::{
-    ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind, RootDeltaLaneState,
-    WasmRootMembershipState,
+    ParentBatchRoundInput, ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind,
+    RootDeltaLaneState, WasmRootMembershipState,
 };
 use crate::sync::sync_effects::{EffectWebSocketPort, PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
@@ -271,8 +271,17 @@ impl WasmSyncRuntime {
             }
         }
 
-        let round = self
-            .advance_parent_lane_batch_round(host, page, entries, steps, now_ms, &now_iso, effects);
+        let round = self.advance_parent_lane_batch_round(
+            host,
+            ParentBatchRoundInput {
+                page,
+                entries,
+                steps,
+                now_ms,
+                now_iso: &now_iso,
+            },
+            effects,
+        );
         let any_completed =
             !round.completed_children.is_empty() || !round.completed_root.is_empty();
         let batch_crawled_parents: tearleads_core::canonical::StringSet =

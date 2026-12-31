@@ -22,7 +22,7 @@ use crate::org::commands_remote_rotation_marker::{
     refuse_unmarked_request, restore_precommit_for_replay,
 };
 use crate::remote::commands_remote_dispatch::{
-    TapeStepInput, dispatch_tape_spec, note_committed_auth_or_org_effects,
+    TapeDispatchPorts, TapeStepInput, dispatch_tape_spec, note_committed_auth_or_org_effects,
 };
 pub(crate) use crate::remote::remote_operations::record_workflow_keying_incident;
 use crate::remote::remote_secrets::{RemoteResultMeta, apply_held_citations_delta};
@@ -252,13 +252,9 @@ impl WasmSyncRuntime {
                 );
                 let mut rng = HostRng::with_tape(host, rng_tape);
                 let exec_res = dispatch_tape_spec(
-                    tx,
+                    &mut TapeDispatchPorts::new(tx, &mut http, clock, &mut rng, &mut held_scratch),
                     &api_origin,
                     session_snapshot.as_ref(),
-                    &mut http,
-                    clock,
-                    &mut rng,
-                    &mut held_scratch,
                     executor_scratch.as_mut(),
                     auth_scratch.as_mut(),
                     input,

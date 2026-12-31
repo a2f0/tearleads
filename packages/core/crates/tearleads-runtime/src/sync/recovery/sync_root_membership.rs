@@ -109,6 +109,14 @@ pub(crate) struct ParentBatchRoundResult {
     pub(crate) any_partial_doc_updates: bool,
 }
 
+pub(crate) struct ParentBatchRoundInput<'a> {
+    pub(crate) page: ParentLanePageState,
+    pub(crate) entries: Vec<ParentLaneBatchEntry>,
+    pub(crate) steps: Vec<Result<ContainerLanePageStep, SyncError>>,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: &'a str,
+}
+
 #[derive(Default)]
 struct RoundDeltaObservations {
     tombstoned: Vec<String>,
@@ -117,25 +125,46 @@ struct RoundDeltaObservations {
     root_just_drained: bool,
 }
 
+struct ParentRoundAccum {
+    next_lanes: Vec<ParentLaneAdmittedEntry>,
+    completed_children: Vec<ParentLaneAdmittedEntry>,
+    completed_root: Vec<ParentLaneAdmittedEntry>,
+    root_membership: Option<WasmRootMembershipState>,
+    any_partial_progress: bool,
+    any_partial_doc_updates: bool,
+    delta: RoundDeltaObservations,
+}
+
+impl ParentRoundAccum {
+    fn new(root_membership: Option<WasmRootMembershipState>) -> Self {
+        Self {
+            next_lanes: Vec::new(),
+            completed_children: Vec::new(),
+            completed_root: Vec::new(),
+            root_membership,
+            any_partial_progress: false,
+            any_partial_doc_updates: false,
+            delta: RoundDeltaObservations::default(),
+        }
+    }
+}
+
 impl WasmSyncRuntime {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn advance_parent_lane_batch_round<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
-        mut page: ParentLanePageState,
-        entries: Vec<ParentLaneBatchEntry>,
-        steps: Vec<Result<ContainerLanePageStep, SyncError>>,
-        now_ms: u64,
-        now_iso: &str,
+        input: ParentBatchRoundInput<'_>,
         effects: &mut Vec<HostEffect>,
     ) -> ParentBatchRoundResult {
+        let ParentBatchRoundInput {
+            mut page,
+            entries,
+            steps,
+            now_ms,
+            now_iso,
+        } = input;
         let paused_org_ids = self.engine.paused_organization_ids();
-        let mut next_lanes = Vec::new();
-        let mut completed_children = Vec::new();
-        let mut completed_root = Vec::new();
-        let mut any_partial_progress = false;
-        let mut any_partial_doc_updates = false;
-        let mut delta = RoundDeltaObservations::default();
+        let mut accum = ParentRoundAccum::new(page.root_membership);
 
         for (mut lane, (entry, step_res)) in
             page.lanes.drain(..).zip(entries.into_iter().zip(steps))
@@ -148,38 +177,22 @@ impl WasmSyncRuntime {
                     lane,
                     step_res,
                     &paused_org_ids,
-                    page.root_membership.as_mut(),
-                    &mut next_lanes,
-                    &mut any_partial_progress,
-                    &mut any_partial_doc_updates,
+                    &mut accum,
                 );
                 continue;
             }
-            self.advance_admitted_parent_lane(
-                host,
-                lane,
-                step_res,
-                now_ms,
-                page.root_membership.as_mut(),
-                &mut next_lanes,
-                &mut completed_children,
-                &mut completed_root,
-                &mut any_partial_progress,
-                &mut any_partial_doc_updates,
-                &mut delta,
-                effects,
-            );
+            self.advance_admitted_parent_lane(host, lane, step_res, now_ms, &mut accum, effects);
         }
 
-        if delta.root_lane_failed {
-            next_lanes.retain(|lane| !lane.is_membership());
-        } else if let Some(rm) = page.root_membership.as_mut()
+        if accum.delta.root_lane_failed {
+            accum.next_lanes.retain(|lane| !lane.is_membership());
+        } else if let Some(rm) = accum.root_membership.as_mut()
             && rm.pairing == RootSweepPairing::WarmPairedIds
             && let Some(sweep) = rm.sweep.active_mut()
         {
-            sweep.remove_observed_roots(&delta.tombstoned);
-            sweep.merge_delta_root_items(&delta.items);
-            for next in &mut next_lanes {
+            sweep.remove_observed_roots(&accum.delta.tombstoned);
+            sweep.merge_delta_root_items(&accum.delta.items);
+            for next in &mut accum.next_lanes {
                 if !next.is_membership() && next.entry.parent_id.is_none() {
                     next.entry
                         .preserved_root_ids
@@ -188,11 +201,12 @@ impl WasmSyncRuntime {
             }
         }
 
-        let still_running_root_or_sweep = next_lanes
+        let still_running_root_or_sweep = accum
+            .next_lanes
             .iter()
             .any(|lane| lane.is_membership() || lane.entry.parent_id.is_none());
         if !still_running_root_or_sweep
-            && let Some(rm) = page.root_membership.take()
+            && let Some(rm) = accum.root_membership.take()
             && let Some(root_lane) = self.finalize_completed_root_sweep(
                 host,
                 rm,
@@ -202,34 +216,27 @@ impl WasmSyncRuntime {
                 effects,
             )
         {
-            completed_root.push(root_lane);
+            accum.completed_root.push(root_lane);
         }
 
         ParentBatchRoundResult {
-            next_lanes,
-            completed_children,
-            completed_root,
-            root_membership: page.root_membership,
-            root_just_drained: delta.root_just_drained,
-            any_partial_progress,
-            any_partial_doc_updates,
+            next_lanes: accum.next_lanes,
+            completed_children: accum.completed_children,
+            completed_root: accum.completed_root,
+            root_membership: accum.root_membership,
+            root_just_drained: accum.delta.root_just_drained,
+            any_partial_progress: accum.any_partial_progress,
+            any_partial_doc_updates: accum.any_partial_doc_updates,
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn advance_admitted_parent_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         mut lane: ParentLaneAdmittedEntry,
         step_res: Result<ContainerLanePageStep, SyncError>,
         now_ms: u64,
-        root_membership: Option<&mut WasmRootMembershipState>,
-        next_lanes: &mut Vec<ParentLaneAdmittedEntry>,
-        completed_children: &mut Vec<ParentLaneAdmittedEntry>,
-        completed_root: &mut Vec<ParentLaneAdmittedEntry>,
-        any_partial_progress: &mut bool,
-        any_partial_doc_updates: &mut bool,
-        delta: &mut RoundDeltaObservations,
+        accum: &mut ParentRoundAccum,
         effects: &mut Vec<HostEffect>,
     ) {
         let is_delta_root = lane.entry.parent_id.is_none();
@@ -239,88 +246,67 @@ impl WasmSyncRuntime {
             Ok(step)
                 if step.has_more && lane.entry.outcome.pages_fetched < MAX_LANE_CRAWL_PAGES =>
             {
-                *any_partial_progress = true;
-                *any_partial_doc_updates |= lane.entry.outcome.access_changed
+                accum.any_partial_progress = true;
+                accum.any_partial_doc_updates |= lane.entry.outcome.access_changed
                     || lane.entry.outcome.updated_document_count > 0;
-                if is_delta_root && let Some(rm) = root_membership {
+                if is_delta_root && let Some(rm) = accum.root_membership.as_mut() {
                     if rm.pairing == RootSweepPairing::WarmPairedIds {
-                        delta.tombstoned.extend(page_tombstoned);
-                        delta.items.extend(page_items);
+                        accum.delta.tombstoned.extend(page_tombstoned);
+                        accum.delta.items.extend(page_items);
                     } else if let Some(sweep) = rm.sweep.active_mut() {
                         sweep.record_full_page_items(&page_items);
                     }
                 }
                 lane.entry.watermark = step.next_watermark;
-                next_lanes.push(lane);
+                accum.next_lanes.push(lane);
             }
             Ok(step) if step.has_more => {
                 let err = SyncError::Protocol(format!(
                     "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
                 ));
-                self.abort_admitted_parent_lane(
-                    host,
-                    &lane,
-                    is_delta_root,
-                    now_ms,
-                    &err,
-                    root_membership,
-                    delta,
-                    effects,
-                );
+                self.abort_admitted_parent_lane(host, &lane, now_ms, &err, accum, effects);
             }
             Ok(step) => {
                 if !is_delta_root {
-                    completed_children.push(lane);
+                    accum.completed_children.push(lane);
                 } else if lane.entry.outcome.lane_failure.is_some() || !step.applied {
-                    delta.root_lane_failed = true;
-                    if let Some(rm) = root_membership {
+                    accum.delta.root_lane_failed = true;
+                    if let Some(rm) = accum.root_membership.as_mut() {
                         rm.sweep.fail(None);
                     }
-                    completed_root.push(lane);
-                } else if let Some(rm) = root_membership {
+                    accum.completed_root.push(lane);
+                } else if let Some(rm) = accum.root_membership.as_mut() {
                     if rm.pairing == RootSweepPairing::WarmPairedIds {
-                        delta.tombstoned.extend(page_tombstoned);
-                        delta.items.extend(page_items);
+                        accum.delta.tombstoned.extend(page_tombstoned);
+                        accum.delta.items.extend(page_items);
                     } else if let Some(sweep) = rm.sweep.active_mut() {
                         sweep.record_full_page_items(&page_items);
                         sweep.mark_complete();
                     }
                     rm.delta_state = RootDeltaLaneState::Drained(Box::new(lane));
-                    delta.root_just_drained = true;
+                    accum.delta.root_just_drained = true;
                 } else {
-                    completed_root.push(lane);
+                    accum.completed_root.push(lane);
                 }
             }
             Err(err) => {
-                self.abort_admitted_parent_lane(
-                    host,
-                    &lane,
-                    is_delta_root,
-                    now_ms,
-                    &err,
-                    root_membership,
-                    delta,
-                    effects,
-                );
+                self.abort_admitted_parent_lane(host, &lane, now_ms, &err, accum, effects);
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn abort_admitted_parent_lane<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
         lane: &ParentLaneAdmittedEntry,
-        is_delta_root: bool,
         now_ms: u64,
         err: &SyncError,
-        root_membership: Option<&mut WasmRootMembershipState>,
-        delta: &mut RoundDeltaObservations,
+        accum: &mut ParentRoundAccum,
         effects: &mut Vec<HostEffect>,
     ) {
-        if is_delta_root {
-            delta.root_lane_failed = true;
-            if let Some(rm) = root_membership {
+        if lane.entry.parent_id.is_none() {
+            accum.delta.root_lane_failed = true;
+            if let Some(rm) = accum.root_membership.as_mut() {
                 rm.sweep.fail(None);
             }
         }
@@ -416,24 +402,20 @@ impl WasmSyncRuntime {
         Some(*root_lane)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn advance_synthetic_membership_lane<H: EngineHostCallbacks>(
         &self,
         storage: &mut HostStoragePort<'_, H>,
         mut lane: ParentLaneAdmittedEntry,
         step_res: Result<ContainerLanePageStep, SyncError>,
         paused_org_ids: &StringSet,
-        root_membership: Option<&mut WasmRootMembershipState>,
-        next_lanes: &mut Vec<ParentLaneAdmittedEntry>,
-        any_partial_progress: &mut bool,
-        any_partial_doc_updates: &mut bool,
+        accum: &mut ParentRoundAccum,
     ) {
-        let Some(rm) = root_membership else {
+        let Some(rm) = accum.root_membership.as_mut() else {
             return;
         };
         let Some(sweep) = rm.sweep.active_mut() else {
             let entry_outcome = std::mem::take(&mut lane.entry.outcome);
-            *any_partial_doc_updates |=
+            accum.any_partial_doc_updates |=
                 entry_outcome.access_changed || entry_outcome.updated_document_count > 0;
             merge_parent_lane_crawl_outcome(&mut rm.accumulated_outcome, entry_outcome);
             return;
@@ -453,12 +435,13 @@ impl WasmSyncRuntime {
             &mut rm.accumulated_outcome,
             sweep,
         );
-        *any_partial_doc_updates |= (rm.accumulated_outcome.access_changed && !prev_access_changed)
+        accum.any_partial_doc_updates |= (rm.accumulated_outcome.access_changed
+            && !prev_access_changed)
             || rm.accumulated_outcome.updated_document_count > prev_doc_count;
         match action {
             MembershipLanePageAction::Continue(next_entry) => {
-                *any_partial_progress = true;
-                next_lanes.push(ParentLaneAdmittedEntry {
+                accum.any_partial_progress = true;
+                accum.next_lanes.push(ParentLaneAdmittedEntry {
                     kind: ParentLaneSlotKind::Membership,
                     started_refresh_epoch: lane.started_refresh_epoch,
                     entry: *next_entry,

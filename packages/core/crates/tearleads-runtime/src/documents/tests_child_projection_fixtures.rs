@@ -26,24 +26,27 @@ use crate::sync::tests_live_sync_fixtures::{
 };
 use crate::test_host::NativeCallbackHost;
 
-#[allow(clippy::too_many_arguments)]
+struct ContainerKeyEntryHead<'a> {
+    container_id: &'a str,
+    key_epoch_id: &'a str,
+    manifest_hash: &'a str,
+    event_hash: &'a str,
+}
+
 fn build_fixture_kek_entry(
     rng: &mut HostRng<'_, NativeCallbackHost>,
-    container_id: &str,
-    key_epoch_id: &str,
-    manifest_hash: &str,
-    event_hash: &str,
+    head: &ContainerKeyEntryHead<'_>,
     parent: Option<(&str, &ContainerFixture)>,
     kek: &[u8; 32],
     readers: &[Reader<'_>],
 ) -> Value {
     let parent_keid = parent.map(|(_, p)| p.key_epoch_id.as_str());
     let key_epoch = build_container_key_epoch_json(
-        container_id,
-        key_epoch_id,
+        head.container_id,
+        head.key_epoch_id,
         1,
-        manifest_hash,
-        event_hash,
+        head.manifest_hash,
+        head.event_hash,
         parent_keid,
     );
     let mut targets_vec = Vec::new();
@@ -53,8 +56,8 @@ fn build_fixture_kek_entry(
         let p_keh = p_keks.last().unwrap()["keyEpochHash"].as_str().unwrap();
         let (pw, pt) = build_container_parent_wrap(
             rng,
-            key_epoch_id,
-            manifest_hash,
+            head.key_epoch_id,
+            head.manifest_hash,
             &tearleads_engine::sync::mutations::ParentContainerWrapTarget {
                 container_id: pid,
                 key_epoch_id: &p.key_epoch_id,
@@ -70,12 +73,19 @@ fn build_fixture_kek_entry(
     for reader in readers {
         let (wrap, target) = match reader {
             Reader::Admin(user) | Reader::Write(user) | Reader::Read(user) => {
-                let (wrap, _, target) =
-                    build_container_user_wrap(rng, key_epoch_id, manifest_hash, user, kek).unwrap();
+                let (wrap, _, target) = build_container_user_wrap(
+                    rng,
+                    head.key_epoch_id,
+                    head.manifest_hash,
+                    user,
+                    kek,
+                )
+                .unwrap();
                 (wrap, target)
             }
             Reader::Group(group, _) => {
-                build_container_group_wrap(rng, key_epoch_id, manifest_hash, group, kek).unwrap()
+                build_container_group_wrap(rng, head.key_epoch_id, head.manifest_hash, group, kek)
+                    .unwrap()
             }
         };
         targets_vec.push(target);
@@ -83,8 +93,8 @@ fn build_fixture_kek_entry(
     }
     let targets = Value::Array(targets_vec);
     json!({
-        "containerId": container_id, "accessManifestHash": manifest_hash,
-        "containerKeyEpoch": 1, "containerKeyEpochId": key_epoch_id,
+        "containerId": head.container_id, "accessManifestHash": head.manifest_hash,
+        "containerKeyEpoch": 1, "containerKeyEpochId": head.key_epoch_id,
         "containerManifestHistory": [], "keyEpoch": key_epoch,
         "keyEpochHash": compute_container_key_epoch_hash(&key_epoch).unwrap(),
         "keyring": Value::Null,
@@ -181,27 +191,38 @@ pub(crate) fn build_shared_container_fixture(
     build_container_with_key(
         rng,
         kek,
-        org_id,
-        container_id,
-        parent,
-        system_slot,
+        &ContainerFixtureSpec {
+            org_id,
+            container_id,
+            parent,
+            system_slot,
+        },
         author,
         readers,
     )
 }
 
+pub(crate) struct ContainerFixtureSpec<'a> {
+    pub(crate) org_id: &'a str,
+    pub(crate) container_id: &'a str,
+    pub(crate) parent: Option<(&'a str, &'a ContainerFixture)>,
+    pub(crate) system_slot: Option<&'a str>,
+}
+
 /// As [`build_shared_container_fixture`], with the key `kek`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_container_with_key(
     rng: &mut HostRng<'_, NativeCallbackHost>,
     kek: [u8; 32],
-    org_id: &str,
-    container_id: &str,
-    parent: Option<(&str, &ContainerFixture)>,
-    system_slot: Option<&str>,
+    spec: &ContainerFixtureSpec<'_>,
     author: &ContainerMutationAuthor,
     readers: &[Reader<'_>],
 ) -> ContainerFixture {
+    let ContainerFixtureSpec {
+        org_id,
+        container_id,
+        parent,
+        system_slot,
+    } = *spec;
     let pair = derive_container_kek_wrapping_key_pair(container_id, &kek).unwrap();
     let key_pk_b64 = encode_canonical_base64(&pair.public_key);
     let key_epoch_id = compute_container_kek_material_id(container_id, 1, &kek).unwrap();
@@ -250,10 +271,12 @@ pub(crate) fn build_container_with_key(
     .unwrap();
     let ctr_kek = build_fixture_kek_entry(
         rng,
-        container_id,
-        &key_epoch_id,
-        &ctr_derived.manifest_hash,
-        &ctr_signed.event_hash,
+        &ContainerKeyEntryHead {
+            container_id,
+            key_epoch_id: &key_epoch_id,
+            manifest_hash: &ctr_derived.manifest_hash,
+            event_hash: &ctr_signed.event_hash,
+        },
         parent,
         &kek,
         readers,
