@@ -112,6 +112,8 @@
         "packages/api/src/apiTransparencyLogId.ts",
         "packages/api/src/workflows/transparency/c2spNote.ts",
         "packages/api/src/workflows/transparency/configValidation.ts",
+        "packages/witness/scripts/**",
+        "packages/witness/src/**",
         "terraform/scripts/**",
         "bunfig.toml",
         "test/preload.ts",

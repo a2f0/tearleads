@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="872" viewBox="0 0 600 872" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title>Transparency witnessing and client verification</title>
+  <desc>Shows how Tearleads sequences signed leaves into RFC 6962 tiles, submits dual-signed checkpoints to C2SP witnesses over HTTPS, attaches unified proof envelopes to API responses, and enforces witness quorum and dual-timer freshness in Rust clients before key use.</desc>
+  <defs>
+    <marker id="transparency-witnessing-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
+    </marker>
+    <style>
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .rule { stroke: #d6d6d2; stroke-width: 1; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .sub { fill: #555555; font-size: 13.5px; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .lane { fill: #1c1c1c; font-size: 15px; font-weight: 600; }
+      .lanesub { fill: #636363; font-size: 12px; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .elabel { fill: #555555; font-size: 12px; }
+      .foot { fill: #555555; font-size: 13px; }
+      .foothead { fill: #1c1c1c; font-size: 13px; font-weight: 600; }
+      @media (prefers-color-scheme: dark) {
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .rule { stroke: #363636; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .sub { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .lane { fill: #e5e5e5; }
+        .lanesub { fill: #9e9e9e; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .elabel { fill: #b0b0b0; }
+        .foot { fill: #b0b0b0; }
+        .foothead { fill: #e5e5e5; }
+      }
+    </style>
+  </defs>
+
+  <rect width="600" height="872" class="canvas"/>
+
+  <!-- Lane bands -->
+  <rect x="0" y="36" width="600" height="150" class="band"/>
+  <rect x="0" y="186" width="600" height="196" class="canvas"/>
+  <rect x="0" y="382" width="600" height="164" class="band"/>
+  <rect x="0" y="546" width="600" height="206" class="canvas"/>
+  <g class="rule">
+    <line x1="0" y1="36" x2="600" y2="36"/>
+    <line x1="0" y1="186" x2="600" y2="186"/>
+    <line x1="0" y1="382" x2="600" y2="382"/>
+    <line x1="0" y1="546" x2="600" y2="546"/>
+    <line x1="0" y1="752" x2="600" y2="752"/>
+  </g>
+
+  <!-- Heading -->
+  <text x="16" y="26" class="colhead">Transparency witnessing flow</text>
+  <text x="272" y="26" class="sub">Option A · C2SP tlog-witness</text>
+
+  <!-- ============ BAND 1: API & POSTGRES ============ -->
+  <text x="16" y="58" class="lane">1. API write path and PlanetScale Postgres</text>
+  <rect x="16" y="72" width="272" height="96" rx="4" class="box"/>
+  <text x="28" y="92" class="name">Pending queue &amp; Merkle tiles</text>
+  <text x="28" y="110" class="meta">Writes enqueue canonical v1 leaves</text>
+  <text x="28" y="126" class="meta">Sequencer validates prevHash lineage</text>
+  <text x="28" y="142" class="mono">transparency_log_tiles (height 8)</text>
+  <text x="28" y="158" class="meta">RFC 6962 binary SHA-256 tree</text>
+
+  <path d="M288 120 H308" class="edge" marker-end="url(#transparency-witnessing-arrow)"/>
+
+  <rect x="312" y="72" width="272" height="96" rx="4" class="box"/>
+  <text x="324" y="92" class="name">Dual-signed checkpoint (STH)</text>
+  <text x="324" y="110" class="meta">ML-DSA-87: authoritative log signature</text>
+  <text x="324" y="126" class="meta">Ed25519 0x01: C2SP witness interop</text>
+  <text x="324" y="142" class="mono">origin / treeSize / logRoot</text>
+  <text x="324" y="158" class="meta">Signed outside DB lock; monotonic CAS</text>
+
+  <!-- ============ BAND 2: WITNESS QUORUM ============ -->
+  <text x="16" y="208" class="lane">2. C2SP witness quorum</text>
+  <text x="16" y="225" class="lanesub">isolated */2 * * * * Worker cron + deploy bootstrap</text>
+
+  <path d="M448 168 V236" class="edge" marker-end="url(#transparency-witnessing-arrow)"/>
+  <text x="458" y="208" class="elabel">POST /add-checkpoint</text>
+  <text x="458" y="224" class="elabel">old size + proof</text>
+
+  <rect x="16" y="240" width="272" height="124" rx="4" class="kbox"/>
+  <text x="28" y="260" class="name">Quorum &amp; privacy policy</text>
+  <text x="28" y="280" class="meta">Witness sees hashes only (zero PII)</text>
+  <text x="28" y="298" class="meta">Staging: 1-of-1 (f = 0)</text>
+  <text x="28" y="316" class="meta">Prod: 2M - N &gt; f, f &gt;= 1 (e.g. 3-of-4)</text>
+  <text x="28" y="334" class="meta">Quiet logs refresh timestamps every 2m</text>
+  <text x="28" y="352" class="mono">cosignature/v1 (Ed25519 0x04)</text>
+
+  <rect x="312" y="240" width="272" height="124" rx="4" class="box"/>
+  <text x="324" y="260" class="name">C2SP tlog-witness verification</text>
+  <text x="324" y="280" class="meta">1. Verify log Ed25519 0x01 signature</text>
+  <text x="324" y="298" class="meta">2. Check oldSize (409 size resync)</text>
+  <text x="324" y="316" class="meta">3. Verify RFC 9162 proof (422 fork)</text>
+  <text x="324" y="334" class="meta">4. Persist monotonic head before sign</text>
+  <text x="324" y="352" class="meta">5. Return timestamped cosignature</text>
+
+  <!-- ============ BAND 3: PROOF ENVELOPE ============ -->
+  <text x="16" y="404" class="lane">3. Online API response envelope</text>
+  <text x="16" y="421" class="lanesub">29 identity, policy, sync &amp; purge routes</text>
+
+  <path d="M448 364 V432" class="edge" marker-end="url(#transparency-witnessing-arrow)"/>
+  <text x="458" y="408" class="elabel">witnessed STH</text>
+
+  <rect x="16" y="436" width="568" height="92" rx="4" class="box"/>
+  <text x="28" y="456" class="name">Unified multi-log transparencyProof</text>
+  <text x="28" y="474" class="mono">Request: X-Tearleads-Known-Checkpoints (seenTreeSize, witnessedTreeSize)</text>
+  <text x="28" y="492" class="meta">Response: currentCheckpoint (ML-DSA-87) + witnessedCheckpoint (M-of-N 0x04)</text>
+  <text x="28" y="510" class="meta">Includes RFC 9162 consistency proofs (pin -&gt; current/witnessed) &amp; leaf inclusions</text>
+
+  <!-- ============ BAND 4: CLIENT VERIFICATION ============ -->
+  <text x="16" y="568" class="lane">4. Rust client enforcement</text>
+  <text x="16" y="585" class="lanesub">tearleads-engine fail-closed gate</text>
+
+  <path d="M276 528 V594" class="edge" marker-end="url(#transparency-witnessing-arrow)"/>
+  <text x="286" y="570" class="elabel">verify before key unwrap or decrypt</text>
+
+  <rect x="16" y="598" width="272" height="138" rx="4" class="box"/>
+  <text x="28" y="618" class="name">Proof &amp; freshness verifier</text>
+  <text x="28" y="638" class="meta">Check pinned logId &amp; ML-DSA-87 sig</text>
+  <text x="28" y="656" class="meta">Verify M distinct pinned 0x04 witnesses</text>
+  <text x="28" y="674" class="meta">Check RFC 9162 consistency &amp; inclusions</text>
+  <text x="28" y="692" class="meta">Freshness: 15m warn · 24h fail-closed</text>
+  <text x="28" y="710" class="meta">Record security_incidents on fork</text>
+  <text x="28" y="726" class="meta">or rollback without advancing pins</text>
+
+  <path d="M288 667 H308" class="edge" marker-end="url(#transparency-witnessing-arrow)"/>
+
+  <rect x="312" y="598" width="272" height="138" rx="4" class="box"/>
+  <text x="324" y="618" class="name">Durable SQLite dual-pin CAS</text>
+  <text x="324" y="638" class="mono">transparency_log_pins</text>
+  <text x="324" y="656" class="meta">Atomic savepoint with caller writes</text>
+  <text x="324" y="674" class="meta">Tracks latest_seen &amp; latest_witnessed</text>
+  <text x="324" y="692" class="meta">64-entry unwitnessed queue bounds lag</text>
+  <text x="324" y="710" class="meta">Preserved across .tbu backup merges</text>
+  <text x="324" y="726" class="meta">.tlproof requires witnessed inclusion</text>
+
+  <!-- ============ FOOTER ============ -->
+  <text x="16" y="778" class="foothead">Notes</text>
+  <g class="foot">
+    <text x="16" y="800">Writes never block on external witnesses: responses attach immediate ML-DSA-87 STHs</text>
+    <text x="16" y="818">linked by consistency proof to the latest witnessed STH (typically 2–5 minutes old).</text>
+    <text x="16" y="842">Split-view protection against a compromised Tearleads operator requires witnesses run</text>
+    <text x="16" y="860">by independent third parties outside Tearleads' Cloudflare account.</text>
+  </g>
+</svg>

@@ -99,6 +99,9 @@ metrics_feeds_preflight "$REPO_ROOT"
 # shellcheck source=scripts/lib/stepTimings.sh
 # shellcheck disable=SC1091
 . "$REPO_ROOT/scripts/lib/stepTimings.sh"
+# shellcheck source=scripts/lib/secretsStore.sh
+# shellcheck disable=SC1091
+. "$REPO_ROOT/scripts/lib/secretsStore.sh"
 step_timings_reset
 
 echo "=== Tearleads ${TIER_TITLE} Deployment ==="
@@ -115,6 +118,17 @@ if [[ "$SKIP_TERRAFORM" == true ]]; then
 else
   step_timings_run "storage" "${REPO_ROOT}/terraform/scripts/prepare-storage.sh" "$TIER"
   step_timings_run "postgres" "${REPO_ROOT}/terraform/scripts/prepare-postgres.sh" "$TIER"
+fi
+
+secrets_store_link "$REPO_ROOT" >&2 || true
+if [[ -f "${REPO_ROOT}/.secrets/${TIER}/witness.env" ]]; then
+  if [[ "$SKIP_TERRAFORM" == true ]]; then
+    step_timings_run "witness" "${REPO_ROOT}/scripts/deploy/deploy${TIER_PASCAL}Witness.sh" --skip-terraform
+  else
+    step_timings_run "witness" "${REPO_ROOT}/scripts/deploy/deploy${TIER_PASCAL}Witness.sh"
+  fi
+else
+  step_timings_skip "witness" "no .secrets/${TIER}/witness.env"
 fi
 
 step_timings_run "api" "${REPO_ROOT}/packages/api/scripts/deployApi.sh" "$TIER"

@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="796" viewBox="0 0 600 796" font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif">
+  <title>Cloudflare witness architecture and external cutover</title>
+  <desc>Compares Tearleads' transitional self-hosted Cloudflare Worker witness deployment with cutover to independently operated external C2SP witnesses over the same HTTPS protocol.</desc>
+  <defs>
+    <marker id="witness-quorum-topology-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
+    </marker>
+    <style>
+      .canvas { fill: #ffffff; }
+      .band { fill: #f5f5f3; }
+      .rule { stroke: #d6d6d2; stroke-width: 1; }
+      .box { fill: #ffffff; stroke-width: 1.25; stroke: #555555; }
+      .kbox { fill: #ffffff; stroke-width: 1.25; stroke: #858581; stroke-dasharray: 5 3; }
+      .edge { fill: none; stroke-width: 1.25; stroke: #555555; }
+      .arrowhead { fill: #555555; }
+      .sub { fill: #555555; font-size: 13.5px; }
+      .colhead { fill: #1c1c1c; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+      .lane { fill: #1c1c1c; font-size: 15px; font-weight: 600; }
+      .lanesub { fill: #636363; font-size: 12px; }
+      .name { fill: #1c1c1c; font-size: 14px; font-weight: 600; }
+      .meta { fill: #555555; font-size: 12px; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 12px; fill: #555555; }
+      .elabel { fill: #555555; font-size: 12px; }
+      .foot { fill: #555555; font-size: 13px; }
+      .foothead { fill: #1c1c1c; font-size: 13px; font-weight: 600; }
+      @media (prefers-color-scheme: dark) {
+        .canvas { fill: #242424; }
+        .band { fill: #1b1b1b; }
+        .rule { stroke: #363636; }
+        .box { fill: #242424; stroke: #b0b0b0; }
+        .kbox { fill: #242424; stroke: #7a7a7a; }
+        .edge { stroke: #b0b0b0; }
+        .arrowhead { fill: #b0b0b0; }
+        .sub { fill: #b0b0b0; }
+        .colhead { fill: #e5e5e5; }
+        .lane { fill: #e5e5e5; }
+        .lanesub { fill: #9e9e9e; }
+        .name { fill: #e5e5e5; }
+        .meta { fill: #b0b0b0; }
+        .mono { fill: #b0b0b0; }
+        .elabel { fill: #b0b0b0; }
+        .foot { fill: #b0b0b0; }
+        .foothead { fill: #e5e5e5; }
+      }
+    </style>
+  </defs>
+
+  <rect width="600" height="796" class="canvas"/>
+
+  <!-- Lane bands -->
+  <rect x="0" y="36" width="600" height="128" class="band"/>
+  <rect x="0" y="164" width="600" height="512" class="canvas"/>
+  <g class="rule">
+    <line x1="0" y1="36" x2="600" y2="36"/>
+    <line x1="0" y1="164" x2="600" y2="164"/>
+    <line x1="300" y1="164" x2="300" y2="676"/>
+    <line x1="0" y1="676" x2="600" y2="676"/>
+  </g>
+
+  <!-- Heading -->
+  <text x="16" y="26" class="colhead">Pluggable witness topology</text>
+  <text x="256" y="26" class="sub">same C2SP HTTPS interface &amp; Ed25519 0x04</text>
+
+  <!-- ============ TOP: API CLIENT ============ -->
+  <text x="16" y="58" class="lane">API witness client</text>
+  <text x="166" y="58" class="lanesub">tearleads-platform-api-&lt;tier&gt;</text>
+
+  <rect x="16" y="72" width="568" height="74" rx="4" class="box"/>
+  <text x="28" y="92" class="name">Standard c2sp.org/tlog-witness client</text>
+  <text x="28" y="112" class="mono">TRANSPARENCY_WITNESS_CONFIG_JSON -&gt; POST &lt;submissionUrl&gt;/add-checkpoint</text>
+  <text x="28" y="130" class="meta">Zero code or cipher-suite changes when switching witness providers</text>
+
+  <!-- Two downward arrows clear of column headings -->
+  <path d="M262 146 V218" class="edge" marker-end="url(#witness-quorum-topology-arrow)"/>
+  <text x="252" y="208" class="elabel" text-anchor="end">self-hosted URLs</text>
+
+  <path d="M562 146 V218" class="edge" marker-end="url(#witness-quorum-topology-arrow)"/>
+  <text x="552" y="208" class="elabel" text-anchor="end">external URLs</text>
+
+  <!-- ============ LEFT COLUMN: CLOUDFLARE TRANSITIONAL ============ -->
+  <text x="16" y="186" class="colhead">Transitional · Cloudflare</text>
+
+  <rect x="16" y="222" width="268" height="122" rx="4" class="box"/>
+  <text x="28" y="242" class="name">Witness Worker (packages/witness)</text>
+  <text x="28" y="262" class="mono">tearleads-witness-&lt;tier&gt;</text>
+  <text x="28" y="280" class="mono">witness[-staging].tearleads.com</text>
+  <text x="28" y="298" class="meta">Terraform: stacks/&lt;tier&gt;/witness</text>
+  <text x="28" y="316" class="meta">Slots: /w1 (staging) · /w1..w4 (prod)</text>
+  <text x="28" y="334" class="meta">GET /health · GET /&lt;slot&gt;/vkey</text>
+
+  <path d="M152 344 V382" class="edge" marker-end="url(#witness-quorum-topology-arrow)"/>
+  <text x="162" y="368" class="elabel">DO per (slot, origin)</text>
+
+  <rect x="16" y="386" width="268" height="134" rx="4" class="box"/>
+  <text x="28" y="406" class="name">WitnessLogState Durable Object</text>
+  <text x="28" y="426" class="mono">SQLite: log_head (id = 1)</text>
+  <text x="28" y="444" class="meta">Single-writer serialization per slot</text>
+  <text x="28" y="462" class="meta">409 text/x.tlog.size on stale oldSize</text>
+  <text x="28" y="480" class="meta">422 on fork or invalid RFC 9162 proof</text>
+  <text x="28" y="498" class="meta">Distinct Ed25519 key per slot</text>
+  <text x="28" y="514" class="meta">Monotonic timestamp on quiet refresh</text>
+
+  <rect x="16" y="538" width="268" height="118" rx="4" class="kbox"/>
+  <text x="28" y="558" class="name">Trust boundary (transitional)</text>
+  <text x="28" y="578" class="mono">.secrets/&lt;tier&gt;/witness.env</text>
+  <text x="28" y="596" class="meta">Runs in Tearleads' Cloudflare account:</text>
+  <text x="28" y="614" class="meta">proves full pipeline &amp; catches DB bugs,</text>
+  <text x="28" y="632" class="meta">but NOT independent of a compromised</text>
+  <text x="28" y="648" class="meta">Tearleads operator or CF account</text>
+
+  <!-- ============ RIGHT COLUMN: EXTERNAL C2SP ============ -->
+  <text x="316" y="186" class="colhead">Target · External C2SP</text>
+
+  <rect x="316" y="222" width="268" height="122" rx="4" class="box"/>
+  <text x="328" y="242" class="name">Independent C2SP Witnesses</text>
+  <text x="328" y="262" class="mono">witness-network.org operators</text>
+  <text x="328" y="280" class="meta">Stock litewitness / omniwitness nodes</text>
+  <text x="328" y="298" class="meta">Separate orgs, keys &amp; cloud accounts</text>
+  <text x="328" y="316" class="meta">Free public-benefit infrastructure</text>
+  <text x="328" y="334" class="meta">3-of-4 or 4-of-6 quorum (f = 1)</text>
+
+  <path d="M448 344 V382" class="edge" marker-end="url(#witness-quorum-topology-arrow)"/>
+  <text x="458" y="368" class="elabel">config-only cutover</text>
+
+  <rect x="316" y="386" width="268" height="134" rx="4" class="box"/>
+  <text x="328" y="406" class="name">Reset &amp; cutover steps</text>
+  <text x="328" y="426" class="meta">1. Choose a fresh logId on reset</text>
+  <text x="328" y="444" class="meta">2. Register log vkey with operators</text>
+  <text x="328" y="462" class="meta">3. Replace witness URLs/vkeys in</text>
+  <text x="328" y="480" class="mono">TRANSPARENCY_WITNESS_CONFIG_JSON</text>
+  <text x="328" y="498" class="meta">4. Re-export client trust manifest</text>
+  <text x="328" y="514" class="meta">5. Remove witness.env &amp; destroy stack</text>
+
+  <rect x="316" y="538" width="268" height="118" rx="4" class="kbox"/>
+  <text x="328" y="558" class="name">Trust boundary (independent)</text>
+  <text x="328" y="578" class="meta">Witnesses hold no Tearleads secrets</text>
+  <text x="328" y="596" class="meta">and see only 32-byte Merkle roots.</text>
+  <text x="328" y="614" class="meta">Quorum intersection 2M - N &gt; f stops</text>
+  <text x="328" y="632" class="meta">split views and rollback even if the</text>
+  <text x="328" y="648" class="meta">API Worker or Postgres is compromised</text>
+
+  <!-- ============ FOOTER ============ -->
+  <text x="16" y="702" class="foothead">Notes</text>
+  <g class="foot">
+    <text x="16" y="724">Both paths use identical C2SP signed-note Ed25519 (0x01) log keys and cosignature/v1</text>
+    <text x="16" y="742">(0x04) witness keys; Tearleads' ML-DSA-87 log key stays private to the API Worker.</text>
+    <text x="16" y="766">Client builds pin the active witness public keys via exportTransparencyManifest.ts;</text>
+    <text x="16" y="784">replacing witnesses therefore ships a matching client trust-manifest release.</text>
+  </g>
+</svg>

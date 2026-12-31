@@ -182,6 +182,12 @@ export const technicalDocPages: readonly TechnicalDoc[] = [
       "Accepted Option A transparency log architecture, forward-compatible checkpoint format, witnessing, and Rust client-engine alignment.",
     ],
     [
+      "witnessing",
+      "docs/keying-design/witnessing.md",
+      "Keying design: transparency witnessing",
+      "C2SP witnessing flow, transitional Cloudflare Worker witness architecture and Terraform stacks, and config-only cutover to external C2SP witnesses.",
+    ],
+    [
       "storage-and-scaling",
       "docs/keying-design/storage-and-scaling.md",
       "Keying design: storage and scaling",

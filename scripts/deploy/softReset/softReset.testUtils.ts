@@ -22,6 +22,10 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     TMPDIR: root,
     SOFT_RESET_FIXTURE: root,
     SOFT_RESET_FIXTURE_API_DIR: join(import.meta.dir, "../../../packages/api"),
+    SOFT_RESET_FIXTURE_WITNESS_DIR: join(
+      import.meta.dir,
+      "../../../packages/witness",
+    ),
     LANG: "en_US.UTF-8",
   };
   for (const path of [home, repo, bin]) mkdirSync(path);
@@ -72,6 +76,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     "packages/api/scripts/verifyApi.sh",
     "packages/app-web/scripts/deployAppWeb.sh",
     "packages/website/scripts/deployWebsite.sh",
+    "packages/witness/scripts/deployWitness.sh",
   ])
     write(path, stub);
   write(
@@ -95,8 +100,21 @@ load_secrets_env() {
   if [ -e "$SOFT_RESET_FIXTURE/missing-transparency-signing" ] || [ -e "$SOFT_RESET_FIXTURE/missing-$1-transparency-signing" ]; then
     export TRANSPARENCY_ACTIVE_LOG_ID=transparency.example.test/v1/fresh
   fi
+  if [ -f "$SOFT_RESET_FIXTURE/worker-$1.env" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$SOFT_RESET_FIXTURE/worker-$1.env"
+    set +a
+  fi
 }
-_source_optional_env_file() { :; }
+_source_optional_env_file() {
+  if [ -f "$1" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$1"
+    set +a
+  fi
+}
 validate_tf_state_env() { :; }
 validate_cloudflare_env() { :; }
 validate_domain_env() { :; }
@@ -126,6 +144,7 @@ tier_demo_hostname() { [ "$1" = prod ] && printf demo.example.test || printf dem
   write("packages/api/scripts/workerDefines.ts", "");
   write("packages/app-web/package.json", "{}");
   write("packages/website/package.json", "{}");
+  write("packages/witness/wrangler.jsonc", "{}");
   write(
     "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
     `pub const LOCAL_SCHEMA_BASELINE_VERSION: u32 = 1;
@@ -192,7 +211,7 @@ if version != BACKUP_FORMAT_VERSION { return Err("unsupported"); }\n`,
       }),
     );
   }
-  write(".gitignore", "*_override.tf\nnode_modules/\n");
+  write(".gitignore", "*_override.tf\n.secrets/\nnode_modules/\n");
   write("package.json", "{}");
   for (const args of [
     ["init", "--quiet"],

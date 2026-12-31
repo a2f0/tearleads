@@ -192,3 +192,41 @@ run_prod_cloudflare_stack() {
   esac
   terraform -chdir="$stack_dir" "$action" "$@"
 }
+
+# Run a tiered Cloudflare custom-domain stack (independent state per tier).
+run_tier_cloudflare_domain_stack() {
+  local stack_name="$1" tier="${2:-}" action="${3:-}"
+  if [[ -z "$tier" || -z "$action" ]]; then
+    echo "Usage: run-${stack_name}-stack.sh <staging|prod> <init|plan|apply|destroy|output> [terraform arguments...]" >&2
+    return 1
+  fi
+  shift 3
+  case "$tier" in
+    staging | prod) ;;
+    *) echo "ERROR: Unsupported ${stack_name} tier: $tier" >&2; return 1 ;;
+  esac
+  case "$action" in
+    init | plan | apply | destroy | output) ;;
+    *) echo "ERROR: Unsupported ${stack_name} action: $action" >&2; return 1 ;;
+  esac
+  if [[ "$tier:$action" == prod:destroy ]]; then
+    echo "ERROR: Production ${stack_name} domains cannot be destroyed through this wrapper." >&2
+    return 1
+  fi
+  load_secrets_env "$tier"
+  export_tf_state_env
+  validate_cloudflare_env
+  validate_domain_env
+  export TF_VAR_deployment_tier="$tier"
+  local stack_dir
+  stack_dir="$(get_repo_root)/terraform/stacks/$tier/$stack_name"
+  if [[ "$action" == init ]]; then
+    terraform -chdir="$stack_dir" init -input=false -reconfigure "$@" >&2
+    return
+  fi
+  terraform -chdir="$stack_dir" init -input=false -reconfigure >&2
+  case "$action" in
+    plan | apply | destroy) set -- -input=false "$@" ;;
+  esac
+  terraform -chdir="$stack_dir" "$action" "$@"
+}

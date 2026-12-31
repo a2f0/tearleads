@@ -28,6 +28,7 @@
     { "path": "packages/validators" },
     { "path": "packages/website" },
     { "path": "packages/windowing" },
+    { "path": "packages/witness" },
     { "path": "tsconfig.tools.json" }
   ]
 }

@@ -33,8 +33,13 @@ import { ResetRun, refuseOverrides } from "./softResetRuntime";
 import { assertTransparencyLogIdNotReused } from "./softResetTransparencyChecks";
 
 function parseCredentialsIdentity(output: string): Identity {
-  const { account, organization, domain, transparencyActiveLogId } =
-    parse(output);
+  const {
+    account,
+    organization,
+    domain,
+    hasWitnessEnv,
+    transparencyActiveLogId,
+  } = parse(output);
   if (
     typeof account !== "string" ||
     !account ||
@@ -42,6 +47,7 @@ function parseCredentialsIdentity(output: string): Identity {
     !organization ||
     typeof domain !== "string" ||
     !domain ||
+    (hasWitnessEnv !== undefined && typeof hasWitnessEnv !== "boolean") ||
     (transparencyActiveLogId !== undefined &&
       (typeof transparencyActiveLogId !== "string" || !transparencyActiveLogId))
   )
@@ -50,6 +56,7 @@ function parseCredentialsIdentity(output: string): Identity {
     account,
     organization,
     domain,
+    ...(hasWitnessEnv ? { hasWitnessEnv: true } : {}),
     ...(transparencyActiveLogId ? { transparencyActiveLogId } : {}),
   };
 }
@@ -280,6 +287,11 @@ async function reset(run: ResetRun, siblingTiers: readonly ResetTier[]) {
     postgres,
     storage,
   );
+  if (identity.hasWitnessEnv) {
+    await run.step("deploy-witness", () =>
+      helper("terraform-state", "packages/witness/scripts/deployWitness.sh"),
+    );
+  }
   await run.step("deploy-api", () =>
     helper("terraform-state", "packages/api/scripts/deployApi.sh"),
   );

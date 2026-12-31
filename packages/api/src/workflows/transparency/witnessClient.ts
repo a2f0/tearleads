@@ -1,3 +1,4 @@
+import { readBoundedHttpTextBody } from "@tearleads/api-shared/c2sp";
 import type { ApiDatabase } from "@tearleads/api-shared/postgres";
 import type { TransparencyStoredWitnessCosignature } from "@tearleads/api-shared/schema";
 import { verifyC2spCosignatureLine } from "@tearleads/crypto/transparency";
@@ -26,45 +27,19 @@ export type WitnessFetchFn = (
 ) => Promise<Response>;
 
 async function readBoundedResponseText(response: Response): Promise<string> {
-  if (response.body === null) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_WITNESS_RESPONSE_BYTES) {
+  const result = await readBoundedHttpTextBody(
+    response,
+    MAX_WITNESS_RESPONSE_BYTES,
+  );
+  if (!result.ok) {
+    if (result.reason === "too-large") {
       throw new Error(
         `Witness response exceeded ${MAX_WITNESS_RESPONSE_BYTES} bytes`,
       );
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    throw new Error("Witness response is not valid UTF-8");
   }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_WITNESS_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new Error(
-          `Witness response exceeded ${MAX_WITNESS_RESPONSE_BYTES} bytes`,
-        );
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const merged = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(merged);
+  return result.text;
 }
 
 async function buildConsistencyProofForLog(

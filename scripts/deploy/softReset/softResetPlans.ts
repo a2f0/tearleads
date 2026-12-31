@@ -48,6 +48,7 @@ export interface Identity {
   account: string;
   organization: string;
   domain: string;
+  hasWitnessEnv?: boolean;
   transparencyActiveLogId?: string;
 }
 export function object(value: unknown): ProviderRecord {

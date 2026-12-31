@@ -76,6 +76,10 @@ assert_worker_names() {
     { echo "ERROR: $tier metrics stack must attach the metrics hostname to its asset Worker." >&2; return 1; }
   grep -Fq "\"name\": \"tearleads-metrics-$tier\"" "$REPO_ROOT/packages/metrics/wrangler.jsonc" ||
     { echo "ERROR: packages/metrics/wrangler.jsonc must name the $tier Worker tearleads-metrics-$tier." >&2; return 1; }
+  grep -Fq 'worker_name           = "tearleads-witness-${var.deployment_tier}"' "$STACKS/$tier/witness/main.tf" ||
+    { echo "ERROR: $tier witness stack must attach the witness hostname to its witness Worker." >&2; return 1; }
+  grep -Fq "\"name\": \"tearleads-witness-$tier\"" "$REPO_ROOT/packages/witness/wrangler.jsonc" ||
+    { echo "ERROR: packages/witness/wrangler.jsonc must name the $tier Worker tearleads-witness-$tier." >&2; return 1; }
 }
 
 assert_api_deploy_ordering() {
@@ -116,8 +120,10 @@ assert_tier_deploy_delegation() {
 
 compare_stack edge
 compare_stack metrics
+compare_stack witness
 compare_stack postgres normalize_destroy_guards
 compare_tier_files "$REPO_ROOT/scripts/deploy/deployStaging.sh" "$REPO_ROOT/scripts/deploy/deployProduction.sh"
+compare_tier_files "$REPO_ROOT/scripts/deploy/deployStagingWitness.sh" "$REPO_ROOT/scripts/deploy/deployProductionWitness.sh"
 assert_worker_names staging
 assert_worker_names prod
 assert_api_deploy_ordering

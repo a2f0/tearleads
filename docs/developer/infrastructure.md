@@ -20,10 +20,12 @@ Each tier reads only `.secrets/staging/` or `.secrets/prod/`: `shared.env`, then
 ## Public Hostnames
 
 Production uses `tearleads.com`, `app.tearleads.com`, `demo.tearleads.com`,
-`metrics.tearleads.com`, and `api.tearleads.com`. Staging uses
+`metrics.tearleads.com`, `api.tearleads.com`, and (when the transitional
+self-hosted C2SP witness is deployed) `witness.tearleads.com`. Staging uses
 `website-staging.tearleads.com`, `app-staging.tearleads.com`,
-`demo-staging.tearleads.com`, `metrics-staging.tearleads.com`, and
-`api-staging.tearleads.com`. The demo hosts serve the two-pane demo variant of
+`demo-staging.tearleads.com`, `metrics-staging.tearleads.com`,
+`api-staging.tearleads.com`, and (when deployed) `witness-staging.tearleads.com`.
+The demo hosts serve the two-pane demo variant of
 the same bundle. [Realtime events](api/realtime-hints.md) share each tier's API
 hostname at `/events`.
 
@@ -291,8 +293,13 @@ Each tier is five Cloudflare Workers plus independent Terraform stacks:
   which needs Zone Settings Edit on its token. The provider's destroy only
   forgets that setting, so a teardown leaves it on.
   `terraform/stacks/<tier>/metrics` owns the `metrics.<domain>` or
-  `metrics-staging.<domain>` custom domain. Production also has a
-  `continuity` stack for the `continuity.<domain>` site, whose assets the
+  `metrics-staging.<domain>` custom domain. `terraform/stacks/<tier>/witness`
+  owns the optional `witness.<domain>` or `witness-staging.<domain>` custom
+  domain attached to [`packages/witness`](../../packages/witness/README.md)
+  (`tearleads-witness-<tier>`, an optional transitional Cloudflare C2SP
+  `tlog-witness` Worker + SQLite `WitnessLogState` Durable Object; see
+  [transparency witnessing](../keying-design/witnessing.md)). Production also
+  has a `continuity` stack for the `continuity.<domain>` site, whose assets the
   a2f0/continuity repository publishes.
 
 Every stack keeps its state in the Cloudflare R2 bucket
@@ -369,6 +376,21 @@ secrets yet, pass all applicable `*_RESET=1` flags
 (`TWO_FACTOR_SECRET_KEY_RESET=1`, `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`,
 `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`) on the first deploy when those variables
 are intentionally absent.
+
+When a tier deploys the transitional self-hosted Cloudflare witness
+([`packages/witness`](../../packages/witness/README.md)), its secrets
+(`WITNESS_SLOTS_JSON` and `WITNESS_ALLOWED_LOGS_JSON`) live separately in
+`.secrets/<tier>/witness.env` (never loaded by `deployApi.sh`), generated with
+[`packages/witness/scripts/generateWitnessEnv.ts`](../../packages/witness/scripts/generateWitnessEnv.ts)
+and published via
+[`scripts/deploy/deployStagingWitness.sh`](../../scripts/deploy/deployStagingWitness.sh)
+or
+[`scripts/deploy/deployProductionWitness.sh`](../../scripts/deploy/deployProductionWitness.sh)
+(and automatically before `deployApi.sh` in full tier deploys whenever
+`witness.env` is present). Retiring the transitional witness in favor of
+independent external C2SP witnesses removes `witness.env` and swaps only
+`TRANSPARENCY_WITNESS_CONFIG_JSON`; see
+[transparency witnessing](../keying-design/witnessing.md#cutting-over-to-independent-external-c2sp-witnesses).
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it
 from a saved plan before publishing a desktop release. The wrapper runs
