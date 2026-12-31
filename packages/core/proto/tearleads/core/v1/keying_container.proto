@@ -4,6 +4,7 @@ package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
 import "tearleads/core/v1/keying_container_delete.proto";
+import "tearleads/core/v1/keying_container_events.proto";
 import "tearleads/core/v1/keying_container_kek.proto";
 
 // Verification of the artifacts that say who may reach a container and under
@@ -53,138 +54,6 @@ message ContainerAccessStructuralHashRequest {
 message ContainerAccessStructuralHashResponse {
   oneof outcome {
     bytes digest = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
-// --- Access events ---
-
-// An access event as its verifier normalized it: every field as the artifact
-// spells it, with `dependency_manifest_hashes` in canonical order. `signature`
-// is empty for an event that is not signed yet.
-message AccessEventValue {
-  string event_id = 1;
-  string event_type = 2;
-  string object_kind = 3;
-  string object_id = 4;
-  string organization_id = 5;
-  optional string previous_manifest_hash = 6;
-  repeated string dependency_manifest_hashes = 7;
-  string body_hash = 8;
-  string signer_user_id = 9;
-  string signer_device_id = 10;
-  string signer_key_fingerprint = 11;
-  string signed_at = 12;
-  string signature = 13;
-}
-
-// `event` is the signed event and `signer_public_key` the key it names. The
-// event's body crosses as `body`, already checked to be canonical JSON, or,
-// when it is too long to cross whole, as `body_hash`: its
-// `tearleads.keying.access-event-body` hash, computed in pieces.
-message VerifyAccessEventRequest {
-  ArtifactJson event = 1;
-  oneof body_source {
-    ArtifactJson body = 2;
-    bytes body_hash = 3;
-  }
-  bytes signer_public_key = 4;
-}
-
-// `event_hash` is the hash an access manifest commits to as its `eventHash`.
-message AccessEventVerified {
-  AccessEventValue event = 1;
-  bytes event_hash = 2;
-}
-
-// The one obligation is the event's signature over `AccessEventSigningInput`'s
-// bytes, under `signer_public_key`.
-message VerifyAccessEventResponse {
-  repeated SignatureObligation obligations = 1;
-  oneof outcome {
-    AccessEventVerified value = 2;
-    KeyingRefusal refusal = 3;
-  }
-}
-
-message AccessEventHashRequest {
-  ArtifactJson event = 1;
-}
-
-// `digest` is the SHA-256 of the normalized signed event, framed under
-// `tearleads.keying.access-event`.
-message AccessEventHashResponse {
-  oneof outcome {
-    bytes digest = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
-// `event` is an event without its signature.
-message AccessEventSigningInputRequest {
-  ArtifactJson event = 1;
-}
-
-// `signing_bytes` is what the event's signature covers: the normalized event
-// framed under `tearleads.keying.access-event-signing`.
-message AccessEventSigningInput {
-  AccessEventValue event = 1;
-  bytes signing_bytes = 2;
-}
-
-message AccessEventSigningInputResponse {
-  oneof outcome {
-    AccessEventSigningInput value = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
-// --- Referenced principal heads ---
-
-// The head of a principal's policy that an access manifest cites.
-message ReferencedPrincipalHeadValue {
-  string principal_type = 1;
-  string principal_id = 2;
-  double version = 3;
-  double key_epoch = 4;
-  string state_hash = 5;
-  string key_fingerprint = 6;
-}
-
-message NormalizeReferencedPrincipalHeadRequest {
-  ArtifactJson head = 1;
-}
-
-message NormalizeReferencedPrincipalHeadResponse {
-  oneof outcome {
-    ReferencedPrincipalHeadValue value = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
-// Which principal a head is of.
-message ReferencedPrincipalKey {
-  string principal_type = 1;
-  string principal_id = 2;
-}
-
-// `heads` is an array of heads. A list too long to cross whole crosses as
-// consecutive parts of it in canonical order, each with `after`: the key of
-// the head before the part's first. A part whose first head is of that
-// principal is refused as a duplicate, as the whole list would be.
-message NormalizeReferencedPrincipalHeadsRequest {
-  ArtifactJson heads = 1;
-  ReferencedPrincipalKey after = 2;
-}
-
-message ReferencedPrincipalHeadList {
-  repeated ReferencedPrincipalHeadValue heads = 1;
-}
-
-// `value` holds the heads in canonical order of their keys.
-message NormalizeReferencedPrincipalHeadsResponse {
-  oneof outcome {
-    ReferencedPrincipalHeadList value = 1;
     KeyingRefusal refusal = 2;
   }
 }
@@ -341,48 +210,6 @@ message CheckAccessManifestLocalCheckpointResponse {
     AccessManifestCheckpointAccepted value = 1;
     KeyingRefusal refusal = 2;
     AccessManifestChainResume resume = 3;
-  }
-}
-
-// --- Identity state ---
-
-// The head of an identity's state chain.
-message IdentityStateHeadValue {
-  string identity_id = 1;
-  double version = 2;
-  string state_hash = 3;
-  optional string previous_state_hash = 4;
-}
-
-message NormalizeIdentityStateHeadRequest {
-  ArtifactJson head = 1;
-}
-
-message NormalizeIdentityStateHeadResponse {
-  oneof outcome {
-    IdentityStateHeadValue value = 1;
-    KeyingRefusal refusal = 2;
-  }
-}
-
-// `local_checkpoint` is the checkpoint as the caller holds it, whatever value
-// that is, and `checkpoint_predecessors` the array of heads between it and
-// `head`, or `null` for none.
-message VerifyIdentityStateCheckpointRequest {
-  ArtifactJson head = 1;
-  ArtifactJson local_checkpoint = 2;
-  ArtifactJson checkpoint_predecessors = 3;
-}
-
-// A request without `checkpoint_predecessors` asks only what the head and
-// its checkpoint decide between them. `chain_pending` is the answer that they
-// decide nothing: the head is ahead of its checkpoint, and is not accepted
-// until the predecessors between them are read. It is always true.
-message VerifyIdentityStateCheckpointResponse {
-  oneof outcome {
-    IdentityStateHeadValue value = 1;
-    KeyingRefusal refusal = 2;
-    bool chain_pending = 3;
   }
 }
 
