@@ -146,26 +146,6 @@ pub(super) fn projection_leaf_parent_id(projection: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-pub(super) fn has_direct_user_read_grant(projection: &Value, user_id: &str) -> bool {
-    projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|p| p.last())
-        .and_then(|b| b.get("state"))
-        .and_then(|s| s.get("directGrants"))
-        .and_then(Value::as_array)
-        .is_some_and(|grants| {
-            grants.iter().any(|g| {
-                g.get("subjectType").and_then(Value::as_str) == Some("user")
-                    && g.get("subjectId").and_then(Value::as_str) == Some(user_id)
-                    && matches!(
-                        g.get("accessLevel").and_then(Value::as_str),
-                        Some("read" | "write" | "admin")
-                    )
-            })
-        })
-}
-
 fn projection_leaf_container_id(projection: &Value) -> Option<&str> {
     projection
         .get("path")

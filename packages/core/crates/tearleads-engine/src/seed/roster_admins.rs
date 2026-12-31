@@ -23,8 +23,8 @@ use crate::admin::policy_types::{
 use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    UserEncryptionTarget, fetch_single_container_projection, share_container,
+    ContainerMutationContext, GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget,
+    fetch_single_container_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::validate_path_segment;
@@ -36,6 +36,7 @@ use super::roster::{
     MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport,
     admit_member_to_roster,
 };
+use super::roster_commit::share_container_user_with_recovery;
 use super::roster_grants::{
     collect_projection_targets, extract_encapsulation_public_key, extract_member_envelopes,
     folder_subject_grant_already_held, projection_already_grants_subject,
@@ -394,22 +395,26 @@ where
     let _ = merged_user_targets.insert(recipient.user_id.clone(), recipient.clone());
     let effective_ctx =
         build_remat_verify_ctx(mutation_ctx, &merged_user_targets, &merged_policies);
-    let share_recipient = ContainerShareRecipient::User {
-        target: recipient,
-        access_level: access.as_str(),
-    };
-    let _ = share_container(
-        &mut crate::sync::mutations::SyncLanePorts::new(storage, sync_client, crypto, rng, held),
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held);
+    let granted = share_container_user_with_recovery(
+        &mut lane,
         folder_id,
-        folder_projection.clone(),
-        &share_recipient,
-        None,
+        folder_projection,
+        recipient,
+        access,
         &effective_ctx,
         known_keks,
     )?;
-    let refreshed =
-        fetch_single_container_projection(storage, sync_client, held, folder_id, &effective_ctx)?;
-    *folder_projection = refreshed.clone();
-    let _ = container_projections.insert(folder_id.to_owned(), refreshed);
-    Ok(true)
+    if granted {
+        let refreshed = fetch_single_container_projection(
+            storage,
+            sync_client,
+            held,
+            folder_id,
+            &effective_ctx,
+        )?;
+        *folder_projection = refreshed.clone();
+        let _ = container_projections.insert(folder_id.to_owned(), refreshed);
+    }
+    Ok(granted)
 }

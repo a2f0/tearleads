@@ -31,10 +31,10 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
 };
 use crate::online_sync_orgs::sync_principal_and_unwrap;
-use crate::online_sync_policy::retry_on_stale_user;
+use crate::recovery::{refresh_stale_seed_state, retry_on_stale_seed_state};
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::with_factory_session;
-use crate::sync_transfer::{refresh_stale_seed_user, resolve_personal_account};
+use crate::sync_transfer::resolve_personal_account;
 use crate::trace::{Tracer, TracingHttpPort};
 
 /// `tearleads seed [--roster] [--accept-terms] [--dataset-dir <dir>]`.
@@ -263,84 +263,21 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
             );
             let owner_enc_pub_b64 =
                 encode_canonical_base64(&params.derived.keys.encapsulation_public_key);
-            let mut state = (&mut *rt.store, &mut *rt.client, &mut *rt.account);
-            retry_on_stale_user(
-                &mut state,
-                |(store, client, account)| {
-                    let (root_projection, epoch1_sk) = account.require_online_seed_keys()?;
-                    let prepared_roster = params
-                        .roster
-                        .then(|| {
-                            prepare_roster_state(
-                                store,
-                                client,
-                                admin_client,
-                                account,
-                                params.derived,
-                                params.api_origin,
-                                params.now_iso,
-                                tracer,
-                            )
-                        })
-                        .transpose()?;
-                    let (
-                        pre_existing_grants,
-                        org_metadata_container_id,
-                        roster_profile_container_id,
-                    ) = extract_roster_containers(prepared_roster.as_ref());
-                    let mut held_citations = std::mem::take(&mut account.sync.held_citations);
-                    let trust_scope = account
-                        .sync
-                        .executor
-                        .trust_scope_for_org(Some(&account.author.organization_id));
-                    let online_input = build_online_seed_input(
-                        account,
-                        params,
-                        crate::online_sync_keys::mutation_context_for_scope(
-                            &account.sync.executor,
-                            &trust_scope,
-                            params.now_iso,
-                        ),
-                        root_projection,
-                        epoch1_sk.as_slice(),
-                        &pre_existing_grants,
-                        (&owner_self_local_id, &owner_enc_pub_b64),
-                    );
-                    let seed_res = invoke_seed_online_engine(
-                        store,
-                        client,
-                        admin_client,
-                        NativeClock,
-                        rt.rng,
-                        asset_source,
-                        &mut held_citations,
-                        online_input,
-                        prepared_roster.as_ref(),
-                        account,
-                        params,
-                        http_factory,
-                        tracer,
-                        rt.io,
-                    );
-                    drop(trust_scope);
-                    account.sync.held_citations = held_citations;
-                    Ok(OnlineSeedOutput {
-                        report: seed_res?,
-                        pre_existing_grants,
-                        org_metadata_container_id,
-                        roster_profile_container_id,
-                    })
-                },
-                |(store, client, account), stale_uid, _| {
+            let owner_self = (owner_self_local_id.as_str(), owner_enc_pub_b64.as_str());
+            retry_on_stale_seed_state(
+                rt,
+                |rt| run_online_seed_attempt(rt, admin_client, asset_source, owner_self),
+                |rt, recovery, attempt| {
                     tracer.event(&format!(
-                        "refreshing stale device state for user {stale_uid} and retrying seed"
+                        "recovering from {} and retrying seed (attempt {attempt})",
+                        recovery.reason
                     ));
-                    refresh_stale_seed_user(
-                        store,
-                        client,
-                        account,
+                    refresh_stale_seed_state(
+                        rt.store,
+                        rt.client,
+                        rt.account,
                         params.derived,
-                        stale_uid,
+                        recovery,
                         params.roster,
                         params.now_iso,
                     )
@@ -348,6 +285,81 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
             )
         },
     )
+}
+
+fn run_online_seed_attempt<F: HttpPortFactory, I: CliIo>(
+    rt: &mut SeedSessionRuntime<'_, '_, F, I>,
+    admin_client: &mut tearleads_engine::admin::http::AdminHttpClient<
+        '_,
+        TracingHttpPort<F::Port>,
+        NativeClock,
+    >,
+    asset_source: &mut FsSeedAssetSource,
+    owner_self: (&str, &str),
+) -> Result<OnlineSeedOutput, CliError> {
+    let params = rt.params;
+    let (root_projection, epoch1_sk) = rt.account.require_online_seed_keys()?;
+    let prepared_roster = params
+        .roster
+        .then(|| {
+            prepare_roster_state(
+                rt.store,
+                rt.client,
+                admin_client,
+                rt.account,
+                params.derived,
+                params.api_origin,
+                params.now_iso,
+                rt.tracer,
+            )
+        })
+        .transpose()?;
+    let (pre_existing_grants, org_metadata_container_id, roster_profile_container_id) =
+        extract_roster_containers(prepared_roster.as_ref());
+    let mut held_citations = std::mem::take(&mut rt.account.sync.held_citations);
+    let trust_scope = rt
+        .account
+        .sync
+        .executor
+        .trust_scope_for_org(Some(&rt.account.author.organization_id));
+    let mutation_ctx = crate::online_sync_keys::mutation_context_for_scope(
+        &rt.account.sync.executor,
+        &trust_scope,
+        params.now_iso,
+    );
+    let online_input = build_online_seed_input(
+        rt.account,
+        params,
+        mutation_ctx,
+        root_projection,
+        epoch1_sk.as_slice(),
+        &pre_existing_grants,
+        owner_self,
+    );
+    let seed_res = invoke_seed_online_engine(
+        rt.store,
+        rt.client,
+        admin_client,
+        NativeClock,
+        rt.rng,
+        asset_source,
+        &mut held_citations,
+        online_input,
+        prepared_roster.as_ref(),
+        rt.account,
+        params,
+        rt.http_factory,
+        rt.tracer,
+        rt.io,
+    );
+    drop(trust_scope);
+    rt.account.sync.held_citations = held_citations;
+    Ok(OnlineSeedOutput {
+        report: seed_res?,
+        pre_existing_grants,
+        org_metadata_container_id,
+        roster_profile_container_id,
+    })
 }
 
 fn extract_roster_containers(
