@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { apiResponse } from "./signedInGetInfo";
+import { apiResponse } from "./explorer/signedInGetInfo";
 
 export async function switchToWindowedDesktop(page: Page): Promise<void> {
   await page

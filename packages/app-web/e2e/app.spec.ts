@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
-import { openHeaderGetInfo } from "./explorerGetInfo";
+import { openHeaderGetInfo } from "./explorer/explorerGetInfo";
 import {
   openWindowedDesktop,
   switchToWindowedDesktop,

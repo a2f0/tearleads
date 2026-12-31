@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./appTest";
-import { apiResponse } from "./signedInGetInfo";
+import { apiResponse } from "./explorer/signedInGetInfo";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 import { switchToWindowedDesktop } from "./windowedDesktop";
 
