@@ -7,7 +7,9 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use super::names::{cached_group, folder_shared_with, metadata_folder};
 use super::recipients::{PHONE_ID, pin_identity};
 use super::*;
-use crate::documents::tests_child_projection_fixtures::{Reader, build_container_with_key};
+use crate::documents::tests_child_projection_fixtures::{
+    ContainerFixtureSpec, Reader, build_container_with_key,
+};
 
 #[path = "tests_remote_org_group_office.rs"]
 mod office;
@@ -225,10 +227,12 @@ fn nobody_is_looked_up_for_a_state_that_no_admin_signed() {
     let stray = build_container_with_key(
         &mut HostRng::new(host),
         [0x7A; 32],
-        ORG_ID,
-        FOLDER_ID,
-        None,
-        Some(&metadata_slot(ORG_ID)),
+        &ContainerFixtureSpec {
+            org_id: ORG_ID,
+            container_id: FOLDER_ID,
+            parent: None,
+            system_slot: Some(&metadata_slot(ORG_ID)),
+        },
         &stranger.author,
         &[
             Reader::Group(&admins, "admin"),

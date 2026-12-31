@@ -28,50 +28,60 @@ pub(super) enum Submission {
     SignAgain(StringSet),
 }
 
+pub(super) struct GroupCommitPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    pub(super) storage: &'a mut HostStoragePort<'s, H>,
+    pub(super) client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(super) rng: &'a mut HostRng<'r, H>,
+    pub(super) held: &'a mut HeldProjectionCitations,
+    pub(super) exec: &'a mut DefaultSyncLaneExecutor,
+}
+
+pub(super) struct GroupCommitContainers<'a> {
+    pub(super) user_targets: &'a StringMap<UserEncryptionTarget>,
+    pub(super) containers: &'a GrantedContainers,
+    pub(super) group_head: Option<&'a PrincipalHeadRef>,
+}
+
 /// Submits a commit together with the containers it rewrites, and stores the
 /// containers the server acknowledged.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    exec: &mut DefaultSyncLaneExecutor,
+    ports: &mut GroupCommitPorts<'_, '_, '_, '_, H>,
     spec: &GroupCommitSpec,
-    user_targets: &StringMap<UserEncryptionTarget>,
-    containers: &GrantedContainers,
+    rewrite_ctx: &GroupCommitContainers<'_>,
     mutation: &mut AuthoredPrincipalMutation,
-    group_head: Option<&PrincipalHeadRef>,
     now_iso: &str,
 ) -> Result<Submission, SyncError> {
+    let containers = rewrite_ctx.containers;
     let org_id = Some(spec.scope.organization_id.as_str());
-    let group_policies =
-        merge_group_policies(&containers.group_policies, Some(exec.group_policies()));
-    let mut signers = exec.signers_for_org(org_id).into_owned();
-    let user_chain_histories = exec.chain_histories_for_org(org_id).into_owned();
+    let group_policies = merge_group_policies(
+        &containers.group_policies,
+        Some(ports.exec.group_policies()),
+    );
+    let mut signers = ports.exec.signers_for_org(org_id).into_owned();
+    let user_chain_histories = ports.exec.chain_histories_for_org(org_id).into_owned();
     let mut warmed_chains = Vec::new();
     let signed_access_sink = std::cell::RefCell::default();
     let res = (|| -> Result<Submission, SyncError> {
         let inputs = RematMutationInputs {
             author: spec.author.loaded()?,
-            user_targets,
+            user_targets: rewrite_ctx.user_targets,
             user_chain_histories: Some(&user_chain_histories),
             caller_keys: &containers.caller_keys,
             group_policies: &group_policies,
             signed_access_sink: &signed_access_sink,
             now_iso,
         };
-        let mut ports = RematClientPorts {
-            storage,
-            client,
-            rng,
-            held,
+        let mut remat_ports = RematClientPorts {
+            storage: ports.storage,
+            client: ports.client,
+            rng: ports.rng,
+            held: ports.held,
             signers: &mut signers,
             warmed_chains: &mut warmed_chains,
         };
         let mut rewrite = match plan_container_rewrite(
-            &mut ports,
+            &mut remat_ports,
             &inputs,
             &spec.group_id,
             containers,
@@ -82,12 +92,12 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
                 without_grant,
                 renewed,
             } => {
-                exec.evict_container_projections(&renewed);
+                ports.exec.evict_container_projections(&renewed);
                 return Ok(Submission::SignAgain(without_grant));
             }
         };
         let outcome = submit_with_carried_retries(
-            &mut ports,
+            &mut remat_ports,
             &inputs,
             &mut rewrite,
             spec,
@@ -97,10 +107,12 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
         let JournalSubmitOutcome::Committed { response } = &outcome else {
             return Ok(Submission::Sent(outcome));
         };
-        let evicted = persist_container_rewrite(&mut ports, &inputs, &rewrite, response)?;
-        if let (Some(container_id), Some(head)) = (&containers.revoked_container_id, group_head) {
+        let evicted = persist_container_rewrite(&mut remat_ports, &inputs, &rewrite, response)?;
+        if let (Some(container_id), Some(head)) =
+            (&containers.revoked_container_id, rewrite_ctx.group_head)
+        {
             record_principal_grant_retirement(
-                storage,
+                ports.storage,
                 &spec.scope.organization_id,
                 container_id,
                 &spec.group_id,
@@ -109,20 +121,25 @@ pub(super) fn submit_with_containers<H: EngineHostCallbacks>(
         }
         for (scope_org, root_sig, synced) in &warmed_chains {
             let _ = match scope_org.as_deref() {
-                Some(org) => exec.register_org_synced_user_chain(org, root_sig, synced),
-                None => exec.register_synced_user_chain(root_sig, synced),
+                Some(org) => ports
+                    .exec
+                    .register_org_synced_user_chain(org, root_sig, synced),
+                None => ports.exec.register_synced_user_chain(root_sig, synced),
             };
         }
         for (epoch_id, kek) in &rewrite.state.temp_keks {
-            let _ = exec
+            let _ = ports
+                .exec
                 .known_container_keks_mut()
                 .insert(epoch_id.clone(), kek.clone());
         }
         if !evicted.is_empty() {
-            exec.evict_container_projections(&evicted);
+            ports.exec.evict_container_projections(&evicted);
         }
         Ok(Submission::Sent(outcome))
     })();
-    exec.record_signed_access_side_effects(signed_access_sink.into_inner());
+    ports
+        .exec
+        .record_signed_access_side_effects(signed_access_sink.into_inner());
     res
 }

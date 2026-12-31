@@ -18,6 +18,14 @@ use crate::sync::sync_effects::{CancelledLiveSync, EffectWebSocketPort, StepHttp
 use crate::sync::sync_lanes::LaneStartOutcome;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_state::DriverEvent;
+use crate::sync::sync_step_lanes::LiveDocSyncTarget;
+
+pub(crate) struct LaneAdmitCtx<'a, 'd, H: EngineHostCallbacks> {
+    pub(crate) host: &'a H,
+    pub(crate) sync_deps: &'a mut crate::session_state::SyncHostDeps<'d>,
+    pub(crate) now_ms: u64,
+    pub(crate) effects: &'a mut Vec<HostEffect>,
+}
 
 #[derive(Default)]
 pub(crate) struct DocSyncPrefetches {
@@ -197,18 +205,14 @@ impl WasmSyncRuntime {
         LaneStartOutcome::Settled
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn admit_metadata_document_sync<H: EngineHostCallbacks>(
         &mut self,
-        host: &H,
-        sync_deps: &mut crate::session_state::SyncHostDeps<'_>,
-        now_ms: u64,
+        ctx: &mut LaneAdmitCtx<'_, '_, H>,
         admitted: &AdmittedLane,
         container_id: &str,
         document_id: &str,
-        effects: &mut Vec<HostEffect>,
     ) -> Result<LaneStartOutcome, (&'static str, String)> {
-        let mut storage = HostStoragePort::new(host);
+        let mut storage = HostStoragePort::new(ctx.host);
         if self
             .engine
             .is_container_org_blocked(&mut storage, container_id)
@@ -217,12 +221,12 @@ impl WasmSyncRuntime {
             self.engine
                 .park_lane(admitted.key.clone(), admitted.kind.clone());
             return Ok(self.settle_skipped_name_sync(
-                host,
+                ctx.host,
                 admitted,
                 container_id,
                 document_id,
-                now_ms,
-                effects,
+                ctx.now_ms,
+                ctx.effects,
             ));
         }
         if crate::sync::intents::sync_intent_eligible::has_unsynced_container_create_intent(
@@ -232,12 +236,12 @@ impl WasmSyncRuntime {
         .map_err(crate::cmd_errors::sync_err)?
         {
             return Ok(self.settle_skipped_name_sync(
-                host,
+                ctx.host,
                 admitted,
                 container_id,
                 document_id,
-                now_ms,
-                effects,
+                ctx.now_ms,
+                ctx.effects,
             ));
         }
         // A listing may have named a document that the signed head then refuted.
@@ -247,12 +251,12 @@ impl WasmSyncRuntime {
             .and_then(|folder| folder.metadata_document_id);
         if held.is_some_and(|held| held != document_id) {
             return Ok(self.settle_skipped_name_sync(
-                host,
+                ctx.host,
                 admitted,
                 container_id,
                 document_id,
-                now_ms,
-                effects,
+                ctx.now_ms,
+                ctx.effects,
             ));
         }
         let doubtful_orgs = if get_document_purge_checkpoint(&mut storage, document_id)
@@ -262,24 +266,24 @@ impl WasmSyncRuntime {
             match self.resolve_doubtful_deletion_orgs(&mut storage, document_id, false)? {
                 DoubtfulAdmission::NotDoubtful => {
                     return Ok(self.settle_skipped_name_sync(
-                        host,
+                        ctx.host,
                         admitted,
                         container_id,
                         document_id,
-                        now_ms,
-                        effects,
+                        ctx.now_ms,
+                        ctx.effects,
                     ));
                 }
                 DoubtfulAdmission::AllPaused => {
                     self.engine
                         .park_lane(admitted.key.clone(), admitted.kind.clone());
                     return Ok(self.settle_skipped_name_sync(
-                        host,
+                        ctx.host,
                         admitted,
                         container_id,
                         document_id,
-                        now_ms,
-                        effects,
+                        ctx.now_ms,
+                        ctx.effects,
                     ));
                 }
                 DoubtfulAdmission::Check(orgs) => Some(orgs),
@@ -289,22 +293,21 @@ impl WasmSyncRuntime {
         };
         if self.executor.is_some() {
             return Ok(self.start_live_document_sync(
-                host,
-                sync_deps,
-                now_ms,
+                ctx,
                 admitted,
-                tearleads_engine::editing::CONTAINER_METADATA_APP_KIND.to_owned(),
-                container_id,
-                document_id,
-                doubtful_orgs,
-                effects,
+                LiveDocSyncTarget {
+                    app_kind: CONTAINER_METADATA_APP_KIND.to_owned(),
+                    local_id: container_id,
+                    document_id,
+                    doubtful_orgs,
+                },
             ));
         }
         self.pending_metadata_syncs.insert(
             format!("{container_id}\0{document_id}"),
             (container_id.to_owned(), document_id.to_owned()),
         );
-        effects.push(HostEffect::InvalidateSlices {
+        ctx.effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["sync-queues".to_owned()],
         });
         self.engine.settle_lane(&admitted.key, admitted.token);

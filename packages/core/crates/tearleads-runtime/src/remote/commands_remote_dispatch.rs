@@ -16,13 +16,16 @@ use crate::auth::commands_remote_auth::{AuthWorkflowExecCtx, execute_auth_workfl
 use crate::auth::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::containers::commands_container_delete_purge::execute_container_delete_purge;
-use crate::containers::commands_remote_containers::execute_container_mutation;
 use crate::containers::commands_remote_containers::share::refuse_unknown_person;
+use crate::containers::commands_remote_containers::{
+    ContainerMutationExecCtx, execute_container_mutation,
+};
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
 use crate::org::commands_remote_org::execute_org_workflow;
 #[cfg(feature = "billing")]
 use crate::org::commands_remote_org_billing::{execute_org_billing, execute_root_billing_admin};
 use crate::org::commands_remote_org_local::OrgWorkflowSpec;
+use crate::org::commands_remote_org_mutations::OrgWorkflowExecCtx;
 use crate::org::commands_remote_root::execute_root_admin;
 use crate::org::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::remote::remote_tape::RemoteTapeSpec;
@@ -45,57 +48,97 @@ pub(crate) struct TapeStepInput<'a> {
     pub(crate) removal_committed: Cell<bool>,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
-    tx: &mut HostStoragePort<'_, H>,
+pub(crate) struct TapeDispatchPorts<'a, 's, 'r, H: EngineHostCallbacks> {
+    pub(crate) tx: &'a mut HostStoragePort<'s, H>,
+    pub(crate) http: &'a mut StepHttpPort,
+    pub(crate) clock: FixedClock,
+    pub(crate) rng: &'a mut HostRng<'r, H>,
+    pub(crate) held: &'a mut HeldProjectionCitations,
+}
+
+impl<'a, 's, 'r, H: EngineHostCallbacks> TapeDispatchPorts<'a, 's, 'r, H> {
+    pub(crate) fn new(
+        tx: &'a mut HostStoragePort<'s, H>,
+        http: &'a mut StepHttpPort,
+        clock: FixedClock,
+        rng: &'a mut HostRng<'r, H>,
+        held: &'a mut HeldProjectionCitations,
+    ) -> Self {
+        Self {
+            tx,
+            http,
+            clock,
+            rng,
+            held,
+        }
+    }
+}
+
+fn build_tape_sync_client<'a>(
     api_origin: &str,
     session_snapshot: Option<&SessionContext>,
-    http: &mut StepHttpPort,
-    clock: FixedClock,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
-    auth: Option<&mut AuthRuntimeScratch>,
+    http: &'a mut StepHttpPort,
+    clock: &'a FixedClock,
+    executor: Option<&DefaultSyncLaneExecutor>,
     input: &TapeStepInput<'_>,
-    last_ok_body: Option<&[u8]>,
-) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let answered = http.answered_count();
-    let mut sync_client = SyncHttpClient::new(api_origin, http, &clock)?;
+) -> Result<SyncHttpClient<'a, StepHttpPort, FixedClock>, SyncError> {
+    let mut sync_client = SyncHttpClient::new(api_origin, http, clock)?;
     sync_client.set_transparency_manifest(input.transparency_manifest.cloned());
     sync_client.set_preparation_wait_hook(|_| {});
     if let Some(s) = session_snapshot {
         sync_client.set_session(s.clone())?;
     }
-    if let Some(exec) = executor.as_deref() {
+    if let Some(exec) = executor {
         sync_client.merge_transparency_coords(exec.verified_transparency_coords());
     }
+    Ok(sync_client)
+}
+
+pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
+    ports: &mut TapeDispatchPorts<'_, '_, '_, H>,
+    api_origin: &str,
+    session_snapshot: Option<&SessionContext>,
+    executor: Option<&mut DefaultSyncLaneExecutor>,
+    auth: Option<&mut AuthRuntimeScratch>,
+    input: &TapeStepInput<'_>,
+    last_ok_body: Option<&[u8]>,
+) -> Result<(Value, Vec<&'static str>), SyncError> {
+    let answered = ports.http.answered_count();
+    let mut sync_client = build_tape_sync_client(
+        api_origin,
+        session_snapshot,
+        ports.http,
+        &ports.clock,
+        executor.as_deref(),
+        input,
+    )?;
     match input.spec {
         RemoteTapeSpec::ContainerMutation(s) => {
-            let refused = &input.refused;
-            let now_iso = input.now_iso;
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            if let Some(refusal) = refuse_unknown_person(tx, &mut admin, s, now_iso)? {
+            if let Some(refusal) = refuse_unknown_person(ports.tx, &mut admin, s, input.now_iso)? {
                 return Ok(refusal);
             }
             execute_container_mutation(
-                tx,
-                admin.as_sync_client_mut(),
-                rng,
-                held,
-                executor,
+                ContainerMutationExecCtx {
+                    storage: ports.tx,
+                    client: admin.as_sync_client_mut(),
+                    rng: ports.rng,
+                    held: ports.held,
+                    executor,
+                },
                 s,
-                refused,
-                now_iso,
+                &input.refused,
+                input.now_iso,
             )
         }
         RemoteTapeSpec::ContainerDeletePurge(s) => execute_container_delete_purge(
-            tx,
+            ports.tx,
             &mut sync_client,
-            rng,
-            held,
+            ports.rng,
+            ports.held,
             executor,
             s,
-            purge_request_limit(answered, tx.now_ms().saturating_sub(input.now_ms)),
+            purge_request_limit(answered, ports.tx.now_ms().saturating_sub(input.now_ms)),
             input.now_iso,
         ),
         RemoteTapeSpec::AuthWorkflow(s) => {
@@ -104,10 +147,10 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
             let res = execute_auth_workflow(
                 AuthWorkflowExecCtx {
-                    storage: tx,
+                    storage: ports.tx,
                     admin: &mut admin,
-                    rng,
-                    held,
+                    rng: ports.rng,
+                    held: ports.held,
                     executor,
                     auth_scratch: scratch,
                     now_ms: input.now_ms,
@@ -124,14 +167,16 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         RemoteTapeSpec::OrgWorkflow(s) => {
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
             execute_org_workflow(
-                tx,
-                &mut admin,
-                rng,
-                held,
-                executor,
+                OrgWorkflowExecCtx {
+                    storage: ports.tx,
+                    client: &mut admin,
+                    rng: ports.rng,
+                    held: ports.held,
+                    executor,
+                    now_ms: input.now_ms,
+                    now_iso: input.now_iso,
+                },
                 s,
-                input.now_ms,
-                input.now_iso,
                 last_ok_body,
             )
         }

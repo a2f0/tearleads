@@ -416,18 +416,18 @@ impl SeedSyncServer {
             meta_req["initialSync"] = init_meta.clone();
         }
         let meta_ack = self.store_created_document(&meta_req);
-        let ctr_ack = Self::build_created_container_ack(
-            &bundle_digest,
-            &cid,
-            &parent_id,
-            sys_slot,
-            ctr_ev,
-            &manifest_hash,
-            &ev_hash,
+        let ctr_ack = Self::build_created_container_ack(&CreatedContainerAckInput {
+            bundle_digest: &bundle_digest,
+            container_id: &cid,
+            parent_id: &parent_id,
+            system_slot: sys_slot,
+            organization_id: &ctr_ev["organizationId"],
+            manifest_hash: &manifest_hash,
+            event_hash: &ev_hash,
             key_epoch,
-            &key_epoch_hash,
-            &key_target_hash,
-        );
+            key_epoch_hash: &key_epoch_hash,
+            key_target_hash: &key_target_hash,
+        });
         (
             201,
             vec![],
@@ -435,37 +435,38 @@ impl SeedSyncServer {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn build_created_container_ack(
-        bundle_digest: &str,
-        cid: &str,
-        parent_id: &str,
-        sys_slot: Option<&str>,
-        ctr_ev: &Value,
-        manifest_hash: &str,
-        ev_hash: &str,
-        key_epoch: &Value,
-        key_epoch_hash: &str,
-        key_target_hash: &str,
-    ) -> Value {
+    fn build_created_container_ack(input: &CreatedContainerAckInput<'_>) -> Value {
         json!({
-            "bundleDigest": bundle_digest,
-            "containerId": cid,
-            "organizationId": ctr_ev["organizationId"],
-            "parentId": parent_id,
-            "systemSlot": sys_slot,
-            "manifestHead": { "epoch": 1, "manifestHash": manifest_hash },
-            "eventHash": ev_hash,
+            "bundleDigest": input.bundle_digest,
+            "containerId": input.container_id,
+            "organizationId": input.organization_id,
+            "parentId": input.parent_id,
+            "systemSlot": input.system_slot,
+            "manifestHead": { "epoch": 1, "manifestHash": input.manifest_hash },
+            "eventHash": input.event_hash,
             "createdAt": "2026-04-07T00:00:01.000Z",
             "updatedAt": "2026-04-07T00:00:01.000Z",
             "containerKek": {
-                "containerKeyEpochId": key_epoch["id"],
-                "containerKeyEpoch": key_epoch["keyEpoch"],
-                "parentContainerKeyEpochId": key_epoch["parentContainerKeyEpochId"],
-                "keyEpochHash": key_epoch_hash,
-                "keyTargetHash": key_target_hash,
+                "containerKeyEpochId": input.key_epoch["id"],
+                "containerKeyEpoch": input.key_epoch["keyEpoch"],
+                "parentContainerKeyEpochId": input.key_epoch["parentContainerKeyEpochId"],
+                "keyEpochHash": input.key_epoch_hash,
+                "keyTargetHash": input.key_target_hash,
                 "keyringHash": Value::Null,
             },
         })
     }
+}
+
+struct CreatedContainerAckInput<'a> {
+    bundle_digest: &'a str,
+    container_id: &'a str,
+    parent_id: &'a str,
+    system_slot: Option<&'a str>,
+    organization_id: &'a Value,
+    manifest_hash: &'a str,
+    event_hash: &'a str,
+    key_epoch: &'a Value,
+    key_epoch_hash: &'a str,
+    key_target_hash: &'a str,
 }

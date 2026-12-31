@@ -230,72 +230,71 @@ fn exec_org_grant_or_roster<H: EngineHostCallbacks>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct OrgWorkflowExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    pub(crate) storage: &'a mut HostStoragePort<'s, H>,
+    pub(crate) client: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) rng: &'a mut HostRng<'r, H>,
+    pub(crate) held: &'a mut HeldProjectionCitations,
+    pub(crate) executor: Option<&'a mut DefaultSyncLaneExecutor>,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: &'a str,
+}
+
 #[inline(never)]
 pub(crate) fn execute_extended_org_workflow<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
+    ctx: OrgWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &OrgWorkflowSpec,
-    now_ms: u64,
-    now_iso: &str,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     match spec {
-        OrgWorkflowSpec::GroupCommit(inner) => {
-            execute_group_commit(storage, client, rng, held, executor, inner, now_iso)
-        }
+        OrgWorkflowSpec::GroupCommit(inner) => execute_group_commit(ctx, inner),
         OrgWorkflowSpec::FinalizeOrganizationReplacement {
             replaces_organization_id,
             user_id,
             signer_public_key,
         } => {
-            let author = executor.as_deref().map(DefaultSyncLaneExecutor::author);
+            let author = ctx.executor.as_deref().map(DefaultSyncLaneExecutor::author);
             let resp = finalize_organization_replacement(
-                storage,
-                client,
+                ctx.storage,
+                ctx.client,
                 replaces_organization_id,
                 user_id,
                 signer_public_key
                     .as_deref()
                     .or_else(|| author.map(|author| author.signer_public_key.as_slice()))
                     .unwrap_or(&[]),
-                now_iso,
+                ctx.now_iso,
             )?;
-            Ok(forget_replaced_organization(&resp, held, executor))
+            Ok(forget_replaced_organization(&resp, ctx.held, ctx.executor))
         }
         #[cfg(feature = "billing")]
         OrgWorkflowSpec::CompleteNativeSubscriptionRestore {
             user_id,
             organization_id,
-        } => exec_complete_native_restore(storage, client, user_id, organization_id),
-        OrgWorkflowSpec::ProvisionOrganization(_) => {
-            exec_provision_org(storage, client, rng, executor, spec, now_iso)
-        }
-        OrgWorkflowSpec::LeaveOrganization(leave) => exec_leave_org(
-            storage,
-            client,
-            rng,
-            held,
-            executor,
-            &leave.organization_id,
-            &leave.payload,
-            now_iso,
+        } => exec_complete_native_restore(ctx.storage, ctx.client, user_id, organization_id),
+        OrgWorkflowSpec::ProvisionOrganization(_) => exec_provision_org(
+            ctx.storage,
+            ctx.client,
+            ctx.rng,
+            ctx.executor,
+            spec,
+            ctx.now_iso,
         ),
+        OrgWorkflowSpec::LeaveOrganization(leave) => {
+            exec_leave_org(ctx, &leave.organization_id, &leave.payload)
+        }
         OrgWorkflowSpec::ListUserOrganizations
         | OrgWorkflowSpec::UpdateOrganizationMembership { .. }
         | OrgWorkflowSpec::UpdateOrgProfile { .. }
         | OrgWorkflowSpec::UpdateRosterEntry { .. }
         | OrgWorkflowSpec::SetRosterTwoFactorRequired { .. } => {
-            exec_org_grant_or_roster(storage, client, spec)
+            exec_org_grant_or_roster(ctx.storage, ctx.client, spec)
         }
         OrgWorkflowSpec::LoadPolicyHistoryPage(_) | OrgWorkflowSpec::ImportVerifiedUser(_) => Err(
             SyncError::Protocol("verified reads do not run as replayed workflows".to_owned()),
         ),
-        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => exec_settled_personal_org_rotation(
-            storage, client, rng, held, executor, inner, now_ms, now_iso,
-        ),
+        OrgWorkflowSpec::FlushPersonalOrgRotation(inner) => {
+            exec_settled_personal_org_rotation(ctx, inner)
+        }
         _ => Err(SyncError::Protocol(
             "unexpected org workflow variant in extended handler".to_owned(),
         )),
