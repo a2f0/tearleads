@@ -2,7 +2,7 @@
 //! (`organization_observed_identity_pins`) and effective per-organization pin
 //! resolution alongside global verified pins (`trusted_user_identity_pins`).
 
-use crate::ports::{SqlValue, StoragePort};
+use crate::ports::{SqlValue, StoragePort, StorageRef};
 
 pub use super::identity_pin_decisions::{
     GlobalPinCandidateMatch, OrgObservedPinUpsertDecision, OrgPinGlobalCheckState,
@@ -10,7 +10,7 @@ pub use super::identity_pin_decisions::{
 };
 use super::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, decode_identity_pin_row,
-    get_bound_user_id_for_signing_key, get_trusted_user_identity_pin, req_provenance,
+    get_bound_user_id_for_signing_key_dyn, get_trusted_user_identity_pin_dyn, req_provenance,
 };
 use super::{RepoError, exec_sql, req_text, run_in_savepoint};
 
@@ -64,9 +64,23 @@ pub(super) fn text_bindings(values: &[&str]) -> Vec<SqlValue> {
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-#[inline(never)]
 pub fn get_org_observed_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
+    identity_trust_domain: &str,
+    organization_id: &str,
+    user_id: &str,
+) -> Result<Option<TrustedUserIdentityPin>, RepoError> {
+    get_org_observed_identity_pin_dyn(
+        &mut StorageRef(storage),
+        identity_trust_domain,
+        organization_id,
+        user_id,
+    )
+}
+
+#[inline(never)]
+fn get_org_observed_identity_pin_dyn(
+    storage: &mut dyn StoragePort,
     identity_trust_domain: &str,
     organization_id: &str,
     user_id: &str,
@@ -98,52 +112,68 @@ pub fn get_org_observed_identity_pin<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-#[inline(never)]
 pub fn get_effective_user_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     identity_trust_domain: &str,
     organization_id: Option<&str>,
     user_id: &str,
 ) -> Result<Option<TrustedUserIdentityPin>, RepoError> {
-    if let Some(global) = get_trusted_user_identity_pin(storage, identity_trust_domain, user_id)? {
+    let mut storage = StorageRef(storage);
+    if let Some(global) =
+        get_trusted_user_identity_pin_dyn(&mut storage, identity_trust_domain, user_id)?
+    {
         return Ok(Some(global));
     }
     if let Some(org_id) = organization_id.filter(|id| !id.is_empty()) {
-        return get_org_observed_identity_pin(storage, identity_trust_domain, org_id, user_id);
+        return get_org_observed_identity_pin_dyn(
+            &mut storage,
+            identity_trust_domain,
+            org_id,
+            user_id,
+        );
     }
     Ok(None)
 }
+
+const SELECT_ORG_BOUND_USER_SQL: &str = concat!(
+    r#"SELECT user_id FROM "organization_observed_identity_pins" "#,
+    "WHERE identity_trust_domain = ?1 AND organization_id = ?2 ",
+    "AND signing_key_fingerprint = ?3 ORDER BY first_seen_at ASC, user_id ASC LIMIT 1",
+);
 
 /// Reads the `user_id` bound to `(identity_trust_domain, organization_id,
 /// signing_key_fingerprint)` in `organization_observed_identity_pins`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-#[inline(never)]
 pub fn get_bound_user_id_for_org_signing_key<S: StoragePort + ?Sized>(
     storage: &mut S,
     identity_trust_domain: &str,
     organization_id: &str,
     signing_key_fingerprint: &str,
 ) -> Result<Option<String>, RepoError> {
-    const SQL: &str = concat!(
-        r#"SELECT user_id FROM "organization_observed_identity_pins" "#,
-        "WHERE identity_trust_domain = ?1 AND organization_id = ?2 ",
-        "AND signing_key_fingerprint = ?3 ORDER BY first_seen_at ASC, user_id ASC LIMIT 1",
-    );
-    let res = exec_sql(
-        storage,
-        SQL,
-        text_bindings(&[
-            identity_trust_domain,
-            organization_id,
-            signing_key_fingerprint,
-        ]),
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(req_text(row, TABLE, "user_id")?))
+    let mut s = StorageRef(storage);
+    get_bound_user_id_for_org_signing_key_dyn(
+        &mut s,
+        identity_trust_domain,
+        organization_id,
+        signing_key_fingerprint,
+    )
+}
+
+#[inline(never)]
+fn get_bound_user_id_for_org_signing_key_dyn(
+    storage: &mut dyn StoragePort,
+    domain: &str,
+    org_id: &str,
+    key_fp: &str,
+) -> Result<Option<String>, RepoError> {
+    let bindings = text_bindings(&[domain, org_id, key_fp]);
+    let res = exec_sql(storage, SELECT_ORG_BOUND_USER_SQL, bindings)?;
+    res.rows
+        .first()
+        .map(|row| req_text(row, TABLE, "user_id"))
+        .transpose()
 }
 
 struct OrgPinLookup {
@@ -153,8 +183,8 @@ struct OrgPinLookup {
     org_bound: Option<String>,
 }
 
-fn apply_org_observed_pin_decision<S: StoragePort + ?Sized>(
-    tx: &mut S,
+fn apply_org_observed_pin_decision(
+    tx: &mut dyn StoragePort,
     organization_id: &str,
     pin: &TrustedUserIdentityPin,
     lookup: OrgPinLookup,
@@ -227,9 +257,17 @@ fn apply_org_observed_pin_decision<S: StoragePort + ?Sized>(
 /// # Errors
 /// Returns [`RepoError::InvalidInput`], [`RepoError::EquivocationDetected`], or
 /// [`RepoError::Storage`].
-#[inline(never)]
 pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
+    organization_id: &str,
+    pin: &TrustedUserIdentityPin,
+) -> Result<TrustedUserIdentityPin, RepoError> {
+    upsert_org_observed_identity_pin_dyn(&mut StorageRef(storage), organization_id, pin)
+}
+
+#[inline(never)]
+fn upsert_org_observed_identity_pin_dyn(
+    storage: &mut dyn StoragePort,
     organization_id: &str,
     pin: &TrustedUserIdentityPin,
 ) -> Result<TrustedUserIdentityPin, RepoError> {
@@ -252,10 +290,11 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
         return apply_org_observed_pin_decision(storage, organization_id, pin, empty, pre);
     }
     run_in_savepoint(storage, "upsert_org_identity_pin", |tx| {
-        let global = get_trusted_user_identity_pin(tx, &pin.identity_trust_domain, &pin.user_id)?;
+        let global =
+            get_trusted_user_identity_pin_dyn(tx, &pin.identity_trust_domain, &pin.user_id)?;
         let global_match = global.as_ref().map(|row| pin_keys_match(row, pin));
         let global_bound = if global_match.is_none() {
-            get_bound_user_id_for_signing_key(
+            get_bound_user_id_for_signing_key_dyn(
                 tx,
                 &pin.identity_trust_domain,
                 &pin.signing_key_fingerprint,
@@ -265,7 +304,7 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
             None
         };
         let org_existing = if global_match.is_none() && global_bound.is_none() {
-            get_org_observed_identity_pin(
+            get_org_observed_identity_pin_dyn(
                 tx,
                 &pin.identity_trust_domain,
                 organization_id,
@@ -276,7 +315,7 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
         };
         let org_match = org_existing.as_ref().map(|row| pin_keys_match(row, pin));
         let org_bound = if global_match.is_none() && global_bound.is_none() && org_match.is_none() {
-            get_bound_user_id_for_org_signing_key(
+            get_bound_user_id_for_org_signing_key_dyn(
                 tx,
                 &pin.identity_trust_domain,
                 organization_id,
@@ -308,8 +347,8 @@ pub fn upsert_org_observed_identity_pin<S: StoragePort + ?Sized>(
 /// Removes organization-scoped observed rows superseded by a verified global
 /// `Link` or `SelfPin` in `trusted_user_identity_pins`.
 #[inline(never)]
-pub(super) fn clear_org_observed_pins_superseded_by<S: StoragePort + ?Sized>(
-    tx: &mut S,
+pub(super) fn clear_org_observed_pins_superseded_by(
+    tx: &mut dyn StoragePort,
     identity_trust_domain: &str,
     user_id: &str,
     signing_key_fingerprint: &str,

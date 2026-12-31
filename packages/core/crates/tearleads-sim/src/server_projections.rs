@@ -168,3 +168,98 @@ fn container_projections(srv: &SimServer, authed_user: &str, body: &Value) -> Ht
     }
     batch.into_response()
 }
+
+#[derive(Clone, Copy)]
+pub(crate) struct SimRequestActor<'a> {
+    pub(crate) device_id: &'a str,
+    pub(crate) authed_user: &'a str,
+}
+
+pub(crate) struct ContainerMutationRequest<'a> {
+    pub(crate) actor: SimRequestActor<'a>,
+    pub(crate) container_id: &'a str,
+    pub(crate) action: &'a str,
+    pub(crate) query: &'a str,
+    pub(crate) req_body: &'a Value,
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) struct ContainerTargetAuth<'a> {
+    pub(crate) actor: SimRequestActor<'a>,
+    pub(crate) prev_hash: Option<&'a str>,
+    pub(crate) body: &'a Value,
+    pub(crate) cid: &'a str,
+    pub(crate) event_org_id: &'a str,
+    pub(crate) event_type: &'a str,
+}
+
+pub(crate) struct ContainerStateCommit<'a> {
+    pub(crate) full_bundle: &'a Value,
+    pub(crate) req_body: &'a Value,
+    pub(crate) event_type: &'a str,
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) struct ContainerKekAckInput<'a> {
+    pub(crate) full_bundle: &'a Value,
+    pub(crate) key_epoch: &'a Value,
+    pub(crate) keyring: Option<&'a Value>,
+    pub(crate) wraps: &'a [Value],
+    pub(crate) manifest_history: &'a [Value],
+    pub(crate) container_id: &'a str,
+    pub(crate) org_id: &'a str,
+    pub(crate) timestamps: (&'a str, &'a str),
+}
+
+pub(crate) struct ContainerProjectionUpdate<'a> {
+    pub(crate) served: Value,
+    pub(crate) kek_level: Value,
+    pub(crate) prev_proj: Option<&'a SimSignedProjection>,
+    pub(crate) parent_id: Option<&'a str>,
+    pub(crate) cid: &'a str,
+    pub(crate) org_id: &'a str,
+    pub(crate) metadata_doc_id: &'a str,
+    pub(crate) next_hash: &'a str,
+}
+
+pub(crate) struct CreatedDocumentRecord<'a> {
+    pub(crate) ctr_proj: SimSignedProjection,
+    pub(crate) served: Value,
+    pub(crate) ckb: &'a Value,
+    pub(crate) hashes: (&'a str, &'a str),
+    pub(crate) now_iso: &'a str,
+}
+
+pub(crate) struct DocManifestDerivationInput<'a> {
+    pub(crate) epoch: u64,
+    pub(crate) prev_hash: Option<&'a str>,
+    pub(crate) expected_hash: Option<&'a str>,
+    pub(crate) linked_ids: &'a [String],
+    pub(crate) body: &'a Value,
+    pub(crate) event: &'a Value,
+    pub(crate) doc_id: &'a str,
+    pub(crate) org_id: &'a str,
+    pub(crate) event_hash: &'a str,
+}
+
+pub(crate) struct LinkSetValidationInput<'a> {
+    pub(crate) actor: SimRequestActor<'a>,
+    pub(crate) is_link: bool,
+    pub(crate) prev_hash: Option<&'a str>,
+    pub(crate) body: &'a Value,
+    pub(crate) doc_id: &'a str,
+    pub(crate) event_org_id: &'a str,
+    pub(crate) target_cid: &'a str,
+}
+
+pub(crate) struct LinkSetCommitInput<'a> {
+    pub(crate) is_link: bool,
+    pub(crate) next_ck_epoch: u32,
+    pub(crate) served: Value,
+    pub(crate) req_ckb: &'a Value,
+    pub(crate) next_linked: &'a [String],
+    pub(crate) ids: (&'a str, &'a str, &'a str),
+    pub(crate) next_hashes: (&'a str, &'a str),
+    pub(crate) event_type: &'a str,
+    pub(crate) now_iso: &'a str,
+}

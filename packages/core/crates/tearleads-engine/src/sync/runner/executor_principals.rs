@@ -22,15 +22,21 @@ use crate::admin::policy_history_index_write::persist_policy_bundle_history_inde
 use crate::admin::policy_history_persist::store_verified_policy;
 use crate::sync::SyncError;
 use crate::sync::keys::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
-use crate::sync::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
+use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+use crate::sync::runner::parse::policy_parse::{
+    MemberEnvelopeIter, parse_current_member_envelopes, parse_member_envelope_entries,
+};
+pub(in crate::sync) use crate::sync::runner::parse::policy_parse::{
+    extract_projection_user_ids, parse_verified_group_policy_ref,
+};
+use crate::sync::steps::policy::step_policy_warmup::parse::MemberEnvelopesWire;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::held_people::{HeldPeople, StoredPeople};
 use crate::sync::trust::organization_admins::VerifiedPolicyBundleRef;
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 use crate::sync::trust::principal_sync_fetch::{earlier_states, hash_among};
-use crate::sync::trust::recipient_checkpoints::extract_member_identities;
 use crate::sync::trust::root_founders::Founders;
 use crate::sync::trust::vouched_users::VouchedUsers;
 
@@ -276,72 +282,8 @@ pub(in crate::sync) fn policy_satisfies_target(
         .contains_key(&epoch_id)
 }
 
-pub(in crate::sync) fn parse_verified_group_policy_ref(
-    bundle: &Value,
-    expected_principal_id: &str,
-) -> Result<GroupPrincipalPolicyRef, SyncError> {
-    let cur = bundle
-        .get("currentState")
-        .ok_or_else(|| SyncError::protocol("policy bundle missing currentState"))?;
-    let req_u64 = |k: &str| {
-        cur.get(k)
-            .and_then(Value::as_u64)
-            .ok_or_else(|| SyncError::Protocol(format!("currentState missing {k}")))
-    };
-    let req_str = |k: &str| {
-        cur.get(k)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| SyncError::Protocol(format!("currentState missing {k}")))
-    };
-    let mut historical_heads = Vec::new();
-    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
-        for entry in prev {
-            if let Some(st) = entry.get("state")
-                && let (Some(ver), Some(ep), Some(sh), Some(fp)) = (
-                    st.get("version").and_then(Value::as_u64),
-                    st.get("keyEpoch").and_then(Value::as_u64),
-                    st.get("stateHash").and_then(Value::as_str),
-                    st.get("keyFingerprint").and_then(Value::as_str),
-                )
-            {
-                historical_heads.push(HistoricalGroupPrincipalHead {
-                    version: ver,
-                    key_epoch: ep,
-                    state_hash: sh.to_owned(),
-                    key_fingerprint: fp.to_owned(),
-                    member_user_ids: extract_projection_user_ids(entry.get("projection")),
-                    member_identities: extract_member_identities(entry.get("projection")),
-                });
-            }
-        }
-    }
-    Ok(GroupPrincipalPolicyRef {
-        principal_id: expected_principal_id.to_owned(),
-        version: req_u64("version")?,
-        key_epoch: req_u64("keyEpoch")?,
-        state_hash: req_str("stateHash")?,
-        key_fingerprint: req_str("keyFingerprint")?,
-        encapsulation_public_key_b64: req_str("encapsulationPublicKey")?,
-        member_user_ids: extract_projection_user_ids(bundle.get("currentProjection")),
-        member_identities: extract_member_identities(bundle.get("currentProjection")),
-        historical_heads,
-    })
-}
-
-pub(in crate::sync) fn extract_projection_user_ids(projection: Option<&Value>) -> Vec<String> {
-    projection
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|m| m.get("userId").and_then(Value::as_str).map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 pub(in crate::sync) fn unwrap_current_group_kem_key(
-    bundle: &Value,
+    bundle: VerifiedPolicyBundleRef<'_>,
     policy: &GroupPrincipalPolicyRef,
     author_user_id: &str,
     caller_keys: &mut CallerUnwrapKeys,
@@ -356,14 +298,10 @@ pub(in crate::sync) fn unwrap_current_group_kem_key(
     {
         return Ok(());
     }
-    let Some(envs) = bundle.get("currentMemberEnvelopes").and_then(|v| {
-        v.get("envelopes")
-            .and_then(Value::as_array)
-            .or_else(|| v.as_array())
-    }) else {
+    let Some(envs) = parse_current_member_envelopes(bundle) else {
         return Ok(());
     };
-    if let Some(sk) = unwrap_matching_member_envelope(
+    if let Some(sk) = unwrap_matching_member_envelope_entries(
         envs,
         author_user_id,
         &policy.encapsulation_public_key_b64,
@@ -377,7 +315,22 @@ pub(in crate::sync) fn unwrap_current_group_kem_key(
 }
 
 pub(in crate::sync) fn unwrap_matching_member_envelope(
-    envelopes: &[Value],
+    envelopes: MemberEnvelopesWire<'_>,
+    author_user_id: &str,
+    expected_public_key_b64: &str,
+    caller_keys: &CallerUnwrapKeys,
+) -> Result<Option<Zeroizing<Vec<u8>>>, SyncError> {
+    unwrap_matching_member_envelope_entries(
+        parse_member_envelope_entries(envelopes),
+        author_user_id,
+        expected_public_key_b64,
+        caller_keys,
+    )
+}
+
+#[inline(never)]
+fn unwrap_matching_member_envelope_entries(
+    envelopes: MemberEnvelopeIter<'_>,
     author_user_id: &str,
     expected_public_key_b64: &str,
     caller_keys: &CallerUnwrapKeys,
@@ -385,22 +338,16 @@ pub(in crate::sync) fn unwrap_matching_member_envelope(
     let expected_pk = decode_canonical_base64(expected_public_key_b64)
         .ok_or_else(|| SyncError::crypto("invalid base64 group encapsulationPublicKey"))?;
     for env in envelopes {
-        if env.get("userId").and_then(Value::as_str) != Some(author_user_id) {
+        if env.user_id != author_user_id {
             continue;
         }
-        let (Some(fp), Some(kem_b64), Some(wk_b64)) = (
-            env.get("memberKeyFingerprint").and_then(Value::as_str),
-            env.get("kemCipherText").and_then(Value::as_str),
-            env.get("wrappedKey").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
+        let fp = env.member_key_fingerprint;
         let Some(user_sk) = caller_keys.user_secret_keys_by_fingerprint.get(fp) else {
             continue;
         };
-        let kem_ct = decode_canonical_base64(kem_b64)
+        let kem_ct = decode_canonical_base64(env.kem_ciphertext_b64)
             .ok_or_else(|| SyncError::crypto("invalid base64 memberEnvelope kemCipherText"))?;
-        let wrapped = decode_canonical_base64(wk_b64)
+        let wrapped = decode_canonical_base64(env.wrapped_key_b64)
             .ok_or_else(|| SyncError::crypto("invalid base64 memberEnvelope wrappedKey"))?;
         let sk = unwrap_dek(
             vec![WrappedDekRef {

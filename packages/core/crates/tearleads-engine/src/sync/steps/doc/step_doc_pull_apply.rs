@@ -130,7 +130,9 @@ impl DrainPullPagesStep {
                 )));
             }
         }
-        let org_id = projection_org_id(&self.doc_projection);
+        let org_id = projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+            &self.doc_projection,
+        ));
         let verify_held = self.verify.as_deref().map(|v| &v.held);
         let missing_for = |exec: &crate::sync::runner::executor::DefaultSyncLaneExecutor| {
             let signers = match verify_held {
@@ -139,7 +141,9 @@ impl DrainPullPagesStep {
             };
             collect_missing_update_signer_users(
                 &page.response.updates,
-                &page.response.content_key_bundles,
+                crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(
+                    &page.response.content_key_bundles,
+                ),
                 &signers,
             )
         };
@@ -321,7 +325,9 @@ impl DrainPullPagesStep {
                     missing_users,
                 } => {
                     page.warmed_claim_authors = true;
-                    let org_id = projection_org_id(&self.doc_projection);
+                    let org_id = projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+                        &self.doc_projection,
+                    ));
                     let warmup = PeerChainWarmupStep::for_claim_authors(
                         org_id,
                         missing_users,
@@ -348,7 +354,9 @@ impl DrainPullPagesStep {
             return Ok(Some(SyncStepProgress::NeedHttp(req)));
         }
         if let Some(ref verify) = self.verify {
-            let org_id = projection_org_id(&self.doc_projection);
+            let org_id = projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+                &self.doc_projection,
+            ));
             let signers = verify.held.effective_signers_for_org(deps.exec, org_id);
             let missing =
                 crate::sync::documents::peer_claim::collect_missing_peer_claim_authors_for_credited(

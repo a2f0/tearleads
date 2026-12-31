@@ -9,7 +9,9 @@ use zeroize::Zeroizing;
 
 use super::derive_registration_organization_id;
 use super::device_enrollment::author_genesis_device_state;
-pub(super) use super::register_bundle::{FoundingOrgBundle, build_founding_organization_bundle};
+pub(super) use super::register_bundle::{
+    FoundingOrgBundle, FoundingOrgSpec, build_founding_organization_bundle,
+};
 pub use super::register_org_create::{
     ProvisionOrganizationInput, ProvisionedOrganization, provision_organization,
 };
@@ -51,7 +53,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
 {
     validate_registration_inputs(input)?;
 
@@ -96,18 +98,22 @@ where
     };
 
     let commit_ts_secs = i64::try_from(client.now_ms() / 1_000).unwrap_or(0);
-    let bundle = build_founding_organization_bundle(
-        crypto,
-        rng,
-        &RecipientCheckpoints::load(storage)?,
-        &ctx,
-        &root_container_id,
-        &org_metadata_container_id,
+    let containers = (
+        root_container_id.as_str(),
+        org_metadata_container_id.as_str(),
+    );
+    let profiles = (
         input.organization_profile_name,
         input.roster_profile_nickname,
+    );
+    let spec = FoundingOrgSpec::new(
+        containers,
+        profiles,
         input.system_containers,
         commit_ts_secs,
-    )?;
+    );
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let bundle = build_founding_organization_bundle(crypto, rng, &checkpoints, &ctx, &spec)?;
 
     let unsigned_root_pop = UnsignedRootIdentityPop::from_root_keys(
         &user_id,
@@ -135,20 +141,7 @@ where
         input.accepted_legal_terms_version,
         &genesis_device.bundle.bundle_json,
         &root_pop_value,
-        &bundle.admin_policy,
-        &bundle.member_policy,
-        &bundle.org_policy,
-        &bundle.root_container,
-        &bundle.root_meta_doc,
-        &bundle.org_meta_slot,
-        &bundle.org_meta_container,
-        &bundle.org_meta_doc,
-        &bundle.org_profile_doc,
-        &bundle.roster_slot,
-        &bundle.roster_container,
-        &bundle.roster_meta_doc,
-        &bundle.roster_profile_doc,
-        &bundle.custom_containers,
+        &bundle,
     );
 
     let resp = match client.post_json_verified(storage, "/auth/register", Some(&req_body), false) {

@@ -33,7 +33,7 @@ impl DeviceFieldUpdate {
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] when the value cannot be sealed.
-    pub fn normalized(self) -> Result<Self, SyncError> {
+    pub fn normalized(&self) -> Result<Self, SyncError> {
         match self {
             Self::Label(label) => {
                 let label = label.as_deref().and_then(trimmed_text);
@@ -83,7 +83,36 @@ pub struct UpdateUserDeviceFieldOutcome {
     pub state_hash: String,
 }
 
-/// Seals `update` into an active device's entry under the current key epoch
+/// Inputs for [`update_user_device_field`].
+#[derive(Clone, Copy)]
+pub struct UpdateUserDeviceFieldInput<'a> {
+    /// Target user identifier.
+    pub user_id: &'a str,
+    /// Root ML-DSA-87 signing public key bytes.
+    pub root_signing_public_key: &'a [u8],
+    /// Root ML-KEM-1024 recovery public key bytes.
+    pub root_recovery_public_key: &'a [u8],
+    /// Signing and unwrapping actor authorizing the device-state update.
+    pub actor: DeviceMutationActor<'a>,
+    /// Active target device identifier whose field is updated.
+    pub target_device_id: &'a str,
+    /// Label or descriptor mutation to seal and commit.
+    pub update: &'a DeviceFieldUpdate,
+    /// ISO-8601 timestamp for signing and local persistence.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for UpdateUserDeviceFieldInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateUserDeviceFieldInput")
+            .field("user_id", &self.user_id)
+            .field("target_device_id", &self.target_device_id)
+            .field("now_iso", &self.now_iso)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Seals `input.update` into an active device's entry under the current key epoch
 /// and commits the successor state via `PUT /auth/device-state`, reading the
 /// chain again on up to 3 `409` conflicts. Any active device, or the root, may
 /// write any active device's label or descriptor.
@@ -91,19 +120,12 @@ pub struct UpdateUserDeviceFieldOutcome {
 /// # Errors
 /// Returns [`SyncError`] on a value that cannot be sealed, an inactive target,
 /// actor refusal, conflict exhaustion, or HTTP/storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn update_user_device_field<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    actor: DeviceMutationActor<'_>,
-    target_device_id: &str,
-    update: DeviceFieldUpdate,
-    now_iso: &str,
+    input: UpdateUserDeviceFieldInput<'_>,
 ) -> Result<UpdateUserDeviceFieldOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -112,6 +134,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let UpdateUserDeviceFieldInput {
+        user_id,
+        root_signing_public_key,
+        root_recovery_public_key,
+        actor,
+        target_device_id,
+        update,
+        now_iso,
+    } = input;
     let update = update.normalized()?;
     let mut labels = tearleads_core::canonical::StringMap::new();
     let mut descriptors = tearleads_core::canonical::StringMap::new();

@@ -219,9 +219,10 @@ pub(in crate::sync) fn collect_carried_signer_reads<P: StepPorts>(
     let mut outdated = OutdatedRecipients::default();
     let mut referenced_groups = Vec::new();
     for projection in served_by_id.values() {
-        let org = container_projection_org_id(projection).or(Some(organization_id));
+        let served = crate::sync::ServedProjectionRef::from_wire(projection);
+        let org = container_projection_org_id(served).or(Some(organization_id));
         signers.extend(collect_missing_projection_signer_users(
-            projection,
+            served,
             &deps.exec.signers_for_org(org),
         ));
         outdated.add_groups(
@@ -229,7 +230,7 @@ pub(in crate::sync) fn collect_carried_signer_reads<P: StepPorts>(
             deps.exec,
             &checkpoints,
         );
-        collect_projection_group_refs(projection, &mut referenced_groups);
+        collect_projection_group_refs(served, &mut referenced_groups);
     }
     let reads = DeferredSignerRefreshStep::of_signers(
         Some(organization_id),

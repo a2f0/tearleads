@@ -127,15 +127,7 @@
       "bytes": 25139
     }
   },
-  "rustNonWireValueParams": {
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_caches.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_keys.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_org_trust.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_peer_collect.rs": 8,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_principal_signers.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": 3
-  },
+  "rustNonWireValueParams": {},
   "suppressions": {
     "packages/app/src/mini-apps/explorer/Explorer.tsx": {
       "biomeIgnore": 1
@@ -227,12 +219,6 @@
     "packages/core/crates/tearleads-cli/src/sync_transfer_folders.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-client/src/repos/history.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-client/src/subsystems/loro.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
       "rustTooManyArguments": 1
     },
@@ -241,9 +227,6 @@
     },
     "packages/core/crates/tearleads-engine/src/auth/device_enrollment_helpers.rs": {
       "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_field_update.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/auth/device_management.rs": {
       "rustTooManyArguments": 1
@@ -266,18 +249,6 @@
     "packages/core/crates/tearleads-engine/src/auth/device_state_author.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/auth/register_bundle.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/register_containers.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/register_documents.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/register_types.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_enrollment_tests.rs": {
       "rustTooManyArguments": 1
     },
@@ -286,21 +257,6 @@
     },
     "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_pairing_tests.rs": {
       "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/backup/codec.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/blobs/sources.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/blobs/stream.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/editing/document_relink_intent.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/editing/session_refresh.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/container_metadata.rs": {
       "rustTooManyArguments": 2
@@ -443,12 +399,6 @@
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_pull.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_keys.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
       "rustTooManyArguments": 8
     },
@@ -494,25 +444,10 @@
     "packages/core/crates/tearleads-engine/src/test_support_attachments.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/vfs/write.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-native/src/core_abi.rs": {
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-native/src/engine_abi.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-native/src/sync/cold_start_pump.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-native/src/sync/http.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-native/src/sync/http_deliver.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-native/src/sync/worker.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth.rs": {
@@ -579,39 +514,6 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/sync/sync_step_setup.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/app_authz_parity_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device_crypto.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device_executor.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device_rebase.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_containers.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_doc_create.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_docs.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_proj.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-sim/src/server_org_read_model.rs": {
       "rustTooManyArguments": 1
     }
   }

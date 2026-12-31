@@ -156,8 +156,7 @@ struct OpenPersistentParams {
     guard: Option<tearleads_sqlite::WriteGuard>,
 }
 
-#[allow(unsafe_code, clippy::too_many_arguments)]
-unsafe fn parse_open_persistent_params(
+struct RawOpenPersistentParams {
     db_path_ptr: *const u8,
     db_path_len: u64,
     key_ptr: *const u8,
@@ -165,22 +164,27 @@ unsafe fn parse_open_persistent_params(
     blob_dir_ptr: *const u8,
     blob_dir_len: u64,
     guard_fn_addr: u64,
+}
+
+#[allow(unsafe_code)]
+unsafe fn parse_open_persistent_params(
+    raw: &RawOpenPersistentParams,
 ) -> Result<OpenPersistentParams, String> {
     // SAFETY: Caller guarantees input pointers are valid for the call duration.
-    let db_bytes = unsafe { read_input_slice(db_path_ptr, db_path_len)? };
+    let db_bytes = unsafe { read_input_slice(raw.db_path_ptr, raw.db_path_len)? };
     let db_path = std::str::from_utf8(db_bytes)
         .map_err(|_| "DB path is not UTF-8.".to_owned())?
         .to_owned();
     // SAFETY: Caller guarantees input pointers are valid for the call duration.
-    let blob_bytes = unsafe { read_input_slice(blob_dir_ptr, blob_dir_len)? };
+    let blob_bytes = unsafe { read_input_slice(raw.blob_dir_ptr, raw.blob_dir_len)? };
     let blob_dir = std::str::from_utf8(blob_bytes)
         .map_err(|_| "Blob directory path is not UTF-8.".to_owned())?;
     // SAFETY: Caller guarantees input pointers are valid for the call duration.
-    let key_bytes = unsafe { read_input_slice(key_ptr, key_len)? };
+    let key_bytes = unsafe { read_input_slice(raw.key_ptr, raw.key_len)? };
     let key_array =
         <[u8; 32]>::try_from(key_bytes).map_err(|_| "A store key is 32 bytes.".to_owned())?;
     // SAFETY: Caller guarantees guard callback validity per FFI contract.
-    let guard = unsafe { decode_guard_fn(guard_fn_addr)? };
+    let guard = unsafe { decode_guard_fn(raw.guard_fn_addr)? };
     Ok(OpenPersistentParams {
         db_path,
         blob_dir: PathBuf::from(blob_dir),
@@ -223,7 +227,7 @@ pub unsafe extern "C" fn tearleads_native_engine_open_persistent(
                 );
                 return STATUS_ERROR;
             }
-            let params = match parse_open_persistent_params(
+            let params = match parse_open_persistent_params(&RawOpenPersistentParams {
                 db_path_ptr,
                 db_path_len,
                 key_ptr,
@@ -231,7 +235,7 @@ pub unsafe extern "C" fn tearleads_native_engine_open_persistent(
                 blob_dir_ptr,
                 blob_dir_len,
                 guard_fn_addr,
-            ) {
+            }) {
                 Ok(params) => params,
                 Err(msg) => {
                     write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);

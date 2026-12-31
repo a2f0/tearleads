@@ -188,7 +188,10 @@ pub(in crate::sync) fn parse_path_group_refs(projection: &Value) -> Vec<Referenc
         .into_iter()
         .flatten()
     {
-        collect_bundle_group_refs(bundle, &mut cited);
+        collect_bundle_group_refs(
+            crate::sync::runner::parse::ServedManifestBundleRef::from_wire(bundle),
+            &mut cited,
+        );
     }
     cited
 }

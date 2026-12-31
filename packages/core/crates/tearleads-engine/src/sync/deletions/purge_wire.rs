@@ -414,12 +414,15 @@ impl PurgeHistoryEvidence {
     /// Collects signer user IDs missing from `signers` across this history evidence.
     #[must_use]
     pub(in crate::sync) fn missing_signer_users(&self, signers: &WriterKeyMap) -> Vec<String> {
-        collect_missing_projection_signer_users(&self.0, signers)
+        collect_missing_projection_signer_users(
+            crate::sync::ServedProjectionRef::from_wire(&self.0),
+            signers,
+        )
     }
 
     /// Collects referenced principal group policies named by this history evidence.
     pub(in crate::sync) fn collect_group_refs(&self, out: &mut Vec<ReferencedGroupTarget>) {
-        collect_projection_group_refs(&self.0, out);
+        collect_projection_group_refs(crate::sync::ServedProjectionRef::from_wire(&self.0), out);
     }
 
     #[cfg(test)]

@@ -197,41 +197,71 @@ pub enum OrphanVerdict {
     Discard,
 }
 
+/// Orphaned Loro read/history window left behind by an ended lifetime.
+pub struct OrphanWindow<'a> {
+    /// Whether a death inside this window counts toward voiding.
+    pub counts: bool,
+    /// Document ID the window belongs to.
+    pub document_id: &'a str,
+    /// Judge identifier that recorded the window.
+    pub judge: &'a str,
+    /// Read vs. history window kind.
+    pub kind: LoroWindowKind,
+    /// Server-ordered update IDs covered by the window.
+    pub update_ids: &'a [String],
+}
+
+impl std::fmt::Debug for OrphanWindow<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OrphanWindow").finish_non_exhaustive()
+    }
+}
+
+/// Claiming context evaluating an [`OrphanWindow`].
+pub struct OrphanClaimContext<'a> {
+    /// Document ID currently being claimed.
+    pub document_id: &'a str,
+    /// Whether the claiming lifetime ended in a failure state.
+    pub ended_failed: bool,
+    /// Whether the claiming lifetime ended while hidden.
+    pub ended_hidden: bool,
+    /// Judge identifier evaluating the claim.
+    pub judge: &'a str,
+}
+
+impl std::fmt::Debug for OrphanClaimContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OrphanClaimContext").finish_non_exhaustive()
+    }
+}
+
 /// Judges an orphaned Loro window against its claim context.
 #[must_use]
-#[allow(clippy::too_many_arguments)]
 pub fn judge_orphan_window(
-    window_counts: bool,
-    window_document_id: &str,
-    window_judge: &str,
-    window_kind: LoroWindowKind,
-    window_update_ids: &[String],
-    context_document_id: &str,
-    context_ended_failed: bool,
-    context_ended_hidden: bool,
-    context_judge: &str,
+    window: &OrphanWindow<'_>,
+    context: &OrphanClaimContext<'_>,
 ) -> OrphanVerdict {
-    if context_ended_hidden
-        || window_judge != context_judge
-        || window_document_id != context_document_id
-        || window_update_ids.is_empty()
+    if context.ended_hidden
+        || window.judge != context.judge
+        || window.document_id != context.document_id
+        || window.update_ids.is_empty()
     {
         return OrphanVerdict::Discard;
     }
-    let charged = window_counts && !context_ended_failed;
-    match window_kind {
+    let charged = window.counts && !context.ended_failed;
+    match window.kind {
         LoroWindowKind::History => OrphanVerdict::Discard,
         LoroWindowKind::Read => {
             if charged
-                && window_update_ids.len() == 1
-                && let Some(only) = window_update_ids.first()
+                && window.update_ids.len() == 1
+                && let Some(only) = window.update_ids.first()
             {
                 OrphanVerdict::Count {
                     update_id: only.clone(),
                 }
             } else {
                 OrphanVerdict::Isolate {
-                    suspects: window_update_ids.to_vec(),
+                    suspects: window.update_ids.to_vec(),
                 }
             }
         }

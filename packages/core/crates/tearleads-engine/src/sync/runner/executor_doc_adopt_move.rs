@@ -33,11 +33,10 @@ pub(in crate::sync) use crate::sync::documents::adopt_decisions::{
 use crate::sync::documents::adopt_decisions::{
     merge_wanted_links_into_adopted_move, plan_adopted_document_link_delta,
 };
-use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::proj::projections_citations::complete_served_access_manifest_bundle;
 use crate::sync::runner::executor_doc_adopt::update_local_document_projection_and_links;
 use crate::sync::runner::executor_doc_promote::PreparedPromoteAttempt;
-use crate::sync::runner::parse::doc_parse::parse_adopted_manifest_meta;
+pub(in crate::sync) use crate::sync::runner::parse::doc_parse::extract_adopted_manifest_meta;
 
 /// Resolves whether the local projection moved away from the committed create's
 /// birth container(s) (either before retry or while the create HTTP request was
@@ -266,13 +265,6 @@ pub(in crate::sync) fn build_primed_doc_projection_from_create(
             }],
         },
     })
-}
-
-pub(in crate::sync) fn extract_adopted_manifest_meta(
-    doc_proj: VerifiedDocumentHeadRef<'_>,
-    fallback_container_id: &str,
-) -> (Vec<String>, i64, Option<String>) {
-    parse_adopted_manifest_meta(doc_proj, fallback_container_id)
 }
 
 pub(in crate::sync) fn record_adopt_failure<S: StoragePort + ?Sized>(

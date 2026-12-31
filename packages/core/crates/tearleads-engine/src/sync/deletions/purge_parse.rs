@@ -125,7 +125,7 @@ impl VerifiedPurgePath {
     pub(in crate::sync) fn collect_group_refs(&self, out: &mut Vec<ReferencedGroupTarget>) {
         let entries: Vec<Value> = self.heads.iter().map(|h| h.entry().clone()).collect();
         let wrapper = crate::json_obj! { "path": entries };
-        collect_projection_group_refs(&wrapper, out);
+        collect_projection_group_refs(crate::sync::ServedProjectionRef::from_wire(&wrapper), out);
     }
 }
 

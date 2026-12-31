@@ -30,6 +30,12 @@ impl<'a> HistoricalContentKeyBundlesRef<'a> {
         Self(bundles)
     }
 
+    /// Exposes the underlying historical bundle slice for boundary parsers.
+    #[must_use]
+    pub(in crate::sync) const fn as_slice(self) -> &'a [Value] {
+        self.0
+    }
+
     /// Indexes current and historical content-key bundles by `contentKeyEpoch`.
     #[must_use]
     pub(crate) fn index_by_epoch(
@@ -140,6 +146,14 @@ impl<'a> VerifiedPathProjectionRef<'a> {
         }
         Ok(Value::Array(entries))
     }
+}
+
+/// Extracts a verified container path array (`[{ manifestHash, state, principals }]`)
+/// from a verified `ContainerWriterProjection` or `DocumentWriterProjection`.
+pub(crate) fn extract_verified_container_path_json(
+    projection: VerifiedPathProjectionRef<'_>,
+) -> Result<Value, SyncError> {
+    projection.extract_container_path_json()
 }
 
 /// Indexed verified document and container manifests extracted from a

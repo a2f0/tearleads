@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 
-use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::device::progress::UserDeviceChain;
@@ -100,36 +99,6 @@ pub(crate) fn scoped_user_id(key: &str) -> &str {
         return uid;
     }
     key
-}
-
-fn non_empty_str(v: &Value) -> Option<&str> {
-    v.as_str().filter(|s| !s.is_empty())
-}
-
-/// Extracts `organizationId` strictly from container path/fields (never `documentManifest`).
-#[inline(never)]
-pub(crate) fn container_projection_org_id(projection: &Value) -> Option<&str> {
-    projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|path| path.last())
-        .and_then(|entry| entry.pointer("/state/organizationId"))
-        .and_then(non_empty_str)
-        .or_else(|| projection.get("organizationId").and_then(non_empty_str))
-        .or_else(|| {
-            projection
-                .pointer("/event/organizationId")
-                .and_then(non_empty_str)
-        })
-}
-
-/// Extracts `organizationId` from a served container, document, or deletion projection.
-#[inline(never)]
-pub(crate) fn projection_org_id(projection: &Value) -> Option<&str> {
-    projection
-        .pointer("/documentManifest/state/organizationId")
-        .and_then(non_empty_str)
-        .or_else(|| container_projection_org_id(projection))
 }
 
 fn evict_user_from_maps(
