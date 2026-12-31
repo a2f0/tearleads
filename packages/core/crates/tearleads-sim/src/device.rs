@@ -97,22 +97,48 @@ impl std::fmt::Debug for SimDevice {
     }
 }
 
+/// Configuration for constructing a [`SimDevice`].
+pub struct SimDeviceConfig {
+    /// Path to the persistent encrypted SQLite database file.
+    pub db_path: PathBuf,
+    /// 32-byte `ChaCha20` SQLite encryption key.
+    pub db_key: [u8; 32],
+    /// Device identity keys.
+    pub identity: DeviceIdentityKeys,
+    /// Shared cluster trust plane material.
+    pub trust: ClusterTrustPlane,
+    /// Deterministic initial Loro peer ID.
+    pub peer_id: u64,
+    /// Simulated per-device clock.
+    pub clock: SimClock,
+    /// Simulated per-device RNG.
+    pub rng: SimRng,
+    /// Shared simulated server handle.
+    pub server: Arc<Mutex<SimServer>>,
+}
+
+impl std::fmt::Debug for SimDeviceConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SimDeviceConfig").finish_non_exhaustive()
+    }
+}
+
 impl SimDevice {
     /// Opens a fresh encrypted SQLite database and initializes a [`SyncEngine`].
     ///
     /// # Errors
     /// Returns [`SimError`] on SQLite or schema setup failure.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        db_path: PathBuf,
-        db_key: [u8; 32],
-        identity: DeviceIdentityKeys,
-        trust: ClusterTrustPlane,
-        peer_id: u64,
-        clock: SimClock,
-        rng: SimRng,
-        server: Arc<Mutex<SimServer>>,
-    ) -> Result<Self, SimError> {
+    pub fn new(config: SimDeviceConfig) -> Result<Self, SimError> {
+        let SimDeviceConfig {
+            db_path,
+            db_key,
+            identity,
+            trust,
+            peer_id,
+            clock,
+            rng,
+            server,
+        } = config;
         let path_str = db_path
             .to_str()
             .ok_or_else(|| SimError::Internal("non-utf8 db path".to_owned()))?;
