@@ -15,18 +15,21 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import type { RowDetailField } from "./DocumentRowDetail";
-import { TrackerInputField, TrackerRowActions } from "./TrackerFormControls";
-import { TrackerQuickAdd } from "./TrackerQuickAdd";
-import { TrackerReadCard } from "./TrackerReadCard";
+import {
+  TrackerInputField,
+  TrackerRowActions,
+} from "./tracker/TrackerFormControls";
+import { TrackerQuickAdd } from "./tracker/TrackerQuickAdd";
+import { TrackerReadCard } from "./tracker/TrackerReadCard";
 import {
   type ReadTrackerRowCell,
   readTrackerRowCell,
   type TrackerRow,
   trackerDetailFields,
   trackerRowMetadata,
-} from "./trackerRows";
-import { TRACKER_ABSENT_VALUE } from "./trackerValues";
-import type { AddTrackerRow } from "./useSavedTrackerRows";
+} from "./tracker/trackerRows";
+import { TRACKER_ABSENT_VALUE } from "./tracker/trackerValues";
+import type { AddTrackerRow } from "./tracker/useSavedTrackerRows";
 
 /** A row in the log: shared row metadata and its cells by field key. */
 export interface RowLogEntry extends TrackerRow {

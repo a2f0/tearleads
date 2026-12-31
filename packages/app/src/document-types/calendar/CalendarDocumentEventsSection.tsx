@@ -6,8 +6,8 @@ import {
 import type { DocumentRow } from "@tearleads/client-sdk";
 import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { formatRowAttribution } from "../shared/rowAttribution";
-import { resolveTrackerRowWriter } from "../shared/trackerRows";
+import { formatRowAttribution } from "../shared/blame/rowAttribution";
+import { resolveTrackerRowWriter } from "../shared/tracker/trackerRows";
 import { CalendarEventForm } from "./CalendarEventForm";
 import type {
   CalendarDocumentViewEvent,

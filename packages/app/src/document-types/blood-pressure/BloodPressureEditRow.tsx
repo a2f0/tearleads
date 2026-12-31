@@ -9,7 +9,7 @@ import {
 import {
   TrackerInputField,
   TrackerRowActions,
-} from "../shared/TrackerFormControls";
+} from "../shared/tracker/TrackerFormControls";
 import type { BloodPressureReadingRow } from "./bloodPressureReadings";
 
 export type BloodPressureField =

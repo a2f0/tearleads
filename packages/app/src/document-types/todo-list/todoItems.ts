@@ -15,7 +15,7 @@ import {
   readTrackerRowCell,
   type TrackerRow,
   trackerRowMetadata,
-} from "../shared/trackerRows";
+} from "../shared/tracker/trackerRows";
 
 export interface TodoItem extends TrackerRow {
   assignee: string;

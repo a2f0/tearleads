@@ -2,12 +2,12 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { NoteEditorFields } from "../../note/NoteEditorFields";
-import type { PdfFindEventBus } from "../pdfFindBridge";
+import type { PdfFindEventBus } from "../file/pdfFindBridge";
+import { usePdfDocumentFind } from "../file/usePdfDocumentFind";
 import {
   StructuredDocument,
   StructuredDocumentReadFields,
-} from "../StructuredDocument";
-import { usePdfDocumentFind } from "../usePdfDocumentFind";
+} from "../structured/StructuredDocument";
 import {
   type DocumentFindInitialQueryContextValue,
   DocumentFindInitialQueryProvider,

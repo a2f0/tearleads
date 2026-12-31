@@ -3,7 +3,7 @@ import { createFileDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
   DIMENSIONS_FIELD,
   DURATION_FIELD,
-} from "../shared/fileDocumentReadFields";
+} from "../shared/file/fileDocumentReadFields";
 
 export const VideoDocumentApp = createFileDocumentTypeApp(VIDEO_DOCUMENT_KIND, {
   extraFields: [DURATION_FIELD, DIMENSIONS_FIELD],

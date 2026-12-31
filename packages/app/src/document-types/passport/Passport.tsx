@@ -12,8 +12,8 @@ import {
   StructuredDocumentFields,
   StructuredDocumentReadFields,
   useStructuredDocumentEditAction,
-} from "../shared/StructuredDocument";
-import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
+} from "../shared/structured/StructuredDocument";
+import { useAttachedStructuredDocument } from "../shared/structured/useAttachedStructuredDocument";
 
 type PassportStructuredFieldSetter = ReturnType<
   typeof useDocument

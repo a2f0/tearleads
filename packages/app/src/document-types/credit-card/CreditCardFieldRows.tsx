@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { DocumentSecretActions } from "../shared/DocumentSecretActions";
-import { StructuredDocumentField } from "../shared/StructuredDocument";
+import { StructuredDocumentField } from "../shared/structured/StructuredDocument";
 
 const CREDIT_CARD_REDACTED_NUMBER = "**** **** ****";
 const CREDIT_CARD_REDACTED_CVV = "***";

@@ -12,20 +12,20 @@ import {
   rowLogDetailFields,
   toRowLogEntries,
 } from "./RowLogControls";
-import { TrackerDocument } from "./TrackerDocument";
-import { TrackerIndexTable } from "./TrackerIndexTable";
-import type { TrackerReadColumn } from "./TrackerReadTable";
+import { TrackerDocument } from "./tracker/TrackerDocument";
+import { TrackerIndexTable } from "./tracker/TrackerIndexTable";
+import type { TrackerReadColumn } from "./tracker/TrackerReadTable";
 import {
   type TrackerIndexRow,
   trackerOrdinalColumn,
   trackerUpdatedColumn,
-} from "./trackerIndexColumns";
+} from "./tracker/trackerIndexColumns";
 import {
   compareTrackerNumbers,
   compareTrackerText,
   TRACKER_ABSENT_VALUE,
-} from "./trackerValues";
-import type { useTrackerDocument } from "./useTrackerDocument";
+} from "./tracker/trackerValues";
+import type { useTrackerDocument } from "./tracker/useTrackerDocument";
 import "./RowLogDocument.css";
 
 type RowLogTracker = ReturnType<typeof useTrackerDocument>;
