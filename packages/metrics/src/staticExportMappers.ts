@@ -6,21 +6,21 @@
  */
 
 import type { ApiSurfaceHistory } from "./apiSurface";
+import type { CodebaseLinesHistory } from "./codebaseLines";
 import type {
   CiBucketStats,
   CiTimingsSummary,
   DeliveryStats,
   DeliverySummary,
-} from "./ciDeliveryTypes";
-import type { CodebaseLinesHistory } from "./codebaseLines";
-import type { CodeHealthHistory } from "./codeHealthTypes";
+} from "./delivery/ciDeliveryTypes";
 import type { EngineWorkerLedger } from "./engineWorker";
-import { readWireWaste } from "./epochHotspots";
-import type { EpochLedger } from "./epochs";
-import type { FormalVerificationHistory } from "./formalVerification";
+import { readWireWaste } from "./epochs/epochHotspots";
+import type { EpochLedger } from "./epochs/epochs";
+import type { FormalVerificationHistory } from "./formal/formalVerification";
+import type { CodeHealthHistory } from "./health/codeHealthTypes";
 import type { UnifiedMilestone } from "./milestones";
-import type { NightlyProbesHistory } from "./nightlyProbesTypes";
-import type { ReviewsSummary } from "./reviewsTypes";
+import type { NightlyProbesHistory } from "./probes/nightlyProbesTypes";
+import type { ReviewsSummary } from "./reviews/reviewsTypes";
 import type { RustCoreBenchmarkLedger } from "./rustCore";
 
 /** Shared public dataset bundle consumed by site renderers, pulse, badges, and exports. */

@@ -10,16 +10,16 @@ import { dirname, join, relative } from "node:path";
 import {
   extractJsonFromOutput,
   isCspEvalError,
-} from "../src/nightlyProbesCollectorLogic";
+} from "../src/probes/nightlyProbesCollectorLogic";
 import {
   emptyLiveSiteResult,
   extractLiveSiteResult,
-} from "../src/nightlyProbesExtractors";
+} from "../src/probes/nightlyProbesExtractors";
 import type {
   NightlyLiveSiteResult,
   NightlyLiveSitesProbe,
   NightlyLiveSiteUrl,
-} from "../src/nightlyProbesTypes";
+} from "../src/probes/nightlyProbesTypes";
 
 const LIVE_SITE_RUNS = 5;
 

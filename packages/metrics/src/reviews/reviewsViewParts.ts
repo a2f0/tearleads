@@ -3,8 +3,8 @@
  * renderers.
  */
 
+import { escapeHtml, formatNumber } from "../web";
 import { formatReviewDuration } from "./reviewsExplorer";
-import { escapeHtml, formatNumber } from "./web";
 
 export type KpiTuple = readonly [
   dim: string,

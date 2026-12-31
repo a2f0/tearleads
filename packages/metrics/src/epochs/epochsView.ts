@@ -8,7 +8,11 @@
  * - Checkpoint Inspector (see `checkpointInspector.ts`)
  */
 
-import { renderCheckpointInspector } from "./checkpointInspector";
+import { renderCheckpointInspector } from "../checkpoints/checkpointInspector";
+import type { NightlyProbesHistory } from "../probes/nightlyProbesTypes";
+import { renderNightlyProbesSection } from "../probes/nightlyProbesView";
+import { renderMetricTrendSvg, renderSparklineSvg } from "../svgCharts";
+import { escapeHtml, formatMetricValue, formatSignedPercent } from "../web";
 import {
   DIMENSION_ORDER,
   METRIC_SPECS,
@@ -21,10 +25,6 @@ import {
   type EpochLedger,
   summarizeMetricSpan,
 } from "./epochs";
-import type { NightlyProbesHistory } from "./nightlyProbesTypes";
-import { renderNightlyProbesSection } from "./nightlyProbesView";
-import { renderMetricTrendSvg, renderSparklineSvg } from "./svgCharts";
-import { escapeHtml, formatMetricValue, formatSignedPercent } from "./web";
 
 export interface EpochScope {
   readonly id: string;

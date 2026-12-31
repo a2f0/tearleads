@@ -4,6 +4,7 @@
  * `perf:canaries` into the closed nightly-probes v1 schema shapes.
  */
 
+import { isRecord } from "../reviews/reviewsFields";
 import { sanitizeCrateName } from "./nightlyProbesCollectorLogic";
 import {
   NIGHTLY_BROWSERS,
@@ -18,7 +19,6 @@ import {
   type NightlyWasmArtifactSize,
   type NightlyWasmCrateSize,
 } from "./nightlyProbesTypes";
-import { isRecord } from "./reviewsFields";
 
 const MAX_TOP_CRATES = 8;
 

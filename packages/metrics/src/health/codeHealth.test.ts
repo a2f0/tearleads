@@ -22,7 +22,7 @@ import {
   summarizeTestTimings,
 } from "./codeHealthStatic";
 
-const srcDir = dirname(fileURLToPath(import.meta.url));
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(srcDir, "..", "..", "..");
 const dataPath = resolve(srcDir, "..", "data", "codeHealth.json");
 

@@ -12,7 +12,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { cpus, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { detectNightlyRegressions } from "../src/nightlyProbes";
+import { detectNightlyRegressions } from "../src/probes/nightlyProbes";
 import {
   assertMatchingHardware,
   COLLECT_NIGHTLY_PROBES_USAGE,
@@ -26,7 +26,7 @@ import {
   sanitizeCpuModel,
   shouldSkipUnchangedRevision,
   touchNightlyProbesHistory,
-} from "../src/nightlyProbesCollectorLogic";
+} from "../src/probes/nightlyProbesCollectorLogic";
 import {
   emptyCanariesProbe,
   emptyInventoryProbe,
@@ -35,7 +35,7 @@ import {
   extractInventoryProbe,
   extractWasmArtifactSize,
   mergeEngineWorkerBatches,
-} from "../src/nightlyProbesExtractors";
+} from "../src/probes/nightlyProbesExtractors";
 import {
   NIGHTLY_BROWSERS,
   NIGHTLY_PROBE_NAMES,
@@ -49,7 +49,7 @@ import {
   type NightlyProbesHistory,
   type NightlyWasmArtifactSize,
   type NightlyWasmSizeProbe,
-} from "../src/nightlyProbesTypes";
+} from "../src/probes/nightlyProbesTypes";
 import {
   loadExistingHistory,
   withHistoryLock,

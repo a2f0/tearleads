@@ -3,16 +3,7 @@
  * metrics.tearleads.com. Zero browser fetches or external assets.
  */
 
-import type {
-  CiBucketStats,
-  CiLaneShare,
-  CiStreak,
-  CiTimingsSummary,
-  CiWorkflowSummary,
-  DeliverySummary,
-} from "./ciDeliveryTypes";
-import { deliveryKpiCards, renderDeliveryPanels } from "./deliveryView";
-import type { UnifiedMilestone } from "./milestones";
+import type { UnifiedMilestone } from "../milestones";
 import {
   formatRate,
   formatRatioPct,
@@ -24,9 +15,18 @@ import {
   renderPanel,
   renderTwoColPanel,
   tableRow,
-} from "./reviewsViewParts";
-import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
-import { escapeHtml, formatIsoDate, formatNumber } from "./web";
+} from "../reviews/reviewsViewParts";
+import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "../svgCharts";
+import { escapeHtml, formatIsoDate, formatNumber } from "../web";
+import type {
+  CiBucketStats,
+  CiLaneShare,
+  CiStreak,
+  CiTimingsSummary,
+  CiWorkflowSummary,
+  DeliverySummary,
+} from "./ciDeliveryTypes";
+import { deliveryKpiCards, renderDeliveryPanels } from "./deliveryView";
 
 export function pickPrimaryWorkflow(
   ci: CiTimingsSummary,

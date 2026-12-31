@@ -5,6 +5,7 @@
  * cache efficiency, retries and turnaround, and the per-repository breakdown.
  */
 
+import { escapeHtml, formatNumber, scriptJson } from "../web";
 import { reviewsExplorerHtml } from "./reviewsExplorer";
 import { reviewsExplorerDefaults } from "./reviewsExplorerState";
 import type {
@@ -24,7 +25,6 @@ import {
   renderPanel,
   tableRow,
 } from "./reviewsViewParts";
-import { escapeHtml, formatNumber, scriptJson } from "./web";
 
 /** The repository the explorer offers to compare against every other one. */
 const HOME_REPO = "a2f0/tearleads";

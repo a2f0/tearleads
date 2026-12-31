@@ -5,7 +5,7 @@
  * TLC seconds, and abstraction maps; Lean files, theorems, and proof vectors;
  * Kani proofs, Bolero targets, and seed corpora. Each pending day is checked
  * out in one temporary detached worktree under os.tmpdir() and read as plain
- * files (`src/formalInspect.ts`), with no compilation. Writes
+ * files (`src/formal/formalInspect.ts`), with no compilation. Writes
  * `packages/metrics/data/formalVerification.json`; `--full` re-reads every day.
  * `bun run metrics:lines` runs this after the other histories; `bun run
  * metrics:formal` runs it alone.
@@ -21,7 +21,7 @@ import {
   type FormalSourceFile,
   inspectFormalSurface,
   isFormalSourcePath,
-} from "../src/formalInspect";
+} from "../src/formal/formalInspect";
 import {
   FORMAL_VERIFICATION_SCHEMA_VERSION,
   type FormalVerificationDay,
@@ -29,7 +29,7 @@ import {
   formatFormalVerificationHistory,
   loadFormalVerificationHistory,
   mergeFormalDays,
-} from "../src/formalVerification";
+} from "../src/formal/formalVerification";
 import {
   checkoutRevision,
   listDailyCommitTargets,

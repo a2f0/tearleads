@@ -8,13 +8,13 @@ import {
   loadCodebaseLinesHistory,
 } from "./codebaseLines";
 import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
-import { loadCodeHealthHistory } from "./codeHealth";
 import { loadEngineWorkerLedger } from "./engineWorker";
-import { loadEpochLedger } from "./epochs";
-import { loadFormalVerificationHistory } from "./formalVerification";
+import { loadEpochLedger } from "./epochs/epochs";
+import { loadFormalVerificationHistory } from "./formal/formalVerification";
+import { loadCodeHealthHistory } from "./health/codeHealth";
 import { loadMilestoneRegistry } from "./milestones";
-import { loadNightlyProbes } from "./nightlyProbes";
 import { largestDaysChart, sumSelectedSeries } from "./pageLogic";
+import { loadNightlyProbes } from "./probes/nightlyProbes";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import { renderSite } from "./site";
 import {

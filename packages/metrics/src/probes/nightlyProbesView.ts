@@ -5,6 +5,13 @@
  * from manual Performance Epoch checkpoints.
  */
 
+import {
+  type KpiTuple,
+  renderDataTable,
+  renderKpiCard,
+  tableRow,
+} from "../reviews/reviewsViewParts";
+import { escapeHtml, formatIsoDate, formatNumber } from "../web";
 import { detectNightlyRegressions } from "./nightlyProbes";
 import {
   NIGHTLY_BROWSERS,
@@ -29,13 +36,6 @@ import {
   revisionLink,
   statusBadge,
 } from "./nightlyProbesViewParts";
-import {
-  type KpiTuple,
-  renderDataTable,
-  renderKpiCard,
-  tableRow,
-} from "./reviewsViewParts";
-import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
 const ENGINE_WORKER_HEADERS = [
   "Browser",

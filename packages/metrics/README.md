@@ -96,10 +96,10 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
   `packages/metrics/data/formalVerification.json`, which `bun run metrics:lines`
   (or `bun run metrics:formal` alone) updates incrementally from the same
   first-parent commit days by reading each day's checkout as plain files, with
-  no compilation ([`src/formalInspect.ts`](src/formalInspect.ts)). For TLA+ it
-  records the `.tla` modules under `formal/` and their non-blank lines, the
-  models registered in `protocol-models.txt`, the negative controls and
-  recorded TLC seconds in `protocol-negative-control-durations.txt` and
+  no compilation ([`src/formal/formalInspect.ts`](src/formal/formalInspect.ts)).
+  For TLA+ it records the `.tla` modules under `formal/` and their non-blank
+  lines, the models registered in `protocol-models.txt`, the negative controls
+  and recorded TLC seconds in `protocol-negative-control-durations.txt` and
   `protocol-model-durations.txt` (read from `formal/tla/`, or `formal/` before
   December 2026), and the rows of every `| Model action | Production … |`
   abstraction-map table. For Lean 4 it records the `.lean` files under
@@ -136,8 +136,8 @@ metrics site at [metrics.tearleads.com](https://metrics.tearleads.com)
     summary also renders the author harness × reviewer matrix, diff-size
     buckets, token and cache efficiency, retries and turnaround, the
     per-repository breakdown, and a run explorer through
-    [`reviewsExplorer.ts`](src/reviewsExplorer.ts) and
-    [`reviewsExplorerState.ts`](src/reviewsExplorerState.ts).
+    [`reviewsExplorer.ts`](src/reviews/reviewsExplorer.ts) and
+    [`reviewsExplorerState.ts`](src/reviews/reviewsExplorerState.ts).
   - `ci`: `CI_TIMINGS_PATH` (`tearleads/ci-timings.json`, override
     `--without-ci`) — renders CI wall-clock and queue start-lag trends,
     workflow summaries, critical-path (`lastToFinish`) shares, Turbo cache hit
@@ -197,7 +197,7 @@ Each Performance Epochs scope also tables the wire-waste fields under
 bytes, manifest citations, WebSocket hints) and the top API DB routes across
 checkpoints with their rank shift; the checkpoint inspector lists the same
 fields against the previous checkpoint
-([`src/epochHotspots.ts`](src/epochHotspots.ts)).
+([`src/epochs/epochHotspots.ts`](src/epochs/epochHotspots.ts)).
 
 ## Interactive UX & Static Exports
 
@@ -213,9 +213,10 @@ fields against the previous checkpoint
   you zoom, and degrading to static `All` SVGs when JS is disabled).
 - **Checkpoint `Compare A -> B` selector** (`#cp-compare-controls`): pure
   explicit state machine in
-  [`src/checkpointCompareLogic.ts`](src/checkpointCompareLogic.ts) inside the
-  Epoch Inspector comparing any two checkpoints within or across epochs
-  (defaulting to previous → selected) across scorecard metrics and wire waste.
+  [`checkpointCompareLogic.ts`](src/checkpoints/checkpointCompareLogic.ts)
+  inside the Epoch Inspector comparing any two checkpoints within or across
+  epochs (defaulting to previous → selected) across scorecard metrics and wire
+  waste.
 - **Public static JSON exports** (`/data/*.json`): fail-closed allowlisted
   exports built by [`src/staticExports.ts`](src/staticExports.ts) with
   `data/index.json` indexing every active dataset (`epochs.json`,

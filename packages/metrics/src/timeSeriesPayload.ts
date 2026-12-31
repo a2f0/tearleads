@@ -6,11 +6,17 @@
 
 import { type ApiSurfaceHistory, resolveApiSurfaceDays } from "./apiSurface";
 import { splitEndpoint } from "./apiSurfaceLogic";
-import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
-import { pickPrimaryWorkflow, pickTimeBuckets } from "./ciDeliveryView";
-import type { CodeHealthHistory } from "./codeHealthTypes";
-import type { FormalVerificationHistory } from "./formalVerification";
-import { fromFirstFormalDay } from "./formalVerificationView";
+import type {
+  CiTimingsSummary,
+  DeliverySummary,
+} from "./delivery/ciDeliveryTypes";
+import {
+  pickPrimaryWorkflow,
+  pickTimeBuckets,
+} from "./delivery/ciDeliveryView";
+import type { FormalVerificationHistory } from "./formal/formalVerification";
+import { fromFirstFormalDay } from "./formal/formalVerificationView";
+import type { CodeHealthHistory } from "./health/codeHealthTypes";
 
 export interface StaticTimeSeriesChartData {
   readonly dates: readonly string[];

@@ -22,7 +22,7 @@ import {
   reviewsExplorerDefaults,
 } from "./reviewsExplorerState";
 
-const srcDir = dirname(fileURLToPath(import.meta.url));
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const fixtureV2Path = resolve(srcDir, "fixtures", "reviewsSummaryV2.json");
 const ALL = reviewsExplorerDefaults();
 const REPOS = ["a2f0/agent-tool", "a2f0/tearleads"];

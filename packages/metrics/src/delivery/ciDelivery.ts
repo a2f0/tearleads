@@ -4,6 +4,16 @@
  */
 
 import {
+  createExternalJsonLoader,
+  expectArray,
+  expectExactObject,
+  expectIso,
+  expectNonNegInt,
+  expectNullableCalendarDate,
+  expectNullableNonNegInt,
+  parseAscendingSeries,
+} from "../reviews/reviewsFields";
+import {
   DELIVERY_DAY_KEYS,
   DELIVERY_ROOT_KEYS,
   DELIVERY_SCHEMA_VERSION,
@@ -29,16 +39,6 @@ import {
   loadOptionalCiTimingsSummary,
   parseCiTimingsSummary,
 } from "./ciTimings";
-import {
-  createExternalJsonLoader,
-  expectArray,
-  expectExactObject,
-  expectIso,
-  expectNonNegInt,
-  expectNullableCalendarDate,
-  expectNullableNonNegInt,
-  parseAscendingSeries,
-} from "./reviewsFields";
 
 const SUBJECT = "delivery summary";
 

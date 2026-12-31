@@ -5,7 +5,7 @@
  * unquoted statement.
  */
 
-import { escapeHtml, GITHUB_REPO_URL } from "./web";
+import { escapeHtml, GITHUB_REPO_URL } from "../web";
 
 const SENTENCE_BREAK = /(?<=[.!?])\s+(?=[A-Z(`#])/u;
 const CODE_SPAN = /`([^`]+)`/u;

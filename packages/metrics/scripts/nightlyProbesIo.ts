@@ -16,8 +16,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { parseNightlyProbesHistory } from "../src/nightlyProbes";
-import type { NightlyProbesHistory } from "../src/nightlyProbesTypes";
+import { parseNightlyProbesHistory } from "../src/probes/nightlyProbes";
+import type { NightlyProbesHistory } from "../src/probes/nightlyProbesTypes";
 
 const LOCK_STALE_MS = 60_000;
 const LOCK_WAIT_MS = 10_000;

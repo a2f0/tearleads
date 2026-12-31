@@ -61,7 +61,6 @@
     "packages/client-sdk/src/sqlite/engine-worker": 106,
     "packages/core/crates/tearleads-client/src/repos": 94,
     "packages/core/crates/tearleads-engine/src/seed": 86,
-    "packages/metrics/src": 99,
     "packages/validators/src/operation": 99,
     "packages/validators/src/response": 95,
     "scripts/protocol": 82
