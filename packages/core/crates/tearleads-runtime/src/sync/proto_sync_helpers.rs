@@ -39,6 +39,9 @@ fn carry_sync_handover(
     let user_id = runtime.engine.config().user_id.clone();
     if prev.engine.config().api_origin == runtime.engine.config().api_origin {
         runtime.set_transparency_manifest(prev.transparency_manifest().cloned());
+        if prev.engine.config().user_id == user_id {
+            runtime.transparency_freshness = std::mem::take(&mut prev.transparency_freshness);
+        }
     }
     runtime.session_root_binding = prev
         .session_root_binding
