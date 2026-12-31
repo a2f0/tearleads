@@ -26,39 +26,26 @@ impl<'a> TransparencyResponseWire<'a> {
     /// Returns [`SyncError::TransparencyProofRefused`] on missing or invalid
     /// `transparencyProof`.
     pub fn parse_proof(self, operation: &str) -> Result<TransparencyProofEnvelope, SyncError> {
-        parse_response_transparency_proof(self.0, operation)
+        let Some(proof_val) = self.0.get("transparencyProof") else {
+            return Err(SyncError::TransparencyProofRefused(Box::new(
+                KeyingRefusal::verification(
+                    KeyingVerificationCode::MissingDependency,
+                    format!("{operation} response missing required transparencyProof"),
+                ),
+            )));
+        };
+        if !proof_val.is_object() {
+            return Err(SyncError::TransparencyProofRefused(Box::new(
+                KeyingRefusal::verification(
+                    KeyingVerificationCode::InvalidShape,
+                    format!("{operation} transparencyProof must be a JSON object"),
+                ),
+            )));
+        }
+        let canonical = artifact_from_json(proof_val)?;
+        parse_transparency_proof_envelope(&canonical.json)
+            .map_err(|refusal| SyncError::TransparencyProofRefused(Box::new(refusal)))
     }
-}
-
-/// Parses and validates the required `transparencyProof` JSON object on an
-/// online API response. Fails closed when missing, `null`, or malformed.
-///
-/// # Errors
-/// Returns [`SyncError::TransparencyProofRefused`] on missing or invalid
-/// `transparencyProof`.
-pub fn parse_response_transparency_proof(
-    resp: &Value,
-    operation: &str,
-) -> Result<TransparencyProofEnvelope, SyncError> {
-    let Some(proof_val) = resp.get("transparencyProof") else {
-        return Err(SyncError::TransparencyProofRefused(Box::new(
-            KeyingRefusal::verification(
-                KeyingVerificationCode::MissingDependency,
-                format!("{operation} response missing required transparencyProof"),
-            ),
-        )));
-    };
-    if !proof_val.is_object() {
-        return Err(SyncError::TransparencyProofRefused(Box::new(
-            KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                format!("{operation} transparencyProof must be a JSON object"),
-            ),
-        )));
-    }
-    let canonical = artifact_from_json(proof_val)?;
-    parse_transparency_proof_envelope(&canonical.json)
-        .map_err(|refusal| SyncError::TransparencyProofRefused(Box::new(refusal)))
 }
 
 #[cfg(test)]

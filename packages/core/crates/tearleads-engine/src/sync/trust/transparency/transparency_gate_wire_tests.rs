@@ -1,5 +1,4 @@
-//! Unit tests for [`super::TransparencyResponseWire`] and
-//! [`super::parse_response_transparency_proof`].
+//! Unit tests for [`super::TransparencyResponseWire`].
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use serde_json::json;

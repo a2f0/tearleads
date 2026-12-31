@@ -33,7 +33,7 @@ mod tape_support;
 #[path = "transparency_gate_wire.rs"]
 mod wire;
 pub use tape_support::recorded_violation_to_sync_error;
-pub use wire::{TransparencyResponseWire, parse_response_transparency_proof};
+pub use wire::TransparencyResponseWire;
 
 /// Canonical HTTP request header carrying client-known transparency checkpoints.
 pub const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER: &str = "X-Tearleads-Known-Checkpoints";

@@ -1,5 +1,5 @@
 //! Explicit wire-JSON parsing boundary for verified container KEK path
-//! projections consumed by [`super::step_key_logs::HydrateContainerKeksStep`].
+//! projections consumed by [`super::HydrateContainerKeksStep`].
 
 use serde_json::Value;
 
