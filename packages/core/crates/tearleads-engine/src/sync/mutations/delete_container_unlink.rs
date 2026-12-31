@@ -143,7 +143,7 @@ pub(super) fn show_where_still_linked<S: StoragePort + ?Sized>(
         DOCUMENTS_APP_KIND,
         local_id,
         document_id,
-        head,
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(head),
         now_iso,
     )?;
     Ok(())

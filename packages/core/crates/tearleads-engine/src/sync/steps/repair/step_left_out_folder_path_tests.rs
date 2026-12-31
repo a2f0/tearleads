@@ -84,19 +84,12 @@ pub(in crate::sync) fn write(left_out: &mut LeftOut, need: Need) -> Result<(), S
         let storage = &mut team.here.storage;
         let held = &mut HeldProjectionCitations::default();
         if matches!(need, Need::NewDocument) {
-            return create_document_in_container(
-                &mut team.lane,
-                storage,
-                client,
-                rng,
-                held,
-                "documents",
-                "local-1",
-                FOLDER,
-                None,
-                SIGNED_AT,
-            )
-            .map(drop);
+            let input =
+                crate::sync::runner::executor_doc_ops::CreateDocumentInContainerInput::for_test_doc(
+                    "local-1", FOLDER, SIGNED_AT,
+                );
+            return create_document_in_container(&mut team.lane, storage, client, rng, held, input)
+                .map(drop);
         }
         let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
             storage,

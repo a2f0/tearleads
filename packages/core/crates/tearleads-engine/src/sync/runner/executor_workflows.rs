@@ -20,13 +20,17 @@ use crate::sync::runner::executor_authz::{
     build_attachment_document_authorization, build_current_document_authorization,
 };
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
-use crate::sync::runner::executor_doc_ops::create_document_in_container;
+use crate::sync::runner::executor_doc_ops::{
+    CreateDocumentInContainerInput, create_document_in_container,
+};
 use crate::sync::runner::executor_doc_promote::promote_local_document_in_container;
 use crate::sync::runner::executor_doc_purge::{
-    fetch_and_verify_purge_proof_impl, submit_and_commit_document_purge,
+    DocumentPurgeSubmitSpec, FetchPurgeProofSpec, fetch_and_verify_purge_proof_impl,
+    submit_and_commit_document_purge,
 };
 use crate::sync::runner::executor_keys::verify_and_unwrap_container_impl;
 use crate::sync::runner::executor_trust::fetch_and_verify_document_projection;
+use crate::sync::runner::parse::{VerifiedContainerProjectionRef, VerifiedDocumentHeadRef};
 use crate::sync::steps::attach::step_attach::{
     AttachmentSyncStepMachine, HydratedAttachmentDownload,
 };
@@ -139,11 +143,13 @@ impl DefaultSyncLaneExecutor {
             client,
             rng,
             held_citations,
-            app_kind,
-            local_id,
-            container_id,
-            initial_doc,
-            now_iso,
+            CreateDocumentInContainerInput {
+                app_kind,
+                local_id,
+                container_id,
+                initial_doc,
+                now_iso,
+            },
         )
     }
 
@@ -260,8 +266,9 @@ impl DefaultSyncLaneExecutor {
             document_id,
             now_iso,
         )?;
+        let head_ref = VerifiedDocumentHeadRef::from_verified(&head);
         let note = HeldNote::new(app_kind, local_id, document_id);
-        if is_freed_before_purge(self, storage, rng, client, note, &head, now_iso)? {
+        if is_freed_before_purge(self, storage, rng, client, note, head_ref, now_iso)? {
             return Ok(DocumentPurgeOutcome::Kept);
         }
         let shown_now = (client.requests_sent(), local_id, document_id);
@@ -271,12 +278,14 @@ impl DefaultSyncLaneExecutor {
             storage,
             client,
             rng,
-            app_kind,
-            local_id,
-            document_id,
-            &head,
-            &expected,
-            now_iso,
+            &DocumentPurgeSubmitSpec {
+                app_kind,
+                local_id,
+                document_id,
+                doc_projection: head_ref,
+                expected: &expected,
+                now_iso,
+            },
         )
     }
 
@@ -298,7 +307,7 @@ impl DefaultSyncLaneExecutor {
         app_kind: &str,
         document_id: &str,
         organization_id: &str,
-        verified_container_projection: &Value,
+        verified_container_projection: VerifiedContainerProjectionRef<'_>,
         checkpoint_manifest_hash: Option<&str>,
         now_iso: &str,
     ) -> Result<CommittedDocumentPurge, SyncError> {
@@ -306,12 +315,14 @@ impl DefaultSyncLaneExecutor {
             self,
             storage,
             client,
-            app_kind,
-            document_id,
-            organization_id,
-            verified_container_projection,
-            checkpoint_manifest_hash,
-            now_iso,
+            &FetchPurgeProofSpec {
+                app_kind,
+                document_id,
+                organization_id,
+                verified_container_projection,
+                checkpoint_manifest_hash,
+                now_iso,
+            },
         )
     }
 
@@ -322,7 +333,7 @@ impl DefaultSyncLaneExecutor {
     /// Returns [`SyncError`] if `doc_projection` is malformed.
     pub fn current_document_authorization(
         &self,
-        doc_projection: &Value,
+        doc_projection: VerifiedDocumentHeadRef<'_>,
     ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
         build_current_document_authorization(doc_projection, &self.group_policies)
     }
@@ -337,7 +348,7 @@ impl DefaultSyncLaneExecutor {
     /// `document_manifest_hash`.
     pub fn attachment_document_authorization(
         &self,
-        doc_projection: &Value,
+        doc_projection: VerifiedDocumentHeadRef<'_>,
         document_manifest_hash: &str,
     ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
         build_attachment_document_authorization(

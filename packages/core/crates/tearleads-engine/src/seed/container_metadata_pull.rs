@@ -108,8 +108,8 @@ where
             &mut deks,
         )?;
         let page_auths = build_document_write_authorizations_for_updates(
-            &normalized_proj,
-            &historical_bundles,
+            crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&normalized_proj),
+            crate::sync::HistoricalContentKeyBundlesRef::from_slice(&historical_bundles),
             &response.updates,
             mutation_ctx.group_policies,
         )?;

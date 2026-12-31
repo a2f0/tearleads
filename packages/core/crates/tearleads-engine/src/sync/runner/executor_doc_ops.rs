@@ -39,11 +39,11 @@ use crate::sync::mutations::author::{
     AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
     sign_access_event,
 };
-use crate::sync::proj::projections_citations::{
-    HeldProjectionCitations, compute_access_manifest_bundle_digest,
-    to_served_access_manifest_bundle,
-};
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
+use crate::sync::runner::parse::doc_parse::{
+    CreatePlanAssemblyInput, assemble_create_plan_request,
+};
 use crate::sync::transport::http::SyncHttpClient;
 
 pub(in crate::sync) struct SignedDocumentCreatePlan {
@@ -57,21 +57,43 @@ pub(in crate::sync) struct SignedDocumentCreatePlan {
     pub(in crate::sync) request: Value,
 }
 
-/// Creates a regular encrypted document linked to `container_id` via `POST /documents`,
+/// Parameters for [`create_document_in_container`].
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct CreateDocumentInContainerInput<'a> {
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) local_id: &'a str,
+    pub(in crate::sync) container_id: &'a str,
+    pub(in crate::sync) initial_doc: Option<&'a LoroDoc>,
+    pub(in crate::sync) now_iso: &'a str,
+}
+
+#[cfg(test)]
+impl<'a> CreateDocumentInContainerInput<'a> {
+    pub(in crate::sync) const fn for_test_doc(
+        local_id: &'a str,
+        container_id: &'a str,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            app_kind: "documents",
+            local_id,
+            container_id,
+            initial_doc: None,
+            now_iso,
+        }
+    }
+}
+
+/// Creates a regular encrypted document linked to `input.container_id` via `POST /documents`,
 /// verifying the target container projection, persisting local SQLite state, and
 /// optionally queueing initial `LoroDoc` content for sync.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn create_document_in_container<S, H, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
     held_citations: &mut HeldProjectionCitations,
-    app_kind: &str,
-    local_id: &str,
-    container_id: &str,
-    initial_doc: Option<&LoroDoc>,
-    now_iso: &str,
+    input: CreateDocumentInContainerInput<'_>,
 ) -> Result<CreatedDocumentResult, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -79,6 +101,13 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let CreateDocumentInContainerInput {
+        app_kind,
+        local_id,
+        container_id,
+        initial_doc,
+        now_iso,
+    } = input;
     let ctr_proj =
         fetch_and_verify_destination(exec, storage, client, held_citations, container_id, now_iso)?;
     let FolderForNewDocument {
@@ -130,19 +159,21 @@ where
     held_citations.insert_served_bundle(plan.served_bundle);
     persist_created_document(
         storage,
-        app_kind,
-        local_id,
-        container_id,
-        &target.org_id,
-        &plan.document_id,
-        &plan.manifest_hash,
-        &plan.bundle_digest,
-        &served_str,
-        attr_record.as_ref(),
-        effective_access,
-        &staged_initial,
-        initial_doc,
-        now_iso,
+        &PersistCreatedDocumentInput {
+            app_kind,
+            local_id,
+            container_id,
+            org_id: &target.org_id,
+            document_id: &plan.document_id,
+            manifest_hash: &plan.manifest_hash,
+            bundle_digest: &plan.bundle_digest,
+            served_str: &served_str,
+            attr_record: attr_record.as_ref(),
+            effective_access_level: effective_access,
+            prepared: &staged_initial,
+            initial_doc,
+            now_iso,
+        },
     )
     .map_err(|err| {
         SyncError::Protocol(format!(
@@ -247,72 +278,18 @@ pub(in crate::sync) fn build_document_create_plan_with_id<R: RngPort + ?Sized>(
         },
         &author.signer_secret_key,
     )?;
-    assemble_create_plan_request(
+    let envelope_json = env.to_json();
+    assemble_create_plan_request(CreatePlanAssemblyInput {
         document_id,
         document_dek,
-        &commitment,
+        commitment: &commitment,
         target_hash,
-        &env.to_json(),
-        &body,
-        &signed.event,
-        signed.event_hash,
-        &derived.manifest,
-        derived.manifest_hash,
-        &derived.state,
-        &signed_bundle.signed_bundle,
-        &target.target_path_refs,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn assemble_create_plan_request(
-    document_id: String,
-    document_dek: Zeroizing<[u8; 32]>,
-    commitment: &str,
-    target_hash: String,
-    envelope_json: &Value,
-    body: &Value,
-    event: &Value,
-    event_hash: String,
-    manifest: &Value,
-    manifest_hash: String,
-    state: &Value,
-    signed_bundle: &Value,
-    target_path_refs: &[Value],
-) -> Result<SignedDocumentCreatePlan, SyncError> {
-    let manifest_bundle = crate::json_obj! {
-        "event": crate::json_obj! { "body": body, "event": event, "eventHash": &event_hash },
-        "manifest": manifest,
-        "manifestHash": &manifest_hash,
-        "state": state,
-    };
-    let served_bundle = to_served_access_manifest_bundle(&manifest_bundle)?;
-    let bundle_digest = compute_access_manifest_bundle_digest(&served_bundle)?;
-    let request = crate::json_obj! {
-        "body": body,
-        "event": event,
-        "expectedManifestHash": &manifest_hash,
-        "targetContainerPathRefs": target_path_refs,
-        "contentKeyBundle": crate::json_obj! {
-            "contentKeyCommitment": commitment,
-            "contentKeyEpoch": 1,
-            "linkSetManifestHash": &manifest_hash,
-            "predecessorBridge": Value::Null,
-            "sealedKeyring": Value::Null,
-            "signedBundle": signed_bundle,
-            "targetHash": &target_hash,
-            "targets": crate::json_arr![envelope_json],
-        },
-    };
-    Ok(SignedDocumentCreatePlan {
-        document_id,
-        document_dek,
-        event_hash,
-        manifest_hash,
-        target_hash,
-        bundle_digest,
-        served_bundle,
-        request,
+        envelope_json: &envelope_json,
+        body: &body,
+        signed: &signed,
+        derived: &derived,
+        signed_bundle: &signed_bundle.signed_bundle,
+        target_path_refs: &target.target_path_refs,
     })
 }
 
@@ -340,38 +317,41 @@ impl PreparedInitialDoc {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct PersistCreatedDocumentInput<'a> {
+    app_kind: &'a str,
+    local_id: &'a str,
+    container_id: &'a str,
+    org_id: &'a str,
+    document_id: &'a str,
+    manifest_hash: &'a str,
+    bundle_digest: &'a str,
+    served_str: &'a str,
+    attr_record: Option<
+        &'a tearleads_client::repos::container_attribution::VerifiedAccessEventAttributionRecord,
+    >,
+    effective_access_level: &'a str,
+    prepared: &'a PreparedInitialDoc,
+    initial_doc: Option<&'a LoroDoc>,
+    now_iso: &'a str,
+}
+
 fn persist_created_document<S: StoragePort + ?Sized>(
     storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    container_id: &str,
-    org_id: &str,
-    document_id: &str,
-    manifest_hash: &str,
-    bundle_digest: &str,
-    served_str: &str,
-    attr_record: Option<
-        &tearleads_client::repos::container_attribution::VerifiedAccessEventAttributionRecord,
-    >,
-    effective_access_level: &str,
-    prepared: &PreparedInitialDoc,
-    initial_doc: Option<&LoroDoc>,
-    now_iso: &str,
+    input: &PersistCreatedDocumentInput<'_>,
 ) -> Result<(), SyncError> {
     run_in_savepoint(storage, "persist_created_doc", |tx| {
         let _ = advance_access_manifest_checkpoint(
             tx,
             &AccessManifestCheckpoint {
                 object_kind: "document".to_owned(),
-                organization_id: org_id.to_owned(),
-                object_id: document_id.to_owned(),
+                organization_id: input.org_id.to_owned(),
+                object_id: input.document_id.to_owned(),
                 epoch: 1,
-                manifest_hash: manifest_hash.to_owned(),
-                updated_at: now_iso.to_owned(),
+                manifest_hash: input.manifest_hash.to_owned(),
+                updated_at: input.now_iso.to_owned(),
             },
         )?;
-        if let Some(rec) = attr_record {
+        if let Some(rec) = input.attr_record {
             tearleads_client::repos::container_attribution::record_container_verified_attribution(
                 tx,
                 std::slice::from_ref(rec),
@@ -380,26 +360,26 @@ fn persist_created_document<S: StoragePort + ?Sized>(
         write_verified_manifest_bundles(
             tx,
             &[VerifiedAccessManifestBundle {
-                manifest_hash: manifest_hash.to_owned(),
-                organization_id: org_id.to_owned(),
+                manifest_hash: input.manifest_hash.to_owned(),
+                organization_id: input.org_id.to_owned(),
                 object_kind: "document".to_owned(),
-                object_id: document_id.to_owned(),
+                object_id: input.document_id.to_owned(),
                 epoch: 1,
-                bundle_json: served_str.to_owned(),
-                bundle_digest: bundle_digest.to_owned(),
-                verified_at: now_iso.to_owned(),
+                bundle_json: input.served_str.to_owned(),
+                bundle_digest: input.bundle_digest.to_owned(),
+                verified_at: input.now_iso.to_owned(),
             }],
-            now_iso,
+            input.now_iso,
         )?;
         let _ = upsert_document(
             tx,
             &DocumentRecord {
-                app_kind: app_kind.to_owned(),
-                local_id: local_id.to_owned(),
-                document_id: Some(document_id.to_owned()),
+                app_kind: input.app_kind.to_owned(),
+                local_id: input.local_id.to_owned(),
+                document_id: Some(input.document_id.to_owned()),
                 access_epoch: 1,
-                access_state_hash: Some(manifest_hash.to_owned()),
-                effective_access_level: effective_access_level.to_owned(),
+                access_state_hash: Some(input.manifest_hash.to_owned()),
+                effective_access_level: input.effective_access_level.to_owned(),
                 last_commit_lsn: None,
                 pending_base_version: None,
                 pull_continuation: None,
@@ -407,26 +387,31 @@ fn persist_created_document<S: StoragePort + ?Sized>(
                 committed_version: None,
                 recovery_generation: 0,
                 recovery_document_id: None,
-                snapshot_end_version: prepared.initial_vv.clone(),
+                snapshot_end_version: input.prepared.initial_vv.clone(),
                 restored_from_backup: false,
                 sync_failure: DocumentSyncFailure::None,
-                updated_at: now_iso.to_owned(),
+                updated_at: input.now_iso.to_owned(),
             },
         )?;
-        replace_document_container_links(tx, document_id, &[container_id], now_iso)?;
+        replace_document_container_links(
+            tx,
+            input.document_id,
+            &[input.container_id],
+            input.now_iso,
+        )?;
         if let (Some(uid), Some(bytes), Some(doc)) = (
-            prepared.queued_uid.as_deref(),
-            prepared.initial_bytes.as_deref(),
-            initial_doc,
+            input.prepared.queued_uid.as_deref(),
+            input.prepared.initial_bytes.as_deref(),
+            input.initial_doc,
         ) {
             append_history_updates(
                 tx,
                 &[DocumentHistoryUpdate {
                     id: format!("local:{uid}"),
-                    app_kind: app_kind.to_owned(),
-                    local_id: local_id.to_owned(),
+                    app_kind: input.app_kind.to_owned(),
+                    local_id: input.local_id.to_owned(),
                     update_data: encode_base64(bytes),
-                    created_at: now_iso.to_owned(),
+                    created_at: input.now_iso.to_owned(),
                     state: HistoryUpdateState::QueuedLocal {
                         update_id: uid.to_owned(),
                         rekey_count: 0,
@@ -438,12 +423,12 @@ fn persist_created_document<S: StoragePort + ?Sized>(
                 tx,
                 doc,
                 &DocumentMaterializationInput {
-                    local_id,
-                    document_id: Some(document_id),
-                    container_id: Some(container_id),
-                    organization_id: Some(org_id),
+                    local_id: input.local_id,
+                    document_id: Some(input.document_id),
+                    container_id: Some(input.container_id),
+                    organization_id: Some(input.org_id),
                     icon: None,
-                    updated_at: now_iso,
+                    updated_at: input.now_iso,
                 },
             )?;
         }

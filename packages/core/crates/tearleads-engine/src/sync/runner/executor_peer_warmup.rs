@@ -22,6 +22,7 @@ use tearleads_client::repos::identity_pins::get_effective_user_identity_pin;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::runner::executor::scoped_user_key;
+use crate::sync::runner::parse::UnverifiedPeerIdentityResponseWire;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -230,7 +231,7 @@ impl PeerChainWarmupStep {
         user_id: String,
         captured_pins: Option<&TapeCapturedTransparency>,
         concurrent_retries: u8,
-        resp: &serde_json::Value,
+        resp: UnverifiedPeerIdentityResponseWire<'_>,
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let named_key = scoped_user_key(organization_id.as_deref(), &user_id);
         let defer_pin = self.named_states.contains_key(&named_key) || self.held.is_some();
@@ -351,7 +352,7 @@ impl PeerChainWarmupStep {
                     user_id,
                     captured_pins.as_deref(),
                     concurrent_retries,
-                    &resp,
+                    UnverifiedPeerIdentityResponseWire::from_wire(&resp),
                 )
             }
             PeerWarmupPhase::SyncDeviceChain(state) => Ok(self

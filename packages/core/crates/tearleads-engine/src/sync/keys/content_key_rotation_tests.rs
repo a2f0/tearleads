@@ -299,7 +299,10 @@ fn a_reader_pulls_without_the_folders_that_they_cannot_open() {
     let bundle = content_key_bundle(rng, &both, &spec);
     let projection = document_projection(&both, &[&rotated.shared], &states, &bundle);
 
-    let (link_set, targets) = pull_frontier_expectations(&projection).unwrap();
+    let (link_set, targets) = pull_frontier_expectations(
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&projection),
+    )
+    .unwrap();
     assert_eq!(both.manifest["manifestHash"], link_set);
     assert_eq!(bundle["targetHash"], targets);
 }

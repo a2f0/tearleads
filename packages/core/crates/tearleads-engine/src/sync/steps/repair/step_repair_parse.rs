@@ -61,36 +61,35 @@ impl<'a> ContainerProjectionRef<'a> {
     }
 }
 
-/// Borrowed view over a verified container writer projection (or path prefix)
-/// consumed by ancestor KEK repair and recipient refresh helpers.
+/// Borrowed view over a cryptographically verified container writer projection.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::sync) struct VerifiedContainerProjectionRef<'a>(ContainerProjectionRef<'a>);
+pub struct VerifiedContainerProjectionRef<'a>(&'a Value);
 
 impl<'a> VerifiedContainerProjectionRef<'a> {
-    /// Wraps an already-verified container projection JSON object.
-    #[must_use]
-    pub(in crate::sync) const fn from_verified(projection: &'a Value) -> Self {
-        Self(ContainerProjectionRef::from_wire(projection))
-    }
-
     /// Borrows this verified projection as a neutral [`ContainerProjectionRef`] for shared
     /// grant/org inspection helpers.
     #[must_use]
     pub(in crate::sync) const fn as_projection(self) -> ContainerProjectionRef<'a> {
-        self.0
-    }
-
-    /// Returns the underlying projection JSON for downstream verification or planning helpers.
-    #[must_use]
-    pub(in crate::sync) const fn as_value(self) -> &'a Value {
-        self.0.0
+        ContainerProjectionRef::from_wire(self.0)
     }
 
     /// Resolves the projection's organization ID (`organizationId` or leaf `state.organizationId`).
     #[must_use]
     pub(in crate::sync) fn organization_id(self) -> Option<&'a str> {
-        self.0.organization_id()
+        self.as_projection().organization_id()
+    }
+
+    /// Wraps a container projection obtained from the executor's cryptographic verification path.
+    #[must_use]
+    pub const fn from_verified(projection: &'a Value) -> Self {
+        Self(projection)
+    }
+
+    /// Returns the underlying verified projection JSON for downstream planning helpers.
+    #[must_use]
+    pub(crate) const fn as_value(self) -> &'a Value {
+        self.0
     }
 
     /// Extracts the required signed `organizationId` from the leaf `path` state.

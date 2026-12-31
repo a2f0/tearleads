@@ -8,10 +8,13 @@ use super::executor::DefaultSyncLaneExecutor;
 use super::executor_cache_eviction::EvictionReplayBatch;
 pub(in crate::sync) use super::executor_cache_eviction::ProjectionCacheState;
 use super::executor_chains::register_local_self_enrolled_device_chain;
+use super::executor_doc_adopt_move::extract_adopted_manifest_meta;
 use crate::sync::SyncError;
 use crate::sync::attachments::forget_fetched_again;
 use crate::sync::documents::document_sync_types::DocumentSyncResponseWire;
-use crate::sync::placements::held_placements::owes_newer_head;
+use crate::sync::placements::held_placements::{
+    VerifiedDocumentHeadRef as DocHead, owes_newer_head,
+};
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
 /// Adds what only `prev` has.
@@ -87,10 +90,13 @@ impl DefaultSyncLaneExecutor {
         document_id: &str,
     ) -> Option<&Value> {
         let proj = self.verified_doc_projections.get(document_id)?;
-        if let Some(since) = self.projection_cache_state.replay_eviction_since
-            && self
-                .projection_cache_state
-                .was_doc_projection_evicted_since(since, document_id, proj)
+        let cache = &self.projection_cache_state;
+        if let Some(since) = cache.replay_eviction_since
+            && cache.was_doc_projection_evicted_since(
+                since,
+                document_id,
+                DocHead::from_verified(proj),
+            )
         {
             return None;
         }
@@ -182,10 +188,7 @@ impl DefaultSyncLaneExecutor {
         self.remove_verified_doc_projection(document_id);
     }
 
-    /// Snapshots a cached verified document projection when its manifest epoch
-    /// and hash are still at least as recent as the local `documents` row, and as
-    /// the head that the document owes a read of; otherwise evicts the stale cache
-    /// entry and returns `None`.
+    /// Snapshots a cached verified document projection if still current, else evicts it.
     pub fn snapshot_fresh_doc_projection<S: tearleads_client::ports::StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
@@ -199,7 +202,7 @@ impl DefaultSyncLaneExecutor {
         ) {
             Ok(Some(row)) => {
                 let (_, cached_epoch, cached_hash) =
-                    super::executor_doc_adopt_move::extract_adopted_manifest_meta(proj, "");
+                    extract_adopted_manifest_meta(DocHead::from_verified(proj), "");
                 cached_epoch >= row.access_epoch
                     && (row.access_state_hash.is_none() || row.access_state_hash == cached_hash)
                     && !owes_newer_head(storage, &row, Some(cached_epoch)).unwrap_or(true)
@@ -368,12 +371,10 @@ impl DefaultSyncLaneExecutor {
             .map(super::executor_chains::TrustedUserChainHistory::root_signer)
     }
 
-    /// Resolves verified ML-DSA-87 signer keys for every state in a principal
-    /// policy bundle against this executor's trusted device-chain histories.
+    /// Resolves verified ML-DSA-87 signer keys for every state in a policy bundle.
     ///
     /// # Errors
-    /// Returns [`SyncError`] if any signer is unknown, revoked, or violates
-    /// device-chain monotonicity.
+    /// Returns [`SyncError`] if any signer is unknown, revoked, or non-monotonic.
     pub fn resolve_policy_signers_for_bundle(
         &self,
         bundle: &Value,
@@ -381,8 +382,7 @@ impl DefaultSyncLaneExecutor {
         self.resolve_policy_signers_for_bundle_in(None, bundle)
     }
 
-    /// Organization-scoped variant of [`Self::resolve_policy_signers_for_bundle`],
-    /// merging `organization_id`'s observed trust beneath global verified pins.
+    /// Organization-scoped [`Self::resolve_policy_signers_for_bundle`], merging org trust beneath global pins.
     ///
     /// # Errors
     /// As for [`Self::resolve_policy_signers_for_bundle`].
@@ -400,13 +400,10 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
-    /// Ingests an already-verified `group` principal policy bundle, merging its
-    /// [`crate::sync::mutations::author::GroupPrincipalPolicyRef`] and unwrapping any
-    /// caller ML-KEM-1024 member envelope into `caller_keys`.
+    /// Ingests a verified `group` policy bundle and unwraps any caller ML-KEM-1024 envelope.
     ///
     /// # Errors
-    /// Returns [`SyncError`] if the bundle is malformed or an unwrapped
-    /// group KEM secret key disagrees with the signed `encapsulationPublicKey`.
+    /// Returns [`SyncError`] if the bundle or unwrapped group KEM secret key is invalid.
     pub fn ingest_verified_group_policy_bundle(
         &mut self,
         principal_id: &str,
