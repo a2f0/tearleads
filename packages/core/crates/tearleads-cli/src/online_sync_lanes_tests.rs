@@ -206,16 +206,14 @@ fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id
     let clock = NativeClock;
     let mut rng = NativeRng;
     let mut client_a = make_authed_client(&mut http_a, &clock);
+    let mut ports_a = crate::online_sync_lanes::CliSyncPorts::new(
+        store_a.db_mut(),
+        &mut client_a,
+        &PureRustBulkCrypto,
+        &mut rng,
+    );
     let (projs, ready) = session_a
-        .sync_containers_and_metadata(
-            store_a.db_mut(),
-            &mut client_a,
-            &PureRustBulkCrypto,
-            &mut rng,
-            std::slice::from_ref(&ctr_rec),
-            NOW,
-            None,
-        )
+        .sync_containers_and_metadata(&mut ports_a, std::slice::from_ref(&ctr_rec), NOW, None)
         .expect("missing metadataDocument must fall back cleanly");
     assert!(projs.contains_key(CTR_ROOT));
     assert!(!ready.contains(CTR_ROOT));
@@ -233,16 +231,14 @@ fn sync_containers_and_metadata_handles_missing_metadata_and_refuses_document_id
         container_batch_response(&root, Some("meta-wrong-id".to_owned())),
     )]);
     let mut client_b = make_authed_client(&mut http_b, &clock);
+    let mut ports_b = crate::online_sync_lanes::CliSyncPorts::new(
+        store_b.db_mut(),
+        &mut client_b,
+        &PureRustBulkCrypto,
+        &mut rng,
+    );
     let err = session_b
-        .sync_containers_and_metadata(
-            store_b.db_mut(),
-            &mut client_b,
-            &PureRustBulkCrypto,
-            &mut rng,
-            std::slice::from_ref(&ctr_rec),
-            NOW,
-            None,
-        )
+        .sync_containers_and_metadata(&mut ports_b, std::slice::from_ref(&ctr_rec), NOW, None)
         .expect_err("mismatched metadataDocument.documentId must fail closed");
     assert!(
         matches!(err, CliError::Sync(SyncError::Crypto(_))),
@@ -364,6 +360,16 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
     let clock = NativeClock;
     let tracer = Tracer::disabled();
     let targets = vec![(doc_id.to_owned(), doc_id.to_owned())];
+    let download_run = crate::online_sync_doc_lanes::DocumentBatchRun {
+        options: DocumentBatchSyncOptions {
+            attachments: crate::online_sync_lanes::BatchAttachmentMode::DownloadBlobs,
+            ignore_missing: false,
+            pull_only: true,
+        },
+        now_iso: NOW,
+        deadline: None,
+        tracer: &tracer,
+    };
     {
         let mut client = make_authed_client(&mut http, &clock);
         let _ = session
@@ -376,22 +382,14 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
                 tearleads_engine::sync::ContainerUnwrapRequest::new(CTR_ROOT, NOW),
             )
             .expect("verify root container before syncing documents");
+        let mut ports = crate::online_sync_doc_lanes::CliStorePorts::new(
+            &mut store,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+        );
         let (docs, blobs) = session
-            .sync_documents_batch(
-                &mut store,
-                &mut client,
-                &PureRustBulkCrypto,
-                &mut rng,
-                &targets,
-                DocumentBatchSyncOptions {
-                    attachments: crate::online_sync_lanes::BatchAttachmentMode::DownloadBlobs,
-                    ignore_missing: false,
-                    pull_only: true,
-                },
-                NOW,
-                None,
-                &tracer,
-            )
+            .sync_documents_batch(&mut ports, &targets, &download_run)
             .expect("verified purge must be skipped cleanly even with include_blobs=true");
         assert_eq!((docs, blobs), (0, 0));
     }
@@ -404,22 +402,14 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
     let mut empty_http = QueueHttp::new(Vec::new());
     {
         let mut client = make_authed_client(&mut empty_http, &clock);
+        let mut ports = crate::online_sync_doc_lanes::CliStorePorts::new(
+            &mut store,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+        );
         let (docs, blobs) = session
-            .sync_documents_batch(
-                &mut store,
-                &mut client,
-                &PureRustBulkCrypto,
-                &mut rng,
-                &targets,
-                DocumentBatchSyncOptions {
-                    attachments: crate::online_sync_lanes::BatchAttachmentMode::DownloadBlobs,
-                    ignore_missing: false,
-                    pull_only: true,
-                },
-                NOW,
-                None,
-                &tracer,
-            )
+            .sync_documents_batch(&mut ports, &targets, &download_run)
             .unwrap();
         assert_eq!((docs, blobs), (0, 0));
     }
@@ -440,40 +430,44 @@ fn sync_documents_batch_skips_purged_documents_and_respects_ignore_missing() {
         (404, json!({ "error": "no purge proof" })),
     ]);
     let mut client_missing = make_authed_client(&mut http_missing, &clock);
+    let mut ports_missing = crate::online_sync_doc_lanes::CliStorePorts::new(
+        &mut store_missing,
+        &mut client_missing,
+        &PureRustBulkCrypto,
+        &mut rng,
+    );
     let skipped = session_missing
         .sync_documents_batch(
-            &mut store_missing,
-            &mut client_missing,
-            &PureRustBulkCrypto,
-            &mut rng,
+            &mut ports_missing,
             &targets,
-            DocumentBatchSyncOptions {
-                attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
-                ignore_missing: true,
-                pull_only: true,
+            &crate::online_sync_doc_lanes::DocumentBatchRun {
+                options: DocumentBatchSyncOptions {
+                    attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
+                    ignore_missing: true,
+                    pull_only: true,
+                },
+                now_iso: NOW,
+                deadline: None,
+                tracer: &tracer,
             },
-            NOW,
-            None,
-            &tracer,
         )
         .expect("ignore_missing=true must skip MissingPurgeProof");
     assert_eq!(skipped, (0, 0));
 
     let failed = session_missing
         .sync_documents_batch(
-            &mut store_missing,
-            &mut client_missing,
-            &PureRustBulkCrypto,
-            &mut rng,
+            &mut ports_missing,
             &targets,
-            DocumentBatchSyncOptions {
-                attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
-                ignore_missing: false,
-                pull_only: true,
+            &crate::online_sync_doc_lanes::DocumentBatchRun {
+                options: DocumentBatchSyncOptions {
+                    attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
+                    ignore_missing: false,
+                    pull_only: true,
+                },
+                now_iso: NOW,
+                deadline: None,
+                tracer: &tracer,
             },
-            NOW,
-            None,
-            &tracer,
         )
         .expect_err("ignore_missing=false must surface MissingPurgeProof");
     assert!(

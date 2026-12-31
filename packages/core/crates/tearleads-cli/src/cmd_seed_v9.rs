@@ -40,6 +40,7 @@ use crate::cmd_seed_external_shares::provision_external_shares_online;
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
+use crate::online_sync_lanes::CliSyncPorts;
 use crate::seed_assets::FsSeedAssetSource;
 use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::Tracer;
@@ -66,17 +67,27 @@ pub(crate) struct SeedV9Params<'a> {
     pub(crate) folders_spec: &'a [ContinuityFolder],
 }
 
+/// Mutable store, client, RNG, account, and asset source for [`apply_online_v9_enhancements`].
+pub(crate) struct V9EnhancementClients<
+    'a,
+    'b,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort,
+> {
+    pub(crate) store: &'a mut NativeAccountStore,
+    pub(crate) client: &'a mut SyncHttpClient<'b, H, K>,
+    pub(crate) rng: &'a mut R,
+    pub(crate) account: &'a mut PersonalAccountContext,
+    pub(crate) asset_source: &'a mut FsSeedAssetSource,
+}
+
 /// Applies all schema-v9 online enhancements cleanly and idempotently.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_online_v9_enhancements<H, K, R, F, I>(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    account: &mut PersonalAccountContext,
+    clients: &mut V9EnhancementClients<'_, '_, H, K, R>,
     seed_report: &SeedContinuityOnlineReport,
     http_factory: &F,
     params: &SeedV9Params<'_>,
-    asset_source: &mut FsSeedAssetSource,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<SeedV9Report, CliError>
@@ -92,37 +103,37 @@ where
     if let Some(ref org_name) = params.assets.spec.organization_name {
         let _ = tracer.span("set organization profile name", || {
             rename_organization_profile_online(
-                store,
-                client,
-                rng,
-                account,
+                clients.store,
+                clients.client,
+                clients.rng,
+                clients.account,
                 org_name,
                 params.now_iso,
             )
         })?;
     }
 
+    let maps = FolderLinkMaps {
+        folder_ids_by_path: &seed_report.seeded_folder_ids_by_path,
+        doc_ids_by_sym_id: &seed_report.seeded_document_ids_by_symbolic_id,
+        now_iso: params.now_iso,
+    };
     tracer.span("apply folder links and primary documents", || {
         apply_folder_links_and_primary_docs_online(
-            store,
-            client,
-            rng,
-            account,
+            clients,
             params.folders_spec,
             "",
-            &seed_report.seeded_folder_ids_by_path,
-            &seed_report.seeded_document_ids_by_symbolic_id,
-            params.now_iso,
+            &maps,
             &mut report,
         )
     })?;
 
     if params.roster && !params.assets.spec.external_shares.is_empty() {
         provision_external_shares_online(
-            account,
+            clients.account,
             http_factory,
             params,
-            asset_source,
+            clients.asset_source,
             tracer,
             io,
             &mut report,
@@ -158,10 +169,7 @@ where
         .map_or(preferred_local_id, |d| d.local_id);
     if matches!(
         account.sync.pull_single_document(
-            store.db_mut(),
-            client,
-            &crypto,
-            rng,
+            &mut CliSyncPorts::new(store.db_mut(), client, &crypto, rng),
             &local_id,
             &document_id,
             now_iso,
@@ -207,10 +215,7 @@ where
         )?;
     }
     let _ = account.sync.sync_single_document(
-        store.db_mut(),
-        client,
-        &crypto,
-        rng,
+        &mut CliSyncPorts::new(store.db_mut(), client, &crypto, rng),
         &local_id,
         &document_id,
         now_iso,
@@ -224,17 +229,17 @@ where
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct FolderLinkMaps<'a> {
+    folder_ids_by_path: &'a StringMap<String>,
+    doc_ids_by_sym_id: &'a StringMap<String>,
+    now_iso: &'a str,
+}
+
 fn apply_folder_links_and_primary_docs_online<H, K, R>(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    account: &mut PersonalAccountContext,
+    clients: &mut V9EnhancementClients<'_, '_, H, K, R>,
     folders: &[ContinuityFolder],
     prefix: &str,
-    folder_ids_by_path: &StringMap<String>,
-    doc_ids_by_sym_id: &StringMap<String>,
-    now_iso: &str,
+    maps: &FolderLinkMaps<'_>,
     report: &mut SeedV9Report,
 ) -> Result<(), CliError>
 where
@@ -245,40 +250,40 @@ where
     let crypto = PureRustBulkCrypto;
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
-        let Some(folder_id) = folder_ids_by_path.get(&path_key) else {
+        let Some(folder_id) = maps.folder_ids_by_path.get(&path_key) else {
             continue;
         };
         for sym_id in &folder.linked_documents {
-            let Some(doc_id) = doc_ids_by_sym_id.get(sym_id) else {
+            let Some(doc_id) = maps.doc_ids_by_sym_id.get(sym_id) else {
                 continue;
             };
             // Record the explicit Continuity seed placement in `document_typed_places`
             // so linking a private document (e.g. a contact in Contacts) into a shared
             // folder is authorized by the signed-place guard before wrapping its DEK.
             if let Some(row) =
-                find_document_by_server_id(store.db_mut(), DOCUMENTS_APP_KIND, doc_id)?
+                find_document_by_server_id(clients.store.db_mut(), DOCUMENTS_APP_KIND, doc_id)?
             {
-                let mut chosen = list_document_container_links(store.db_mut(), doc_id)?;
+                let mut chosen = list_document_container_links(clients.store.db_mut(), doc_id)?;
                 if !chosen.iter().any(|id| id == folder_id) {
                     chosen.push(folder_id.clone());
                 }
                 let chosen_refs: Vec<&str> = chosen.iter().map(String::as_str).collect();
-                choose_folders(store.db_mut(), &row.local_id, &chosen_refs)?;
+                choose_folders(clients.store.db_mut(), &row.local_id, &chosen_refs)?;
             }
             let mut ports = tearleads_engine::sync::MutationPorts::new(
-                &mut account.sync.executor,
-                store.db_mut(),
-                client,
+                &mut clients.account.sync.executor,
+                clients.store.db_mut(),
+                clients.client,
                 &crypto,
-                rng,
-                &mut account.sync.held_citations,
+                clients.rng,
+                &mut clients.account.sync.held_citations,
             );
             let outcome = mutate_document_link_set(
                 &mut ports,
                 doc_id,
                 folder_id,
                 DocumentLinkSetOp::Link,
-                now_iso,
+                maps.now_iso,
             )?;
             if outcome.mutated {
                 report.links_created += 1;
@@ -288,33 +293,33 @@ where
                     .iter()
                     .map(String::as_str)
                     .collect();
-                replace_document_container_links(store.db_mut(), doc_id, &link_refs, now_iso)?;
+                replace_document_container_links(
+                    clients.store.db_mut(),
+                    doc_id,
+                    &link_refs,
+                    maps.now_iso,
+                )?;
             }
         }
         if let Some(ref primary_sym) = folder.primary_document
-            && let Some(primary_doc_id) = doc_ids_by_sym_id.get(primary_sym)
+            && let Some(primary_doc_id) = maps.doc_ids_by_sym_id.get(primary_sym)
             && set_folder_primary_document_online(
-                store,
-                client,
-                rng,
-                account,
+                clients.store,
+                clients.client,
+                clients.rng,
+                clients.account,
                 folder_id,
                 primary_doc_id,
-                now_iso,
+                maps.now_iso,
             )?
         {
             report.primary_docs_set += 1;
         }
         apply_folder_links_and_primary_docs_online(
-            store,
-            client,
-            rng,
-            account,
+            clients,
             &folder.folders,
             &format!("{path_key}/"),
-            folder_ids_by_path,
-            doc_ids_by_sym_id,
-            now_iso,
+            maps,
             report,
         )?;
     }

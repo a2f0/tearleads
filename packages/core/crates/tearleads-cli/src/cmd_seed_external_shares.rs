@@ -18,7 +18,8 @@ use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeClock;
 
 use crate::cmd_seed_roster::{
-    load_roster_recipient_checkpoints, prepare_roster_state, with_seed_admin_client,
+    PrepareRosterParams, PreparedRosterState, load_roster_recipient_checkpoints,
+    prepare_roster_state, with_seed_admin_client,
 };
 use crate::cmd_seed_v9::{SeedV9Params, SeedV9Report, rename_organization_profile_online};
 use crate::error::CliError;
@@ -28,7 +29,8 @@ use crate::online_sync_policy::{pin_self_identity, retry_on_stale_user};
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{
-    PersonalAccountContext, refresh_stale_seed_user, resolve_personal_account,
+    PersonalAccountContext, ResolvePersonalAccountParams, refresh_stale_seed_user,
+    resolve_personal_account,
 };
 use crate::trace::{Tracer, TracingHttpPort};
 
@@ -71,9 +73,11 @@ pub(crate) fn provision_external_shares_online<F: HttpPortFactory, I: CliIo>(
                     http_factory,
                     params,
                     asset_source,
-                    share,
-                    share_idx,
-                    owner,
+                    ExternalShareTarget {
+                        share,
+                        share_index: share_idx,
+                        owner,
+                    },
                     tracer,
                     io,
                 )?;
@@ -136,19 +140,49 @@ fn build_owner_user_encryption_target(
         .map_err(|err| CliError::Runtime(err.to_string()))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+struct ExternalShareTarget<'a> {
+    share: &'a SeedExternalShare,
+    share_index: usize,
+    owner: ExternalShareOwnerRef<'a>,
+}
+
+struct PeerExternalShareSession<'a, 'c, F: HttpPortFactory> {
+    store: &'a mut NativeAccountStore,
+    client: &'a mut SyncHttpClient<'c, TracingHttpPort<F::Port>, NativeClock>,
+    auth: &'a tearleads_engine::sync::auth::AuthenticatedSession,
+    rng: &'a mut tearleads_host::clock_rng::NativeRng,
+    derived: &'a DerivedIdentity,
+}
+
+struct PeerFolderSeedClients<'a, 'c, 'a2, H: HttpPort + ?Sized, HA: HttpPort + ?Sized> {
+    store: &'a mut NativeAccountStore,
+    client: &'a mut SyncHttpClient<'c, H, NativeClock>,
+    admin_client: &'a mut AdminHttpClient<'a2, HA, NativeClock>,
+    rng: &'a mut tearleads_host::clock_rng::NativeRng,
+    account: &'a mut PersonalAccountContext,
+    derived: &'a DerivedIdentity,
+}
+
+struct PeerFolderSeedContext<'a> {
+    prepared_roster: &'a PreparedRosterState,
+    peer_org_id: &'a str,
+    params: &'a SeedV9Params<'a>,
+    target: ExternalShareTarget<'a>,
+    owner_member: &'a RegisteredSeedMember,
+    owner_target: &'a UserEncryptionTarget,
+}
+
 fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
     http_factory: &F,
     params: &SeedV9Params<'_>,
     asset_source: &mut FsSeedAssetSource,
-    share: &SeedExternalShare,
-    share_index: usize,
-    owner: ExternalShareOwnerRef<'_>,
+    target: ExternalShareTarget<'_>,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(usize, usize), CliError> {
     let recovery_key =
-        derive_member_recovery_key(&params.derived.keys.signing_secret_key, &share.owner)?;
+        derive_member_recovery_key(&params.derived.keys.signing_secret_key, &target.share.owner)?;
     // Ensure the peer account exists even if not listed in any of the owner's groups.
     let mut registrar = CliMemberRegistrar::new(
         http_factory,
@@ -183,17 +217,17 @@ fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
                 now_ms,
             )?;
             let run_res = run_peer_external_share_session(
-                &mut peer_store,
-                peer_client,
-                peer_auth,
-                peer_rng,
-                &peer_derived,
+                &mut PeerExternalShareSession {
+                    store: &mut peer_store,
+                    client: peer_client,
+                    auth: peer_auth,
+                    rng: peer_rng,
+                    derived: &peer_derived,
+                },
                 http_factory,
                 params,
                 asset_source,
-                share,
-                share_index,
-                owner,
+                target,
                 tracer,
             );
             peer_store.close_now();
@@ -202,49 +236,39 @@ fn provision_one_external_share<F: HttpPortFactory, I: CliIo>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_peer_external_share_session<F: HttpPortFactory>(
-    peer_store: &mut NativeAccountStore,
-    peer_client: &mut SyncHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
-    peer_auth: &tearleads_engine::sync::auth::AuthenticatedSession,
-    peer_rng: &mut tearleads_host::clock_rng::NativeRng,
-    peer_derived: &DerivedIdentity,
+    peer: &mut PeerExternalShareSession<'_, '_, F>,
     http_factory: &F,
     params: &SeedV9Params<'_>,
     asset_source: &mut FsSeedAssetSource,
-    share: &SeedExternalShare,
-    share_index: usize,
-    owner: ExternalShareOwnerRef<'_>,
+    target: ExternalShareTarget<'_>,
     tracer: &Tracer,
 ) -> Result<(usize, usize), CliError> {
     let mut peer_account = resolve_personal_account(
-        peer_store,
-        peer_client,
-        peer_rng,
-        peer_auth,
-        peer_derived,
-        None,
-        "seed",
-        params.now_iso,
+        peer.store,
+        peer.client,
+        peer.rng,
+        ResolvePersonalAccountParams::new(peer.auth, peer.derived, None, "seed", params.now_iso),
         tracer,
     )?;
     let _ = rename_organization_profile_online(
-        peer_store,
-        peer_client,
-        peer_rng,
+        peer.store,
+        peer.client,
+        peer.rng,
         &mut peer_account,
-        &share.organization_name,
+        &target.share.organization_name,
         params.now_iso,
     )?;
 
     let peer_org_id = peer_account.author.organization_id.clone();
+    let peer_derived = peer.derived;
     with_seed_admin_client(
         http_factory,
         params.api_origin,
-        &peer_auth.session,
+        &peer.auth.session,
         tracer,
         |admin_client| {
-            let mut state = (peer_store, peer_client, &mut peer_account);
+            let mut state = (&mut *peer.store, &mut *peer.client, &mut peer_account);
             retry_on_stale_user(
                 &mut state,
                 |(peer_store, peer_client, peer_account)| {
@@ -253,9 +277,11 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
                         peer_client,
                         admin_client,
                         peer_account,
-                        peer_derived,
-                        params.api_origin,
-                        params.now_iso,
+                        PrepareRosterParams {
+                            derived: peer_derived,
+                            api_origin: params.api_origin,
+                            now_iso: params.now_iso,
+                        },
                         tracer,
                     )?;
                     let (owner_member, owner_target) = resolve_live_owner_for_external_share(
@@ -263,25 +289,26 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
                         peer_client,
                         &mut peer_account.sync,
                         &peer_org_id,
-                        owner,
+                        target.owner,
                         params.now_iso,
                     )?;
-                    admit_owner_and_seed_peer_folders::<F>(
-                        peer_store,
-                        peer_client,
+                    let mut clients = PeerFolderSeedClients {
+                        store: peer_store,
+                        client: peer_client,
                         admin_client,
-                        peer_rng,
-                        peer_account,
-                        peer_derived,
-                        &prepared_roster,
-                        &peer_org_id,
+                        rng: peer.rng,
+                        account: peer_account,
+                        derived: peer_derived,
+                    };
+                    let ctx = PeerFolderSeedContext {
+                        prepared_roster: &prepared_roster,
+                        peer_org_id: &peer_org_id,
                         params,
-                        asset_source,
-                        share,
-                        share_index,
-                        &owner_member,
-                        &owner_target,
-                    )
+                        target,
+                        owner_member: &owner_member,
+                        owner_target: &owner_target,
+                    };
+                    admit_owner_and_seed_peer_folders(&mut clients, asset_source, &ctx)
                 },
                 |(peer_store, peer_client, peer_account), stale_uid, _| {
                     tracer.event(&format!(
@@ -302,72 +329,63 @@ fn run_peer_external_share_session<F: HttpPortFactory>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn admit_owner_and_seed_peer_folders<F: HttpPortFactory>(
-    peer_store: &mut NativeAccountStore,
-    peer_client: &mut SyncHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
-    admin_client: &mut AdminHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
-    peer_rng: &mut tearleads_host::clock_rng::NativeRng,
-    peer_account: &mut PersonalAccountContext,
-    peer_derived: &DerivedIdentity,
-    prepared_roster: &crate::cmd_seed_roster::PreparedRosterState,
-    peer_org_id: &str,
-    params: &SeedV9Params<'_>,
+fn admit_owner_and_seed_peer_folders<H: HttpPort + ?Sized, HA: HttpPort + ?Sized>(
+    clients: &mut PeerFolderSeedClients<'_, '_, '_, H, HA>,
     asset_source: &mut FsSeedAssetSource,
-    share: &SeedExternalShare,
-    share_index: usize,
-    owner_member: &RegisteredSeedMember,
-    owner_target: &UserEncryptionTarget,
+    ctx: &PeerFolderSeedContext<'_>,
 ) -> Result<(usize, usize), CliError> {
     let crypto = PureRustBulkCrypto;
-    let mut held_citations = std::mem::take(&mut peer_account.sync.held_citations);
-    let mut known_keks = peer_account.sync.executor.known_container_keks().clone();
-    let mut container_projections = peer_account.container_projections.clone();
-    let trust_scope = peer_account
+    let mut held_citations = std::mem::take(&mut clients.account.sync.held_citations);
+    let mut known_keks = clients.account.sync.executor.known_container_keks().clone();
+    let mut container_projections = clients.account.container_projections.clone();
+    let trust_scope = clients
+        .account
         .sync
         .executor
-        .trust_scope_for_org(Some(peer_org_id));
+        .trust_scope_for_org(Some(ctx.peer_org_id));
     let mutation_ctx = crate::online_sync_keys::mutation_context_for_scope(
-        &peer_account.sync.executor,
+        &clients.account.sync.executor,
         &trust_scope,
-        params.now_iso,
+        ctx.params.now_iso,
     );
 
     let step_res = (|| -> Result<(usize, usize), CliError> {
         {
-            let checkpoints = load_roster_recipient_checkpoints(peer_store.db_mut(), peer_org_id)?;
-            let mut roster_ctx = prepared_roster.as_context(
-                peer_org_id,
-                params.api_origin,
-                peer_account,
-                peer_derived,
+            let checkpoints =
+                load_roster_recipient_checkpoints(clients.store.db_mut(), ctx.peer_org_id)?;
+            let mut roster_ctx = ctx.prepared_roster.as_context(
+                ctx.peer_org_id,
+                ctx.params.api_origin,
+                clients.account,
+                clients.derived,
                 checkpoints,
-                params.now_iso,
+                ctx.params.now_iso,
             );
             let _ = admit_member_to_roster_online(
-                peer_store.db_mut(),
-                peer_client,
-                admin_client,
+                clients.store.db_mut(),
+                clients.client,
+                clients.admin_client,
                 &crypto,
-                peer_rng,
+                clients.rng,
                 &mut held_citations,
                 &mutation_ctx,
                 &mut container_projections,
                 &mut known_keks,
-                owner_member,
+                ctx.owner_member,
                 &mut roster_ctx,
             )?;
         }
 
         let root_projection = container_projections
-            .get(&peer_account.root_id)
+            .get(&clients.account.root_id)
             .cloned()
             .ok_or_else(|| {
                 CliError::Runtime(
                     "Missing peer personal root projection for externalShare.".to_owned(),
                 )
             })?;
-        let epoch1_key = peer_account
+        let epoch1_key = clients
+            .account
             .sync
             .own_epoch1_encryption_secret_key
             .clone()
@@ -377,39 +395,39 @@ fn admit_owner_and_seed_peer_folders<F: HttpPortFactory>(
                 )
             })?;
         let mut peer_input = SeedContinuityOnlineInput {
-            organization_id: peer_org_id,
-            root_id: &peer_account.root_id,
+            organization_id: ctx.peer_org_id,
+            root_id: &clients.account.root_id,
             root_projection,
-            signing_private_key: &peer_derived.keys.signing_secret_key,
+            signing_private_key: &clients.derived.keys.signing_secret_key,
             epoch1_user_encryption_secret_key: epoch1_key.as_slice(),
             mutation_ctx,
             container_projections,
             known_keks,
-            existing_grants: prepared_roster.existing_grants.clone(),
-            reference_date: Some(params.reference_date),
+            existing_grants: ctx.prepared_roster.existing_grants.clone(),
+            reference_date: Some(ctx.params.reference_date),
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
         };
-        let (db, blobs) = peer_store.split_mut();
+        let (db, blobs) = clients.store.split_mut();
         let share_report = seed_external_share_folders_online(
             db,
             blobs,
-            peer_client,
+            clients.client,
             &crypto,
-            peer_rng,
+            clients.rng,
             asset_source,
             &mut held_citations,
-            params.assets,
-            share,
-            share_index,
-            owner_target,
-            params.reference_date,
+            ctx.params.assets,
+            ctx.target.share,
+            ctx.target.share_index,
+            ctx.owner_target,
+            ctx.params.reference_date,
             &mut peer_input,
         )?;
         Ok((share_report.folders_created, share_report.grants_created))
     })();
     drop(trust_scope);
-    peer_account.sync.held_citations = held_citations;
+    clients.account.sync.held_citations = held_citations;
     step_res
 }
 

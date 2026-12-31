@@ -382,19 +382,23 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                     store.db_mut(),
                     client,
                     &crypto,
-                    derived,
-                    &auth.session.user_id,
-                    scope.owner_org_id,
-                    member_peer_id,
-                    &now_iso,
+                    crate::online_sync_keys::BootstrapSessionParams::new(
+                        derived,
+                        &auth.session.user_id,
+                        scope.owner_org_id,
+                        member_peer_id,
+                        &now_iso,
+                    ),
                 )?;
                 let _ = session.resolve_signer_key(
                     store.db_mut(),
                     client,
-                    scope.owner_org_id,
-                    scope.owner_user_id,
-                    &format!("signing-key:{}", scope.owner_signing_fp),
-                    scope.owner_signing_fp,
+                    crate::online_sync_keys::SignerKeyQuery::new(
+                        scope.owner_org_id,
+                        scope.owner_user_id,
+                        &format!("signing-key:{}", scope.owner_signing_fp),
+                        scope.owner_signing_fp,
+                    ),
                     &now_iso,
                 )?;
                 sync_principal_and_unwrap(

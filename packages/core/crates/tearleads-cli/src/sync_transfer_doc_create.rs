@@ -46,19 +46,24 @@ use crate::sync_transfer::{PersonalAccountContext, extract_path_refs_and_hashes}
 use crate::sync_transfer_folders::derive_restore_document_id;
 use crate::trace::Tracer;
 
-/// Creates each document in `documents` sequentially via `POST /documents`
+/// Parameters for [`create_restored_documents`].
+#[derive(Clone, Copy)]
+pub(crate) struct RestoreDocumentsParams<'a> {
+    pub(crate) documents: &'a [RestoreDocumentSpec],
+    pub(crate) noun: &'a str,
+    pub(crate) restore_folder_id: &'a str,
+    pub(crate) scope: &'a str,
+    pub(crate) now_iso: &'a str,
+}
+
+/// Creates each document in `params.documents` sequentially via `POST /documents`
 /// with an inline `initialSync` encrypted Loro seed update.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_restored_documents<H, K, R>(
     account: &PersonalAccountContext,
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    documents: &[RestoreDocumentSpec],
-    noun: &str,
-    restore_folder_id: &str,
-    scope: &str,
-    now_iso: &str,
+    params: &RestoreDocumentsParams<'_>,
     tracer: &Tracer,
 ) -> Result<usize, CliError>
 where
@@ -66,19 +71,18 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let total = documents.len();
-    let crypto = PureRustBulkCrypto;
+    let total = params.documents.len();
     let mut created = 0_usize;
-    for spec in documents {
+    for spec in params.documents {
         let ordinal = created + 1;
         let doc_id = derive_restore_document_id(
             &account.author.signer_secret_key,
-            scope,
-            restore_folder_id,
+            params.scope,
+            params.restore_folder_id,
             ordinal,
             &spec.source_id,
         )?;
-        let label = format!("{noun} {ordinal} of {total}");
+        let label = format!("{} {ordinal} of {total}", params.noun);
         tracer.span(&format!("create {label}"), || {
             let projection = account
                 .container_projections
@@ -91,19 +95,27 @@ where
             create_single_seeded_document(
                 store.db_mut(),
                 client,
-                crypto,
                 rng,
                 &account.author,
-                projection,
-                &doc_id,
-                spec,
-                now_iso,
+                &SeededDocumentInput {
+                    container_projection: projection,
+                    document_id: &doc_id,
+                    spec,
+                    now_iso: params.now_iso,
+                },
             )
             .map_err(|err| CliError::Runtime(format!("Could not restore {label}: {err}")))
         })?;
         created = ordinal;
     }
     Ok(created)
+}
+
+struct SeededDocumentInput<'a> {
+    container_projection: &'a Value,
+    document_id: &'a str,
+    spec: &'a RestoreDocumentSpec,
+    now_iso: &'a str,
 }
 
 struct SignedDocCreateArtifacts {
@@ -133,17 +145,12 @@ struct WrappedDekArtifacts {
     target_hash: String,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn create_single_seeded_document<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
     rng: &mut R,
     author: &ContainerMutationAuthor,
-    container_projection: &Value,
-    document_id: &str,
-    spec: &RestoreDocumentSpec,
-    now_iso: &str,
+    input: &SeededDocumentInput<'_>,
 ) -> Result<(), CliError>
 where
     S: StoragePort + ?Sized,
@@ -151,17 +158,23 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let loro_bytes = build_validated_seed_loro(rng, &author.signer_user_id, spec, now_iso)?;
-    let plan =
-        build_signed_document_create_plan(rng, author, container_projection, document_id, now_iso)?;
-    let (seed_update_id, outgoing_wire) = encrypt_and_sign_seed_update(
-        crypto,
+    let loro_bytes =
+        build_validated_seed_loro(rng, &author.signer_user_id, input.spec, input.now_iso)?;
+    let plan = build_signed_document_create_plan(
         rng,
         author,
-        document_id,
+        input.container_projection,
+        input.document_id,
+        input.now_iso,
+    )?;
+    let (seed_update_id, outgoing_wire) = encrypt_and_sign_seed_update(
+        PureRustBulkCrypto,
+        rng,
+        author,
+        input.document_id,
         &plan,
         &loro_bytes,
-        now_iso,
+        input.now_iso,
     )?;
     let mut request_body = plan.request_base;
     if let Some(obj) = request_body.as_object_mut() {
@@ -183,7 +196,7 @@ where
         client,
         &request_body,
         &DocumentCreatePlanExpectation {
-            expected_document_id: document_id,
+            expected_document_id: input.document_id,
             expected_content_key_epoch: 1,
             expected_bundle_digest: &plan.bundle_digest,
             expected_event_hash: &plan.event_hash,

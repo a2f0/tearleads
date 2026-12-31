@@ -57,6 +57,61 @@ pub(crate) fn mutation_context_for_scope<'a>(
     }
 }
 
+/// Parameters for [`CliSyncSession::bootstrap`].
+#[derive(Clone, Copy)]
+pub(crate) struct BootstrapSessionParams<'a> {
+    pub(crate) derived: &'a DerivedIdentity,
+    pub(crate) own_user_id: &'a str,
+    pub(crate) organization_id: &'a str,
+    pub(crate) own_peer_id: u64,
+    pub(crate) now_iso: &'a str,
+}
+
+impl<'a> BootstrapSessionParams<'a> {
+    #[must_use]
+    pub(crate) const fn new(
+        derived: &'a DerivedIdentity,
+        own_user_id: &'a str,
+        organization_id: &'a str,
+        own_peer_id: u64,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            derived,
+            own_user_id,
+            organization_id,
+            own_peer_id,
+            now_iso,
+        }
+    }
+}
+
+/// Signer coordinates for [`CliSyncSession::resolve_signer_key`].
+#[derive(Clone, Copy)]
+pub(crate) struct SignerKeyQuery<'a> {
+    pub(crate) organization_id: &'a str,
+    pub(crate) user_id: &'a str,
+    pub(crate) device_id: &'a str,
+    pub(crate) key_fp: &'a str,
+}
+
+impl<'a> SignerKeyQuery<'a> {
+    #[must_use]
+    pub(crate) const fn new(
+        organization_id: &'a str,
+        user_id: &'a str,
+        device_id: &'a str,
+        key_fp: &'a str,
+    ) -> Self {
+        Self {
+            organization_id,
+            user_id,
+            device_id,
+            key_fp,
+        }
+    }
+}
+
 /// Verified CLI sync session backed by the shared [`DefaultSyncLaneExecutor`].
 pub(crate) struct CliSyncSession {
     pub(crate) executor: DefaultSyncLaneExecutor,
@@ -112,16 +167,11 @@ impl CliSyncSession {
     /// Pins the authenticated user's root keys, verifies their device chain,
     /// recovers every user key epoch (`1..=head`) via the root recovery envelope,
     /// and initializes [`DefaultSyncLaneExecutor`].
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bootstrap<S, H, K, C>(
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,
         crypto: &C,
-        derived: &DerivedIdentity,
-        own_user_id: &str,
-        organization_id: &str,
-        own_peer_id: u64,
-        now_iso: &str,
+        params: BootstrapSessionParams<'_>,
     ) -> Result<Self, CliError>
     where
         S: StoragePort + ?Sized,
@@ -129,6 +179,13 @@ impl CliSyncSession {
         K: ClockPort + ?Sized,
         C: BulkCryptoPort + ?Sized,
     {
+        let BootstrapSessionParams {
+            derived,
+            own_user_id,
+            organization_id,
+            own_peer_id,
+            now_iso,
+        } = params;
         let root_enc_fp =
             pin_self_identity(storage, client.api_origin(), own_user_id, derived, now_iso)?;
         let synced = sync_own_device_chain(storage, client, derived, own_user_id, now_iso)?;
@@ -365,15 +422,11 @@ impl CliSyncSession {
 
     /// Resolves a signer's ML-DSA-87 public key for `organization_id` strictly
     /// through pinned root identities and verified device chains.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_signer_key<S, H, K>(
         &mut self,
         storage: &mut S,
         client: &mut SyncHttpClient<'_, H, K>,
-        organization_id: &str,
-        user_id: &str,
-        device_id: &str,
-        key_fp: &str,
+        query: SignerKeyQuery<'_>,
         now_iso: &str,
     ) -> Result<Vec<u8>, CliError>
     where
@@ -381,6 +434,12 @@ impl CliSyncSession {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
+        let SignerKeyQuery {
+            organization_id,
+            user_id,
+            device_id,
+            key_fp,
+        } = query;
         if let Some(pk) = self.lookup_cached_signer(organization_id, user_id, device_id, key_fp) {
             return Ok(pk);
         }

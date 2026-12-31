@@ -25,14 +25,16 @@ use crate::cmd_seed_external_shares::{
     ExternalShareOwnerRef, resolve_live_owner_for_external_share,
 };
 use crate::cmd_seed_roster::{
-    load_roster_recipient_checkpoints, prepare_roster_state, with_seed_admin_client,
+    PrepareRosterParams, load_roster_recipient_checkpoints, prepare_roster_state,
+    with_seed_admin_client,
 };
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_policy::retry_on_stale_user;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{
-    PersonalAccountContext, refresh_stale_seed_user, resolve_personal_account,
+    PersonalAccountContext, ResolvePersonalAccountParams, refresh_stale_seed_user,
+    resolve_personal_account,
 };
 use crate::trace::Tracer;
 use crate::trace_http::TracingHttpPort;
@@ -73,19 +75,30 @@ pub(crate) fn resolve_skipped_remote_target(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Parameters for [`seed_remote_refusal_fixtures`].
+#[derive(Clone, Copy)]
+pub(crate) struct RemoteRefusalFixturesParams<'a> {
+    pub(crate) target_env: TargetName,
+    pub(crate) api_origin: &'a str,
+    pub(crate) derived: &'a DerivedIdentity,
+    pub(crate) accept_terms: bool,
+    pub(crate) now_iso: &'a str,
+    pub(crate) tracer: &'a Tracer,
+}
+
+struct CollaboratorIdentity<'a> {
+    auth: &'a tearleads_engine::sync::auth::AuthenticatedSession,
+    derived: &'a DerivedIdentity,
+    member: &'a RegisteredSeedMember,
+}
+
 pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
     rng: &mut NativeRng,
     http_factory: &F,
-    target_env: TargetName,
-    api_origin: &str,
     account: &mut PersonalAccountContext,
-    derived: &DerivedIdentity,
-    accept_terms: bool,
-    now_iso: &str,
-    tracer: &Tracer,
+    params: &RemoteRefusalFixturesParams<'_>,
     inner_io: &mut I,
 ) -> Result<RefusalsSeedTarget, CliError> {
     let org_id = account.author.organization_id.clone();
@@ -121,7 +134,7 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 .get(&trash_id)
                 .cloned()
                 .unwrap_or_else(|| trash_projection.clone());
-            tracer.span("seed remote sync refusals", || {
+            params.tracer.span("seed remote sync refusals", || {
                 let mut held_citations = std::mem::take(&mut account.sync.held_citations);
                 let trust_scope = account.sync.executor.trust_scope_for_org(Some(&org_id));
                 let res = seed_sync_refusals_owner_remote(
@@ -135,12 +148,12 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                         root_id: &root_id,
                         root_projection: current_root_proj,
                         trash_projection: current_trash_proj,
-                        signing_private_key: &derived.keys.signing_secret_key,
+                        signing_private_key: &params.derived.keys.signing_secret_key,
                         guide_text: None,
                         mutation_ctx: crate::online_sync_keys::mutation_context_for_scope(
                             &account.sync.executor,
                             &trust_scope,
-                            now_iso,
+                            params.now_iso,
                         ),
                         known_keks,
                     },
@@ -152,10 +165,18 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
             })
         },
         |(store, client, account), stale_uid, attempt| {
-            tracer.event(&format!(
+            params.tracer.event(&format!(
                 "refreshing stale device state for user {stale_uid} during owner refusal seed (attempt {attempt})"
             ));
-            refresh_stale_seed_user(store, client, account, derived, stale_uid, false, now_iso)
+            refresh_stale_seed_user(
+                store,
+                client,
+                account,
+                params.derived,
+                stale_uid,
+                false,
+                params.now_iso,
+            )
         },
     )?;
     let (_, _, account) = owner_state;
@@ -164,18 +185,9 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
         user_id: &account.author.signer_user_id,
         organization_id: &org_id,
         device_id: &account.author.signer_device_id,
-        derived,
+        derived: params.derived,
     };
-    seed_collaborator_share(
-        http_factory,
-        target_env,
-        api_origin,
-        owner,
-        accept_terms,
-        now_iso,
-        tracer,
-        inner_io,
-    )?;
+    seed_collaborator_share(http_factory, owner, params, inner_io)?;
 
     Ok(RefusalsSeedTarget {
         organization_id: org_id,
@@ -185,22 +197,23 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
     http_factory: &F,
-    target: TargetName,
-    api_origin: &str,
     owner: ExternalShareOwnerRef<'_>,
-    accept_terms: bool,
-    now_iso: &str,
-    tracer: &Tracer,
+    params: &RemoteRefusalFixturesParams<'_>,
     io: &mut I,
 ) -> Result<(), CliError> {
     let collab_recovery_key =
         derive_collaborator_recovery_key(&owner.derived.keys.signing_secret_key)?;
     let collab_member = {
-        let mut registrar =
-            CliMemberRegistrar::new(http_factory, target, api_origin, accept_terms, tracer, io);
+        let mut registrar = CliMemberRegistrar::new(
+            http_factory,
+            params.target_env,
+            params.api_origin,
+            params.accept_terms,
+            params.tracer,
+            io,
+        );
         match registrar.ensure_registered(&collab_recovery_key) {
             Ok(m) => m,
             Err(err) => return Err(registrar.take_deferred_error().unwrap_or(err)),
@@ -212,14 +225,14 @@ fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
 
     with_factory_session(
         http_factory,
-        api_origin,
+        params.api_origin,
         &collab_derived,
         Some(&collab_member.user_id),
-        tracer,
+        params.tracer,
         io,
         |collab_client, collab_auth, rng, _io| {
             let mut collab_store = NativeAccountStore::open_ephemeral(
-                target,
+                params.target_env,
                 &collab_derived.signing_fingerprint,
                 now_ms,
             )?;
@@ -227,14 +240,14 @@ fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
                 http_factory,
                 &mut collab_store,
                 collab_client,
-                collab_auth,
                 rng,
-                api_origin,
                 owner,
-                &collab_derived,
-                &collab_member,
-                now_iso,
-                tracer,
+                &CollaboratorIdentity {
+                    auth: collab_auth,
+                    derived: &collab_derived,
+                    member: &collab_member,
+                },
+                params,
             );
             collab_store.close_now();
             res
@@ -242,19 +255,14 @@ fn seed_collaborator_share<F: HttpPortFactory, I: CliIo>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_collaborator_admit_and_share<F, H, R>(
     http_factory: &F,
     collab_store: &mut NativeAccountStore,
     collab_client: &mut SyncHttpClient<'_, H, NativeClock>,
-    collab_auth: &tearleads_engine::sync::auth::AuthenticatedSession,
     rng: &mut R,
-    api_origin: &str,
     owner: ExternalShareOwnerRef<'_>,
-    collab_derived: &DerivedIdentity,
-    collab_member: &RegisteredSeedMember,
-    now_iso: &str,
-    tracer: &Tracer,
+    collab: &CollaboratorIdentity<'_>,
+    params: &RemoteRefusalFixturesParams<'_>,
 ) -> Result<(), CliError>
 where
     F: HttpPortFactory,
@@ -265,19 +273,21 @@ where
         collab_store,
         collab_client,
         rng,
-        collab_auth,
-        collab_derived,
-        None,
-        "seed-sync-refusals",
-        now_iso,
-        tracer,
+        ResolvePersonalAccountParams::new(
+            collab.auth,
+            collab.derived,
+            None,
+            "seed-sync-refusals",
+            params.now_iso,
+        ),
+        params.tracer,
     )?;
     let collab_org_id = collab_account.author.organization_id.clone();
     with_seed_admin_client(
         http_factory,
-        api_origin,
-        &collab_auth.session,
-        tracer,
+        params.api_origin,
+        &collab.auth.session,
+        params.tracer,
         |admin_client| {
             let mut state = (collab_store, collab_client, &mut collab_account);
             retry_on_stale_user(
@@ -288,10 +298,12 @@ where
                         collab_client,
                         admin_client,
                         collab_account,
-                        collab_derived,
-                        api_origin,
-                        now_iso,
-                        tracer,
+                        PrepareRosterParams {
+                            derived: collab.derived,
+                            api_origin: params.api_origin,
+                            now_iso: params.now_iso,
+                        },
+                        params.tracer,
                     )?;
                     let (owner_member, owner_target) = resolve_live_owner_for_external_share(
                         collab_store.db_mut(),
@@ -299,19 +311,19 @@ where
                         &mut collab_account.sync,
                         &collab_org_id,
                         owner,
-                        now_iso,
+                        params.now_iso,
                     )?;
                     let attempt_ctx = CollaboratorRefusalAttempt {
                         prepared_roster: &prepared_roster,
                         collab_org_id: &collab_org_id,
-                        api_origin,
+                        api_origin: params.api_origin,
                         owner,
                         owner_member: &owner_member,
                         owner_target: &owner_target,
-                        collab_derived,
-                        collab_member,
-                        now_iso,
-                        tracer,
+                        collab_derived: collab.derived,
+                        collab_member: collab.member,
+                        now_iso: params.now_iso,
+                        tracer: params.tracer,
                     };
                     admit_and_seed_collaborator_once(
                         collab_store,
@@ -323,17 +335,17 @@ where
                     )
                 },
                 |(collab_store, collab_client, collab_account), stale_uid, attempt| {
-                    tracer.event(&format!(
+                    params.tracer.event(&format!(
                         "refreshing stale device state for user {stale_uid} during refusal share (attempt {attempt})"
                     ));
                     refresh_stale_seed_user(
                         collab_store,
                         collab_client,
                         collab_account,
-                        collab_derived,
+                        collab.derived,
                         stale_uid,
                         true,
-                        now_iso,
+                        params.now_iso,
                     )
                 },
             )

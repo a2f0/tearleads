@@ -87,11 +87,14 @@ fn poisoned_sibling_batch_retries_primary_in_isolation() -> Result<(), CliError>
     let clock = NativeClock;
     let mut rng = NativeRng;
     let mut client = make_authed_client(&mut http, &clock);
-    let out = session.sync_containers_and_metadata_with_refusals(
+    let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
         store.db_mut(),
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
+    );
+    let out = session.sync_containers_and_metadata_with_refusals(
+        &mut ports,
         &containers,
         NOW,
         None,
@@ -135,15 +138,21 @@ fn drain_pull_refusal_does_not_retry_committed_projection() -> Result<(), CliErr
     let mut rng = NativeRng;
     let err = {
         let mut client = make_authed_client(&mut http, &clock);
+        let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
+            store.db_mut(),
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+        );
         session
             .sync_doc_with_optional_isolation(
-                store.db_mut(),
-                &mut client,
-                &PureRustBulkCrypto,
-                &mut rng,
-                "container-metadata",
-                CTR_ROOT,
-                &root.meta_doc_id,
+                &mut ports,
+                tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
+                    "container-metadata",
+                    CTR_ROOT,
+                    &root.meta_doc_id,
+                    NOW,
+                ),
                 DocumentSyncPrefetchOptions {
                     extra_prefetch_doc_ids: Vec::new(),
                     extra_prefetch_meta_containers: vec![(
@@ -152,7 +161,6 @@ fn drain_pull_refusal_does_not_retry_committed_projection() -> Result<(), CliErr
                     )],
                     pull_only: true,
                 },
-                NOW,
                 true,
             )
             .err()
@@ -253,14 +261,20 @@ fn sibling_warmup_failure_after_peer_commit_retries_primary_alone() -> Result<()
     let epoch_before = session.executor.trust_commit_epoch();
     let res = {
         let mut client = make_authed_client(&mut http, &clock);
-        session.sync_doc_with_optional_isolation(
+        let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
             store.db_mut(),
             &mut client,
             &PureRustBulkCrypto,
             &mut rng,
-            "container-metadata",
-            CTR_ROOT,
-            &root.meta_doc_id,
+        );
+        session.sync_doc_with_optional_isolation(
+            &mut ports,
+            tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
+                "container-metadata",
+                CTR_ROOT,
+                &root.meta_doc_id,
+                NOW,
+            ),
             DocumentSyncPrefetchOptions {
                 extra_prefetch_doc_ids: Vec::new(),
                 extra_prefetch_meta_containers: vec![
@@ -269,7 +283,6 @@ fn sibling_warmup_failure_after_peer_commit_retries_primary_alone() -> Result<()
                 ],
                 pull_only: true,
             },
-            NOW,
             true,
         )
     };
@@ -335,11 +348,14 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
     ]);
     let unsettled_out = {
         let mut client = make_authed_client(&mut http_unsettled, &clock);
-        session.sync_containers_and_metadata_with_refusals(
+        let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
             store.db_mut(),
             &mut client,
             &PureRustBulkCrypto,
             &mut rng,
+        );
+        session.sync_containers_and_metadata_with_refusals(
+            &mut ports,
             std::slice::from_ref(&ctr),
             NOW,
             None,
@@ -359,11 +375,14 @@ fn container_metadata_sync_handles_unsettled_and_reversed_deletion_checks() -> R
     ]);
     let reversed_out = {
         let mut client = make_authed_client(&mut http_reversed, &clock);
-        session.sync_containers_and_metadata_with_refusals(
+        let mut ports = crate::online_sync_lanes::CliSyncPorts::new(
             store.db_mut(),
             &mut client,
             &PureRustBulkCrypto,
             &mut rng,
+        );
+        session.sync_containers_and_metadata_with_refusals(
+            &mut ports,
             std::slice::from_ref(&ctr),
             NOW,
             None,

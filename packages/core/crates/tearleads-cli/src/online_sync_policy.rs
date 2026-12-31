@@ -412,6 +412,38 @@ pub(crate) fn new_seed_admin_client_with_manifest<
     Ok(admin_client)
 }
 
+pub(crate) fn with_seed_admin_client<F, T, W>(
+    http_factory: &F,
+    api_origin: &str,
+    auth_session: &tearleads_engine::sync::http::SessionContext,
+    tracer: &crate::trace::Tracer,
+    work: W,
+) -> Result<T, CliError>
+where
+    F: crate::io_ctx::HttpPortFactory,
+    W: FnOnce(
+        &mut tearleads_engine::admin::http::AdminHttpClient<
+            '_,
+            crate::trace::TracingHttpPort<F::Port>,
+            tearleads_host::clock_rng::NativeClock,
+        >,
+    ) -> Result<T, CliError>,
+{
+    let admin_clock = tearleads_host::clock_rng::NativeClock;
+    let raw_admin_http = http_factory.create(api_origin)?;
+    let mut admin_http =
+        crate::trace::TracingHttpPort::new(raw_admin_http, api_origin, tracer.clone());
+    let mut admin_client = new_seed_admin_client_with_manifest(
+        api_origin,
+        &mut admin_http,
+        &admin_clock,
+        auth_session,
+        tracer,
+        crate::io_ctx::load_env_transparency_manifest()?,
+    )?;
+    work(&mut admin_client)
+}
+
 /// Retries `step` up to [`crate::sync_transfer::MAX_STALE_USER_RETRIES`] times
 /// when it fails with `RecipientBehind(User(uid))`, invoking `on_stale` to
 /// refresh the stale user's verified device chain before the next attempt.

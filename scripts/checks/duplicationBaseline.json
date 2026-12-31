@@ -129,7 +129,7 @@
     "packages/client-sdk/src/engine-workflows/org": 268,
     "packages/client-sdk/src/sqlite/engine-worker": 1156,
     "packages/core/crates/tearleads-bench/src": 115,
-    "packages/core/crates/tearleads-cli/src": 2093,
+    "packages/core/crates/tearleads-cli/src": 2086,
     "packages/core/crates/tearleads-cli/src/keepass": 159,
     "packages/core/crates/tearleads-cli/src/provenance": 451,
     "packages/core/crates/tearleads-client/src": 119,

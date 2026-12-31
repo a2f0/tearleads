@@ -713,11 +713,13 @@ mod concurrent_pairing_tests {
                 owner_store.db_mut(),
                 &mut client,
                 &crypto,
-                &fx.owner_derived,
-                USER_ID,
-                ORG_PERSONAL,
-                101,
-                NOW,
+                crate::online_sync_keys::BootstrapSessionParams::new(
+                    &fx.owner_derived,
+                    USER_ID,
+                    ORG_PERSONAL,
+                    101,
+                    NOW,
+                ),
             )
             .unwrap()
         };
