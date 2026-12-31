@@ -52,7 +52,7 @@ has a dishonest one, checks safety only, and explores 74,614 generated and
 ## Negative controls
 
 Each control flips one constant in
-[`protocolSignedContainerDeletionNegativeControls.ts`](../../../scripts/protocol/protocolSignedContainerDeletionNegativeControls.ts):
+[`protocolSignedContainerDeletionNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolSignedContainerDeletionNegativeControls.ts):
 
 - `RequireProof = FALSE` violates `LeftOutOnlyByAnAdmin`. This was the rule
   before the client demanded a proof.

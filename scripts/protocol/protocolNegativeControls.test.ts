@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { moduleDeclaresToken } from "./lintFormalAbstractionMaps";
-import { modelNegativeControls } from "./protocolNegativeControlConfig";
+import { modelNegativeControls } from "./negative-controls/protocolNegativeControlConfig";
 import {
   NEGATIVE_CONTROLS,
   parseConfig,

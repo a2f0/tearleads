@@ -69,7 +69,7 @@ action exists so that dropping the guard is checkable.
 
 The positive configuration explores three heads, three operations and two hints.
 Twelve negative controls in
-[`scripts/protocol/protocolHistoryNegativeControls.ts`](../../../scripts/protocol/protocolHistoryNegativeControls.ts)
+[`scripts/protocol/negative-controls/protocolHistoryNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolHistoryNegativeControls.ts)
 disable one guard each:
 
 - `DiscoverEachOperation = FALSE` (with hints disabled) violates

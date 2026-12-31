@@ -97,7 +97,7 @@ explores 8,176 generated and 1,638 distinct states.
 ## Negative controls
 
 Each control flips one constant in
-[`protocolDirectGrantKeyCurrencyNegativeControls.ts`](../../../scripts/protocol/protocolDirectGrantKeyCurrencyNegativeControls.ts).
+[`protocolDirectGrantKeyCurrencyNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolDirectGrantKeyCurrencyNegativeControls.ts).
 The first two are the state from before
 [#4262](https://github.com/a2f0/tearleads/issues/4262):
 

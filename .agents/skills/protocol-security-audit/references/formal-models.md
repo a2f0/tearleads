@@ -35,7 +35,7 @@ projections.
 Defects that earlier audits found, worth checking on every model:
 
 - A negative control named in `formal/tla/models.md` or a model `.md` but missing
-  from every `scripts/protocol/*NegativeControls.ts` registry.
+  from every `scripts/protocol/**/*NegativeControls.ts` registry.
 - A module with no registered negative control at all.
 - Invariants that restate an action's own guard, or hold by `TypeOK`, so they
   cannot fail.

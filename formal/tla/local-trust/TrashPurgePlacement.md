@@ -64,7 +64,7 @@ after the HTTP purge request is already in flight is outside that window.
 ## Negative controls
 
 Eight negative controls in
-[`protocolTrashPurgePlacementNegativeControls.ts`](../../../scripts/protocol/protocolTrashPurgePlacementNegativeControls.ts)
+[`protocolTrashPurgePlacementNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolTrashPurgePlacementNegativeControls.ts)
 disable one or both guards and check that TLC reports the exact expected
 violation:
 

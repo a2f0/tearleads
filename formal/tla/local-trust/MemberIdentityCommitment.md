@@ -48,7 +48,7 @@ same member. The fixed `MembershipRoot` makes explicit that the identity is
 committed through the projection, not by expanding the membership set or
 changing envelope semantics.
 
-The [negative-control registry](../../../scripts/protocol/protocolMemberIdentityNegativeControls.ts)
+The [negative-control registry](../../../scripts/protocol/negative-controls/protocolMemberIdentityNegativeControls.ts)
 contains three independent controls:
 
 - `identity-bundle-only-binds-kem`: drop the other tuple components;

@@ -93,7 +93,7 @@ The depths are state-graph depths, not identity-recursion limits.
 
 ## Negative controls
 
-The [registered controls](../../../scripts/protocol/protocolMemberIdentityNegativeControls.ts)
+The [registered controls](../../../scripts/protocol/negative-controls/protocolMemberIdentityNegativeControls.ts)
 remove one rule at a time. Pin comparison, historical authorization, interval
 selection, and historical-time cutoff each must violate
 `AdmissionHasRootedIdentity`. Disabling the visited set must violate

@@ -18,13 +18,13 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { checkRoot } from "../lib/checkRoot";
 import { runFailFastPool } from "./failFastPool";
+import type { NegativeControl } from "./negative-controls/protocolNegativeControlTypes";
 import {
   NEGATIVE_CONTROLS,
   parseConfig,
   renderNegativeControlConfig,
   violationPattern,
 } from "./protocolNegativeControls";
-import type { NegativeControl } from "./protocolNegativeControlTypes";
 import {
   CONTROL_DURATIONS_PATH,
   longestFirst,

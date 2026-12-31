@@ -62,7 +62,7 @@ two single-folder members (`alice` and `bob`):
 ## Negative controls
 
 Five registered negative controls in
-[`scripts/protocol/protocolDocumentKeyringNegativeControls.ts`](../../../scripts/protocol/protocolDocumentKeyringNegativeControls.ts)
+[`scripts/protocol/negative-controls/protocolDocumentKeyringNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolDocumentKeyringNegativeControls.ts)
 each disable one single rule and require TLC to report the named violation:
 
 - `document-keyring-unchecked-commitment` (`CheckCommitment = FALSE` on

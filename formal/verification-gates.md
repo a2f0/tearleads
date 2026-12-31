@@ -31,7 +31,7 @@ membership.
 | Heads, independent checkpoints, lag, and revocation | [`NoBrickedDevice.tla`](tla/container-keying/NoBrickedDevice.tla): `AdvanceAuthority`, `RevokeLateSigner`, `CommitDependent`, and per-device `checkpoint` / `authorityCheckpoint` |
 | Refuse forks, rollback, regressing citations, and authority below a citation | `HeldChainNeverContradictsCheckpoint`, `CheckpointsAreMonotone`, `HeldCitationsNeverRegress`, `HeldAuthorityCoversHeldCitation`; adversary configuration and matching negative controls |
 | Progress without another device's cache or write | `DeviceEventuallyCurrent` (reads) and `DeviceEventuallyWrites` (the device's own `DeviceWrite`, accepted only at the current heads) with weak fairness only on each device's `HonestSync` and `DeviceWrite`; no fairness on server-side writes |
-| Stale-head and stale-chain currency rules break liveness | `no-brick-stale-head-citation` and `no-brick-stale-chain-citation` in the [negative-control registry](../scripts/protocol/protocolNoBrickNegativeControls.ts) require the temporal violation of `DeviceEventuallyCurrent`; `no-brick-writer-waits-for-fresh-dependent` requires that of `DeviceEventuallyWrites` |
+| Stale-head and stale-chain currency rules break liveness | `no-brick-stale-head-citation` and `no-brick-stale-chain-citation` in the [negative-control registry](../scripts/protocol/negative-controls/protocolNoBrickNegativeControls.ts) require the temporal violation of `DeviceEventuallyCurrent`; `no-brick-writer-waits-for-fresh-dependent` requires that of `DeviceEventuallyWrites` |
 | Implementation-to-model projection | [Projection runner](../scripts/protocol/checkNoBrickProjection.ts): four scenario tests record six traces, covering container ancestor citations, group membership, historical policy, and principal-policy citations; six deliberately corrupted projections must fail |
 | Registration and checked mapping | Both configurations in [protocol-models.txt](./tla/protocol-models.txt); mapping registered in [formalAbstractionMapRegistry.ts](../scripts/protocol/formalAbstractionMapRegistry.ts) |
 
@@ -140,7 +140,7 @@ remain usable; conflicts, missing evidence, cycles, and forward trust refuse.
 
 Both models and the admission model's deeper configuration are registered in
 [protocol-models.txt](./tla/protocol-models.txt). Thirteen
-[negative controls](../scripts/protocol/protocolMemberIdentityNegativeControls.ts)
+[negative controls](../scripts/protocol/negative-controls/protocolMemberIdentityNegativeControls.ts)
 exercise commitment, transition, pin, authorization, interval, cycle, and work
 bounds, plus over-strict current-signer and always-refusing faults. Admission
 progress checks the finite positive family under fair local work, not network
