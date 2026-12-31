@@ -159,7 +159,15 @@ impl Link {
             &mut HeldProjectionCitations::default(),
         );
         let result = if let Some(intent) = intent {
-            replay_document_placement_intent(exec, db, client, crypto, rng, held, intent, NOW)
+            let mut ports = crate::sync::MutationPorts {
+                exec,
+                storage: db,
+                client,
+                crypto,
+                rng,
+                held,
+            };
+            replay_document_placement_intent(&mut ports, intent, NOW)
         } else {
             let link = DocumentLinkSetOp::Link;
             mutate_document_link_set(

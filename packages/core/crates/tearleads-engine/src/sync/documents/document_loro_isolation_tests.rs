@@ -219,9 +219,11 @@ pub(in crate::sync) fn open_win(
 ) -> bool {
     open_loro_window(
         db,
-        APP,
-        lid,
-        DOC_ID,
+        crate::sync::documents::document_loro_isolation::LoroDocScope::new(
+            APP,
+            lid,
+            crate::sync::ids::DocumentId::new(DOC_ID),
+        ),
         s,
         kind,
         uids,

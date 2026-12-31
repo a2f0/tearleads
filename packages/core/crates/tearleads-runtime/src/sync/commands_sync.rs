@@ -3,7 +3,6 @@
 use serde_json::Value;
 use tearleads_client::ports::PortError;
 
-use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::{SyncHostDeps, WasmEngineState};
 use crate::sync::sync_effects::{
@@ -24,26 +23,6 @@ fn split_sync(
     state: &mut WasmEngineState,
 ) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), (&'static str, String)> {
     state.split_sync_mut()
-}
-
-pub(crate) fn cmd_sync_request_crawl<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
-    let container_id = opt_str(params, "containerId")?.map(str::to_owned);
-    let reset_backoff = opt_bool(params, "resetBackoff", false)?;
-    let retry_item_id = opt_str(params, "retryItemId")?;
-    let rt = crate::sync::proto_sync::request_crawl_core(
-        host,
-        state,
-        parent_id,
-        container_id,
-        reset_backoff,
-        retry_item_id,
-    )?;
-    Ok(rt.status_json(&[]))
 }
 
 pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
@@ -81,37 +60,4 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
         state.primary_doc_cache.clear();
     }
     Ok(status)
-}
-
-pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let request_id = req_u64(params, "requestId")?;
-    let message = req_str(params, "message")?.to_owned();
-    let err =
-        crate::cmd_errors::host_http_error(message, opt_bool(params, "responseRejected", false)?);
-    let (runtime, mut sync_deps) = split_sync(state)?;
-    let (effects, workflow) = runtime.deliver_http(host, &mut sync_deps, request_id, Err(err));
-    Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
-}
-
-pub(crate) fn cmd_sync_set_online<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let online = params
-        .get("online")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                "missing required boolean field 'online'".to_owned(),
-            )
-        })?;
-    let (runtime, mut sync_deps) = split_sync(state)?;
-    let (effects, workflow) = runtime.set_online(host, &mut sync_deps, online);
-    Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
 }

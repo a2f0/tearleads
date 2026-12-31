@@ -7,8 +7,6 @@ use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_loro_isolation::claim_foreign_loro_windows_for_exec;
-use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
 use crate::sync::documents::document_push::DocumentPushOutcome;
 use crate::sync::documents::document_queue_merge::coalesce_queued_local_updates;
 use crate::sync::documents::document_stale_heal::is_content_key_bundle_stale;
@@ -142,15 +140,11 @@ impl DocumentSyncStepMachine {
         } else {
             queued
         };
-        let _ = claim_foreign_loro_windows_for_exec(
-            deps.exec,
-            deps.storage,
+        crate::sync::steps::doc::step_doc_verify::claim_loro_windows_for_step(
+            deps,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            DOCUMENT_VERDICT_JUDGE,
-            deps.env.now_ms,
-            deps.env.now_iso,
         )?;
         let (base_frontier, sent_cursor) = build_current_frontier(
             deps.storage,

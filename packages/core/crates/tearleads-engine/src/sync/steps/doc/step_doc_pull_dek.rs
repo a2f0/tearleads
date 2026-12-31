@@ -15,7 +15,7 @@ use self::key_pin::persist_content_key_bundle_if_current_or_newer;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_loro_isolation::{
-    OwnedLoroWindowScope, next_pull_page_frontier,
+    LoroDocScope, OwnedLoroWindowScope, next_pull_page_frontier,
 };
 use crate::sync::documents::document_pull::{
     ApplyPulledPageInput, PulledPageApplyResult, try_judge_and_apply_pulled_document_page_in_window,
@@ -407,9 +407,7 @@ fn finish_pulled_page_step<P: StepPorts>(
     };
     let next = next_pull_page_frontier(
         deps.storage,
-        doc.app_kind,
-        doc.local_id,
-        doc.document_id,
+        LoroDocScope::new(doc.app_kind, doc.local_id, DocumentId::new(doc.document_id)),
         page.base_frontier,
         page.page_count,
         applied.frontier_version_vector,

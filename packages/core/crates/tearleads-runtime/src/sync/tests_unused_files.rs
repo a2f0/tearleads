@@ -78,8 +78,12 @@ impl Device {
         let asked = crate::test_host::sync_status_proto(&self.host, &mut self.state)
             .active_http_request_ids;
         for id in &asked {
-            let lost = json!({ "requestId": id, "message": "offline" });
-            let _ = self.call("syncDeliverHttpError", &lost);
+            let _ = crate::test_host::sync_deliver_http_error_proto(
+                &self.host,
+                &mut self.state,
+                *id,
+                "offline",
+            );
         }
         asked
     }

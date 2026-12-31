@@ -233,9 +233,15 @@ fn a_recovery_that_is_cancelled_keeps_the_removal_that_it_found() {
     let body = json!({ "code": FORBIDDEN.1, "error": "refused" });
     let refused = deliver_json(host, state, put.id, FORBIDDEN.0, &body);
     assert!(pending(&refused).is_some(), "it signs out: {refused}");
-    let offline = call_ok(host, state, "syncSetOnline", &json!({ "online": false }));
-    let told = offline["effects"].to_string();
-    assert!(told.contains("\"runtime\""), "the page looks again: {told}");
+    let offline = crate::test_host::sync_set_online_proto(host, state, false);
+    assert!(
+        offline.effects.iter().any(|eff| matches!(
+            &eff.effect,
+            Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
+                if s.slice_keys.iter().any(|k| k == "runtime")
+        )),
+        "the page looks again: {offline:?}"
+    );
     let row = enrollment(host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Removed);
     assert_eq!(row.device_id, device_id);
@@ -251,7 +257,12 @@ fn a_recovery_without_an_answer_keeps_its_keys_after_it_found_a_removal() {
     let (at_put, put) = advance_to_device_state_put(host, state, &mut server, started, false);
     let _ = serve_request(&mut server, &at_put, put.id);
     let dropped = deliver_network_drop(host, state, put.id);
-    let _ = drive_workflow(host, state, &mut server, dropped);
+    let _ = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+        host,
+        state,
+        &mut server,
+        dropped,
+    );
     let row = enrollment(host);
     assert_eq!(row.status, DeviceEnrollmentStatus::Pending);
     assert_ne!(row.device_id, removed_id);
@@ -337,7 +348,12 @@ fn a_new_install_recovers_at_the_next_try_after_a_refused_one() {
     let started = start_recovery(host, state, false);
     let (_, put) = advance_to_device_state_put(host, state, &mut server, started, true);
     let dropped = deliver_network_drop(host, state, put.id);
-    let _ = drive_workflow(host, state, &mut server, dropped);
+    let _ = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+        host,
+        state,
+        &mut server,
+        dropped,
+    );
     let first_id = enrollment(host).device_id;
 
     let again = start_recovery(&install.host, &mut install.state, false);

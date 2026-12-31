@@ -12,6 +12,7 @@ use crate::sync::documents::document_link_set_bundle::ParsedDocLinkState;
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::held_placements::{VerifiedDocumentHeadRef, store_own_link_set};
+use crate::sync::ids::{ContainerId, DocumentId};
 use crate::sync::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
@@ -22,26 +23,46 @@ use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
     read_bundle_epoch_u32, record_rewind_evidence,
 };
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct LinkSetEventInput<'a> {
+    pub(super) document_id: DocumentId<'a>,
+    pub(super) op: DocumentLinkSetOp,
+    pub(super) parsed: &'a ParsedDocLinkState<'a>,
+    pub(super) target_wrap: &'a VerifiedDocWrapTarget,
+    pub(super) auth_hashes: &'a [String],
+    pub(super) next_linked_ids: &'a [String],
+    pub(super) now_iso: &'a str,
+}
+
+pub(super) struct LinkSetPinCheck<'a> {
+    pub(super) api_origin: &'a str,
+    pub(super) app_kind: &'a str,
+    pub(super) document_id: DocumentId<'a>,
+    pub(super) doc_from_cache: bool,
+    pub(super) now_iso: &'a str,
+}
+
+pub(in crate::sync) struct UpdatedDocProjectionInput<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) target_container_id: ContainerId<'a>,
+    pub(in crate::sync) op: DocumentLinkSetOp,
+    pub(in crate::sync) next_manifest_hash: &'a str,
+    pub(in crate::sync) next_targets: &'a [VerifiedDocWrapTarget],
+}
+
 pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
     exec: &DefaultSyncLaneExecutor,
     rng: &mut R,
-    document_id: &str,
-    op: DocumentLinkSetOp,
-    parsed: &ParsedDocLinkState<'_>,
-    target_wrap: &VerifiedDocWrapTarget,
+    input: &LinkSetEventInput<'_>,
     target_path_refs: &[Value],
-    auth_hashes: &[String],
     blob_rewraps: &[Value],
-    next_linked_ids: &[String],
-    now_iso: &str,
 ) -> Result<(Value, Value, String, Value), SyncError> {
-    let event_type = match op {
+    let document_id = input.document_id.as_str();
+    let event_type = match input.op {
         DocumentLinkSetOp::Link => "document.link",
         DocumentLinkSetOp::Unlink => "document.unlink",
     };
     let mut dep_hashes =
-        tearleads_core::canonical::StringSet::from_iter(auth_hashes.iter().cloned());
+        tearleads_core::canonical::StringSet::from_iter(input.auth_hashes.iter().cloned());
     for r in target_path_refs {
         if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
             dep_hashes.insert(mh.to_owned());
@@ -51,8 +72,8 @@ pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
     let body = crate::json_obj! {
         "blobRewraps": blob_rewraps,
         "eventType": event_type,
-        "containerId": &target_wrap.id,
-        "containerManifestHash": &target_wrap.manifest_hash,
+        "containerId": &input.target_wrap.id,
+        "containerManifestHash": &input.target_wrap.manifest_hash,
     };
     let event_id = random_uuid_v4(rng)?;
     let signed = sign_access_event(
@@ -60,24 +81,24 @@ pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
         &AccessEventSignInput {
             object_kind: "document",
             object_id: document_id,
-            organization_id: &parsed.org_id,
+            organization_id: &input.parsed.org_id,
             event_type,
-            previous_manifest_hash: Some(parsed.prev_manifest_hash),
+            previous_manifest_hash: Some(input.parsed.prev_manifest_hash),
             dependency_manifest_hashes: &dep_hash_vec,
             body: &body,
             event_id: &event_id,
-            signed_at: now_iso,
+            signed_at: input.now_iso,
         },
         exec.author(),
     )?;
     let next_manifest_state = crate::json_obj! {
         "version": 1,
         "documentId": document_id,
-        "organizationId": &parsed.org_id,
-        "epoch": parsed.prev_epoch_u64.saturating_add(1),
-        "previousManifestHash": parsed.prev_manifest_hash,
+        "organizationId": &input.parsed.org_id,
+        "epoch": input.parsed.prev_epoch_u64.saturating_add(1),
+        "previousManifestHash": input.parsed.prev_manifest_hash,
         "eventHash": &signed.event_hash,
-        "linkedContainerIds": next_linked_ids,
+        "linkedContainerIds": input.next_linked_ids,
     };
     let derived = derive_document_link_set_manifest_from_state(&next_manifest_state)?;
     let next_manifest_bundle = crate::json_obj! {
@@ -101,33 +122,29 @@ pub(super) fn sign_link_set_event<R: RngPort + ?Sized>(
 /// Checks local content-key epoch invariants before preparing a link-set mutation.
 /// Returns `Ok(true)` when a cached projection lags behind the local epoch and
 /// should be refetched live before mutating or auditing a rewind.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn check_link_set_pin_before_submit<S: StoragePort + ?Sized>(
     storage: &mut S,
-    api_origin: &str,
-    app_kind: &str,
-    document_id: &str,
+    check: &LinkSetPinCheck<'_>,
     doc_projection: &Value,
-    doc_from_cache: bool,
     rewind_audited: &mut bool,
-    now_iso: &str,
 ) -> Result<bool, SyncError> {
-    let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {
+    let document_id = check.document_id.as_str();
+    let Some(doc) = find_document_by_server_id(storage, check.app_kind, document_id)? else {
         return Ok(false);
     };
-    if doc_from_cache {
-        return cached_projection_lags_pin(storage, app_kind, &doc.local_id, doc_projection);
+    if check.doc_from_cache {
+        return cached_projection_lags_pin(storage, check.app_kind, &doc.local_id, doc_projection);
     }
     if !*rewind_audited
         && audit_pinned_content_key_rewind(
             storage,
-            api_origin,
-            app_kind,
+            check.api_origin,
+            check.app_kind,
             &doc.local_id,
             document_id,
             doc_projection,
             None,
-            now_iso,
+            check.now_iso,
         )?
         .is_some()
     {
@@ -323,13 +340,15 @@ mod tests {
         assert!(
             !check_link_set_pin_before_submit(
                 &mut db,
-                origin,
-                "documents",
-                "doc-1",
+                &super::LinkSetPinCheck {
+                    api_origin: origin,
+                    app_kind: "documents",
+                    document_id: super::DocumentId::new("doc-1"),
+                    doc_from_cache: false,
+                    now_iso: now,
+                },
                 &replacement,
-                false,
                 &mut rewind_audited,
-                now,
             )
             .unwrap()
         );
@@ -346,13 +365,15 @@ mod tests {
         assert!(
             check_link_set_pin_before_submit(
                 &mut db,
-                origin,
-                "documents",
-                "doc-1",
+                &super::LinkSetPinCheck {
+                    api_origin: origin,
+                    app_kind: "documents",
+                    document_id: super::DocumentId::new("doc-1"),
+                    doc_from_cache: true,
+                    now_iso: now,
+                },
                 &rewound,
-                true,
                 &mut rewind_audited,
-                now,
             )
             .unwrap()
         );
@@ -364,13 +385,15 @@ mod tests {
         assert!(
             !check_link_set_pin_before_submit(
                 &mut db,
-                origin,
-                "documents",
-                "doc-1",
+                &super::LinkSetPinCheck {
+                    api_origin: origin,
+                    app_kind: "documents",
+                    document_id: super::DocumentId::new("doc-1"),
+                    doc_from_cache: false,
+                    now_iso: now,
+                },
                 &rewound,
-                false,
                 &mut rewind_audited,
-                now,
             )
             .unwrap()
         );

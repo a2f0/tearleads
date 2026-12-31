@@ -14,14 +14,15 @@ use tearleads_client::repos::verdicts::{
 };
 
 use crate::sync::documents::document_loro_isolation::{
-    LoroLifetimeStatus, LoroReadWindowScope, LoroWindowPolicy, claim_foreign_loro_windows_for_exec,
-    max_pull_pages_for, scope_needs_isolated_pull,
+    LoroDocScope, LoroLifetimeStatus, LoroReadWindowScope, LoroWindowPolicy,
+    claim_foreign_loro_windows_for_exec, max_pull_pages_for, scope_needs_isolated_pull,
 };
 use crate::sync::documents::document_loro_isolation_tests::{
     APP, DOC_ID, LOCAL_ID, NOW, ORG_ID, claim_for, iso_limit, open_win, record_attempt, scope,
     seed_window,
 };
 use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
+use crate::sync::ids::DocumentId;
 use crate::sync::steps::doc::step_doc::{DocSyncPhase, DocumentSyncStepMachine, PassEntry};
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::tests::{make_test_exec, with_step_deps};
 use crate::sync::steps::doc::step_doc_verify::VerifyDocumentHistoryStepMachine;
@@ -223,12 +224,11 @@ fn loro_window_policy_and_lifetime_machine_enforce_hidden_failed_and_disabled_ru
     assert!(cli_exec.begin_loro_read_window(10).is_none());
     assert!(cli_exec.begin_loro_history_window(10).is_none());
     seed_window(&mut db, APP, "loc-cli", "other-life", r#"["u-cli"]"#, true);
+    let scope = LoroDocScope::new(APP, "loc-cli", DocumentId::new(DOC_ID));
     let cli_claim = claim_foreign_loro_windows_for_exec(
         &mut cli_exec,
         &mut db,
-        APP,
-        "loc-cli",
-        DOC_ID,
+        scope,
         DOCUMENT_VERDICT_JUDGE,
         10,
         NOW,
@@ -288,12 +288,11 @@ fn isolate_only_claim_downgrades_foreign_counting_window_without_recording_attem
         r#"["u-honest"]"#,
         true,
     );
+    let scope = LoroDocScope::new(APP, "loc-iso-no-charge", DocumentId::new(DOC_ID));
     let claim = claim_foreign_loro_windows_for_exec(
         &mut iso_exec,
         &mut db,
-        APP,
-        "loc-iso-no-charge",
-        DOC_ID,
+        scope,
         DOCUMENT_VERDICT_JUDGE,
         50,
         NOW,
@@ -320,12 +319,11 @@ fn isolate_only_claim_downgrades_foreign_counting_window_without_recording_attem
         r#"["u-killer"]"#,
         true,
     );
+    let scope = LoroDocScope::new(APP, "loc-vis-charge", DocumentId::new(DOC_ID));
     let vis_claim = claim_foreign_loro_windows_for_exec(
         &mut vis_exec,
         &mut db,
-        APP,
-        "loc-vis-charge",
-        DOC_ID,
+        scope,
         DOCUMENT_VERDICT_JUDGE,
         60,
         NOW,

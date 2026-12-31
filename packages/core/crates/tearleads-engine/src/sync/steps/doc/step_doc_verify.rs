@@ -16,7 +16,7 @@ use crate::editing::CreditedHistoryUpdate;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_loro_isolation::{
-    claim_foreign_loro_windows_for_exec, close_loro_window, open_loro_window,
+    LoroDocScope, claim_foreign_loro_windows_for_exec, close_loro_window, open_loro_window,
     read_isolating_page_limit,
 };
 use crate::sync::documents::document_pull::DOCUMENT_VERDICT_JUDGE;
@@ -25,6 +25,7 @@ use crate::sync::documents::document_pull_judge::{
 };
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
+use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_doc_purge::{pull_frontier_expectations, read_bundle_epoch};
@@ -158,9 +159,7 @@ fn open_verify_history_window<P: StepPorts>(
     let window = match deps.exec.begin_loro_history_window(deps.env.now_ms) {
         Some(scope) => match open_loro_window(
             deps.storage,
-            doc.app_kind,
-            doc.local_id,
-            doc.document_id,
+            LoroDocScope::new(doc.app_kind, doc.local_id, DocumentId::new(doc.document_id)),
             scope.as_ref(),
             LoroWindowKind::History,
             &page_update_ids,
@@ -179,6 +178,25 @@ fn open_verify_history_window<P: StepPorts>(
         known_final_runtime_voids,
         window,
     })
+}
+
+/// Claims foreign Loro crash windows for one document step using `deps.env`.
+pub(in crate::sync) fn claim_loro_windows_for_step<P: StepPorts>(
+    deps: &mut StepRuntimeDeps<'_, P>,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+) -> Result<(), SyncError> {
+    let scope = LoroDocScope::new(app_kind, local_id, DocumentId::new(document_id));
+    let _ = claim_foreign_loro_windows_for_exec(
+        deps.exec,
+        deps.storage,
+        scope,
+        DOCUMENT_VERDICT_JUDGE,
+        deps.env.now_ms,
+        deps.env.now_iso,
+    )?;
+    Ok(())
 }
 
 /// Judges a page, and returns what to ask for next.
@@ -363,16 +381,7 @@ impl VerifyDocumentHistoryStepMachine {
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
     ) -> Result<Option<SyncStepProgress<Value>>, SyncError> {
-        let _ = claim_foreign_loro_windows_for_exec(
-            deps.exec,
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            DOCUMENT_VERDICT_JUDGE,
-            deps.env.now_ms,
-            deps.env.now_iso,
-        )?;
+        claim_loro_windows_for_step(deps, &self.app_kind, &self.local_id, &self.document_id)?;
         if read_isolating_page_limit(
             deps.storage,
             &self.app_kind,

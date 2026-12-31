@@ -83,19 +83,14 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         &plan,
     );
 
-    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
+    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
         "doc-h-1",
         "org-1",
         &doc_manifest,
         &doc_target,
         "ctr-1",
         &ctr_mh,
-        &[json!({
-            "subjectType": "user",
-            "subjectId": "user-test",
-            "accessLevel": "write",
-        })],
-        false,
+        "user-test",
     );
     let mut signer_pks = WriterKeyMap::new();
     signer_pks.insert(

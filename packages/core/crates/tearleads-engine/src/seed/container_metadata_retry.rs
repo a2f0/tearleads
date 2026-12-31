@@ -9,12 +9,14 @@ use tearleads_client::repos::history::{
 use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_push::DocumentPushOutcome;
 use crate::sync::document_stale_heal::{
-    fetch_single_document_projection, push_queued_document_updates_with_heal,
+    StaleHealPushSpec, fetch_single_document_projection, push_queued_document_updates_with_heal,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -229,18 +231,18 @@ where
 {
     let base_frontier =
         build_frontier_from_doc_projection(metadata_doc_id, &doc_projection, local_vv)?;
-    let pushed = push_queued_document_updates_with_heal(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+    let mut ports = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    let doc_id = DocumentId::new(metadata_doc_id);
+    let spec = StaleHealPushSpec::new(
         CONTAINER_METADATA_APP_KIND,
         container_id,
-        metadata_doc_id,
-        doc_projection,
+        doc_id,
         &base_frontier,
-        0,
+    );
+    let pushed = push_queued_document_updates_with_heal(
+        &mut ports,
+        &spec,
+        doc_projection,
         mutation_ctx,
         known_keks,
     )?;

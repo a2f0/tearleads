@@ -103,12 +103,7 @@ fn deferred_rebuild_policy_clear_survives_offline_and_flushes_on_reconnect() {
         state: groups.state,
     };
     for online in [false, true] {
-        let _ = call_ok(
-            &harness.host,
-            &mut harness.state,
-            "syncSetOnline",
-            &json!({ "online": online }),
-        );
+        let _ = crate::test_host::sync_set_online_proto(&harness.host, &mut harness.state, online);
         if !online {
             assert_eq!(
                 count_rows(&harness, "principal_policy_bundles"),

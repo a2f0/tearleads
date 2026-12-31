@@ -33,7 +33,31 @@ use crate::sync::projections::{
     parse_document_content_key_bundle_wire, query_document_writer_projections,
     verify_signed_document_content_key_bundle,
 };
+use crate::sync::transport::coordinator_types::SyncLanePorts;
 use crate::sync::transport::http::SyncHttpClient;
+
+/// Identifies the stale DEK epoch being recovered from a document's DEK log.
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct StaleDekLogSpec<'a> {
+    pub(in crate::sync) document_id: DocumentId<'a>,
+    pub(in crate::sync) stale_epoch: u32,
+    pub(in crate::sync) stale_commitment: &'a str,
+}
+
+impl<'a> StaleDekLogSpec<'a> {
+    #[inline]
+    pub(in crate::sync) const fn new(
+        document_id: DocumentId<'a>,
+        stale_epoch: u32,
+        stale_commitment: &'a str,
+    ) -> Self {
+        Self {
+            document_id,
+            stale_epoch,
+            stale_commitment,
+        }
+    }
+}
 
 pub(in crate::sync) fn wrap_dek_for_targets<R: RngPort + ?Sized>(
     rng: &mut R,
@@ -278,7 +302,6 @@ pub(in crate::sync) fn collect_authorizing_manifest_hashes(
     Ok(set.into_iter().collect())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn repair_and_refresh_document_projection<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -286,34 +309,37 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 >(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    document_id: &str,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    document_id: DocumentId<'_>,
     mut current_projection: Value,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError> {
-    let mut stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
+    let document_id = document_id.as_str();
+    let mut stale =
+        StaleDocumentFolders::of(ports.storage, &current_projection, ctx.group_policies)?;
     if !stale.newer_group_keys.is_empty() {
         // The copy held here may be from before the group's key change.
-        current_projection =
-            fetch_single_document_projection(storage, client, held, document_id, ctx)?;
-        let (origin, known) = (client.api_origin(), &stale.newer_group_keys);
+        current_projection = fetch_single_document_projection(
+            ports.storage,
+            ports.client,
+            ports.held_citations,
+            document_id,
+            ctx,
+        )?;
+        let (origin, known) = (ports.client.api_origin(), &stale.newer_group_keys);
         for path in linked_paths(&current_projection) {
-            report_older_group_keys(storage, path, known, origin, ctx.now_iso);
+            report_older_group_keys(ports.storage, path, known, origin, ctx.now_iso);
         }
-        stale = StaleDocumentFolders::of(storage, &current_projection, ctx.group_policies)?;
+        stale = StaleDocumentFolders::of(ports.storage, &current_projection, ctx.group_policies)?;
     }
     let was_stale = !stale.linked.is_empty();
     let newly = repair_document_ancestors_standalone(
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
+        ports.storage,
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.held_citations,
         &current_projection,
         None,
         ctx,
@@ -322,7 +348,13 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     if newly.is_empty() && !was_stale {
         return Ok(current_projection);
     }
-    fetch_single_document_projection(storage, client, held, document_id, ctx)
+    fetch_single_document_projection(
+        ports.storage,
+        ports.client,
+        ports.held_citations,
+        document_id,
+        ctx,
+    )
 }
 
 pub(crate) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {

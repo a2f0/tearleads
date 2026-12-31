@@ -37,13 +37,8 @@ pub(crate) fn deliver_network_drop(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     request_id: u64,
-) -> Value {
-    call_ok(
-        host,
-        state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": request_id, "message": "connection reset" }),
-    )
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_deliver_http_error_proto(host, state, request_id, "connection reset")
 }
 
 pub(crate) fn active_chain_device_ids(server: &MockAuthServer) -> Vec<String> {
@@ -209,7 +204,10 @@ fn an_enrollment_whose_answer_is_lost_after_server_commit_adopts_without_a_secon
             state = reopen_unrolled(&host);
         } else {
             let failed = deliver_network_drop(&host, &mut state, put_req.id);
-            assert_eq!(failed["lastWorkflowResult"]["ok"], false, "{failed}");
+            assert!(
+                !crate::test_host::last_remote_workflow_result(&failed).ok,
+                "{failed:?}"
+            );
         }
         assert_eq!(
             read_enrollment(&host).map(|r| (r.status, r.device_id)),

@@ -30,7 +30,10 @@ use super::plan_helpers::{read_projection_leaf, unique_sorted_path_hashes};
 use super::plan_metadata_doc::{MetadataDocumentCreatePlan, build_metadata_document_create_plan};
 use super::wire_types::{ContainerCreateWithMetadataAck, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
-use crate::sync::documents::document_push_seed::PreparedInitialSeedUpdate;
+use crate::sync::documents::document_push_seed::{
+    CommittedSeedSettlement, PreparedInitialSeedUpdate,
+};
+use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_citations::to_served_access_manifest_bundle;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 
@@ -259,18 +262,16 @@ fn settle_created_metadata_seed<S: StoragePort + ?Sized>(
     {
         let seed_attr =
             seed.to_committed_attribution(&ack.metadata_document.created_at, transparency);
-        settle_committed_initial_seed_update(
-            storage,
+        let settlement = CommittedSeedSettlement::for_seed(
             crate::editing::CONTAINER_METADATA_APP_KIND,
             cid,
-            meta_document_id,
-            &seed.update_id,
-            &seed.frontier_vv,
+            DocumentId::new(meta_document_id),
+            seed,
             ack.metadata_document.seed_commit_lsn.as_deref(),
             Some(&seed_attr),
-            !seed.recovery_republish,
             now_iso,
-        )?;
+        );
+        settle_committed_initial_seed_update(storage, &settlement)?;
     }
     Ok(())
 }

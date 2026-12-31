@@ -317,7 +317,9 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         MultipartPartUploadGrantWire, prepare_blob_encryption,
     };
     use crate::sync::coordinator::{SyncEngine, SyncEngineConfig};
-    use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyMap};
+    use crate::sync::document_sync_wire::{
+        DirectContainerAuthFixture, DocumentWriteAuthorizationEvidence, WriterKeyMap,
+    };
     use crate::sync::http::SessionContext;
     use tearleads_client::repos::attachments::PendingAttachmentRecord;
 
@@ -364,16 +366,9 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         carried_document_sync: None,
         now_iso: "2026-04-01T00:00:00Z",
     };
-    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
-        "doc-1",
-        "org-red",
-        &"b".repeat(64),
-        &"c".repeat(64),
-        "ctr-1",
-        &"d".repeat(64),
-        &[],
-        false,
-    );
+    let (mh, th, cmh) = ("b".repeat(64), "c".repeat(64), "d".repeat(64));
+    let auth_spec = DirectContainerAuthFixture::new("doc-1", "org-red", &mh, &th, "ctr-1", &cmh);
+    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(&auth_spec, &[]);
     let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new([0x7f_u8; 32]));
     let (mut rejected, pks, held) = (StringSet::new(), WriterKeyMap::new(), StringMap::new());

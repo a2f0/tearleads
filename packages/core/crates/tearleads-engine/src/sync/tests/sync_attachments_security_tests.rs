@@ -340,19 +340,14 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
         raw_resp(200, tampered),
     ]);
     let mut client = authed_client(&mut http, &clock);
-    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
+    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(
         "doc-ct-1",
         "org-1",
         &doc_manifest,
         &target_digest,
         "ctr-1",
         &ctr_manifest,
-        &[json!({
-            "subjectType": "user",
-            "subjectId": "user-test",
-            "accessLevel": "write",
-        })],
-        false,
+        "user-test",
     );
     let mut signer_pks = WriterKeyMap::new();
     signer_pks.insert(

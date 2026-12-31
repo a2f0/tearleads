@@ -14,6 +14,9 @@ pub use crate::sync::documents::document_sync_types::{
 };
 pub use crate::sync::transport::writer_key_map::{WriterKeyMap, WriterKeyMapIter};
 
+#[cfg(test)]
+pub(crate) use crate::test_support::DirectContainerAuthFixture;
+
 /// Parses and strictly validates a `DocumentSyncResponse` JSON payload against
 /// `expected_document_id` and `planned_content_key_epoch`.
 ///

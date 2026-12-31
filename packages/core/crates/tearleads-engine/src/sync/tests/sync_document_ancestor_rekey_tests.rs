@@ -13,13 +13,14 @@ use super::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
     make_ctx, make_root_plan, signer_keys_for,
 };
-use super::sync_document_stale_heal_keyring_helpers::{queue_local_note_update, sync_ok_resp};
+use super::sync_document_stale_heal_keyring_helpers::{
+    push_note_with_heal, queue_local_note_update, sync_ok_resp, test_pull_frontier,
+};
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::document_push::DocumentPushOutcome;
-use crate::sync::document_stale_heal::push_queued_document_updates_with_heal;
-use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::mutations::{
     ChildContainerCreateInput, ContainerRotationPlanInput, MetadataDocumentCreatePlan,
     build_child_container_create_plan, build_container_rekey_plan,
@@ -243,31 +244,15 @@ fn document_push_heal_actually_rekeys_stale_ancestor_refetches_and_heals() {
     let mut http = build_rekey_and_sync_http(stale_mid, doc.clone(), update_id);
     let clock = FixedClock(19_000);
     let mut client = authed_mock_client(&mut http, &clock);
-    let frontier = DocumentPullFrontier {
-        document_id: doc.document_id.clone(),
-        expected_link_set_manifest_hash: doc.manifest_hash,
-        content_key_epoch: 1,
-        expected_target_hash: "stale".to_owned(),
-        local_version_vector: None,
-        max_page_updates: Some(64),
-        min_lsn: None,
-        processed_through_update_id: None,
-        pull_cursor: None,
-    };
+    let frontier = test_pull_frontier(&doc.document_id, &doc.manifest_hash, "stale");
     let mut known_keks = StringMap::new();
     let mut held = HeldProjectionCitations::default();
-    let outcome = push_queued_document_updates_with_heal(
-        &mut db,
-        &mut client,
-        &crypto,
-        &mut rng,
-        &mut held,
-        "note",
+    let mut ports = SyncLanePorts::new(&mut db, &mut client, &crypto, &mut rng, &mut held);
+    let outcome = push_note_with_heal(
+        &mut ports,
         "local-note-rekey",
-        &doc.document_id,
-        stale_doc_proj,
         &frontier,
-        0,
+        stale_doc_proj,
         &ctx,
         &mut known_keks,
     )

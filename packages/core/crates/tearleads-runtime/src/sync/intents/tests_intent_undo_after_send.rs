@@ -29,8 +29,8 @@ pub(crate) fn lose_the_answer(
     state: &mut WasmEngineState,
     request: u64,
 ) {
-    let input = json!({ "requestId": request, "message": "connection lost" });
-    let _ = call_ok(host, state, "syncDeliverHttpError", &input);
+    let _ =
+        crate::test_host::sync_deliver_http_error_proto(host, state, request, "connection lost");
 }
 
 /// Accepts the link to F2 and loses the answer to the request after it.

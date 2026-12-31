@@ -203,18 +203,20 @@ fn a_policy_that_cannot_be_read_leaves_the_root_to_be_checked_again() {
             let asked = answer_projection(&check.host, &mut check.state, &step, 200, &root);
             let (id, _, url, _) = find_http_effect(&asked).expect(&case);
             assert!(url.contains(&format!("/principals/group/{GROUP_ID}/policy")));
-            let _ = match status {
+            match status {
                 Some(status) => {
                     let refusal = json!({ "error": "not now" });
-                    deliver_http_json(&check.host, &mut check.state, id, status, &refusal)
+                    let _ = deliver_http_json(&check.host, &mut check.state, id, status, &refusal);
                 }
-                None => call_ok(
-                    &check.host,
-                    &mut check.state,
-                    "syncDeliverHttpError",
-                    &json!({ "requestId": id, "message": "Failed to fetch" }),
-                ),
-            };
+                None => {
+                    let _ = crate::test_host::sync_deliver_http_error_proto(
+                        &check.host,
+                        &mut check.state,
+                        id,
+                        "Failed to fetch",
+                    );
+                }
+            }
             assert_eq!(check.known_root(), None, "{case}");
             assert_eq!(root_incidents(&check.host).len(), 0, "{case}");
 

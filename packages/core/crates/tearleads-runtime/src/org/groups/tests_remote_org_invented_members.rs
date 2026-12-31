@@ -283,11 +283,11 @@ fn a_question_without_an_answer_leaves_nothing_behind() {
     let mut installs = Installs::with_bob_in_the_group();
     let (id, ..) = first_http(&installs.ask_who_bob_is());
     let Groups { host, state, .. } = &mut installs.device;
-    let lost = json!({ "requestId": id, "message": "Failed to fetch" });
-    let failed = call_ok(host, state, "syncDeliverHttpError", &lost);
-    let result = &failed["lastWorkflowResult"];
-    assert_eq!(result["ok"], false, "{failed}");
-    let error = result["error"].as_str().unwrap();
+    let failed =
+        crate::test_host::sync_deliver_http_error_proto(host, state, id, "Failed to fetch");
+    let result = crate::test_host::last_remote_workflow_result(&failed);
+    assert!(!result.ok, "{failed:?}");
+    let error = result.error.as_deref().unwrap();
     assert!(error.contains("Failed to fetch"), "{error}");
     assert_eq!(installs.pinned(), None);
 

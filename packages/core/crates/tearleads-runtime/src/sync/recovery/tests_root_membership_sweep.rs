@@ -9,13 +9,18 @@ use tearleads_client::repos::watermarks::{
 };
 use tearleads_engine::sync::containers::{ROOT_MEMBERSHIP_FULL_LANE_ID, ROOT_MEMBERSHIP_LANE_ID};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use tearleads_proto::engine::v1 as pb;
+
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync};
 use crate::host_bridge::HostStoragePort;
 use crate::sync::recovery::tests_root_membership::{
     T0, T1, root_upgrade_batch_response, seed_roster_hierarchy, seed_synced_ctr, seed_synced_doc,
     step_until_parent_lanes_request,
 };
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, deliver_http_json_proto, find_proto_http, set_org_sync_pause_proto,
+    sync_request_crawl_proto, sync_set_online_proto, sync_status_proto,
+};
 
 pub(crate) fn save_root_wm(host: &NativeCallbackHost, id: &str, ts: &str) {
     let mut storage = HostStoragePort::new(host);
@@ -131,7 +136,7 @@ fn wasm_warm_ids_only_sweep_propagates_upgrade_downgrade_and_fallback_preserving
     save_root_wm(&host, "root-f", T0);
 
     // 1. Warm upgrade via paired `root` + `root:membership` (0 fallback).
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, url1, body1) = step_until_parent_lanes_request(&host, &mut state);
     assert!(url1.ends_with("/containers/parent-lanes/query"));
     assert!(
@@ -161,7 +166,7 @@ fn wasm_warm_ids_only_sweep_propagates_upgrade_downgrade_and_fallback_preserving
 
     // 2. Missing newly-shared root triggers ONE `root:membership-full` fallback while
     //    deferring `root` completion and preserving `root`'s saved watermark.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req2, _, body2) = step_until_parent_lanes_request(&host, &mut state);
     let fb_step = deliver_json(
         &host,
@@ -207,10 +212,10 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
         true,
         None,
     );
-    crate::test_host::set_org_sync_pause_proto(&host, &mut state, "org-1", true);
+    set_org_sync_pause_proto(&host, &mut state, "org-1", true);
 
     // 1. While org-1 is paused, root listing defers `org-root = admin` write.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
     let _ = deliver_json(
         &host,
@@ -223,7 +228,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
 
     // 2. Unpause alone MUST request a root crawl -> warm paired sweep upgrades
     //    `org-root = admin`, raising `sub-direct` and `sub-g`.
-    crate::test_host::set_org_sync_pause_proto(&host, &mut state, "org-1", false);
+    set_org_sync_pause_proto(&host, &mut state, "org-1", false);
     let (req2, _, body2) = step_until_parent_lanes_request(&host, &mut state);
     let mut done2 = deliver_json(
         &host,
@@ -249,7 +254,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
     }
 
     // 3. Parent downgrades back to `read` -> paired sweep reconciles `sub-direct` back to `write`.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req3, _, body3) = step_until_parent_lanes_request(&host, &mut state);
     let _ = deliver_json(
         &host,
@@ -281,7 +286,7 @@ fn wasm_partial_multipage_failure_evicts_citations_and_invalidates_contacts() {
         .bundles
         .insert("c".repeat(64), json!({ "manifestHash": "c".repeat(64) }));
 
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
     let mut p1 = root_upgrade_batch_response(&body1);
     for r in p1["results"].as_array_mut().unwrap() {
@@ -356,25 +361,22 @@ fn delta_with_child_and_fallback_resp(body: &Value, new_id: &str) -> Value {
 fn drain_until_child_parent_lane_requested(
     host: &NativeCallbackHost,
     state: &mut crate::WasmEngineState,
-    mut step: Value,
+    mut step: pb::SyncStatus,
     expected_lane_id: &str,
 ) -> bool {
     for _ in 0..8 {
-        if !step["effects"]
-            .as_array()
-            .is_some_and(|es| es.iter().any(|e| e["type"] == "sendHttp"))
-        {
+        let Some((req_id, _, url, body)) = find_proto_http(&step) else {
             return false;
-        }
-        let (req_id, _, url, body) = first_http(&step);
+        };
         if url.ends_with("/containers/parent-lanes/query") {
             let lanes = body["lanes"].as_array().unwrap();
             if lanes.iter().any(|l| l["laneId"] == expected_lane_id) {
                 return true;
             }
-            step = deliver_json(host, state, req_id, 200, &paired_batch_resp(&body, &[]));
+            step =
+                deliver_http_json_proto(host, state, req_id, 200, &paired_batch_resp(&body, &[]));
         } else {
-            step = deliver_json(host, state, req_id, 200, &json!({ "results": [] }));
+            step = deliver_http_json_proto(host, state, req_id, 200, &json!({ "results": [] }));
         }
     }
     false
@@ -386,7 +388,7 @@ fn start_drained_delta_into_fallback(
     let (host, mut state) = setup_sync(true);
     seed_synced_ctr(&host, &mut state, "root-f", None, "read", true, None);
     save_root_wm(&host, "root-f", T0);
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
     let fb_step = deliver_json(
         &host,
@@ -407,7 +409,7 @@ fn wasm_drained_root_delta_preserves_child_crawl_on_fallback_500_and_offline() {
     // Part A: fallback returns HTTP 500 after `"root"` delta drained with a new root
     // that has children (`hasChildContainers: true`).
     let (host, mut state, fb_req) = start_drained_delta_into_fallback("shared-with-kids");
-    let after_500 = deliver_json(
+    let after_500 = deliver_http_json_proto(
         &host,
         &mut state,
         fb_req,
@@ -426,18 +428,8 @@ fn wasm_drained_root_delta_preserves_child_crawl_on_fallback_500_and_offline() {
 
     // Part B: device goes offline while fallback is in-flight after `"root"` drained.
     let (host2, mut state2, _) = start_drained_delta_into_fallback("shared-offline");
-    let _ = call_ok(
-        &host2,
-        &mut state2,
-        "syncSetOnline",
-        &json!({ "online": false }),
-    );
-    let back_online = call_ok(
-        &host2,
-        &mut state2,
-        "syncSetOnline",
-        &json!({ "online": true }),
-    );
+    let _ = sync_set_online_proto(&host2, &mut state2, false);
+    let back_online = sync_set_online_proto(&host2, &mut state2, true);
     assert!(
         drain_until_child_parent_lane_requested(
             &host2,
@@ -455,14 +447,14 @@ fn wasm_sweep_protocol_error_fails_root_lane_instead_of_completing() {
     seed_synced_ctr(&host, &mut state, "root-f", None, "read", true, None);
     save_root_wm(&host, "root-f", T0);
 
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
     // Return a self-parenting item on `ROOT_MEMBERSHIP_LANE_ID` so the batch HTTP
     // decode succeeds, `"root"` drains cleanly, and the auxiliary sweep lane fails
     // inside `step_root_membership_lane_page`.
     let resp = paired_batch_resp(&body1, &[ids_row("bad-self", Some("bad-self"), "read")]);
     let _ = deliver_json(&host, &mut state, req1, 200, &resp);
-    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    let status = sync_status_proto(&host, &mut state);
     assert_eq!(
         status.primary_attention.as_deref(),
         Some("server_rejected"),

@@ -320,12 +320,7 @@ fn offline_note_and_row_edits_on_seeded_docs_survive_409_and_push_retry_without_
     assert_eq!(queued_after_fail.len(), 1);
     assert!(!queued_after_fail[0].id.starts_with("seed-"));
 
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b, None);
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     env.pull_on_a(&[(&note_local, &note_doc_id), (&todo_local, &todo_doc_id)]);
 

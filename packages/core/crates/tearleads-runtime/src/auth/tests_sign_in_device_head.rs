@@ -303,12 +303,7 @@ fn an_install_that_the_list_shows_as_removed_drops_its_keys() {
 fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
     let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
     go_live(&tablet.host, &mut tablet.state);
-    let _ = call_ok(
-        &tablet.host,
-        &mut tablet.state,
-        "syncRequestCrawl",
-        &json!({}),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&tablet.host, &mut tablet.state, None, None);
     let mut status = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
     let first = pending(&status).expect("a request");
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
