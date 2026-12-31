@@ -35,6 +35,9 @@ export function resolveNativeLibraryPath(): string {
   if (envOverride) {
     return envOverride;
   }
+  // Must stay directly under packages/core/src/ (one level beneath pkg/native/)
+  // so packaged Electrobun bundles at Resources/app/bun/index.js also resolve
+  // ../pkg/native/<lib> to Resources/app/pkg/native/<lib>.
   return fileURLToPath(
     new URL(`../pkg/native/${nativeLibraryFileName()}`, import.meta.url),
   );

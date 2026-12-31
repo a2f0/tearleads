@@ -1,4 +1,4 @@
-//! Golden vectors shared with `packages/core/src/engineWasmFrameVectors.test.ts`:
+//! Golden vectors shared with `packages/core/src/engine-wasm/engineWasmFrameVectors.test.ts`:
 //! the engine codec (`sql_codec.rs`) and the Rust test-host codec
 //! (`sql_codec_host.rs`) must agree with the TypeScript host byte for byte.
 
