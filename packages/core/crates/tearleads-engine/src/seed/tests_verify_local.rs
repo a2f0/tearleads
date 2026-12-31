@@ -35,8 +35,8 @@ use super::runner::{LocalSeedSyncMode, SeedContinuityLocalInput, seed_continuity
 use super::spec::load_continuity_assets;
 use super::tests_spec::build_sample_continuity_source;
 use super::verify::{
-    VerifySeedLocalInput, check_document_content, verify_document_attachments_online,
-    verify_seed_local,
+    OnlineAttachmentVerifyAuth, OnlineAttachmentVerifyTarget, VerifySeedLocalInput,
+    check_document_content, verify_document_attachments_online, verify_seed_local,
 };
 
 fn assert_direct_loro_tampers_fail(note_spec: &SeedDocument, snapshot_b64: &str) {
@@ -347,20 +347,25 @@ fn verify_document_attachments_online_downloads_and_detects_tampering() {
     let mut keks = StringMap::new();
     keks.insert("cke-1".to_owned(), Zeroizing::new(fx.container_kek));
 
+    let verify_auth = OnlineAttachmentVerifyAuth {
+        document_authorization: &auth,
+        signer_public_keys: &signers,
+        container_keks_by_epoch_id: &keks,
+        now_iso: "2026-04-01T00:00:00.000Z",
+    };
     let verified_bytes = verify_document_attachments_online(
         &mut db,
         &mut blobs,
         &mut client,
         &crypto,
-        "local-doc-1",
-        "doc-1",
-        "org-1",
-        "file/0",
-        &prepared,
-        &auth,
-        &signers,
-        &keks,
-        "2026-04-01T00:00:00.000Z",
+        &OnlineAttachmentVerifyTarget {
+            local_id: "local-doc-1",
+            document_id: "doc-1",
+            organization_id: "org-1",
+            fixture_key: "file/0",
+            prepared: &prepared,
+        },
+        verify_auth,
     )
     .unwrap();
     assert_eq!(verified_bytes, payload.len() as u64);
@@ -373,15 +378,14 @@ fn verify_document_attachments_online_downloads_and_detects_tampering() {
             &mut blobs,
             &mut client,
             &crypto,
-            "local-doc-1",
-            "doc-1",
-            "org-1",
-            "file/0",
-            &wrong_prepared,
-            &auth,
-            &signers,
-            &keks,
-            "2026-04-01T00:00:00.000Z",
+            &OnlineAttachmentVerifyTarget {
+                local_id: "local-doc-1",
+                document_id: "doc-1",
+                organization_id: "org-1",
+                fixture_key: "file/0",
+                prepared: &wrong_prepared,
+            },
+            verify_auth,
         ),
         Err(SeedError::VerificationFailed(_))
     ));

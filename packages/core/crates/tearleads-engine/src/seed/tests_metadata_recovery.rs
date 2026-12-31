@@ -44,7 +44,7 @@ use super::tests_doc_recovery::{
     DocRecoveryServer, handle_doc_recovery_http, push_served_updates, run_recovery_online,
 };
 use super::tests_metadata_guards::build_meta_doc_projection;
-use super::tests_online_resume::pack_online_source;
+use super::tests_online_resume::{OnlineSeedActor, OnlineSeedRun, pack_online_source};
 use super::tests_refusals::seed_owner_trash_container;
 
 fn folder_only_source(folder_name: &str) -> MemoryAssetSource {
@@ -81,23 +81,14 @@ fn fresh_db_409_recovers_remote_metadata_without_overwriting_and_persists_locall
     let signing_key = [51_u8; 32];
     let mut src = folder_only_source("SharedDocs");
 
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut src, &mut held, actor);
+
     // Device 1 creates Contacts + SharedDocs and commits their metadata updates to the server.
     let mut db1 = open_chacha_db(&dir, "dev1.db", 133);
     let mut blobs1 = MemoryBlobStore::new();
     seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let r1 = run_recovery_online(
-        &mut db1,
-        &mut blobs1,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut src,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r1 = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
     assert_eq!(srv.borrow().sync_writes, 2);
 
     // Device 2 starts with a fresh DB and hits 409 on both Contacts and SharedDocs.
@@ -107,19 +98,7 @@ fn fresh_db_409_recovers_remote_metadata_without_overwriting_and_persists_locall
     let mut db2 = open_chacha_db(&dir, "dev2.db", 137);
     let mut blobs2 = MemoryBlobStore::new();
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut src,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r2.folders_existing, 1);
     assert_eq!(srv.borrow().sync_pulls, 2);
     assert_eq!(srv.borrow().sync_writes, 0);
@@ -142,19 +121,7 @@ fn fresh_db_409_recovers_remote_metadata_without_overwriting_and_persists_locall
     assert_eq!(contacts.icon.as_deref(), Some(CONTACTS_CONTAINER_ICON));
 
     // Device 2 rerun performs ZERO pulls and ZERO writes because rows are now persisted locally.
-    let _ = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut src,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let _ = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(srv.borrow().sync_pulls, 2);
     assert_eq!(srv.borrow().sync_writes, 0);
 }
@@ -262,19 +229,9 @@ fn online_409_rejects_tampered_remote_doc_and_rolls_back_history() {
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_doc_recovery_http(req, &srv));
     let mut sync_client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
-    let err = run_recovery_online(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap_err();
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+    let err = run_recovery_online(&mut db, &mut blobs, &mut run).unwrap_err();
     assert!(matches!(err, SeedError::VerificationFailed(_)));
     assert_eq!(srv.borrow().blob_stages, 0);
     assert!(
