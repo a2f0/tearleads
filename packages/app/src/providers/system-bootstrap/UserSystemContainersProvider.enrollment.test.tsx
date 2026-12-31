@@ -7,7 +7,7 @@ import type { EngineClientCommandResult } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
 import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";

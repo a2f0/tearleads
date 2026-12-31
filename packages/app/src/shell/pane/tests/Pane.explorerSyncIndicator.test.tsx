@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { waitFor } from "@testing-library/react";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
+import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -17,7 +17,7 @@ import {
   renderPane,
   summarizeProxiedApiRequests,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import {
   appFeatureFlagStorageKey,
   saveAppFeatureFlag,

@@ -10,8 +10,9 @@ import invariant from "invariant";
 import {
   createTinySvgImageFile,
   uploadExplorerFile,
-} from "../../../../test/helpers/explorerUpload";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
+} from "../../../../test/helpers/explorer/explorerUpload";
+import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -26,8 +27,7 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 
 const API_BASE_URL = "http://localhost:3001";

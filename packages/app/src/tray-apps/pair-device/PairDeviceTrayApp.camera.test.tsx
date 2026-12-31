@@ -5,14 +5,14 @@ import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
   cleanupIdentityManagerTestEnvironment,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
-} from "../../../test/helpers/pairDeviceTestKit";
-import { installRecoveryQrCamera } from "../../../test/helpers/recoveryQrCameraTestKit";
+} from "../../../test/helpers/identity/pairDeviceTestKit";
+import { installRecoveryQrCamera } from "../../../test/helpers/identity/recoveryQrCameraTestKit";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";
 
 const VALID_QR_TOKEN = `tearleads-pair:v1:${"a".repeat(32)}:${"b".repeat(32)}:${"c".repeat(64)}`;

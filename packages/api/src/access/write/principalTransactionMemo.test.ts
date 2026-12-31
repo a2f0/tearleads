@@ -3,13 +3,13 @@ import { db } from "@tearleads/api-shared/postgres";
 import invariant from "invariant";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
 import { getCurrentPrincipalState } from "../read/principalStateStore";
-import type { StoredPrincipalState } from "../shared/internal/principalStateRecords";
+import type { StoredPrincipalState } from "../shared/internal/principals/principalStateRecords";
 import {
   memoizedCurrentPrincipalState,
   noteInsertedPrincipalState,
   notePrincipalMutationLocked,
   rememberCurrentPrincipalState,
-} from "../shared/internal/principalTransactionMemo";
+} from "../shared/internal/principals/principalTransactionMemo";
 
 // The memo's own rule for an inserted state, apart from the store that calls
 // it: the store's chain validation refuses these shapes before it inserts,

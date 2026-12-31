@@ -9,33 +9,33 @@ import {
   openExplorer,
   writeNoteInContainer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   createTinySvgImageFile,
   uploadExplorerFile,
-} from "../../../../test/helpers/explorerUpload";
+} from "../../../../test/helpers/explorer/explorerUpload";
 import {
   listProxiedApiRequests,
   listProxiedStorageRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   listLifecyclePendingWritesCount,
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleQuiet,
   waitForLifecycleSettled,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
-import { renderNativePersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { renderNativePersistedLifecyclePane } from "../../../../test/helpers/pane/persistedLifecyclePane";
 import {
   forceTabletRoutedTier,
   renderRoutedPane,
-} from "../../../../test/helpers/routedPaneTestUtils";
+} from "../../../../test/helpers/pane/routedPaneTestUtils";
 import { SYNC_MODE_STORAGE_KEY } from "../../../providers/sync-mode/syncModePreference";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

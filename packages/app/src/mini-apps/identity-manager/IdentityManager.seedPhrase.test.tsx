@@ -6,8 +6,8 @@ import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
-import { cleanupRecoveryKeyTestEnvironment } from "../../../test/helpers/recoveryKeyTestKit";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
+import { cleanupRecoveryKeyTestEnvironment } from "../../../test/helpers/identity/recoveryKeyTestKit";
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { IdentityManager } from "./IdentityManager";

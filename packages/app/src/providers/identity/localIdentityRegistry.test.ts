@@ -3,8 +3,8 @@ import {
   createIdentityKeyPackage,
   type IdentityKeyPackage,
 } from "@tearleads/client-sdk";
+import { testEngineIdentityKeys } from "../../../test/helpers/engine/testEngineIdentityKeys";
 import { createTestIdentityRepository } from "../../../test/helpers/providers/identityTestFixtures";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import { hasOtherLocalIdentityNamespaceRegistries } from "./localIdentityPersistence";
 import { LocalIdentityRepository } from "./localIdentityRegistry";
 

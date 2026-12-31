@@ -1,4 +1,4 @@
 export {
   discardPrincipalHistoryProgress,
   upsertPrincipalHistoryProgress,
-} from "../shared/internal/principalHistoryProgressStore";
+} from "../shared/internal/principals/principalHistoryProgressStore";

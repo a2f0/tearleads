@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
+import { showExplorerSidebar } from "../../../test/helpers/explorer/showExplorerSidebar";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -14,8 +15,7 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPersistedPaneLocalIdentity,
-} from "../../../test/helpers/paneTestUtils";
-import { showExplorerSidebar } from "../../../test/helpers/showExplorerSidebar";
+} from "../../../test/helpers/pane/paneTestUtils";
 import type { AppDiagnostics } from "../../host/AppDiagnostics";
 
 const OFFLINE_NAMESPACE = "explorer-offline-boot";

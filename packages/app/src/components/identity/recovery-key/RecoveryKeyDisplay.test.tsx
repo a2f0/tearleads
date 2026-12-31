@@ -12,14 +12,14 @@ import { useState } from "react";
 import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   installClipboardWriteMock,
   installDeferredClipboardWriteMock,
   renderRecoveryKeyView,
-} from "../../../../test/helpers/recoveryKeyTestKit";
+} from "../../../../test/helpers/identity/recoveryKeyTestKit";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";

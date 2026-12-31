@@ -5,6 +5,7 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { renderHook } from "@testing-library/react";
+import { testEngineIdentityKeys } from "../../../test/helpers/engine/testEngineIdentityKeys";
 import {
   createIdentitySessionSnapshot,
   createIdentityTransitionRefs,
@@ -12,7 +13,6 @@ import {
   renderImportLocalIdentityAction,
   renderSwitchLocalIdentityAction,
 } from "../../../test/helpers/providers/identityTestFixtures";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 import type { LocalIdentityRepository } from "./localIdentityRegistry";
 import { useCreateLocalIdentity } from "./localIdentitySwitching";
 

@@ -1,10 +1,10 @@
 import { expect } from "bun:test";
+import { listProxiedApiRequests } from "./msw/server";
 import {
   type ProxiedApiRequest,
   requestPath,
   requestPathAndQuery,
-} from "./dualPaneRequestSummary";
-import { listProxiedApiRequests } from "./msw/server";
+} from "./pane/dualPaneRequestSummary";
 import {
   documentSyncIntentCounts,
   proxiedApiBodyBytes,

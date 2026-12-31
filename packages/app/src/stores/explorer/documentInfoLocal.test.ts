@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { EngineClientCommandResult } from "@tearleads/client-sdk";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import { loadEngineLocalDocumentInfo } from "./documentInfoLocal";
 
 test("loadEngineLocalDocumentInfo propagates verified link, attachment, and blob provenance", async () => {

@@ -3,8 +3,9 @@ import { waitFor } from "@testing-library/react";
 import {
   createTinySvgImageFile,
   uploadExplorerFile,
-} from "../../../test/helpers/explorerUpload";
-import { registerAndWaitForUserId } from "../../../test/helpers/identityPaneTestUtils";
+} from "../../../test/helpers/explorer/explorerUpload";
+import { registerAndWaitForUserId } from "../../../test/helpers/identity/identityPaneTestUtils";
+import { waitForPersonalBootstrap } from "../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   listProxiedStorageRequests,
@@ -18,13 +19,12 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPaneRuntimeToSettle,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import {
   expectProxiedApiRequestBudget,
   type ProxiedApiRequestBudget,
   profileProxiedApiRequests,
 } from "../../../test/helpers/proxiedApiRequestBudget";
-import { waitForPersonalBootstrap } from "../../../test/helpers/waitForPersonalBootstrap";
 
 afterEach(async () => {
   await cleanupPaneTestEnvironment();

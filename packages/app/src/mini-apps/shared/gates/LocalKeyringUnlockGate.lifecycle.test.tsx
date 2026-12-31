@@ -10,7 +10,7 @@ import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/serve
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { AccountBootstrapLoadingPanel } from "../../../components/identity/AccountBootstrapLoadingPanel";
 import type { AppHostConfig } from "../../../host/AppHostConfig";
 import {

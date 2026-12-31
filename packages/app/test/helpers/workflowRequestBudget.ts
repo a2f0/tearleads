@@ -1,10 +1,10 @@
 import { expect } from "bun:test";
-import { requestPath } from "./dualPaneRequestSummary";
 import {
   listDeliveredSocketEvents,
   listProxiedApiRequests,
 } from "./msw/server";
-import { waitForPaneRuntimeToSettle } from "./paneTestUtils";
+import { requestPath } from "./pane/dualPaneRequestSummary";
+import { waitForPaneRuntimeToSettle } from "./pane/paneTestUtils";
 import {
   completedWorkflowRequests,
   type ExpectedWorkflowMutation,

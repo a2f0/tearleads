@@ -1,4 +1,4 @@
 export {
   getPrincipalPolicyArtifactsForState,
   type PrincipalPolicyArtifactRead,
-} from "../shared/internal/principalPolicyArtifacts";
+} from "../shared/internal/principals/principalPolicyArtifacts";

@@ -20,8 +20,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../../test/helpers/engine/mockEngineClient";
 import { openEngineClientForTest } from "../../../../../test/helpers/engineIntegrationHarness";
-import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../../labels";
 import {

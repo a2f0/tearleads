@@ -2,11 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { createEngineDocumentQueries } from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, render } from "@testing-library/react";
+import { upsertEngineTestContainer } from "../../../../../test/helpers/engine/rustEngineStoreTestHarness";
 import {
   createTestTearleads,
   openEngineClientForTest,
 } from "../../../../../test/helpers/engineIntegrationHarness";
-import { upsertEngineTestContainer } from "../../../../../test/helpers/rustEngineStoreTestHarness";
 import { ExplorerRecoveryFolders } from "./ExplorerRecoveryFolders";
 
 afterEach(cleanup);

@@ -8,7 +8,7 @@ import type { SignedPrincipalState } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { eq, inArray } from "drizzle-orm";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
-import { loadPrincipalStateSigner } from "../shared/internal/principalStateSigner";
+import { loadPrincipalStateSigner } from "../shared/internal/principals/principalStateSigner";
 import { insertUserReturningIdentity } from "../write/signerRows";
 import { listRegisteredUserIdentityKeys } from "./principalIdentityBundles";
 import { loadSignerRow } from "./signerRows";

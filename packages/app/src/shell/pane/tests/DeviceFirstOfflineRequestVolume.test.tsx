@@ -13,6 +13,7 @@ import {
   createNoteInContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -21,8 +22,7 @@ import {
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

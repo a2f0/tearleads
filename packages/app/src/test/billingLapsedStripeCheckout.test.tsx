@@ -5,7 +5,7 @@ import {
   restoreBillingPanelSpies,
   stubEnvironment,
   wrapper,
-} from "../../test/helpers/billingPanelTestKit";
+} from "../../test/helpers/billing/billingPanelTestKit";
 import { BillingPanel } from "../mini-apps/org-manager/billing/BillingPanel";
 import { ORG_MANAGER_LABELS } from "../mini-apps/org-manager/labels";
 

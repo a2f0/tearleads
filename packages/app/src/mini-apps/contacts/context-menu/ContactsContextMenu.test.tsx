@@ -5,7 +5,7 @@ import { useState } from "react";
 import {
   flushIdentityLinkResolution,
   TestIdentityLinkResolver,
-} from "../../../../test/helpers/identityLinkResolverTestKit";
+} from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import { COPY_IDENTITY_LINK_LABEL } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import type { ContactEntry } from "../../../document-types/contact/contactDocumentModel";
 import { CONTACTS_LABELS } from "../labels";

@@ -18,8 +18,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import * as DatabaseProvider from "../../providers/db/DatabaseProvider";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";

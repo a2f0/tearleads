@@ -14,7 +14,7 @@ import {
   OPTION,
   RESTORE_ORGANIZATION,
   renderBillingActions,
-} from "../../../../test/helpers/billingActionsTestKit";
+} from "../../../../test/helpers/billing/billingActionsTestKit";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 afterEach(() => cleanup());

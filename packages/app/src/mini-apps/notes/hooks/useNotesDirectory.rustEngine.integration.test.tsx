@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { EngineClient } from "@tearleads/client-sdk";
 import { act, cleanup, waitFor } from "@testing-library/react";
 import { useState } from "react";
-import { bootRealEngineAppRuntime } from "../../../../test/helpers/rustEngineStoreTestHarness";
+import { bootRealEngineAppRuntime } from "../../../../test/helpers/engine/rustEngineStoreTestHarness";
 import {
   type AppDocumentContextValue,
   DocumentsProvider,

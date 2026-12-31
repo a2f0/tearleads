@@ -17,7 +17,7 @@ import {
   createOrganizationGroup,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -30,8 +30,8 @@ import {
   openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
 import { organizationSwitcherOptions } from "../../../../test/helpers/organizationSwitcherOptions";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 interface VerifyResponse {
   organizationId?: unknown;

@@ -13,7 +13,7 @@ import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../test/helpers/identityManagerTestRuntime";
+} from "../../test/helpers/identity/identityManagerTestRuntime";
 import "../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import * as CryptoSessionProvider from "../providers/crypto/CryptoSessionProvider";

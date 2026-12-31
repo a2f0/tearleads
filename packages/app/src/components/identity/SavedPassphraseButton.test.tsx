@@ -4,7 +4,7 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import { SavedPassphraseButton } from "./SavedPassphraseButton";
 
 afterEach(cleanupIdentityManagerTestEnvironment);

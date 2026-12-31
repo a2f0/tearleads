@@ -16,7 +16,7 @@ import {
   generateIdentityAndWaitForDb,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { setAccountDeletionLocked } from "../../../providers/identity/accountDeletionLock";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyringLockProvider";

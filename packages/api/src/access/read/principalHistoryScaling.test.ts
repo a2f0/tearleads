@@ -12,11 +12,11 @@ import {
   getCurrentPrincipalStates,
   getCurrentPrincipalStatesFor,
   principalCurrentStateKey,
-} from "../shared/internal/principalCurrentStates";
+} from "../shared/internal/principals/principalCurrentStates";
 import {
   listPrincipalStateHistory,
   readPrincipalHistoryPage,
-} from "../shared/internal/principalHistoryPage";
+} from "../shared/internal/principals/principalHistoryPage";
 
 async function seed(principalType: "group" | "organization") {
   const user = createTestUser();

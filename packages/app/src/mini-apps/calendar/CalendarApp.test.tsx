@@ -15,12 +15,12 @@ import {
   waitForNamedDialogWithInput,
 } from "../../../test/helpers/calendar/calendarMiniAppHarness";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
+import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   createTestHostConfig,
   generateIdentityAndWaitForDb,
   PANE_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { hasPendingPageDocumentWrites } from "../../providers/db/pageDocumentWrites";
 
 afterEach(resetCalendarPaneEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

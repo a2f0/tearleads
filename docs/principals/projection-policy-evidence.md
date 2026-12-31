@@ -266,7 +266,7 @@ as `bigint` and SQLite as `INTEGER`, with matching range checks on state and
 manifest-head projection columns. Overflow is rejected before hashing or
 signing. Policy-history artifact reads load membership and grants in batches of
 100 states
-([`PRINCIPAL_HISTORY_BATCH_SIZE`](../../packages/api/src/access/shared/internal/principalHistoryArtifacts.ts)).
+([`PRINCIPAL_HISTORY_BATCH_SIZE`](../../packages/api/src/access/shared/internal/principals/principalHistoryArtifacts.ts)).
 Bulk current-head reads select the maximum version per principal in SQL and
 transfer only those rows, rather than fetching all historical signatures to
 choose heads in memory.

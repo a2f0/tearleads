@@ -14,7 +14,7 @@ import {
   storePrincipalState,
 } from "../../../test/helpers/principalState";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { assertStoredPrincipalStateVerbatim } from "../shared/internal/principalStateSignature";
+import { assertStoredPrincipalStateVerbatim } from "../shared/internal/principals/principalStateSignature";
 
 test("principal state identities cannot change during storage", async () => {
   const signer = {

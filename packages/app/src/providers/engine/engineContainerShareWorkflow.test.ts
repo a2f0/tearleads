@@ -4,7 +4,7 @@ import {
   createAuthorRuntime,
   createShareWorkflowHarness,
   shareWithBob,
-} from "../../../test/helpers/engineContainerShareWorkflowTestHarness";
+} from "../../../test/helpers/engine/engineContainerShareWorkflowTestHarness";
 
 describe("engineContainerShareWorkflow", () => {
   test("shareWithUser names the person and the signing device, and reads nothing itself", async () => {

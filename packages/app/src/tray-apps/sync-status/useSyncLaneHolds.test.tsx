@@ -4,7 +4,7 @@ import {
   type EngineWasmSyncStatus,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import { useSyncLaneHolds } from "./useSyncLaneHolds";
 

@@ -18,7 +18,7 @@ import {
   openExplorerNewStructuredDocumentRoute,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { PasscodeAttributesEditor } from "./PasscodeAttributesEditor";
 import { PasscodeEditView } from "./PasscodeEditView";
 import { PasscodeReadView } from "./PasscodeReadView";

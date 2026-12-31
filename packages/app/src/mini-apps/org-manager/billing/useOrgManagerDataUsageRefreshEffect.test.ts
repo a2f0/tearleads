@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   createMockEngineClient,
   createReadyEngineSyncStatus,
-} from "../../../../test/helpers/mockEngineClient";
+} from "../../../../test/helpers/engine/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import type { DataUsageRefreshOptions } from "../refresh";
 import {

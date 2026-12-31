@@ -18,8 +18,8 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../../test/helpers/engine/mockEngineClient";
 import { item as createWriteQueueItem } from "../../../../../test/helpers/explorer/syncPanelFixtures";
-import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { getOrCreateExplorerUploadHistory } from "../../../../stores/explorer/explorerUploadHistory";
 import type { ImportExplorerDroppedFiles } from "../../../../stores/explorer/useExplorerDroppedFileImport";

@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { installRecoveryQrCamera } from "../../../../test/helpers/recoveryQrCameraTestKit";
+import { installRecoveryQrCamera } from "../../../../test/helpers/identity/recoveryQrCameraTestKit";
 import { RecoveryKeyScanControl } from "./RecoveryKeyScanControl";
 
 let camera: ReturnType<typeof installRecoveryQrCamera> | undefined;

@@ -12,6 +12,11 @@ import {
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import {
+  type Install,
+  signedIn,
+  TIMEOUT,
+} from "../../../../test/helpers/identity/removedInstallKit";
+import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
@@ -19,14 +24,9 @@ import {
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleQuiet,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
-import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
-import { renderPersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
-import {
-  type Install,
-  signedIn,
-  TIMEOUT,
-} from "../../../../test/helpers/removedInstallKit";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
+import { renderPersistedLifecyclePane } from "../../../../test/helpers/pane/persistedLifecyclePane";
 import { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import type { AppHostConfig } from "../../../host/AppHostConfig";
 import { exportLocalBackupViaEngineClient } from "../../../providers/db/engineBackupStreaming";

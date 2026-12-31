@@ -18,7 +18,7 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { waitForPaneRuntimeToSettle } from "../../../../test/helpers/paneTestUtils";
+import { waitForPaneRuntimeToSettle } from "../../../../test/helpers/pane/paneTestUtils";
 
 // Count membership changes through the full cold-bootstrap stack. Content-only
 // sync deltas must not invalidate document projections.

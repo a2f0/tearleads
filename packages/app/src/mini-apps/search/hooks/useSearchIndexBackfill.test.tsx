@@ -3,7 +3,7 @@ import { act, fireEvent, waitFor } from "@testing-library/react";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
-} from "../../../../test/helpers/fakeDocumentIndexes";
+} from "../../../../test/helpers/engine/fakeDocumentIndexes";
 import {
   createSpyCleanup,
   renderWithSearchProviders,

@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import type { EngineClientCommandResult } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import * as IdentityProvider from "../identity/IdentityProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import { type KnownAccount, useKnownAccount } from "./useKnownAccount";

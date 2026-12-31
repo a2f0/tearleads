@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { readCurrentCommitLsn } from "../../../documents/commitLsn";
-import {
-  isContainerDirectGrant,
-  isReferencedPrincipalHead,
-  readJsonArray,
-} from "./accessManifestJson";
 import { loadCurrentContainerManifestTargetClosure } from "./containerKekTargetClosure";
 import {
   listDocumentContentWriteDependencyHashes,
   listDocumentContentWriteDependencyHashesByDocumentId,
 } from "./contentWriteDependencies";
-import { readStoredPrincipalContainerGrants } from "./principalStateRecords";
+import {
+  isContainerDirectGrant,
+  isReferencedPrincipalHead,
+  readJsonArray,
+} from "./manifests/accessManifestJson";
+import { readStoredPrincipalContainerGrants } from "./principals/principalStateRecords";
 
 /** An executor whose every raw query answers `rows`. */
 function rowsExecutor(rows: readonly unknown[]): DatabaseTransaction {

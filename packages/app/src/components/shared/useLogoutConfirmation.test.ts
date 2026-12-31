@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { createDomainScope } from "@tearleads/client-sdk";
 import { act, renderHook } from "@testing-library/react";
-import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
+import { installIdentityDataTestStorage } from "../../../test/helpers/identity/identityDataTestStorage";
 import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import {

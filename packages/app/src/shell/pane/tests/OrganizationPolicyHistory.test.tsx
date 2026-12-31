@@ -17,6 +17,7 @@ import {
   createOrganizationGroup,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
@@ -27,13 +28,12 @@ import {
   listPolicyVersions,
   openOrganizationPolicyHistoryTab,
 } from "../../../../test/helpers/org-manager/policyHistoryTable";
-import { setLifecycleNetworkMode } from "../../../../test/helpers/paneLifecycleTestUtils";
+import { setLifecycleNetworkMode } from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const UNAVAILABLE =
   /Policy history hasn't synced yet|Group change details are unavailable/u;

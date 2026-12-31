@@ -212,7 +212,7 @@ it](../developer/principals/principal-history-recovery.md); submitted requests
 use a signed operation journal and exact receipts.
 
 The API
-[`readPrincipalHistoryPage`](../../packages/api/src/access/shared/internal/principalHistoryPage.ts)
+[`readPrincipalHistoryPage`](../../packages/api/src/access/shared/internal/principals/principalHistoryPage.ts)
 reader selects at most 100 state rows per query, with explicit principal scope
 and lower/upper version bounds; each row carries its committed container-grant
 set, so a page adds one membership query and no grant query. Its

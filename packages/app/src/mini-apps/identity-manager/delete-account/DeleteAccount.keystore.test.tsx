@@ -7,6 +7,7 @@ import {
 } from "@tearleads/client-sdk";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { createDeferred } from "../../../../test/helpers/deferred";
+import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
 import {
   authenticateDeleteAccountSession,
   BASE_ACCOUNT_DELETION_STATUS,
@@ -14,18 +15,17 @@ import {
   createLiveKeystoreProxy,
   openAndSubmitAccountDeletion,
   renderToggleableDeleteAccountRuntime,
-} from "../../../../test/helpers/deleteAccountTestHarness";
-import { createFakeIndexedDb } from "../../../../test/helpers/fakeIndexedDb";
+} from "../../../../test/helpers/identity/deleteAccountTestHarness";
 import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
+import { testEngineIdentityKeys } from "../../../../test/helpers/engine/testEngineIdentityKeys";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
-import { PANE_LONG_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/paneTestUtils";
-import { testEngineIdentityKeys } from "../../../../test/helpers/testEngineIdentityKeys";
+import { PANE_LONG_ASYNC_TEST_TIMEOUT_MS } from "../../../../test/helpers/pane/paneTestUtils";
 import * as deviceReset from "../../../providers/device-reset/deviceReset";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { LocalIdentityRepository } from "../../../providers/identity/localIdentityRegistry";

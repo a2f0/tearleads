@@ -8,7 +8,7 @@ ciphertext already stored in the organization.
 | --- | --- |
 | `Bind` / `CheckSourceAuthority` | [`assertExistingBlobSourceAuthority`](../../../packages/api/src/workflows/blobs/mutations/existingBlobAuthority.ts) runs before installing the new binding |
 | `sourceReadable` | [`resolveReadableBlobAccess`](../../../packages/api/src/workflows/keyingReadAccess.ts) checks current signed document/container access |
-| `ciphertextAuthor` | [`listBlobContentWriteHeaders`](../../../packages/api/src/access/shared/internal/blobContentWriteHeaderStore.ts) identifies the original verified ciphertext author |
+| `ciphertextAuthor` | [`listBlobContentWriteHeaders`](../../../packages/api/src/access/shared/internal/blobs/blobContentWriteHeaderStore.ts) identifies the original verified ciphertext author |
 | `destinationWritable` / `CheckDestinationWrite` | [`verifyAttachmentBindingEvent`](../../../packages/crypto/src/keying/documentAccess/attachmentAccessEvent.ts) verifies destination write authority |
 
 The bounded model enumerates the three independent authority facts. It

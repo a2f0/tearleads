@@ -15,7 +15,7 @@ import {
   persistCryptoSession,
 } from "../../../src/providers/crypto/localCryptoSessionPersistence";
 import { localIdentityScope } from "../../../src/providers/local-keyring/localKeyringScopes";
-import { createSharedMemoryLocalKeyringFactory } from "../sharedMemoryLocalKeyring";
+import { createSharedMemoryLocalKeyringFactory } from "../identity/sharedMemoryLocalKeyring";
 import {
   createMemoryKeyValueStorage,
   type MemoryKeyValueStorage,

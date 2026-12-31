@@ -8,7 +8,7 @@ import type {
   SaveFileStreamOutcome,
   SaveFileStreamRequest,
 } from "@tearleads/client-sdk";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import { exportLocalBackupToFileSaver } from "./engineBackupExportToFile";
 import { ENGINE_BACKUP_STREAM_CHUNK_BYTES } from "./engineBackupStreaming";
 

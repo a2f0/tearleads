@@ -1,4 +1,4 @@
 export {
   selectPrincipalHistoryIndexNode,
   selectPrincipalHistoryIndexNodes,
-} from "../shared/internal/principalHistoryIndexStore";
+} from "../shared/internal/principals/principalHistoryIndexStore";

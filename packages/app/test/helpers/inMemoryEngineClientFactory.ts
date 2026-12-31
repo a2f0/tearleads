@@ -8,11 +8,11 @@ import {
   type NativeTestEngineVault,
   openNativeVaultEngineClient,
   openNativeVaultEngineHost,
-} from "./nativeTestEngineVault";
+} from "./engine/nativeTestEngineVault";
 import {
   cleanUpTestEngineVaults,
   registerTestEngineVaultCleanup,
-} from "./testEngineVaultHooks";
+} from "./engine/testEngineVaultHooks";
 
 type VaultMap = Map<string, NativeTestEngineVault>;
 
