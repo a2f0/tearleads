@@ -254,6 +254,7 @@ where
         &founding_check,
         &exec.input.mutation_ctx,
         &mut exec.input.known_keks,
+        &mut exec.warmed_signers,
         exec.timestamp_iso,
     ) {
         Ok(rec) => rec,

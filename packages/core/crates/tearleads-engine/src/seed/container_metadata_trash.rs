@@ -67,7 +67,7 @@ pub(super) fn ensure_system_container_online<
         )?;
         return Ok(existing_id.clone());
     }
-    let mut root_proj = input.latest_root_projection_mut().clone();
+    let mut root_proj = input.latest_root_projection().clone();
     let outcome = create_or_fetch_named_container(
         lane,
         &mut root_proj,

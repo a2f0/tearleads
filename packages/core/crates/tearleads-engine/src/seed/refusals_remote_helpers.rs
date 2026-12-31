@@ -265,6 +265,7 @@ where
                 },
                 mutation_ctx,
                 known_keks,
+                &mut warmed,
                 target.ts,
             )?;
             Ok(document_id)

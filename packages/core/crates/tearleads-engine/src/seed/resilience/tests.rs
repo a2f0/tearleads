@@ -596,6 +596,27 @@ fn create_seeded_document_retries_stale_409_and_propagates_outer_policy_409() {
     }
 }
 
+fn open_checkpointed_purge_db(
+    world: &WarmingTestWorld,
+    dev_ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
+    prefix: &str,
+    seed: u8,
+    pin: bool,
+) -> (TempTestDir, tearleads_sqlite::NativeSqliteConnection) {
+    let dir = TempTestDir::new(prefix);
+    let mut db = open_chacha_db(&dir, "purge.db", seed);
+    if pin {
+        pin_fixture_root_identity(&mut db, &world.fx);
+    }
+    let _ = VerifiedWriterProjection::accept(
+        &mut db,
+        dev_ctx,
+        world.root_plan.writer_projection.clone(),
+    )
+    .unwrap();
+    (dir, db)
+}
+
 #[test]
 fn purged_doc_warms_enrolled_device_and_fails_closed_when_unpinned() {
     let mut rng = TestRng(47);
@@ -611,22 +632,20 @@ fn purged_doc_warms_enrolled_device_and_fails_closed_when_unpinned() {
         folder: &world.root_plan.writer_projection,
         now_iso: NOW,
     };
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| world.handle_http(req));
+    let mut client = authed_mock_client(&mut http, &clock);
 
-    // 1. Security negative control: unpinned root identity fails closed on Device-2 purge
-    // even when `ctr-root` is already checkpointed locally.
-    let dir_unpinned = TempTestDir::new("seed-resilience-purge-unpinned");
-    let mut db_unpinned = open_chacha_db(&dir_unpinned, "unpinned.db", 21);
-    let _ = VerifiedWriterProjection::accept(
-        &mut db_unpinned,
+    // 1. Security negative control: unpinned root identity fails closed on Device-2 purge.
+    let (_dir_u, mut db_u) = open_checkpointed_purge_db(
+        &world,
         &dev_ctx,
-        world.root_plan.writer_projection.clone(),
-    )
-    .unwrap();
-    let mut http_unpinned = DynamicMockHttp::new(|req: &HttpRequest| world.handle_http(req));
-    let mut client_unpinned = authed_mock_client(&mut http_unpinned, &clock);
+        "seed-resilience-purge-unpinned",
+        21,
+        false,
+    );
     let err = verify_and_pin_purged_online_document(
-        &mut db_unpinned,
-        &mut client_unpinned,
+        &mut db_u,
+        &mut client,
         &purge_target,
         &ctx,
         &mut None,
@@ -634,42 +653,49 @@ fn purged_doc_warms_enrolled_device_and_fails_closed_when_unpinned() {
     .unwrap_err();
     assert!(
         matches!(err, SeedError::Sync(SyncError::MissingPurgeProof)),
-        "expected MissingPurgeProof for unpinned purge signer, got {err:?}"
+        "got {err:?}"
     );
     assert!(
-        get_document_purge_checkpoint(&mut db_unpinned, "doc-dev2")
+        get_document_purge_checkpoint(&mut db_u, "doc-dev2")
             .unwrap()
             .is_none()
     );
     assert_eq!(*world.chain_fetches.borrow(), 0);
 
-    // 2. Pinned root identity warms Device 2 directly inside purge verification.
-    let dir_cold = TempTestDir::new("seed-resilience-purge-cold");
-    let mut db_cold = open_chacha_db(&dir_cold, "cold.db", 23);
-    pin_fixture_root_identity(&mut db_cold, &world.fx);
-    let _ = VerifiedWriterProjection::accept(
-        &mut db_cold,
-        &dev_ctx,
-        world.root_plan.writer_projection.clone(),
-    )
-    .unwrap();
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| world.handle_http(req));
-    let mut client = authed_mock_client(&mut http, &clock);
-    let mut warmed_cold = None;
-    verify_and_pin_purged_online_document(
-        &mut db_cold,
+    // 2. Security negative control: pinned root identity with forged device chain fails closed.
+    let (_dir_f, mut db_f) =
+        open_checkpointed_purge_db(&world, &dev_ctx, "seed-resilience-purge-forged", 22, true);
+    *world.serve_forged_chain.borrow_mut() = true;
+    let forged_err = verify_and_pin_purged_online_document(
+        &mut db_f,
         &mut client,
         &purge_target,
         &ctx,
-        &mut warmed_cold,
+        &mut None,
     )
-    .unwrap();
+    .unwrap_err();
     assert!(
-        get_document_purge_checkpoint(&mut db_cold, "doc-dev2")
+        matches!(forged_err, SeedError::Sync(SyncError::Keying(_))),
+        "got {forged_err:?}"
+    );
+    assert!(
+        get_document_purge_checkpoint(&mut db_f, "doc-dev2")
+            .unwrap()
+            .is_none()
+    );
+    *world.serve_forged_chain.borrow_mut() = false;
+
+    // 3. Pinned root identity warms Device 2 directly inside purge verification.
+    let (_dir_c, mut db_c) =
+        open_checkpointed_purge_db(&world, &dev_ctx, "seed-resilience-purge-cold", 23, true);
+    verify_and_pin_purged_online_document(&mut db_c, &mut client, &purge_target, &ctx, &mut None)
+        .unwrap();
+    assert!(
+        get_document_purge_checkpoint(&mut db_c, "doc-dev2")
             .unwrap()
             .is_some()
     );
-    assert_eq!(*world.chain_fetches.borrow(), 1);
+    assert_eq!(*world.chain_fetches.borrow(), 2);
 }
 
 #[test]

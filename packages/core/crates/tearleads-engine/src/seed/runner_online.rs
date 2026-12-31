@@ -107,13 +107,12 @@ pub struct SeedContinuityOnlineInput<'a> {
 }
 
 impl SeedContinuityOnlineInput<'_> {
-    /// Synchronizes `self.root_projection` from `self.container_projections[root_id]`
-    /// when the map holds a newer copy, returning a mutable reference to it.
-    pub(super) fn latest_root_projection_mut(&mut self) -> &mut Value {
-        if let Some(latest) = self.container_projections.get(self.root_id) {
-            self.root_projection = latest.clone();
-        }
-        &mut self.root_projection
+    /// Returns the root container projection from `self.container_projections[root_id]`
+    /// (which takes precedence whenever populated), falling back to `self.root_projection`.
+    pub(super) fn latest_root_projection(&self) -> &Value {
+        self.container_projections
+            .get(self.root_id)
+            .unwrap_or(&self.root_projection)
     }
 
     /// Records `projection` for `container_id` in `self.container_projections`

@@ -241,7 +241,7 @@ where
         )?;
         return Ok(Some((false, proj.into_value())));
     }
-    let mut root_proj = input.latest_root_projection_mut().clone();
+    let mut root_proj = input.latest_root_projection().clone();
     let display_name = unique_child_folder_name(lane.storage, input.root_id, display.display_name)?;
     let outcome = create_or_fetch_named_container(
         lane,
