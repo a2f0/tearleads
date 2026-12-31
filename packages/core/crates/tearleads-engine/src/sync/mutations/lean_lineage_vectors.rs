@@ -23,6 +23,10 @@ use super::projection_citations::{
     assert_cited_ancestors_do_not_regress, assert_served_ancestors_descend_from_citations,
 };
 use super::projection_replay::{VerificationMemo, VerifiedContainerNode};
+use crate::sync::crawl::cited_paths::{
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedContainerHeadsByIdRef, CitedContainerPathSlice,
+};
 use crate::sync::crawl::cited_paths_floors::{
     CitedPathFloors,
     assert_cited_ancestors_do_not_regress as assert_json_cited_ancestors_do_not_regress,
@@ -130,12 +134,15 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
     let fixture: Value = serde_json::from_str(FIXTURE).expect("valid Lean access fixture JSON");
     let (memo, bundles) = build_floor_fixtures(&fixture);
     let entries_by_hash: StringMap<&Value> = bundles.iter().map(|(k, v)| (k.clone(), v)).collect();
-    let event_deps = collect_container_event_dependencies(&entries_by_hash);
+    let entries_ref = CitedContainerEntriesRef::from_verified(&entries_by_hash);
+    let event_deps = collect_container_event_dependencies(CitedContainerBundlesWireRef::from_wire(
+        &entries_by_hash,
+    ));
 
     assert!(!descends_from(
-        &entries_by_hash,
-        bundles.get(&tag("mh", 90)).unwrap(),
-        bundles.get(&tag("mh", 11)).unwrap(),
+        entries_ref,
+        CitedContainerEntryRef::from_verified(bundles.get(&tag("mh", 90)).unwrap()),
+        CitedContainerEntryRef::from_verified(bundles.get(&tag("mh", 11)).unwrap()),
     ));
 
     replay_section(
@@ -163,8 +170,8 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
                     .collect();
                 json_path.push(bundles.get(prev_mh).unwrap().clone());
                 let json_res = assert_json_cited_ancestors_do_not_regress(
-                    &json_path,
-                    &entries_by_hash,
+                    CitedContainerPathSlice::from_verified(&json_path),
+                    entries_ref,
                     Some(&event_deps),
                 );
                 assert_eq!(
@@ -232,7 +239,11 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
                 floor_by_container_id: (!floor_by_cid.is_empty()).then_some(&floor_by_cid),
                 container_event_dependencies: None,
             };
-            assert_container_heads_descend_from_floors(&cited_by_cid, &entries_by_hash, &floors)
+            assert_container_heads_descend_from_floors(
+                CitedContainerHeadsByIdRef::from_verified(&cited_by_cid),
+                entries_ref,
+                &floors,
+            )
         },
     );
 }

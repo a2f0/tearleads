@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use crate::sync::crawl::places::path_access_parse::VerifiedContainerPathSlice;
 use crate::sync::crawl::places::places_parse::{SignedGrantRef, parse_state_direct_grants};
 
 /// Wire payload kind returned by a container/document projection query.
@@ -101,9 +102,15 @@ pub(in crate::sync) fn parse_signed_path_naming<'a>(
     projection: &'a Value,
     container_id: &str,
     document_id: &str,
-) -> Option<(&'a [Value], Option<ParsedSignedContainerState<'a>>)> {
+) -> Option<(
+    VerifiedContainerPathSlice<'a>,
+    Option<ParsedSignedContainerState<'a>>,
+)> {
     let (path, state) = signed_path_naming_raw(projection, container_id, document_id)?;
-    Some((path, parse_signed_container_state(state)))
+    Some((
+        VerifiedContainerPathSlice::from_verified(path),
+        parse_signed_container_state(state),
+    ))
 }
 
 /// Classifies a projection payload against expected `(container_id, document_id)`

@@ -12,6 +12,7 @@ pub(in crate::sync) use crate::sync::folders::folder_key_parse::extract_target_c
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::transport::http::SyncHttpClient;
 
 pub(in crate::sync) struct VerifiedTargetContainer {
@@ -67,7 +68,7 @@ where
 {
     let access_to = |folder: &Value, exec: &DefaultSyncLaneExecutor| {
         resolve_verified_container_write_access_level(
-            folder,
+            VerifiedContainerProjectionRef::from_verified(folder),
             &exec.author().signer_user_id,
             exec.group_policies(),
         )

@@ -189,18 +189,16 @@ fn a_folder_is_moved_into_the_folder_after_its_new_key() {
     let into = left_out.old.clone();
     let refused = left_out.run(|team, http| {
         let ctx = team.lane.mutation_context(SIGNED_AT);
-        move_container(
-            &mut team.here.storage,
-            &mut authed_mock_client(http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xF0DE),
-            &mut HeldProjectionCitations::default(),
-            &moved,
-            &into,
-            false,
-            &ctx,
-            &mut StringMap::new(),
-        )
+        with_lane(&mut team.here.storage, http, |lane| {
+            move_container(
+                lane,
+                crate::sync::mutations::ContainerProjectionWire::from_wire(&moved),
+                crate::sync::mutations::ContainerProjectionWire::from_wire(&into),
+                false,
+                &ctx,
+                &mut StringMap::new(),
+            )
+        })
     });
     assert!(refused.is_err(), "the server takes no move");
     left_out.assert_new_key_before("move");
@@ -244,22 +242,51 @@ fn revoking_a_returned_folders_only_outdated_group_reports_rollback() {
         let old = left_out.old.clone();
         let refused = left_out.run(|team, http| {
             let ctx = team.lane.mutation_context(SIGNED_AT);
-            revoke_container(
-                &mut team.here.storage,
-                &mut authed_mock_client(http, &CLOCK),
-                &PureRustBulkCrypto,
-                &mut SplitMixRng(0xF0DE),
-                &mut HeldProjectionCitations::default(),
-                &old,
-                "group",
-                TEAM,
-                &ctx,
-                &mut StringMap::new(),
-            )
+            with_lane(&mut team.here.storage, http, |lane| {
+                revoke_container(
+                    lane,
+                    crate::sync::mutations::ContainerProjectionWire::from_wire(&old),
+                    "group",
+                    TEAM,
+                    &ctx,
+                    &mut StringMap::new(),
+                )
+            })
         });
         assert!(refused.is_err(), "the server takes no revoke");
         let writes: Vec<&str> = left_out.writes().into_iter().map(|(n, _)| n).collect();
         assert_eq!(writes, ["revoke"], "server_is_honest={server_is_honest}");
         left_out.assert_incidents(usize::from(!server_is_honest));
     }
+}
+
+fn with_lane<H, T>(
+    storage: &mut tearleads_sqlite::NativeSqliteConnection,
+    http: &mut H,
+    f: impl FnOnce(
+        &mut crate::sync::mutations::SyncLanePorts<
+            '_,
+            '_,
+            tearleads_sqlite::NativeSqliteConnection,
+            H,
+            PureRustBulkCrypto,
+            crate::test_support::FixedClock,
+            SplitMixRng,
+        >,
+    ) -> T,
+) -> T
+where
+    H: tearleads_client::ports::HttpPort + ?Sized,
+{
+    let mut client = authed_mock_client(http, &CLOCK);
+    let mut rng = SplitMixRng(0xF0DE);
+    let mut held = HeldProjectionCitations::default();
+    let mut lane = crate::sync::mutations::SyncLanePorts::new(
+        storage,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
+    f(&mut lane)
 }

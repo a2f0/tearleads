@@ -192,12 +192,15 @@ pub(crate) fn execute_share<H: EngineHostCallbacks>(
 ) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
     let ctx = env.ctx;
     let (container_id, recipient, read_model_cursor) = recipient_of(op, ctx)?;
-    let ack = share_container(
+    let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
         env.storage,
         env.client,
         &PureRustBulkCrypto,
         env.rng,
         env.held,
+    );
+    let ack = share_container(
+        &mut lane,
         container_id,
         projection.clone(),
         &recipient,

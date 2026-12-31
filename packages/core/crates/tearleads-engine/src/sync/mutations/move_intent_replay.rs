@@ -20,6 +20,7 @@ use super::super::refused_moves::{
     park_unsendable, set_status,
 };
 use super::plan_helpers::read_projection_leaf;
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{
     CODE_CONTAINER_MUTATION_STATE_STALE, is_forbidden_error, park_or_propagate_intent_http_error,
 };
@@ -38,6 +39,7 @@ use crate::sync::crawl::reverted_moves::{
 use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_recipient_refresh::MutationPorts;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Outcome of replaying one `container.move` local intent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,14 +252,17 @@ where
             ports
                 .exec
                 .with_org_mutation_context(&author, now_iso, |ctx, known_keks| {
-                    move_container_for_replay(
+                    let mut lane = SyncLanePorts::new(
                         ports.storage,
                         ports.client,
                         ports.crypto,
                         ports.rng,
                         ports.held,
-                        &source_proj,
-                        &dest_proj,
+                    );
+                    move_container_for_replay(
+                        &mut lane,
+                        ContainerProjectionWire::from_wire(&source_proj),
+                        ContainerProjectionWire::from_wire(&dest_proj),
                         ctx,
                         known_keks,
                     )

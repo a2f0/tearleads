@@ -408,11 +408,7 @@ where
             access_level: grant.access.as_str(),
         };
         let _ = share_container(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::SyncLanePorts::new(storage, client, crypto, rng, held),
             folder_id,
             folder_projection.clone(),
             &recipient,

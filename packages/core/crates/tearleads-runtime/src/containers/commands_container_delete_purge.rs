@@ -97,9 +97,11 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 client,
                 rng,
                 held,
-                container_id,
-                required_ancestor_id.as_deref(),
-                now_iso,
+                &tearleads_engine::sync::mutations::DeleteContainerTarget {
+                    container_id,
+                    required_ancestor_id: required_ancestor_id.as_deref(),
+                    now_iso,
+                },
             )?;
             tearleads_engine::json_obj! {
                 "mode": "remote",
@@ -110,17 +112,15 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
         }
         ContainerDeletePurgeSpec::PurgeTree(run) => {
             let exec = require_executor(executor, spec.operation_name())?;
-            let out = purge_container_tree_remote(
+            let mut ports = tearleads_engine::sync::MutationPorts::new(
                 exec,
                 storage,
                 client,
                 &PureRustBulkCrypto,
                 rng,
                 held,
-                run,
-                max_requests,
-                now_iso,
-            )?;
+            );
+            let out = purge_container_tree_remote(&mut ports, run, max_requests, now_iso)?;
             let left = out.not_reached.as_deref();
             tearleads_engine::json_obj! {
                 "mode": "remote",

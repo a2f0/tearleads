@@ -230,8 +230,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
         let is_revoked = target.revoked_container_id == Some(cid.as_str());
         let should_rotate = is_intermediate || is_revoked || target.key_rotated;
         if should_rotate {
-            let rot_input =
-                ctx.rotation_input(proj.as_value(), None, checkpoints, &state.temp_keks);
+            let rot_input = ctx.rotation_input(proj.as_wire(), None, checkpoints, &state.temp_keks);
             let plan = if is_revoked {
                 build_container_revoke_plan(crypto, rng, &rot_input, "group", target.group_id)?
             } else {
@@ -386,8 +385,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
                     "carried descendant '{cid}' does not sit below any planned rotation"
                 ))
             })?;
-        let rot_input =
-            ctx.rotation_input(rebased.as_value(), None, &checkpoints, &state.temp_keks);
+        let rot_input = ctx.rotation_input(rebased.as_wire(), None, &checkpoints, &state.temp_keks);
         let plan = build_container_rekey_plan(crypto, ports.rng, &rot_input)?;
         let verified_proj = VerifiedWriterProjection::from_rotation_plan(&plan);
         let _ = state

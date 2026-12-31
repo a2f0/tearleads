@@ -12,6 +12,7 @@ use crate::sync::tests::sync_container_test_helpers::{SplitMixRng, UserActor, ma
 use crate::test_support::{TestRng, seed_founder};
 
 use super::linked_folder_paths;
+use crate::sync::crawl::cited_paths::{CitedContainerEntriesRef, CitedContainerEntryRef};
 use crate::sync::crawl::cited_paths_floors::descends_from;
 use crate::sync::document_link_set::DocumentLinkSetOp;
 use crate::sync::keys::content_key_signer_device::{Device, Pass};
@@ -338,8 +339,17 @@ fn a_folder_is_followed_for_as_long_as_its_history_can_be_verified() {
     let named = states.iter().enumerate();
     let by_hash = StringMap::from_pairs(named.map(|(at, it)| (at.to_string(), it)));
     let (first, last) = (&states[0], states.last().unwrap());
-    assert!(descends_from(&by_hash, last, first));
-    assert!(!descends_from(&by_hash, first, last));
+    let entries = CitedContainerEntriesRef::from_verified(&by_hash);
+    assert!(descends_from(
+        entries,
+        CitedContainerEntryRef::from_verified(last),
+        CitedContainerEntryRef::from_verified(first),
+    ));
+    assert!(!descends_from(
+        entries,
+        CitedContainerEntryRef::from_verified(first),
+        CitedContainerEntryRef::from_verified(last),
+    ));
 }
 
 /// Another operation read the folder while the answer was on its way.

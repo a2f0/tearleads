@@ -18,7 +18,9 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::KeyingVerificationCode;
 
 use crate::sync::SyncError;
-use crate::sync::crawl::container_path_access::container_path_allows_admin;
+use crate::sync::crawl::container_path_access::{
+    VerifiedContainerPathSlice, container_path_allows_admin,
+};
 use crate::sync::deletions::purge_parse::VerifiedCurrentFolder;
 use crate::sync::deletions::purge_standing::{PurgeGrounds, contradiction};
 use crate::sync::deletions::purge_types::VerifiedContainerPath;
@@ -202,7 +204,11 @@ impl PathStanding {
             .into_iter()
             .map(CanonicalContainerHead::into_entry)
             .collect();
-        container_path_allows_admin(&entries, signer_user_id, group_policies)
+        container_path_allows_admin(
+            VerifiedContainerPathSlice::from_verified(&entries),
+            signer_user_id,
+            group_policies,
+        )
     }
 }
 

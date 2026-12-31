@@ -9,14 +9,14 @@
 //! pre-revocation heads can never be replayed.
 
 use std::collections::BTreeMap;
-use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
 #[cfg(test)]
-pub(crate) use crate::sync::crawl::cited_paths_floors::collect_document_chain_genesis_first;
+pub(in crate::sync) use crate::sync::crawl::cited_paths_floors::collect_document_chain_genesis_first;
 pub(in crate::sync) use crate::sync::crawl::cited_paths_floors::collect_document_chain_since;
 pub(crate) use crate::sync::crawl::cited_paths_floors::{
     CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
@@ -25,13 +25,21 @@ pub(crate) use crate::sync::crawl::cited_paths_floors::{
 use crate::sync::crawl::cited_paths_floors::{
     assert_cited_ancestors_do_not_regress, assert_container_heads_descend_from_floors,
 };
-use crate::sync::documents::document_stale_heal_support::req_field;
+pub(crate) use crate::sync::crawl::places::cited_paths_parse::{
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedDocumentBundleRef, CitedDocumentBundlesRef, PrincipalPoliciesJsonRef,
+    read_dependency_hash_strs,
+};
+pub(in crate::sync) use crate::sync::crawl::places::cited_paths_parse::{
+    CitedContainerHeadsByIdRef, CitedContainerPathSlice, CitedDocumentBundleSlice,
+    container_path_entry_from_bundle, intern_container_path_entry,
+};
+pub(in crate::sync) use crate::sync::crawl::places::cited_paths_wire::{
+    index_all_verified_projection_manifests, index_verified_projection_manifests,
+};
 use crate::sync::documents::document_sync_types::{
     DocumentWriteAuthorizationEvidence, serialize_authorization_json,
 };
-use crate::sync::held_placements::VerifiedDocumentHeadRef;
-use crate::sync::mutations::projection_signers::collect_document_cited_folder_hashes;
-use crate::sync::mutations::projection_verify::parse::doc_parse::BorrowedVerifiedDocMap;
 
 const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 
@@ -45,22 +53,22 @@ const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 /// Returns [`SyncError::Keying`] or [`SyncError::Protocol`] on missing
 /// container manifests, duplicate heads for one container, lineage rollback,
 /// missing cited ancestors, cycles/depth overflow, or cross-organization paths.
+#[inline(never)]
 pub(crate) fn reconstruct_cited_container_paths(
     dep_hashes: &[&str],
-    entries_by_hash: &tearleads_core::canonical::StringMap<&Value>,
+    entries_by_hash: CitedContainerEntriesRef<'_, '_>,
     floors: &CitedPathFloors<'_>,
 ) -> Result<Vec<Vec<Value>>, SyncError> {
-    let mut cited: tearleads_core::canonical::StringMap<&Value> =
-        tearleads_core::canonical::StringMap::new();
+    let mut cited: StringMap<&Value> = StringMap::new();
     for &hash in dep_hashes {
-        let entry = entries_by_hash.get(hash).copied().ok_or_else(|| {
+        let entry = entries_by_hash.get(hash).ok_or_else(|| {
             SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::MissingDependency,
                 format!("event cites unavailable container manifest {hash}"),
             ))
         })?;
-        let cid = req_state_str(entry, "containerId")?;
-        if cited.insert(cid.to_owned(), entry).is_some() {
+        let cid = entry.state_str("containerId")?;
+        if cited.insert(cid.to_owned(), entry.as_raw()).is_some() {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::DuplicateEntry,
                 "event cites two heads of one container",
@@ -68,13 +76,14 @@ pub(crate) fn reconstruct_cited_container_paths(
         }
     }
 
-    assert_container_heads_descend_from_floors(&cited, entries_by_hash, floors)?;
+    let cited_ref = CitedContainerHeadsByIdRef::from_verified(&cited);
+    assert_container_heads_descend_from_floors(cited_ref, entries_by_hash, floors)?;
 
     let mut dep_paths = Vec::with_capacity(cited.len());
-    for (leaf_cid, &leaf) in &cited {
-        let path = build_cited_path(leaf_cid, leaf, &cited)?;
+    for (leaf_cid, leaf) in cited_ref.iter() {
+        let path = build_cited_path(leaf_cid, leaf, cited_ref)?;
         assert_cited_ancestors_do_not_regress(
-            &path,
+            CitedContainerPathSlice::from_verified(&path),
             entries_by_hash,
             floors.container_event_dependencies,
         )?;
@@ -83,25 +92,12 @@ pub(crate) fn reconstruct_cited_container_paths(
     Ok(dep_paths)
 }
 
-fn req_state_str<'a>(entry: &'a Value, field: &str) -> Result<&'a str, SyncError> {
-    entry
-        .get("state")
-        .and_then(|s| s.get(field))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            SyncError::Protocol(format!(
-                "verified container path entry missing state.{field}"
-            ))
-        })
-}
-
 fn build_cited_path(
     leaf_cid: &str,
-    leaf: &Value,
-    cited: &tearleads_core::canonical::StringMap<&Value>,
+    leaf: CitedContainerEntryRef<'_>,
+    cited: CitedContainerHeadsByIdRef<'_, '_>,
 ) -> Result<Vec<Value>, SyncError> {
-    let leaf_org = req_state_str(leaf, "organizationId")?;
+    let leaf_org = leaf.state_str("organizationId")?;
     let mut reversed = Vec::new();
     let mut seen: StringSet = StringSet::new();
     let mut cursor = Some(leaf_cid);
@@ -112,24 +108,21 @@ fn build_cited_path(
                 "event cited container path is cyclic or too deep",
             )));
         }
-        let node = cited.get(cid).copied().ok_or_else(|| {
+        let node = cited.get(cid).ok_or_else(|| {
             SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::MissingDependency,
                 format!("event does not cite ancestor {cid}"),
             ))
         })?;
-        let node_org = req_state_str(node, "organizationId")?;
+        let node_org = node.state_str("organizationId")?;
         if node_org != leaf_org {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::ObjectMismatch,
                 "event cited container path crosses organizations",
             )));
         }
-        reversed.push(node.clone());
-        cursor = node
-            .pointer("/state/parentContainerId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
+        reversed.push(node.as_raw().clone());
+        cursor = node.parent_container_id();
     }
     reversed.reverse();
     Ok(reversed)
@@ -137,6 +130,7 @@ fn build_cited_path(
 
 /// Deduplicates container path entries into `(containers, chains, authorizingContainerPaths)`
 /// wire arrays for `tearleads-core`'s `AuthorizingPaths::read`.
+#[inline(never)]
 #[must_use]
 pub(crate) fn pack_container_paths(
     paths: &[Vec<Value>],
@@ -148,9 +142,8 @@ pub(crate) fn pack_container_paths(
     for path in paths {
         let mut chain = Vec::with_capacity(path.len());
         for entry in path {
-            let hash = entry
-                .get("manifestHash")
-                .and_then(Value::as_str)
+            let hash = CitedContainerEntryRef::from_verified(entry)
+                .manifest_hash()
                 .unwrap_or_default();
             let pos = *idx_by_hash.entry(hash.to_owned()).or_insert_with(|| {
                 let next = containers.len();
@@ -181,8 +174,7 @@ pub(crate) fn select_target_container_path(
         .iter()
         .find(|path| {
             path.last()
-                .and_then(|leaf| leaf.get("manifestHash"))
-                .and_then(Value::as_str)
+                .and_then(|leaf| CitedContainerEntryRef::from_verified(leaf).manifest_hash())
                 == Some(target_mh)
         })
         .cloned()
@@ -202,11 +194,7 @@ pub(crate) fn record_document_chain_floors(
 ) {
     for path in dep_paths {
         for entry in path {
-            if let Some(cid) = entry
-                .pointer("/state/containerId")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
+            if let Some(cid) = CitedContainerEntryRef::from_verified(entry).container_id() {
                 let _ = floor_by_container_id.insert(cid.to_owned(), entry.clone());
             }
         }
@@ -218,190 +206,18 @@ pub(crate) fn record_document_chain_floors(
 #[must_use]
 pub(crate) fn build_authorizing_paths_evidence(
     dep_paths: &[Vec<Value>],
-    principal_policies: Option<&Value>,
+    principal_policies: Option<PrincipalPoliciesJsonRef<'_>>,
 ) -> Value {
     let (containers, chains, auth_paths) = pack_container_paths(dep_paths);
     crate::json_obj! {
         "containers": containers,
         "chains": chains,
         "authorizingContainerPaths": auth_paths,
-        "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
+        "principalPolicies": principal_policies
+            .map(PrincipalPoliciesJsonRef::as_raw)
+            .cloned()
+            .unwrap_or(Value::Null),
     }
-}
-
-/// Indexes verified document manifests and the transitive closure of container
-/// bundles reachable from verified path roots (`authorizingContainerPaths[*].path`
-/// and `documentManifestContainerPaths[*]`) along committed
-/// `previousManifestHash` and `parentManifestHash` edges. Stray unverified
-/// bundles in history arrays stay excluded.
-pub(in crate::sync) fn index_verified_projection_manifests(
-    doc_projection: &Value,
-) -> (
-    tearleads_core::canonical::StringMap<&Value>,
-    tearleads_core::canonical::StringMap<&Value>,
-) {
-    index_projection_manifests(doc_projection, false)
-}
-
-/// [`index_verified_projection_manifests`] with the paths of folders that this
-/// member cannot open, and with the states that each folder event cites. The
-/// verification of a projection covers both.
-pub(in crate::sync) fn index_all_verified_projection_manifests(
-    doc_projection: &Value,
-) -> (
-    tearleads_core::canonical::StringMap<&Value>,
-    tearleads_core::canonical::StringMap<&Value>,
-) {
-    index_projection_manifests(doc_projection, true)
-}
-
-fn index_projection_manifests(
-    doc_projection: &Value,
-    everything: bool,
-) -> (
-    tearleads_core::canonical::StringMap<&Value>,
-    tearleads_core::canonical::StringMap<&Value>,
-) {
-    let mut docs = tearleads_core::canonical::StringMap::new();
-    insert_bundle_by_hash(doc_projection.get("documentManifest"), &mut docs);
-    insert_bundle_array(doc_projection.get("documentManifestHistory"), &mut docs);
-
-    let mut pool: tearleads_core::canonical::StringMap<&Value> =
-        tearleads_core::canonical::StringMap::new();
-    let mut roots: Vec<String> = Vec::new();
-    let entries = |field: &str| {
-        let entries = doc_projection.get(field).and_then(Value::as_array);
-        entries.into_iter().flatten()
-    };
-    let public_paths = everything.then(|| entries("linkedContainerPublicPaths"));
-    let paths = entries("authorizingContainerPaths")
-        .chain(public_paths.into_iter().flatten())
-        .filter_map(|entry| entry.get("path"))
-        .chain(entries("documentManifestContainerPaths"));
-    for path in paths {
-        for_each_bundle_with_hash(Some(path), |mh, b| {
-            let _ = pool.insert(mh.to_owned(), b);
-            roots.push(mh.to_owned());
-        });
-    }
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for p in paths {
-            if let Some(keks) = p.get("containerKeks").and_then(Value::as_array) {
-                for lvl in keks {
-                    for_each_bundle_with_hash(lvl.get("containerManifestHistory"), |mh, b| {
-                        if !pool.contains_key(mh) {
-                            let _ = pool.insert(mh.to_owned(), b);
-                        }
-                    });
-                }
-            }
-        }
-    }
-    for_each_bundle_with_hash(
-        doc_projection.get("documentContainerManifestHistory"),
-        |mh, b| {
-            if !pool.contains_key(mh) {
-                let _ = pool.insert(mh.to_owned(), b);
-            }
-        },
-    );
-    if everything {
-        let head = VerifiedDocumentHeadRef::from_verified(doc_projection);
-        let docs_ref = BorrowedVerifiedDocMap::from_verified(&docs);
-        roots.extend(
-            collect_document_cited_folder_hashes(head, docs_ref)
-                .into_iter()
-                .map(str::to_owned),
-        );
-    }
-
-    let mut ctrs: tearleads_core::canonical::StringMap<&Value> =
-        tearleads_core::canonical::StringMap::new();
-    let mut stack = roots;
-    while let Some(mh) = stack.pop() {
-        if ctrs.contains_key(&mh) {
-            continue;
-        }
-        let Some(&bundle) = pool.get(&mh) else {
-            continue;
-        };
-        let _ = ctrs.insert(mh, bundle);
-        let cited = bundle.pointer("/event/event/dependencyManifestHashes");
-        let cited = cited.filter(|_| everything).and_then(Value::as_array);
-        let cited = cited.into_iter().flatten().filter_map(Value::as_str);
-        for dep in container_bundle_commitment_edges(bundle).chain(cited) {
-            if !ctrs.contains_key(dep) {
-                stack.push(dep.to_owned());
-            }
-        }
-    }
-    (docs, ctrs)
-}
-
-fn container_bundle_commitment_edges(bundle: &Value) -> impl Iterator<Item = &str> {
-    [
-        bundle.pointer("/event/event/previousManifestHash"),
-        bundle.pointer("/state/previousManifestHash"),
-        bundle.pointer("/event/body/parentManifestHash"),
-        bundle.pointer("/state/parentManifestHash"),
-    ]
-    .into_iter()
-    .filter_map(|v| v.and_then(Value::as_str).filter(|s| !s.is_empty()))
-}
-
-fn insert_bundle_by_hash<'a>(
-    bundle: Option<&'a Value>,
-    map: &mut tearleads_core::canonical::StringMap<&'a Value>,
-) {
-    if let Some(b) = bundle
-        && let Some(mh) = b.get("manifestHash").and_then(Value::as_str)
-    {
-        let _ = map.insert(mh.to_owned(), b);
-    }
-}
-
-fn insert_bundle_array<'a>(
-    arr: Option<&'a Value>,
-    map: &mut tearleads_core::canonical::StringMap<&'a Value>,
-) {
-    for_each_bundle_with_hash(arr, |mh, b| {
-        let _ = map.insert(mh.to_owned(), b);
-    });
-}
-
-fn for_each_bundle_with_hash<'a>(arr: Option<&'a Value>, mut f: impl FnMut(&str, &'a Value)) {
-    if let Some(items) = arr.and_then(Value::as_array) {
-        for b in items {
-            if let Some(mh) = b
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-            {
-                f(mh, b);
-            }
-        }
-    }
-}
-
-/// Extracts non-empty string entries from `obj["dependencyManifestHashes"]`,
-/// returning an empty vector if the field is missing or not a JSON array.
-/// Non-string or empty entries are skipped only for pre-scoping container
-/// paths; `tearleads-core` still receives the raw header/event and rejects
-/// malformed or non-string `dependencyManifestHashes` entries.
-#[must_use]
-pub(crate) fn read_dependency_hash_strs(obj: &Value) -> Vec<&str> {
-    obj.get("dependencyManifestHashes")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Serializes `doc_auth` with `containers`, `chains`, and
@@ -432,10 +248,9 @@ pub(crate) fn build_authorization_json_for_dependencies(
     if container_deps.is_empty() {
         return Ok(doc_auth.to_authorization_json());
     }
-    let mut entries_by_hash: tearleads_core::canonical::StringMap<&Value> =
-        tearleads_core::canonical::StringMap::new();
+    let mut entries_by_hash: StringMap<&Value> = StringMap::new();
     for entry in &doc_auth.containers {
-        if let Some(mh) = entry.get("manifestHash").and_then(Value::as_str) {
+        if let Some(mh) = CitedContainerEntryRef::from_verified(entry).manifest_hash() {
             let _ = entries_by_hash.insert(mh.to_owned(), entry);
         }
     }
@@ -444,7 +259,11 @@ pub(crate) fn build_authorization_json_for_dependencies(
         floor_by_container_id: None,
         container_event_dependencies: Some(&doc_auth.container_event_dependencies),
     };
-    let dep_paths = reconstruct_cited_container_paths(&container_deps, &entries_by_hash, &floors)?;
+    let dep_paths = reconstruct_cited_container_paths(
+        &container_deps,
+        CitedContainerEntriesRef::from_verified(&entries_by_hash),
+        &floors,
+    )?;
     let (containers, chains, auth_paths) = pack_container_paths(&dep_paths);
 
     Ok(serialize_authorization_json(
@@ -455,38 +274,4 @@ pub(crate) fn build_authorization_json_for_dependencies(
         &auth_paths,
         doc_auth.principal_policies.as_ref(),
     ))
-}
-
-pub(in crate::sync) fn container_path_entry_from_bundle(
-    bundle: &Value,
-) -> Result<Value, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
-    let state = bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("container manifest bundle missing state"))?;
-    let principals = state
-        .get("referencedPrincipalHeads")
-        .filter(|v| v.is_array())
-        .cloned()
-        .unwrap_or_else(|| crate::json_arr![]);
-    Ok(crate::json_obj! {
-        "manifestHash": mh,
-        "state": state,
-        "principals": principals,
-    })
-}
-
-pub(in crate::sync) fn intern_container_path_entry(
-    bundle: &Value,
-    containers: &mut Vec<Value>,
-    index_by_hash: &mut BTreeMap<String, usize>,
-) -> Result<usize, SyncError> {
-    let mh = req_field(bundle, "manifestHash", "container manifest bundle")?;
-    if let Some(&idx) = index_by_hash.get(mh) {
-        return Ok(idx);
-    }
-    let idx = containers.len();
-    containers.push(container_path_entry_from_bundle(bundle)?);
-    let _ = index_by_hash.insert(mh.to_owned(), idx);
-    Ok(idx)
 }

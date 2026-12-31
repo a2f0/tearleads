@@ -51,13 +51,16 @@ pub(crate) fn execute_revoke<H: EngineHostCallbacks>(
     projection: &Value,
     initial_kek_count: usize,
 ) -> Result<(Value, Vec<&'static str>, MutationCacheUpdate), SyncError> {
-    let rot = revoke_container(
+    let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
         env.storage,
         env.client,
         &PureRustBulkCrypto,
         env.rng,
         env.held,
-        projection,
+    );
+    let rot = revoke_container(
+        &mut lane,
+        tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(projection),
         "user",
         user_id,
         env.ctx,

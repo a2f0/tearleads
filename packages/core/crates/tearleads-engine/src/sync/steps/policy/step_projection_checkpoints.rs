@@ -153,7 +153,7 @@ pub fn accept_container_projection<S: StoragePort + ?Sized>(
     )?;
     roles::confirm_signed_projection_access(
         storage,
-        raw,
+        roles::VerifiedAccessProjectionRef::from_verified(raw),
         &author.signer_user_id,
         group_policies,
         None,

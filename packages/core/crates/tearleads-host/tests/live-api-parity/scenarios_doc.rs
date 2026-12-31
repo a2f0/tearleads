@@ -55,17 +55,17 @@ impl LiveClient {
             .unwrap();
         let ctx = self.executor.mutation_context(&NOW_ISO);
         let mut known = self.executor.known_container_keks().clone();
-        let res = create_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             self.store.db_mut(),
             &mut client,
             &self.crypto,
             &mut self.rng,
             self.engine.held_citations_mut(),
+        );
+        let res = create_container(
+            &mut lane,
             parent_projection,
-            None,
-            None,
-            None,
-            &[],
+            &tearleads_engine::sync::mutations::CreateContainerSpec::default(),
             &ctx,
             &mut known,
         )
@@ -94,12 +94,15 @@ impl LiveClient {
             .unwrap();
         let ctx = self.executor.mutation_context(&NOW_ISO);
         let mut known = self.executor.known_container_keks().clone();
-        let _ = share_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             self.store.db_mut(),
             &mut client,
             &self.crypto,
             &mut self.rng,
             self.engine.held_citations_mut(),
+        );
+        let _ = share_container(
+            &mut lane,
             container_id,
             projection,
             &ContainerShareRecipient::User {
