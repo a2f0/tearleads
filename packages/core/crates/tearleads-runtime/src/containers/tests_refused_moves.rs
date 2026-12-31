@@ -132,8 +132,10 @@ impl Device {
     }
 
     fn move_folder(&mut self, id: &str, parent_id: &str) {
-        let moved = json!({ "containerId": id, "targetParentId": parent_id });
-        assert_eq!(self.call("moveContainer", &moved)["intentEnqueued"], true);
+        let moved =
+            crate::test_host::move_container_proto(&self.host, &mut self.state, id, parent_id)
+                .unwrap();
+        assert!(moved.intent_enqueued);
         self.host.advance_ms(1);
     }
 

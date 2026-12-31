@@ -297,8 +297,12 @@ impl Device {
     /// Nobody has paid the bill of the organization that the folder belongs to.
     pub(super) fn leave_bill_unpaid_for(&mut self, folder: &str) {
         for (organization, paused) in [(ORG_ID, false), ("org-unpaid", true)] {
-            let pause = json!({ "organizationId": organization, "paused": paused });
-            let _ = self.call("setOrgSyncPause", &pause);
+            crate::test_host::set_org_sync_pause_proto(
+                &self.host,
+                &mut self.state,
+                organization,
+                paused,
+            );
         }
         let sql = r#"UPDATE "containers" SET organization_id = 'org-unpaid' WHERE id = ?1"#;
         exec_sql(&self.host, sql, vec![SqlValue::Text(folder.to_owned())]);

@@ -32,7 +32,7 @@ pub(crate) fn start_app(
     authenticated: bool,
 ) -> WasmEngineState {
     let mut state = WasmEngineState::new();
-    let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(host, &mut state);
     init_sync_session(
         host,
         &mut state,

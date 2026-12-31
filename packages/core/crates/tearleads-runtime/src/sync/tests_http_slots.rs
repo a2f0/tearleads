@@ -32,7 +32,7 @@ impl Sync {
             host: NativeCallbackHost::open_memory().unwrap(),
             state: WasmEngineState::new(),
         };
-        sync.call("migrateSchema", &json!({}));
+        crate::test_host::migrate_schema_proto(&sync.host, &mut sync.state);
         enroll_signing_device(&sync.host, "dev-1");
         sync.call(
             "syncInit",

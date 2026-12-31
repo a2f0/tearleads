@@ -23,7 +23,6 @@ use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_for_container, call_ok, install_credentials_with_foreign_signer,
 };
 use crate::test_host::NativeCallbackHost;
-use crate::tests::test_blob_key_b64;
 
 use super::{AttachmentHttpTrace, drive_attachment_sync_http, seed_pending_attachment_doc};
 
@@ -57,12 +56,7 @@ fn refused_device() -> (
         seed_pending_attachment_doc(&host, &mut state, LOCAL_ID, b"Bob's file", "att-refused-1");
     set_level(&host, "read");
     let mut state = start_authed_engine(&host, &actor, true);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-live" }),
-    );
+    crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-attach-live");
     (host, state, actor, fixture)
 }
 
@@ -105,12 +99,7 @@ pub(crate) fn read_only_refused_device(
     set_level(&host, listing_level);
     let mut state = start_authed_engine(&host, &bob, false);
     install_credentials_with_foreign_signer(&host, &mut state, &bob, &alice, RUNTIME_SEED);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-live" }),
-    );
+    crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-attach-live");
     (host, state, fixture)
 }
 
@@ -221,12 +210,7 @@ fn a_live_cached_attachment_only_note_recovers_without_restart() {
         panic!("expected decoded read-only projection");
     };
     let write_fixture = build_doc_projection_fixture(&host, ORG_ID, CTR_ID, DOC_ID, &actor);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-live" }),
-    );
+    crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-attach-live");
     let _ =
         seed_pending_attachment_doc(&host, &mut state, LOCAL_ID, b"Bob's file", "att-refused-1");
     clear_queued_text_edits(&host);

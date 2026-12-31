@@ -223,12 +223,7 @@ fn failed_deferred_clear_records_lane_error_and_direct_clear_clears_it() {
     );
     assert_eq!(after["rootRefreshInProgress"], false);
 
-    let _ = call_ok(
-        &harness.host,
-        &mut harness.state,
-        "migrateSchema",
-        &json!({}),
-    );
+    crate::test_host::migrate_schema_proto(&harness.host, &mut harness.state);
     let recovered = call_ok(
         &harness.host,
         &mut harness.state,

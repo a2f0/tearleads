@@ -4,8 +4,6 @@
 
 use tearleads_core::canonical::StringMap;
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_pending_personal_org_rotation,
     get_user_device_enrollment,
@@ -24,8 +22,6 @@ use tearleads_engine::seed::deterministic::derive_contacts_system_slot_v2;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
@@ -111,27 +107,6 @@ pub(crate) fn set_org_sync_pause_core<H: EngineHostCallbacks>(
         }
     }
     Ok(current.paused.len())
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_set_org_sync_pause<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let org_id = req_str(params, "organizationId")?;
-    let paused = params
-        .get("paused")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                "missing required boolean field 'paused'".to_owned(),
-            )
-        })?;
-    let paused_count =
-        set_org_sync_pause_core(host, state, org_id, paused, opt_str(params, "resumeNonce")?)?;
-    Ok(json!({ "organizationId": org_id, "paused": paused, "pausedCount": paused_count }))
 }
 
 pub(crate) fn list_local_intents_core<H: EngineHostCallbacks>(

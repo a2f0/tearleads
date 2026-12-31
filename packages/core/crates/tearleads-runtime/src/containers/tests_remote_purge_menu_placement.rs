@@ -24,7 +24,6 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
 use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::read_blob_proto;
-use crate::tests::test_blob_key_b64;
 
 fn run_doc_purge(
     signed_trash: (&str, bool),
@@ -220,7 +219,7 @@ fn local_only_document_purge_respects_menu_folder_and_trash_bindings() {
 fn device_first_pre_registration_trash_local_purge_matches_planned_trash_slot() {
     let host = crate::test_host::NativeCallbackHost::open_memory().unwrap();
     let mut state = crate::session_state::WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(&host, &mut state);
     let root_id = "20000000-0000-4000-8000-0000000000d0";
     let _ = crate::test_host::bootstrap_local_root_proto(
         &host,
@@ -300,11 +299,7 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
     let plaintext = b"local attachment bytes";
     let sha = hex_lower(&sha256_bytes(plaintext));
     let storage_key = "blob-local-purge-att";
-    let key_params = json!({
-        "blobKeyBase64": test_blob_key_b64(),
-        "blobNamespace": "ns-local-purge",
-    });
-    let _ = call_ok(&host, &mut state, "installBlobKey", &key_params);
+    crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-local-purge");
     crate::test_host::write_blob_proto(&host, &mut state, storage_key, plaintext);
     let _ = call_ok(
         &host,
@@ -357,7 +352,7 @@ fn local_only_attachment_purge_requires_blob_key_and_deletes_blob_when_installed
     assert_eq!(shown_folder(&host, "l-local-att").as_deref(), Some(CHILD));
 
     // Re-installing the blob key lets the purge delete both the note and its blob.
-    let _ = call_ok(&host, &mut state, "installBlobKey", &key_params);
+    crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-local-purge");
     assert_eq!(
         read_blob_proto(&host, &mut state, storage_key).as_deref(),
         Some(plaintext.as_slice())

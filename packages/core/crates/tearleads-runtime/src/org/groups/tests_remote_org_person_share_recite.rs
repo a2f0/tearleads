@@ -142,12 +142,7 @@ fn a_local_move_between_repair_recites_does_not_abort_a_share() {
             build_recite_ack(&body, &sib1_state, false)
         } else if url.ends_with(&format!("/containers/{SIB2_ID}/recite")) {
             let Groups { host, state, .. } = &mut shared.groups;
-            let _ = call_ok(
-                host,
-                state,
-                "moveContainer",
-                &json!({ "containerId": SIB1_ID, "targetParentId": DEST_ID }),
-            );
+            let _ = crate::test_host::move_container_proto(host, state, SIB1_ID, DEST_ID).unwrap();
             moved_during_recite = true;
             build_recite_ack(&body, &sib2_state, false)
         } else if url.ends_with(&format!("/containers/{LEAF_ID}/share")) {

@@ -16,7 +16,6 @@ use crate::sync::proto_sync_status::encode_sync_status_proto;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
 use crate::test_host::NativeCallbackHost;
-use crate::tests::test_blob_key_b64;
 
 pub(crate) const DOC_ID_2: &str = "33333333-4444-4555-8666-888888888888";
 
@@ -38,9 +37,11 @@ impl Harness {
     }
 
     fn install_blob_key(&mut self) {
-        let _ = self.call(
-            "installBlobKey",
-            &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-pending-status" }),
+        crate::test_host::install_blob_key_proto(
+            &self.host,
+            &mut self.state,
+            &[0x42_u8; 32],
+            "ns-pending-status",
         );
     }
 
@@ -98,10 +99,7 @@ impl Harness {
     }
 
     pub(crate) fn set_pause(&mut self, paused: bool) {
-        let _ = self.call(
-            "setOrgSyncPause",
-            &json!({ "organizationId": ORG_ID, "paused": paused }),
-        );
+        crate::test_host::set_org_sync_pause_proto(&self.host, &mut self.state, ORG_ID, paused);
     }
 
     fn delete(&mut self, local_id: &str) {

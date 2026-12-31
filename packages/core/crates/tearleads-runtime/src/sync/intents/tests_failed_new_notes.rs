@@ -85,8 +85,7 @@ impl Device {
     }
 
     fn pause(&mut self, paused: bool) {
-        let pause = json!({ "organizationId": ORG_ID, "paused": paused });
-        let _ = call_ok(&self.host, &mut self.state, "setOrgSyncPause", &pause);
+        crate::test_host::set_org_sync_pause_proto(&self.host, &mut self.state, ORG_ID, paused);
     }
 
     /// What the device sends next.

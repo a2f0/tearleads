@@ -493,8 +493,7 @@ fn hydrated_create_targeting_parked_local_parent_adopts_and_allows_discard() {
         read_create(&host, &f).sync_status,
         LocalIntentSyncStatus::Synced
     );
-    let mv = json!({ "containerId": f, "targetParentId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "moveContainer", &mv);
+    let _ = crate::test_host::move_container_proto(&host, &mut state, &f, ROOT_ID).unwrap();
     assert_eq!(
         crate::test_host::discard_blocked_container_create_proto(&host, &mut state, &g),
         Ok(true)

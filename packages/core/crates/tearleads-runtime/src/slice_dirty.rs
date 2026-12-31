@@ -135,7 +135,7 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
 #[cfg(test)]
 fn dirty_slices_for_mutation_command(method: &str) -> Option<Vec<SliceId>> {
     match method {
-        "createChildContainer" | "moveContainer" => Some(vec![
+        "createChildContainer" => Some(vec![
             SliceId::Explorer,
             SliceId::Favorites,
             SliceId::OrgManager,
@@ -168,7 +168,6 @@ pub(crate) fn dirty_slices_for_command(
         return slices;
     }
     match method {
-        "migrateSchema" => SliceId::ALL.to_vec(),
         "saveDocument" => dirty_slices_for_save_document(params, result),
         "upsertContainer" => vec![
             SliceId::Explorer,
@@ -179,12 +178,6 @@ pub(crate) fn dirty_slices_for_command(
         "openDocumentSession" | "applyDocumentSessionEdit" => {
             dirty_slices_for_session_command(method, result)
         }
-        "setOrgSyncPause" => vec![
-            SliceId::Runtime,
-            SliceId::OrgManager,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ],
         _ => dirty_slices_for_sync_command(method, result, sync_status_changed),
     }
 }

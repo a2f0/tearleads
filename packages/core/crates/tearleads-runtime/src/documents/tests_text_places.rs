@@ -308,13 +308,7 @@ fn attach_file_in(
     use tearleads_client::repos::attachments::{
         PendingAttachmentRecord, upsert_pending_attachment,
     };
-    let key = encode_canonical_base64(&[0x5A_u8; 32]);
-    let _ = call_ok(
-        host,
-        state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": key, "blobNamespace": "ns-text-places" }),
-    );
+    crate::test_host::install_blob_key_proto(host, state, &[0x5A_u8; 32], "ns-text-places");
     crate::test_host::write_blob_proto(host, state, storage_key, payload);
     let digest = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(payload));
     save_diary_note(
@@ -461,7 +455,7 @@ fn restart_authed_engine(host: &NativeCallbackHost, server: &mut Server) -> Wasm
     let actor = LiveActor::new(7, ORG_ID, USER_ID, crate::sync::tests_live_sync::DEV_ID);
     let other = LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev");
     let mut state = WasmEngineState::new();
-    let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(host, &mut state);
     let _ = call_ok(
         host,
         &mut state,

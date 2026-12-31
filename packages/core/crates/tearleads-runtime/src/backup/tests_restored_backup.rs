@@ -272,12 +272,7 @@ fn store_root_proof(
 /// A brand-new migrated database with no identity pins and no session yet.
 fn empty_new_device() -> NativeCallbackHost {
     let host = NativeCallbackHost::open_memory().unwrap();
-    let _ = call_ok(
-        &host,
-        &mut WasmEngineState::new(),
-        "migrateSchema",
-        &json!({}),
-    );
+    crate::test_host::migrate_schema_proto(&host, &mut WasmEngineState::new());
     host
 }
 

@@ -329,12 +329,7 @@ fn cancelled_synced_folder_move_settled_under_shared_still_holds_queued_text() {
     type_in_plans(&host, &mut state);
 
     // Move PLANS locally to SHARED, then cancel the move back to ROOT before sync.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": PLANS_ID, "targetParentId": SHARED_ID }),
-    );
+    let _ = crate::test_host::move_container_proto(&host, &mut state, PLANS_ID, SHARED_ID).unwrap();
     let _ = crate::test_host::cancel_container_move_proto(&host, &mut state, PLANS_ID).unwrap();
 
     // Server settles the cancelled move showing PLANS verified under SHARED. That server-supplied
@@ -506,12 +501,8 @@ fn moving_folder_into_spoofed_destination_holds_and_sends_after_confirm() {
             sent: Vec::new(),
             asked: Vec::new(),
         };
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "moveContainer",
-            &json!({ "containerId": SUB_ID, "targetParentId": PLANS_ID }),
-        );
+        let _ =
+            crate::test_host::move_container_proto(&host, &mut state, SUB_ID, PLANS_ID).unwrap();
         assert_held_child_intent_and_confirm(&host, &mut state, &mut server, signed, "/move");
     }
 }

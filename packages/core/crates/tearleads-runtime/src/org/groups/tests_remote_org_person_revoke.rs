@@ -247,12 +247,7 @@ fn a_local_move_between_recites_does_not_abort_a_committed_revoke() {
     assert!(url2.ends_with(&format!("/{BELOW_TWO_ID}/recite")), "{url2}");
 
     // Queue a local move of the already-recited descendant while the second recite is in flight.
-    let _ = call_ok(
-        host,
-        state,
-        "moveContainer",
-        &json!({ "containerId": BELOW_ID, "targetParentId": DEST_ID }),
-    );
+    let _ = crate::test_host::move_container_proto(host, state, BELOW_ID, DEST_ID).unwrap();
     let ack2 = build_recite_ack(
         &body2,
         &tearleads_engine::sync::projections_wire::complete_served_access_manifest_bundle(

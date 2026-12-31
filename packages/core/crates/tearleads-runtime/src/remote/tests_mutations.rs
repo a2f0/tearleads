@@ -36,7 +36,7 @@ pub(crate) fn upsert_root(host: &NativeCallbackHost, state: &mut WasmEngineState
 pub(crate) fn setup_local_root() -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(&host, &mut state);
     upsert_root(&host, &mut state);
     (host, state)
 }
@@ -216,7 +216,7 @@ fn ensure_system_container_converges_and_promotes_without_duplicates() {
 fn ensure_system_container_allows_empty_org_on_pre_registration_local_root() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(&host, &mut state);
     let root_id =
         crate::test_host::bootstrap_local_root_proto(&host, &mut state, None, Some(RUNTIME_SEED));
 

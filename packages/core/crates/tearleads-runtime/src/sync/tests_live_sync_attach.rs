@@ -23,7 +23,6 @@ use crate::sync::tests_live_sync_fixtures::{
     build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
 };
 use crate::test_host::{NativeCallbackHost, list_download_history_proto};
-use crate::tests::test_blob_key_b64;
 
 #[path = "tests_live_sync_attach_refused.rs"]
 pub(crate) mod refused;
@@ -44,12 +43,7 @@ pub(crate) fn seed_doc_with_pending_attachment(
     storage_key: &str,
 ) -> String {
     let sha = hex_lower(&sha256_bytes(plaintext));
-    let _ = call_ok(
-        host,
-        state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-live" }),
-    );
+    crate::test_host::install_blob_key_proto(host, state, &[0x42_u8; 32], "ns-attach-live");
     crate::test_host::write_blob_proto(host, state, storage_key, plaintext);
     let _ = call_ok(
         host,
@@ -247,12 +241,7 @@ fn seed_removable_attachment_doc(
 ) {
     let plaintext = b"Attachment to be removed via session edit";
     let sha = hex_lower(&sha256_bytes(plaintext));
-    let _ = call_ok(
-        host,
-        state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-rm" }),
-    );
+    crate::test_host::install_blob_key_proto(host, state, &[0x42_u8; 32], "ns-attach-rm");
     crate::test_host::write_blob_proto(host, state, "att-rm-1", plaintext);
     let attachments: Vec<Value> = slot_ids
         .iter()

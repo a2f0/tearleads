@@ -2,8 +2,6 @@
 
 #[cfg(test)]
 use serde_json::{Value, json};
-#[cfg(test)]
-use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
 
 pub(crate) use crate::commands_params::req_str;
@@ -18,15 +16,14 @@ use crate::{
     containers::commands_containers::cmd_upsert_container,
     documents::commands_documents::cmd_save_document,
     documents::commands_sessions::{cmd_apply_document_session_edit, cmd_open_document_session},
-    org::commands_org::cmd_set_org_sync_pause,
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
     sync::commands_sync::{
-        cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response, cmd_sync_init,
-        cmd_sync_logout, cmd_sync_refresh_root_lane, cmd_sync_request_crawl,
-        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status,
-        cmd_sync_step, cmd_sync_ws_frame, cmd_sync_ws_open,
+        cmd_sync_http_error, cmd_sync_http_response, cmd_sync_init, cmd_sync_logout,
+        cmd_sync_refresh_root_lane, cmd_sync_request_crawl, cmd_sync_request_document,
+        cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status, cmd_sync_step,
+        cmd_sync_ws_frame, cmd_sync_ws_open,
     },
     sync::commands_sync_creds::cmd_sync_install_credentials,
 };
@@ -88,22 +85,10 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Option<Result<Value, (&'static str, String)>> {
     let outcome = match method {
-        "installBlobKey" => cmd_install_blob_key(state, params),
-        "migrateSchema" => {
-            if let Err(err) = migrate_schema_core(host, state) {
-                Err(err)
-            } else {
-                Ok(json!({
-                    "schemaVersion": LOCAL_SCHEMA_LATEST_VERSION,
-                    "tableCount": all_tables().len(),
-                }))
-            }
-        }
         "upsertContainer" => cmd_upsert_container(host, params),
         "saveDocument" => cmd_save_document(host, state, params),
         "openDocumentSession" => cmd_open_document_session(host, state, params),
         "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
-        "setOrgSyncPause" => cmd_set_org_sync_pause(host, state, params),
         _ => return None,
     };
     Some(outcome)

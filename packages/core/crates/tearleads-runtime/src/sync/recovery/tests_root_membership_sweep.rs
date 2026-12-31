@@ -207,12 +207,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
         true,
         None,
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-1", "paused": true }),
-    );
+    crate::test_host::set_org_sync_pause_proto(&host, &mut state, "org-1", true);
 
     // 1. While org-1 is paused, root listing defers `org-root = admin` write.
     let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
@@ -228,12 +223,7 @@ fn wasm_paused_org_recovers_on_resume_and_direct_child_reconciles_after_parent_d
 
     // 2. Unpause alone MUST request a root crawl -> warm paired sweep upgrades
     //    `org-root = admin`, raising `sub-direct` and `sub-g`.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": "org-1", "paused": false }),
-    );
+    crate::test_host::set_org_sync_pause_proto(&host, &mut state, "org-1", false);
     let (req2, _, body2) = step_until_parent_lanes_request(&host, &mut state);
     let mut done2 = deliver_json(
         &host,

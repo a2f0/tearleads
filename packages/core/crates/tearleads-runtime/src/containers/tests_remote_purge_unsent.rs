@@ -34,8 +34,7 @@ pub(crate) fn move_folder_here(
     target: &str,
 ) {
     let saved_sync = state.sync.take();
-    let input = json!({ "containerId": folder, "targetParentId": target });
-    let _ = call_ok(host, state, "moveContainer", &input);
+    let _ = crate::test_host::move_container_proto(host, state, folder, target).unwrap();
     state.sync = saved_sync;
 }
 

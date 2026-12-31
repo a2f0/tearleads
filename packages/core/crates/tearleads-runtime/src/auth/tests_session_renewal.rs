@@ -27,7 +27,7 @@ impl Sync {
             host,
             state: WasmEngineState::new(),
         };
-        sync.call("migrateSchema", &json!({}));
+        crate::test_host::migrate_schema_proto(&sync.host, &mut sync.state);
         if enrolled {
             enroll_signing_device(&sync.host, "dev-1");
         }

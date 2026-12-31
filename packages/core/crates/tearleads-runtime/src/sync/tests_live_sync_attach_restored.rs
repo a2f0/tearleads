@@ -17,7 +17,6 @@ use crate::sync::tests_live_sync::{
 };
 use crate::sync::tests_live_sync_fixtures::{build_doc_projection_fixture, call_ok};
 use crate::test_host::restore_document_content_proto;
-use crate::tests::test_blob_key_b64;
 
 use super::{
     drive_attachment_sync_http, drive_attachment_sync_with, seed_removable_attachment_doc,
@@ -84,12 +83,7 @@ fn a_file_restored_during_the_listing_is_asked_for_after_a_restart() {
     assert!(rows.iter().all(|row| row.detached_at.is_some()), "{rows:?}");
 
     let mut state = start_authed_engine(&host, &actor, true);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "installBlobKey",
-        &json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-attach-rm" }),
-    );
+    crate::test_host::install_blob_key_proto(&host, &mut state, &[0x42_u8; 32], "ns-attach-rm");
     // What the runtime does when its realtime session is acknowledged.
     state
         .sync

@@ -41,9 +41,7 @@ fn let_only_the_attachment_wait(
         assert_eq!(tied.unwrap().rows_affected, 1);
     }
     stage_attachment(host, LOCAL_ID);
-    let key = encode_canonical_base64(&[0x5C_u8; 32]);
-    let key = json!({ "blobKeyBase64": key, "blobNamespace": "waiting" });
-    let _ = call_ok(host, state, "installBlobKey", &key);
+    crate::test_host::install_blob_key_proto(host, state, &[0x5C_u8; 32], "waiting");
     let _ = crate::test_host::sync_request_attachment_proto(host, state, LOCAL_ID, doc_id);
 }
 

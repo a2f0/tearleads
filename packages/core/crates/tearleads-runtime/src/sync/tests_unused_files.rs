@@ -31,7 +31,6 @@ use crate::sync::tests_http_slots::timer;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
-use crate::tests::test_blob_key_b64;
 use crate::tests_proto_dispatch::call_proto;
 
 use DocumentSessionCommitMode::{Immediate, StageOnly};
@@ -46,8 +45,12 @@ impl Device {
     fn new() -> Self {
         let (host, state, _) = setup_authed_engine(false);
         let mut device = Self { host, state };
-        let key = json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "unused-files" });
-        let _ = device.call("installBlobKey", &key);
+        crate::test_host::install_blob_key_proto(
+            &device.host,
+            &mut device.state,
+            &[0x42_u8; 32],
+            "unused-files",
+        );
         let _ = device.sync();
         device
     }

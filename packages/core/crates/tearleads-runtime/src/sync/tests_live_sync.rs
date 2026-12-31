@@ -98,7 +98,7 @@ pub(crate) fn start_authed_engine(
     install_creds: bool,
 ) -> WasmEngineState {
     let mut state = WasmEngineState::new();
-    let _ = call_ok(host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(host, &mut state);
     let _ = call_ok(
         host,
         &mut state,

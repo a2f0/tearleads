@@ -159,11 +159,11 @@ fn a_document_read_never_answers_another_users_session_and_stops_on_pause() {
     seed_doc_link(&shared);
     let doc = signed_document_for(&shared);
     let asked = shared.ask_document();
-    let _ = call_ok(
+    crate::test_host::set_org_sync_pause_proto(
         &shared.groups.host,
         &mut shared.groups.state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": ORG_ID, "paused": true }),
+        ORG_ID,
+        true,
     );
     let (id, ..) = first_http(&asked);
     let Groups { host, state, .. } = &mut shared.groups;

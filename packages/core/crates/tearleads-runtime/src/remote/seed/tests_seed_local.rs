@@ -24,7 +24,7 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_cmd, call_ok};
+use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
 use crate::sync::tests_proto_sync_remote::{init_authed_sync, remote_rpc};
 use crate::test_host::{
     NativeCallbackHost, assert_proto_err_tag, call_proto_ok, clear_session_proto,
@@ -98,16 +98,9 @@ pub(crate) fn install_blob_key(
     allow_seed: bool,
 ) {
     let key = [0x3C_u8; 32];
-    let _ = call_ok(
-        host,
-        state,
-        "installBlobKey",
-        &json!({
-            "blobKeyBase64": encode_canonical_base64(&key),
-            "blobNamespace": "seed-test-ns",
-            "allowLocalSeeding": allow_seed,
-        }),
-    );
+    let _ =
+        crate::test_host::install_blob_key_res_proto(host, state, &key, "seed-test-ns", allow_seed)
+            .unwrap();
 }
 
 pub(crate) fn assets_value_to_proto_map(assets: &Value) -> HashMap<String, Vec<u8>> {
@@ -180,22 +173,33 @@ fn assert_default_seed_blocked_and_non_escalatable(
         ErrorCode::InvalidArgument,
         "local_seeding_disabled",
     );
-    let esc_params = json!({ "blobKeyBase64": encode_canonical_base64(&[0x3C_u8; 32]), "blobNamespace": "seed-test-ns", "allowLocalSeeding": true });
-    let esc1 = call_cmd(host, state, "installBlobKey", &esc_params);
-    assert_eq!(esc1["ok"], false);
-    assert_eq!(esc1["code"], "local_seeding_disabled");
+    let esc1 = crate::test_host::install_blob_key_res_proto(
+        host,
+        state,
+        &[0x3C_u8; 32],
+        "seed-test-ns",
+        true,
+    )
+    .unwrap_err();
+    assert_proto_err_tag(&esc1, ErrorCode::InvalidArgument, "local_seeding_disabled");
     // SECURITY: even after `ClearSession`, the latched false policy cannot escalate!
     clear_session_proto(host, state);
-    let esc2 = call_cmd(host, state, "installBlobKey", &esc_params);
-    assert_eq!(esc2["ok"], false);
-    assert_eq!(esc2["code"], "local_seeding_disabled");
+    let esc2 = crate::test_host::install_blob_key_res_proto(
+        host,
+        state,
+        &[0x3C_u8; 32],
+        "seed-test-ns",
+        true,
+    )
+    .unwrap_err();
+    assert_proto_err_tag(&esc2, ErrorCode::InvalidArgument, "local_seeding_disabled");
 }
 
 #[test]
 fn local_continuity_seed_refusals_and_tamper_sensitive_verify() {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut default_state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut default_state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(&host, &mut default_state);
     install_blob_key(&host, &mut default_state, false);
     upsert_root(&host, &mut default_state);
 
