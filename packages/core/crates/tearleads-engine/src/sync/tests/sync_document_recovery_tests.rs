@@ -15,8 +15,8 @@ use tearleads_core::pqc::ml_dsa87_keygen;
 use zeroize::Zeroizing;
 
 use super::sync_document_voids_tests::{
-    build_encrypted_wire_update, make_apply_input, make_doc_auths, make_single_dek,
-    make_valid_note_update_bytes, make_writer_keys,
+    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
+    make_single_dek, make_valid_note_update_bytes, make_writer_keys,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -426,14 +426,10 @@ fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
     let remote_bytes = make_valid_note_update_bytes();
     let u_rem = build_encrypted_wire_update(
         &mut rng,
-        "doc-q",
-        "org-1",
-        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-        1,
+        WireUpdateTarget::new("doc-q", "org-1", "cccccccc-cccc-4ccc-8ccc-cccccccccccc", 1),
         &dek,
         &remote_bytes,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         false,
     );
     let expected_remote_vv = u_rem.partial_end_version_vector.clone();

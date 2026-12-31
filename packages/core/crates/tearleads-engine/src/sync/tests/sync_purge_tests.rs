@@ -13,9 +13,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
-use super::sync_projections_verify_tests::{
-    build_signed_doc_link_bundle, build_signed_root_container_bundle, sign_access_event_fixture,
-};
+use super::sync_projections_verify_tests as proj_fx;
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::create_document_with_peer_id;
@@ -118,7 +116,7 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
     let (admin_pub, admin_priv) = ml_dsa87_keygen(&[0x71_u8; 32]).unwrap();
     let (writer_pub, writer_priv) = ml_dsa87_keygen(&[0x72_u8; 32]).unwrap();
 
-    let ctr_bundle = build_signed_root_container_bundle(
+    let ctr_bundle = proj_fx::build_signed_root_container_bundle(
         "ctr-p",
         "org-p",
         &json!([
@@ -130,15 +128,9 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
         &admin_priv,
     );
     let ctr_hash = ctr_bundle["manifestHash"].as_str().unwrap();
-    let doc_bundle = build_signed_doc_link_bundle(
-        "doc-p",
-        "org-p",
-        "ctr-p",
-        ctr_hash,
-        "admin-1",
-        &admin_pub,
-        &admin_priv,
-    );
+    let admin_signer = proj_fx::FixtureSigner::new("admin-1", &admin_pub, &admin_priv);
+    let doc_bundle =
+        proj_fx::build_signed_doc_link_bundle("doc-p", "org-p", "ctr-p", ctr_hash, admin_signer);
     let doc_hash = doc_bundle["manifestHash"].as_str().unwrap();
     pin_head(db, "container", &ctr_bundle);
     pin_head(db, "document", &doc_bundle);
@@ -155,29 +147,20 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
         "documentManifestHash": doc_hash,
         "authorizingContainerManifestHashes": [ctr_hash],
     });
-    let (writer_ev, _) = sign_access_event_fixture(
-        "document",
-        "doc-p",
-        "org-p",
-        "document.purge",
+    let purge_target = proj_fx::AccessEventTarget("document", "doc-p", "org-p", "document.purge");
+    let (writer_ev, _) = proj_fx::sign_access_event_fixture(
+        purge_target,
         Some(doc_hash),
         &[ctr_hash],
         &purge_body,
-        "writer-1",
-        &writer_pub,
-        &writer_priv,
+        proj_fx::FixtureSigner::new("writer-1", &writer_pub, &writer_priv),
     );
-    let (admin_ev, admin_ev_hash) = sign_access_event_fixture(
-        "document",
-        "doc-p",
-        "org-p",
-        "document.purge",
+    let (admin_ev, admin_ev_hash) = proj_fx::sign_access_event_fixture(
+        purge_target,
         Some(doc_hash),
         &[ctr_hash],
         &purge_body,
-        "admin-1",
-        &admin_pub,
-        &admin_priv,
+        admin_signer,
     );
     PurgeFixture {
         admin_pub,

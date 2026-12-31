@@ -20,8 +20,8 @@ use crate::sync::document_sync_wire::{
 use crate::sync::hex_lower;
 use crate::sync::ids::DocumentId;
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
-    open_chacha_db, raw_resp,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TempTestDir, TestRng,
+    build_signed_attachment_summary_json, open_chacha_db, raw_resp,
 };
 
 fn test_detach_input<'a>(
@@ -73,14 +73,9 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
     let summary_json = build_signed_attachment_summary_json(
         &fx,
         &mut rng,
-        blob_id,
-        "bind-h-1",
-        "doc-h-1",
-        "slot-1",
-        &doc_manifest,
-        &ctr_mh,
-        &content_key,
-        &plan,
+        AttachmentBindingIds::new(blob_id, "bind-h-1", "doc-h-1", "slot-1"),
+        (&doc_manifest, &ctr_mh),
+        (&content_key, &plan),
     );
 
     let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_write_user(

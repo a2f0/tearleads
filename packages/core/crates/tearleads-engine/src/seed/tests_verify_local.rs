@@ -24,8 +24,8 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, authed_mock_client, status_resp,
 };
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
-    open_chacha_db, raw_resp, seed_container,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TempTestDir, TestRng,
+    build_signed_attachment_summary_json, open_chacha_db, raw_resp, seed_container,
 };
 
 use super::SeedError;
@@ -264,14 +264,9 @@ fn build_online_attachment_http_fixture(
     let summaries = build_signed_attachment_summary_json(
         fx,
         rng,
-        blob_id,
-        "bind-online-1",
-        "doc-1",
-        "slot-1",
-        doc_mh,
-        ctr_mh,
-        &content_key,
-        &plan,
+        AttachmentBindingIds::new(blob_id, "bind-online-1", "doc-1", "slot-1"),
+        (doc_mh, ctr_mh),
+        (&content_key, &plan),
     );
     let enc_len = plan.encrypted_byte_length;
     let enc_sha = plan.encrypted_sha256;

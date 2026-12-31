@@ -21,31 +21,33 @@ use crate::sync::principal_sync::{
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
-#[allow(clippy::too_many_arguments)]
+struct AdminSigner<'a> {
+    user_id: &'a str,
+    pub_key: &'a [u8],
+    priv_key: &'a [u8],
+    id_bundle_fp: &'a str,
+}
+
 fn build_signed_principal_bundle(
     principal_id: &str,
-    version: u64,
-    prev_state_hash: Option<&str>,
-    admin_user_id: &str,
-    admin_sign_pub: &[u8],
-    admin_sign_priv: &[u8],
-    admin_id_bundle_fp: &str,
+    (version, prev_state_hash): (u64, Option<&str>),
+    admin: &AdminSigner<'_>,
     principal_kem_pub: &[u8],
     signed_at: &str,
     previous_states: &Value,
 ) -> (Value, String) {
-    let admin_sign_fp = hex_lower(&sha256_bytes(admin_sign_pub));
+    let admin_sign_fp = hex_lower(&sha256_bytes(admin.pub_key));
     let key_fp = hex_lower(&sha256_bytes(principal_kem_pub));
     let kem_b64 = encode_canonical_base64(principal_kem_pub);
     let projection = json!([{
-        "userId": admin_user_id,
+        "userId": admin.user_id,
         "role": "admin",
-        "identityBundleFingerprint": admin_id_bundle_fp,
+        "identityBundleFingerprint": admin.id_bundle_fp,
     }]);
     let members = projection.clone();
     let grants = json!([]);
     let envelopes = json!([{
-        "userId": admin_user_id,
+        "userId": admin.user_id,
         "userKeyEpoch": 1,
         "userDeviceStateHash": "b".repeat(64),
         "memberKeyFingerprint": "c".repeat(64),
@@ -99,7 +101,7 @@ fn build_signed_principal_bundle(
         "externalAuthority": Value::Null,
         "signedAt": signed_at,
         "signerDeviceId": "root",
-        "signerUserId": admin_user_id,
+        "signerUserId": admin.user_id,
         "signerUserKeyFingerprint": admin_sign_fp,
     });
     let st_art = artifact_from_json(&unsigned_state).unwrap();
@@ -109,7 +111,7 @@ fn build_signed_principal_bundle(
     })
     .unwrap()
     .unwrap();
-    let sig = ml_dsa87_sign(&frame, admin_sign_priv, &[], &[], true).unwrap();
+    let sig = ml_dsa87_sign(&frame, admin.priv_key, &[], &[], true).unwrap();
     let mut signed_state = unsigned_state;
     signed_state.as_object_mut().unwrap().insert(
         "signature".to_owned(),
@@ -159,14 +161,16 @@ fn build_policy_sync_fixture() -> PolicySyncFixture {
     let kem2_fp = hex_lower(&sha256_bytes(&kem_pub2));
     let id_bundle_fp = "a".repeat(64);
 
+    let admin = AdminSigner {
+        user_id: admin_id,
+        pub_key: &admin_pub,
+        priv_key: &admin_priv,
+        id_bundle_fp: &id_bundle_fp,
+    };
     let (bundle1, hash1) = build_signed_principal_bundle(
         org_id,
-        1,
-        None,
-        admin_id,
-        &admin_pub,
-        &admin_priv,
-        &id_bundle_fp,
+        (1, None),
+        &admin,
         &kem_pub1,
         "2026-06-01T00:00:00.000Z",
         &json!([]),
@@ -178,12 +182,8 @@ fn build_policy_sync_fixture() -> PolicySyncFixture {
     }]);
     let (bundle2, hash2) = build_signed_principal_bundle(
         org_id,
-        2,
-        Some(&hash1),
-        admin_id,
-        &admin_pub,
-        &admin_priv,
-        &id_bundle_fp,
+        (2, Some(&hash1)),
+        &admin,
         &kem_pub2,
         "2026-06-02T00:00:00.000Z",
         &prev1,

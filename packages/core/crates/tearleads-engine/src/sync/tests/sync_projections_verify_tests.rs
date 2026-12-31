@@ -30,18 +30,37 @@ use crate::sync::projections_verify::{
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::test_support::{TempTestDir, open_chacha_db};
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct FixtureSigner<'a> {
+    pub(crate) user_id: &'a str,
+    pub(crate) pub_key: &'a [u8],
+    pub(crate) priv_key: &'a [u8],
+}
+
+impl<'a> FixtureSigner<'a> {
+    pub(crate) const fn new(user_id: &'a str, pub_key: &'a [u8], priv_key: &'a [u8]) -> Self {
+        Self {
+            user_id,
+            pub_key,
+            priv_key,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AccessEventTarget<'a>(
+    pub(crate) &'a str,
+    pub(crate) &'a str,
+    pub(crate) &'a str,
+    pub(crate) &'a str,
+);
+
 pub(crate) fn sign_access_event_fixture(
-    object_kind: &str,
-    object_id: &str,
-    organization_id: &str,
-    event_type: &str,
+    AccessEventTarget(object_kind, object_id, organization_id, event_type): AccessEventTarget<'_>,
     previous_manifest_hash: Option<&str>,
     dependency_manifest_hashes: &[&str],
     body: &Value,
-    signer_user_id: &str,
-    signer_pub: &[u8],
-    signer_priv: &[u8],
+    signer: FixtureSigner<'_>,
 ) -> (Value, String) {
     let body_text = serde_json::to_string(body).unwrap();
     let body_canon = parse_canonical_json(&body_text).unwrap();
@@ -58,9 +77,9 @@ pub(crate) fn sign_access_event_fixture(
         "previousManifestHash": previous_manifest_hash,
         "bodyHash": body_hash,
         "dependencyManifestHashes": deps,
-        "signerUserId": signer_user_id,
+        "signerUserId": signer.user_id,
         "signerDeviceId": "device-1",
-        "signerKeyFingerprint": hex_lower(&sha256_bytes(signer_pub)),
+        "signerKeyFingerprint": hex_lower(&sha256_bytes(signer.pub_key)),
         "signedAt": "2026-04-01T00:00:00.000Z",
     });
     let u_art = artifact_from_json(&unsigned).unwrap();
@@ -70,7 +89,7 @@ pub(crate) fn sign_access_event_fixture(
     })
     .unwrap()
     .unwrap();
-    let sig = ml_dsa87_sign(&signing_bytes, signer_priv, &[0x44_u8; 32], &[], false).unwrap();
+    let sig = ml_dsa87_sign(&signing_bytes, signer.priv_key, &[0x44_u8; 32], &[], false).unwrap();
     unsigned.as_object_mut().unwrap().insert(
         "signature".to_owned(),
         Value::String(encode_canonical_base64(&sig)),
@@ -127,16 +146,11 @@ pub(crate) fn build_signed_root_container_bundle(
         "containerKeyPublicKey": kek_pk,
     });
     let (event, event_hash) = sign_access_event_fixture(
-        "container",
-        container_id,
-        org_id,
-        "container.create",
+        AccessEventTarget("container", container_id, org_id, "container.create"),
         None,
         &[],
         &body,
-        signer_user_id,
-        signer_pub,
-        signer_priv,
+        FixtureSigner::new(signer_user_id, signer_pub, signer_priv),
     );
     let state = json!({
         "version": 1,
@@ -185,15 +199,12 @@ pub(crate) fn build_signed_root_container_bundle(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_signed_doc_link_bundle(
     doc_id: &str,
     org_id: &str,
     container_id: &str,
     container_manifest_hash: &str,
-    signer_user_id: &str,
-    signer_pub: &[u8],
-    signer_priv: &[u8],
+    signer: FixtureSigner<'_>,
 ) -> Value {
     let body = json!({
         "eventType": "document.link",
@@ -202,16 +213,11 @@ pub(crate) fn build_signed_doc_link_bundle(
         "blobRewraps": [],
     });
     let (event, event_hash) = sign_access_event_fixture(
-        "document",
-        doc_id,
-        org_id,
-        "document.link",
+        AccessEventTarget("document", doc_id, org_id, "document.link"),
         None,
         &[container_manifest_hash],
         &body,
-        signer_user_id,
-        signer_pub,
-        signer_priv,
+        signer,
     );
     let state = json!({
         "version": 1,
@@ -295,9 +301,7 @@ fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fe
         "org-v1",
         "ctr-v1",
         &verified_ctr.manifest_hash,
-        "admin-1",
-        &admin_pub,
-        &admin_priv,
+        FixtureSigner::new("admin-1", &admin_pub, &admin_priv),
     );
     let target_path = json!([{
         "manifestHash": verified_ctr.manifest_hash,
