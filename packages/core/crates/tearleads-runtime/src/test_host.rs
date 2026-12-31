@@ -15,11 +15,12 @@ use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::test_host_mutations::{
-    PurgeRpc, decode_send_http_body, delete_container_proto, empty_trash_proto,
-    expect_local_empty_trash, expect_local_purge_ctr, expect_local_purge_doc,
-    install_blob_key_res_proto, migrate_schema_proto, move_container_proto,
-    purge_container_res_proto, purge_document_proto, start_purge_rpc_proto,
-    start_purge_rpc_res_proto,
+    PurgeRpc, apply_session_req_res_proto, batch_edit, create_child_container_proto,
+    create_child_id_proto, create_child_req, decode_send_http_body, delete_container_proto,
+    delete_row_edit, empty_trash_proto, expect_local_empty_trash, expect_local_purge_ctr,
+    expect_local_purge_doc, install_blob_key_res_proto, migrate_schema_proto, move_container_proto,
+    open_session_res_proto, patch_fields_edit, purge_container_res_proto, purge_document_proto,
+    remove_attachments_edit, start_purge_rpc_proto, start_purge_rpc_res_proto, upsert_row_edit,
 };
 pub(crate) use crate::test_host_proto::{
     SeedFolderNote, apply_session_action_proto, apply_session_edit_proto, apply_session_edit_req,

@@ -76,23 +76,14 @@ fn start_after_a_kill(
 }
 
 fn open_import(host: &NativeCallbackHost, state: &mut WasmEngineState, local_id: &str) {
-    let opened = call_ok(
-        host,
-        state,
-        "openDocumentSession",
-        &json!({
-            "localId": local_id,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "userId": USER_ID,
-            "containerId": ROOT_ID,
-            "organizationId": ORG_ID,
-            "documentKind": "file",
-            "createIfMissing": true,
-            "deferInitialUpdate": true,
-            "initialText": "report",
-        }),
-    );
-    assert_eq!(opened["deferInitialUpdate"], true);
+    let mut req = crate::test_host::open_session_req(local_id, RUNTIME_SEED, Some(ROOT_ID), true);
+    req.user_id = Some(USER_ID.to_owned());
+    req.organization_id = Some(ORG_ID.to_owned());
+    req.document_kind = Some("file".to_owned());
+    req.defer_initial_update = true;
+    req.initial_text = Some("report".to_owned());
+    let opened = crate::test_host::open_session_proto(host, state, &req);
+    assert!(opened.defer_initial_update);
 }
 
 fn replay(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
@@ -366,11 +357,11 @@ fn many_unreadable_documents_do_not_keep_a_newer_one_waiting() {
 fn no_pass_is_planned_once_nothing_is_held_back() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    call_ok(
+    let _ = crate::test_host::apply_session_action_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({ "localId": "doc-import", "action": "settleDeferredInitialUpdate" }),
+        "doc-import",
+        tearleads_proto::engine::v1::DocumentSessionAction::SettleDeferredInitialUpdate,
     );
     assert_eq!(queued(&host, "doc-import"), 1);
     // The release would come two minutes later. It finds nothing to do, and

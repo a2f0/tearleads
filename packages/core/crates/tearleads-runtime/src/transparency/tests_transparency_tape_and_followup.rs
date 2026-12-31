@@ -716,16 +716,14 @@ fn container_create_intent_replay_records_metadata_transparency_coords() {
         },
     );
 
-    let created = call_ok(
+    let child_id = crate::test_host::create_child_id_proto(
         &host,
         &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID,
-            "name": "TrackedFolder", "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        ROOT_ID,
+        Some(ORG_ID),
+        "TrackedFolder",
+        RUNTIME_SEED,
     );
-    let child_id = created["container"]["id"].as_str().unwrap().to_owned();
 
     let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (proj_req_id, _, proj_url, _) = find_http_effect(&step1).expect("writer-projections query");

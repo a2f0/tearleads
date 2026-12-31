@@ -201,11 +201,14 @@ fn live_sync_signs_nothing_once_the_device_is_found_removed() {
         phone.see_head(&server, &keys);
 
         let mut status = phone.ask_to_leave();
-        let folder = json!({
-            "parentId": ROOT_ID, "organizationId": "org-1", "name": "Trips",
-            "runtimePeerSeed": "seed",
-        });
-        let _ = phone.call("createChildContainer", &folder);
+        let _ = crate::test_host::create_child_id_proto(
+            &phone.host,
+            &mut phone.state,
+            ROOT_ID,
+            Some("org-1"),
+            "Trips",
+            "seed",
+        );
         while status["lastWorkflowResult"].is_null() {
             let id = status["pendingHttpRequestId"].as_u64().unwrap();
             status = answer_request(&phone.host, &mut phone.state, &mut server, &status, id);

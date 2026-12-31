@@ -52,20 +52,14 @@ fn spawn_other_org_sibling(
     peer_seed: &str,
 ) -> String {
     host.advance_ms(10);
-    call_ok(
+    crate::test_host::create_child_id_proto(
         host,
         state,
-        "createChildContainer",
-        &json!({
-            "parentId": OTHER_ROOT,
-            "organizationId": "org-other",
-            "name": "SiblingDrains",
-            "runtimePeerSeed": peer_seed,
-        }),
-    )["container"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+        OTHER_ROOT,
+        Some("org-other"),
+        "SiblingDrains",
+        peer_seed,
+    )
 }
 
 pub(crate) fn drive_two_step_adoption(

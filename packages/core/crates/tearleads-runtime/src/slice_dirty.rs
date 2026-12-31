@@ -6,9 +6,6 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
-#[cfg(test)]
-use crate::documents::commands_sessions::dirty_slices_for_session_command;
-
 /// The keys for documents whose access or folders changed, beside a canonical
 /// key. `documents` is not expanded there, and a contact shows its access too.
 pub(crate) const DOCUMENT_ACCESS_SLICES: [&str; 2] = ["documents", "contacts"];
@@ -108,7 +105,7 @@ pub(crate) fn dirty_slices_for_document_write(
 }
 
 #[cfg(test)]
-pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
+fn dirty_slices_for_save_document(params: &Value, result: &Value) -> Vec<SliceId> {
     let kind = params
         .get("documentKind")
         .or_else(|| result.get("documentKind"))
@@ -135,13 +132,6 @@ pub(crate) fn dirty_slices_for_save_document(params: &Value, result: &Value) -> 
 #[cfg(test)]
 fn dirty_slices_for_mutation_command(method: &str) -> Option<Vec<SliceId>> {
     match method {
-        "createChildContainer" => Some(vec![
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::OrgManager,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ]),
         "relinkDocument" => Some(vec![
             SliceId::Explorer,
             SliceId::DocumentSession,
@@ -175,9 +165,6 @@ pub(crate) fn dirty_slices_for_command(
             SliceId::OrgManager,
             SliceId::SystemMonitor,
         ],
-        "openDocumentSession" | "applyDocumentSessionEdit" => {
-            dirty_slices_for_session_command(method, result)
-        }
         _ => dirty_slices_for_sync_command(method, result, sync_status_changed),
     }
 }

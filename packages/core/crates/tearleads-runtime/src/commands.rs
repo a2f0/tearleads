@@ -15,7 +15,6 @@ use crate::{
     containers::commands_container_mutations::dispatch_mutation_method,
     containers::commands_containers::cmd_upsert_container,
     documents::commands_documents::cmd_save_document,
-    documents::commands_sessions::{cmd_apply_document_session_edit, cmd_open_document_session},
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
@@ -87,8 +86,6 @@ fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
     let outcome = match method {
         "upsertContainer" => cmd_upsert_container(host, params),
         "saveDocument" => cmd_save_document(host, state, params),
-        "openDocumentSession" => cmd_open_document_session(host, state, params),
-        "applyDocumentSessionEdit" => cmd_apply_document_session_edit(host, state, params),
         _ => return None,
     };
     Some(outcome)

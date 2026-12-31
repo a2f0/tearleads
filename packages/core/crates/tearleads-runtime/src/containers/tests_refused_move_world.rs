@@ -211,6 +211,17 @@ impl World {
             .unwrap();
     }
 
+    pub(crate) fn create_child(&mut self, parent_id: &str, name: &str) -> String {
+        crate::test_host::create_child_id_proto(
+            &self.host,
+            &mut self.state,
+            parent_id,
+            Some(ORG_ID),
+            name,
+            RUNTIME_SEED,
+        )
+    }
+
     pub(crate) fn set_pause(&mut self, org_id: &str, paused: bool) {
         crate::test_host::set_org_sync_pause_proto(&self.host, &mut self.state, org_id, paused);
     }

@@ -1,11 +1,7 @@
 //! Device-first local projection helpers, pending download counting, and
 //! focused document blame core logic for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
-#[cfg(test)]
-use tearleads_engine::editing::ProjectionContainerNode;
 use tearleads_engine::editing::{
     DocumentBlameReport, DocumentHistoryViewer, compute_document_blame_report,
     count_pending_downloads as count_engine_pending_downloads,
@@ -17,24 +13,6 @@ use crate::documents::proto_documents_attribution::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn encode_projection_container_node(node: &ProjectionContainerNode) -> Value {
-    json!({
-        "id": node.id,
-        "organizationId": node.organization_id,
-        "parentId": node.parent_id,
-        "metadataDocumentId": node.metadata_document_id,
-        "systemSlot": node.system_slot,
-        "name": node.name,
-        "icon": node.icon,
-        "primaryDocumentId": node.primary_document_id,
-        "effectiveAccessLevel": node.effective_access_level,
-        "rootLaneMember": node.root_lane_member,
-        "metadataReady": node.metadata_ready,
-    })
-}
 
 pub(crate) fn inspect_document_blame_core<H: EngineHostCallbacks>(
     host: &H,

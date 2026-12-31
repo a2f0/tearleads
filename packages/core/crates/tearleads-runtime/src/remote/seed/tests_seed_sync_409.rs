@@ -285,39 +285,24 @@ fn offline_note_and_row_edits_on_seeded_docs_survive_409_and_push_retry_without_
 
     // Edit an existing seeded todo row (nested ContainerID) AND add a new row offline.
     let existing_row = list_document_rows(&load_doc(&env.host_b, &todo_local)).remove(0);
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         &env.host_b,
         &mut env.state_b,
-        "openDocumentSession",
-        &json!({
-            "appKind": "documents", "localId": todo_local, "runtimePeerSeed": RUNTIME_SEED_B,
-        }),
+        &crate::test_host::open_session_req(&todo_local, RUNTIME_SEED_B, None, false),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &env.host_b,
         &mut env.state_b,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": todo_local,
-            "commitMode": "immediate",
-            "edit": {
-                "kind": "batch",
-                "edits": [
-                    {
-                        "kind": "upsertRow",
-                        "rowId": existing_row.id,
-                        "fields": { "text": "Buy oat milk" },
-                        "replaceAllFields": false,
-                    },
-                    {
-                        "kind": "upsertRow",
-                        "rowId": "user-row-walk-dog",
-                        "fields": { "text": "Walk dog", "priority": "low", "order": "9" },
-                        "replaceAllFields": true,
-                    },
-                ],
-            },
-        }),
+        &todo_local,
+        crate::test_host::batch_edit(vec![
+            crate::test_host::upsert_row_edit(&existing_row.id, &[("text", "Buy oat milk")], false),
+            crate::test_host::upsert_row_edit(
+                "user-row-walk-dog",
+                &[("text", "Walk dog"), ("priority", "low"), ("order", "9")],
+                true,
+            ),
+        ]),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
 
     pump_until_idle(&env.host_a, &mut env.state_a, &mut env.server);
@@ -358,13 +343,10 @@ fn open_editor_session_survives_409_seed_reconcile_and_syncs_follow_up_edit() {
     let mut env = TwoSeededDevices::new(false, false, 173);
     let (note_local, note_doc_id) = env.doc_ids("note/0");
 
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         &env.host_b,
         &mut env.state_b,
-        "openDocumentSession",
-        &json!({
-            "appKind": "documents", "localId": note_local, "runtimePeerSeed": RUNTIME_SEED_B,
-        }),
+        &crate::test_host::open_session_req(&note_local, RUNTIME_SEED_B, None, false),
     );
     assert!(env.state_b.editing_sessions.is_open(&note_local));
 
@@ -377,17 +359,14 @@ fn open_editor_session_survives_409_seed_reconcile_and_syncs_follow_up_edit() {
     assert!(env.state_b.editing_sessions.is_open(&note_local));
 
     let expected = "Standalone note\nKeep synced.\nEdited in open session";
-    let edited = call_ok(
+    let edited = crate::test_host::apply_session_edit_proto(
         &env.host_b,
         &mut env.state_b,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": note_local,
-            "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": expected },
-        }),
+        &note_local,
+        crate::test_host::set_text_edit(expected),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
-    assert_eq!(edited["text"], expected);
+    assert_eq!(edited.text, expected);
     assert_queued_delta_depends_on_server_and_avoids_peers(
         &env.host_b,
         &note_local,
