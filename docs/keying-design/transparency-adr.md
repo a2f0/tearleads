@@ -5,13 +5,12 @@ Part of the [keying design](../keying-design.md).
 **Status: accepted (Gate 1–3 implemented; live rollout pending)**
 ([#3771](https://github.com/a2f0/tearleads/issues/3771),
 [#4643](https://github.com/a2f0/tearleads/issues/4643)). Locks Gate 1 of
-Security Part C and Phase 0 of the attribution roadmap. Gate 1 primitives, Gate
-2 server pipeline (Postgres tables, proof/monitor routes, sequencer, signer,
-witnessing cron, `root_identity_pop`, pending-leaf writers), Gate 3 Rust client
-enforcement/pins/`.tbu` merge/attribution coords, live-API parity,
-`tearleads-sim` threat matrix, and host manifest wiring (`@tearleads/client-sdk`,
-web, Electrobun, Capacitor foreground/headless) are landed; staging/production
-manifest/witness rollout remains pending
+Security Part C and attribution Phase 0. Gate 1 primitives, Gate 2 server
+pipeline, Gate 3 Rust client enforcement/pins/`.tbu` merge/attribution coords,
+live-API parity, `tearleads-sim` threat matrix, host manifest wiring, and the
+transitional Cloudflare witness ([`packages/witness`](../../packages/witness/README.md),
+[witnessing](./witnessing.md)) are landed; live staging/production manifest
+publication and independent external witness onboarding remain pending
 ([storage and scaling](./storage-and-scaling.md#storage-state)).
 
 ## Decision

@@ -180,7 +180,8 @@
     "packages/ui",
     "packages/validators",
     "packages/website",
-    "packages/windowing"
+    "packages/windowing",
+    "packages/witness"
   ],
   "lint-staged": {
     "*.{css,html,js,json,jsonc,jsx,mjs,cjs,ts,tsx,yaml,yml}": "biome check --fix --error-on-warnings --no-errors-on-unmatched",

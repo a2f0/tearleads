@@ -124,6 +124,7 @@ if check_command terraform; then
     "$TERRAFORM_DIR/stacks/prod/postgres" \
     "$TERRAFORM_DIR/stacks/prod/reviews" \
     "$TERRAFORM_DIR/stacks/prod/website" \
+    "$TERRAFORM_DIR/stacks/prod/witness" \
     "$TERRAFORM_DIR/stacks/staging/postgres"; do
     if ! run_terraform_tests "$module_dir"; then
       errors=$((errors + 1))

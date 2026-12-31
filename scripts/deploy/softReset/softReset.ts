@@ -33,8 +33,13 @@ import { ResetRun, refuseOverrides } from "./softResetRuntime";
 import { assertTransparencyLogIdNotReused } from "./softResetTransparencyChecks";
 
 function parseCredentialsIdentity(output: string): Identity {
-  const { account, organization, domain, transparencyActiveLogId } =
-    parse(output);
+  const {
+    account,
+    organization,
+    domain,
+    hasWitnessEnv,
+    transparencyActiveLogId,
+  } = parse(output);
   if (
     typeof account !== "string" ||
     !account ||
@@ -42,6 +47,7 @@ function parseCredentialsIdentity(output: string): Identity {
     !organization ||
     typeof domain !== "string" ||
     !domain ||
+    (hasWitnessEnv !== undefined && typeof hasWitnessEnv !== "boolean") ||
     (transparencyActiveLogId !== undefined &&
       (typeof transparencyActiveLogId !== "string" || !transparencyActiveLogId))
   )
@@ -50,6 +56,7 @@ function parseCredentialsIdentity(output: string): Identity {
     account,
     organization,
     domain,
+    ...(hasWitnessEnv ? { hasWitnessEnv: true } : {}),
     ...(transparencyActiveLogId ? { transparencyActiveLogId } : {}),
   };
 }
@@ -280,6 +287,11 @@ async function reset(run: ResetRun, siblingTiers: readonly ResetTier[]) {
     postgres,
     storage,
   );
+  if (identity.hasWitnessEnv) {
+    await run.step("deploy-witness", () =>
+      helper("terraform-state", "packages/witness/scripts/deployWitness.sh"),
+    );
+  }
   await run.step("deploy-api", () =>
     helper("terraform-state", "packages/api/scripts/deployApi.sh"),
   );
@@ -435,6 +447,7 @@ Audit heuristic compatibility hygiene, journaled API/SQLite migrations, and over
 Require a clean merged revision when origin is configured; verify identities/plans.
 Deploy API maintenance in place, enforce its 60-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
+Deploy witness (when .secrets/<tier>/witness.env exists: Worker + witness domain Terraform).
 Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.

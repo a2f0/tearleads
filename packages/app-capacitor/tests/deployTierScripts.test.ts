@@ -28,111 +28,139 @@ const SHARED_DEPLOY_COMMANDS: ReadonlyArray<
   ["api-verify", "packages/api/scripts/verifyApi.sh"],
 ];
 
+function tierFixture(
+  name: "staging" | "production",
+  tier: "staging" | "prod",
+  pascal: "Staging" | "Production",
+): TierFixture {
+  return {
+    name,
+    tier,
+    sourceScript: resolve(
+      import.meta.dir,
+      `../../../scripts/deploy/deploy${pascal}.sh`,
+    ),
+    commands: [
+      ...SHARED_DEPLOY_COMMANDS,
+      ["witness", `scripts/deploy/deploy${pascal}Witness.sh`],
+      ["website", `scripts/deploy/deploy${pascal}Website.sh`],
+      ["metrics", `scripts/deploy/deploy${pascal}Metrics.sh`],
+      ["app-web", `packages/app-web/scripts/deploy${pascal}AppWeb.sh`],
+    ],
+  };
+}
+
+function expectedDeployCalls(
+  tier: "staging" | "prod",
+  flag: string,
+  verifiedFlags: string,
+  includeWitness: boolean,
+): string[] {
+  return [
+    "workspace|",
+    ...(flag ? [] : [`storage|${tier}`, `postgres|${tier}`]),
+    ...(includeWitness ? [`witness|${flag ? "--skip-terraform" : ""}`] : []),
+    `api|${tier}`,
+    "app-web|",
+    ...(flag ? [] : [`edge|${tier} apply -auto-approve`]),
+    `api-verify|${tier}`,
+    `website|${flag ? "--skip-terraform" : ""}`,
+    `metrics|${flag ? "--skip-terraform " : ""}${verifiedFlags}`,
+  ];
+}
+
 const fixtures: readonly TierFixture[] = [
-  {
-    name: "staging",
-    tier: "staging",
-    sourceScript: resolve(
-      import.meta.dir,
-      "../../../scripts/deploy/deployStaging.sh",
-    ),
-    commands: [
-      ...SHARED_DEPLOY_COMMANDS,
-      ["website", "scripts/deploy/deployStagingWebsite.sh"],
-      ["metrics", "scripts/deploy/deployStagingMetrics.sh"],
-      ["app-web", "packages/app-web/scripts/deployStagingAppWeb.sh"],
-    ],
-  },
-  {
-    name: "production",
-    tier: "prod",
-    sourceScript: resolve(
-      import.meta.dir,
-      "../../../scripts/deploy/deployProduction.sh",
-    ),
-    commands: [
-      ...SHARED_DEPLOY_COMMANDS,
-      ["website", "scripts/deploy/deployProductionWebsite.sh"],
-      ["metrics", "scripts/deploy/deployProductionMetrics.sh"],
-      ["app-web", "packages/app-web/scripts/deployProductionAppWeb.sh"],
-    ],
-  },
+  tierFixture("staging", "staging", "Staging"),
+  tierFixture("production", "prod", "Production"),
 ];
 
 function environmentValue(name: string): string | undefined {
   return process.env[name];
 }
 
+async function createDeployTierSandbox(fixture: TierFixture) {
+  const matrix = await mkdtemp(resolve(tmpdir(), "tearleads-deploy-tier-"));
+  const root = resolve(matrix, "checkouts/tearleads");
+  const script = resolve(root, `scripts/deploy/deploy-${fixture.name}.sh`);
+  const logPath = resolve(root, "calls.log");
+  await mkdir(resolve(root, "scripts/lib"), { recursive: true });
+  await mkdir(dirname(script), { recursive: true });
+  await cp(fixture.sourceScript, script);
+  for (const lib of ["stepTimings.sh", "secretsStore.sh"]) {
+    await cp(
+      resolve(dirname(fixture.sourceScript), `../lib/${lib}`),
+      resolve(root, `scripts/lib/${lib}`),
+    );
+  }
+  await cp(
+    resolve(dirname(fixture.sourceScript), "deployTier.sh"),
+    resolve(root, "scripts/deploy/deployTier.sh"),
+  );
+  await chmod(resolve(root, "scripts/deploy/deployTier.sh"), 0o755);
+  const {
+    summaryPath: realSummaryPath,
+    ciPath: realCiPath,
+    deliveryPath: realDeliveryPath,
+  } = await seedMetricsFeedsPreflight(matrix, root);
+  await chmod(script, 0o755);
+  commitDeploymentFixture(matrix, "matrix");
+  commitDeploymentFixture(root, fixture.name);
+  for (const [name, path] of fixture.commands) {
+    await writeExecutable(
+      resolve(root, path),
+      `#!/bin/sh\nprintf '%s|%s\\n' '${name}' "$*" >> "$DEPLOY_TIER_TEST_LOG"\n`,
+    );
+  }
+  const spawnEnv = {
+    ...process.env,
+    PATH: environmentValue("PATH") ?? "",
+    MATRIX_ARTIFACTS_DIR: "",
+    REVIEWS_SUMMARY_PATH: "",
+    CI_TIMINGS_PATH: "",
+    DELIVERY_SUMMARY_PATH: "",
+    NIGHTLY_PROBES_PATH: "",
+    DEPLOY_TIER_TEST_LOG: logPath,
+  };
+  return {
+    matrix,
+    root,
+    logPath,
+    realSummaryPath,
+    realCiPath,
+    realDeliveryPath,
+    verifiedFlags: `--verified-reviews-summary ${realSummaryPath} --verified-ci-summary ${realCiPath} --verified-delivery-summary ${realDeliveryPath}`,
+    runSync: (extraArgs: string[]) =>
+      Bun.spawnSync([script, ...extraArgs], { cwd: matrix, env: spawnEnv }),
+  };
+}
+
 for (const fixture of fixtures) {
   for (const flag of ["", "--skip-terraform"]) {
     test(`${fixture.name} deploy preserves ordering with ${flag || "all infrastructure"}`, async () => {
-      const matrix = await mkdtemp(resolve(tmpdir(), "tearleads-deploy-tier-"));
-      const root = resolve(matrix, "checkouts/tearleads");
-      const script = resolve(root, `scripts/deploy/deploy-${fixture.name}.sh`);
-      const logPath = resolve(root, "calls.log");
-
+      const sandbox = await createDeployTierSandbox(fixture);
+      const {
+        matrix,
+        root,
+        logPath,
+        realSummaryPath,
+        realCiPath,
+        realDeliveryPath,
+        verifiedFlags,
+        runSync,
+      } = sandbox;
       try {
-        await mkdir(resolve(root, "scripts/lib"), { recursive: true });
-        await mkdir(dirname(script), { recursive: true });
-        await cp(fixture.sourceScript, script);
-        await cp(
-          resolve(dirname(fixture.sourceScript), "../lib/stepTimings.sh"),
-          resolve(root, "scripts/lib/stepTimings.sh"),
-        );
-        await cp(
-          resolve(dirname(fixture.sourceScript), "deployTier.sh"),
-          resolve(root, "scripts/deploy/deployTier.sh"),
-        );
-        await chmod(resolve(root, "scripts/deploy/deployTier.sh"), 0o755);
-        const {
-          summaryPath: realSummaryPath,
-          ciPath: realCiPath,
-          deliveryPath: realDeliveryPath,
-        } = await seedMetricsFeedsPreflight(matrix, root);
-        const summaryPath = realSummaryPath;
-        await chmod(script, 0o755);
-        commitDeploymentFixture(matrix, "matrix");
-        commitDeploymentFixture(root, fixture.name);
-        for (const [name, path] of fixture.commands) {
-          await writeExecutable(
-            resolve(root, path),
-            `#!/bin/sh\nprintf '%s|%s\\n' '${name}' "$*" >> "$DEPLOY_TIER_TEST_LOG"\n`,
-          );
-        }
-
-        const spawnEnv = {
-          ...process.env,
-          PATH: environmentValue("PATH") ?? "",
-          MATRIX_ARTIFACTS_DIR: "",
-          REVIEWS_SUMMARY_PATH: "",
-          CI_TIMINGS_PATH: "",
-          DELIVERY_SUMMARY_PATH: "",
-          NIGHTLY_PROBES_PATH: "",
-          DEPLOY_TIER_TEST_LOG: logPath,
-        };
-        const runSync = (extraArgs: string[]) =>
-          Bun.spawnSync([script, ...extraArgs], { cwd: matrix, env: spawnEnv });
         const initial = runSync(flag ? [flag] : []);
         const stdout = initial.stdout.toString();
         const stderr = initial.stderr.toString();
         expect(initial.exitCode, stderr).toBe(0);
         if (flag) expect(stdout).toContain("skipped (--skip-terraform)");
-        const verifiedFlags = `--verified-reviews-summary ${realSummaryPath} --verified-ci-summary ${realCiPath} --verified-delivery-summary ${realDeliveryPath}`;
-        expect((await readFile(logPath, "utf8")).trim().split("\n")).toEqual([
-          "workspace|",
-          ...(flag
-            ? []
-            : [`storage|${fixture.tier}`, `postgres|${fixture.tier}`]),
-          `api|${fixture.tier}`,
-          "app-web|",
-          ...(flag ? [] : [`edge|${fixture.tier} apply -auto-approve`]),
-          `api-verify|${fixture.tier}`,
-          `website|${flag ? "--skip-terraform" : ""}`,
-          `metrics|${flag ? "--skip-terraform " : ""}${verifiedFlags}`,
-        ]);
+        expect((await readFile(logPath, "utf8")).trim().split("\n")).toEqual(
+          expectedDeployCalls(fixture.tier, flag, verifiedFlags, false),
+        );
+
         if (!flag) {
           // Missing reviews summary stops before workspace or any Terraform step.
-          await rm(summaryPath);
+          await rm(realSummaryPath);
           await rm(logPath);
           const missingReviews = runSync([]);
           expect(missingReviews.exitCode).toBe(1);
@@ -159,7 +187,7 @@ for (const fixture of fixtures) {
           // Passing --verified-reviews-summary from an outer orchestrator skips re-checking
           // freshness even if the summary crossed the 36h wall after preflight.
           await Bun.write(
-            summaryPath,
+            realSummaryPath,
             JSON.stringify({
               ...reviewsFixtureSummary,
               generatedAt: new Date(Date.now() - 48 * 3_600_000).toISOString(),
@@ -191,6 +219,31 @@ for (const fixture of fixtures) {
       } finally {
         await rm(matrix, { recursive: true, force: true });
       }
-    });
+    }, 15_000);
   }
+
+  test(`${fixture.name} deploy runs witness before api when witness.env exists`, async () => {
+    const sandbox = await createDeployTierSandbox(fixture);
+    try {
+      await mkdir(resolve(sandbox.root, `.secrets/${fixture.tier}`), {
+        recursive: true,
+      });
+      await Bun.write(
+        resolve(sandbox.root, `.secrets/${fixture.tier}/witness.env`),
+        "export WITNESS_SLOTS_JSON='[]'\n",
+      );
+      for (const flag of ["", "--skip-terraform"]) {
+        await rm(sandbox.logPath, { force: true });
+        const result = sandbox.runSync(flag ? [flag] : []);
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(
+          (await readFile(sandbox.logPath, "utf8")).trim().split("\n"),
+        ).toEqual(
+          expectedDeployCalls(fixture.tier, flag, sandbox.verifiedFlags, true),
+        );
+      }
+    } finally {
+      await rm(sandbox.matrix, { recursive: true, force: true });
+    }
+  }, 15_000);
 }

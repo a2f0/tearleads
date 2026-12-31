@@ -234,6 +234,7 @@ export function recordResetSummary(
     "Terraform backend state and immutable R2 download buckets",
     "Code-signing keys, mobile store registrations, and external Stripe/store billing records",
     `Persistent .secrets/${run.tier}/worker.env keys (DOCUMENT_SYNC_CURSOR_HMAC_KEY, TWO_FACTOR_SECRET_KEY, TRANSPARENCY_LOG_SIGNING_CONFIG_JSON, and TRANSPARENCY_WITNESS_CONFIG_JSON unless rotated separately; TRANSPARENCY_ACTIVE_LOG_ID must be rotated to a fresh logId whenever the live database holds an existing transparency log)`,
+    `Optional transitional Cloudflare witness secrets in .secrets/${run.tier}/witness.env (when present, validated in preflight and synced before deploy-api)`,
   ];
   const followUp = [
     "Existing client devices keep local identity-trust pins and must clear local app data before registering or logging in.",

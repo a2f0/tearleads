@@ -222,6 +222,15 @@ const baseConfig = {
       entry: ["src/**/*.test.{ts,tsx}"],
       project: ["src/**/*.{ts,tsx}"],
     },
+    "packages/witness": {
+      entry: [
+        "src/**/*.test.ts",
+        "scripts/**/*.test.ts",
+        "scripts/generateWitnessEnv.ts",
+        "scripts/validateWitnessEnv.ts",
+      ],
+      project: ["src/**/*.ts", "scripts/**/*.ts"],
+    },
     "packages/sqlite-instance": {
       entry: [],
       project: ["src/**/*.ts"],
@@ -453,6 +462,19 @@ const productionConfig = {
     },
     "packages/test-utils": { project: productionProject },
     "packages/windowing": { project: productionProject },
+    "packages/witness": {
+      entry: [
+        "src/index.ts!",
+        "scripts/generateWitnessEnv.ts!",
+        "scripts/validateWitnessEnv.ts!",
+      ],
+      project: [
+        ...productionProject,
+        "scripts/**/*.ts!",
+        "!scripts/**/*.test.ts",
+      ],
+      ignoreDependencies: ["cloudflare"],
+    },
   },
 } satisfies KnipConfig;
 

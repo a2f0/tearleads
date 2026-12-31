@@ -32,6 +32,7 @@ function teardownSteps(tier: Tier) {
     ["downloads", "terraform/scripts/destroy-stack.sh", `${tier} downloads`],
     ["website", "packages/website/scripts/destroyWebsite.sh", tier],
     ["metrics", "packages/metrics/scripts/destroyMetrics.sh", tier],
+    ["witness", "packages/witness/scripts/destroyWitness.sh", tier],
   ] as const;
 }
 
@@ -201,6 +202,7 @@ const guardedSteps = [
   ["packages/app-web/scripts/destroyAppWeb.sh", []],
   ["packages/website/scripts/destroyWebsite.sh", []],
   ["packages/metrics/scripts/destroyMetrics.sh", []],
+  ["packages/witness/scripts/destroyWitness.sh", []],
 ] as const;
 
 async function runGuardedStep(
@@ -230,7 +232,14 @@ async function runGuardedStep(
         resolve(root, "bin", command),
         `#!/bin/sh\nprintf '%s\\n' ${record}\n${command.startsWith("bun") ? `${fail}\n` : ""}`,
       );
-    for (const stack of ["edge", "postgres", "storage", "website", "metrics"])
+    for (const stack of [
+      "edge",
+      "postgres",
+      "storage",
+      "website",
+      "metrics",
+      "witness",
+    ])
       await writeExecutable(
         resolve(root, `terraform/scripts/run-${stack}-stack.sh`),
         `#!/bin/sh\nprintf '%s\\n' ${record}\necho '{}'`,
@@ -253,6 +262,7 @@ async function runGuardedStep(
       "app-web",
       "website",
       "metrics",
+      "witness",
     ])
       await mkdir(resolve(root, "packages", directory), { recursive: true });
     await writeExecutable(
@@ -332,6 +342,7 @@ const workerSteps = [
   ["packages/app-web/scripts/destroyAppWeb.sh", 2],
   ["packages/website/scripts/destroyWebsite.sh", 1],
   ["packages/metrics/scripts/destroyMetrics.sh", 1],
+  ["packages/witness/scripts/destroyWitness.sh", 1],
 ] as const;
 
 // How Wrangler reports deleting a Worker the account no longer has.

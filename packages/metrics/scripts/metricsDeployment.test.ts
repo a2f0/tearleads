@@ -54,6 +54,7 @@ beforeAll(async () => {
     "terraform/scripts/destroy-stack.sh",
     "terraform/scripts/teardownGuard.sh",
     "terraform/scripts/workerTeardown.sh",
+    "terraform/scripts/tierCloudflareDomainStack.sh",
     "terraform/scripts/run-metrics-stack.sh",
     "terraform/stacks/staging/metrics",
     "terraform/stacks/prod/metrics",
