@@ -93,10 +93,10 @@ does not claim that leaving the reserved Admins group is supported. Supplied
 carried rekeys still pass their own signed authorization checks before the final
 currency check. The API tests
 [`inaccessibleIntermediateRepair.test.ts`](../../../packages/api/src/routes/documents/inaccessibleIntermediateRepair.test.ts),
-[`multiLinkedCarriedRekeys.test.ts`](../../../packages/api/src/routes/containers/multiLinkedCarriedRekeys.test.ts),
-[`carriedRekeyCap.test.ts`](../../../packages/api/src/routes/containers/carriedRekeyCap.test.ts),
+[`multiLinkedCarriedRekeys.test.ts`](../../../packages/api/src/routes/containers/rekey/multiLinkedCarriedRekeys.test.ts),
+[`carriedRekeyCap.test.ts`](../../../packages/api/src/routes/containers/rekey/carriedRekeyCap.test.ts),
 and
-[`carriedRekeyCapPolicyAndLinks.test.ts`](../../../packages/api/src/routes/containers/carriedRekeyCapPolicyAndLinks.test.ts),
+[`carriedRekeyCapPolicyAndLinks.test.ts`](../../../packages/api/src/routes/containers/rekey/carriedRekeyCapPolicyAndLinks.test.ts),
 alongside the Rust engine tests
 [`sync_container_carried_rekeys_tests.rs`](../../../packages/core/crates/tearleads-engine/src/sync/tests/sync_container_carried_rekeys_tests.rs)
 and
