@@ -44,7 +44,7 @@ use crate::transparency::freshness_state::TransparencyFreshnessTracker;
 mod after_restore;
 #[path = "sync_runtime_http.rs"]
 mod http;
-#[path = "shared_org_rotation_retry.rs"]
+#[path = "rotation/shared_org_rotation_retry.rs"]
 pub(crate) mod shared_org_rotation_retry;
 
 use shared_org_rotation_retry::SharedOrgRotationRetry;

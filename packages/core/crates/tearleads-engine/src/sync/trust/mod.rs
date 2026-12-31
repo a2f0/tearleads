@@ -24,18 +24,25 @@ pub(in crate::sync) mod invented_signer_round2_tests;
 #[cfg(test)]
 pub(in crate::sync) mod invented_signer_tests;
 pub(crate) mod named_identity;
+#[path = "admins/organization_admins.rs"]
 pub(in crate::sync) mod organization_admins;
 #[cfg(test)]
+#[path = "admins/organization_admins_directory_tests.rs"]
 pub(in crate::sync) mod organization_admins_directory_tests;
 #[cfg(test)]
+#[path = "admins/organization_admins_folder_fixtures.rs"]
 pub(in crate::sync) mod organization_admins_folder_fixtures;
 #[cfg(test)]
+#[path = "admins/organization_admins_folder_tests.rs"]
 pub(in crate::sync) mod organization_admins_folder_tests;
 #[cfg(test)]
+#[path = "admins/organization_admins_held_tests.rs"]
 pub(in crate::sync) mod organization_admins_held_tests;
 #[cfg(test)]
+#[path = "admins/organization_admins_other_org_tests.rs"]
 pub(in crate::sync) mod organization_admins_other_org_tests;
 #[cfg(test)]
+#[path = "admins/organization_admins_tests.rs"]
 pub(in crate::sync) mod organization_admins_tests;
 pub(crate) mod parse;
 pub(in crate::sync) mod people_with_newer_keys;
@@ -48,6 +55,7 @@ pub mod recipient_checkpoints;
 pub(crate) mod recite_test_fixtures;
 #[cfg(test)]
 pub(in crate::sync) mod recite_wiring_tests;
+#[path = "founders/root_founders.rs"]
 pub(crate) mod root_founders;
 pub(in crate::sync) mod served_organization;
 #[cfg(test)]
