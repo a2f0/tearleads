@@ -7,8 +7,6 @@ pub(crate) mod commands_remote_auth_login;
 pub(crate) mod commands_remote_auth_pairing;
 pub(crate) mod commands_remote_auth_pairing_handoff;
 pub(crate) mod commands_remote_auth_parse;
-#[cfg(test)]
-pub(crate) mod commands_remote_auth_parse_json;
 pub(crate) mod commands_remote_auth_removal;
 pub(crate) mod commands_remote_auth_scratch;
 pub(crate) mod commands_remote_enrollment_precommit;

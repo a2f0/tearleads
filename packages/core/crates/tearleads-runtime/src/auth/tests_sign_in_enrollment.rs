@@ -23,6 +23,7 @@ pub(crate) const LIST: &str = "/auth/device-states/";
 pub(crate) const KEYS: &str = "/auth/device-state/keys";
 pub(crate) const CHANGE: &str = "/auth/device-state";
 pub(crate) const NOTHING: [&str; 0] = [];
+const SIGN_IN_CLAIM_TOKEN: &str = "a-token-for-this-sign-in";
 /// What the server says to anything about folders.
 pub(crate) const CROWDED: Option<(&str, Fault)> = Some(("/containers/", Fault::Answer(503)));
 
@@ -85,21 +86,27 @@ impl World {
         call_ok(&self.laptop.host, &mut self.laptop.state, method, params)
     }
 
-    pub(crate) fn offer(&self) -> Value {
-        json!({
-            "operation": "login",
-            "claimToken": "a-token-for-this-sign-in",
-            "addDevice": true,
-            "signingPublicKeyBase64": self.keys.verify,
-            "signingSecretKeyBase64": self.keys.sign,
-            "recoveryPublicKeyBase64": self.keys.encap,
-            "recoverySecretKeyBase64": self.keys.decap,
-        })
+    pub(crate) fn login_req(&mut self) -> pb::RemoteAuthWorkflowRequest {
+        let fp = self
+            .keys
+            .open_identity(&self.laptop.host, &mut self.laptop.state);
+        let mut req = crate::test_host::auth_op_req(pb::RemoteAuthWorkflowOperation::Login);
+        req.claim_token = Some(SIGN_IN_CLAIM_TOKEN.to_owned());
+        req.add_device = true;
+        req.use_open_root_identity = true;
+        req.root_signing_key_fingerprint = Some(fp);
+        req
+    }
+
+    pub(crate) fn start_login_req(&mut self, req: &pb::RemoteAuthWorkflowRequest) -> Value {
+        let status =
+            crate::test_host::remote_auth_proto(&self.laptop.host, &mut self.laptop.state, req);
+        crate::test_host::proto_status_to_test_json(&status)
     }
 
     pub(crate) fn start_sign_in(&mut self) -> Value {
-        let asked = self.offer();
-        self.call("remoteAuthWorkflow", &asked)
+        let req = self.login_req();
+        self.start_login_req(&req)
     }
 
     /// Answers what `status` asks for, and what follows from it.
@@ -144,17 +151,7 @@ impl World {
                 Some((_, Fault::Lost)) => {
                     let _ = serve_request(&mut self.server, &status, request.id);
                     let dropped = deliver_network_drop(host, state, request.id);
-                    if result.is_null() {
-                        result = lost_workflow_json(&dropped);
-                    }
-                    let Some(next) = lost_next_http_json(&dropped) else {
-                        return Ended {
-                            paths,
-                            result,
-                            status: state.sync.as_ref().unwrap().status_json(&[]),
-                        };
-                    };
-                    next
+                    crate::test_host::proto_status_to_test_json(&dropped)
                 }
                 Some((_, Fault::UnknownKey)) => {
                     let unknown = json!({ "error": "Unknown fingerprint" });
@@ -260,45 +257,6 @@ impl World {
     }
 }
 
-fn lost_workflow_json(dropped: &pb::SyncStatus) -> Value {
-    let Some(wf) = dropped.last_workflow_result.as_ref() else {
-        return Value::Null;
-    };
-    let Some(pb::sync_workflow_result::Result::RemoteWorkflow(rw)) = wf.result.as_ref() else {
-        return Value::Null;
-    };
-    let data = rw
-        .data_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or(Value::Null);
-    json!({
-        "requestId": rw.request_id,
-        "ok": rw.ok,
-        "error": rw.error,
-        "errorCode": rw.error_code,
-        "serverMayHaveCommitted": rw.server_may_have_committed,
-        "data": data,
-    })
-}
-
-fn lost_next_http_json(dropped: &pb::SyncStatus) -> Option<Value> {
-    let (next_id, method, url, body) = crate::test_host::find_proto_http(dropped)?;
-    let body_b64 = (!body.is_null()).then(|| {
-        tearleads_core::keying::base64::encode_canonical_base64(&serde_json::to_vec(&body).unwrap())
-    });
-    Some(json!({
-        "effects": [{
-            "type": "sendHttp",
-            "requestId": next_id,
-            "method": method,
-            "url": url,
-            "bodyBase64": body_b64,
-        }],
-        "lastWorkflowResult": Value::Null,
-    }))
-}
-
 fn sent_body(status: &Value, request_id: u64) -> Value {
     let effects = status["effects"].as_array().unwrap();
     let sent = effects.iter().find(|it| it["requestId"] == request_id);
@@ -355,9 +313,9 @@ fn a_sign_in_stands_and_the_engine_adds_the_install_later() {
 #[test]
 fn a_sign_in_can_leave_the_devices_alone() {
     let mut world = World::new();
-    let mut asked = world.offer();
-    asked["signInOnly"] = json!(true);
-    let started = world.call("remoteAuthWorkflow", &asked);
+    let mut req = world.login_req();
+    req.sign_in_only = true;
+    let started = world.start_login_req(&req);
     let done = world.run(started, None);
     assert_eq!(done.result["ok"], true, "{}", done.result);
     assert_eq!(done.paths, ["/auth/challenge", "/auth/verify"]);
@@ -423,9 +381,9 @@ fn a_sign_in_after_a_registration_does_not_look_for_its_device() {
     let mut world = World::new();
     let _ = world.sign_in(None);
     world.expect_added();
-    let mut asked = world.offer();
-    asked["challengeHex"] = json!("a".repeat(64));
-    let started = world.call("remoteAuthWorkflow", &asked);
+    let mut req = world.login_req();
+    req.challenge_hex = Some("a".repeat(64));
+    let started = world.start_login_req(&req);
     let done = world.run(started, None);
     assert_eq!(done.result["ok"], true, "{}", done.result);
     let listed = done.paths.iter().filter(|path| at(path, LIST)).count();
@@ -452,12 +410,11 @@ fn a_sign_in_as_the_device_keeps_the_trust_that_the_root_key_got() {
     let done = world.sign_in(Some(("/auth/verify", Fault::Trusts)));
     assert_eq!(done.result["ok"], true, "{}", done.result);
     let workflow_id = done.result["requestId"].as_u64().unwrap();
-    let offer = world.offer();
     let claimed_data = crate::test_host::take_remote_data_proto(
         &world.laptop.host,
         &mut world.laptop.state,
         workflow_id,
-        offer["claimToken"].as_str().unwrap(),
+        SIGN_IN_CLAIM_TOKEN,
     );
     assert_eq!(claimed_data["twoFactorDeviceToken"], "trust-1");
     assert_eq!(world.trusted, 1);

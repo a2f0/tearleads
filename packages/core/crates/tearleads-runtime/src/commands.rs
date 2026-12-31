@@ -12,7 +12,7 @@ use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
     commands_slices::dirty_slices_for_command,
-    remote::commands_remote::{cmd_remote_auth_workflow, cmd_remote_org_workflow},
+    remote::commands_remote::cmd_remote_org_workflow,
     sync::commands_sync::{cmd_sync_http_response, cmd_sync_step},
 };
 
@@ -66,7 +66,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     match method {
-        "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),

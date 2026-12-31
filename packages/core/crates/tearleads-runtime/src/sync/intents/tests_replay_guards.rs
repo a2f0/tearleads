@@ -104,7 +104,11 @@ fn recovering_attachments_runs_alone_and_gets_the_next_turn() {
 fn raising_a_pin_never_writes_while_signing_out() {
     let (mut sync, _) = Sync::with_background_request();
     gen_keys(0x31).pin_as(&sync.host, "u-bob", IdentityPinProvenance::Observed);
-    sync.call("remoteAuthWorkflow", &json!({ "operation": "logout" }));
+    let _ = crate::test_host::auth_op_proto(
+        &sync.host,
+        &mut sync.state,
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout,
+    );
 
     let refused = call_raw(
         &sync.host,

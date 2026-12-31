@@ -149,7 +149,7 @@ describe("@tearleads/core live ViewModel slices", () => {
     );
   });
 
-  test("TS dirtyEngineSlicesForMethod matches Rust dirty_slices_for_command across mutations", () => {
+  test("TS dirtyEngineSlicesForMethod matches Rust slice attribution across mutations", () => {
     const engine = openNativeMemoryEngine();
     const assertParity = (
       label: string,

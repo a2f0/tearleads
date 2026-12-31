@@ -13,10 +13,6 @@ use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
-pub(crate) use crate::auth::commands_remote_auth_parse_json::{
-    parse_auth_workflow_spec, parse_descriptor,
-};
-#[cfg(test)]
 use crate::commands::{opt_str, req_str};
 #[cfg(test)]
 use crate::remote::remote_tape::{req_b64_bytes, req_b64_secret};

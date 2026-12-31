@@ -120,6 +120,17 @@ impl Sync {
         self.finish_renewal_from_challenge(request_id, &url)
     }
 
+    fn login_with_trusted_device(&mut self) -> Value {
+        let mut req = crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Login,
+        );
+        req.claim_token = Some("claim-nonce-0123456789".to_owned());
+        req.user_id = Some("u-1".to_owned());
+        req.two_factor_device_token = Some("trusted-device-1".to_owned());
+        let status = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        crate::test_host::proto_status_to_test_json(&status)
+    }
+
     fn claim(
         &mut self,
         workflow_id: &Value,
@@ -387,15 +398,7 @@ fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
 #[test]
 fn renewal_presents_the_trusted_device_token() {
     let mut sync = Sync::open(true, &json!({}));
-    let login = sync.call(
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": "claim-nonce-0123456789",
-            "userId": "u-1",
-            "twoFactorDeviceToken": "trusted-device-1",
-        }),
-    );
+    let login = sync.login_with_trusted_device();
     let signed_in = sync.finish_renewal(&login);
     let (ticket_id, _, _, _) = first_http(&signed_in);
     let challenge = sync.expire(ticket_id);
@@ -429,18 +432,36 @@ fn user_workflows_wait_for_a_due_renewal_but_logout_does_not() {
     let (challenge_id, _, _, _) = first_http(&challenge);
     sync.deliver(challenge_id, 503, &json!({ "error": "unavailable" }));
 
-    for (method, params) in [
-        ("remoteAuthWorkflow", json!({ "operation": "listSessions" })),
-        (
-            "remoteOrgWorkflow",
-            json!({ "operation": "listUserOrganizations" }),
+    let auth_err = crate::test_host::remote_auth_res_proto(
+        &sync.host,
+        &mut sync.state,
+        &crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
         ),
-    ] {
-        let waiting = call_raw(&sync.host, &mut sync.state, method, &params);
-        assert_eq!(waiting["code"], "sync_http_busy", "{method}: {waiting}");
-    }
-    let logout = sync.call("remoteAuthWorkflow", &json!({ "operation": "logout" }));
-    assert!(first_http(&logout).2.ends_with("/auth/logout"));
+    )
+    .unwrap_err();
+    crate::test_host::assert_proto_err_tag(
+        &auth_err,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "sync_http_busy",
+    );
+    let waiting = call_raw(
+        &sync.host,
+        &mut sync.state,
+        "remoteOrgWorkflow",
+        &json!({ "operation": "listUserOrganizations" }),
+    );
+    assert_eq!(waiting["code"], "sync_http_busy", "{waiting}");
+    let logout = crate::test_host::auth_op_proto(
+        &sync.host,
+        &mut sync.state,
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout,
+    );
+    assert!(
+        require_send_http_effect(&logout)
+            .url
+            .ends_with("/auth/logout")
+    );
 }
 
 #[test]
@@ -485,15 +506,7 @@ fn first_sign_in_keeps_the_trusted_device_for_the_engine_that_follows() {
         );
     };
     init(&mut sync, "pre-auth-user");
-    let login = sync.call(
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": "claim-nonce-0123456789",
-            "userId": "u-1",
-            "twoFactorDeviceToken": "trusted-device-1",
-        }),
-    );
+    let login = sync.login_with_trusted_device();
     let (verify_id, _) = sync.answer_challenge(&login);
     sync.deliver(
         verify_id,

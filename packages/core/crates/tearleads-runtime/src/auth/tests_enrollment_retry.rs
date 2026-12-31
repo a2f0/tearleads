@@ -267,9 +267,9 @@ fn failed_key_read_before_put_leaves_no_pending_keys_and_keeps_removed_row() {
     removed.remove_laptop();
     let _ = removed.sign_in(None);
     assert_eq!(removed.stored(), Some(DeviceEnrollmentStatus::Removed));
-    let mut challenge_offer = removed.offer();
-    challenge_offer["challengeHex"] = json!("b".repeat(64));
-    let started = removed.call("remoteAuthWorkflow", &challenge_offer);
+    let mut challenge_req = removed.login_req();
+    challenge_req.challenge_hex = Some("b".repeat(64));
+    let started = removed.start_login_req(&challenge_req);
     let done = removed.run(started, Some((KEYS, Fault::Answer(403))));
     assert_eq!(done.result["ok"], true, "{}", done.result);
     assert_eq!(removed.stored(), Some(DeviceEnrollmentStatus::Removed));

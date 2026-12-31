@@ -52,18 +52,13 @@ pub(super) fn start_removal_with_org(
     keys: &RootKeys,
     device_id: &str,
 ) -> Value {
-    let payload = json!({
-        "operation": "removeDevice", "userId": TEST_USER_ID,
-        "rootSigningPublicKeyBase64": keys.verify, "rootRecoveryPublicKeyBase64": keys.encap,
-        "targetDeviceId": device_id, "organizationId": PERSONAL_ORG,
-        "actor": { "kind": "enrolledDevice" },
-    });
-    call_ok(
-        &install.host,
-        &mut install.state,
-        "remoteAuthWorkflow",
-        &payload,
-    )
+    let req = keys.remove_device_req(
+        device_id,
+        Some(PERSONAL_ORG),
+        crate::test_host::enrolled_device_actor(),
+    );
+    let status = crate::test_host::remote_auth_proto(&install.host, &mut install.state, &req);
+    crate::test_host::proto_status_to_test_json(&status)
 }
 
 fn latest_timer_id(status: &Value) -> Option<u64> {
