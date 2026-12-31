@@ -100,7 +100,7 @@ disable one guard each:
 - `CarryProducerLifetime = FALSE` violates `NoUseAfterProducerExpiry`: a value
   handed out under the consumer's lifetime alone stays usable after the
   collection that produced it expired;
-  [`ApiClient.scopeRetirement.test.ts`](../../../packages/api-client/src/tests/containers/ApiClient.scopeRetirement.test.ts)
+  [`ApiClient.scopeRetirement.test.ts`](../../../packages/api-client/src/tests/core/ApiClient.scopeRetirement.test.ts)
   exercises scope retirement across shared request scopes.
 - `PrimeRequiresAcknowledgement = FALSE` violates `PinCommitted`: priming a
   head the server never acknowledged pins the device past the honest server,
