@@ -165,7 +165,7 @@ fn background_sync_continues_beside_a_read() {
 fn a_refused_exclusive_workflow_gets_the_next_turn() {
     let (mut sync, ticket) = Sync::with_background_request();
     let read = sync.start_read();
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     sync.refuse_exclusive();
 
     // Nothing new starts while the work in flight drains.
@@ -189,7 +189,7 @@ fn a_refused_exclusive_workflow_gets_the_next_turn() {
 #[test]
 fn an_abandoned_drain_lets_background_sync_resume() {
     let (mut sync, ticket) = Sync::with_background_request();
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     sync.refuse_exclusive();
     let drained = sync.deliver(ticket, 200, &Sync::ticket_answer());
     assert!(!sends_http(&drained), "{drained}");
@@ -204,7 +204,7 @@ fn an_abandoned_drain_lets_background_sync_resume() {
 #[test]
 fn a_caller_that_keeps_asking_outlasts_a_slow_background_request() {
     let (mut sync, ticket) = Sync::with_background_request();
-    sync.call("syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
     for _ in 0..4 {
         sync.refuse_exclusive();
         sync.host.advance_ms(PAST_LEASE_MS - 500);
@@ -242,22 +242,24 @@ fn one_pass_at_a_time_reads_an_organization() {
 fn going_offline_answers_every_waiting_caller() {
     let (mut sync, _) = Sync::with_background_request();
     let reads: Vec<u64> = (0..3).map(|_| sync.start_read()).collect();
-    let offline = sync.call("syncSetOnline", &json!({ "online": false }));
-    let cancelled: Vec<Value> = offline["cancelledWorkflowResults"]
-        .as_array()
-        .unwrap()
+    let offline = crate::test_host::sync_set_online_proto(&sync.host, &mut sync.state, false);
+    let cancelled: Vec<u64> = offline
+        .cancelled_workflow_results
         .iter()
-        .map(|result| {
-            assert_eq!(result["ok"], false);
-            result["requestId"].clone()
+        .map(|entry| match entry.result.as_ref() {
+            Some(tearleads_proto::engine::v1::sync_workflow_result::Result::RemoteWorkflow(wf)) => {
+                assert!(!wf.ok);
+                wf.request_id.unwrap()
+            }
+            other => panic!("expected remote workflow result, got {other:?}"),
         })
         .collect();
-    assert_eq!(json!(cancelled), json!(reads));
+    assert_eq!(cancelled, reads);
     assert_eq!(
-        offline["lastWorkflowResult"],
-        offline["cancelledWorkflowResults"][0]
+        offline.last_workflow_result.as_ref(),
+        Some(&offline.cancelled_workflow_results[0])
     );
-    assert_eq!(offline["activeHttpRequestIds"], json!([]));
+    assert_eq!(offline.active_http_request_ids.len(), 0);
     assert_eq!(
         crate::test_host::sync_status_proto(&sync.host, &mut sync.state)
             .cancelled_workflow_results

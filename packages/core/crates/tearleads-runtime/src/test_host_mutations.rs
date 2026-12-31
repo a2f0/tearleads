@@ -528,6 +528,21 @@ sync_status_rpcs! {
     sync_refresh_root_lane_proto => "SyncRefreshRootLane": SyncRefreshRootLaneRequest -> SyncRefreshRootLaneResponse;
     sync_install_credentials_proto / sync_install_credentials_res_proto => "SyncInstallCredentials": SyncInstallCredentialsRequest -> SyncInstallCredentialsResponse;
     sync_request_doc_proto => "SyncRequestDocumentSync": SyncRequestDocumentSyncRequest -> SyncRequestDocumentSyncResponse;
+    sync_request_crawl_req_proto => "SyncRequestCrawl": SyncRequestCrawlRequest -> SyncRequestCrawlResponse;
+    sync_deliver_http_error_req_proto => "SyncDeliverHttpError": SyncDeliverHttpErrorRequest -> SyncDeliverHttpErrorResponse;
+}
+
+pub(crate) fn sync_reset_crawl_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    retry_item_id: Option<&str>,
+) -> pb::SyncStatus {
+    let req = pb::SyncRequestCrawlRequest {
+        reset_backoff: true,
+        retry_item_id: retry_item_id.map(str::to_owned),
+        ..Default::default()
+    };
+    sync_request_crawl_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_status_res_proto(

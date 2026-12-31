@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use tearleads_client::repos::container_restorations::list_owed_container_restorations;
 use tearleads_client::repos::containers::{get_container, quarantine_containers_discovery};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use tearleads_proto::engine::v1 as pb;
+
+use crate::auth::tests_remote_auth_ops::setup_sync;
 use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
@@ -15,10 +17,13 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::recovery::tests_root_membership::{
     T0, T1, root_upgrade_batch_response, seed_synced_ctr, step_until_parent_lanes_request,
 };
-use crate::sync::recovery::tests_root_membership_sweep::{has_slice, paired_batch_resp};
+use crate::sync::recovery::tests_root_membership_sweep::paired_batch_resp;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::LiveActor;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, deliver_http_json_proto, find_proto_http, sync_request_crawl_proto,
+    sync_set_online_proto, sync_step_proto,
+};
 
 fn root_lane(body: &Value) -> Option<&Value> {
     body["lanes"]
@@ -31,19 +36,13 @@ fn root_lane(body: &Value) -> Option<&Value> {
 fn next_request(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    step: Value,
+    step: &pb::SyncStatus,
 ) -> (u64, String, Value) {
-    let waits = |step: &Value| {
-        step["effects"]
-            .as_array()
-            .is_some_and(|all| all.iter().any(|effect| effect["type"] == "sendHttp"))
-    };
-    let step = if waits(&step) {
-        step
-    } else {
-        call_ok(host, state, "syncStep", &json!({}))
-    };
-    let (id, _, url, body) = first_http(&step);
+    if let Some((id, _, url, body)) = find_proto_http(step) {
+        return (id, url, body);
+    }
+    let step = sync_step_proto(host, state);
+    let (id, _, url, body) = find_proto_http(&step).expect("sendHttp");
     (id, url, body)
 }
 
@@ -51,12 +50,12 @@ fn next_request(
 fn request_for(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    mut step: Value,
+    mut step: pb::SyncStatus,
     wanted: impl Fn(&str, &Value) -> bool,
 ) -> (u64, Value) {
     let mut seen = Vec::new();
     for _ in 0..20 {
-        let (id, url, body) = next_request(host, state, step);
+        let (id, url, body) = next_request(host, state, &step);
         if wanted(&url, &body) {
             return (id, body);
         }
@@ -67,7 +66,7 @@ fn request_for(
         } else {
             json!({ "results": [] })
         };
-        step = deliver_json(host, state, id, 200, &nothing);
+        step = deliver_http_json_proto(host, state, id, 200, &nothing);
         seen.push(url);
     }
     panic!("only {seen:?}");
@@ -82,7 +81,7 @@ fn a_page_overtaken_by_a_removal_is_asked_for_again() {
         found.len()
     };
 
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = sync_request_crawl_proto(&host, &mut state, None, None);
     let (id, _, body) = step_until_parent_lanes_request(&host, &mut state);
     assert!(root_lane(&body).is_some(), "{body}");
     let mut storage = HostStoragePort::new(&host);
@@ -91,9 +90,9 @@ fn a_page_overtaken_by_a_removal_is_asked_for_again() {
 
     // The page is from before the removal, so it asks for no read of the folder.
     let page = root_upgrade_batch_response(&body);
-    let step = deliver_json(&host, &mut state, id, 200, &page);
+    let step = deliver_http_json_proto(&host, &mut state, id, 200, &page);
     assert_eq!(owed(), 0);
-    let (id, _, again) = next_request(&host, &mut state, step);
+    let (id, _, again) = next_request(&host, &mut state, &step);
     let (first, second) = (root_lane(&body).unwrap(), root_lane(&again));
     assert_eq!(
         second.expect("the same page")["watermark"],
@@ -103,7 +102,7 @@ fn a_page_overtaken_by_a_removal_is_asked_for_again() {
     // This one was asked for after it. Its mark or level shows nothing either.
     let page = root_upgrade_batch_response(&again);
     assert_eq!(page["results"][0]["page"]["nextWatermark"]["updatedAt"], T1);
-    let _ = deliver_json(&host, &mut state, id, 200, &page);
+    let _ = deliver_http_json_proto(&host, &mut state, id, 200, &page);
     assert_eq!(owed(), 1);
     let shown = get_container(&mut HostStoragePort::new(&host), "org-root").unwrap();
     assert!(shown.is_none());
@@ -126,7 +125,7 @@ fn a_folder_shown_before_the_run_is_cut_short_still_has_its_folders_listed() {
         ids
     );
 
-    let step = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let step = sync_request_crawl_proto(&host, &mut state, None, None);
     let (id, body) = request_for(&host, &mut state, step, |_, body| root_lane(body).is_some());
     let mut page = root_upgrade_batch_response(&body);
     let lanes = page["results"].as_array_mut().unwrap();
@@ -144,7 +143,7 @@ fn a_folder_shown_before_the_run_is_cut_short_still_has_its_folders_listed() {
     });
     root["page"]["items"] = json!(rows);
     root["page"]["nextWatermark"]["id"] = json!(ids[1]);
-    let step = deliver_json(&host, &mut state, id, 200, &page);
+    let step = deliver_http_json_proto(&host, &mut state, id, 200, &page);
 
     let (id, body) = request_for(&host, &mut state, step, |url, _| {
         url.ends_with(FOLDER_QUERY)
@@ -165,25 +164,22 @@ fn a_folder_shown_before_the_run_is_cut_short_still_has_its_folders_listed() {
     let mut answer = projection_batch(ORG_ID, &[&first, &second]);
     let first = projection_batch(ORG_ID, &[&first])["results"][0].clone();
     answer["results"].as_array_mut().unwrap().insert(0, first);
-    let step = deliver_json(&host, &mut state, id, 200, &answer);
-    let (_, url, _) = next_request(&host, &mut state, step);
+    let step = deliver_http_json_proto(&host, &mut state, id, 200, &answer);
+    let (_, url, _) = next_request(&host, &mut state, &step);
     assert!(url.contains("stranger"), "{url}");
     let mut shown = |id| get_container(&mut storage, id).unwrap().is_some();
     assert_eq!(ids.map(&mut shown), [true, false]);
 
-    let offline = call_ok(
-        &host,
-        &mut state,
-        "syncSetOnline",
-        &json!({ "online": false }),
+    let offline = sync_set_online_proto(&host, &mut state, false);
+    assert!(
+        offline.effects.iter().any(|e| matches!(
+            &e.effect,
+            Some(pb::host_effect::Effect::InvalidateSlices(s))
+                if s.slice_keys.iter().any(|k| k == "containers")
+        )),
+        "{offline:?}"
     );
-    assert!(has_slice(&offline, "containers"), "{offline}");
-    let online = call_ok(
-        &host,
-        &mut state,
-        "syncSetOnline",
-        &json!({ "online": true }),
-    );
+    let online = sync_set_online_proto(&host, &mut state, true);
     let its_lane = format!("parent:{}", ids[0]);
     let _ = request_for(&host, &mut state, online, |_, body| {
         let lanes = body["lanes"].as_array();

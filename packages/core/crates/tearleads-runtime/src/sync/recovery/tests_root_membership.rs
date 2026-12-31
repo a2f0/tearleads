@@ -143,7 +143,7 @@ fn wasm_parent_lane_access_change_evicts_citations_and_invalidates_docs() {
         .bundles
         .insert("b".repeat(64), json!({ "manifestHash": "b".repeat(64) }));
 
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
     let (root_req_id, root_url, root_body) = step_until_parent_lanes_request(&host, &mut state);
     assert!(root_url.ends_with("/containers/parent-lanes/query"));
     let completed = deliver_json(
@@ -281,7 +281,7 @@ fn wasm_root_page2_failure_still_flushes_committed_fallback_metadata_and_child_c
 
     // Round 1: `"root"` returns page 1 (`hasMore: true`) while `"root:membership"`
     // discovers missing `"fb-child-root"` and starts `"root:membership-full"`.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
     let (req1, _, body1) = step_until_parent_lanes_request(&host, &mut state);
     assert!(
         body1["lanes"]

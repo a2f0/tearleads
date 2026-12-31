@@ -342,12 +342,7 @@ fn remote_empty_trash_and_purge_unlink_purge_delete_leaf_first_and_clear_cache_l
         ..serving(&projs, &proof)
     };
     pin_container_path(&host, &projs.child_path);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "containerId": child_f }),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(child_f));
     assert_retry_empty_trash_converges(
         &host,
         &mut state,

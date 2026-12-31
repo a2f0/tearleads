@@ -151,17 +151,7 @@ fn dirty_slices_for_sync_command(
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "syncSetOnline" => {
-            vec![
-                SliceId::Runtime,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ]
-        }
-        "syncRequestCrawl"
-        | "remoteContainerMutation"
-        | "remoteAuthWorkflow"
-        | "remoteOrgWorkflow" => {
+        "remoteContainerMutation" | "remoteAuthWorkflow" | "remoteOrgWorkflow" => {
             let mut slices = vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,
@@ -170,7 +160,7 @@ fn dirty_slices_for_sync_command(
             push_effect_slices(result, &mut slices);
             slices
         }
-        "syncStep" | "syncDeliverHttpResponse" | "syncDeliverHttpError" => {
+        "syncStep" | "syncDeliverHttpResponse" => {
             let mut slices = Vec::new();
             push_effect_slices(result, &mut slices);
             if sync_status_changed || !slices.is_empty() {

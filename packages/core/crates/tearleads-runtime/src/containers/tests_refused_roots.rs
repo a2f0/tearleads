@@ -108,7 +108,7 @@ fn sends(step: &Value) -> bool {
 fn sync_reads_listed_folders_that_are_not_shown() {
     let (host, mut state) = setup_sync(true);
     refuse_a_root(&host, &mut state);
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
     let (mut id, mut url, mut body) = step_until_parent_lanes_request(&host, &mut state);
     for _ in 0..12 {
         let answer = if url.ends_with("/parent-lanes/query") || url.ends_with("/documents/query") {

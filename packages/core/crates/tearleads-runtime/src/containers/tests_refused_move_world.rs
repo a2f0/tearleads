@@ -229,9 +229,27 @@ impl World {
         crate::test_host::set_org_sync_pause_proto(&self.host, &mut self.state, org_id, paused);
     }
 
+    pub(crate) fn crawl(&mut self, parent_id: Option<&str>, container_id: Option<&str>) {
+        let st = crate::test_host::sync_request_crawl_proto(
+            &self.host,
+            &mut self.state,
+            parent_id,
+            container_id,
+        );
+        self.record_ws_frame(&st);
+    }
+
+    pub(crate) fn crawl_req(&mut self, req: &tearleads_proto::engine::v1::SyncRequestCrawlRequest) {
+        let st = crate::test_host::sync_request_crawl_req_proto(&self.host, &mut self.state, req);
+        self.record_ws_frame(&st);
+    }
+
     /// What the app sends for "Retry sync" on one item.
     pub(crate) fn retry(&mut self, folder: &str) {
-        let _ = self.call("syncRequestCrawl", &json!({ "retryItemId": folder }));
+        self.crawl_req(&tearleads_proto::engine::v1::SyncRequestCrawlRequest {
+            retry_item_id: Some(folder.to_owned()),
+            ..Default::default()
+        });
     }
 
     pub(crate) fn cancel_move(&mut self, folder: &str) {
@@ -246,7 +264,7 @@ impl World {
 
     pub(crate) fn list_in(&mut self, parent: &str, items: Vec<Value>) -> Vec<String> {
         self.server.listed = items;
-        let _ = self.call("syncRequestCrawl", &json!({ "parentId": parent }));
+        self.crawl(Some(parent), None);
         let moves = self.run();
         assert!(self.server.listed.is_empty(), "the listing was asked for");
         moves

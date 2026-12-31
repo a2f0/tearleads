@@ -214,8 +214,7 @@ fn attack(listed_updates: u64, next_edit: bool) {
     server.serve(&host, &mut state);
     assert_eq!(server.creates, 1, "{:?}", server.urls);
     server.create_status = already_exists();
-    let crawl = json!({ "containerId": ROOT_ID });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     if next_edit {
         seed_local_doc(&host, &mut state, LOCAL_ID, "a private note, continued");
@@ -236,7 +235,7 @@ fn attack(listed_updates: u64, next_edit: bool) {
     assert_eq!(server.creates, 2, "{:?}", server.urls);
     assert_eq!(listings(&server), 2, "{:?}", server.urls);
     assert_parked_foreign_doc(&host, LOCAL_ID);
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     server.serve(&host, &mut state);
     assert_eq!(server.creates, 2, "{:?}", server.urls);
     assert_eq!(listings(&server), 3, "{:?}", server.urls);

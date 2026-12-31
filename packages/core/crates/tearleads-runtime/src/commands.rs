@@ -16,18 +16,12 @@ use crate::{
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
-    sync::commands_sync::{
-        cmd_sync_http_error, cmd_sync_http_response, cmd_sync_request_crawl, cmd_sync_set_online,
-        cmd_sync_step,
-    },
+    sync::commands_sync::{cmd_sync_http_response, cmd_sync_step},
 };
 
 #[cfg(test)]
 fn is_sync_delta_method(method: &str) -> bool {
-    matches!(
-        method,
-        "syncStep" | "syncDeliverHttpResponse" | "syncDeliverHttpError"
-    )
+    matches!(method, "syncStep" | "syncDeliverHttpResponse")
 }
 
 /// Dispatches one legacy JSON command envelope `{ "method": "...", "params": { ... } }`
@@ -76,14 +70,11 @@ fn dispatch_method<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     match method {
         "saveDocument" => cmd_save_document(host, state, params),
-        "syncRequestCrawl" => cmd_sync_request_crawl(host, state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
-        "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
-        "syncSetOnline" => cmd_sync_set_online(host, state, params),
         other => Err((
             "unknown_method",
             format!("unknown tearleads-runtime method '{other}'"),

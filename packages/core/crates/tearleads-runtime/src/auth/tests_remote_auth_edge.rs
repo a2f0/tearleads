@@ -64,14 +64,14 @@ fn remote_auth_logout_clears_local_session_on_server_5xx_and_network_error() {
         &json!({ "operation": "logout" }),
     );
     let (http_net_id, _, _, _) = first_http(&lo_net);
-    let after_net_err = call_ok(
+    let after_net_err = crate::test_host::sync_deliver_http_error_proto(
         &host2,
         &mut state2,
-        "syncDeliverHttpError",
-        &json!({ "requestId": http_net_id, "message": "offline: connection refused" }),
+        http_net_id,
+        "offline: connection refused",
     );
-    assert_eq!(after_net_err["lastWorkflowResult"]["ok"], false);
-    assert_eq!(after_net_err["authenticated"], false);
+    assert!(!crate::test_host::last_remote_workflow_result(&after_net_err).ok);
+    assert!(!after_net_err.authenticated);
 }
 
 /// The notice stays, and so does the row of its folder.

@@ -287,12 +287,7 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
     // Fail sibling with 503 just to end the tape cleanly, then verify container
     // crawl recovery preserves foreign_document_create while clearing write_access_denied.
     let _ = deliver_http_json(&host, &mut state, req5, 503, &json!({ "error": "offline" }));
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "containerId": ROOT_ID }),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, Some(ROOT_ID));
     assert_parked_foreign_doc(&host, collided_local_id);
     let mut storage = HostStoragePort::new(&host);
     let transient_after = get_document(&mut storage, "documents", transient_local_id)

@@ -456,6 +456,10 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
         err_empty.code(),
         tearleads_proto::v1::ErrorCode::InvalidArgument
     );
+    assert!(
+        err_empty.message.contains("runtimePeerSeed"),
+        "{err_empty:?}"
+    );
 
     // Logout drops the executor (zeroizing keys on drop) and refuses further authenticated steps.
     let logged_out = crate::test_host::sync_logout_proto(&host, &mut state);

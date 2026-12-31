@@ -396,12 +396,7 @@ fn start_session_renewal_to_device_states_then_restore(
         .set_transparency_manifest(Some(fx.manifest()));
 
     // Trigger session expiry on a sync crawl HTTP request -> enters session_renewal.
-    let _ = call_ok(
-        &tablet.host,
-        &mut tablet.state,
-        "syncRequestCrawl",
-        &json!({}),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&tablet.host, &mut tablet.state, None, None);
     let step = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
     let (first_req_id, _, _, _) =
         find_http_effect(&step).unwrap_or_else(|| panic!("expected crawl HTTP request: {step}"));

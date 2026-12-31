@@ -368,12 +368,8 @@ fn a_new_session_asks_for_a_head_that_the_last_one_did_not_get() {
 
         device.status = 200;
         device.state = start_authed_engine(&device.host, &device.user, has_credentials);
-        let _ = call_ok(
-            &device.host,
-            &mut device.state,
-            "syncRequestCrawl",
-            &json!({}),
-        );
+        let _ =
+            crate::test_host::sync_request_crawl_proto(&device.host, &mut device.state, None, None);
         device.serve();
         if !has_credentials {
             assert!(device.state.sync.as_ref().unwrap().engine.is_tree_ready());
