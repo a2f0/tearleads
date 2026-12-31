@@ -197,7 +197,7 @@
     "packages/core/crates/tearleads-engine/src/sync/documents/document_push_settle.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal.rs": 4,
     "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_seal.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_support.rs": 15,
+    "packages/core/crates/tearleads-engine/src/sync/documents/document_stale_heal_support.rs": 14,
     "packages/core/crates/tearleads-engine/src/sync/documents/document_sync_types.rs": 4,
     "packages/core/crates/tearleads-engine/src/sync/documents/document_write.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/documents/folder_access.rs": 2,
@@ -247,10 +247,7 @@
     "packages/core/crates/tearleads-engine/src/sync/mutations/wraps_access.rs": 4,
     "packages/core/crates/tearleads-engine/src/sync/placements/held_placements_known.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/placements/held_placements_settle.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/proj/projections_citations.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/proj/projections_logs.rs": 11,
-    "packages/core/crates/tearleads-engine/src/sync/proj/projections_verify.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/projections.rs": 4,
+    "packages/core/crates/tearleads-engine/src/sync/proj/projections_citations.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion_standing.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/provenance/access_records.rs": 6,
@@ -749,9 +746,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/mutations/wraps.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/proj/projections_logs.rs": {
-      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/sync/projections/deletion.rs": {
       "rustTooManyArguments": 1

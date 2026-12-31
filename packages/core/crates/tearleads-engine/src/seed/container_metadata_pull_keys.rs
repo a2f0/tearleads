@@ -11,9 +11,13 @@ use crate::crdt::{create_document, decode_base64, import_snapshot, import_update
 use crate::sync::SyncError;
 use crate::sync::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::http::SyncHttpClient;
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::{ContainerMutationContext, unwrap_container_kek_path_for_mutation};
-use crate::sync::projections::fetch_document_dek_log;
-use crate::sync::projections_logs::{RecoveredDocumentDeks, recover_document_dek_epochs};
+use crate::sync::projections::{
+    DocumentDekRecoveryInput, RecoveredDocumentDeks, fetch_document_dek_log,
+    parse_document_dek_log_epochs, parse_optional_document_dek_keyring,
+    recover_document_dek_epochs,
+};
 
 use super::SeedError;
 
@@ -22,6 +26,29 @@ pub(super) struct UnwrappedDocDek<'a> {
     pub(super) commitment: &'a str,
     pub(super) current_dek: Zeroizing<[u8; 32]>,
     pub(super) sealed_keyring: Option<&'a Value>,
+}
+
+pub(super) fn recover_unwrapped_doc_deks<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    document_id: &str,
+    unwrapped: &UnwrappedDocDek<'_>,
+    log_epochs: &[Value],
+    unwrapped_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<RecoveredDocumentDeks, SeedError> {
+    let parsed_epochs = parse_document_dek_log_epochs(log_epochs)?;
+    let keyring = parse_optional_document_dek_keyring(unwrapped.sealed_keyring);
+    Ok(recover_document_dek_epochs(
+        crypto,
+        &DocumentDekRecoveryInput {
+            document_id: DocumentId::new(document_id),
+            current_epoch: unwrapped.epoch,
+            current_dek: &unwrapped.current_dek,
+            current_commitment: unwrapped.commitment,
+            current_keyring: keyring.as_ref(),
+            log_epochs: &parsed_epochs,
+            container_keks_by_epoch_id: unwrapped_keks,
+        },
+    )?)
 }
 
 pub(super) fn fetch_and_recover_dek_log<S, H, K, C>(
@@ -45,16 +72,8 @@ where
         None,
         Some(unwrapped.epoch),
     )?;
-    let recovered = recover_document_dek_epochs(
-        crypto,
-        document_id,
-        unwrapped.epoch,
-        &unwrapped.current_dek,
-        unwrapped.commitment,
-        unwrapped.sealed_keyring,
-        &log_epochs,
-        unwrapped_keks,
-    )?;
+    let recovered =
+        recover_unwrapped_doc_deks(crypto, document_id, unwrapped, &log_epochs, unwrapped_keks)?;
     Ok((log_epochs, recovered))
 }
 

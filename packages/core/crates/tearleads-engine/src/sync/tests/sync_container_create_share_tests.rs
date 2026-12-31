@@ -17,11 +17,13 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::crypto_kek_wrap::unwrap_container_kek_from_wrap;
 use crate::sync::hex_lower;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, build_container_rekey_plan,
     build_container_share_plan, create_container, derive_document_link_set_manifest_from_state,
     revoke_container, share_container,
 };
+use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::projections::{
     ContainerBundleVerificationContext, DocumentBundleVerificationContext,
     verify_container_manifest_bundle, verify_document_link_set_bundle,
@@ -184,10 +186,11 @@ fn verify_created_container_and_persistence(
 
     let mut ckb_resp = sent["metadataDocument"]["contentKeyBundle"].clone();
     ckb_resp["documentId"] = Value::String("doc-meta-child".to_owned());
+    let ckb_wire = parse_document_content_key_bundle_wire(&ckb_resp).unwrap();
     let verified_ckb = verify_signed_document_content_key_bundle(
-        &ckb_resp,
+        &ckb_wire,
         &alice.author.signer_public_key,
-        "org-1",
+        OrganizationId::new("org-1"),
         false,
     )
     .unwrap();

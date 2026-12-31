@@ -13,6 +13,7 @@ use crate::sync::documents::document_stale_heal_support::{
     VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash, verified_targets,
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
+use crate::sync::ids::OrganizationId;
 use crate::sync::keys::crypto_dek_seal::{
     DocumentDekKeyringEntryInput, SealDocumentDekBridgeInput, seal_document_dek_keyring,
     seal_document_dek_predecessor_bridge,
@@ -30,7 +31,8 @@ use crate::sync::mutations::stale_levels::report_older_group_keys;
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::proj::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
 use crate::sync::projections::{
-    query_document_writer_projections, verify_signed_document_content_key_bundle,
+    parse_document_content_key_bundle_wire, query_document_writer_projections,
+    verify_signed_document_content_key_bundle,
 };
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -180,10 +182,11 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
             Value::String(spec.document_id.clone()),
         );
     }
+    let bundle_wire = parse_document_content_key_bundle_wire(&response_bundle)?;
     let _ = verify_signed_document_content_key_bundle(
-        &response_bundle,
+        &bundle_wire,
         &spec.author.signer_public_key,
-        spec.organization_id,
+        OrganizationId::new(spec.organization_id),
         true,
     )?;
     Ok(ResolvedStaleHealMaterial {

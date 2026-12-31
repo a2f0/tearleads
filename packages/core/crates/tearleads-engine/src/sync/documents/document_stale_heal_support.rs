@@ -9,14 +9,18 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::folders::folder_key_currency::FolderPublicKey;
+use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_dek::{
     DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
     open_document_dek_keyring, open_document_dek_predecessor_bridge,
-    unwrap_document_dek_from_targets,
+    unwrap_document_dek_from_parsed_targets, unwrap_document_dek_from_targets,
 };
 use crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput;
 use crate::sync::mutations::wraps::{CallerUnwrapKeys, unwrap_container_kek_path_for_mutation};
-use crate::sync::projections::{fetch_document_dek_log, recover_document_dek_epochs};
+use crate::sync::projections::{
+    DocumentDekRecoveryInput, fetch_document_dek_log, parse_document_dek_log_epochs,
+    parse_optional_document_dek_keyring, recover_document_dek_epochs,
+};
 use crate::sync::transport::http::SyncHttpClient;
 
 #[derive(Debug, Clone)]
@@ -317,34 +321,42 @@ pub(in crate::sync) fn recover_prior_document_deks_from_log<C: BulkCryptoPort + 
     log_epochs: &[Value],
     collected_keks: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Vec<DocumentDekKeyringEntryInput>, SyncError> {
+    let parsed_epochs = parse_document_dek_log_epochs(log_epochs)?;
+    let doc_id = DocumentId::new(document_id);
     let current_dek = if let Some(dek) = direct_prior {
         dek
     } else {
-        let log_entry = log_epochs
+        let targets = parsed_epochs
             .iter()
-            .find(|e| {
-                e.get("contentKeyEpoch").and_then(Value::as_u64) == Some(u64::from(stale_epoch))
-            })
-            .ok_or_else(|| SyncError::crypto("DEK log missing stale epoch"))?;
-        unwrap_document_dek_from_targets(
-            document_id,
+            .find(|e| e.content_key_epoch == stale_epoch)
+            .ok_or_else(|| SyncError::crypto("DEK log missing stale epoch"))?
+            .targets
+            .as_deref()
+            .unwrap_or(&[]);
+        unwrap_document_dek_from_parsed_targets(
+            doc_id,
             stale_epoch,
             stale_commitment,
-            log_entry.get("targets").and_then(Value::as_array),
+            targets,
             collected_keks,
         )?
         .ok_or_else(|| SyncError::crypto("unable to recover current document DEK from log"))?
     };
-    let no_unauthenticated_backstops = StringMap::new();
+    let (no_backstops, keyring) = (
+        StringMap::new(),
+        parse_optional_document_dek_keyring(stale_bundle.get("sealedKeyring")),
+    );
     let recovered = recover_document_dek_epochs(
         crypto,
-        document_id,
-        stale_epoch,
-        &current_dek,
-        stale_commitment,
-        stale_bundle.get("sealedKeyring"),
-        log_epochs,
-        &no_unauthenticated_backstops,
+        &DocumentDekRecoveryInput {
+            document_id: doc_id,
+            current_epoch: stale_epoch,
+            current_dek: &current_dek,
+            current_commitment: stale_commitment,
+            current_keyring: keyring.as_ref(),
+            log_epochs: &parsed_epochs,
+            container_keks_by_epoch_id: &no_backstops,
+        },
     )?;
     let mut entries = Vec::with_capacity(usize::try_from(stale_epoch).unwrap_or(0));
     for ep in 1..=stale_epoch {
@@ -481,14 +493,4 @@ pub(in crate::sync) fn verified_link_set_manifest_hash<'a>(
     Ok(cited_mh)
 }
 
-#[inline(never)]
-pub(in crate::sync) fn req_field<'a>(
-    val: &'a Value,
-    field: &str,
-    label: &str,
-) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
-}
+pub(in crate::sync) use crate::sync::proj::projections_bundle_parse::req_non_empty_str as req_field;

@@ -260,6 +260,18 @@ impl HeldProjectionCitations {
         }
     }
 
+    /// Evicts cited entries extracted from a failed batch response, or clears
+    /// the entire held-citation cache if no specific citations were parsed.
+    pub(in crate::sync) fn evict_or_clear(&mut self, cited: &UsedHeldCitations) {
+        if cited.is_empty() {
+            self.bundles.clear();
+            self.kek_levels.clear();
+            self.directories.clear();
+        } else {
+            self.evict_used(cited);
+        }
+    }
+
     /// Serializes the `knownCitations` request field, or `None` when empty.
     #[must_use]
     pub fn to_request_json(&self) -> Option<Value> {
@@ -304,6 +316,14 @@ pub struct UsedHeldCitations {
     pub kek_level_digests: StringSet,
     /// Held organization directory state hashes consumed for `null` payloads.
     pub directory_state_hashes: StringSet,
+}
+
+impl UsedHeldCitations {
+    pub(in crate::sync) fn is_empty(&self) -> bool {
+        self.bundle_hashes.is_empty()
+            && self.kek_level_digests.is_empty()
+            && self.directory_state_hashes.is_empty()
+    }
 }
 
 /// Per-item failure inside a container or document writer-projection batch.
@@ -392,46 +412,6 @@ pub struct DecodedDocumentProjectionBatch {
     pub results: Vec<DecodedDocumentProjectionItem>,
     /// Held citations consumed from the caller during decoding.
     pub used_citations: UsedHeldCitations,
-}
-
-pub(in crate::sync) fn parse_batch_failure(
-    val: &Value,
-    label: &str,
-) -> Result<ProjectionBatchFailure, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure must be an object")))?;
-    let status_u64 = obj
-        .get("status")
-        .and_then(Value::as_u64)
-        .filter(|s| matches!(s, 403 | 404 | 409))
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure has invalid status")))?;
-    let status = u16::try_from(status_u64)
-        .map_err(|_| SyncError::Protocol(format!("{label} failure status overflow")))?;
-    let error = obj
-        .get("error")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure missing error")))?
-        .to_owned();
-    let code = obj.get("code").and_then(Value::as_str).map(str::to_owned);
-    Ok(ProjectionBatchFailure {
-        status,
-        code,
-        error,
-    })
-}
-
-#[inline(never)]
-pub(in crate::sync) fn req_non_empty_str<'a>(
-    val: &'a Value,
-    field: &str,
-    label: &str,
-) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
 pub(in crate::sync) fn expected_id_set(

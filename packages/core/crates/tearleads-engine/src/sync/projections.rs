@@ -7,15 +7,28 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
 use super::http::SyncHttpClient;
-pub use super::projections_logs::{
-    RecoveredContainerKeks, RecoveredDocumentDeks, recover_container_kek_epochs,
-    recover_document_dek_epochs, unwrap_document_dek_from_targets,
+pub(in crate::sync) use super::proj::projections_bundle_parse::extract_cited_held_citations;
+pub(crate) use super::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
+pub(in crate::sync) use super::proj::projections_logs_parse::{
+    KeyLogSpec, build_key_log_path, parse_key_log_page,
 };
+pub(crate) use super::proj::projections_logs_parse::{
+    parse_container_kek_log_epochs, parse_document_dek_log_epochs,
+    parse_optional_container_kek_keyring, parse_optional_document_dek_keyring,
+};
+pub(crate) use super::projections_logs::{
+    ContainerKekRecoveryInput, DocumentDekRecoveryInput, recover_container_kek_epochs,
+    recover_document_dek_epochs,
+};
+pub use super::projections_logs::{
+    RecoveredContainerKeks, RecoveredDocumentDeks, unwrap_document_dek_from_targets,
+};
+pub(crate) use super::projections_verify::verify_signed_document_content_key_bundle;
 pub use super::projections_verify::{
     ContainerBundleVerificationContext, DocumentBundleVerificationContext,
     VerifiedContainerManifestSummary, VerifiedDocumentKeyBundleSummary,
     VerifiedDocumentManifestSummary, verify_container_manifest_bundle,
-    verify_document_link_set_bundle, verify_signed_document_content_key_bundle,
+    verify_document_link_set_bundle,
 };
 use super::projections_wire::{
     DecodedContainerProjectionBatch, DecodedDocumentProjectionBatch, HeldProjectionCitations,
@@ -109,13 +122,14 @@ fn query_containers(
         let batch = match decode_container_writer_projections_batch(&resp, chunk, held) {
             Ok(batch) => batch,
             Err(_) if has_citations => {
-                evict_cited_or_clear(&resp, held);
-                let _ = body.remove("knownCitations");
-                let retry_resp = client.post_json_verified(
+                let cited = extract_cited_held_citations(&resp);
+                let retry_resp = retry_query_without_citations(
                     storage,
+                    client,
                     "/containers/writer-projections/query",
-                    Some(&Value::Object(body)),
-                    true,
+                    body,
+                    &cited,
+                    held,
                 )?;
                 decode_container_writer_projections_batch(&retry_resp, chunk, held)?
             }
@@ -169,13 +183,14 @@ pub fn query_document_writer_projections(
         let batch = match decode_document_writer_projections_batch(&resp, chunk, held) {
             Ok(batch) => batch,
             Err(_) if has_citations => {
-                evict_cited_or_clear(&resp, held);
-                let _ = body.remove("knownCitations");
-                let retry_resp = client.post_json_verified(
+                let cited = extract_cited_held_citations(&resp);
+                let retry_resp = retry_query_without_citations(
                     storage,
+                    client,
                     "/documents/writer-projections/query",
-                    Some(&Value::Object(body)),
-                    true,
+                    body,
+                    &cited,
+                    held,
                 )?;
                 decode_document_writer_projections_batch(&retry_resp, chunk, held)?
             }
@@ -190,182 +205,24 @@ pub fn query_document_writer_projections(
     })
 }
 
+fn retry_query_without_citations(
+    storage: &mut (impl StoragePort + ?Sized),
+    client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
+    endpoint: &str,
+    mut body: Map<String, Value>,
+    cited: &UsedHeldCitations,
+    held: &mut HeldProjectionCitations,
+) -> Result<Value, SyncError> {
+    held.evict_or_clear(cited);
+    let _ = body.remove("knownCitations");
+    client.post_json_verified(storage, endpoint, Some(&Value::Object(body)), true)
+}
+
 fn merge_used_citations(dst: &mut UsedHeldCitations, src: UsedHeldCitations) {
     dst.bundle_hashes.extend(src.bundle_hashes);
     dst.kek_level_digests.extend(src.kek_level_digests);
     dst.directory_state_hashes
         .extend(src.directory_state_hashes);
-}
-
-pub(super) fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitations) {
-    let mut cited = UsedHeldCitations::default();
-    if let Some(omitted) = resp.get("omittedBundles").and_then(Value::as_array) {
-        for h in omitted.iter().filter_map(Value::as_str) {
-            let _ = cited.bundle_hashes.insert(h.to_owned());
-        }
-    }
-    if let Some(by_org) = resp
-        .get("policyEvidenceByOrganization")
-        .and_then(Value::as_object)
-    {
-        for org_ev in by_org.values() {
-            if let Some(payloads) = org_ev.get("organizationPayloads").and_then(Value::as_array) {
-                for entry in payloads {
-                    if entry.get("payload").is_some_and(Value::is_null)
-                        && let Some(sh) = entry
-                            .get("reference")
-                            .and_then(|r| r.get("stateHash"))
-                            .and_then(Value::as_str)
-                    {
-                        let _ = cited.directory_state_hashes.insert(sh.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    collect_kek_level_digests(resp, &mut cited.kek_level_digests);
-    if cited.bundle_hashes.is_empty()
-        && cited.kek_level_digests.is_empty()
-        && cited.directory_state_hashes.is_empty()
-    {
-        held.bundles.clear();
-        held.kek_levels.clear();
-        held.directories.clear();
-    } else {
-        held.evict_used(&cited);
-    }
-}
-
-fn collect_kek_level_digests(resp: &Value, out: &mut StringSet) {
-    let Some(results) = resp.get("results").and_then(Value::as_array) else {
-        return;
-    };
-    let collect_keks = |obj: &Value, out: &mut StringSet| {
-        if let Some(keks) = obj.get("containerKeks").and_then(Value::as_array) {
-            for kek in keks {
-                if let Some(d) = kek.get("levelDigest").and_then(Value::as_str) {
-                    let _ = out.insert(d.to_owned());
-                }
-            }
-        }
-    };
-    for item in results {
-        if let Some(proj) = item.get("projection") {
-            collect_keks(proj, out);
-            if let Some(auth_paths) = proj
-                .get("authorizingContainerPaths")
-                .and_then(Value::as_array)
-            {
-                for path in auth_paths {
-                    collect_keks(path, out);
-                }
-            }
-        }
-    }
-}
-
-pub(super) struct KeyLogSpec<'a> {
-    pub(super) label: &'a str,
-    pub(super) base_path: String,
-    pub(super) id_field: &'a str,
-    pub(super) expected_id: &'a str,
-    pub(super) epoch_field: &'a str,
-    pub(super) keyring_field: &'a str,
-    pub(super) max_wraps: Option<usize>,
-}
-
-pub(super) fn build_key_log_path(
-    base_path: &str,
-    after_key_epoch: Option<u32>,
-    keyring_for_epoch: Option<u32>,
-) -> String {
-    let mut params = Vec::new();
-    if let Some(after) = after_key_epoch {
-        params.push(format!("afterKeyEpoch={after}"));
-    }
-    if let Some(kr) = keyring_for_epoch {
-        params.push(format!("keyringForEpoch={kr}"));
-    }
-    if params.is_empty() {
-        base_path.to_owned()
-    } else {
-        format!("{base_path}?{}", params.join("&"))
-    }
-}
-
-pub(super) fn parse_key_log_page(
-    spec: &KeyLogSpec<'_>,
-    resp: &Value,
-    last_epoch: &mut u32,
-    keyrings_seen: &mut usize,
-    all_epochs: &mut Vec<Value>,
-) -> Result<bool, SyncError> {
-    if resp.get(spec.id_field).and_then(Value::as_str) != Some(spec.expected_id) {
-        return Err(SyncError::Protocol(format!(
-            "{} response {} mismatch",
-            spec.label, spec.id_field
-        )));
-    }
-    let epochs = resp
-        .get("epochs")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Protocol(format!("{} missing epochs", spec.label)))?;
-    if epochs.len() > KEY_LOG_PAGE_LIMIT {
-        return Err(SyncError::Protocol(format!(
-            "{} page exceeds limit",
-            spec.label
-        )));
-    }
-    for entry in epochs {
-        let raw_ep = entry
-            .get(spec.epoch_field)
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                SyncError::Protocol(format!("{} missing {}", spec.label, spec.epoch_field))
-            })?;
-        let ep = u32::try_from(raw_ep)
-            .map_err(|_| SyncError::Protocol(format!("{} epoch exceeds u32", spec.label)))?;
-        if ep == 0 || ep <= *last_epoch {
-            return Err(SyncError::Protocol(format!(
-                "{} epochs must be strictly increasing",
-                spec.label
-            )));
-        }
-        if entry.get(spec.keyring_field).is_some_and(|v| !v.is_null()) {
-            *keyrings_seen += 1;
-        }
-        if let Some(limit) = spec.max_wraps
-            && let Some(wraps) = entry.get("wraps").and_then(Value::as_array)
-            && wraps.len() > limit
-        {
-            return Err(SyncError::Protocol(format!(
-                "{} epoch exceeds max wraps ({limit})",
-                spec.label
-            )));
-        }
-        *last_epoch = ep;
-        all_epochs.push(entry.clone());
-    }
-    if *keyrings_seen > 1 {
-        return Err(SyncError::Protocol(format!(
-            "{} contains more than one keyring across pages",
-            spec.label
-        )));
-    }
-    let has_more = resp
-        .get("hasMore")
-        .and_then(Value::as_bool)
-        .ok_or_else(|| SyncError::Protocol(format!("{} missing hasMore", spec.label)))?;
-    if !has_more {
-        return Ok(false);
-    }
-    if epochs.is_empty() {
-        return Err(SyncError::Protocol(format!(
-            "{} returned hasMore: true with empty page",
-            spec.label
-        )));
-    }
-    Ok(true)
 }
 
 fn fetch_key_log_pages(
@@ -406,7 +263,7 @@ fn fetch_key_log_pages(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, malformed page, or pagination overflow.
-pub fn fetch_container_kek_log(
+pub(crate) fn fetch_container_kek_log(
     storage: &mut (impl StoragePort + ?Sized),
     client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     container_id: &str,
@@ -435,7 +292,7 @@ pub fn fetch_container_kek_log(
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, malformed page, or pagination overflow.
-pub fn fetch_document_dek_log(
+pub(crate) fn fetch_document_dek_log(
     storage: &mut (impl StoragePort + ?Sized),
     client: &mut SyncHttpClient<'_, impl HttpPort + ?Sized, impl ClockPort + ?Sized>,
     document_id: &str,
@@ -475,16 +332,4 @@ fn deduplicate_non_empty(ids: &[String], label: &str) -> Result<Vec<String>, Syn
         }
     }
     Ok(out)
-}
-
-/// Indexes decoded manifest bundles by their `manifestHash` field.
-#[must_use]
-pub fn index_bundles_by_hash(bundles: &[Value]) -> tearleads_core::canonical::StringMap<&Value> {
-    let mut map = tearleads_core::canonical::StringMap::new();
-    for bundle in bundles {
-        if let Some(hash) = bundle.get("manifestHash").and_then(Value::as_str) {
-            let _ = map.insert(hash.to_owned(), bundle);
-        }
-    }
-    map
 }
