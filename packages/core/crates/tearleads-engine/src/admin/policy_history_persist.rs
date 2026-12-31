@@ -20,12 +20,15 @@ use tearleads_client::repos::restored_checkpoints::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use super::policy_history::parse::{
+    CurrentBundlePartsWire, HistoryEntriesRef, parse_head_from_state,
+};
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_bundle::{
-    encode_prefix_current_json, extract_projection_member_user_ids,
-    prune_superseded_policy_bundles_for_org, verify_and_build_current_bundle, whole_history_of,
+    VerifiedCurrentBundle, encode_prefix_current_json, prune_superseded_policy_bundles_for_org,
+    verify_and_build_current_bundle, whole_history_of,
 };
 use super::policy_history_directory::directory_in;
 use super::policy_history_index_write::{
@@ -33,7 +36,8 @@ use super::policy_history_index_write::{
     write_resumed_or_full_history_index_rows,
 };
 use super::policy_history_resume::encode_history_prefix_progress_v2;
-use super::policy_history_walk::{HistoryWalkState, parse_head_from_state};
+use super::policy_history_walk::HistoryWalkState;
+use super::policy_signer_identities::ProjectionView;
 use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -307,14 +311,19 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
     let (entry_rows, node_rows) = build_history_index_rows(walk, &scope_id, ctx.organization_id)?;
     let current_state_json = serde_json::to_string(ctx.current_state)
         .map_err(|e| SyncError::Protocol(format!("serialize currentState failed: {e}")))?;
-    let current_bundle = verify_and_build_current_bundle(
-        ctx.current_state,
-        ctx.current_projection,
-        ctx.current_grants,
-        ctx.current_payload,
-        ctx.current_member_envelopes,
+    let current_bundle = verify_and_build_current_bundle(CurrentBundlePartsWire {
+        state: ctx.current_state,
+        projection: ctx.current_projection,
+        grants: ctx.current_grants,
+        payload: ctx.current_payload,
+        member_envelopes: ctx.current_member_envelopes,
+    })?;
+    let prefix_current_json = encode_prefix_current_json(
+        &head,
+        current_bundle
+            .as_ref()
+            .map(VerifiedCurrentBundle::as_bundle_ref),
     )?;
-    let prefix_current_json = encode_prefix_current_json(&head, current_bundle.as_ref())?;
     let (stage, prefix) = build_stage_and_prefix(
         ctx,
         walk,
@@ -350,14 +359,14 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    let member_user_ids = extract_projection_member_user_ids(ctx.current_projection);
+    let member_user_ids = ProjectionView(ctx.current_projection).member_user_ids();
 
     let entries: Vec<Value> = walk
         .leaf_entries
         .iter()
         .map(|(_, entry)| entry.clone())
         .collect();
-    let authority_states = authority_states_of(&entries)
+    let authority_states = authority_states_of(HistoryEntriesRef::from_entries(&entries))
         .ok_or_else(|| SyncError::protocol("verified principal history entry is malformed"))?;
 
     Ok(VerifiedPrincipalHistorySummary {
@@ -365,7 +374,7 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         head,
         encapsulation_public_key,
         member_user_ids,
-        current_bundle,
+        current_bundle: current_bundle.map(VerifiedCurrentBundle::into_value),
         entries,
         authority_states,
         index_root_hash: root_hex,

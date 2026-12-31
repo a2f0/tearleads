@@ -27,9 +27,9 @@ use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction,
 };
+use crate::sync::steps::doc::step_doc_parse::all_linked_folders_served;
 use crate::sync::steps::doc::step_doc_purge::is_authoritative_doc_not_found;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
-use crate::sync::steps::policy::step_projection_checkpoints::linked_folder_paths;
 use crate::sync::steps::repair::step_recipient_refresh::{
     OutdatedRecipients, RecipientRefreshStep,
 };
@@ -90,27 +90,6 @@ pub(in crate::sync) fn is_unread_group_error(err: &SyncError) -> bool {
     }
 }
 
-#[inline(never)]
-fn all_linked_folders_served(doc_proj: &Value) -> bool {
-    let Some(linked) = doc_proj
-        .pointer("/documentManifest/state/linkedContainerIds")
-        .and_then(Value::as_array)
-    else {
-        return true;
-    };
-    linked.iter().filter_map(Value::as_str).all(|cid| {
-        linked_folder_paths(doc_proj).any(|folder| {
-            folder
-                .get("path")
-                .and_then(Value::as_array)
-                .and_then(|p| p.last())
-                .and_then(|leaf| leaf.pointer("/state/containerId"))
-                .and_then(Value::as_str)
-                == Some(cid)
-        })
-    })
-}
-
 fn check_doc_write(
     exec: &DefaultSyncLaneExecutor,
     head: VerifiedDocumentHeadRef<'_>,
@@ -128,13 +107,9 @@ fn check_doc_write(
 #[inline(never)]
 pub(in crate::sync) fn may_write(
     exec: &DefaultSyncLaneExecutor,
-    doc_proj: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    check_doc_write(
-        exec,
-        VerifiedDocumentHeadRef::from_verified(doc_proj),
-        false,
-    )
+    check_doc_write(exec, doc_head, false)
 }
 
 /// Whether the author holds verified write access with all linked container
@@ -145,32 +120,32 @@ pub(in crate::sync) fn may_write(
 #[inline(never)]
 pub(in crate::sync) fn may_write_with_complete_links(
     exec: &DefaultSyncLaneExecutor,
-    doc_proj: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    if !may_write(exec, doc_proj)? {
+    if !may_write(exec, doc_head)? {
         return Ok(false);
     }
-    if all_linked_folders_served(doc_proj) {
+    if all_linked_folders_served(doc_head) {
         return Ok(true);
     }
-    check_doc_write(exec, VerifiedDocumentHeadRef::from_verified(doc_proj), true)
+    check_doc_write(exec, doc_head, true)
 }
 
 /// Returns write-granting groups that must be refreshed before settling write
-/// access on `doc_proj`. When verifying a server 403 (`verifying_refusal`) or
+/// access on `doc_head`. When verifying a server 403 (`verifying_refusal`) or
 /// an incomplete multi-linked projection, and no direct user/owner grant covers
 /// the author, refreshes all write-granting groups so a membership revocation
 /// before folder rekey is detected.
 #[inline(never)]
 pub(in crate::sync) fn write_groups_to_refresh(
     exec: &DefaultSyncLaneExecutor,
-    doc_proj: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
     verifying_refusal: bool,
 ) -> Result<OutdatedRecipients, SyncError> {
-    let org = extract_doc_org_id(doc_proj)?;
-    let slices = VerifiedFolderSlice::linked_of(VerifiedDocumentHeadRef::from_verified(doc_proj));
-    if may_write(exec, doc_proj)? {
-        let suspect_group_revocation = verifying_refusal || !all_linked_folders_served(doc_proj);
+    let org = extract_doc_org_id(doc_head.as_projection())?;
+    let slices = VerifiedFolderSlice::linked_of(doc_head);
+    if may_write(exec, doc_head)? {
+        let suspect_group_revocation = verifying_refusal || !all_linked_folders_served(doc_head);
         if !suspect_group_revocation || may_write_directly_to_one_of(exec, &slices, &org)? {
             return Ok(OutdatedRecipients::default());
         }
@@ -213,10 +188,10 @@ impl DocumentSyncStepMachine {
     pub(in crate::sync) fn must_check_write_access(
         &mut self,
         exec: &DefaultSyncLaneExecutor,
-        doc_proj: &Value,
+        doc_head: VerifiedDocumentHeadRef<'_>,
     ) -> Result<bool, SyncError> {
         let is_open =
-            !self.budget.write_access_checked && !may_write_with_complete_links(exec, doc_proj)?;
+            !self.budget.write_access_checked && !may_write_with_complete_links(exec, doc_head)?;
         if is_open {
             self.check_write_access(None);
         }
@@ -229,7 +204,7 @@ impl DocumentSyncStepMachine {
     pub(in crate::sync) fn must_check_attachment_write_access<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        doc_proj: &Value,
+        doc_head: VerifiedDocumentHeadRef<'_>,
     ) -> Result<bool, SyncError> {
         if self.budget.write_access_checked
             || !has_pending_attachments(deps.storage, &self.app_kind, &self.local_id)?
@@ -237,7 +212,7 @@ impl DocumentSyncStepMachine {
         {
             return Ok(false);
         }
-        self.must_check_write_access(deps.exec, doc_proj)
+        self.must_check_write_access(deps.exec, doc_head)
     }
 
     /// What a request that sends something came to, or `None` if the server refused
@@ -330,23 +305,21 @@ impl DocumentSyncStepMachine {
                             return Ok(Some(request));
                         }
                         Ok(SyncStepProgress::Done(doc_proj)) => {
-                            self.require_own_name(&doc_proj)?;
+                            let head = VerifiedDocumentHeadRef::from_verified(&doc_proj);
+                            self.require_own_name(head)?;
                             self.budget.rewind_audit.note_live_projection();
                             // Read-only projections intentionally omit `linkedContainerPublicPaths`
                             // for unshared co-linked folders (`writerProjection.ts`), so write
                             // access is decided from all served verified paths and their groups.
-                            let groups = write_groups_to_refresh(
-                                deps.exec,
-                                &doc_proj,
-                                check.refusal.is_some(),
-                            )?;
+                            let groups =
+                                write_groups_to_refresh(deps.exec, head, check.refusal.is_some())?;
                             if !groups.is_empty() {
                                 self.doc_projection = Some(doc_proj);
                                 let read = RecipientRefreshStep::new(groups);
                                 check.evidence = EvidenceRead::Groups(Box::new(read));
                                 continue;
                             }
-                            let is_allowed = may_write(deps.exec, &doc_proj)?;
+                            let is_allowed = may_write(deps.exec, head)?;
                             self.doc_projection = Some(doc_proj);
                             if is_allowed {
                                 WriteAccess::Held
@@ -367,7 +340,7 @@ impl DocumentSyncStepMachine {
                         return Ok(Some(request));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        if may_write(deps.exec, self.current_projection()?)? {
+                        if may_write(deps.exec, self.current_head()?)? {
                             WriteAccess::Held
                         } else {
                             WriteAccess::Lost
@@ -405,7 +378,7 @@ impl DocumentSyncStepMachine {
     pub(in crate::sync) fn should_clear_sync_failure<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        proj: &Value,
+        doc_head: VerifiedDocumentHeadRef<'_>,
     ) -> Result<bool, SyncError> {
         if get_document(deps.storage, &self.app_kind, &self.local_id)?
             .is_some_and(|doc| doc.sync_failure.is_blob_bytes_missing())
@@ -421,7 +394,7 @@ impl DocumentSyncStepMachine {
             return Ok(true);
         }
         if has_refused_pending_attachments(deps.storage, &self.app_kind, &self.local_id)? {
-            return Ok(self.outgoing == OutgoingWrites::Send && may_write(deps.exec, proj)?);
+            return Ok(self.outgoing == OutgoingWrites::Send && may_write(deps.exec, doc_head)?);
         }
         Ok(true)
     }

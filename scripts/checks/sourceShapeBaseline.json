@@ -138,16 +138,6 @@
     "packages/core/crates/tearleads-engine/src/admin/org_replacement.rs": 2,
     "packages/core/crates/tearleads-engine/src/admin/org_usage.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/pending_blobs.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_bundle.rs": 7,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_index_write.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_org.rs": 3,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_page_held.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_page_step.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_resume.rs": 2,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_step.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_step_resume.rs": 3,
-    "packages/core/crates/tearleads-engine/src/admin/policy_history_walk.rs": 4,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs": 3,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs": 3,
@@ -214,15 +204,6 @@
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_damaged_name.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_finalize.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_pin.rs": 9,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_trust.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_pull_batch.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_pull_dek.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_refused.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": 15,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_codec.rs": 8,
@@ -634,15 +615,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
       "rustTooManyArguments": 8
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_pin.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_seed_reconcile.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": {
       "rustTooManyArguments": 1

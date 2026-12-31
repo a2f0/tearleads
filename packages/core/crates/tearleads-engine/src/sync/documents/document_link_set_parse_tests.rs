@@ -234,4 +234,25 @@ fn build_updated_doc_projection_unlinks_and_formats_next_targets() {
             "containerManifestHash": "mh-1",
         }])
     );
+    let mut overflow_content = sample_doc_projection();
+    overflow_content["contentKeyBundle"]["contentKeyEpoch"] = json!(u64::from(u32::MAX) + 1);
+    let err = parse_doc_link_state(&overflow_content)
+        .err()
+        .expect("expected contentKeyEpoch overflow");
+    assert!(matches!(err, SyncError::Protocol(ref m) if m.contains("contentKeyEpoch exceeds u32")));
+
+    let overflow_container = json!({
+        "linkedContainerPublicPaths": [{
+            "containerId": "ctr-pub",
+            "containerKeyEpoch": u64::from(u32::MAX) + 1,
+            "path": [],
+        }]
+    });
+    let err = crate::sync::documents::document_heads_parse::collect_verified_container_heads(
+        &overflow_container,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, SyncError::Protocol(ref m) if m.contains("containerKeyEpoch exceeds u32"))
+    );
 }

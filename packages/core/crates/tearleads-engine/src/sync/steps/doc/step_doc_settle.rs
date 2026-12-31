@@ -25,6 +25,7 @@ use crate::sync::steps::doc::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, HydratePushKeksState, PassEntry, ProjectionRefreshKind,
     PullFinishAction,
 };
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::persist_healed_content_key_bundle;
 use crate::sync::steps::doc::step_doc_pull_dek::{
@@ -66,13 +67,13 @@ impl DocumentSyncStepMachine {
             return Ok(false);
         }
         self.audit_pending_live_rewind(deps)?;
-        let proj = self.current_projection()?;
+        let doc_head = self.current_head()?;
         ensure_verified_document_placeholder_projection(
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            proj,
+            doc_head,
             deps.env.now_iso,
         )
     }
@@ -101,7 +102,10 @@ impl DocumentSyncStepMachine {
         }
         if queued.is_empty() {
             let proj = self.current_projection()?.clone();
-            if self.must_check_attachment_write_access(deps, &proj)? {
+            if self.must_check_attachment_write_access(
+                deps,
+                VerifiedDocumentHeadRef::from_verified(&proj),
+            )? {
                 return Ok(None);
             }
             self.enter_pull_all(PullFinishAction::FinalizeSync)?;
@@ -112,12 +116,11 @@ impl DocumentSyncStepMachine {
             return Ok(None);
         }
         let proj = self.current_projection()?.clone();
-        if self.must_check_write_access(deps.exec, &proj)? {
+        let proj_head = VerifiedDocumentHeadRef::from_verified(&proj);
+        if self.must_check_write_access(deps.exec, proj_head)? {
             return Ok(None);
         }
-        if matches!(entry, PassEntry::Fresh)
-            && needs_repair(deps, VerifiedDocumentHeadRef::from_verified(&proj))?
-        {
+        if matches!(entry, PassEntry::Fresh) && needs_repair(deps, proj_head)? {
             self.doc_projection = None;
             self.phase = DocSyncPhase::RepairAncestors {
                 after_409_repair: false,
@@ -165,7 +168,7 @@ impl DocumentSyncStepMachine {
             after_409_repair,
         };
         if is_content_key_bundle_stale(&proj)? {
-            self.enter_stale_heal_push(deps, proj, pass)
+            self.enter_stale_heal_push(deps, VerifiedDocumentHeadRef::from_verified(&proj), pass)
         } else {
             self.enter_current_dek_push(deps, proj, pass)
         }
@@ -177,7 +180,8 @@ impl DocumentSyncStepMachine {
         proj: Value,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let current = unwrap_current_projection_dek(deps, &self.document_id, &proj, true)?;
+        let head = VerifiedDocumentHeadRef::from_verified(&proj);
+        let current = unwrap_current_projection_dek(deps, &self.document_id, head, true)?;
         if current.dek.is_none() {
             self.phase = DocSyncPhase::HydratePushKeks(Box::new(HydratePushKeksState {
                 base_frontier: pass.base_frontier,
@@ -188,54 +192,40 @@ impl DocumentSyncStepMachine {
             }));
             return Ok(None);
         }
-        self.start_current_dek_push(deps, &proj, &pass, false)
+        self.start_current_dek_push(deps, head, &pass, false)
     }
 
     fn enter_stale_heal_push<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        proj: Value,
+        head: VerifiedDocumentHeadRef<'_>,
         pass: PushPassContext,
     ) -> Result<Option<HttpRequest>, SyncError> {
-        let state = init_stale_heal_state(
-            deps,
-            &self.document_id,
-            &proj,
-            pass.base_frontier,
-            pass.sent_cursor,
-            pass.queued,
-            pass.after_409_repair,
-        )?;
-        let stale_bundle = proj
-            .get("contentKeyBundle")
-            .ok_or_else(|| SyncError::protocol("document projection missing contentKeyBundle"))?;
+        let state = init_stale_heal_state(deps, &self.document_id, head, pass)?;
+        let stale_bundle = ContentKeyBundleWire::require_from_head(head)?;
         if let Some(ref prior_dek) = state.direct_prior
             && let Some(inline) = try_recover_inline_dek_history(
                 deps.crypto,
                 &self.document_id,
                 state.stale_epoch,
                 &state.stale_commitment,
-                parse_inline_dek_history(stale_bundle),
+                parse_inline_dek_history(stale_bundle.as_raw()),
                 prior_dek,
             )?
         {
-            let (req, meta) = build_stale_heal_push_request(
-                deps,
-                &self.app_kind,
-                &self.local_id,
-                &self.document_id,
-                &proj,
-                self.budget.rekey_passes,
-                state,
-                &inline,
-            )?;
+            let target = self.push_target(head);
+            let (req, meta) = build_stale_heal_push_request(deps, &target, state, &inline)?;
             self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
             return Ok(Some(req));
         }
         if state.direct_prior.is_none() {
             self.phase = DocSyncPhase::HydrateStaleHealKeks {
                 state: Box::new(state),
-                sub: Box::new(HydrateContainerKeksStep::new(proj, true, true)),
+                sub: Box::new(HydrateContainerKeksStep::new(
+                    head.as_projection().clone(),
+                    true,
+                    true,
+                )),
             };
             return Ok(None);
         }
@@ -305,7 +295,7 @@ impl DocumentSyncStepMachine {
                 deps.storage,
                 &self.app_kind,
                 &self.local_id,
-                &healed.response_bundle,
+                ContentKeyBundleWire::from_wire(&healed.response_bundle),
             )?;
             deps.exec.remove_verified_doc_projection(&self.document_id);
             if let Some(proj) = self.doc_projection.as_mut()

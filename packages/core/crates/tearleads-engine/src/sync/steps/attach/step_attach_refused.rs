@@ -257,8 +257,9 @@ impl AttachmentSyncStepMachine {
         folders: FolderKeys,
         from_cache: bool,
     ) -> Result<(), SyncError> {
+        let head = HeadRef::from_verified(&doc_projection);
         if !self.pending_repairs.is_empty() {
-            if !may_write_with_complete_links(deps.exec, &doc_projection)? {
+            if !may_write_with_complete_links(deps.exec, head)? {
                 self.check_refreshed_projection(doc_projection, folders, true);
             } else if !self.enter_repair_upload(deps, doc_projection, folders)? {
                 deps.exec.stats_mut().incr_attachment_sync();
@@ -270,7 +271,7 @@ impl AttachmentSyncStepMachine {
             self.phase = self.hydrate_missing(doc_projection, None);
             return Ok(());
         }
-        if may_write_with_complete_links(deps.exec, &doc_projection)? {
+        if may_write_with_complete_links(deps.exec, head)? {
             return self.enter_writable_upload(deps, doc_projection, folders);
         }
         let uploads = !list_pending_attachments(deps.storage, &self.local_id)?.is_empty();
@@ -288,7 +289,6 @@ impl AttachmentSyncStepMachine {
             );
             return Ok(());
         }
-        let head = HeadRef::from_verified(&doc_projection);
         let outgoing = outgoing_attachments(deps, &self.local_id, &self.document_id, head)?;
         if outgoing != OutgoingWrites::Send {
             self.outgoing = outgoing;
@@ -316,7 +316,8 @@ impl AttachmentSyncStepMachine {
             }));
             return Ok(());
         }
-        let groups = write_groups_to_refresh(deps.exec, &doc_projection, false)?;
+        let groups =
+            write_groups_to_refresh(deps.exec, HeadRef::from_verified(&doc_projection), false)?;
         if !groups.is_empty() {
             self.phase = AttachPhase::CheckWriteAccess(Box::new(AttachWriteCheck {
                 refusal: None,
@@ -386,11 +387,9 @@ impl AttachmentSyncStepMachine {
                         return Ok(Some(SyncStepProgress::NeedHttp(req)));
                     }
                     SyncStepProgress::Done(()) => {
-                        let groups = write_groups_to_refresh(
-                            deps.exec,
-                            &doc_projection,
-                            check.refusal.is_some(),
-                        )?;
+                        let head = HeadRef::from_verified(&doc_projection);
+                        let groups =
+                            write_groups_to_refresh(deps.exec, head, check.refusal.is_some())?;
                         if !groups.is_empty() {
                             check.evidence = AttachEvidenceRead::Groups {
                                 doc_projection,
@@ -398,7 +397,7 @@ impl AttachmentSyncStepMachine {
                             };
                             continue;
                         }
-                        let access = if may_write(deps.exec, &doc_projection)? {
+                        let access = if may_write(deps.exec, head)? {
                             AttachWriteAccess::Held
                         } else {
                             AttachWriteAccess::Lost
@@ -419,11 +418,12 @@ impl AttachmentSyncStepMachine {
                         return Ok(Some(SyncStepProgress::NeedHttp(req)));
                     }
                     Ok(SyncStepProgress::Done(())) => {
-                        let access = if may_write(deps.exec, &doc_projection)? {
-                            AttachWriteAccess::Held
-                        } else {
-                            AttachWriteAccess::Lost
-                        };
+                        let access =
+                            if may_write(deps.exec, HeadRef::from_verified(&doc_projection))? {
+                                AttachWriteAccess::Held
+                            } else {
+                                AttachWriteAccess::Lost
+                            };
                         (access, doc_projection)
                     }
                     Err(err) if is_unread_group_error(&err) => {

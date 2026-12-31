@@ -4,7 +4,6 @@
 
 use tearleads_core::canonical::StringSet;
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyPin, get_principal_policy_checkpoint, pin_principal_policy_owner,
@@ -12,6 +11,7 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
+use super::policy_history::parse::PolicyPageWire;
 use super::policy_history::{VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary};
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_directory::false_group_held;
@@ -210,12 +210,12 @@ impl PolicyHistoryReadStep {
         api_origin: &str,
         now_iso: &str,
         mut walk: Box<Walk>,
-        body: &Value,
+        body: PolicyPageWire<'_>,
         tape: Option<&mut TransparencyStepTape>,
     ) -> Result<Progress, SyncError> {
-        let mut page = super::policy_history_walk::parse_policy_page(body, walk.after_version)?;
+        let mut page = body.parse_page(walk.after_version)?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page)?;
-        let has_history_page = !body.get("historyPage").is_none_or(Value::is_null);
+        let has_history_page = body.has_history_page();
         match apply_page_one_resume(
             &mut walk.state,
             &mut walk.after_version,
@@ -481,7 +481,14 @@ impl VerifiedReadStep for PolicyHistoryReadStep {
                     return Ok(self.request_page(fresh));
                 }
                 let body = take_read_response(incoming)?;
-                self.receive_page(storage, api_origin, now_iso, walk, &body, tape)
+                self.receive_page(
+                    storage,
+                    api_origin,
+                    now_iso,
+                    walk,
+                    PolicyPageWire::from_wire(&body),
+                    tape,
+                )
             }
             Phase::AwaitSigners(walk, warmup) => self.warm_signers(storage, call, walk, warmup),
         }
