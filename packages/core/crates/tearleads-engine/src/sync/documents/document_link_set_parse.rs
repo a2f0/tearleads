@@ -90,8 +90,12 @@ pub(in crate::sync) fn parse_doc_link_state(
     let bundle = doc_proj
         .get("contentKeyBundle")
         .ok_or_else(|| SyncError::protocol("doc projection missing contentKeyBundle"))?;
-    let current_ck_epoch =
-        req_positive_u32(bundle, "contentKeyEpoch", "contentKeyBundle missing epoch")?;
+    let current_ck_epoch = req_positive_u32(
+        bundle,
+        "contentKeyEpoch",
+        "contentKeyBundle missing epoch",
+        "contentKeyEpoch exceeds u32",
+    )?;
     let current_commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     Ok(ParsedDocLinkState {
         prev_manifest_hash,
@@ -130,6 +134,7 @@ pub(in crate::sync) fn target_wrap_from_container_projection(
         leaf_kek,
         "containerKeyEpoch",
         "container leaf kek missing positive containerKeyEpoch",
+        "containerKeyEpoch exceeds u32",
     )?;
     Ok(VerifiedDocWrapTarget {
         id,
@@ -280,10 +285,7 @@ pub(in crate::sync) fn doc_content_key_bundle(doc_proj: &Value) -> Option<&Value
     doc_proj.get("contentKeyBundle")
 }
 
-pub(in crate::sync) fn folder_leaf_id(container: &Value) -> Option<&str> {
-    let leaf = container.get("path")?.as_array()?.last()?;
-    leaf.get("state")?.get("containerId")?.as_str()
-}
+pub(in crate::sync) use crate::sync::steps::policy::step_projection_checkpoints::linked_folder_leaf_id as folder_leaf_id;
 
 /// Borrowed direct `write`/`admin` group grant on one manifest bundle along a
 /// verified folder path, with lazy cited-group resolution.

@@ -3,7 +3,6 @@
 
 use std::fmt;
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, get_principal_policy_checkpoint,
@@ -409,15 +408,7 @@ impl RecipientCheckpoints {
     }
 }
 
-/// What a policy's signed `projection` names as each member's identity, by user ID.
-pub(crate) fn extract_member_identities(projection: Option<&Value>) -> StringMap<String> {
-    let members = projection.and_then(Value::as_array).into_iter().flatten();
-    let named = members.filter_map(|member| {
-        let text = |field: &str| member.get(field)?.as_str().map(str::to_owned);
-        Some((text("userId")?, text("identityBundleFingerprint")?))
-    });
-    StringMap::from_pairs(named)
-}
+pub(crate) use crate::sync::trust::parse::trust_projection_parse::extract_member_identities;
 
 /// The refusal of a user whose keys differ from the ones their signed entry names.
 pub(crate) fn another_identity(user_id: &str) -> SyncError {

@@ -206,7 +206,11 @@ impl RepairDocumentAncestorsStep {
         }
         Ok(deps
             .exec
-            .people_to_read(deps.storage, [target.as_value()], now_ms)?
+            .people_to_read(
+                deps.storage,
+                crate::sync::trust::parse::trust_projection_parse::VerifiedPaths::Folder(target),
+                now_ms,
+            )?
             .into_iter()
             .next())
     }
@@ -303,7 +307,9 @@ impl RepairDocumentAncestorsStep {
         deps: &StepRuntimeDeps<'_, P>,
         target: &TargetRepairState,
     ) -> Vec<OwedFolderKey> {
-        let mut owed = deps.exec.folder_keys_owed_to_people(&target.projection);
+        let mut owed = deps
+            .exec
+            .folder_keys_owed_to_people(target.projection_ref());
         owed.retain(|folder| {
             let folders = target.folders_from(&folder.container_id);
             !self.tried.contains(&folder.container_id) && self.left_for_people(folders) > 0

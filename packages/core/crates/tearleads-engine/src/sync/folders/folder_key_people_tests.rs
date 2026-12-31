@@ -184,7 +184,13 @@ fn a_folder_that_cannot_be_read_is_only_given_up_for_itself() {
     let sent = shared.case.run(exec, &server, |l| {
         let done = sync_the_note(l);
         owed = [&sub, &root]
-            .map(|folder| l.exec.folder_keys_owed_to_people(folder).len())
+            .map(|folder| {
+                l.exec
+                    .folder_keys_owed_to_people(
+                        crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef::from_verified(folder),
+                    )
+                    .len()
+            })
             .to_vec();
         done
     });

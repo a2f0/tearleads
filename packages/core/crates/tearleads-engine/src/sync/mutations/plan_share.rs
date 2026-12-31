@@ -30,6 +30,7 @@ use super::wraps::{
     build_container_group_wrap, build_container_user_wrap, unwrap_container_kek_path_for_mutation,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
+use crate::sync::trust::parse::trust_projection_parse::FolderStateRef;
 use crate::sync::trust::people_with_newer_keys::check_named_key;
 
 /// Recipient for a `container.grant` (`share_container`) mutation.
@@ -103,7 +104,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
         access_level,
     } = recipient
     {
-        check_named_key(leaf.state, target, access_level)?;
+        check_named_key(FolderStateRef::from_state(leaf.state), target, access_level)?;
     }
     let unwrapped =
         unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, known_keks)?;

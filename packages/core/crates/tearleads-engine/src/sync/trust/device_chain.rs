@@ -24,10 +24,13 @@ use crate::sync::trust::device_chain_step::{
     DeviceChainSyncStep, DeviceChainTarget, refuse_withheld_chain,
 };
 pub use crate::sync::trust::device_keys::{
-    EpochSecretMap, RecoveredUserKeyEpochs, fetch_and_open_user_device_keys,
-    open_user_device_keys_response,
+    DeviceKeysResponseWire, EpochSecretMap, RecoveredUserKeyEpochs,
+    fetch_and_open_user_device_keys, open_user_device_keys_response,
 };
-use crate::sync::{SyncError, artifact_from_json, f64_to_u64, hex_lower, verify_obligations};
+use crate::sync::trust::parse::device_chain_parse::{
+    DeviceChainLinksWire, DeviceChainPageWire, parse_device_chain_page,
+};
+use crate::sync::{SyncError, f64_to_u64, hex_lower, verify_obligations};
 
 /// Maximum links per server page (`USER_DEVICE_CHAIN_PAGE_LIMIT`).
 pub const USER_DEVICE_CHAIN_PAGE_LIMIT: usize = 64;
@@ -131,7 +134,7 @@ pub(in crate::sync) fn verify_device_chain_pages(
     pages: FetchedDeviceChainPages,
 ) -> Result<SyncedUserDeviceChain, SyncError> {
     refuse_withheld_chain(api_origin, params.user_id, &prep, &pages)?;
-    let advance = verify_chain_links(&params, &pages.links)?;
+    let advance = verify_chain_links(&params, DeviceChainLinksWire::from_wire(&pages.links))?;
 
     let final_chain = apply_advance_to_chain(
         params.starting_chain,
@@ -192,7 +195,7 @@ pub(in crate::sync) fn verify_device_chain_pages(
 
 pub(crate) fn verify_chain_links(
     params: &SyncUserDeviceChainParams<'_>,
-    all_link_values: &[Value],
+    all_link_values: DeviceChainLinksWire<'_>,
 ) -> Result<ChainAdvance, SyncError> {
     let identity = RootIdentity::new(
         params.user_id,
@@ -202,12 +205,12 @@ pub(crate) fn verify_chain_links(
     let mut run = ChainRun::start(&identity, params.starting_chain.clone(), ChainMode::Chain)?;
     let mut obligations = Obligations::new();
     let mut advance_err: Option<SyncError> = None;
-    for link_val in all_link_values {
-        let artifact = match artifact_from_json(link_val) {
+    all_link_values.for_each_artifact(|artifact_res| {
+        let artifact = match artifact_res {
             Ok(a) => a,
             Err(err) => {
                 advance_err = Some(err);
-                break;
+                return false;
             }
         };
         let step_res = match read_artifact(Some(&artifact), "link", |val| {
@@ -216,14 +219,15 @@ pub(crate) fn verify_chain_links(
             Ok(r) => r,
             Err(err) => {
                 advance_err = Some(err.into());
-                break;
+                return false;
             }
         };
         if let Err(err) = step_res {
             advance_err = Some(err.into());
-            break;
+            return false;
         }
-    }
+        true
+    });
     // Always settle ML-DSA-87 signature obligations FIRST (matching `settleKeyingOutcome`),
     // before surfacing any structural/transition refusal recorded after earlier links.
     verify_obligations(&obligations)?;
@@ -291,51 +295,6 @@ pub(crate) fn device_chain_page_path(user_id: &str, after_version: u64) -> Strin
     }
 }
 
-pub(crate) fn parse_device_chain_page(
-    resp: &Value,
-    after_version: u64,
-    all_links: &mut Vec<Value>,
-) -> Result<(u64, Option<u64>, Option<String>, bool), SyncError> {
-    let head = resp.get("head").and_then(Value::as_object);
-    let server_head_version = head.and_then(|h| h.get("version")).and_then(Value::as_u64);
-    let server_head_hash = head
-        .and_then(|h| h.get("stateHash"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let links = resp
-        .get("links")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("device-states response missing links array"))?;
-    if links.is_empty() {
-        return Ok((after_version, server_head_version, server_head_hash, true));
-    }
-    let mut last_ver_in_page = after_version;
-    for link in links {
-        let link_ver = link
-            .get("state")
-            .and_then(|s| s.get("version"))
-            .and_then(Value::as_u64)
-            .ok_or_else(|| {
-                SyncError::protocol("device-states link missing integer state.version")
-            })?;
-        if link_ver <= last_ver_in_page {
-            return Err(SyncError::protocol(
-                "device-states page links did not advance strictly in version order",
-            ));
-        }
-        last_ver_in_page = link_ver;
-        all_links.push(link.clone());
-    }
-    let done_by_head = server_head_version.is_some_and(|hv| last_ver_in_page >= hv);
-    let reached_end = done_by_head || links.len() < USER_DEVICE_CHAIN_PAGE_LIMIT;
-    Ok((
-        last_ver_in_page,
-        server_head_version,
-        server_head_hash,
-        reached_end,
-    ))
-}
-
 pub(crate) fn fetch_device_chain_pages<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -353,8 +312,11 @@ pub(crate) fn fetch_device_chain_pages<
     for _page in 0..MAX_DEVICE_CHAIN_PAGES {
         let path = device_chain_page_path(user_id, after_version);
         let resp = client.get_json_verified(storage, &path, true)?;
-        let (next_ver, srv_ver, srv_hash, done) =
-            parse_device_chain_page(&resp, after_version, &mut all_link_values)?;
+        let (next_ver, srv_ver, srv_hash, done) = parse_device_chain_page(
+            DeviceChainPageWire::from_wire(&resp),
+            after_version,
+            &mut all_link_values,
+        )?;
         after_version = next_ver;
         server_head_version = srv_ver;
         server_head_hash = srv_hash;

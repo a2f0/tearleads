@@ -14,6 +14,7 @@ use crate::sync::documents::document_access_parse::{
     parse_document_access_display, parse_projection_summary_inputs,
     projection_has_document_manifest,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::runner::executor_authz::build_attachment_document_authorization;
 use crate::sync::runner::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -443,7 +444,7 @@ fn verify_active_bindings<P: StepPorts>(
         None
     } else {
         Some(VouchedUsers::compared_for_document(
-            raw,
+            VerifiedDocumentHeadRef::from_verified(raw),
             org_id,
             held,
             deps.exec.group_policies(),

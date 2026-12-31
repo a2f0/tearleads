@@ -28,7 +28,7 @@ use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{
-    ProjectionSignerWarmup, SyncError, TrustedUserChainHistory, WriterKeyMap,
+    ProjectionSignerWarmup, ProjectionWireSlice, SyncError, TrustedUserChainHistory, WriterKeyMap,
     check_known_organization, warm_missing_projection_device_signers_for_org,
 };
 use zeroize::Zeroizing;
@@ -112,7 +112,7 @@ fn warm_batch_signers<H: EngineHostCallbacks>(
             only: None,
             now_iso: inputs.now_iso,
         },
-        &proj_refs,
+        ProjectionWireSlice::from_refs(&proj_refs),
         ports.signers,
         Some(ports.warmed_chains),
     )

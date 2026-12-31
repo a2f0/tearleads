@@ -34,6 +34,7 @@ use crate::sync::steps::repair::step_recipient_refresh_identity_tests::{
 };
 use crate::sync::steps::repair::step_recipient_refresh_tests::{asks_below, needs_a_key_below};
 use crate::sync::steps::repair::step_recipient_refresh_user_tests::{read_on_the_page, target_of};
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
 use crate::sync::trust::served_organization_tests::{DOCUMENT, document_in};
 use crate::sync::vouched_users::{check_named_devices, of_devices};
 
@@ -321,8 +322,14 @@ fn devices_that_were_read_further_meanwhile_stay() {
         &dana.root_sign_priv,
         &dana.root_rec_pk,
     );
-    let mut person =
-        UnstoredIdentity::served_for_org(origin, None, dana.user_id, &served, SIGNED_AT).unwrap();
+    let mut person = UnstoredIdentity::served_for_org(
+        origin,
+        None,
+        dana.user_id,
+        UserIdentityResponseWire::from_wire(&served),
+        SIGNED_AT,
+    )
+    .unwrap();
     person
         .add_devices(FetchedDeviceChainPages {
             links: vec![dana.link1.clone()],
@@ -363,8 +370,14 @@ fn a_refusal_of_devices_is_recorded_under_their_user() {
         &dana.root_sign_priv,
         &dana.root_rec_pk,
     );
-    let mut person =
-        UnstoredIdentity::served_for_org(origin, None, dana.user_id, &served, SIGNED_AT).unwrap();
+    let mut person = UnstoredIdentity::served_for_org(
+        origin,
+        None,
+        dana.user_id,
+        UserIdentityResponseWire::from_wire(&served),
+        SIGNED_AT,
+    )
+    .unwrap();
     person
         .add_devices(FetchedDeviceChainPages {
             links: vec![dana.link1.clone()],

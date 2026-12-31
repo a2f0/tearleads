@@ -66,7 +66,11 @@ fn build_people_staged_fixture(seed: u64, count: usize) -> PeopleStagedFixture {
         .trusted_chain_histories
         .insert("carol".to_owned(), history);
     assert!(
-        !exec.folder_keys_owed_to_people(&folder).is_empty(),
+        !exec
+            .folder_keys_owed_to_people(
+                crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef::from_verified(&folder)
+            )
+            .is_empty(),
         "fixture must make ctr-child owed to carol's newer key"
     );
     let tree = build_staged_repair_tree_from(world, rng, folder, count);
@@ -114,18 +118,27 @@ fn optional_budget_exhaustion_does_not_permanently_exclude_folder() {
         first_trace.events
     );
     assert_eq!(first_trace.query_batches, Vec::<usize>::new());
-    assert!(
-        !fx.exec
-            .folder_keys_owed_to_people(&fx.tree.stale)
-            .is_empty(),
-        "budget exhaustion must not permanently record ctr-child in kept_folder_keys"
+    assert_stale_owed_and_promotes(
+        &mut fx,
+        "budget exhaustion must not permanently record ctr-child in kept_folder_keys",
+        "follow-up repair must rekey ctr-child",
     );
+}
 
-    let (second, second_trace) = run_people_step(&mut fx, Mode::Succeed, false, 0);
+fn assert_stale_owed_and_promotes(fx: &mut PeopleStagedFixture, owed_msg: &str, promote_msg: &str) {
+    let stale_ref =
+        crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef::from_verified(
+            &fx.tree.stale,
+        );
+    assert!(
+        !fx.exec.folder_keys_owed_to_people(stale_ref).is_empty(),
+        "{owed_msg}"
+    );
+    let (second, second_trace) = run_people_step(fx, Mode::Succeed, false, 0);
     assert!(second.is_ok(), "{second:?}");
     assert!(
         second_trace.events.contains(&"promote:ok".to_owned()),
-        "follow-up repair must rekey ctr-child: {:?}",
+        "{promote_msg}: {:?}",
         second_trace.events
     );
 }
@@ -158,18 +171,10 @@ fn temporary_stage_conflicts_do_not_permanently_exclude_folder() {
             );
             assert_eq!(first_trace.deleted_stages, vec!["stage-1"], "{label}");
         }
-        assert!(
-            !fx.exec
-                .folder_keys_owed_to_people(&fx.tree.stale)
-                .is_empty(),
-            "{label}: temporary stage conflict must not permanently exclude ctr-child"
-        );
-
-        let (second, second_trace) = run_people_step(&mut fx, Mode::Succeed, false, 0);
-        assert!(second.is_ok(), "{label}: {second:?}");
-        assert!(
-            second_trace.events.contains(&"promote:ok".to_owned()),
-            "{label}: follow-up repair must rekey ctr-child"
+        assert_stale_owed_and_promotes(
+            &mut fx,
+            &format!("{label}: temporary stage conflict must not permanently exclude ctr-child"),
+            &format!("{label}: follow-up repair must rekey ctr-child"),
         );
     }
 }

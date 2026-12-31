@@ -9,6 +9,7 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use crate::sync::SyncError;
 use crate::sync::crawl::containers::container_roles::require_signed_name;
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_doc_purge::build_current_frontier;
 use crate::sync::runner::executor_peer_warmup::PeerChainWarmupStep;
 use crate::sync::steps::doc::step_doc_pull_apply::{
@@ -279,7 +280,7 @@ impl DrainPullPagesStep {
         if let Some(org_id) = crate::sync::runner::executor::projection_org_id(&self.doc_projection)
         {
             claim_held.retain_vouched_for_document(
-                &self.doc_projection,
+                VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
                 org_id,
                 deps.exec.group_policies(),
             );

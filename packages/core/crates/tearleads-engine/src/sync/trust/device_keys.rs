@@ -2,7 +2,6 @@
 //! `keyEnvelopes` and `sealedUserKeyring` against the signed commitments of a
 //! verified [`UserDeviceState`] before ML-KEM-1024 unwrapping and keyring opening.
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
 use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -20,7 +19,8 @@ use crate::sync::keys::crypto::{
     open_user_keyring,
 };
 use crate::sync::transport::http::SyncHttpClient;
-use crate::sync::{SyncError, artifact_from_json, f64_to_u64, hex_lower};
+pub use crate::sync::trust::parse::device_chain_parse::DeviceKeysResponseWire;
+use crate::sync::{SyncError, f64_to_u64, hex_lower};
 
 /// Compact sorted map from positive key epoch (`u32`) to 32-byte zeroizing
 /// secret, avoiding `BTreeMap<u32, Zeroizing<[u8; 32]>>` WASM monomorphization.
@@ -193,7 +193,7 @@ where
     let _ = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
     let resp = client.get_json_verified(storage, "/auth/device-state/keys", true)?;
     open_user_device_keys_response(
-        &resp,
+        DeviceKeysResponseWire::from_wire(&resp),
         crypto,
         verified_chain,
         verified_head_state,
@@ -209,31 +209,21 @@ where
 /// Returns [`SyncError`] on head/commitment mismatch, ML-KEM unwrap failure,
 /// keyring tampering, incomplete epochs, or fingerprint mismatch.
 pub fn open_user_device_keys_response<C: BulkCryptoPort + ?Sized>(
-    resp: &Value,
+    resp: DeviceKeysResponseWire<'_>,
     crypto: &C,
     verified_chain: &UserDeviceChain,
     verified_head_state: &UserDeviceState,
     device_encapsulation_secret_key: &[u8],
 ) -> Result<RecoveredUserKeyEpochs, SyncError> {
     let head_epoch = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
-    let head = resp
-        .get("head")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::protocol("device-state/keys response missing head"))?;
-    let head_hash = head
-        .get("stateHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("device-state/keys head missing stateHash"))?;
+    let head_hash = resp.head_state_hash()?;
     if verified_chain.head_state_hash.as_deref() != Some(head_hash) {
         return Err(SyncError::protocol(
             "device-state/keys head does not match verified device chain head",
         ));
     }
 
-    let raw_envs = resp
-        .get("keyEnvelopes")
-        .ok_or_else(|| SyncError::protocol("device-state/keys response missing keyEnvelopes"))?;
-    let envs_art = artifact_from_json(raw_envs)?;
+    let envs_art = resp.key_envelopes_artifact()?;
     let verified_envs = read_artifact(Some(&envs_art), "keyEnvelopes", |val| {
         user_key_envelopes_matching_state(verified_head_state, val)
     })??;
@@ -247,8 +237,7 @@ pub fn open_user_device_keys_response<C: BulkCryptoPort + ?Sized>(
         ));
     }
 
-    let kr_val = resp.get("sealedUserKeyring").unwrap_or(&Value::Null);
-    let kr_art = artifact_from_json(kr_val)?;
+    let kr_art = resp.sealed_user_keyring_artifact()?;
     let verified_kr = read_artifact(Some(&kr_art), "sealedUserKeyring", |val| {
         SealedUserKeyring::matching_state(verified_head_state, val)
     })??;

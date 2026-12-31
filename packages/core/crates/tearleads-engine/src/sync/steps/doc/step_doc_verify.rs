@@ -25,6 +25,7 @@ use crate::sync::documents::document_pull_judge::{
 };
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
@@ -213,7 +214,7 @@ pub(in crate::sync) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
     let organization_id = extract_doc_org_id(doc.doc_projection)?;
     let _ = VouchedUsers::compared_for_document(
-        doc.doc_projection,
+        VerifiedDocumentHeadRef::from_verified(doc.doc_projection),
         &organization_id,
         &page.held,
         deps.exec.group_policies(),

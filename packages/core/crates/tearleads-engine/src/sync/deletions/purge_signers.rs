@@ -37,6 +37,8 @@ use crate::sync::trust::auth::{
 };
 use crate::sync::trust::device_chain::{SyncUserDeviceChainParams, verify_chain_links};
 use crate::sync::trust::device_chain_step::DeviceChainPager;
+use crate::sync::trust::parse::auth_parse::UserIdentityResponseWire;
+use crate::sync::trust::parse::device_chain_parse::{DeviceChainLinksWire, DeviceChainPageWire};
 use crate::sync::trust::transparency_gate::{
     RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
     advance_concurrent_pin_retry, build_identity_transparency_request,
@@ -266,7 +268,7 @@ impl VouchForSignersStep {
         let (pin, verified_pop) = verify_user_identity_response_with_pop(
             deps.env.api_origin,
             &user_id,
-            &served,
+            UserIdentityResponseWire::from_wire(&served),
             IdentityPinProvenance::Observed,
             deps.env.now_iso,
             ExpectedUserIdentityFingerprints::default(),
@@ -350,7 +352,7 @@ impl VouchForSignersStep {
     ) -> Result<Option<HttpRequest>, SyncError> {
         let raw = require_incoming_response(incoming, "purge_signer_devices")?;
         let page = decode_step_json_response(raw).map_err(unproven_if_missing)?;
-        if !pager.add_page(&page)? {
+        if !pager.add_page(DeviceChainPageWire::from_wire(&page))? {
             let path = pager.path();
             self.phase = Phase::AwaitDevices {
                 pin,
@@ -371,7 +373,7 @@ impl VouchForSignersStep {
                 starting_chain: None,
                 now_iso: deps.env.now_iso,
             },
-            &pager.fetched.links,
+            DeviceChainLinksWire::from_wire(&pager.fetched.links),
         )?;
         let mut states = devices.state_hashes.iter().map(|hash| hex_lower(hash));
         if !states.any(|state| committed.device_states.contains(&state)) {

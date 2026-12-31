@@ -37,6 +37,7 @@ pub(in crate::sync) mod organization_admins_held_tests;
 pub(in crate::sync) mod organization_admins_other_org_tests;
 #[cfg(test)]
 pub(in crate::sync) mod organization_admins_tests;
+pub(crate) mod parse;
 pub(in crate::sync) mod people_with_newer_keys;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
 pub mod principal_sync;
