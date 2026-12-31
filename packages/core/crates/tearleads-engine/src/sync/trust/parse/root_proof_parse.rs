@@ -2,11 +2,10 @@
 //! `container.create` proofs in [`crate::sync::trust::session_root::proof`].
 
 use serde_json::Value;
-use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
-    parse_container_projection_lineage, parse_lineage_bundle_map, trace_create_manifest_bundle,
+    parse_container_projection_lineage, trace_create_manifest_bundle,
 };
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 
@@ -63,24 +62,6 @@ pub(in crate::sync) fn extract_root_birth_from_projection<'a>(
     };
     let birth =
         trace_create_manifest_bundle(*root_bundle, &lineage.bundles_by_hash, root_id).ok()?;
-    let event_obj = birth.raw().get("event")?;
-    Some(CreateEventAndBodyWire {
-        event: event_obj.get("event")?,
-        body: event_obj.get("body")?,
-    })
-}
-
-/// Extracts the epoch-1 `container.create` `(event, body)` pair from locally stored
-/// verified manifest bundles keyed by `manifestHash`.
-#[must_use]
-pub(in crate::sync) fn extract_root_birth_from_stored_bundles<'a>(
-    head_hash: &str,
-    bundles: &'a StringMap<Value>,
-    root_id: &str,
-) -> Option<CreateEventAndBodyWire<'a>> {
-    let parsed = parse_lineage_bundle_map(bundles);
-    let &head = parsed.get(head_hash)?;
-    let birth = trace_create_manifest_bundle(head, &parsed, root_id).ok()?;
     let event_obj = birth.raw().get("event")?;
     Some(CreateEventAndBodyWire {
         event: event_obj.get("event")?,

@@ -416,11 +416,36 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
             )],
         }],
     };
+    let ledger_tbl = tearleads_client::backup::table::BackupTable {
+        name: tearleads_client::schema::LOCAL_SCHEMA_MIGRATIONS_TABLE.to_owned(),
+        sql: tearleads_client::schema::LOCAL_SCHEMA_MIGRATIONS_DDL.to_owned(),
+        columns: vec![
+            "version".to_owned(),
+            "name".to_owned(),
+            "applied_at".to_owned(),
+        ],
+        rows: vec![tearleads_client::backup::table::BackupRow {
+            fields: vec![
+                (
+                    "version".to_owned(),
+                    tearleads_client::backup::table::BackupSqlValue::Number(1.0),
+                ),
+                (
+                    "name".to_owned(),
+                    tearleads_client::backup::table::BackupSqlValue::String("baseline".to_owned()),
+                ),
+                (
+                    "applied_at".to_owned(),
+                    tearleads_client::backup::table::BackupSqlValue::Number(1.0),
+                ),
+            ],
+        }],
+    };
     let (_, archive_with_default) = crate::backup::codec::encode_backup_archive(
         &PureRustBulkCrypto,
         &mut TestRng(12),
         crate::backup::codec::BackupEncodeInput {
-            tables: &[tbl],
+            tables: &[tbl, ledger_tbl],
             indexes: &[],
             missing_blob_storage_keys: &[],
             source: &BackupSourceMetadata {

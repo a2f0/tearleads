@@ -103,8 +103,7 @@ const DOCUMENT_PROJECTION: TableDefinition = TableDefinition {
 /// - `text`: Plain projected text used to rebuild summaries/details.
 /// - `attachment_names`: JSON object with one entry per attachment the document
 ///   content records, keyed `<contentSha256>:<slotId>`, whose value holds the
-///   file `name` and its lower-cased `search` form. Null until the names are
-///   first projected; a backfill fills null rows.
+///   file `name` and its lower-cased `search` form (`"{}"` when empty).
 const DOCUMENT_PROJECTION_TEXT: TableDefinition = TableDefinition {
     name: "document_projection_text",
     kind: TableKind::Table,
@@ -114,10 +113,7 @@ const DOCUMENT_PROJECTION_TEXT: TableDefinition = TableDefinition {
   "text" TEXT NOT NULL,
   "attachment_names" TEXT
 )"#,
-    indexes: &[
-        // Only documents awaiting their first filename projection need backfill.
-        r#"CREATE INDEX IF NOT EXISTS "document_projection_text_missing_names_idx" ON "document_projection_text" ("local_id") WHERE "attachment_names" IS NULL"#,
-    ],
+    indexes: &[],
     required_columns: &["attachment_names"],
 };
 

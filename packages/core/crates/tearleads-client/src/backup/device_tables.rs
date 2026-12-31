@@ -31,7 +31,6 @@ pub const DEVICE_LOCAL_TABLE_NAMES: &[&str] = &[
     "own_device_labels",
     "principal_policy_bundles",
     "principal_policy_bundle_references",
-    "principal_key_envelope_archive",
     "principal_history_entries",
     "principal_history_nodes",
     "principal_history_prefixes",

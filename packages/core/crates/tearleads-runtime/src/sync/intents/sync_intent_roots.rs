@@ -15,12 +15,6 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::sync::intents::sync_intent_reconcile::listed_reserved_org_roots;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
-#[path = "sync_root_proof_backfill.rs"]
-mod proof_backfill;
-
-pub(crate) use self::proof_backfill::root_proof_backfill_key;
-use self::proof_backfill::select_personal_root_proof_backfill;
-
 /// Closed mode of a `VerifyOrganizationRoot` replay work item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RootVerificationKind {
@@ -28,17 +22,15 @@ pub(crate) enum RootVerificationKind {
     Listed,
     /// User's own personal root (`Owner`).
     Own,
-    /// One-time background `personal_root_proofs` backfill for an already-verified personal root.
-    OwnProofBackfill,
 }
 
 impl RootVerificationKind {
     pub(crate) const fn is_own(self) -> bool {
-        matches!(self, Self::Own | Self::OwnProofBackfill)
+        matches!(self, Self::Own)
     }
 
     const fn backs_off_on_transient(self) -> bool {
-        matches!(self, Self::Listed | Self::OwnProofBackfill)
+        matches!(self, Self::Listed)
     }
 }
 
@@ -187,15 +179,7 @@ pub(crate) fn select_listed_root<S: StoragePort + ?Sized>(
         }
         return Ok(Some(work));
     }
-    select_personal_root_proof_backfill(
-        runtime,
-        storage,
-        &all,
-        &names_roots,
-        user_id,
-        now_ms,
-        retry_at_ms,
-    )
+    Ok(None)
 }
 
 pub(super) fn waits_retry_cooldown(
@@ -431,20 +415,6 @@ impl WasmSyncRuntime {
             }
             _ => return Ok(()),
         };
-        if matches!(
-            work,
-            ReplayWorkItem::VerifyOrganizationRoot {
-                kind: RootVerificationKind::OwnProofBackfill,
-                ..
-            }
-        ) && text("refusalCode").is_none()
-        {
-            let _ = self
-                .attempted_root_proof_backfills
-                .get_mut()
-                .insert(root_proof_backfill_key(organization_id, refused_id));
-            return Ok(());
-        }
         let own = !matches!(
             work,
             ReplayWorkItem::VerifyOrganizationRoot {

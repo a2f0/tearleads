@@ -184,21 +184,6 @@ fn watermarks_and_lane_revalidations_work() {
             .is_none()
     );
 
-    // Legacy cursor_format=1 with '/' must read back as None (forcing replay).
-    conn.exec(&SqlQuery {
-        sql: r#"INSERT INTO "container_sync_watermarks"
-                (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at)
-                VALUES ('container_parent', 'root', '2026-01-01', 'a/b', 1, '2026-01-01')"#
-            .to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
-    assert!(
-        get_container_sync_watermark(&mut conn, &ContainerSyncLane::Parent(None))
-            .unwrap()
-            .is_none()
-    );
-
     request_document_lane_revalidations(
         &mut conn,
         &[

@@ -310,25 +310,6 @@ fn handle_http_conn(
                 ]
             }),
         ),
-        ("GET", "/organizations") if has_bearer => (
-            200,
-            json!({
-                "organizations": [
-                    {
-                        "organizationId": "org-personal",
-                        "name": "Personal\x1b[31mVault",
-                        "isPersonalOrganizationOwner": true,
-                        "syncPaused": false
-                    },
-                    {
-                        "organizationId": "org-paused",
-                        "name": "Team Ops",
-                        "isPersonalOrganizationOwner": false,
-                        "syncPaused": true
-                    }
-                ]
-            }),
-        ),
         ("POST", "/auth/logout") if has_bearer => {
             if fail_logout.load(Ordering::Relaxed) {
                 (500, json!({ "error": "logout unavailable" }))

@@ -185,7 +185,11 @@ fn open_authed_remote_trash_harness() -> Result<(ProtoHarness, String), Box<dyn 
             id: "ctr-trash-remote".to_owned(),
             organization_id: "org-rp".to_owned(),
             parent_id: Some("root-rp".to_owned()),
-            system_slot: Some("trash".to_owned()),
+            system_slot: Some(
+                tearleads_engine::seed::deterministic::derive_organization_trash_system_slot(
+                    "org-rp",
+                ),
+            ),
             metadata_document_id: Some("meta-trash-remote".to_owned()),
             display_name: Some("Trash".to_owned()),
             effective_access_level: Some("admin".to_owned()),

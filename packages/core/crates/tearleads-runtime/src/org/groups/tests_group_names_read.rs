@@ -163,7 +163,12 @@ impl Names {
             .strip_suffix("/policy")?
             .rsplit_once('/')?;
         let refusal = self.refusal.clone().filter(|_| (self.is_refused)(id));
-        Some(refusal.unwrap_or_else(|| (200, served_policy(&self.server.host, id))))
+        Some(refusal.unwrap_or_else(|| {
+            (
+                200,
+                super::super::served_policy_for_url(&self.server.host, id, url),
+            )
+        }))
     }
 
     /// Runs sync until it has nothing more to send, and returns what it asked for the

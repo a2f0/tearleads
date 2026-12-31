@@ -22,7 +22,6 @@ impl WasmSyncRuntime {
     fn note_restore<H: EngineHostCallbacks>(&mut self, host: &H) {
         self.first_request_since_restore = self.driver.next_request_id();
         self.lost_ops_reconcile_cursor = None;
-        self.attempted_root_proof_backfills.get_mut().clear();
         // Retain the in-flight transparency context for an active session_renewal
         // workflow because `finish_http_op` deliberately lets session_renewal
         // survive a database restore instead of cancelling it.

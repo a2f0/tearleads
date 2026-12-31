@@ -333,13 +333,21 @@ fn assert_migrated_watermarks_windows_and_projections(conn: &mut NativeSqliteCon
 }
 
 #[test]
-fn legacy_database_migrates_through_every_step_to_latest() {
+fn v1_database_migrates_through_every_step_to_latest() {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
     seed_legacy_directory_documents_and_watermarks(&mut conn);
     seed_legacy_revalidations_intents_containers_and_calendar(&mut conn);
+    exec_plain(
+        &mut conn,
+        tearleads_client::schema::LOCAL_SCHEMA_MIGRATIONS_DDL,
+    );
+    exec_plain(
+        &mut conn,
+        r#"INSERT INTO "local_schema_migrations" VALUES (1, 'baseline', 0)"#,
+    );
 
     let state = migrate_local_schema(&mut conn, 1_765_000_000_000).unwrap();
-    assert!(matches!(state, LocalSchemaState::Legacy { .. }));
+    assert!(matches!(state, LocalSchemaState::Behind { version: 1, .. }));
 
     assert_migrated_columns_and_backfills(&mut conn);
     assert_migrated_watermarks_windows_and_projections(&mut conn);
@@ -390,6 +398,61 @@ fn legacy_database_migrates_through_every_step_to_latest() {
             version: LOCAL_SCHEMA_LATEST_VERSION
         }
     );
+}
+
+#[test]
+fn user_tables_without_migration_ledger_are_refused_as_diverged() {
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "documents" ("id" TEXT PRIMARY KEY NOT NULL)"#,
+    );
+    let err = migrate_local_schema(&mut conn, 1_765_000_000_000).unwrap_err();
+    assert!(matches!(
+        err,
+        tearleads_client::schema::SchemaError::Refused(ref msg)
+        if msg.contains("local_schema_migrations")
+    ));
+}
+
+#[test]
+fn step_42_drops_archive_table_and_missing_names_index() {
+    use tearleads_client::schema::{
+        CANONICAL_LOCAL_SCHEMA_MIGRATIONS, migrate_local_schema_subset,
+    };
+
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    // Bootstrap ledger at v41 (versions 2..=41 = first 40 entries).
+    let prefix_v41 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..40];
+    migrate_local_schema_subset(&mut conn, prefix_v41, 1000, |_| Ok(())).unwrap();
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "principal_key_envelope_archive" ("organization_id" TEXT PRIMARY KEY)"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"CREATE TABLE "document_projection_text" ("local_id" TEXT PRIMARY KEY, "text" TEXT NOT NULL, "attachment_names" TEXT)"#,
+    );
+    exec_plain(
+        &mut conn,
+        r#"CREATE INDEX "document_projection_text_missing_names_idx" ON "document_projection_text" ("local_id") WHERE "attachment_names" IS NULL"#,
+    );
+
+    let state = migrate_local_schema(&mut conn, 2000).unwrap();
+    assert_eq!(
+        state,
+        LocalSchemaState::Behind {
+            version: 41,
+            pending_versions: (42..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
+        }
+    );
+    let remaining = conn
+        .exec(&SqlQuery {
+            sql: "SELECT name FROM sqlite_master WHERE name IN ('principal_key_envelope_archive', 'document_projection_text_missing_names_idx')".to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(remaining.rows.len(), 0);
 }
 
 #[test]

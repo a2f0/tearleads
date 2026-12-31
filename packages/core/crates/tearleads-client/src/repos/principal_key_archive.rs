@@ -1,6 +1,5 @@
 //! Repository for clearing derived principal policy and history SQLite cache
-//! tables (including legacy `principal_key_envelope_archive` rows) while
-//! preserving durable checkpoints and security anchors.
+//! tables while preserving durable checkpoints and security anchors.
 
 use crate::ports::{SqlValue, StoragePort};
 
@@ -14,24 +13,17 @@ const ORG_HISTORY_CACHE_TABLES: &[&str] = &[
     "principal_history_stages",
 ];
 
-// Legacy clear-only table whose write/lookup helpers were removed; kept as
-// literal SQL so `all_canonical_sqlite_tables_have_rust_repository_coverage`
-// confirms the repository still clears it.
-const DELETE_ALL_KEY_ARCHIVE_SQL: &str = r#"DELETE FROM "principal_key_envelope_archive""#;
-const DELETE_ORG_KEY_ARCHIVE_SQL: &str =
-    r#"DELETE FROM "principal_key_envelope_archive" WHERE "organization_id" = ?1"#;
-
 const POLICY_BUNDLE_CACHE_TABLES: &[&str] = &[
     "principal_policy_bundles",
     "principal_policy_bundle_references",
 ];
 
-/// Clears all eight derived principal policy and history SQLite cache tables
+/// Clears all seven derived principal policy and history SQLite cache tables
 /// (`organization_policy_directories`, `principal_history_entries`,
 /// `principal_history_nodes`, `principal_history_prefixes`,
-/// `principal_history_stages`, `principal_key_envelope_archive`,
-/// `principal_policy_bundles`, and `principal_policy_bundle_references`) in one
-/// savepoint while strictly preserving `principal_policy_checkpoints`, `principal_grant_retirements`,
+/// `principal_history_stages`, `principal_policy_bundles`, and
+/// `principal_policy_bundle_references`) in one savepoint while strictly
+/// preserving `principal_policy_checkpoints`, `principal_grant_retirements`,
 /// `principal_mutation_journal`, and all other security anchors. (If an
 /// unresolved `principal_mutation_journal` group change is later refused before
 /// the group's prior bundle is re-read, its user notice falls back to a generic
@@ -58,7 +50,6 @@ pub fn clear_principal_policy_caches<S: StoragePort + ?Sized>(
             {
                 let _ = exec_sql(tx, &format!(r#"DELETE FROM "{table}""#), Vec::new())?;
             }
-            let _ = exec_sql(tx, DELETE_ALL_KEY_ARCHIVE_SQL, Vec::new())?;
             return Ok(None);
         };
         let bindings = vec![SqlValue::Text(org_id.to_owned())];
@@ -69,7 +60,6 @@ pub fn clear_principal_policy_caches<S: StoragePort + ?Sized>(
                 bindings.clone(),
             )?;
         }
-        let _ = exec_sql(tx, DELETE_ORG_KEY_ARCHIVE_SQL, bindings.clone())?;
         for table in POLICY_BUNDLE_CACHE_TABLES {
             let _ = exec_sql(
                 tx,

@@ -3,7 +3,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
 
 /// Sync lane key stored in `container_sync_watermarks`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -37,9 +37,7 @@ pub struct ContainerSyncWatermark {
     pub updated_at: String,
 }
 
-/// Reads the usable watermark for `lane`, returning `None` when no cursor is
-/// saved or when a legacy `cursor_format = 1` composite (`id` containing `/`)
-/// forces a full replay.
+/// Reads the usable watermark for `lane`, returning `None` when no cursor is saved.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -50,7 +48,7 @@ pub fn get_container_sync_watermark<S: StoragePort + ?Sized>(
     let (lane_kind, lane_id) = lane.to_key_parts();
     let res = exec_sql(
         storage,
-        r#"SELECT watermark_updated_at, watermark_id, cursor_format, updated_at
+        r#"SELECT watermark_updated_at, watermark_id, updated_at
            FROM "container_sync_watermarks"
            WHERE lane_kind = ?1 AND lane_id = ?2"#,
         vec![
@@ -61,18 +59,15 @@ pub fn get_container_sync_watermark<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
-    let cursor_format = req_i64(row, "container_sync_watermarks", "cursor_format")?;
     let watermark_id = opt_text(row, "container_sync_watermarks", "watermark_id")?;
     let watermark_updated_at = opt_text(row, "container_sync_watermarks", "watermark_updated_at")?;
     let updated_at = opt_text(row, "container_sync_watermarks", "updated_at")?;
     match (watermark_id, watermark_updated_at, updated_at) {
-        (Some(id), Some(wm_at), Some(upd_at)) if !(cursor_format == 1 && id.contains('/')) => {
-            Ok(Some(ContainerSyncWatermark {
-                watermark_updated_at: wm_at,
-                watermark_id: id,
-                updated_at: upd_at,
-            }))
-        }
+        (Some(id), Some(wm_at), Some(upd_at)) => Ok(Some(ContainerSyncWatermark {
+            watermark_updated_at: wm_at,
+            watermark_id: id,
+            updated_at: upd_at,
+        })),
         _ => Ok(None),
     }
 }

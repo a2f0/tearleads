@@ -229,13 +229,11 @@ pub(super) enum PageOneResumeAction {
     RequestNextPage,
 }
 
-/// Applies local-prefix overlap skipping to page 1 for unpaginated responses
-/// (legacy mocks omitting `historyPage`) or unpinned newest reads.
+/// Applies local-prefix overlap skipping to page 1 for unpinned newest reads.
 pub(super) fn apply_page_one_resume(
     state: &mut HistoryWalkState,
     after_version: &mut u64,
     resume_mode: &mut WalkResumeMode,
-    has_history_page: bool,
     page: &mut VerifiedPageSlice,
 ) -> PageOneResumeAction {
     if state.pages_fetched > 0 {
@@ -244,27 +242,7 @@ pub(super) fn apply_page_one_resume(
     match std::mem::replace(resume_mode, WalkResumeMode::Fresh) {
         WalkResumeMode::Fresh => PageOneResumeAction::VerifyPage,
         WalkResumeMode::ResumedDelta { from_version } => {
-            if *after_version > 0 && !has_history_page {
-                let k = state.leaf_entries.len();
-                let wire_entries = WireHistoryEntriesRef::from_wire(&page.entries);
-                if page.entries.len() == k
-                    && wire_prefix_matches_slice(&state.leaf_entries, wire_entries, k)
-                {
-                    state.pages_fetched = 1;
-                    return PageOneResumeAction::FinishUnchanged;
-                }
-                if page.entries.len() > k
-                    && wire_prefix_matches_slice(&state.leaf_entries, wire_entries, k)
-                {
-                    page.entries = page.entries.split_off(k);
-                    *resume_mode = WalkResumeMode::ResumedDelta { from_version };
-                } else {
-                    *state = HistoryWalkState::with_base(state.prefix_base.reset_to_genesis());
-                    *after_version = 0;
-                }
-            } else {
-                *resume_mode = WalkResumeMode::ResumedDelta { from_version };
-            }
+            *resume_mode = WalkResumeMode::ResumedDelta { from_version };
             PageOneResumeAction::VerifyPage
         }
         WalkResumeMode::UnpinnedOverlap(resumed) => {

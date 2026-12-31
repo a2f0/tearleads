@@ -66,8 +66,7 @@ struct PurgeScope {
     docs: Vec<AffectedDocumentRow>,
 }
 
-/// Returns `true` when `container` is a Trash system container (either the
-/// canonical organization-scoped `sys_v1_...` Trash slot or legacy `"trash"`).
+/// Returns `true` when `container` is the organization's Trash system container.
 #[must_use]
 pub fn is_trash_container(container: &ContainerRecord) -> bool {
     container
@@ -76,9 +75,9 @@ pub fn is_trash_container(container: &ContainerRecord) -> bool {
         .is_some_and(|slot| is_trash_slot(slot, &container.organization_id))
 }
 
-/// Whether `slot` is the Trash slot of `organization_id`, or the legacy one.
+/// Whether `slot` is the canonical Trash slot of `organization_id`.
 pub(in crate::sync) fn is_trash_slot(slot: &str, organization_id: &str) -> bool {
-    slot == "trash" || slot == derive_organization_trash_system_slot(organization_id)
+    slot == derive_organization_trash_system_slot(organization_id)
 }
 
 /// Collects containers in the subtree rooted at `root_id` ordered leaf-first

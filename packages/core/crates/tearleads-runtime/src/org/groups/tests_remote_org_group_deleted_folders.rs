@@ -229,7 +229,7 @@ impl SharedFolder {
                 known
             } else if method == "GET" {
                 let server = self.server.as_ref().unwrap_or(&self.groups.host);
-                policy_of(server, url.rsplit('/').nth(1).unwrap())
+                super::recipients::policy_of_url(server, url.rsplit('/').nth(1).unwrap(), &url)
             } else {
                 break;
             };

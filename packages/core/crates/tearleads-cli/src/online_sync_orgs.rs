@@ -25,8 +25,7 @@ use crate::online_sync_policy::{
 };
 use crate::online_sync_refusals::{RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal};
 
-/// Parsed organization membership row from `GET /organization-memberships`
-/// (or legacy `GET /organizations`).
+/// Parsed organization membership row from `GET /organization-memberships`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrganizationMembership {
     /// Organization identifier.
@@ -50,21 +49,14 @@ pub(crate) struct SelectedOrganizations {
     pub(crate) skipped_paused_organization_ids: Vec<String>,
 }
 
-/// Fetches organization memberships via `GET /organization-memberships`
-/// (falling back to `GET /organizations` on HTTP 404 for compatibility).
+/// Fetches organization memberships via `GET /organization-memberships`.
 ///
 /// # Errors
 /// Returns [`CliError`] on HTTP or protocol failure.
 pub(crate) fn fetch_organization_memberships<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
 ) -> Result<Vec<OrganizationMembership>, CliError> {
-    let body = match client.get_json("/organization-memberships", true) {
-        Ok(val) => val,
-        Err(SyncError::HttpStatus(http)) if http.status == 404 => {
-            client.get_json("/organizations", true)?
-        }
-        Err(err) => return Err(err.into()),
-    };
+    let body = client.get_json("/organization-memberships", true)?;
     Ok(parse_organizations_response(&body))
 }
 

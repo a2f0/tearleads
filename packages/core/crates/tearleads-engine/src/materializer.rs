@@ -158,8 +158,7 @@ fn sync_calendar_projection<S: StoragePort + ?Sized>(
 /// updates every dependent SQLite projection table inside one `SAVEPOINT`:
 /// - `document_projection` & `document_projection_text` (always stamping
 ///   `attachment_names` as a JSON object string, `"{}"` when empty, never
-///   `NULL`, matching TypeScript `serializeDocumentAttachmentNames` and
-///   `attachmentFilenameBackfill`),
+///   `NULL`),
 /// - `document_search_content` + FTS5 `word` & `trigram` (or deletes stale
 ///   search rows for hidden kinds),
 /// - `document_calendar_index` + `document_calendar_items` + FTS5 `word` &
@@ -283,8 +282,7 @@ fn materialize_pulled_document_projections_with_search_mode<S: StoragePort + ?Si
     let rows = to_projector_rows(&list_document_rows(doc));
     let state = project_loro_document_with_projector_rows(doc, &rows);
     let attachments = list_document_attachments(doc);
-    // Always write a JSON object string (`"{}"` when empty) because `NULL` is
-    // reserved for unprojected legacy rows targeted by `attachmentFilenameBackfill`.
+    // Always write a JSON object string (`"{}"` when empty).
     let attachment_names_json = serialize_document_attachment_names(doc);
     let snapshot_end_version = encode_version_vector(doc);
     let search_projection = match search_mode {

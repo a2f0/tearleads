@@ -31,7 +31,6 @@ fn policy_page_wire_parses_final_page_and_cursor_mismatch() {
         "historyPage": { "afterVersion": 0, "nextAfterVersion": null },
     });
     let wire = PolicyPageWire::from_wire(&final_body);
-    assert!(wire.has_history_page());
     let slice = wire.parse_page(0).expect("valid final page");
     assert_eq!(slice.entries.len(), 2);
     assert_eq!(slice.next_after_version, None);
@@ -46,7 +45,11 @@ fn policy_page_wire_parses_final_page_and_cursor_mismatch() {
         "currentGrants": [],
         "previousStates": [],
     });
-    assert!(!PolicyPageWire::from_wire(&no_cursor_body).has_history_page());
+    let missing_err = PolicyPageWire::from_wire(&no_cursor_body)
+        .parse_page(0)
+        .err()
+        .expect("missing historyPage must be rejected");
+    assert!(missing_err.to_string().contains("historyPage"));
 }
 
 #[test]

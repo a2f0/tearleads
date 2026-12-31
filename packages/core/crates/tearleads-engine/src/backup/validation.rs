@@ -95,7 +95,7 @@ fn validate_backup_migration_ledger(tables: &[BackupTable]) -> Result<(), Backup
     }
     tearleads_core::canonical::sort_stable_by_key(&mut steps, |s| s.version);
     let canonical = canonical_local_schema_steps();
-    // `classify_local_schema` expects the post-baseline migrations (`v2..=v25`)
+    // `classify_local_schema` expects the post-baseline migrations (`v2..=latest`)
     // as `declared` because it prepends the v1 `baseline` entry internally.
     let declared_pairs: Vec<(f64, &str)> = canonical
         .iter()

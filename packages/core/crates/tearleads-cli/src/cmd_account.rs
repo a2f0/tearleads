@@ -73,9 +73,8 @@ pub(crate) fn run_whoami<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 
 /// `tearleads orgs`.
 ///
-/// Authenticates, fetches organization memberships (`GET /organization-memberships`,
-/// falling back to `GET /organizations`), prints each membership cleanly, and
-/// revokes the session.
+/// Authenticates, fetches organization memberships (`GET /organization-memberships`),
+/// prints each membership cleanly, and revokes the session.
 ///
 /// # Errors
 /// Returns [`CliError`] on missing credentials, auth/API error, or I/O error.

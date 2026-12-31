@@ -145,9 +145,6 @@ pub(crate) struct WasmSyncRuntime {
     pub(crate) unused_files: UnusedFilesSchedule,
     /// Requests with a lower ID were sent before the last restore of a backup.
     pub(crate) first_request_since_restore: u64,
-    /// Personal roots whose proof backfill outcome (`Stored`, `NotRootKeySigned`,
-    /// or one network check) is already settled for this session.
-    pub(crate) attempted_root_proof_backfills: std::cell::RefCell<StringSet>,
     /// Rotating `(app_kind, local_id)` cursor for paging `reconcile_lost_ops = 1`
     /// startup scans so blocked documents cannot starve relayable ones.
     pub(crate) lost_ops_reconcile_cursor: Option<(String, String)>,
@@ -211,7 +208,6 @@ impl WasmSyncRuntime {
             launch_move_wake: LaunchMoveWakeState::Pending,
             unused_files: UnusedFilesSchedule::default(),
             first_request_since_restore: 0,
-            attempted_root_proof_backfills: std::cell::RefCell::new(StringSet::new()),
             lost_ops_reconcile_cursor: None,
             hinted_user_key_epochs: StringMap::new(),
             parallel_policy_reads: BTreeMap::new(),
@@ -268,7 +264,6 @@ impl WasmSyncRuntime {
             self.transition_root_refresh(RootListingRefreshEvent::Reset);
             self.pending_policy_cache_clear = PendingPolicyCacheClear::Idle;
             self.rejected_reconcile_targets.clear();
-            self.attempted_root_proof_backfills.get_mut().clear();
             self.unsettled_deletion_orgs.clear();
             self.pending_deleted_create_widening.clear();
             self.held_by_moves.clear();

@@ -215,12 +215,10 @@ impl PolicyHistoryReadStep {
     ) -> Result<Progress, SyncError> {
         let mut page = body.parse_page(walk.after_version)?;
         assert_or_pin_page_state_hash(&mut walk.active_pin, &page)?;
-        let has_history_page = body.has_history_page();
         match apply_page_one_resume(
             &mut walk.state,
             &mut walk.after_version,
             &mut walk.resume_mode,
-            has_history_page,
             &mut page,
         ) {
             PageOneResumeAction::VerifyPage => {}
