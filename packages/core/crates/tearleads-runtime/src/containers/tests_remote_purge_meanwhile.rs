@@ -202,8 +202,15 @@ fn a_missing_second_factor_is_reported_and_not_taken_for_a_kept_document() {
     });
     trash.others[kept_id(0)] = failing("documentId", &kept_id(0), &refused);
     let (result, ops) = trash.result_with(&Value::Null, None, None);
-    assert_eq!(result["ok"], false);
-    assert!(result.to_string().contains("Turn it on"), "{result}");
+    assert!(!result.ok);
+    assert!(
+        result
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Turn it on"),
+        "{result:?}"
+    );
     assert_eq!(ops, Vec::<String>::new());
 }
 
@@ -272,10 +279,10 @@ fn a_forged_proof_keeps_the_document_and_is_recorded_as_in_its_own_sync() {
         fail_delete_contains: Some(CHILD),
         ..serving(&projs, &proof)
     };
-    let input = json!({ "trashContainerId": TRASH });
+    let rpc = crate::test_host::PurgeRpc::empty_trash(TRASH);
     // The purge commits; the failure after it undoes the local changes.
-    let (result, _) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
-    assert_eq!(result["ok"], false);
+    let (result, _) = run_purge(&host, &mut state, &rpc, &mock);
+    assert!(!result.ok);
     pin_container_path(&host, &projs.child_path);
     if let Some(proof) = proof.borrow_mut().as_mut() {
         proof["purgeEvent"]["event"]["signedAt"] = json!("2026-04-07T00:05:09.000Z");
@@ -286,9 +293,12 @@ fn a_forged_proof_keeps_the_document_and_is_recorded_as_in_its_own_sync() {
         fail_delete_contains: None,
         ..mock
     };
-    let (result, _) = run_purge(&host, &mut state, "emptyTrash", &input, &after);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-    assert_eq!(result["data"]["keptDocumentCount"], 1);
+    let (result, _) = run_purge(&host, &mut state, &rpc, &after);
+    assert!(result.ok, "emptyTrash failed: {result:?}");
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(&result)["keptDocumentCount"],
+        1
+    );
     assert_eq!(shown_folder(&host, "l-only").as_deref(), Some(CHILD));
     let incidents = list_security_incidents(&mut HostStoragePort::new(&host), 10).unwrap();
     let recorded: Vec<_> = incidents
@@ -312,7 +322,8 @@ fn a_folder_outside_the_trash_goes_with_a_folder_in_it_that_was_never_sent() {
         None,
     );
     put_new_folder_in(&trash.host, &mut trash.state, emptied);
-    let (data, ops) = trash.delete_folder("purgeContainer", emptied, None);
+    let (data, ops) =
+        trash.delete_folder(&crate::test_host::PurgeRpc::purge_container(emptied), None);
     assert_eq!(data["deletedContainerIds"], json!([NEW_FOLDER, emptied]));
     assert_eq!(ops.len(), 1, "{ops:?}");
 }
@@ -413,9 +424,8 @@ fn a_folder_that_only_this_device_moved_meanwhile_keeps_its_documents() {
         (CHILD, CHILD, TRASH, json!([CHILD])),
     ];
     for (selected, moved, target, kept) in cases {
-        let input = json!({ "containerId": selected });
-        let command = ("purgeContainer", &input);
-        let (data, ops) = purge_with_a_move_meanwhile(command, SIGNED_TRASH, |host, state| {
+        let rpc = crate::test_host::PurgeRpc::purge_container(selected);
+        let (data, ops) = purge_with_a_move_meanwhile(&rpc, SIGNED_TRASH, |host, state| {
             show_only_in(host, CHILD);
             move_folder_here(host, state, moved, target);
         });

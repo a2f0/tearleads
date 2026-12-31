@@ -37,6 +37,8 @@ mod slice_dirty;
 #[cfg(test)]
 mod test_host;
 #[cfg(test)]
+mod test_host_mutations;
+#[cfg(test)]
 mod test_host_proto;
 #[cfg(test)]
 mod test_host_sync;

@@ -189,13 +189,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "relinkDocument"
-        | "purgeContainer"
-        | "emptyTrash"
-        | "purgeDocument"
-        | "syncStep"
-        | "syncDeliverHttpResponse"
-        | "syncOnWsFrame"
+        "relinkDocument" | "syncStep" | "syncDeliverHttpResponse" | "syncOnWsFrame"
             if !state.editing_sessions.is_empty() =>
         {
             let before_count = state.editing_sessions.len();

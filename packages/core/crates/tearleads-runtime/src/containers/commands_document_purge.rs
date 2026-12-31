@@ -1,8 +1,6 @@
 //! Command handler for `purgeDocument`, which deletes one document for good.
 
 use serde_json::Value;
-#[cfg(test)]
-use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
@@ -11,10 +9,6 @@ use tearleads_client::repos::documents::get_document;
 use tearleads_engine::sync::purge_placement::ExpectedPurgePlacement;
 use tearleads_proto::engine::v1::LocalCopyCondition;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
-#[cfg(test)]
-use crate::containers::commands_container_delete_purge::remote_mode_status_json;
 use crate::containers::commands_container_delete_purge::{
     ContainerDeletePurgeSpec, start_delete_purge_tape_raw,
 };
@@ -138,40 +132,4 @@ pub(crate) fn purge_document_core<H: EngineHostCallbacks>(
         now_ms,
     )?;
     Ok(PurgeDocumentOutcome::Remote { effects, workflow })
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_purge_document<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?;
-    let requested_doc_id = opt_str(params, "documentId")?;
-    let expected_container_id = opt_str(params, "expectedContainerId")?;
-    let expected_trash_id = opt_str(params, "expectedTrashId")?;
-    match purge_document_core(
-        host,
-        state,
-        local_id,
-        requested_doc_id,
-        expected_container_id,
-        expected_trash_id,
-    )? {
-        PurgeDocumentOutcome::Local {
-            deleted,
-            document_id,
-            purged_at,
-        } => Ok(json!({
-            "mode": "local",
-            "deleted": deleted,
-            "documentId": document_id,
-            "purgedAt": purged_at,
-            "reclaimedBlobStorageKeys": [],
-        })),
-        PurgeDocumentOutcome::Remote { effects, workflow } => {
-            Ok(remote_mode_status_json(state, &effects, workflow.as_ref()))
-        }
-    }
 }

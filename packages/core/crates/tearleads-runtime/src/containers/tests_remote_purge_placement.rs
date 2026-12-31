@@ -28,7 +28,10 @@ use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{
+    NativeCallbackHost, PurgeRpc, last_remote_workflow_result, parse_workflow_data_json,
+    start_purge_rpc_proto,
+};
 
 /// A Trash by its signed slot.
 pub(crate) const SIGNED_TRASH: (&str, bool) = (TRASH, true);
@@ -68,21 +71,25 @@ fn empty_trash(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     mock: &PurgeMock<'_>,
-) -> (Value, Vec<String>) {
-    let input = json!({ "trashContainerId": TRASH });
-    run_purge(host, state, "emptyTrash", &input, mock)
+) -> (
+    tearleads_proto::engine::v1::RemoteWorkflowResult,
+    Vec<String>,
+) {
+    run_purge(host, state, &PurgeRpc::empty_trash(TRASH), mock)
 }
 
 pub(crate) fn run_purge(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
-    command: &str,
-    input: &Value,
+    rpc: &PurgeRpc,
     mock: &PurgeMock<'_>,
-) -> (Value, Vec<String>) {
-    let start = call_ok(host, state, command, input)["syncStatus"].clone();
+) -> (
+    tearleads_proto::engine::v1::RemoteWorkflowResult,
+    Vec<String>,
+) {
+    let start = start_purge_rpc_proto(host, state, rpc);
     let (end, ops) = drive_purge_tape(host, state, start, mock);
-    (end["lastWorkflowResult"].clone(), ops)
+    (last_remote_workflow_result(&end).clone(), ops)
 }
 
 /// A server that has signed `SHARED` in `KEEP` only, and `ONLY` in `CHILD`.
@@ -129,8 +136,8 @@ fn empty_trash_of(
         ..serving(&projs, &proof)
     };
     let (result, ops) = empty_trash(&host, &mut state, &mock);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-    (host, result["data"].clone(), ops)
+    assert!(result.ok, "emptyTrash failed: {result:?}");
+    (host, parse_workflow_data_json(&result), ops)
 }
 
 fn local_folders(host: &NativeCallbackHost, document_id: &str) -> Vec<String> {
@@ -183,11 +190,11 @@ fn a_document_whose_folder_is_reported_gone_does_not_stop_the_rest() {
         ..serving(&projs, &proof)
     };
     let (result, ops) = empty_trash(&host, &mut state, &mock);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    assert!(result.ok, "emptyTrash failed: {result:?}");
     let purged = format!("PURGE:https://api.example/documents/{ONLY}/purge");
     assert_eq!(ops, [purged]);
     // The unsigned answer alone takes SHARED out of nothing.
-    assert_eq!(result["data"]["keptDocumentCount"], 1);
+    assert_eq!(parse_workflow_data_json(&result)["keptDocumentCount"], 1);
     assert_eq!(local_folders(&host, SHARED), [CHILD, KEEP]);
 }
 
@@ -234,13 +241,13 @@ fn a_folder_that_left_the_parent_it_was_selected_under_keeps_its_documents() {
     upsert_synced_ctr(&host, &mut state, PARENT, Some(KEEP), "Parent", None);
     let projs = signed_below(&host, &actor, SIGNED_TRASH);
     let proof = RefCell::new(None);
-    let input = json!({ "containerId": PARENT });
     let mock = serving(&projs, &proof);
-    let (result, ops) = run_purge(&host, &mut state, "purgeContainer", &input, &mock);
-    assert_eq!(result["ok"], true, "purgeContainer failed: {result}");
+    let (result, ops) = run_purge(&host, &mut state, &PurgeRpc::purge_container(PARENT), &mock);
+    assert!(result.ok, "purgeContainer failed: {result:?}");
     assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(result["data"]["keptDocumentCount"], 2);
-    assert_eq!(result["data"]["keptContainerIds"], json!([CHILD, PARENT]));
+    let data = parse_workflow_data_json(&result);
+    assert_eq!(data["keptDocumentCount"], 2);
+    assert_eq!(data["keptContainerIds"], json!([CHILD, PARENT]));
     assert_eq!(local_folders(&host, ONLY), [CHILD]);
 }
 
@@ -272,8 +279,8 @@ fn empty_trash_of_unsigned_items(
     let proof = RefCell::new(None);
     let mock = serving(&projs, &proof);
     let (result, ops) = empty_trash(&host, &mut state, &mock);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-    (host, result["data"].clone(), ops)
+    assert!(result.ok, "emptyTrash failed: {result:?}");
+    (host, parse_workflow_data_json(&result), ops)
 }
 
 #[test]
@@ -322,12 +329,14 @@ fn a_folder_inside_a_restored_folder_is_kept_whatever_this_device_cached() {
     // The API would still accept it: INNER is in CHILD wherever CHILD is now.
     let projs = signed_below(&host, &actor, (KEEP, false));
     let proof = RefCell::new(None);
-    let input = json!({ "containerId": CHILD });
     let mock = serving(&projs, &proof);
-    let (result, ops) = run_purge(&host, &mut state, "purgeContainer", &input, &mock);
-    assert_eq!(result["ok"], true, "purgeContainer failed: {result}");
+    let (result, ops) = run_purge(&host, &mut state, &PurgeRpc::purge_container(CHILD), &mock);
+    assert!(result.ok, "purgeContainer failed: {result:?}");
     assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(result["data"]["keptContainerIds"], json!([INNER, CHILD]));
+    assert_eq!(
+        parse_workflow_data_json(&result)["keptContainerIds"],
+        json!([INNER, CHILD])
+    );
 }
 
 #[test]
@@ -340,29 +349,31 @@ fn a_document_that_stays_in_a_selected_folder_is_not_reported_as_taken_out() {
         ..serving(&projs, &proof)
     };
     let (result, ops) = empty_trash(&host, &mut state, &mock);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    assert!(result.ok, "emptyTrash failed: {result:?}");
     assert_eq!(ops, Vec::<String>::new());
-    assert_eq!(result["data"]["unlinkedDocumentCount"], 0);
-    assert_eq!(result["data"]["keptDocumentCount"], 2);
+    let data = parse_workflow_data_json(&result);
+    assert_eq!(data["unlinkedDocumentCount"], 0);
+    assert_eq!(data["keptDocumentCount"], 2);
     assert_eq!(local_folders(&host, SHARED), [CHILD, KEEP]);
 }
 
-/// Starts `command`, makes `edit` while it waits for the server, and finishes it.
+/// Starts `rpc`, makes `edit` while it waits for the server, and finishes it.
 pub(crate) fn purge_with_a_move_meanwhile(
-    (command, input): (&str, &Value),
+    rpc: &PurgeRpc,
     signed_trash: (&str, bool),
     edit: impl Fn(&NativeCallbackHost, &mut WasmEngineState),
 ) -> (Value, Vec<String>) {
     let (host, mut state, actor) = engine_with_trash_tree();
     upsert_synced_ctr(&host, &mut state, HOME, Some(ROOT_ID), "Home", None);
     show_only_in(&host, PARENT);
-    let start = call_ok(&host, &mut state, command, input)["syncStatus"].clone();
+    let start = start_purge_rpc_proto(&host, &mut state, rpc);
     edit(&host, &mut state);
     let projs = signed_below(&host, &actor, signed_trash);
     let proof = RefCell::new(None);
     let (end, ops) = drive_purge_tape(&host, &mut state, start, &serving(&projs, &proof));
-    assert_eq!(end["lastWorkflowResult"]["ok"], true, "{command}: {end}");
-    (end["lastWorkflowResult"]["data"].clone(), ops)
+    let wf = last_remote_workflow_result(&end);
+    assert!(wf.ok, "{rpc:?}: {end:?}");
+    (parse_workflow_data_json(wf), ops)
 }
 
 pub(crate) const HOME: &str = "20000000-0000-4000-8000-0000000000a2";
@@ -375,22 +386,20 @@ pub(crate) fn show_only_in(host: &NativeCallbackHost, folder: &str) {
 
 #[test]
 fn a_document_is_kept_where_this_and_another_device_moved_it_meanwhile() {
-    let input = json!({ "localId": "l-only", "documentId": ONLY });
-    let (data, ops) =
-        purge_with_a_move_meanwhile(("purgeDocument", &input), SIGNED_TRASH, |host, _| {
-            show_only_in(host, CHILD);
-        });
+    let rpc = PurgeRpc::purge_doc("l-only", Some(ONLY));
+    let (data, ops) = purge_with_a_move_meanwhile(&rpc, SIGNED_TRASH, |host, _| {
+        show_only_in(host, CHILD);
+    });
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["keptDocumentId"], ONLY);
 }
 
 #[test]
 fn a_folder_keeps_its_documents_where_this_and_another_device_moved_it_meanwhile() {
-    let input = json!({ "containerId": PARENT });
-    let (data, ops) =
-        purge_with_a_move_meanwhile(("purgeContainer", &input), (HOME, false), |host, state| {
-            move_folder_here(host, state, PARENT, HOME);
-        });
+    let rpc = PurgeRpc::purge_container(PARENT);
+    let (data, ops) = purge_with_a_move_meanwhile(&rpc, (HOME, false), |host, state| {
+        move_folder_here(host, state, PARENT, HOME);
+    });
     assert_eq!(ops, Vec::<String>::new());
     assert_eq!(data["purgedDocumentCount"], 0);
 }
@@ -427,7 +436,7 @@ fn empty_trash_after_its_folder_is_gone(edit: impl Fn(&mut AccessManifestCheckpo
     };
     // The purge commits; the failure after it undoes the local changes.
     let (result, _) = empty_trash(&host, &mut state, &mock);
-    assert_eq!(result["ok"], false);
+    assert!(!result.ok);
     if let Some(proof) = proof.borrow_mut().as_mut() {
         proof["authorizingContainerPath"] = json!(projs.child_path);
     }
@@ -452,10 +461,11 @@ fn empty_trash_after_its_folder_is_gone(edit: impl Fn(&mut AccessManifestCheckpo
         ..mock
     };
     let (result, _) = empty_trash(&host, &mut state, &after);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    assert!(result.ok, "emptyTrash failed: {result:?}");
+    let data = parse_workflow_data_json(&result);
     let kept = shown_folder(&host, "l-only").is_some();
-    assert_eq!(kept, result["data"]["purgedDocumentCount"] == 0);
-    result["data"].clone()
+    assert_eq!(kept, data["purgedDocumentCount"] == 0);
+    data
 }
 
 #[test]

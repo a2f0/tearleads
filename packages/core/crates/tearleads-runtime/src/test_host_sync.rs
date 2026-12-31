@@ -15,10 +15,10 @@ use crate::test_host_proto::{
 
 const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
 const REMOTE_SVC: &str = "tearleads.engine.v1.EngineRemoteWorkflowService";
-const CTR_SVC: &str = "tearleads.engine.v1.EngineContainerService";
-const DOC_SVC: &str = "tearleads.engine.v1.EngineDocumentService";
+pub(crate) const CTR_SVC: &str = "tearleads.engine.v1.EngineContainerService";
+pub(crate) const DOC_SVC: &str = "tearleads.engine.v1.EngineDocumentService";
 
-fn rpc_res<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+pub(crate) fn rpc_res<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
     svc: &str,

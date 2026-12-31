@@ -129,16 +129,23 @@ fn keeps_its_copy(has_pin: bool, invented: Invented<'_>) {
         folder_instead: Some((OTHER_FOLDER, &folder)),
         ..serving(&projs, &proof)
     };
-    let input = json!({ "trashContainerId": TRASH });
-    let (result, _) = run_purge(&host, &mut state, "emptyTrash", &input, &mock);
-    assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
+    let (result, _) = run_purge(
+        &host,
+        &mut state,
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
+        &mock,
+    );
+    assert!(result.ok, "emptyTrash failed: {result:?}");
     let pinned = get_document_purge_checkpoint(&mut HostStoragePort::new(&host), ONLY).unwrap();
     assert_eq!(
         (shown_folder(&host, "l-only").as_deref(), pinned),
         (Some(CHILD), None),
-        "the document has to stay and to be able to sync again: {result}"
+        "the document has to stay and to be able to sync again: {result:?}"
     );
-    assert_eq!(result["data"]["purgedDocumentCount"], 0);
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(&result)["purgedDocumentCount"],
+        0
+    );
 }
 
 #[test]

@@ -23,10 +23,12 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::sync::tests_live_sync_fixtures::{
-    call_cmd, call_ok, deliver_http_json, find_http_effect,
+use crate::sync::tests_live_sync_fixtures::call_ok;
+use crate::test_host::{
+    NativeCallbackHost, PurgeRpc, assert_proto_err_tag, deliver_http_json_proto,
+    find_send_http_effect, last_remote_workflow_result, parse_workflow_data_json,
+    start_purge_rpc_proto, start_purge_rpc_res_proto,
 };
-use crate::test_host::NativeCallbackHost;
 
 /// A Trash with documents that cannot be deleted, each for two requests, before
 /// others that can. Two of the latter are in every one: `l-only` and `l-shared`.
@@ -97,24 +99,22 @@ impl LargeTrash {
         meanwhile: Option<&Meanwhile<'_>>,
     ) -> (Value, Vec<String>) {
         let (result, ops) = self.result_with(continuation, forbidden, meanwhile);
-        assert_eq!(result["ok"], true, "emptyTrash failed: {result}");
-        (result["data"].clone(), ops)
+        assert!(result.ok, "emptyTrash failed: {result:?}");
+        (parse_workflow_data_json(&result), ops)
     }
 
-    /// Deletes `folder` with `command` while `meanwhile` happens.
+    /// Deletes a folder with `rpc` while `meanwhile` happens.
     pub(crate) fn delete_folder(
         &mut self,
-        command: &str,
-        folder: &str,
+        rpc: &PurgeRpc,
         meanwhile: Option<&Meanwhile<'_>>,
     ) -> (Value, Vec<String>) {
         let mut mock = serving(&self.projs, &self.proof);
         mock.meanwhile = meanwhile;
         let (host, state) = (&self.host, &mut self.state);
-        let folder = json!({ "containerId": folder });
-        let (result, ops) = run_purge(host, state, command, &folder, &mock);
-        assert_eq!(result["ok"], true, "{command} failed: {result}");
-        (result["data"].clone(), ops)
+        let (result, ops) = run_purge(host, state, rpc, &mock);
+        assert!(result.ok, "{rpc:?} failed: {result:?}");
+        (parse_workflow_data_json(&result), ops)
     }
 
     /// Like [`Self::run_with`], for a run that may fail.
@@ -123,7 +123,10 @@ impl LargeTrash {
         continuation: &Value,
         forbidden: Option<&str>,
         meanwhile: Option<&Meanwhile<'_>>,
-    ) -> (Value, Vec<String>) {
+    ) -> (
+        tearleads_proto::engine::v1::RemoteWorkflowResult,
+        Vec<String>,
+    ) {
         let shared_proj = if self.shared_is_linked {
             &self.projs.shared_proj
         } else {
@@ -139,21 +142,20 @@ impl LargeTrash {
             meanwhile,
             ..serving(&self.projs, &self.proof)
         };
-        let mut input = json!({ "trashContainerId": TRASH });
-        if !continuation.is_null() {
-            input["continuation"] = continuation.clone();
-        }
-        let start =
-            call_ok(&self.host, &mut self.state, "emptyTrash", &input)["syncStatus"].clone();
+        let cont =
+            (!continuation.is_null()).then(|| continuation.as_str().expect("string continuation"));
+        let rpc = PurgeRpc::empty_trash_cont(TRASH, cont);
+        let start = start_purge_rpc_proto(&self.host, &mut self.state, &rpc);
         let (mut end, ops) = drive_purge_tape(&self.host, &mut self.state, start, &mock);
-        let result = end["lastWorkflowResult"].clone();
+        let result = last_remote_workflow_result(&end).clone();
         // The sync of what is not sent goes on by itself. Let its request end, as
         // the SDK does before the next run.
         for _ in 0..20 {
-            let Some((request, ..)) = find_http_effect(&end) else {
+            let Some(req) = find_send_http_effect(&end) else {
                 break;
             };
-            end = deliver_http_json(&self.host, &mut self.state, request, 503, &json!({}));
+            let request = req.request_id;
+            end = deliver_http_json_proto(&self.host, &mut self.state, request, 503, &json!({}));
         }
         (result, ops)
     }
@@ -462,41 +464,22 @@ fn a_continuation_is_only_good_for_the_deletion_it_came_from() {
     };
     let folder_without_name = json!({ "rootId": PARENT, "keepRoot": false, "parentId": "" });
     let folder_without_parent = json!({ "rootId": PARENT, "keepRoot": false, "parentId": null });
-    for (command, input) in [
-        (
-            "purgeContainer",
-            json!({ "containerId": TRASH, "continuation": continuation }),
-        ),
-        (
-            "emptyTrash",
-            json!({ "trashContainerId": PARENT, "continuation": continuation }),
-        ),
-        (
-            "emptyTrash",
-            json!({ "trashContainerId": TRASH, "continuation": "{}" }),
-        ),
-        (
-            "emptyTrash",
-            json!({ "trashContainerId": TRASH, "continuation": altered(json!({ "trashId": null })) }),
-        ),
-        (
-            "emptyTrash",
-            json!({ "trashContainerId": TRASH, "continuation": altered(json!({ "folders": [TRASH] })) }),
-        ),
-        (
-            "purgeContainer",
-            json!({ "containerId": PARENT, "continuation": altered(folder_without_parent) }),
-        ),
-        (
-            "purgeContainer",
-            json!({ "containerId": PARENT, "continuation": altered(folder_without_name) }),
-        ),
-        (
-            "emptyTrash",
-            json!({ "trashContainerId": TRASH, "continuation": altered(json!({ "folders": [""] })) }),
-        ),
+    let cont_str = continuation.as_str().unwrap();
+    for rpc in [
+        PurgeRpc::purge_container_cont(TRASH, Some(cont_str)),
+        PurgeRpc::empty_trash_cont(PARENT, Some(cont_str)),
+        PurgeRpc::empty_trash_cont(TRASH, Some("{}")),
+        PurgeRpc::empty_trash_cont(TRASH, Some(&altered(json!({ "trashId": null })))),
+        PurgeRpc::empty_trash_cont(TRASH, Some(&altered(json!({ "folders": [TRASH] })))),
+        PurgeRpc::purge_container_cont(PARENT, Some(&altered(folder_without_parent))),
+        PurgeRpc::purge_container_cont(PARENT, Some(&altered(folder_without_name))),
+        PurgeRpc::empty_trash_cont(TRASH, Some(&altered(json!({ "folders": [""] })))),
     ] {
-        let refused = call_cmd(&trash.host, &mut trash.state, command, &input);
-        assert_eq!(refused["code"], "invalid_input", "{command}: {refused}");
+        let refused = start_purge_rpc_res_proto(&trash.host, &mut trash.state, &rpc).unwrap_err();
+        assert_proto_err_tag(
+            &refused,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "invalid_input",
+        );
     }
 }

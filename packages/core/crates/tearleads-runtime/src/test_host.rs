@@ -14,6 +14,12 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
+pub(crate) use crate::test_host_mutations::{
+    PurgeRpc, decode_send_http_body, delete_container_proto, empty_trash_proto,
+    expect_local_empty_trash, expect_local_purge_ctr, expect_local_purge_doc,
+    purge_container_res_proto, purge_document_proto, start_purge_rpc_proto,
+    start_purge_rpc_res_proto,
+};
 pub(crate) use crate::test_host_proto::{
     SeedFolderNote, apply_session_action_proto, apply_session_edit_proto, apply_session_edit_req,
     assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto, call_proto,

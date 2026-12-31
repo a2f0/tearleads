@@ -84,20 +84,53 @@ fn empty_trash(
     server: &mut Server,
 ) -> (Value, Value) {
     let before = server.urls.len();
-    let input = json!({ "trashContainerId": TRASH });
-    let mut step = call_ok(host, state, "emptyTrash", &input)["syncStatus"].clone();
-    while step["lastWorkflowResult"].is_null() {
-        let (id, _, url, body) = find_http_effect(&step).expect("a request or the result");
-        let (status, answer) = server.answer(&url, &body);
-        step = deliver_http_json(host, state, id, status, &answer);
+    let mut step = crate::test_host::start_purge_rpc_proto(
+        host,
+        state,
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
+    );
+    while step.last_workflow_result.is_none() {
+        let req = crate::test_host::find_send_http_effect(&step)
+            .expect("a request or the result")
+            .clone();
+        let body = crate::test_host::decode_send_http_body(&req);
+        let (status, answer) = server.answer(&req.url, &body);
+        step = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req.request_id,
+            status.into(),
+            &answer,
+        );
     }
-    let result = step["lastWorkflowResult"].clone();
-    assert_eq!(result["ok"], true, "{result}");
-    server.serve_from(host, state, step);
+    let result = crate::test_host::last_remote_workflow_result(&step).clone();
+    assert!(result.ok, "{result:?}");
+    let mut settled = false;
+    for _ in 0..40 {
+        let Some(req) = crate::test_host::find_send_http_effect(&step).cloned() else {
+            settled = true;
+            break;
+        };
+        let body = crate::test_host::decode_send_http_body(&req);
+        let (status, answer) = server.answer(&req.url, &body);
+        step = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req.request_id,
+            status.into(),
+            &answer,
+        );
+    }
+    assert!(
+        settled,
+        "sync did not settle after emptyTrash: {:?}",
+        server.urls
+    );
+    server.serve(host, state);
     let asked = &server.urls[before..];
     let is_about_theirs = |url: &String| url.contains(&server.doc_id);
     assert!(!asked.iter().any(is_about_theirs), "{asked:?}");
-    let data = &result["data"];
+    let data = crate::test_host::parse_workflow_data_json(&result);
     (
         data["purgedDocumentCount"].clone(),
         data["keptDocumentCount"].clone(),
@@ -241,58 +274,67 @@ fn note_in_a_deleted_folder(
     (host, state, server)
 }
 
-/// Deletes for good with `command`, on a server that does all it is asked to. Returns the
+/// Deletes for good with `rpc`, on a server that does all it is asked to. Returns the
 /// result and what the server was asked to change.
 fn delete_for_good(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     server: &mut Server,
-    (command, input): (&str, &Value),
+    rpc: &crate::test_host::PurgeRpc,
 ) -> (Value, Vec<String>) {
     let mut changes = Vec::new();
-    let mut step = call_ok(host, state, command, input)["syncStatus"].clone();
-    while step["lastWorkflowResult"].is_null() {
-        let (id, _, url, body) = find_http_effect(&step).expect("a request or the result");
-        let (status, answer) = if url.ends_with("/purge") {
+    let mut step = crate::test_host::start_purge_rpc_proto(host, state, rpc);
+    while step.last_workflow_result.is_none() {
+        let req = crate::test_host::find_send_http_effect(&step)
+            .expect("a request or the result")
+            .clone();
+        let body = crate::test_host::decode_send_http_body(&req);
+        let (status, answer) = if req.url.ends_with("/purge") {
             (200, purge_proof(&server.document, &server.doc_id, &body))
-        } else if url.ends_with("/delete") {
+        } else if req.url.ends_with("/delete") {
             (200, json!({ "deletedAt": "2026-04-07T00:05:01.000Z" }))
-        } else if url.ends_with("/attachments") {
+        } else if req.url.ends_with("/attachments") {
             (200, json!({ "attachments": [] }))
         } else {
-            server.answer(&url, &body)
+            server.answer(&req.url, &body)
         };
         if ["/purge", "/unlink", "/delete"]
             .iter()
-            .any(|it| url.ends_with(it))
+            .any(|it| req.url.ends_with(it))
         {
-            changes.push(url.rsplit("api.example").next().unwrap().to_owned());
+            changes.push(req.url.rsplit("api.example").next().unwrap().to_owned());
         }
-        step = deliver_http_json(host, state, id, status, &answer);
+        step = crate::test_host::deliver_http_json_proto(
+            host,
+            state,
+            req.request_id,
+            status.into(),
+            &answer,
+        );
     }
-    let result = step["lastWorkflowResult"].clone();
-    assert_eq!(result["ok"], true, "{command}: {changes:?} {result}");
+    let result = crate::test_host::last_remote_workflow_result(&step);
+    assert!(result.ok, "{rpc:?}: {changes:?} {result:?}");
     let reads = server.urls.iter().filter(|url| url.ends_with(OPENED));
-    assert_eq!(reads.count(), 1, "{command}: {:?}", server.urls);
-    (result["data"].clone(), changes)
+    assert_eq!(reads.count(), 1, "{rpc:?}: {:?}", server.urls);
+    (crate::test_host::parse_workflow_data_json(result), changes)
 }
 
 /// The two ways to delete the note `local_id` for good.
-fn ways_to_delete(local_id: &str, doc_id: &str) -> [(&'static str, Value); 2] {
-    let note = json!({ "localId": local_id, "documentId": doc_id });
-    let trash = json!({ "trashContainerId": TRASH });
-    [("emptyTrash", trash), ("purgeDocument", note)]
+fn ways_to_delete(local_id: &str, doc_id: &str) -> [crate::test_host::PurgeRpc; 2] {
+    [
+        crate::test_host::PurgeRpc::empty_trash(TRASH),
+        crate::test_host::PurgeRpc::purge_doc(local_id, Some(doc_id)),
+    ]
 }
 
 /// Deletes a note for good that is held for a stranger's document in `places`. Nothing
 /// is changed on the server, and the note is freed and stays with its notice.
-fn assert_kept_with_its_notice((command, input): (&str, &Value), places: &[&str]) {
+fn assert_kept_with_its_notice(rpc: &crate::test_host::PurgeRpc, places: &[&str]) {
     let doc_id = derive_stable_document_id(LOCAL_ID);
     let (host, mut state, mut server) = note_in_a_deleted_folder(LOCAL_ID, &doc_id, true, places);
-    let way = (command, input);
-    let (data, changes) = delete_for_good(&host, &mut state, &mut server, way);
-    assert_eq!(changes, Vec::<String>::new(), "{command}: {data}");
-    if command == "emptyTrash" {
+    let (data, changes) = delete_for_good(&host, &mut state, &mut server, rpc);
+    assert_eq!(changes, Vec::<String>::new(), "{rpc:?}: {data}");
+    if matches!(rpc, crate::test_host::PurgeRpc::EmptyTrash { .. }) {
         assert_eq!(data["purgedDocumentCount"], 0, "{data}");
         assert_eq!(data["unlinkedDocumentCount"], 0, "{data}");
         assert_eq!(data["keptDocumentCount"], 1, "{data}");
@@ -300,27 +342,29 @@ fn assert_kept_with_its_notice((command, input): (&str, &Value), places: &[&str]
         assert_eq!(data["keptDocumentId"], doc_id, "{data}");
     }
     assert_parked_foreign_doc(&host, LOCAL_ID);
-    assert_eq!(incidents(&host).len(), 1, "{command}");
+    assert_eq!(incidents(&host).len(), 1, "{rpc:?}");
     assert_eq!(
         shown_in(&host).as_deref(),
         places.last().copied(),
-        "{command}"
+        "{rpc:?}"
     );
     let read = crate::test_host::read_document_proto(&host, &mut state, LOCAL_ID).unwrap();
-    assert_eq!(read.text, TEXT, "{command}: {read:?}");
+    assert_eq!(read.text, TEXT, "{rpc:?}: {read:?}");
 }
 
 #[test]
 fn a_note_held_for_a_document_that_a_stranger_signed_in_a_deleted_folder_is_kept() {
-    for (command, input) in ways_to_delete(LOCAL_ID, &derive_stable_document_id(LOCAL_ID)) {
-        assert_kept_with_its_notice((command, &input), &[DELETED]);
+    for rpc in ways_to_delete(LOCAL_ID, &derive_stable_document_id(LOCAL_ID)) {
+        assert_kept_with_its_notice(&rpc, &[DELETED]);
     }
 }
 
 #[test]
 fn a_strangers_document_is_not_taken_out_of_the_trash_when_it_lies_elsewhere_too() {
-    let trash = json!({ "trashContainerId": TRASH });
-    assert_kept_with_its_notice(("emptyTrash", &trash), &[ROOT_ID, TRASH]);
+    assert_kept_with_its_notice(
+        &crate::test_host::PurgeRpc::empty_trash(TRASH),
+        &[ROOT_ID, TRASH],
+    );
 }
 
 #[test]
@@ -328,17 +372,16 @@ fn the_users_own_document_and_one_from_somebody_else_are_deleted_for_good_as_bef
     let own = derive_stable_document_id(LOCAL_ID);
     let shared = "30000000-0000-4000-8000-0000000000d6";
     for (local_id, doc_id, is_theirs) in [(LOCAL_ID, own.as_str(), false), (shared, shared, true)] {
-        for (command, input) in ways_to_delete(local_id, doc_id) {
+        for rpc in ways_to_delete(local_id, doc_id) {
             let (host, mut state, mut server) =
                 note_in_a_deleted_folder(local_id, doc_id, is_theirs, &[DELETED]);
-            let way = (command, &input);
-            let (data, changes) = delete_for_good(&host, &mut state, &mut server, way);
+            let (data, changes) = delete_for_good(&host, &mut state, &mut server, &rpc);
             let purge = format!("/documents/{doc_id}/purge");
-            assert_eq!(changes.first(), Some(&purge), "{command}: {data}");
+            assert_eq!(changes.first(), Some(&purge), "{rpc:?}: {data}");
             let mut storage = HostStoragePort::new(&host);
             let left = get_document_projection(&mut storage, local_id).unwrap();
-            assert!(left.is_none(), "{command}: {left:?}");
-            assert_eq!(incidents(&host), Vec::new(), "{command}");
+            assert!(left.is_none(), "{rpc:?}: {left:?}");
+            assert_eq!(incidents(&host), Vec::new(), "{rpc:?}");
         }
     }
 }

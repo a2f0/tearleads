@@ -94,24 +94,30 @@ fn remote_delete_container_records_tombstone_and_404_maximal_fence() {
         }),
     );
 
-    let res = call_ok(
+    let start = crate::test_host::start_purge_rpc_proto(
         &host,
         &mut state,
-        "deleteContainer",
-        &json!({ "containerId": synced_child, "requiredAncestorId": ROOT_ID }),
+        &crate::test_host::PurgeRpc::delete_container_under(synced_child, ROOT_ID),
     );
-    assert_eq!(res["mode"], "remote");
     // The signature names the folder's place, so that is read first.
-    let (req_id, _, url, body) = find_http_effect(&res["syncStatus"]).expect("folder read");
-    assert!(url.ends_with("/containers/writer-projections/query"));
+    let req = crate::test_host::find_send_http_effect(&start)
+        .expect("folder read")
+        .clone();
+    assert!(req.url.ends_with("/containers/writer-projections/query"));
+    let body = crate::test_host::decode_send_http_body(&req);
     assert_eq!(body["containerIds"], json!([synced_child]));
 
     // 404 container_not_found still deletes locally and records tombstone fence.
     let gone = json!({ "status": 404, "code": "container_not_found", "error": "not found" });
     let gone = failing("containerId", synced_child, &gone);
-    let done = deliver_http_json(&host, &mut state, req_id, 200, &gone);
-    assert_eq!(done["lastWorkflowResult"]["kind"], "containerDeletePurge");
-    assert_eq!(done["lastWorkflowResult"]["ok"], true);
+    let done =
+        crate::test_host::deliver_http_json_proto(&host, &mut state, req.request_id, 200, &gone);
+    let wf = crate::test_host::last_remote_workflow_result(&done);
+    assert_eq!(
+        wf.kind(),
+        tearleads_proto::engine::v1::RemoteWorkflowKind::ContainerDeletePurge
+    );
+    assert!(wf.ok);
     let mut storage = HostStoragePort::new(&host);
     assert!(get_container(&mut storage, synced_child).unwrap().is_none());
     let tomb = get_container_tombstone(&mut storage, synced_child).unwrap();

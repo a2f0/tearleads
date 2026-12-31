@@ -68,7 +68,10 @@ fn a_folder_is_deleted_if_it_is_changed_before_the_answer() {
     let tell = |host: &NativeCallbackHost, state: &mut WasmEngineState, _: &str| {
         tell_of_change(host, state, &held);
     };
-    let (_, ops) = trash.delete_folder("deleteContainer", &held[0], Some(&tell));
+    let (_, ops) = trash.delete_folder(
+        &crate::test_host::PurgeRpc::delete_container(&held[0]),
+        Some(&tell),
+    );
     assert_eq!(ops.len(), 1, "{ops:?}");
     assert!(!trash.has_folder(&held[0]));
 }
