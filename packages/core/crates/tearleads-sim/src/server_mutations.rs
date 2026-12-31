@@ -18,6 +18,9 @@ use crate::server_mutations_proj::{
     build_kek_and_mutation_ack, build_updated_container_projection,
 };
 use crate::server_org_policy_routes::validate_org_metadata_root_grants;
+use crate::server_projections::{
+    ContainerKekAckInput, ContainerMutationRequest, ContainerProjectionUpdate, SimRequestActor,
+};
 use crate::server_types::{SimServer, SimServerContainer};
 use crate::server_verify::{require_container_access_and_head, verify_signed_access_event};
 
@@ -84,13 +87,17 @@ pub(crate) fn handle_mutation_route(
     {
         return Some(handle_container_mutation(
             srv,
-            device_id,
-            authed_user,
-            cid,
-            action,
-            query,
-            &body,
-            now_iso,
+            &ContainerMutationRequest {
+                actor: SimRequestActor {
+                    device_id,
+                    authed_user,
+                },
+                container_id: cid,
+                action,
+                query,
+                req_body: &body,
+                now_iso,
+            },
         ));
     }
     None
@@ -208,17 +215,16 @@ fn derive_created_container_bundle(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let (served_ctr, kek_level, ctr_ack) = build_kek_and_mutation_ack(
-        cid,
+    let (served_ctr, kek_level, ctr_ack) = build_kek_and_mutation_ack(&ContainerKekAckInput {
+        container_id: cid,
         org_id,
-        &full_ctr,
-        ctr_req.get("keyEpoch").unwrap_or(&Value::Null),
-        None,
-        &wraps,
-        &[],
-        now_iso,
-        now_iso,
-    )?;
+        full_bundle: &full_ctr,
+        key_epoch: ctr_req.get("keyEpoch").unwrap_or(&Value::Null),
+        keyring: None,
+        wraps: &wraps,
+        manifest_history: &[],
+        timestamps: (now_iso, now_iso),
+    })?;
     let state = full_ctr.get("state").cloned().unwrap_or(Value::Null);
     Ok((derived.manifest_hash, served_ctr, kek_level, ctr_ack, state))
 }
@@ -279,14 +285,17 @@ fn handle_create_container_with_metadata(
         .to_owned();
     store_created_container(
         srv,
-        &cid,
-        &org_id,
-        parent_id.as_deref(),
-        &meta_doc_id,
-        &manifest_hash,
+        ContainerProjectionUpdate {
+            cid: &cid,
+            org_id: &org_id,
+            parent_id: parent_id.as_deref(),
+            metadata_doc_id: &meta_doc_id,
+            next_hash: &manifest_hash,
+            served: served_ctr,
+            kek_level,
+            prev_proj: None,
+        },
         &key_epoch_id,
-        served_ctr,
-        kek_level,
         &ctr_state,
         now_iso,
     );
@@ -329,31 +338,21 @@ fn handle_create_container_with_metadata(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn store_created_container(
     srv: &mut SimServer,
-    cid: &str,
-    org_id: &str,
-    parent_id: Option<&str>,
-    meta_doc_id: &str,
-    manifest_hash: &str,
+    update: ContainerProjectionUpdate<'_>,
     key_epoch_id: &str,
-    served_ctr: Value,
-    kek_level: Value,
     state: &Value,
     now_iso: &str,
 ) {
-    let projection = build_updated_container_projection(
-        srv,
-        cid,
-        org_id,
-        parent_id,
-        meta_doc_id,
-        manifest_hash,
-        served_ctr,
-        kek_level,
-        None,
+    let (cid, org_id, parent_id, meta_doc_id, manifest_hash) = (
+        update.cid,
+        update.org_id,
+        update.parent_id,
+        update.metadata_doc_id,
+        update.next_hash,
     );
+    let projection = build_updated_container_projection(srv, update);
     srv.containers.insert(
         cid.to_owned(),
         SimServerContainer {

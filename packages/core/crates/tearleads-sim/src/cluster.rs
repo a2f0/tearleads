@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use tearleads_client::ports::{ClockPort, RngPort};
 
-use crate::device::SimDevice;
+use crate::device::{SimDevice, SimDeviceConfig};
 use crate::device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};
 use crate::error::SimError;
 use crate::invariants::{InvariantExpectations, assert_all_invariants, assert_cluster_converged};
@@ -161,16 +161,16 @@ impl SimCluster {
             let dev_clock = base_clock.with_skew(skew);
             let dev_rng = SimRng::new(rng.next_u64());
             let peer_id = 101_u64 + (u64::try_from(idx).unwrap_or(0) * 101);
-            let dev = SimDevice::new(
+            let dev = SimDevice::new(SimDeviceConfig {
                 db_path,
                 db_key,
                 identity,
-                trust.clone(),
+                trust: trust.clone(),
                 peer_id,
-                dev_clock,
-                dev_rng,
-                Arc::clone(&server),
-            )?;
+                clock: dev_clock,
+                rng: dev_rng,
+                server: Arc::clone(&server),
+            })?;
             expectations
                 .unhydrated_devices
                 .insert(dev.device_id.clone());

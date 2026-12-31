@@ -17,7 +17,10 @@ use crate::server_mutations_proj::{
 use crate::server_org_policy_routes::{
     attach_share_read_model_delta, validate_org_metadata_root_grants,
 };
-use crate::server_projections::SimSignedProjection;
+use crate::server_projections::{
+    ContainerKekAckInput, ContainerMutationRequest, ContainerProjectionUpdate,
+    ContainerStateCommit, ContainerTargetAuth, SimRequestActor, SimSignedProjection,
+};
 use crate::server_types::{SimServer, SimServerContainer};
 use crate::server_verify::{
     require_container_access_and_head, require_org_and_manifest_head, verify_signed_access_event,
@@ -33,17 +36,21 @@ const CONTAINER_ACTION_EVENTS: [(&str, &str); 5] = [
 
 /// Handles `POST /containers/:id/{move,share,rekey,revoke,recite}` with signature,
 /// access, staleness, cycle, and carried descendant-rekey enforcement.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn handle_container_mutation(
     srv: &mut SimServer,
-    device_id: &str,
-    authed_user: &str,
-    container_id: &str,
-    action: &str,
-    query: &str,
-    req_body: &Value,
-    now_iso: &str,
+    req: &ContainerMutationRequest<'_>,
 ) -> HttpResponse {
+    let ContainerMutationRequest {
+        actor: SimRequestActor {
+            device_id,
+            authed_user,
+        },
+        container_id,
+        action,
+        query: _,
+        req_body,
+        now_iso,
+    } = *req;
     let Some(event_type) = CONTAINER_ACTION_EVENTS
         .iter()
         .find_map(|(k, v)| (*k == action).then_some(*v))
@@ -121,37 +128,35 @@ pub(crate) fn handle_container_mutation(
     if action != "recite" {
         emit_mutation_hints(
             srv,
-            device_id,
-            authed_user,
-            container_id,
-            action,
+            req,
             event_type,
             prev_parent.as_deref(),
             &descendants,
-            query,
-            req_body,
             &mut ack,
-            now_iso,
         );
     }
     json_response(200, &ack)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_mutation_hints(
     srv: &mut SimServer,
-    device_id: &str,
-    authed_user: &str,
-    container_id: &str,
-    action: &str,
+    req: &ContainerMutationRequest<'_>,
     event_type: &str,
     prev_parent: Option<&str>,
     descendants: &[String],
-    query: &str,
-    req_body: &Value,
     ack: &mut Value,
-    now_iso: &str,
 ) {
+    let ContainerMutationRequest {
+        actor: SimRequestActor {
+            device_id,
+            authed_user,
+        },
+        container_id,
+        action,
+        query,
+        req_body,
+        now_iso,
+    } = *req;
     let new_parent = srv
         .containers
         .get(container_id)
@@ -189,17 +194,21 @@ fn emit_mutation_hints(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_and_authorize_target(
     srv: &mut SimServer,
-    device_id: &str,
-    authed_user: &str,
-    cid: &str,
-    event_org_id: &str,
-    prev_hash: Option<&str>,
-    event_type: &str,
-    body: &Value,
+    auth: &ContainerTargetAuth<'_>,
 ) -> Result<(SimServerContainer, SimSignedProjection), HttpResponse> {
+    let ContainerTargetAuth {
+        actor: SimRequestActor {
+            device_id,
+            authed_user,
+        },
+        cid,
+        event_org_id,
+        prev_hash,
+        event_type,
+        body,
+    } = *auth;
     let Some(existing) = srv.containers.get(cid).cloned() else {
         return Err(json_response(
             404,
@@ -288,13 +297,17 @@ pub(crate) fn apply_container_mutation_entry(
     let cid = verified.object_id.as_str();
     let (existing, prev_proj) = load_and_authorize_target(
         srv,
-        device_id,
-        authed_user,
-        cid,
-        &verified.organization_id,
-        verified.previous_manifest_hash.as_deref(),
-        event_type,
-        body,
+        &ContainerTargetAuth {
+            actor: SimRequestActor {
+                device_id,
+                authed_user,
+            },
+            cid,
+            event_org_id: &verified.organization_id,
+            prev_hash: verified.previous_manifest_hash.as_deref(),
+            event_type,
+            body,
+        },
     )?;
     let prev_bundle = prev_proj
         .bundles
@@ -340,24 +353,28 @@ pub(crate) fn apply_container_mutation_entry(
         &existing,
         &prev_proj,
         &prev_kek,
-        &full_bundle,
-        req_body,
-        event_type,
-        now_iso,
+        &ContainerStateCommit {
+            full_bundle: &full_bundle,
+            req_body,
+            event_type,
+            now_iso,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn commit_updated_container_state(
     srv: &mut SimServer,
     existing: &SimServerContainer,
     prev_proj: &SimSignedProjection,
     prev_kek: &Value,
-    full_bundle: &Value,
-    req_body: &Value,
-    event_type: &str,
-    now_iso: &str,
+    commit: &ContainerStateCommit<'_>,
 ) -> Result<Value, HttpResponse> {
+    let ContainerStateCommit {
+        full_bundle,
+        req_body,
+        event_type,
+        now_iso,
+    } = *commit;
     let cid = existing.id.as_str();
     let is_recite = event_type == "container.recite";
     let key_epoch = req_body
@@ -388,17 +405,16 @@ fn commit_updated_container_state(
         prev_kek,
         event_type == "container.move",
     );
-    let (served, kek_level, mut ack) = build_kek_and_mutation_ack(
-        cid,
-        &existing.organization_id,
+    let (served, kek_level, mut ack) = build_kek_and_mutation_ack(&ContainerKekAckInput {
+        container_id: cid,
+        org_id: &existing.organization_id,
         full_bundle,
         key_epoch,
         keyring,
-        &wraps,
-        &history,
-        "2026-04-01T00:00:00.000Z",
-        now_iso,
-    )?;
+        wraps: &wraps,
+        manifest_history: &history,
+        timestamps: ("2026-04-01T00:00:00.000Z", now_iso),
+    })?;
     if is_recite && let Some(obj) = ack.as_object_mut() {
         obj.remove("containerKek");
     }
@@ -420,14 +436,16 @@ fn commit_updated_container_state(
         .to_owned();
     let next_proj = build_updated_container_projection(
         srv,
-        cid,
-        &existing.organization_id,
-        next_parent.as_deref(),
-        &existing.metadata_document_id,
-        &next_hash,
-        served,
-        kek_level,
-        Some(prev_proj),
+        ContainerProjectionUpdate {
+            cid,
+            org_id: &existing.organization_id,
+            parent_id: next_parent.as_deref(),
+            metadata_doc_id: &existing.metadata_document_id,
+            next_hash: &next_hash,
+            served,
+            kek_level,
+            prev_proj: Some(prev_proj),
+        },
     );
     if let Some(c) = srv.containers.get_mut(cid) {
         c.parent_id = next_parent;

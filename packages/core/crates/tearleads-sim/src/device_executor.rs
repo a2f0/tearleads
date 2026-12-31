@@ -32,13 +32,12 @@ use tearleads_engine::sync::document_push::{
 use tearleads_engine::sync::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
 };
-use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
 
 use crate::device_crypto::{ClusterTrustPlane, DeviceIdentityKeys};
-use crate::device_rebase::apply_peer_refusal_rebase;
+use crate::device_rebase::{PeerRefusalRebaseTarget, apply_peer_refusal_rebase};
 
 /// Real production [`SyncLaneExecutor`] driving document pull/push/rebase
 /// and attachment upload/hydration/detach inside one simulated device.
@@ -130,18 +129,12 @@ impl SimLaneExecutor {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn push_or_pull_document<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        app_kind: &str,
-        local_id: &str,
+        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+        target: &DocumentSyncTarget<'_>,
         frontier: &DocumentPullFrontier,
         current_dek: &Zeroizing<[u8; 32]>,
-        now_iso: &str,
     ) -> Result<Option<DocumentSyncResponseWire>, SyncError>
     where
         S: StoragePort + ?Sized,
@@ -155,13 +148,13 @@ impl SimLaneExecutor {
         let mut rekey_passes = 0_u32;
         loop {
             let push_out = push_queued_document_updates(
-                storage,
-                client,
-                crypto,
-                rng,
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                ports.rng,
                 &DocumentPushRequest {
-                    app_kind,
-                    local_id,
+                    app_kind: target.app_kind,
+                    local_id: target.local_id,
                     organization_id: &self.trust.organization_id,
                     frontier,
                     current_dek: current_dek.clone(),
@@ -174,19 +167,27 @@ impl SimLaneExecutor {
                     content_key_bundle: None,
                     peer_signer_keys: Some(&self.trust.writer_public_keys),
                     rekey_only_pass_count: rekey_passes,
-                    now_iso,
+                    now_iso: target.now_iso,
                 },
             )?;
             match push_out {
                 DocumentPushOutcome::Synced { response, .. } => return Ok(Some(*response)),
                 DocumentPushOutcome::NothingQueued => {
-                    return Ok(Some(pull_document_page(storage, client, frontier)?));
+                    return Ok(Some(pull_document_page(
+                        ports.storage,
+                        ports.client,
+                        frontier,
+                    )?));
                 }
                 DocumentPushOutcome::RekeyedForRetry { settlement, .. } => {
                     self.rekey_retries_run = self.rekey_retries_run.saturating_add(1);
                     rekey_passes = settlement.next_rekey_only_pass_count;
                     if !settlement.should_rearm {
-                        return Ok(Some(pull_document_page(storage, client, frontier)?));
+                        return Ok(Some(pull_document_page(
+                            ports.storage,
+                            ports.client,
+                            frontier,
+                        )?));
                     }
                 }
                 DocumentPushOutcome::PeerRefusal {
@@ -194,18 +195,24 @@ impl SimLaneExecutor {
                     peer_frontiers,
                 } => {
                     if apply_peer_refusal_rebase(
-                        storage,
-                        rng,
+                        ports.storage,
+                        ports.rng,
                         &mut self.peer_id,
-                        app_kind,
-                        local_id,
-                        kind,
-                        &peer_frontiers,
-                        now_iso,
+                        &PeerRefusalRebaseTarget {
+                            app_kind: target.app_kind,
+                            local_id: target.local_id,
+                            kind,
+                            frontiers: &peer_frontiers,
+                            now_iso: target.now_iso,
+                        },
                     )? {
                         self.peer_rebases_run = self.peer_rebases_run.saturating_add(1);
                     } else {
-                        return Ok(Some(pull_document_page(storage, client, frontier)?));
+                        return Ok(Some(pull_document_page(
+                            ports.storage,
+                            ports.client,
+                            frontier,
+                        )?));
                     }
                 }
                 DocumentPushOutcome::AuthoritativeNotFound => return Ok(None),
@@ -230,7 +237,7 @@ where
 {
     fn sync_document(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         let document_id = target.document_id.as_str();
@@ -268,23 +275,15 @@ where
             processed_through_update_id: cursor.clone(),
             pull_cursor: None,
         };
-        let Some(pulled) = (match self.push_or_pull_document(
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            target.app_kind,
-            target.local_id,
-            &frontier,
-            &current_dek,
-            target.now_iso,
-        ) {
-            Ok(v) => v,
-            Err(err) => {
-                self.last_lane_error = Some(err.to_string());
-                return Err(err);
-            }
-        }) else {
+        let Some(pulled) =
+            (match self.push_or_pull_document(&mut ports, &target, &frontier, &current_dek) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.last_lane_error = Some(err.to_string());
+                    return Err(err);
+                }
+            })
+        else {
             return Ok(());
         };
 

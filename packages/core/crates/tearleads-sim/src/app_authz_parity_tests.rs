@@ -44,16 +44,26 @@ pub(crate) fn sign_test_event(
     (signed.event, signed.event_hash)
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct AuthzParityTarget<'a> {
+    pub(crate) bob_author: &'a ContainerMutationAuthor,
+    pub(crate) bob_tok: &'a str,
+    pub(crate) root_id: &'a str,
+    pub(crate) root_hash: &'a str,
+    pub(crate) doc_body: &'a Value,
+}
+
 pub(crate) fn assert_parentless_and_wrong_org_rejected(
     world: &mut AppWorld,
     http: &mut SimHttpPort,
-    bob_author: &ContainerMutationAuthor,
-    bob_tok: &str,
-    root_id: &str,
-    root_hash: &str,
-    doc_body: &Value,
+    target: &AuthzParityTarget<'_>,
 ) -> Result<(), SimError> {
+    let AuthzParityTarget {
+        bob_author,
+        bob_tok,
+        root_id,
+        root_hash,
+        doc_body,
+    } = *target;
     let bob_personal_org = world.device(BOB_LAPTOP)?.user.organization_id.clone();
     let alice_org = bob_author.organization_id.clone();
     let mut sign_and_post = |path: &str,
