@@ -11,9 +11,7 @@ use zeroize::Zeroizing;
 use crate::sync::SyncError;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_push::DocumentPushOutcome;
-use crate::sync::document_stale_heal::{
-    StaleHealPushSpec, fetch_single_document_projection, push_queued_document_updates_with_heal,
-};
+use crate::sync::document_stale_heal::{StaleHealPushSpec, push_queued_document_updates_with_heal};
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::DocumentId;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
@@ -21,9 +19,13 @@ use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use super::SeedError;
 use super::container_metadata::{
     CONTAINER_METADATA_APP_KIND, ContainerDisplayTarget, queue_container_metadata_fields,
-    read_display_from_storage,
 };
-use super::container_metadata_pull::{ContainerMetadataPullTarget, pull_remote_container_metadata};
+use super::container_metadata_pull::{
+    ContainerMetadataPullTarget, pull_remote_container_metadata, read_display_from_storage,
+};
+use super::resilience::{
+    fetch_document_projection_warming_into, warm_projection_signers, with_warmed_signers,
+};
 
 struct QueuedMetadataFlush<'a> {
     pull: ContainerMetadataPullTarget<'a>,
@@ -67,13 +69,23 @@ where
     }
 
     let metadata_doc_id = extract_metadata_document_id(writer_projection, existing.as_ref())?;
-    let doc_projection = fetch_single_document_projection(
+    let mut warmed = None;
+    warm_projection_signers(
+        lane.storage,
+        lane.client,
+        writer_projection,
+        mutation_ctx,
+        &mut warmed,
+    )?;
+    let doc_projection = fetch_document_projection_warming_into(
         lane.storage,
         lane.client,
         lane.held_citations,
         &metadata_doc_id,
         mutation_ctx,
+        &mut warmed,
     )?;
+    let effective_ctx = with_warmed_signers(mutation_ctx, warmed.as_ref());
     let pull_target = ContainerMetadataPullTarget {
         container_id,
         metadata_doc_id: &metadata_doc_id,
@@ -89,13 +101,13 @@ where
                 existing: existing.as_ref(),
                 last_queued,
             },
-            mutation_ctx,
+            &effective_ctx,
             known_keks,
         )?
     } else {
         // No local queued update: pull and verify committed remote metadata first
         // so we preserve any remote rename and never push redundant updates.
-        pull_remote_container_metadata(lane, &pull_target, mutation_ctx, known_keks)?
+        pull_remote_container_metadata(lane, &pull_target, &effective_ctx, known_keks)?
     };
     let need_name = resolved_name.is_none();
     let need_icon = display.icon.is_some() && resolved_icon.is_none();
@@ -116,7 +128,7 @@ where
             &metadata_doc_id,
             doc_projection,
             Some(end_vv),
-            mutation_ctx,
+            &effective_ctx,
             known_keks,
         )?;
     }

@@ -3,21 +3,10 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{get_container, list_child_containers};
-use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
-    upsert_document,
-};
-use tearleads_client::repos::history::{DocumentHistoryCheckpoint, save_history_checkpoint_cas};
-use tearleads_client::repos::{RepoError, run_in_savepoint};
+use tearleads_client::repos::documents::get_document;
 use zeroize::Zeroizing;
 
-use crate::crdt::encode_base64;
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
-use crate::sync::SyncError;
-use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
-use crate::sync::mutations::{
-    ContainerMutationContext, SyncLanePorts, fetch_single_container_projection,
-};
+use crate::sync::mutations::{ContainerMutationContext, SyncLanePorts};
 
 use super::SeedError;
 use super::container_metadata::{
@@ -28,13 +17,16 @@ use super::deterministic::{
     SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
     derive_organization_trash_system_slot, derive_seed_local_id, derive_stable_document_id,
 };
-use super::document_builder::{
-    SeedDocumentBuildInput, build_seeded_document_create_plan, build_seeded_loro_document,
-};
+use super::document_builder::{SeedDocumentBuildInput, build_seeded_loro_document};
 use super::document_online_recovery::{
     FoundingContentCheck, OnlineDocRecoveryTarget, recover_409_online_document,
 };
 use super::documents::SeedDocument;
+use super::resilience::{
+    SeededDocCreateOutcome, SeededDocCreateTarget, create_seeded_document_with_recovery,
+    fetch_container_projection_warming,
+};
+use super::runner_online_docs::{PersistOnlineSeedDoc, persist_online_seeded_document};
 
 pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -61,7 +53,7 @@ pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
 
 /// Target folder metadata for [`ensure_remote_refusal_folder`].
 pub(super) struct RemoteRefusalFolderTarget<'a> {
-    pub(super) parent_projection: &'a Value,
+    pub(super) parent_projection: &'a mut Value,
     pub(super) folder_id: &'a str,
     pub(super) desired_name: &'a str,
     pub(super) allow_moved_on_409: bool,
@@ -73,7 +65,7 @@ pub(super) struct RemoteRefusalFolderTarget<'a> {
 /// unconditionally re-posting `/containers/with-metadata-document`.
 pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
     lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    target: &RemoteRefusalFolderTarget<'_>,
+    target: &mut RemoteRefusalFolderTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SeedError>
@@ -91,13 +83,14 @@ where
             target.desired_name.to_owned()
         };
     if let Some(existing) = get_container(lane.storage, target.folder_id)? {
-        let proj = fetch_single_container_projection(
+        let proj = fetch_container_projection_warming(
             lane.storage,
             lane.client,
             lane.held_citations,
             target.folder_id,
             mutation_ctx,
-        )?;
+        )?
+        .into_value();
         let target_name = existing.display_name.as_deref().unwrap_or(&display_name);
         ensure_container_metadata_committed(
             lane,
@@ -114,7 +107,7 @@ where
     }
     let proj = match create_or_fetch_named_container(
         lane,
-        target.parent_projection.clone(),
+        target.parent_projection,
         &NamedContainerTarget {
             container_id: target.folder_id,
             system_slot: None,
@@ -148,7 +141,7 @@ pub(super) fn projection_leaf_parent_id(projection: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-fn projection_leaf_container_id(projection: &Value) -> Option<&str> {
+pub(super) fn projection_leaf_container_id(projection: &Value) -> Option<&str> {
     projection
         .get("path")
         .and_then(Value::as_array)
@@ -216,57 +209,53 @@ where
         runtime_peer_seed: None,
         strict_validation: true,
     })?;
-    let plan = build_seeded_document_create_plan(
-        lane.crypto,
-        lane.rng,
-        target.container_projection,
-        &document_id,
-        &built,
-        mutation_ctx.author,
-        target.ts,
-    )?;
-    match create_document_on_server(
-        lane.storage,
-        lane.client,
-        &plan.request,
-        &DocumentCreatePlanExpectation {
-            expected_document_id: &plan.document_id,
-            expected_content_key_epoch: 1,
-            expected_bundle_digest: &plan.bundle_digest,
-            expected_event_hash: &plan.event_hash,
-            expected_manifest_hash: &plan.manifest_hash,
-            expected_target_hash: &plan.target_hash,
-            expected_seed_update_id: plan.seed_update_id.as_deref(),
+    let container_id =
+        projection_leaf_container_id(target.container_projection).unwrap_or(target.root_id);
+    match create_seeded_document_with_recovery(
+        lane,
+        container_id,
+        target.container_projection.clone(),
+        &SeededDocCreateTarget {
+            local_id: &local_id,
+            document_id: &document_id,
+            built: &built,
+            timestamp_iso: target.ts,
         },
-        Some(("documents", &local_id, &built.version_vector)),
-    ) {
-        Ok(ack) => {
-            persist_remote_refusal_note(
+        mutation_ctx,
+        known_keks,
+    )? {
+        SeededDocCreateOutcome::Created {
+            ack,
+            container_projection: current_proj,
+        } => {
+            persist_online_seeded_document(
                 lane.storage,
-                &PersistedRefusalNoteMeta {
+                &built,
+                &PersistOnlineSeedDoc {
                     local_id: &local_id,
                     document_id: &ack.id,
                     manifest_hash: &ack.manifest_hash,
                     seed_commit_lsn: ack.seed_commit_lsn.as_deref(),
-                    container_id: projection_leaf_container_id(target.container_projection),
+                    container_id: projection_leaf_container_id(&current_proj),
                     organization_id: mutation_ctx.author.organization_id.as_str(),
-                    ts: target.ts,
+                    revision_prefix: "remote-refusal",
                 },
-                &built,
+                target.ts,
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus(http)) if http.status == 409 => {
+        SeededDocCreateOutcome::AlreadyExists {
+            container_projection: current_proj,
+        } => {
+            let fallback_ctr =
+                projection_leaf_container_id(&current_proj).unwrap_or(target.root_id);
             let _ = recover_409_online_document(
                 lane,
                 &OnlineDocRecoveryTarget {
                     local_id: &local_id,
                     document_id: &document_id,
-                    fallback_container_id: projection_leaf_container_id(
-                        target.container_projection,
-                    )
-                    .unwrap_or(target.root_id),
-                    container_projection: Some(target.container_projection),
+                    fallback_container_id: fallback_ctr,
+                    container_projection: Some(&current_proj),
                     organization_id: mutation_ctx.author.organization_id.as_str(),
                 },
                 &FoundingContentCheck::RefusalNote {
@@ -278,84 +267,6 @@ where
             )?;
             Ok(document_id)
         }
-        Err(SyncError::HttpStatus(http)) if http.status == 410 => Ok(document_id),
-        Err(err) => Err(SeedError::Sync(err)),
+        SeededDocCreateOutcome::Purged { .. } => Ok(document_id),
     }
-}
-
-struct PersistedRefusalNoteMeta<'a> {
-    local_id: &'a str,
-    document_id: &'a str,
-    manifest_hash: &'a str,
-    seed_commit_lsn: Option<&'a str>,
-    container_id: Option<&'a str>,
-    organization_id: &'a str,
-    ts: &'a str,
-}
-
-fn persist_remote_refusal_note<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    meta: &PersistedRefusalNoteMeta<'_>,
-    built: &super::document_builder::BuiltSeedDocument,
-) -> Result<(), SeedError> {
-    let snapshot_b64 = encode_base64(&built.snapshot);
-    run_in_savepoint(storage, "seed_refusal_note_persist", |tx| {
-        upsert_document(
-            tx,
-            &DocumentRecord {
-                app_kind: "documents".to_owned(),
-                local_id: meta.local_id.to_owned(),
-                document_id: Some(meta.document_id.to_owned()),
-                access_epoch: 1,
-                access_state_hash: Some(meta.manifest_hash.to_owned()),
-                effective_access_level: "admin".to_owned(),
-                last_commit_lsn: meta.seed_commit_lsn.map(str::to_owned),
-                pending_base_version: Some(built.version_vector.clone()),
-                pull_continuation: None,
-                peer_salt: None,
-                committed_version: Some(built.version_vector.clone()),
-                recovery_generation: 0,
-                recovery_document_id: None,
-                snapshot_end_version: built.version_vector.clone(),
-                restored_from_backup: false,
-                sync_failure: DocumentSyncFailure::None,
-                updated_at: meta.ts.to_owned(),
-            },
-        )?;
-        let saved = save_history_checkpoint_cas(
-            tx,
-            &DocumentHistoryCheckpoint {
-                app_kind: "documents".to_owned(),
-                local_id: meta.local_id.to_owned(),
-                snapshot: snapshot_b64,
-                end_version_vector: built.version_vector.clone(),
-                revision: format!("remote-refusal-{}", meta.document_id),
-                updated_at: meta.ts.to_owned(),
-            },
-            None,
-        )?;
-        if !saved {
-            return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict persisting remote refusal note {}",
-                meta.local_id
-            )));
-        }
-        if let Some(cid) = meta.container_id {
-            replace_document_container_links(tx, meta.document_id, &[cid], meta.ts)?;
-        }
-        let _ = materialize_document_projections(
-            tx,
-            &built.doc,
-            &DocumentMaterializationInput {
-                local_id: meta.local_id,
-                document_id: Some(meta.document_id),
-                container_id: meta.container_id,
-                organization_id: Some(meta.organization_id),
-                icon: None,
-                updated_at: meta.ts,
-            },
-        )?;
-        Ok(())
-    })?;
-    Ok(())
 }

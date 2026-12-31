@@ -24,7 +24,6 @@ use crate::sync::hex_lower;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     ContainerMutationContext, GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget,
-    fetch_single_container_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::validate_path_segment;
@@ -32,6 +31,7 @@ use crate::sync::validate_path_segment;
 use super::SeedError;
 use super::deterministic::derive_member_recovery_key;
 use super::documents::ContinuityGroupMember;
+use super::resilience::fetch_container_projection_warming;
 use super::roster::{
     MemberRegistrar, RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport,
     admit_member_to_roster,
@@ -417,13 +417,14 @@ where
         known_keks,
     )?;
     if granted {
-        let refreshed = fetch_single_container_projection(
+        let refreshed = fetch_container_projection_warming(
             storage,
             sync_client,
             held,
             folder_id,
             &effective_ctx,
-        )?;
+        )?
+        .into_value();
         *folder_projection = refreshed;
     }
     let _ = container_projections.insert(folder_id.to_owned(), folder_projection.clone());

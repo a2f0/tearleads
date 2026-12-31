@@ -42,6 +42,9 @@ pub(crate) const MAX_STALE_SEED_RETRIES: usize = 6;
 pub(crate) enum UserRefreshGate {
     /// Refresh any named user IDs without requiring a prior match or chain advance.
     Any,
+    /// Refresh only known user IDs (dropping unknown server-named IDs), while
+    /// still running policy/container refresh even if none matched.
+    KnownUsersOptional,
     /// Require at least one named user ID to match a known/wrapped user before
     /// retrying (failing closed on server-invented stranger IDs).
     KnownUserOnly,
@@ -188,6 +191,7 @@ fn classify_409_stale_error(code: Option<&str>, body: Option<&Value>) -> Option<
         }),
         CODE_CARRIED_REKEY_STAGE_STALE => Some(SeedStaleRecovery {
             user_ids: extract_body_user_ids(body),
+            user_gate: UserRefreshGate::KnownUsersOptional,
             ..SeedStaleRecovery::policies(
                 "stale carried rekey stage (409 carried_rekey_stage_stale)".to_owned(),
             )

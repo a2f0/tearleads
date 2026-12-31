@@ -31,18 +31,18 @@ pub(in crate::sync) fn projection_kind(projection: &Value) -> ParsedProjectionKi
 /// manifest `state` object.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Clone, Copy)]
-pub(in crate::sync) struct SignedContainerStateRef<'a> {
-    pub(in crate::sync) container_id: &'a str,
-    pub(in crate::sync) organization_id: &'a str,
-    pub(in crate::sync) parent_id: Option<&'a str>,
-    pub(in crate::sync) metadata_document_id: &'a str,
-    pub(in crate::sync) system_slot: Option<&'a str>,
+pub(crate) struct SignedContainerStateRef<'a> {
+    pub(crate) container_id: &'a str,
+    pub(crate) organization_id: &'a str,
+    pub(crate) parent_id: Option<&'a str>,
+    pub(crate) metadata_document_id: &'a str,
+    pub(crate) system_slot: Option<&'a str>,
 }
 
 /// Parsed signed container identity and direct grants from a verified bundle `state`.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(in crate::sync) struct ParsedSignedContainerState<'a> {
-    pub(in crate::sync) identity: SignedContainerStateRef<'a>,
+pub(crate) struct ParsedSignedContainerState<'a> {
+    pub(crate) identity: SignedContainerStateRef<'a>,
     pub(in crate::sync) direct_grants: Vec<SignedGrantRef<'a>>,
 }
 
@@ -50,7 +50,7 @@ pub(in crate::sync) struct ParsedSignedContainerState<'a> {
 /// and direct grants, returning `None` if `containerId`, `organizationId`, or
 /// `metadataDocumentId` is missing.
 #[inline(never)]
-pub(in crate::sync) fn parse_signed_container_state(
+pub(crate) fn parse_signed_container_state(
     state: &Value,
 ) -> Option<ParsedSignedContainerState<'_>> {
     let text = |field: &str| state.get(field).and_then(Value::as_str);

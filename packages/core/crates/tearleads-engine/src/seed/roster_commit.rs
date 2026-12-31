@@ -20,12 +20,15 @@ use crate::admin::policy_types::{
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
     ContainerMutationContext, ContainerProjectionWire, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget,
-    fetch_single_container_projection, rekey_container, share_container,
+    GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget, rekey_container, share_container,
 };
 use crate::sync::{SyncError, validate_path_segment};
 
 use super::SeedError;
+use super::resilience::{
+    fetch_container_projection_warming_into, normalize_policy_commit_error,
+    warm_projection_signers, with_warmed_signers,
+};
 use super::roster::{
     RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport, admit_member_to_roster,
 };
@@ -88,9 +91,10 @@ where
         "organizationPolicy": signed_org.request_json,
     });
     let resp = match storage {
-        Some(storage) => client.put_json_verified(storage, &path, Some(&body), true)?,
-        None => client.put_json(&path, Some(&body), true)?,
-    };
+        Some(storage) => client.put_json_verified(storage, &path, Some(&body), true),
+        None => client.put_json(&path, Some(&body), true),
+    }
+    .map_err(normalize_policy_commit_error)?;
     ctx.organization_policy.head = signed_org.head;
     ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.projection = admin_projection.to_vec();
@@ -382,17 +386,26 @@ where
         access_level: access.as_str(),
     };
     let mut repaired_kek_ids = StringSet::new();
+    let mut warmed_signers = None;
     for attempt in 0..=MAX_SHARE_STALE_CONFLICTS {
         if projection_already_grants_user(folder_projection, &recipient.user_id, access) {
             return Ok(false);
         }
+        warm_projection_signers(
+            lane.storage,
+            lane.client,
+            folder_projection,
+            &effective_ctx,
+            &mut warmed_signers,
+        )?;
+        let iter_ctx = with_warmed_signers(&effective_ctx, warmed_signers.as_ref());
         match share_container(
             lane,
             folder_id,
             folder_projection.clone(),
             &share_recipient,
             None,
-            &effective_ctx,
+            &iter_ctx,
             known_keks,
         ) {
             Ok(_) => return Ok(true),
@@ -404,28 +417,33 @@ where
                 let stale_proj = if stale_cid == folder_id {
                     folder_projection.clone()
                 } else {
-                    fetch_single_container_projection(
+                    fetch_container_projection_warming_into(
                         lane.storage,
                         lane.client,
                         lane.held_citations,
                         &stale_cid,
                         &effective_ctx,
+                        &mut warmed_signers,
                     )?
+                    .into_value()
                 };
+                let rekey_ctx = with_warmed_signers(&effective_ctx, warmed_signers.as_ref());
                 let _ = rekey_container(
                     lane,
                     ContainerProjectionWire::from_wire(&stale_proj),
                     None,
-                    &effective_ctx,
+                    &rekey_ctx,
                     known_keks,
                 )?;
-                *folder_projection = fetch_single_container_projection(
+                *folder_projection = fetch_container_projection_warming_into(
                     lane.storage,
                     lane.client,
                     lane.held_citations,
                     folder_id,
                     &effective_ctx,
-                )?;
+                    &mut warmed_signers,
+                )?
+                .into_value();
             }
             Err(SyncError::HttpStatus(http))
                 if http.status == 409
@@ -438,13 +456,15 @@ where
                     )
                     && attempt < MAX_SHARE_STALE_CONFLICTS =>
             {
-                *folder_projection = fetch_single_container_projection(
+                *folder_projection = fetch_container_projection_warming_into(
                     lane.storage,
                     lane.client,
                     lane.held_citations,
                     folder_id,
                     &effective_ctx,
-                )?;
+                    &mut warmed_signers,
+                )?
+                .into_value();
             }
             Err(err) => return Err(SeedError::Sync(err)),
         }

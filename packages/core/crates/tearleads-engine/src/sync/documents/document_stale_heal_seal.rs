@@ -221,44 +221,57 @@ pub(in crate::sync) fn seal_and_sign_healed_bundle<
     })
 }
 
-pub(crate) fn fetch_single_document_projection<S, H, K>(
+/// Fetches a single raw document writer projection without verifying signatures.
+pub(crate) fn query_single_document_projection<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    held: &mut HeldProjectionCitations,
+    document_id: &str,
+) -> Result<Value, SyncError> {
+    let ids = vec![document_id.to_owned()];
+    let batch = query_document_writer_projections(storage, client, &ids, held)?;
+    batch
+        .results
+        .into_iter()
+        .find_map(|item| match item {
+            DecodedDocumentProjectionItem::Projection {
+                document_id: did,
+                projection,
+            } if did == document_id => Some(Ok(projection)),
+            DecodedDocumentProjectionItem::Failure {
+                document_id: did,
+                failure,
+            } if did == document_id => Some(Err(failure.into())),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            Err(SyncError::Protocol(format!(
+                "document projection query omitted {document_id}"
+            )))
+        })
+}
+
+pub(crate) fn fetch_single_document_projection<
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
     document_id: &str,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let ids = vec![document_id.to_owned()];
-    let batch = query_document_writer_projections(storage, client, &ids, held)?;
-    for item in batch.results {
-        match item {
-            DecodedDocumentProjectionItem::Projection {
-                document_id: did,
-                projection,
-            } if did == document_id => {
-                ctx.accept_document(
-                    storage,
-                    crate::sync::mutations::DocumentProjectionWire::from_wire(&projection),
-                )?;
-                return Ok(projection);
-            }
-            DecodedDocumentProjectionItem::Failure {
-                document_id: did,
-                failure,
-            } if did == document_id => {
-                return Err(failure.into());
-            }
-            _ => {}
-        }
-    }
-    Err(SyncError::Protocol(format!(
-        "document projection query omitted {document_id}"
-    )))
+) -> Result<Value, SyncError> {
+    let projection = query_single_document_projection(storage, client, held, document_id)?;
+    ctx.accept_document(
+        storage,
+        crate::sync::mutations::DocumentProjectionWire::from_wire(&projection),
+    )?;
+    Ok(projection)
 }
 
 pub(in crate::sync) fn repair_and_refresh_document_projection<

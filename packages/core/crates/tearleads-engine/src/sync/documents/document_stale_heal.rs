@@ -17,10 +17,12 @@ use crate::sync::documents::document_stale_heal_parse::{
     ParsedBundleStaleness, StaleHealWrapPlan, parse_active_bundle, parse_push_projection,
     parse_stale_heal_input,
 };
-pub(crate) use crate::sync::documents::document_stale_heal_seal::fetch_single_document_projection;
 use crate::sync::documents::document_stale_heal_seal::{
     SealHealedBundleSpec, build_refreshed_frontier, repair_and_refresh_document_projection,
     seal_and_sign_healed_bundle, wrap_dek_for_targets,
+};
+pub(crate) use crate::sync::documents::document_stale_heal_seal::{
+    fetch_single_document_projection, query_single_document_projection,
 };
 use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, recover_prior_document_deks, targets_match_verified_heads,

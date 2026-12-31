@@ -108,8 +108,8 @@ where
     )?;
     let sync_refusals_proj = ensure_remote_refusal_folder(
         &mut lane,
-        &RemoteRefusalFolderTarget {
-            parent_projection: &input.root_projection,
+        &mut RemoteRefusalFolderTarget {
+            parent_projection: &mut input.root_projection,
             folder_id: &sync_refusals_folder_id,
             desired_name: SYNC_REFUSALS_FOLDER_NAME,
             allow_moved_on_409: false,
@@ -182,8 +182,8 @@ where
     )?;
     let trashed_folder_proj = ensure_remote_refusal_folder(
         lane,
-        &RemoteRefusalFolderTarget {
-            parent_projection: &input.root_projection,
+        &mut RemoteRefusalFolderTarget {
+            parent_projection: &mut input.root_projection,
             folder_id: &trashed_folder_id,
             desired_name: TRASHED_FOLDER_NAME,
             allow_moved_on_409: true,
@@ -318,6 +318,7 @@ where
         SYNC_REFUSALS_NAMESPACE,
         &format!("{collab_root_id}/folder/readonly-shared"),
     )?;
+    let mut collab_root_proj = collab_root_projection.clone();
     let mut lane = SyncLanePorts::new(
         collab_storage,
         collab_sync_client,
@@ -327,8 +328,8 @@ where
     );
     let mut folder_proj = ensure_remote_refusal_folder(
         &mut lane,
-        &RemoteRefusalFolderTarget {
-            parent_projection: collab_root_projection,
+        &mut RemoteRefusalFolderTarget {
+            parent_projection: &mut collab_root_proj,
             folder_id: &folder_id,
             desired_name: READ_ONLY_SHARED_FOLDER_NAME,
             allow_moved_on_409: false,

@@ -47,6 +47,7 @@ mod refusals_local;
 mod refusals_recovery;
 mod refusals_remote;
 mod refusals_remote_helpers;
+mod resilience;
 mod roster_admins;
 mod roster_commit;
 mod roster_grants;
