@@ -17,9 +17,10 @@ use tearleads_host::keychain::KeychainBackend;
 
 use crate::args::GlobalOptions;
 use crate::cmd_seed_additions::{
-    MemberAdditionsReport, MemberAdditionsScope, apply_online_member_additions,
+    MemberAdditionsReport, MemberAdditionsScope, OwnerAdditionsSession,
+    apply_online_member_additions,
 };
-use crate::cmd_seed_delegated_grants::maybe_apply_delegated_admin_grants;
+use crate::cmd_seed_delegated_grants::{OwnerDelegatedContext, maybe_apply_delegated_admin_grants};
 use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
 use crate::cmd_seed_roster::{
     invoke_seed_online_engine, prepare_roster_state, with_seed_admin_client,
@@ -115,24 +116,42 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 assets: &assets,
                 folders_spec: &folders_spec,
             };
-            run_seed_session_steps(
-                &mut store,
+            let mut runtime = SeedSessionRuntime {
+                store: &mut store,
                 client,
                 rng,
-                &auth.session,
+                account: &mut account,
                 http_factory,
-                &mut account,
-                &params,
+                params: &params,
+                tracer,
+                io: inner_io,
+            };
+            run_seed_session_steps(
+                &mut runtime,
+                &auth.session,
                 &mut asset_source,
                 root_docs_total,
-                tracer,
-                inner_io,
             )
         },
     );
     store.close_now();
     let summary = run_res?;
     report_seed_summary(global, &summary, io)
+}
+
+struct SeedSessionRuntime<'a, 'b, F: HttpPortFactory, I: CliIo> {
+    store: &'a mut tearleads_host::account_store::NativeAccountStore,
+    client: &'a mut tearleads_engine::sync::http::SyncHttpClient<
+        'b,
+        TracingHttpPort<F::Port>,
+        NativeClock,
+    >,
+    rng: &'a mut tearleads_host::clock_rng::NativeRng,
+    account: &'a mut crate::sync_transfer::PersonalAccountContext,
+    http_factory: &'a F,
+    params: &'a SeedSessionParams<'a>,
+    tracer: &'a Tracer,
+    io: &'a mut I,
 }
 
 pub(crate) struct OnlineSeedOutput {
@@ -142,83 +161,52 @@ pub(crate) struct OnlineSeedOutput {
     pub(crate) roster_profile_container_id: Option<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
-    store: &mut tearleads_host::account_store::NativeAccountStore,
-    client: &mut tearleads_engine::sync::http::SyncHttpClient<
-        '_,
-        TracingHttpPort<F::Port>,
-        NativeClock,
-    >,
-    rng: &mut tearleads_host::clock_rng::NativeRng,
+    rt: &mut SeedSessionRuntime<'_, '_, F, I>,
     auth_session: &tearleads_engine::sync::http::SessionContext,
-    http_factory: &F,
-    account: &mut crate::sync_transfer::PersonalAccountContext,
-    params: &SeedSessionParams<'_>,
     asset_source: &mut FsSeedAssetSource,
     root_docs_total: usize,
-    tracer: &Tracer,
-    inner_io: &mut I,
 ) -> Result<SeedRunSummary, CliError> {
-    let mut online = execute_online_seed(
-        store,
-        client,
-        rng,
-        auth_session,
-        http_factory,
-        account,
-        params,
-        asset_source,
-        tracer,
-        inner_io,
-    )?;
-    if params.roster {
-        let org_id = account.author.organization_id.clone();
+    let mut online = execute_online_seed(rt, auth_session, asset_source)?;
+    if rt.params.roster {
+        let org_id = rt.account.author.organization_id.clone();
         sync_principal_and_unwrap(
-            &mut account.sync,
-            store.db_mut(),
-            client,
+            &mut rt.account.sync,
+            rt.store.db_mut(),
+            rt.client,
             &org_id,
             "organization",
             &org_id,
-            params.now_iso,
+            rt.params.now_iso,
         )?;
     }
     let v9 = apply_online_v9_enhancements(
-        store,
-        client,
-        rng,
-        account,
+        rt.store,
+        rt.client,
+        rt.rng,
+        rt.account,
         &online.report,
-        http_factory,
-        &params.as_v9(),
+        rt.http_factory,
+        &rt.params.as_v9(),
         asset_source,
-        tracer,
-        inner_io,
+        rt.tracer,
+        rt.io,
     )?;
-    if params.roster {
+    if rt.params.roster {
         maybe_apply_delegated_admin_grants(
-            store,
-            client,
-            account,
+            &mut OwnerDelegatedContext {
+                store: rt.store,
+                client: rt.client,
+                account: rt.account,
+            },
             &mut online,
-            http_factory,
-            params,
-            tracer,
-            inner_io,
+            rt.http_factory,
+            rt.params,
+            rt.tracer,
+            rt.io,
         )?;
     }
-    let additions = maybe_apply_member_additions(
-        store,
-        client,
-        rng,
-        account,
-        &online.report,
-        http_factory,
-        params,
-        tracer,
-        inner_io,
-    )?;
+    let additions = maybe_apply_member_additions(rt, &online.report)?;
     Ok(SeedRunSummary {
         report: online.report,
         v9,
@@ -255,23 +243,14 @@ impl<'a> SeedSessionParams<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
-    store: &mut tearleads_host::account_store::NativeAccountStore,
-    client: &mut tearleads_engine::sync::http::SyncHttpClient<
-        '_,
-        TracingHttpPort<F::Port>,
-        NativeClock,
-    >,
-    rng: &mut tearleads_host::clock_rng::NativeRng,
+    rt: &mut SeedSessionRuntime<'_, '_, F, I>,
     auth_session: &tearleads_engine::sync::http::SessionContext,
-    http_factory: &F,
-    account: &mut crate::sync_transfer::PersonalAccountContext,
-    params: &SeedSessionParams<'_>,
     asset_source: &mut FsSeedAssetSource,
-    tracer: &Tracer,
-    inner_io: &mut I,
 ) -> Result<OnlineSeedOutput, CliError> {
+    let params = rt.params;
+    let tracer = rt.tracer;
+    let http_factory = rt.http_factory;
     with_seed_admin_client(
         http_factory,
         params.api_origin,
@@ -284,7 +263,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
             );
             let owner_enc_pub_b64 =
                 encode_canonical_base64(&params.derived.keys.encapsulation_public_key);
-            let mut state = (store, client, account);
+            let mut state = (&mut *rt.store, &mut *rt.client, &mut *rt.account);
             retry_on_stale_user(
                 &mut state,
                 |(store, client, account)| {
@@ -332,7 +311,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
                         client,
                         admin_client,
                         NativeClock,
-                        rng,
+                        rt.rng,
                         asset_source,
                         &mut held_citations,
                         online_input,
@@ -341,7 +320,7 @@ fn execute_online_seed<F: HttpPortFactory, I: CliIo>(
                         params,
                         http_factory,
                         tracer,
-                        inner_io,
+                        rt.io,
                     );
                     drop(trust_scope);
                     account.sync.held_citations = held_citations;
@@ -411,22 +390,11 @@ fn build_online_seed_input<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
-    store: &mut tearleads_host::account_store::NativeAccountStore,
-    client: &mut tearleads_engine::sync::http::SyncHttpClient<
-        '_,
-        TracingHttpPort<F::Port>,
-        NativeClock,
-    >,
-    rng: &mut tearleads_host::clock_rng::NativeRng,
-    account: &mut crate::sync_transfer::PersonalAccountContext,
+    rt: &mut SeedSessionRuntime<'_, '_, F, I>,
     report: &SeedContinuityOnlineReport,
-    http_factory: &F,
-    params: &SeedSessionParams<'_>,
-    tracer: &Tracer,
-    inner_io: &mut I,
 ) -> Result<MemberAdditionsReport, CliError> {
+    let params = rt.params;
     if !params.roster {
         return Ok(MemberAdditionsReport::default());
     }
@@ -451,10 +419,10 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
     let scope = MemberAdditionsScope {
         target: params.target,
         api_origin: params.api_origin,
-        owner_user_id: &account.author.signer_user_id,
+        owner_user_id: &rt.account.author.signer_user_id,
         owner_signing_fp: &params.derived.signing_fingerprint,
-        owner_org_id: &account.author.organization_id,
-        owner_root_id: &account.root_id,
+        owner_org_id: &rt.account.author.organization_id,
+        owner_root_id: &rt.account.root_id,
         owner_signing_sk: &params.derived.keys.signing_secret_key,
         dataset_sha256: &params.assets.dataset_sha256,
         reference_date: params.reference_date,
@@ -462,19 +430,22 @@ fn maybe_apply_member_additions<F: HttpPortFactory, I: CliIo>(
         member_user_ids_by_contact_id: &member_user_ids_by_contact_id,
         admin_user_ids: &admin_user_ids,
     };
-    tracer.span("apply member additions", || {
+    let mut owner = OwnerAdditionsSession {
+        store: rt.store,
+        client: rt.client,
+        rng: rt.rng,
+        sync: &mut rt.account.sync,
+        own_peer_id: rt.account.own_peer_id,
+    };
+    rt.tracer.span("apply member additions", || {
         apply_online_member_additions(
-            store,
-            client,
-            rng,
-            &mut account.sync,
-            account.own_peer_id,
-            http_factory,
+            &mut owner,
+            rt.http_factory,
             &scope,
             params.folders_spec,
             params.now_iso,
-            tracer,
-            inner_io,
+            rt.tracer,
+            rt.io,
         )
     })
 }

@@ -17,7 +17,6 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::mutations::ContainerMutationAuthor;
 use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use tearleads_host::account_store::NativeAccountStore;
@@ -26,7 +25,7 @@ use tearleads_host::targets::TargetName;
 use zeroize::Zeroizing;
 
 use crate::cmd_seed_additions::PendingMemberTask;
-use crate::cmd_seed_additions_doc::apply_one_member_task;
+use crate::cmd_seed_additions_doc::{MemberSyncSession, apply_one_member_task};
 use crate::io_ctx::derive_identity_from_phrase;
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_lanes_tests::{QueueHttp, make_authed_client, make_session_for_fixture};
@@ -129,18 +128,13 @@ fn apply_one_member_task_returns_false_without_queuing_on_purged_document() {
         text: "Should not be queued".to_owned(),
     };
 
-    let applied = apply_one_member_task(
-        &mut session,
-        &mut store,
-        &mut client,
-        PureRustBulkCrypto,
-        &mut rng,
-        USER_ID,
-        &derived,
-        &task,
-        NOW,
-    )
-    .unwrap();
+    let mut member = MemberSyncSession {
+        session: &mut session,
+        store: &mut store,
+        client: &mut client,
+        rng: &mut rng,
+    };
+    let applied = apply_one_member_task(&mut member, USER_ID, &derived, &task, NOW).unwrap();
     assert!(!applied, "purged document must return Ok(false)");
     assert!(http.seen.is_empty(), "checkpoint must avoid HTTP requests");
     assert!(

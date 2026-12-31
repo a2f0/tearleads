@@ -21,8 +21,8 @@ use tearleads_host::clock_rng::NativeClock;
 use tearleads_host::targets::TargetName;
 
 use crate::cmd_seed_additions_doc::{
-    apply_one_member_task, collect_folder_calendar_additions, collect_folder_file_additions,
-    load_owner_doc_in_folder, refresh_owner_collaborative_docs,
+    MemberSyncSession, apply_one_member_task, collect_folder_calendar_additions,
+    collect_folder_file_additions, load_owner_doc_in_folder, refresh_owner_collaborative_docs,
 };
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
@@ -106,9 +106,35 @@ impl OrderedAuthorTasks {
     }
 }
 
+/// Owner sync session ports used to refresh collaborative docs before collecting member tasks.
+pub(crate) struct OwnerAdditionsSession<
+    'a,
+    'b,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    pub(crate) store: &'a mut NativeAccountStore,
+    pub(crate) client: &'a mut SyncHttpClient<'b, H, K>,
+    pub(crate) rng: &'a mut R,
+    pub(crate) sync: &'a mut CliSyncSession,
+    pub(crate) own_peer_id: PeerID,
+}
+
+/// Shared collector state while recursively scanning seeded folders for pending member additions.
+pub(crate) struct AdditionsCollector<'a> {
+    pub(crate) own_peer_id: PeerID,
+    pub(crate) owner_root_id: &'a str,
+    pub(crate) owner_signing_sk: &'a [u8],
+    pub(crate) dataset_sha256: &'a str,
+    pub(crate) reference_date: &'a str,
+    pub(crate) resolve_assignee: &'a dyn Fn(&str) -> Option<String>,
+    pub(crate) out: &'a mut OrderedAuthorTasks,
+    pub(crate) moved_docs: &'a mut usize,
+}
+
 /// Applies any missing collaborative member note/file additions on shared
 /// Continuity folders, signing in once per author with an ephemeral store.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_online_member_additions<
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
@@ -116,11 +142,7 @@ pub(crate) fn apply_online_member_additions<
     F: HttpPortFactory,
     I: CliIo,
 >(
-    store: &mut NativeAccountStore,
-    owner_client: &mut SyncHttpClient<'_, H, K>,
-    owner_rng: &mut R,
-    owner_sync: &mut CliSyncSession,
-    own_peer_id: PeerID,
+    owner: &mut OwnerAdditionsSession<'_, '_, H, K, R>,
     http_factory: &F,
     scope: &MemberAdditionsScope<'_>,
     folders: &[ContinuityFolder],
@@ -130,7 +152,7 @@ pub(crate) fn apply_online_member_additions<
 ) -> Result<MemberAdditionsReport, CliError> {
     let mut targets: BTreeMap<String, (String, String)> = BTreeMap::new();
     collect_collaborative_doc_targets(
-        store.db_mut(),
+        owner.store.db_mut(),
         scope.owner_root_id,
         scope.owner_root_id,
         scope.owner_signing_sk,
@@ -144,15 +166,7 @@ pub(crate) fn apply_online_member_additions<
             targets.len()
         ));
     }
-    refresh_owner_collaborative_docs(
-        store,
-        owner_client,
-        owner_rng,
-        owner_sync,
-        &targets,
-        now_iso,
-        tracer,
-    )?;
+    refresh_owner_collaborative_docs(owner, &targets, now_iso, tracer)?;
 
     let mut tasks_by_author = OrderedAuthorTasks::default();
     let mut moved_docs = 0_usize;
@@ -163,18 +177,21 @@ pub(crate) fn apply_online_member_additions<
             scope.member_user_ids_by_contact_id.get(contact_id).cloned()
         }
     };
+    let mut collector = AdditionsCollector {
+        own_peer_id: owner.own_peer_id,
+        owner_root_id: scope.owner_root_id,
+        owner_signing_sk: scope.owner_signing_sk,
+        dataset_sha256: scope.dataset_sha256,
+        reference_date: scope.reference_date,
+        resolve_assignee: &resolve_assignee,
+        out: &mut tasks_by_author,
+        moved_docs: &mut moved_docs,
+    };
     collect_pending_additions(
-        store.db_mut(),
-        own_peer_id,
+        owner.store.db_mut(),
         scope.owner_root_id,
-        scope.owner_root_id,
-        scope.owner_signing_sk,
-        scope.dataset_sha256,
-        scope.reference_date,
-        &resolve_assignee,
         folders,
-        &mut tasks_by_author,
-        &mut moved_docs,
+        &mut collector,
     )?;
     if tasks_by_author.is_empty() {
         return Ok(MemberAdditionsReport {
@@ -277,22 +294,14 @@ fn folder_is_in_expected_parent<S: StoragePort + ?Sized>(
     Ok(folder_row.parent_id.as_deref() == Some(expected_parent_id))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
     owner_db: &mut S,
-    own_peer_id: PeerID,
-    owner_root_id: &str,
     parent_id: &str,
-    owner_signing_sk: &[u8],
-    dataset_sha256: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     folders: &[ContinuityFolder],
-    out: &mut OrderedAuthorTasks,
-    moved_docs: &mut usize,
+    collector: &mut AdditionsCollector<'_>,
 ) -> Result<(), CliError> {
     for folder in folders {
-        let folder_id = seed_folder_id(owner_signing_sk, parent_id, &folder.name)?;
+        let folder_id = seed_folder_id(collector.owner_signing_sk, parent_id, &folder.name)?;
         if !folder_is_in_expected_parent(owner_db, &folder_id, parent_id)? {
             continue;
         }
@@ -301,19 +310,19 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
                 continue;
             }
             let local_id = seed_local_id(
-                owner_signing_sk,
-                owner_root_id,
-                dataset_sha256,
+                collector.owner_signing_sk,
+                collector.owner_root_id,
+                collector.dataset_sha256,
                 &note.document.key,
             )?;
             let doc_id = derive_stable_document_id(&local_id);
             let Some(doc) = load_owner_doc_in_folder(
                 owner_db,
-                own_peer_id,
+                collector.own_peer_id,
                 &local_id,
                 &doc_id,
                 &folder_id,
-                moved_docs,
+                collector.moved_docs,
             )?
             else {
                 continue;
@@ -321,7 +330,7 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
             let current_text = read_document_text(&doc);
             for add in &note.additions {
                 if append_note_addition(&current_text, &add.text).is_some() {
-                    out.push(
+                    collector.out.push(
                         &add.author,
                         PendingMemberTask::Note {
                             local_id: local_id.clone(),
@@ -332,43 +341,9 @@ pub(crate) fn collect_pending_additions<S: StoragePort + ?Sized>(
                 }
             }
         }
-        collect_folder_file_additions(
-            owner_db,
-            own_peer_id,
-            owner_root_id,
-            &folder_id,
-            owner_signing_sk,
-            dataset_sha256,
-            reference_date,
-            resolve_assignee,
-            &folder.files,
-            out,
-            moved_docs,
-        )?;
-        collect_folder_calendar_additions(
-            owner_db,
-            own_peer_id,
-            owner_root_id,
-            &folder_id,
-            owner_signing_sk,
-            dataset_sha256,
-            &folder.calendars,
-            out,
-            moved_docs,
-        )?;
-        collect_pending_additions(
-            owner_db,
-            own_peer_id,
-            owner_root_id,
-            &folder_id,
-            owner_signing_sk,
-            dataset_sha256,
-            reference_date,
-            resolve_assignee,
-            &folder.folders,
-            out,
-            moved_docs,
-        )?;
+        collect_folder_file_additions(owner_db, &folder_id, &folder.files, collector)?;
+        collect_folder_calendar_additions(owner_db, &folder_id, &folder.calendars, collector)?;
+        collect_pending_additions(owner_db, &folder_id, &folder.folders, collector)?;
     }
     Ok(())
 }
@@ -446,13 +421,15 @@ fn run_member_tasks<F: HttpPortFactory, I: CliIo>(
                 }
                 let mut notes_done = 0_usize;
                 let mut files_done = 0_usize;
+                let mut member_sync = MemberSyncSession {
+                    session: &mut session,
+                    store: &mut store,
+                    client,
+                    rng,
+                };
                 for task in tasks {
                     let applied = apply_one_member_task(
-                        &mut session,
-                        &mut store,
-                        client,
-                        crypto,
-                        rng,
+                        &mut member_sync,
                         &auth.session.user_id,
                         derived,
                         task,

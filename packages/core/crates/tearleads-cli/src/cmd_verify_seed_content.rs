@@ -23,46 +23,53 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::cmd_verify_seed::{DOCUMENTS_APP_KIND, ExpectedFixture, VerifyRun};
 use crate::error::CliError;
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) struct PulledFixtureVerification<'a> {
+    pub(crate) document_id: &'a str,
+    pub(crate) stored_local_id: &'a str,
+    pub(crate) placement_head: &'a str,
+    pub(crate) projection: &'a Value,
+    pub(crate) doc_auth: &'a DocumentWriteAuthorizationEvidence,
+    pub(crate) fixture: &'a ExpectedFixture,
+}
+
 pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     run: &mut VerifyRun<'_>,
     client: &mut SyncHttpClient<'_, H, K>,
-    document_id: &str,
-    stored_local_id: &str,
-    placement_head: &str,
-    projection: &Value,
-    doc_auth: &DocumentWriteAuthorizationEvidence,
-    fixture: &ExpectedFixture,
+    target: &PulledFixtureVerification<'_>,
 ) -> Result<(usize, u64), CliError> {
     let crypto = PureRustBulkCrypto;
-    let stored_doc = get_document(run.store.db_mut(), DOCUMENTS_APP_KIND, stored_local_id)?;
+    let stored_doc = get_document(
+        run.store.db_mut(),
+        DOCUMENTS_APP_KIND,
+        target.stored_local_id,
+    )?;
     let doc = stored_doc.as_ref();
     check_synced_placement(
-        &fixture.document.key,
-        document_id,
-        placement_head,
+        &target.fixture.document.key,
+        target.document_id,
+        target.placement_head,
         doc.and_then(|d| d.document_id.as_deref()),
         doc.and_then(|d| d.access_state_hash.as_deref()),
     )?;
     let recon = reconstruct_document_from_storage(
         run.store.db_mut(),
         DOCUMENTS_APP_KIND,
-        stored_local_id,
+        target.stored_local_id,
         run.account.own_peer_id,
     )?;
     if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
         return Err(CliError::Seed(SeedError::VerificationFailed(format!(
             "Missing stored content: {}",
-            fixture.document.key
+            target.fixture.document.key
         ))));
     }
     let prepared = prepare_continuity_attachments(
-        &fixture.local_id,
-        &fixture.document,
+        &target.fixture.local_id,
+        &target.fixture.document,
         &run.assets.manifest_entries,
         run.asset_source,
     )?;
-    let doc_with_avatar = with_continuity_avatar(&fixture.document, &prepared);
+    let doc_with_avatar = with_continuity_avatar(&target.fixture.document, &prepared);
     let expected_seed_tag = continuity_seed_tag(&doc_with_avatar, &prepared);
     check_document_content_with_seed_tag(
         &doc_with_avatar,
@@ -71,7 +78,7 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         &recon.doc,
         &run.account.author.signer_user_id,
     )?;
-    let attachments_to_verify: Vec<_> = if fixture.document.key == OWNER_SEED_DOCUMENT_KEY {
+    let attachments_to_verify: Vec<_> = if target.fixture.document.key == OWNER_SEED_DOCUMENT_KEY {
         let live_slots: tearleads_core::canonical::StringSet =
             list_document_attachments(&recon.doc)
                 .into_iter()
@@ -111,18 +118,18 @@ pub(crate) fn verify_pulled_fixture_content<H: HttpPort + ?Sized, K: ClockPort +
         .signers_for_org(Some(&run.account.author.organization_id));
     let (db, blobs) = run.store.split_mut();
     let executor = &run.account.sync.executor;
-    let doc_head = VerifiedDocumentHeadRef::from_verified(projection);
+    let doc_head = VerifiedDocumentHeadRef::from_verified(target.projection);
     let verified_bytes = verify_document_attachments_online_with_resolver(
         db,
         blobs,
         client,
         &crypto,
-        stored_local_id,
-        document_id,
+        target.stored_local_id,
+        target.document_id,
         &run.account.author.organization_id,
-        &fixture.document.key,
+        &target.fixture.document.key,
         &attachments_to_verify,
-        doc_auth,
+        target.doc_auth,
         |manifest_hash| executor.attachment_document_authorization(doc_head, manifest_hash),
         signers.as_ref(),
         &keks_flat,

@@ -24,7 +24,7 @@ use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
 
 use crate::cmd_seed::{OnlineSeedOutput, SeedSessionParams};
-use crate::cmd_seed_delegated_session::execute_co_admin_session;
+use crate::cmd_seed_delegated_session::{CoAdminSessionInput, execute_co_admin_session};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::CliSyncSession;
@@ -69,19 +69,30 @@ pub(crate) struct PendingDelegatedGrant {
     pub(crate) grant: SeedFolderGrant,
 }
 
+/// Owner sync context passed into [`maybe_apply_delegated_admin_grants`].
+pub(crate) struct OwnerDelegatedContext<'a, 'b, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
+    pub(crate) store: &'a mut NativeAccountStore,
+    pub(crate) client: &'a mut SyncHttpClient<'b, H, K>,
+    pub(crate) account: &'a mut PersonalAccountContext,
+}
+
+/// Co-admin identity coordinates for delegated session bootstrap and signing.
+#[derive(Clone, Copy)]
+pub(crate) struct CoAdminIdentity<'a> {
+    pub(crate) derived: &'a DerivedIdentity,
+    pub(crate) user_id: &'a str,
+}
+
 /// Runs co-admin delegated grants when `--roster` is enabled, updates `online.report`
 /// totals, and refreshes the owner's sync session with co-admin signer chains
 /// and updated organization/group policies.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn maybe_apply_delegated_admin_grants<
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     F: HttpPortFactory,
     I: CliIo,
 >(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    account: &mut PersonalAccountContext,
+    owner: &mut OwnerDelegatedContext<'_, '_, H, K>,
     online: &mut OnlineSeedOutput,
     http_factory: &F,
     params: &SeedSessionParams<'_>,
@@ -99,9 +110,9 @@ pub(crate) fn maybe_apply_delegated_admin_grants<
         target: params.target,
         api_origin: params.api_origin,
         owner: DelegatedOwnerRef {
-            user_id: &account.author.signer_user_id,
+            user_id: &owner.account.author.signer_user_id,
             signing_fp: &params.derived.signing_fingerprint,
-            org_id: &account.author.organization_id,
+            org_id: &owner.account.author.organization_id,
             signing_sk: &params.derived.keys.signing_secret_key,
         },
         org_metadata_container_id: meta_cid,
@@ -124,12 +135,12 @@ pub(crate) fn maybe_apply_delegated_admin_grants<
     online.report.grants_created += delegated.group_grants;
     online.report.user_grants_created += delegated.user_grants;
     if delegated.group_grants > 0 || delegated.user_grants > 0 {
-        let org_id = account.author.organization_id.clone();
+        let org_id = owner.account.author.organization_id.clone();
         for admin_cid in &params.assets.spec.admins {
             if let Some(member) = roster.registered_members.get(admin_cid) {
-                account.sync.ensure_user_chain_resolved(
-                    store.db_mut(),
-                    client,
+                owner.account.sync.ensure_user_chain_resolved(
+                    owner.store.db_mut(),
+                    owner.client,
                     &org_id,
                     &member.user_id,
                     params.now_iso,
@@ -137,9 +148,9 @@ pub(crate) fn maybe_apply_delegated_admin_grants<
             }
         }
         sync_principal_and_unwrap(
-            &mut account.sync,
-            store.db_mut(),
-            client,
+            &mut owner.account.sync,
+            owner.store.db_mut(),
+            owner.client,
             &org_id,
             "organization",
             &org_id,
@@ -292,14 +303,16 @@ fn run_co_admin_delegated_grants<F: HttpPortFactory, I: CliIo>(
             let run_res = execute_co_admin_session(
                 &mut store,
                 client,
-                auth,
                 rng,
                 http_factory,
-                scope,
-                admin_derived,
-                tasks,
-                now_iso,
-                tracer,
+                &CoAdminSessionInput {
+                    auth,
+                    scope,
+                    admin_derived,
+                    tasks,
+                    now_iso,
+                    tracer,
+                },
             );
             store.close_now();
             run_res
@@ -307,17 +320,15 @@ fn run_co_admin_delegated_grants<F: HttpPortFactory, I: CliIo>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut NativeRng,
-    crypto: PureRustBulkCrypto,
     scope: &DelegatedGrantsScope<'_>,
-    admin_derived: &DerivedIdentity,
-    admin_user_id: &str,
+    admin: CoAdminIdentity<'_>,
     now_iso: &str,
 ) -> Result<CliSyncSession, CliError> {
+    let crypto = PureRustBulkCrypto;
     let mut peer_seed = [0_u8; 32];
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| CliError::Runtime(e.to_string()))?;
@@ -326,8 +337,8 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
         store.db_mut(),
         client,
         &crypto,
-        admin_derived,
-        admin_user_id,
+        admin.derived,
+        admin.user_id,
         org_id,
         derive_peer_id(&peer_seed),
         now_iso,
