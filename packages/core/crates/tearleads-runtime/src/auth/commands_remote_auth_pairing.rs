@@ -8,9 +8,10 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::device_pairing::{
-    DevicePairingPollOutcome, InitiatorPairingSession, InitiatorPairingState,
-    approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
-    poll_device_pairing, require_stored_device_unknown, start_device_pairing,
+    ApproveDevicePairingInput, DevicePairingPollOutcome, InitiatorPairingSession,
+    InitiatorPairingState, approve_device_pairing, cancel_device_pairing, finish_device_pairing,
+    inspect_device_pairing, poll_device_pairing, require_stored_device_unknown,
+    start_device_pairing,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{SyncError, hex_lower};
@@ -20,7 +21,7 @@ use crate::auth::commands_remote_auth_login::{
     AuthRuntimeScratch, AuthSessionTransition, build_auth_options,
 };
 use crate::auth::commands_remote_auth_pairing_handoff::encode_approved_pairing_handoff;
-use crate::auth::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
+use crate::auth::commands_remote_auth_parse::{ApproveDevicePairingSpec, AuthWorkflowSpec};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::sync::sync_stored_device::DeviceChangeSigner;
 
@@ -78,17 +79,9 @@ pub(crate) fn execute_device_pairing<H: EngineHostCallbacks>(
         AuthWorkflowSpec::InspectDevicePairing { pairing_token } => {
             exec_inspect_pairing(ctx, scratch, pairing_token.as_str())
         }
-        AuthWorkflowSpec::ApproveDevicePairing(approve) => exec_approve_pairing(
-            &api_origin,
-            ctx,
-            scratch,
-            &approve.pairing_id,
-            &approve.user_id,
-            &approve.root_signing_public_key,
-            &approve.root_recovery_public_key,
-            &approve.actor,
-            approve.label.as_deref(),
-        ),
+        AuthWorkflowSpec::ApproveDevicePairing(approve) => {
+            exec_approve_pairing(&api_origin, ctx, scratch, approve)
+        }
         _ => Err(SyncError::Protocol(
             "unexpected auth workflow variant in device pairing handler".to_owned(),
         )),
@@ -318,42 +311,40 @@ fn exec_inspect_pairing<H: EngineHostCallbacks>(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn exec_approve_pairing<H: EngineHostCallbacks>(
     api_origin: &str,
     ctx: &mut AuthExecCtx<'_, '_, '_, '_, H>,
     scratch: &mut AuthRuntimeScratch,
-    pairing_id: &str,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    actor: &OwnedDeviceActor,
-    label: Option<&str>,
+    approve: &ApproveDevicePairingSpec,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let candidate = scratch
         .inspected_pairings
-        .get(pairing_id)
+        .get(&approve.pairing_id)
         .cloned()
         .ok_or_else(|| {
             SyncError::Protocol(format!(
-                "no inspected pairing candidate '{pairing_id}'; call inspectDevicePairing first"
+                "no inspected pairing candidate '{}'; call inspectDevicePairing first",
+                approve.pairing_id
             ))
         })?;
-    let signer = DeviceChangeSigner::pick(ctx.storage, api_origin, user_id, actor)?;
+    let signer =
+        DeviceChangeSigner::pick(ctx.storage, api_origin, &approve.user_id, &approve.actor)?;
     let outcome = approve_device_pairing(
         ctx.storage,
         ctx.client,
         &PureRustBulkCrypto,
         ctx.rng,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        signer.actor(),
-        &candidate,
-        label,
-        ctx.now_iso,
+        &ApproveDevicePairingInput {
+            user_id: &approve.user_id,
+            root_signing_public_key: &approve.root_signing_public_key,
+            root_recovery_public_key: &approve.root_recovery_public_key,
+            actor: signer.actor(),
+            candidate: &candidate,
+            label: approve.label.as_deref(),
+            now_iso: ctx.now_iso,
+        },
     )?;
-    scratch.inspected_pairings.remove(pairing_id);
+    scratch.inspected_pairings.remove(&approve.pairing_id);
     Ok((
         tearleads_engine::json_obj! {
             "pairingId": outcome.pairing_id,

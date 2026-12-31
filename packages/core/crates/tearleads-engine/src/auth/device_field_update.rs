@@ -10,8 +10,7 @@ use super::device_enrollment::{
 };
 use super::device_keys::{AuthorDeviceStateInput, UserDeviceDescriptor, author_user_device_state};
 use super::device_management::{
-    DeviceMutationActor, persist_chain_head_and_enrollment, recover_secrets_for_mutation,
-    require_chain,
+    DeviceMutationActor, persist_authored_chain_head, recover_secrets_for_mutation, require_chain,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -104,11 +103,11 @@ pub struct UpdateUserDeviceFieldInput<'a> {
 
 impl std::fmt::Debug for UpdateUserDeviceFieldInput<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UpdateUserDeviceFieldInput")
-            .field("user_id", &self.user_id)
-            .field("target_device_id", &self.target_device_id)
-            .field("now_iso", &self.now_iso)
-            .finish_non_exhaustive()
+        write!(
+            f,
+            "UpdateUserDeviceFieldInput {{ user_id: {:?}, target_device_id: {:?}, now_iso: {:?}, .. }}",
+            self.user_id, self.target_device_id, self.now_iso
+        )
     }
 }
 
@@ -191,14 +190,11 @@ where
         )?;
         match commit_device_state_bundle(storage, client, &authored) {
             Ok(()) => {
-                persist_chain_head_and_enrollment(
+                persist_authored_chain_head(
                     storage,
                     client.api_origin(),
                     user_id,
-                    &authored.head_state.root_signing_key_fingerprint,
-                    &authored.head_state.root_recovery_key_fingerprint,
-                    authored.version,
-                    &authored.state_hash,
+                    &authored,
                     &raw,
                     None,
                     now_iso,

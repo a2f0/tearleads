@@ -10,12 +10,13 @@ use tearleads_core::keying::limits;
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, enroll_user_device,
 };
 use crate::auth::device_keys::{DeviceStateSigner, UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceFieldUpdate, DeviceMutationActor, UpdateUserDeviceFieldInput, UserDeviceSummary,
-    list_user_devices, rotate_user_device_key_epoch, update_user_device_field,
+    DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, RotateUserDeviceKeyEpochInput,
+    UpdateUserDeviceFieldInput, UserDeviceSummary, list_user_devices, rotate_user_device_key_epoch,
+    update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::{SessionContext, SyncHttpClient};
@@ -69,17 +70,15 @@ fn enroll(
         platform: UserDevicePlatform::Web,
         os: Some("macOS".to_owned()),
     };
+    let enroll_input = EnrollUserDeviceInput {
+        user_id: USER_ID,
+        root_keys: root,
+        label: Some("Tablet"),
+        descriptor: Some(&descriptor),
+        now_iso: "2026-06-01T00:00:00.000Z",
+    };
     let outcome = if http.links.is_empty() {
-        http.seed_genesis_for_db(
-            db,
-            ORIGIN,
-            USER_ID,
-            root,
-            rng,
-            Some("Tablet"),
-            Some(&descriptor),
-            "2026-06-01T00:00:00.000Z",
-        )
+        http.seed_genesis_for_db(db, ORIGIN, rng, &enroll_input)
     } else {
         let clock = FixedClock(1_765_000_000_000);
         enroll_user_device(
@@ -87,11 +86,7 @@ fn enroll(
             &mut client(http, &clock),
             &PureRustBulkCrypto,
             rng,
-            USER_ID,
-            root,
-            Some("Tablet"),
-            Some(&descriptor),
-            "2026-06-01T00:00:00.000Z",
+            &enroll_input,
         )
         .unwrap()
     };
@@ -117,12 +112,14 @@ fn listed(
         db,
         &mut client(http, &clock),
         &PureRustBulkCrypto,
-        USER_ID,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        &install.encapsulation_secret_key,
-        Some(&install.device_id),
-        NOW,
+        &ListUserDevicesInput {
+            user_id: USER_ID,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            unwrap_secret_key: &install.encapsulation_secret_key,
+            current_device_id: Some(&install.device_id),
+            now_iso: NOW,
+        },
     )
     .unwrap();
     assert_eq!(devices.len(), 1);
@@ -173,11 +170,13 @@ fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
         &mut client(&mut http, &clock),
         &PureRustBulkCrypto,
         &mut rng,
-        USER_ID,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        install.actor(),
-        NOW,
+        &RotateUserDeviceKeyEpochInput {
+            user_id: USER_ID,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: install.actor(),
+            now_iso: NOW,
+        },
     )
     .unwrap();
     assert_eq!((rotated.version, rotated.key_epoch), (2, 2));

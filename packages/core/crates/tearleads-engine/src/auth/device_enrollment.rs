@@ -17,11 +17,12 @@ pub use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, commit_device_state_bundle, fetch_optional_verified_device_chain,
     self_pin_root_identity,
 };
-pub(crate) use super::device_enrollment_helpers::build_enrollment_row;
 pub use super::device_enrollment_helpers::decode_enrollment_keys;
+pub(crate) use super::device_enrollment_helpers::{EnrollmentRowSpec, build_enrollment_row};
 use super::device_enrollment_helpers::{
-    author_enrollment_transition, finalize_committed_enrollment, prepare_pending_enrollment,
-    resolve_enrollment_secrets, resolve_if_device_already_in_chain, sync_existing_enrolled_device,
+    EnrollmentScope, author_enrollment_transition, finalize_committed_enrollment,
+    prepare_pending_enrollment, resolve_enrollment_secrets, resolve_if_device_already_in_chain,
+    sync_existing_enrolled_device,
 };
 use super::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, AuthoredDeviceStateBundle, DeviceStateSigner,
@@ -105,6 +106,31 @@ impl std::fmt::Debug for DeviceEnrollmentOutcome {
     }
 }
 
+/// Inputs for [`enroll_user_device`].
+#[derive(Clone, Copy)]
+pub struct EnrollUserDeviceInput<'a> {
+    /// Authenticated user identifier.
+    pub user_id: &'a str,
+    /// Root identity signing and recovery key material.
+    pub root_keys: &'a RootKeyMaterial,
+    /// Optional human-readable device label.
+    pub label: Option<&'a str>,
+    /// Optional platform/OS device descriptor.
+    pub descriptor: Option<&'a UserDeviceDescriptor>,
+    /// Canonical ISO-8601 timestamp for signing and local persistence.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for EnrollUserDeviceInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "EnrollUserDeviceInput {{ user_id: {:?}, label: {:?}, now_iso: {:?}, .. }}",
+            self.user_id, self.label, self.now_iso
+        )
+    }
+}
+
 /// Enrolls this install's device into the authenticated user's device chain
 /// using the root identity keys, with crash-safe `Pending -> Enrolled`
 /// persistence in `user_device_enrollments` and a 3-attempt optimistic
@@ -113,17 +139,12 @@ impl std::fmt::Debug for DeviceEnrollmentOutcome {
 /// # Errors
 /// Returns [`SyncError`] on invalid root keys, conflict exhaustion, crypto
 /// failure, rollback/equivocation, or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn enroll_user_device<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    user_id: &str,
-    root_keys: &RootKeyMaterial,
-    label: Option<&str>,
-    descriptor: Option<&UserDeviceDescriptor>,
-    now_iso: &str,
+    input: &EnrollUserDeviceInput<'_>,
 ) -> Result<DeviceEnrollmentOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -136,13 +157,13 @@ where
     let _ = self_pin_root_identity(
         storage,
         &api_origin,
-        user_id,
-        &root_keys.signing_public_key,
-        &root_keys.recovery_public_key,
-        now_iso,
+        input.user_id,
+        &input.root_keys.signing_public_key,
+        &input.root_keys.recovery_public_key,
+        input.now_iso,
     )?;
 
-    let existing = get_user_device_enrollment(storage, &api_origin, user_id)?;
+    let existing = get_user_device_enrollment(storage, &api_origin, input.user_id)?;
     if let Some(ref row) = existing
         && row.status == DeviceEnrollmentStatus::Enrolled
     {
@@ -150,45 +171,50 @@ where
             storage,
             client,
             crypto,
-            user_id,
+            input.user_id,
             (
-                &root_keys.signing_public_key,
-                &root_keys.recovery_public_key,
+                &input.root_keys.signing_public_key,
+                &input.root_keys.recovery_public_key,
             ),
             row,
-            now_iso,
+            input.now_iso,
         );
     }
-    let mut snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
+    let mut snapshot = fetch_required_device_chain(storage, client, input)?;
     let (device_keys, allow_recovery_replacement, mut pending_to_save) =
         prepare_pending_enrollment(
             rng,
             &api_origin,
-            user_id,
+            input.user_id,
             existing.as_ref(),
             &snapshot.checkpoint,
-            now_iso,
+            input.now_iso,
         )?;
+    let scope = EnrollmentScope {
+        api_origin: &api_origin,
+        user_id: input.user_id,
+        device_keys: &device_keys,
+        allow_recovery_replacement,
+        now_iso: input.now_iso,
+    };
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         if attempt > 0 {
-            snapshot = fetch_required_device_chain(storage, client, user_id, root_keys, now_iso)?;
+            snapshot = fetch_required_device_chain(storage, client, input)?;
         }
-        if let Some(outcome) = resolve_if_device_already_in_chain(
+        if let Some(outcome) =
+            resolve_if_device_already_in_chain(storage, client, crypto, &scope, &snapshot)?
+        {
+            return Ok(outcome);
+        }
+        let Some(key_epoch_secrets) = resolve_enrollment_secrets(
             storage,
             client,
             crypto,
-            &api_origin,
-            user_id,
-            &device_keys,
+            input.root_keys,
             &snapshot,
-            allow_recovery_replacement,
-            now_iso,
-        )? {
-            return Ok(outcome);
-        }
-        let Some(key_epoch_secrets) =
-            resolve_enrollment_secrets(storage, client, crypto, root_keys, &snapshot, attempt)?
+            attempt,
+        )?
         else {
             continue;
         };
@@ -196,14 +222,10 @@ where
         let authored = author_enrollment_transition(
             crypto,
             rng,
-            user_id,
-            root_keys,
+            input,
             &device_keys,
             &snapshot,
-            label,
-            descriptor,
             &raw_secrets,
-            now_iso,
         )?;
         if let Some(pending) = pending_to_save.take() {
             let _ = save_user_device_enrollment(storage, &pending, allow_recovery_replacement)?;
@@ -212,14 +234,10 @@ where
             Ok(()) => {
                 return finalize_committed_enrollment(
                     storage,
-                    &api_origin,
-                    user_id,
-                    &device_keys,
+                    &scope,
                     authored,
                     key_epoch_secrets,
                     &raw_secrets,
-                    allow_recovery_replacement,
-                    now_iso,
                 );
             }
             Err(err)
@@ -236,9 +254,7 @@ where
 fn fetch_required_device_chain<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    user_id: &str,
-    root_keys: &RootKeyMaterial,
-    now_iso: &str,
+    input: &EnrollUserDeviceInput<'_>,
 ) -> Result<VerifiedDeviceChainSnapshot, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -248,10 +264,10 @@ where
     fetch_optional_verified_device_chain(
         storage,
         client,
-        user_id,
-        &root_keys.signing_public_key,
-        &root_keys.recovery_public_key,
-        now_iso,
+        input.user_id,
+        &input.root_keys.signing_public_key,
+        &input.root_keys.recovery_public_key,
+        input.now_iso,
     )?
     .ok_or(SyncError::EmptyDeviceChain)
 }
@@ -384,16 +400,16 @@ pub fn persist_genesis_device_enrollment<S: StoragePort + ?Sized>(
             updated_at: now_iso.to_owned(),
         },
     )?;
-    let enrollment_row = build_enrollment_row(
+    let enrollment_row = build_enrollment_row(&EnrollmentRowSpec {
         api_origin,
         user_id,
-        DeviceEnrollmentStatus::Enrolled,
-        &genesis.device_keys,
-        &[*genesis.epoch1_secret],
-        i64::from(genesis.bundle.version),
-        &genesis.bundle.state_hash,
+        status: DeviceEnrollmentStatus::Enrolled,
+        keys: &genesis.device_keys,
+        secrets: &[*genesis.epoch1_secret],
+        chain_version: i64::from(genesis.bundle.version),
+        chain_state_hash: &genesis.bundle.state_hash,
         now_iso,
-    )?;
+    })?;
     Ok(save_user_device_enrollment(
         storage,
         &enrollment_row,

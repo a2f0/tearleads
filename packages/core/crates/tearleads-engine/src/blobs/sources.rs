@@ -15,7 +15,7 @@ use super::envelope::{
     ParsedEncryptedBlobEnvelope, get_chunk_count, get_chunk_plaintext_byte_length,
     serialize_encrypted_blob_envelope,
 };
-use super::stream::{BlobChunkSealKey, decrypt_one_chunk, encrypt_one_chunk};
+use super::stream::{BlobChunkSealKey, BlobDecryptContext, decrypt_one_chunk, encrypt_one_chunk};
 use super::{BlobByteSource, BlobError};
 
 const CIPHER_AES_256_GCM: &str = "aes-256-gcm";
@@ -418,13 +418,16 @@ impl<C: BulkCryptoPort> DecryptedBlobByteSource<C> {
     }
 
     fn read_decrypted_chunk(&self, chunk_index: u32) -> Result<Zeroizing<Vec<u8>>, BlobError> {
+        let ctx = BlobDecryptContext {
+            key: &self.key,
+            namespace: &self.namespace,
+            storage_key: &self.storage_key,
+        };
         decrypt_one_chunk(
             &*self.encrypted_source,
             &self.parsed,
             &self.crypto,
-            &self.key,
-            &self.namespace,
-            &self.storage_key,
+            &ctx,
             chunk_index,
         )
         .map(Zeroizing::new)

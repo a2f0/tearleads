@@ -369,11 +369,13 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 client,
                 &PureRustBulkCrypto,
                 rng,
-                &auth.session.user_id,
-                &root_keys,
-                Some("App Device"),
-                None,
-                &now_iso,
+                &tearleads_engine::auth::device_enrollment::EnrollUserDeviceInput {
+                    user_id: &auth.session.user_id,
+                    root_keys: &root_keys,
+                    label: Some("App Device"),
+                    descriptor: None,
+                    now_iso: &now_iso,
+                },
             )?
             else {
                 panic!("expected enrolled device");
