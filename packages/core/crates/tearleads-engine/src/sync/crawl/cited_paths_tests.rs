@@ -6,11 +6,12 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::cited_paths::{
-    CitedPathFloors, build_authorization_json_for_dependencies,
+    CitedContainerEntriesRef, CitedPathFloors, build_authorization_json_for_dependencies,
     index_all_verified_projection_manifests, index_verified_projection_manifests,
     pack_container_paths, reconstruct_cited_container_paths,
 };
 use crate::sync::documents::document_sync_types::DocumentWriteAuthorizationEvidence;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 
 fn path_entry(
     mh: &str,
@@ -125,7 +126,12 @@ fn reconstruct_cited_paths_uses_cited_ancestor_head_when_current_parent_advanced
             fx.health_mh.as_str(),
         ],
     ] {
-        let paths = reconstruct_cited_container_paths(&expected, &entries, &floors).unwrap();
+        let paths = reconstruct_cited_container_paths(
+            &expected,
+            CitedContainerEntriesRef::from_verified(&entries),
+            &floors,
+        )
+        .unwrap();
         let health_path = paths
             .iter()
             .find(|p| {
@@ -161,13 +167,14 @@ fn reconstruct_cited_paths_refuses_duplicate_heads_missing_ancestors_and_cross_o
     ]);
     let empty_floors = CitedPathFloors::default();
 
+    let entries_ref = CitedContainerEntriesRef::from_verified(&entries);
     let dup_err = reconstruct_cited_container_paths(
         &[
             fx.root_mh.as_str(),
             fx.fam_v2_mh.as_str(),
             fx.fam_v3_mh.as_str(),
         ],
-        &entries,
+        entries_ref,
         &empty_floors,
     )
     .unwrap_err();
@@ -178,7 +185,7 @@ fn reconstruct_cited_paths_refuses_duplicate_heads_missing_ancestors_and_cross_o
     ));
 
     let missing_anc_err =
-        reconstruct_cited_container_paths(&[fx.fam_v2_mh.as_str()], &entries, &empty_floors)
+        reconstruct_cited_container_paths(&[fx.fam_v2_mh.as_str()], entries_ref, &empty_floors)
             .unwrap_err();
     assert!(matches!(
         missing_anc_err,
@@ -188,7 +195,7 @@ fn reconstruct_cited_paths_refuses_duplicate_heads_missing_ancestors_and_cross_o
 
     let cross_org_err = reconstruct_cited_container_paths(
         &[fx.root_mh.as_str(), cross_mh.as_str()],
-        &entries,
+        entries_ref,
         &empty_floors,
     )
     .unwrap_err();
@@ -307,11 +314,12 @@ fn the_index_for_key_bundles_adds_public_paths_and_what_events_cite() {
         hashes.sort();
         hashes
     };
-    let (_, all) = index_all_verified_projection_manifests(&projection);
+    let head = VerifiedDocumentHeadRef::from_verified(&projection);
+    let (_, all) = index_all_verified_projection_manifests(head);
     assert_eq!(
         hashes(all),
         ["cited", "earlier", "historical", "open", "public"]
     );
-    let (_, opened) = index_verified_projection_manifests(&projection);
+    let (_, opened) = index_verified_projection_manifests(head);
     assert_eq!(hashes(opened), ["open"]);
 }

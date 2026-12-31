@@ -29,6 +29,7 @@ use crate::sync::crawl::refused_folder::explain_refused_folder;
 use crate::sync::runner::executor_types::SignedAccessSideEffects;
 use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::parse::trust_projection_parse::DocumentProjectionWire as TrustDocumentProjectionWire;
+use crate::sync::trust::served_organization::ServedProjectionRef;
 
 /// Shared author identity, unwrap keys, verified recipient directories, and
 /// timestamp passed into container mutation workflows.
@@ -118,7 +119,7 @@ impl ContainerMutationContext<'_> {
                 Some(unread) => explain_refused_folder(
                     storage,
                     err,
-                    projection.as_raw(),
+                    ServedProjectionRef::from_wire(projection.as_raw()),
                     &self.author.organization_id,
                     self.group_policies,
                     unread,
@@ -139,7 +140,9 @@ impl ContainerMutationContext<'_> {
         let side_effects =
             super::super::containers::container_roles::confirm_signed_projection_access(
                 storage,
-                projection.as_raw(),
+                super::super::containers::container_roles::VerifiedAccessProjectionRef::from_verified(
+                    projection.as_raw(),
+                ),
                 &self.author.signer_user_id,
                 self.group_policies,
                 None,

@@ -126,8 +126,7 @@ impl<'a> VerifiedContainerBundleRef<'a> {
 pub(in crate::sync::mutations) fn index_verified_projection_manifests(
     head: VerifiedDocumentHeadRef<'_>,
 ) -> (OwnedVerifiedDocumentMap<'_>, VerifiedContainerBundleMap<'_>) {
-    let (docs, ctrs) =
-        crate::sync::cited_paths::index_all_verified_projection_manifests(head.as_projection());
+    let (docs, ctrs) = crate::sync::cited_paths::index_all_verified_projection_manifests(head);
     (
         OwnedVerifiedDocumentMap(docs),
         VerifiedContainerBundleMap(ctrs),

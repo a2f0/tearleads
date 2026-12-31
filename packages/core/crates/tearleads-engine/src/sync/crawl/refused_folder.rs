@@ -1,7 +1,6 @@
 //! Whether a folder that failed its check is a security incident, or only cannot be checked
 //! without a group that could not be read.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
@@ -26,7 +25,7 @@ use crate::sync::trust::served_organization::ServedProjectionRef;
 pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
     storage: &mut S,
     err: SyncError,
-    folder: &Value,
+    folder: ServedProjectionRef<'_>,
     organization_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     unread_groups: &StringSet,
@@ -34,24 +33,18 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
     if keying_incident_code(&err) != Some("unauthorized") {
         return err;
     }
-    if check_stored_group_owners(
-        storage,
-        ServedProjectionRef::from_wire(folder),
-        group_policies,
-    )
-    .is_err()
-    {
+    if check_stored_group_owners(storage, folder, group_policies).is_err() {
         return err;
     }
     let mut group_refs = Vec::new();
-    collect_projection_group_refs(folder, &mut group_refs);
+    collect_projection_group_refs(folder.as_value(), &mut group_refs);
     if group_refs
         .iter()
         .any(|target| target.organization_id != organization_id)
     {
         return err;
     }
-    let group_grants = parse_folder_direct_group_grants(folder);
+    let group_grants = parse_folder_direct_group_grants(folder.as_value());
     for grant in &group_grants {
         let Ok(known) = get_principal_policy_checkpoint(storage, "group", grant.subject_id) else {
             return err;

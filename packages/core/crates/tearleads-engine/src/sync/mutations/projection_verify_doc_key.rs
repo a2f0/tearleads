@@ -13,7 +13,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
 use super::super::cited_paths::{
-    CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedContainerHeadsByIdRef, CitedDocumentBundleRef, CitedDocumentBundlesRef, CitedPathFloors,
+    collect_container_event_dependencies, collect_document_manifest_floor_hashes,
     container_path_entry_from_bundle, descends_from, index_all_verified_projection_manifests,
     reconstruct_cited_container_paths,
 };
@@ -25,7 +27,9 @@ use super::projection_verify::parse::doc_parse::{
 };
 use super::projection_verify::parse::{ManifestBundleWire, SignedArtifactWire};
 use crate::sync::crawl::cited_paths_floors::assert_container_heads_descend_from_floors;
-use crate::sync::crawl::container_path_access::container_path_allows_write;
+use crate::sync::crawl::container_path_access::{
+    VerifiedContainerPathSlice, container_path_allows_write,
+};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 
@@ -57,8 +61,7 @@ impl<'a> KeyBundleEvidence<'a> {
         projection: VerifiedDocumentHeadRef<'a>,
         organization_id: &'a str,
     ) -> Result<Self, SyncError> {
-        let (documents, bundles) =
-            index_all_verified_projection_manifests(projection.as_projection());
+        let (documents, bundles) = index_all_verified_projection_manifests(projection);
         let mut folders = StringMap::new();
         for (hash, bundle) in &bundles {
             let _ = folders.insert(hash.clone(), container_path_entry_from_bundle(bundle)?);
@@ -66,7 +69,9 @@ impl<'a> KeyBundleEvidence<'a> {
         Ok(Self {
             documents: OwnedVerifiedDocumentMap::from_verified(documents),
             folders,
-            citations: collect_container_event_dependencies(&bundles),
+            citations: collect_container_event_dependencies(
+                CitedContainerBundlesWireRef::from_wire(&bundles),
+            ),
             organization_id,
         })
     }
@@ -133,8 +138,10 @@ pub(super) fn verify_content_key_bundle_authority(
     let opening = signed.hash_list("openingContainerManifestHashes")?;
     let authorizing = signed.hash_list("authorizingManifestHashes")?;
     let entries = VerifiedFolderEntriesRef::from_owned_map(&evidence.folders);
-    let floor_hashes =
-        collect_document_manifest_floor_hashes(document.as_raw(), evidence.documents.as_raw_map())?;
+    let floor_hashes = collect_document_manifest_floor_hashes(
+        CitedDocumentBundleRef::from_verified(document.as_raw()),
+        CitedDocumentBundlesRef::from_verified(evidence.documents.as_raw_map()),
+    )?;
     let floors = CitedPathFloors {
         floor_manifest_hashes: &floor_hashes,
         floor_by_container_id: None,
@@ -142,7 +149,11 @@ pub(super) fn verify_content_key_bundle_authority(
     };
 
     let opened = opening_folders(&opening, document, evidence.organization_id, &entries)?;
-    assert_container_heads_descend_from_floors(opened.as_raw_map(), entries.as_raw_map(), &floors)?;
+    assert_container_heads_descend_from_floors(
+        CitedContainerHeadsByIdRef::from_verified(opened.as_raw_map()),
+        CitedContainerEntriesRef::from_verified(entries.as_raw_map()),
+        &floors,
+    )?;
     assert_targets_match(
         ContentKeyTargetsWire::from_bundle(bundle)?,
         current,
@@ -164,14 +175,22 @@ pub(super) fn verify_content_key_bundle_authority(
         ..floors
     };
     let author = signed.signer_user_id("signedBundle")?;
-    for path in
-        &reconstruct_cited_container_paths(&authorizing, entries.as_raw_map(), &access_floors)?
-    {
+    for path in &reconstruct_cited_container_paths(
+        &authorizing,
+        CitedContainerEntriesRef::from_verified(entries.as_raw_map()),
+        &access_floors,
+    )? {
         let is_opening = path
             .last()
             .and_then(|leaf| leaf.get("manifestHash")?.as_str())
             .is_some_and(|hash| opening.contains(&hash));
-        if is_opening && container_path_allows_write(path, author, group_policies)? {
+        if is_opening
+            && container_path_allows_write(
+                VerifiedContainerPathSlice::from_verified(path),
+                author,
+                group_policies,
+            )?
+        {
             return Ok(());
         }
     }
@@ -317,7 +336,11 @@ fn assert_targets_match(
         {
             return Err(mismatch("does not match its signed manifest"));
         }
-        if !descends_from(entries.as_raw_map(), served.as_raw(), signed.as_raw()) {
+        if !descends_from(
+            CitedContainerEntriesRef::from_verified(entries.as_raw_map()),
+            CitedContainerEntryRef::from_verified(served.as_raw()),
+            CitedContainerEntryRef::from_verified(signed.as_raw()),
+        ) {
             return Err(refusal(
                 KeyingVerificationCode::Rollback,
                 format!("target for container {folder} does not descend from its signed manifest"),
