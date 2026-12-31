@@ -64,7 +64,7 @@ exposes the full pairing, management, and recovery workflow:
   optionally removing prior devices), discards the root keys from memory, and
   opens a device-backed session. Both `finishPairing` and
   `recoverWithSeedPhrase` pass `allowRecoveryReplacement: true` to
-  [`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/device_enrollments.rs)
+  [`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/devices/device_enrollments.rs)
   so a previously `removed` install can re-enroll under a new `deviceId` (as
   `pending` at `>=` the stored `chainVersion`, or `enrolled` at a strictly
   higher `chainVersion`).

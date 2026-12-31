@@ -39,15 +39,20 @@ pub mod containers;
 mod containers_removal;
 mod containers_removal_walk;
 mod containers_session_roots;
+#[path = "devices/device_chain_checkpoints.rs"]
 mod device_chain_checkpoints;
 /// User device enrollments and pending personal-org key-epoch rotations.
+#[path = "devices/device_enrollments.rs"]
 pub mod device_enrollments;
 /// Unified `(userId, deviceId) -> DisplayIdentity` resolver over local SQLite projections.
 #[path = "identities/display_identities.rs"]
 pub mod display_identities;
 /// Verified local attribution ledger (`document_verified_attribution`) and pure Sans-I/O span reducer.
+#[path = "provenance/document_attribution.rs"]
 pub mod document_attribution;
+#[path = "provenance/document_attribution_reducer.rs"]
 mod document_attribution_reducer;
+#[path = "provenance/document_attribution_types.rs"]
 mod document_attribution_types;
 mod document_avatar_projection;
 mod document_create_targets;
@@ -70,19 +75,28 @@ pub mod group_change_notices;
 /// Names of custom groups, as this device read them out of signed policies.
 pub mod group_names;
 /// Durable document checkpoint + tail/queue history and compaction repositories.
+#[path = "history/history.rs"]
 pub mod history;
+#[path = "history/history_queries.rs"]
 mod history_queries;
+#[path = "history/history_types.rs"]
 mod history_types;
+#[path = "identities/identity_pin_decisions.rs"]
 mod identity_pin_decisions;
 /// Immutable trusted user identity pins and verified device-chain checkpoints.
+#[path = "identities/identity_pins.rs"]
 pub mod identity_pins;
 /// Security incidents repository with canonical `incident_v1_<sha256>` IDs.
 pub mod incidents;
+#[path = "intents/intent_cancel_ops.rs"]
 mod intent_cancel_ops;
+#[path = "intents/intent_create_ops.rs"]
 mod intent_create_ops;
 /// CAS settlement, error/hold updates, move abandonment, and blocked-create discard for `local_intents`.
+#[path = "intents/intent_ops.rs"]
 pub mod intent_ops;
 /// Local outbox intents repository, with the local sync notices.
+#[path = "intents/intents.rs"]
 pub mod intents;
 /// When this install last looked at the member keys of an organization.
 pub mod key_looks;
@@ -97,31 +111,49 @@ pub mod merged_places;
 /// What has to leave a folder on the server before that folder is moved on.
 pub mod move_leavers;
 /// Immutable organization founders and terminal principal grant retirements.
+#[path = "org/org_anchors.rs"]
 pub mod org_anchors;
+#[path = "org/org_data_usage.rs"]
 mod org_data_usage;
 /// Organization-scoped observed user identity pins.
+#[path = "identities/org_identity_pins.rs"]
 pub mod org_identity_pins;
 /// Organization provisioning attempts, sync pause/resume state, and data usage snapshots.
+#[path = "org/org_ops.rs"]
 pub mod org_ops;
 /// Organization read-model projections and presentation denials.
+#[path = "org/org_read_model.rs"]
 pub mod org_read_model;
+#[path = "org/org_read_model_apply.rs"]
 mod org_read_model_apply;
+#[path = "org/org_read_model_denials.rs"]
 mod org_read_model_denials;
+#[path = "org/org_read_model_lanes.rs"]
 mod org_read_model_lanes;
+#[path = "org/org_read_model_types.rs"]
 mod org_read_model_types;
+#[path = "org/organization_directories.rs"]
 mod organization_directories;
 /// Device-local cache of decrypted own-device labels and descriptors from `UserDeviceState`.
 #[path = "devices/own_device_labels.rs"]
 pub mod own_device_labels;
 /// Principal history Merkle evidence, ref-counted nodes, prefixes, stages, and cache clearing.
+#[path = "principals/principal_history.rs"]
 pub mod principal_history;
+#[path = "principals/principal_history_retention.rs"]
 mod principal_history_retention;
+#[path = "principals/principal_history_stages.rs"]
 mod principal_history_stages;
+#[path = "principals/principal_history_types.rs"]
 mod principal_history_types;
+#[path = "principals/principal_key_archive.rs"]
 mod principal_key_archive;
 /// Principal policy bundles, reference index, and mutation journal.
+#[path = "principals/principal_policy.rs"]
 pub mod principal_policy;
+#[path = "principals/principal_policy_checkpoints.rs"]
 mod principal_policy_checkpoints;
+#[path = "principals/principal_policy_journal.rs"]
 mod principal_policy_journal;
 /// Root folders that this device refused, and the folder lists without them.
 pub mod refused_roots;
@@ -136,9 +168,12 @@ mod row_reader;
 pub mod search;
 /// Placements that a listing says are gone, until a verified head decides.
 pub mod tombstone_holds;
+#[path = "transparency/transparency_pin_codec.rs"]
 pub(crate) mod transparency_pin_codec;
+#[path = "transparency/transparency_pin_decisions.rs"]
 mod transparency_pin_decisions;
 /// Durable per-`logId` transparency log pins and unwitnessed freshness queues.
+#[path = "transparency/transparency_pins.rs"]
 pub mod transparency_pins;
 /// Where unsent work was written, and verified signed folder places.
 pub mod typed_places;

@@ -57,7 +57,7 @@ details](principal-history-transport.md#measuring-http-work).
 
 Reading the same history again leaves the saved one as it is, and an older
 history never replaces a newer one
-([`principal_history_stages.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)).
+([`principal_history_stages.rs`](../../packages/core/crates/tearleads-client/src/repos/principals/principal_history_stages.rs)).
 Everything that a read saves goes into one transaction, so a conflicting
 [checkpoint](../glossary/sync.md#checkpoint) leaves nothing of it behind
 ([`admin_policy_history_security_tests.rs`](../../packages/core/crates/tearleads-engine/src/admin/tests/admin_policy_history_security_tests.rs)).
@@ -83,7 +83,7 @@ cost](principal-history-transport.md#warm-projection-request-cost) says what is
 read again.
 
 Saved policies
-([`principal_policy.rs`](../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs))
+([`principal_policy.rs`](../../packages/core/crates/tearleads-client/src/repos/principals/principal_policy.rs))
 keep their signatures. Sync checks these again before it uses a saved group
 policy; other readers [do
 not](../developer/principals/principal-history-recovery.md#using-a-saved-history-again).

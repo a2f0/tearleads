@@ -363,7 +363,7 @@ head-version-keyed, TTL-bounded negative cache for unknown citations) and
 extended when a citation names a state not yet held. Durable SQLite
 checkpoints (`user_device_chain_checkpoints`, device-local and excluded from
 backup export/restore;
-[`device_chain_checkpoints.rs`](../../packages/core/crates/tearleads-client/src/repos/device_chain_checkpoints.rs))
+[`device_chain_checkpoints.rs`](../../packages/core/crates/tearleads-client/src/repos/devices/device_chain_checkpoints.rs))
 are keyed by the full root identity (`identityTrustDomain`, `userId`,
 `rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`), so a served chain
 shorter than or diverging from one is refused as rollback or equivocation
@@ -462,7 +462,7 @@ where the last stopped. A chain that fails verification, or is older than the
 install's checkpoint, is recorded as a security incident and stores nothing.
 
 The stored enrollment is one closed state with a single transition rule,
-[`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/device_enrollments.rs),
+[`save_user_device_enrollment`](../../packages/core/crates/tearleads-client/src/repos/devices/device_enrollments.rs),
 checked inside the write transaction: ordinarily the device id never changes,
 the status only moves forward, and the checkpoint never regresses or forks. An
 explicit `allowRecoveryReplacement: true` transition (used only by
