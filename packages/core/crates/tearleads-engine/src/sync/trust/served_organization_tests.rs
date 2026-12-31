@@ -274,7 +274,7 @@ fn a_folder_served_in_another_organization_takes_its_groups_with_it() {
         verify_and_filter_staged_batch(
             &mut world.db,
             &target,
-            asked,
+            crate::sync::ServedProjectionRef::from_wire(asked),
             vec![("along".to_owned(), along.clone())],
             &mut staged,
             &signers,

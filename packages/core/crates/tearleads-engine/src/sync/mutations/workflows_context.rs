@@ -101,7 +101,7 @@ impl ContainerMutationContext<'_> {
     ) -> Result<(), SyncError> {
         let accepted = accept_container_projection(
             storage,
-            projection.as_raw(),
+            crate::sync::ServedProjectionRef::from_wire(projection.as_raw()),
             self.author,
             self.signer_public_keys,
             self.group_policies,
@@ -206,7 +206,10 @@ impl ContainerMutationContext<'_> {
         K: ClockPort + ?Sized,
     {
         let proj_wire = ContainerProjectionWire::from_wire(&projection);
-        if !container_projection_is_current(storage, projection.as_ref())? {
+        if !container_projection_is_current(
+            storage,
+            crate::sync::ServedProjectionRef::from_wire(projection.as_ref()),
+        )? {
             let container_id = read_projection_leaf_wire(proj_wire)?.container_id;
             return fetch_single_container_projection(storage, client, held, container_id, self)
                 .map(Cow::Owned);

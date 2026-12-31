@@ -108,8 +108,15 @@ fn repair(
         match *read {
             Reads::Below(state) => {
                 let (folder, none) = (&states[state], StringMap::new());
-                accept_container_projection(storage, folder, author, &signers, &none, SIGNED_AT)
-                    .unwrap();
+                accept_container_projection(
+                    storage,
+                    crate::sync::ServedProjectionRef::from_wire(folder),
+                    author,
+                    &signers,
+                    &none,
+                    SIGNED_AT,
+                )
+                .unwrap();
             }
             Reads::Group(version) => {
                 let hash = if version == 4 {

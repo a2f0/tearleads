@@ -159,21 +159,20 @@ fn a_state_that_does_not_bear_the_listing_out_shows_nothing() {
     }
 }
 
-/// Bob's device knows that Alice took `ctr-child` away from him.
-#[test]
-fn a_state_from_before_the_removal_is_refused_and_a_newer_one_is_not() {
+fn world_knowing_child_removal() -> World {
     let mut world = World::new();
     let signers = signer_keys_for(&[&world.alice]);
     let groups = StringMap::new();
-    accept_container_projection(
-        &mut world.db,
-        &world.child_current,
-        &world.alice.author,
-        &signers,
-        &groups,
-        NOW,
-    )
-    .unwrap();
+    let current = crate::sync::ServedProjectionRef::from_wire(&world.child_current);
+    let author = &world.alice.author;
+    accept_container_projection(&mut world.db, current, author, &signers, &groups, NOW).unwrap();
+    world
+}
+
+/// Bob's device knows that Alice took `ctr-child` away from him.
+#[test]
+fn a_state_from_before_the_removal_is_refused_and_a_newer_one_is_not() {
+    let world = world_knowing_child_removal();
     let before = world.child_shared.clone();
     let removed = world.child_current.clone();
     let mut shared = Shared::with(world);
@@ -193,18 +192,7 @@ fn a_state_from_before_the_removal_is_refused_and_a_newer_one_is_not() {
 #[test]
 fn a_rollback_behind_a_folder_that_comes_back_is_recorded() {
     for good in ["ctr-a", "ctr-z"] {
-        let mut world = World::new();
-        let signers = signer_keys_for(&[&world.alice]);
-        let groups = StringMap::new();
-        accept_container_projection(
-            &mut world.db,
-            &world.child_current,
-            &world.alice.author,
-            &signers,
-            &groups,
-            NOW,
-        )
-        .unwrap();
+        let world = world_knowing_child_removal();
         let before = world.child_shared.clone();
         let mut shared = Shared::with(world);
         let folder = shared.share(&shared.private(good), "read");
@@ -251,7 +239,7 @@ fn overtaken(times: usize, served: [usize; 2]) -> (Shared, BTreeMap<String, Answ
             if (1..=times).contains(&step) {
                 accept_container_projection(
                     db,
-                    &states[step],
+                    crate::sync::ServedProjectionRef::from_wire(&states[step]),
                     lane.author(),
                     &signers,
                     &groups,

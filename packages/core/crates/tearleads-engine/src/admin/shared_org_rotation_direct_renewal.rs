@@ -21,7 +21,9 @@ use crate::sync::projections_wire::{
     DecodedContainerProjectionItem, MAX_WRITER_PROJECTION_BATCH_ITEMS,
 };
 use crate::sync::recipient_checkpoints::Recipient;
-use crate::sync::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::{SyncError, collect_missing_projection_signer_users};
 /// Whether reading the organization and the folder again can settle `err`.
 fn may_settle(err: &SyncError) -> bool {
@@ -208,16 +210,14 @@ where
             Err(err) if err.is_temporary() => return Err(err),
             Err(err) => {
                 let api_origin = self.client.as_sync_client().api_origin().to_owned();
-                record_keying_security_incident(
-                    self.storage,
-                    Some(&api_origin),
-                    ROTATION_OPERATION,
-                    "container",
-                    self.look.to_recite.first().map(String::as_str),
-                    Some(self.run.organization_id),
-                    &err,
-                    self.run.now_iso,
-                );
+                let subject = KeyingIncidentSubject {
+                    trust_domain: Some(&api_origin),
+                    operation: ROTATION_OPERATION,
+                    object_kind: "container",
+                    object_id: self.look.to_recite.first().map(String::as_str),
+                    organization_id: Some(self.run.organization_id),
+                };
+                record_keying_security_incident(self.storage, &subject, &err, self.run.now_iso);
             }
         }
         self.look.to_recite.clear();

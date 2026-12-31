@@ -191,9 +191,9 @@ impl<'a> KekPathLevelWire<'a> {
         let Some(kr) = self.level.get("keyring").filter(|v| !v.is_null()) else {
             return Ok(None);
         };
-        let wire = parse_kek_keyring_wire(kr).map_err(|_| {
+        let wire = parse_kek_keyring_wire(kr).map_err(|err| {
             SyncError::Protocol(format!(
-                "malformed container keyring for {}",
+                "malformed container keyring for {}: {err}",
                 self.container_id
             ))
         })?;

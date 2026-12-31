@@ -212,7 +212,7 @@ impl World {
         for projection in [&world.current, &world.child_current] {
             accept_container_projection(
                 &mut world.db,
-                projection,
+                crate::sync::ServedProjectionRef::from_wire(projection),
                 &world.alice.author,
                 &signers,
                 &StringMap::new(),

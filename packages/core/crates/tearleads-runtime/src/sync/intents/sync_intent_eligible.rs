@@ -438,22 +438,23 @@ pub(crate) fn record_intent_keying_incident<S: StoragePort + ?Sized>(
     err: &SyncError,
     now_iso: &str,
 ) {
+    use tearleads_engine::sync::step_projection_checkpoints::{
+        KeyingIncidentSubject, record_keying_security_incident,
+    };
     let (operation, obj_kind, obj_id) = match work {
         ReplayWorkItem::CreateLocalDocument { local_id, .. } => {
             ("document.sync", "document", Some(local_id.as_str()))
         }
         _ => ("container.destination.verify", "container", None),
     };
-    tearleads_engine::sync::step_projection_checkpoints::record_keying_security_incident(
-        storage,
-        Some(api_origin),
+    let subject = KeyingIncidentSubject {
+        trust_domain: Some(api_origin),
         operation,
-        obj_kind,
-        obj_id,
-        None,
-        err,
-        now_iso,
-    );
+        object_kind: obj_kind,
+        object_id: obj_id,
+        organization_id: None,
+    };
+    record_keying_security_incident(storage, &subject, err, now_iso);
 }
 
 #[cfg(test)]

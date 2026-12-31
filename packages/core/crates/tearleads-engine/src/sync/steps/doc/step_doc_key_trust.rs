@@ -7,7 +7,9 @@ use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::projection_verify_doc::verify_content_key_bundle;
 use crate::sync::mutations::projection_verify_doc_key::KeyBundleEvidence;
 use crate::sync::steps::doc::step_doc_parse::{ContentKeyBundleWire, ContentKeyBundlesWire};
-use crate::sync::steps::policy::step_projection_checkpoints::record_keying_security_incident;
+use crate::sync::steps::policy::step_projection_checkpoints::{
+    KeyingIncidentSubject, record_keying_security_incident,
+};
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::trust::held_people::HeldPeople;
 
@@ -46,16 +48,14 @@ pub(in crate::sync) fn verify_older_document_keys<P: StepPorts>(
         )
     });
     if let Err(err) = &verdict {
-        record_keying_security_incident(
-            deps.storage,
-            Some(deps.env.api_origin),
-            "document.sync",
-            "document",
-            Some(document_id),
-            Some(&organization_id),
-            err,
-            deps.env.now_iso,
-        );
+        let subject = KeyingIncidentSubject {
+            trust_domain: Some(deps.env.api_origin),
+            operation: "document.sync",
+            object_kind: "document",
+            object_id: Some(document_id),
+            organization_id: Some(&organization_id),
+        };
+        record_keying_security_incident(deps.storage, &subject, err, deps.env.now_iso);
     }
     verdict
 }

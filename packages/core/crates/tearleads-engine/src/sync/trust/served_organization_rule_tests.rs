@@ -430,17 +430,14 @@ fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
     let refusal =
         hold_to_known_organization(&mut db, ServedProjectionRef::from_wire(&folder_in(HOME)))
             .unwrap_err();
-    let (operation, id) = ("container.create", Some(FOLDER));
-    record_keying_security_incident(
-        &mut db,
-        None,
-        operation,
-        "container",
-        id,
-        None,
-        &refusal,
-        AFTER,
-    );
+    let subject = crate::sync::step_projection_checkpoints::KeyingIncidentSubject {
+        trust_domain: None,
+        operation: "container.create",
+        object_kind: "container",
+        object_id: Some(FOLDER),
+        organization_id: None,
+    };
+    record_keying_security_incident(&mut db, &subject, &refusal, AFTER);
     let incidents = list_security_incidents(&mut db, 10).unwrap();
     assert_eq!(incidents.len(), 1);
     assert_eq!(incidents[0].operation, ORGANIZATION_UNDECIDED);
@@ -469,7 +466,13 @@ fn an_answer_that_is_refused_sets_nothing_right() {
             let target = ProjectionTarget::Container(FOLDER.to_owned());
             (target, json!({ "path": [bundle] }))
         };
-        enforce_and_advance_projection_checkpoints(db, &target, &projection, None, AFTER)
+        enforce_and_advance_projection_checkpoints(
+            db,
+            &target,
+            ServedProjectionRef::from_wire(&projection),
+            None,
+            AFTER,
+        )
     };
     for document in [false, true] {
         let before = (

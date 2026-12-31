@@ -27,6 +27,7 @@ use super::places::{
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::document_relink_intent::is_replayable_placement_intent;
+use crate::sync::ServedProjectionRef;
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set_helpers::persist_link_set_local_ack;
 use crate::sync::executor::DefaultSyncLaneExecutor;
@@ -119,7 +120,7 @@ pub(crate) fn settle_document_by_verified_head<S: StoragePort + ?Sized>(
     let projection = head.as_projection();
     run_sync_savepoint(storage, "settle_verified_head", |tx| {
         if forget_deleted_note(tx, app_kind, local_id, document_id)?
-            || !document_manifest_is_current(tx, projection)?
+            || !document_manifest_is_current(tx, ServedProjectionRef::from_wire(projection))?
         {
             return Ok(false);
         }
@@ -229,8 +230,9 @@ pub(in crate::sync) fn store_own_link_set<S: StoragePort + ?Sized>(
     let manifest_hash = head.manifest_hash()?;
     let epoch = head.manifest_epoch()?;
     let projection = head.as_projection();
+    let served = ServedProjectionRef::from_wire(projection);
     run_sync_savepoint(storage, "own_link_set", |tx| {
-        if !document_manifest_is_current(tx, projection)? {
+        if !document_manifest_is_current(tx, served)? {
             return Ok(());
         }
         persist_link_set_local_ack(
@@ -244,7 +246,7 @@ pub(in crate::sync) fn store_own_link_set<S: StoragePort + ?Sized>(
         )?;
         advance_document_manifest_checkpoint(
             tx,
-            projection,
+            served,
             Some(&Signatures::of_no_folder()),
             false,
             now_iso,
@@ -289,7 +291,10 @@ pub(in crate::sync) fn is_held_head_current<S: StoragePort + ?Sized>(
     document_id: &str,
     head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
-    if !document_projection_is_current(storage, head.as_projection())? {
+    if !document_projection_is_current(
+        storage,
+        ServedProjectionRef::from_wire(head.as_projection()),
+    )? {
         return Ok(false);
     }
     let Some(doc) = find_document_by_server_id(storage, app_kind, document_id)? else {

@@ -228,8 +228,15 @@ fn rekey_of_a_folder_that_changes(below_asked: bool) {
     let meanwhile = |storage: &mut NativeSqliteConnection, _: &mut DefaultSyncLaneExecutor| {
         if changed.get() {
             let none = StringMap::new();
-            accept_container_projection(storage, &newer, author, &signers, &none, SIGNED_AT)
-                .unwrap();
+            accept_container_projection(
+                storage,
+                crate::sync::ServedProjectionRef::from_wire(&newer),
+                author,
+                &signers,
+                &none,
+                SIGNED_AT,
+            )
+            .unwrap();
         }
     };
     let storage = &mut team.here.storage;

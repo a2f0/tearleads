@@ -13,7 +13,7 @@ use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, VerifiedPrincipa
 /// history page decoded from HTTP or local SQLite storage.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy)]
-pub(in crate::sync) struct PolicyBundleWire<'a>(pub(crate) &'a Value);
+pub(in crate::sync) struct PolicyBundleWire<'a>(&'a Value);
 
 /// Parsed `externalAuthority` group citation from one policy state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -256,6 +256,9 @@ impl<'a> VerifiedPolicyBundleRef<'a> {
 
     /// Wraps a previously verified policy bundle JSON object (for example loaded from a
     /// verified session cache or verified storage row).
+    ///
+    /// Callers MUST only pass a bundle whose signatures and checkpoint have already been
+    /// cryptographically verified; in-crate callers should prefer [`Self::from_verified`].
     #[must_use]
     pub const fn from_verified_json(bundle: &'a Value) -> Self {
         Self(PolicyBundleWire(bundle))

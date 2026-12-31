@@ -136,7 +136,14 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
             if !has_learned && (learned == Learned::Before || queries.get() == 1) {
                 let (author, signers) = (deps.exec.author(), deps.exec.signer_public_keys());
                 let (learned, none) = (&states[1], StringMap::new());
-                accept_container_projection(deps.storage, learned, author, signers, &none, NOW)?;
+                accept_container_projection(
+                    deps.storage,
+                    crate::sync::ServedProjectionRef::from_wire(learned),
+                    author,
+                    signers,
+                    &none,
+                    NOW,
+                )?;
                 deps.exec.note_trust_commit();
                 has_learned = true;
             }

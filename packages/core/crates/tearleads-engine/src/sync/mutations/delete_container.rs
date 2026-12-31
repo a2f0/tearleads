@@ -48,7 +48,7 @@ enum DocPurgeDisposition {
     Gone,
 }
 
-/// Purges a document that its fetched head `current` has in no folder outside the
+/// Purges a document that its fetched head `current_head` has in no folder outside the
 /// selection, or takes over the links that it has there.
 fn finish_synced_doc<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,

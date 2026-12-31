@@ -166,16 +166,14 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
             | SyncError::TransparencyProofRefused(_)
             | SyncError::TransparencySecurityViolation(_)
     ) {
-        record_keying_security_incident(
-            storage,
-            Some(api_origin),
-            "container.destination.verify",
-            "container",
-            Some(&intent.subject_id),
-            (!expected_org_id.is_empty()).then_some(expected_org_id),
-            &err,
-            now_iso,
-        );
+        let subject = super::super::step_projection_checkpoints::KeyingIncidentSubject {
+            trust_domain: Some(api_origin),
+            operation: "container.destination.verify",
+            object_kind: "container",
+            object_id: Some(&intent.subject_id),
+            organization_id: (!expected_org_id.is_empty()).then_some(expected_org_id),
+        };
+        record_keying_security_incident(storage, &subject, &err, now_iso);
         let msg = err.to_string();
         park_create_intent_cas(
             storage,

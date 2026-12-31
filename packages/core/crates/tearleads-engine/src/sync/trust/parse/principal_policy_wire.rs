@@ -41,12 +41,13 @@ impl<'a> PolicyBundleWire<'a> {
     /// Extracts parts needed for incremental Merkle-prefix resume verification.
     #[must_use]
     pub(in crate::sync) fn extract_incremental_parts(self) -> Option<IncrementalBundleParts<'a>> {
-        let cur_state = self.0.get("currentState")?;
-        let cur_proj = self.0.get("currentProjection")?;
-        let cur_grants = self.0.get("currentGrants")?;
-        let cur_payload = self.0.get("currentPayload")?;
-        let cur_envs_raw = self.0.get("currentMemberEnvelopes")?;
-        let prev_arr = self.0.get("previousStates").and_then(Value::as_array)?;
+        let raw = self.as_value();
+        let cur_state = raw.get("currentState")?;
+        let cur_proj = raw.get("currentProjection")?;
+        let cur_grants = raw.get("currentGrants")?;
+        let cur_payload = raw.get("currentPayload")?;
+        let cur_envs_raw = raw.get("currentMemberEnvelopes")?;
+        let prev_arr = raw.get("previousStates").and_then(Value::as_array)?;
         let mut entries = Vec::with_capacity(prev_arr.len() + 1);
         entries.extend(prev_arr.iter().cloned());
         entries.push(crate::json_obj! {
@@ -130,13 +131,14 @@ impl<'a> PolicyBundleWire<'a> {
                 "stateHash": state_hash,
             },
         };
+        let raw = self.as_value();
         Ok(PolicyBundleArtifacts {
-            prev: artifact_from_json(self.0.get("previousStates").unwrap_or(&Value::Null))?,
-            cur_state: artifact_from_json(self.0.get("currentState").unwrap_or(&Value::Null))?,
-            cur_proj: artifact_from_json(self.0.get("currentProjection").unwrap_or(&Value::Null))?,
-            cur_grants: artifact_from_json(self.0.get("currentGrants").unwrap_or(&Value::Null))?,
+            prev: artifact_from_json(raw.get("previousStates").unwrap_or(&Value::Null))?,
+            cur_state: artifact_from_json(raw.get("currentState").unwrap_or(&Value::Null))?,
+            cur_proj: artifact_from_json(raw.get("currentProjection").unwrap_or(&Value::Null))?,
+            cur_grants: artifact_from_json(raw.get("currentGrants").unwrap_or(&Value::Null))?,
             cur_envs: artifact_from_json(
-                self.0.get("currentMemberEnvelopes").unwrap_or(&Value::Null),
+                raw.get("currentMemberEnvelopes").unwrap_or(&Value::Null),
             )?,
             signers: artifact_from_json(&signers_json)?,
             ext_auth: artifact_from_json(admins.map_or(&Value::Null, |a| a.history().as_value()))?,
@@ -154,17 +156,16 @@ impl<'a> PolicyBundleWire<'a> {
         self,
         expected_principal_id: &str,
     ) -> Result<Value, SyncError> {
-        let cur_state = self
-            .0
+        let raw = self.as_value();
+        let cur_state = raw
             .get("currentState")
             .ok_or_else(|| SyncError::protocol("authority bundle missing currentState"))?;
-        let cur_proj = self
-            .0
+        let cur_proj = raw
             .get("currentProjection")
             .ok_or_else(|| SyncError::protocol("authority bundle missing currentProjection"))?;
         let mut seen = StringSet::new();
         let mut states = Vec::new();
-        if let Some(prev) = self.0.get("previousStates").and_then(Value::as_array) {
+        if let Some(prev) = raw.get("previousStates").and_then(Value::as_array) {
             for entry in prev {
                 if let (Some(st), Some(proj)) = (entry.get("state"), entry.get("projection")) {
                     let (head, key) = head_json_from_policy_state(st, expected_principal_id)?;
