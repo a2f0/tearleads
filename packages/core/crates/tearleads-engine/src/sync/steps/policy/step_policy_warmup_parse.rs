@@ -100,18 +100,6 @@ fn collect_path_listed_access_groups<S: StoragePort + ?Sized>(
 pub(in crate::sync) struct PolicyBundleWire<'a>(&'a Value);
 
 impl<'a> PolicyBundleWire<'a> {
-    /// Wraps an unverified policy bundle or policy history page JSON object.
-    #[must_use]
-    pub(in crate::sync) const fn from_wire(bundle: &'a Value) -> Self {
-        Self(bundle)
-    }
-
-    /// Returns the underlying JSON object for downstream signature verification.
-    #[must_use]
-    pub(in crate::sync) const fn as_value(self) -> &'a Value {
-        self.0
-    }
-
     /// Extracts `(stateHash, version)` from `currentState` when `stateHash` is valid hex.
     #[must_use]
     pub(in crate::sync) fn head(self) -> Option<(String, u64)> {
@@ -119,6 +107,12 @@ impl<'a> PolicyBundleWire<'a> {
         let hash = state.get("stateHash")?.as_str()?;
         let version = state.get("version")?.as_u64()?;
         is_sha256_hex(hash).then(|| (hash.to_owned(), version))
+    }
+
+    /// Returns the underlying JSON object for downstream signature verification.
+    #[must_use]
+    pub(in crate::sync) const fn as_value(self) -> &'a Value {
+        self.0
     }
 
     /// Extracts page 1's ordered history entries for local-prefix overlap comparison,
@@ -184,6 +178,12 @@ impl<'a> PolicyBundleWire<'a> {
             .iter()
             .any(|uid| uid == author_uid)
     }
+
+    /// Wraps an unverified policy bundle or policy history page JSON object.
+    #[must_use]
+    pub(in crate::sync) const fn from_wire(bundle: &'a Value) -> Self {
+        Self(bundle)
+    }
 }
 
 /// Borrowed view over a cryptographically verified principal policy bundle.
@@ -209,20 +209,19 @@ impl<'a> VerifiedPolicyBundleRef<'a> {
     pub(in crate::sync) fn to_storage_row(self, now_iso: &str) -> Option<PrincipalPolicyBundle> {
         let policy = self.as_value();
         let state = policy.get("currentState")?;
-        let text = |name| state.get(name)?.as_str().map(str::to_owned);
-        let json = |path| policy.pointer(path).map(Value::to_string);
+        let envelopes = policy.get("currentMemberEnvelopes")?.get("envelopes")?;
         Some(PrincipalPolicyBundle {
-            principal_type: text("principalType")?,
-            principal_id: text("principalId")?,
-            state_hash: text("stateHash")?,
+            principal_type: state.get("principalType")?.as_str()?.to_owned(),
+            principal_id: state.get("principalId")?.as_str()?.to_owned(),
+            state_hash: state.get("stateHash")?.as_str()?.to_owned(),
             is_current: true,
             identity_bundle_format: 1,
             current_state_json: state.to_string(),
-            current_payload_json: json("/currentPayload")?,
-            current_projection_json: json("/currentProjection")?,
-            current_grants_json: json("/currentGrants")?,
-            current_member_envelopes_json: json("/currentMemberEnvelopes/envelopes")?,
-            previous_states_json: json("/previousStates")?,
+            current_payload_json: policy.get("currentPayload")?.to_string(),
+            current_projection_json: policy.get("currentProjection")?.to_string(),
+            current_grants_json: policy.get("currentGrants")?.to_string(),
+            current_member_envelopes_json: envelopes.to_string(),
+            previous_states_json: policy.get("previousStates")?.to_string(),
             updated_at: now_iso.to_owned(),
         })
     }
@@ -257,6 +256,40 @@ impl<'a> VerifiedPolicyBundleRef<'a> {
         let enc_pk = st.get("encapsulationPublicKey").and_then(Value::as_str)?;
         Some((root.to_owned(), enc_pk.to_owned()))
     }
+}
+
+/// Borrowed slice of verified-root historical member-envelope JSON objects
+/// decoded from `/policy/member-envelopes`.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::sync) struct MemberEnvelopesWire<'a>(pub(in crate::sync) &'a [Value]);
+
+/// Reassembles a locally stored SQLite [`PrincipalPolicyBundle`] row into the
+/// wire-JSON shape consumed by [`PolicyBundleWire`].
+#[must_use]
+pub(in crate::sync) fn assemble_stored_group_bundle(
+    pid: &str,
+    stored: &PrincipalPolicyBundle,
+) -> Option<Value> {
+    let mut map = serde_json::Map::with_capacity(8);
+    let _ = map.insert(
+        "principalType".to_owned(),
+        Value::String("group".to_owned()),
+    );
+    let _ = map.insert("principalId".to_owned(), Value::String(pid.to_owned()));
+    for (key, raw) in [
+        ("currentState", stored.current_state_json.as_str()),
+        ("currentPayload", stored.current_payload_json.as_str()),
+        ("currentProjection", stored.current_projection_json.as_str()),
+        ("currentGrants", stored.current_grants_json.as_str()),
+        (
+            "currentMemberEnvelopes",
+            stored.current_member_envelopes_json.as_str(),
+        ),
+        ("previousStates", stored.previous_states_json.as_str()),
+    ] {
+        let _ = map.insert(key.to_owned(), serde_json::from_str(raw).ok()?);
+    }
+    Some(Value::Object(map))
 }
 
 #[cfg(test)]

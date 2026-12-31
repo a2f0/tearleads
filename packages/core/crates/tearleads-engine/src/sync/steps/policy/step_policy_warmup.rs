@@ -17,7 +17,9 @@ use tearleads_client::repos::checkpoints::{
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::{StringMap, StringSet};
 
-use self::parse::{PolicyBundleWire, ServedProjectionsWire, VerifiedPolicyBundleRef};
+use self::parse::{
+    PolicyBundleWire, ServedProjectionsWire, VerifiedPolicyBundleRef, assemble_stored_group_bundle,
+};
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -60,6 +62,14 @@ pub(in crate::sync) enum BundleTargetKind {
     },
 }
 
+/// Unboxed state carried while warming bundle signer chains or refreshing
+/// the caller's own keys before verifying a downloaded policy bundle.
+pub(in crate::sync) struct PendingBundleVerify {
+    pub(in crate::sync) kind: BundleTargetKind,
+    pub(in crate::sync) existing_cp: PrincipalPolicyCheckpoint,
+    pub(in crate::sync) bundle: Value,
+}
+
 /// Unboxed state carried while fetching or unwrapping historical group
 /// member envelopes for a verified policy bundle.
 pub(in crate::sync) struct HistoricalEnvelopeState {
@@ -75,15 +85,11 @@ pub(in crate::sync) enum PolicyWarmupSubPhase {
     NextTarget,
     AwaitPolicyBundle(Box<PolicyRead>),
     WarmBundlePeers {
-        kind: BundleTargetKind,
-        existing_cp: PrincipalPolicyCheckpoint,
-        bundle: Value,
+        pending: PendingBundleVerify,
         warmup: PeerChainWarmupStep,
     },
     RefreshSelfKeys {
-        kind: BundleTargetKind,
-        existing_cp: PrincipalPolicyCheckpoint,
-        bundle: Value,
+        pending: PendingBundleVerify,
         refresh: Box<SelfKeyEpochRefreshStep>,
     },
     AwaitHistoricalEnvelopes {
@@ -208,52 +214,34 @@ impl GroupPolicyWarmupStep {
                     }
                 }
                 PolicyWarmupSubPhase::WarmBundlePeers {
-                    kind,
-                    existing_cp,
-                    bundle,
+                    pending,
                     mut warmup,
                 } => match warmup
                     .step(deps, incoming.take(), warmed_users)
-                    .inspect_err(|_| self.checking = Some(kind.policy()))?
+                    .inspect_err(|_| self.checking = Some(pending.kind.policy()))?
                 {
                     SyncStepProgress::NeedHttp(req) => {
-                        self.sub = PolicyWarmupSubPhase::WarmBundlePeers {
-                            kind,
-                            existing_cp,
-                            bundle,
-                            warmup,
-                        };
+                        self.sub = PolicyWarmupSubPhase::WarmBundlePeers { pending, warmup };
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     SyncStepProgress::Done(()) => {
                         self.staged.policy_signers.extend(warmup.take_held());
-                        if let Some(req) =
-                            self.finish_bundle_verify(deps, &author_uid, kind, existing_cp, bundle)?
-                        {
+                        if let Some(req) = self.finish_bundle_verify(deps, &author_uid, pending)? {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                     }
                 },
                 PolicyWarmupSubPhase::RefreshSelfKeys {
-                    kind,
-                    existing_cp,
-                    bundle,
+                    pending,
                     mut refresh,
                 } => match refresh.step(deps, incoming.take())? {
                     SyncStepProgress::NeedHttp(req) => {
-                        self.sub = PolicyWarmupSubPhase::RefreshSelfKeys {
-                            kind,
-                            existing_cp,
-                            bundle,
-                            refresh,
-                        };
+                        self.sub = PolicyWarmupSubPhase::RefreshSelfKeys { pending, refresh };
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     SyncStepProgress::Done(_) => {
                         self.sync_working_caller_user_keys(deps.exec);
-                        if let Some(req) =
-                            self.finish_bundle_verify(deps, &author_uid, kind, existing_cp, bundle)?
-                        {
+                        if let Some(req) = self.finish_bundle_verify(deps, &author_uid, pending)? {
                             return Ok(SyncStepProgress::NeedHttp(req));
                         }
                     }
@@ -440,26 +428,6 @@ impl GroupPolicyWarmupStep {
         else {
             return Ok(None);
         };
-        let parse = |raw: &str| serde_json::from_str::<Value>(raw).ok();
-        let (Some(cur_st), Some(cur_pay), Some(cur_proj), Some(cur_gr), Some(cur_env), Some(prev)) = (
-            parse(&stored.current_state_json),
-            parse(&stored.current_payload_json),
-            parse(&stored.current_projection_json),
-            parse(&stored.current_grants_json),
-            parse(&stored.current_member_envelopes_json),
-            parse(&stored.previous_states_json),
-        ) else {
-            return Ok(None);
-        };
-        Ok(Some(crate::json_obj! {
-            "principalType": "group",
-            "principalId": pid,
-            "currentState": cur_st,
-            "currentPayload": cur_pay,
-            "currentProjection": cur_proj,
-            "currentGrants": cur_gr,
-            "currentMemberEnvelopes": cur_env,
-            "previousStates": prev,
-        }))
+        Ok(assemble_stored_group_bundle(pid, &stored))
     }
 }

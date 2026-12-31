@@ -7,7 +7,7 @@ use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::sync::SyncError;
+use crate::admin::policy_history::principal_history_scope_id;
 use crate::sync::mutations::projection_signers::Named;
 use crate::sync::runner::executor::{DefaultSyncLaneExecutor, scoped_user_key};
 use crate::sync::runner::executor_peer_collect::collect_missing_policy_bundle_signer_users;
@@ -31,6 +31,7 @@ use crate::sync::trust::organization_admins::{
     CitedAuthority, OrganizationAdmins, OrganizationDirectory, expected_bundle_signer_identities,
 };
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
+use crate::sync::{SyncError, WriterKeyMap};
 
 /// What is known of an organization's Admins group.
 #[derive(Debug)]
@@ -77,17 +78,8 @@ impl GroupPolicyWarmupStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         err: &SyncError,
     ) {
-        if let Some((organization_id, principal_id)) = &self.checking {
-            record_keying_security_incident(
-                deps.storage,
-                Some(deps.env.api_origin),
-                "principal.policy.recover",
-                "principal",
-                Some(principal_id),
-                Some(organization_id),
-                err,
-                deps.env.now_iso,
-            );
+        if self.checking.is_some() {
+            self.record_refusal_for_organization(deps, "", err);
         }
     }
 
@@ -189,11 +181,12 @@ impl GroupPolicyWarmupStep {
         self.begin_policy_fetch(deps, principal_type, &principal_id, &organization_id, kind)
     }
 
-    pub(in crate::sync) fn resolve_policy_signers(
+    fn resolve_or_collect_bundle_signers(
         &self,
         exec: &DefaultSyncLaneExecutor,
         organization_id: &str,
         bundle: PolicyBundleWire<'_>,
+        missing_out: Option<&mut Vec<String>>,
     ) -> Result<Vec<PrincipalPolicySignerKey>, SyncError> {
         let org = Some(organization_id);
         let base_keys = exec.signers_for_org(org);
@@ -205,7 +198,39 @@ impl GroupPolicyWarmupStep {
             .staged
             .policy_signers
             .histories_for_org(org, &histories);
+        if let Some(out) = missing_out {
+            *out = collect_missing_policy_bundle_signer_users(bundle.as_value(), &keys, &histories);
+            return Ok(Vec::new());
+        }
         resolve_policy_signers_for_bundle(bundle.as_value(), &keys, &histories)
+    }
+
+    pub(in crate::sync) fn missing_bundle_signer_users(
+        &self,
+        exec: &DefaultSyncLaneExecutor,
+        organization_id: &str,
+        bundle: PolicyBundleWire<'_>,
+    ) -> Vec<String> {
+        let mut users = Vec::new();
+        let _ =
+            self.resolve_or_collect_bundle_signers(exec, organization_id, bundle, Some(&mut users));
+        users.retain(|uid| {
+            !self.held.contains_in(Some(organization_id), uid)
+                && !self
+                    .staged
+                    .policy_signers
+                    .contains_in(Some(organization_id), uid)
+        });
+        users
+    }
+
+    pub(in crate::sync) fn resolve_policy_signers(
+        &self,
+        exec: &DefaultSyncLaneExecutor,
+        organization_id: &str,
+        bundle: PolicyBundleWire<'_>,
+    ) -> Result<Vec<PrincipalPolicySignerKey>, SyncError> {
+        self.resolve_or_collect_bundle_signers(exec, organization_id, bundle, None)
     }
 
     /// Verifies that every unpinned signer (in `self.held` or `self.staged.policy_signers`)
@@ -250,11 +275,11 @@ impl GroupPolicyWarmupStep {
         if self.staged.policy_signers.is_empty() && self.held.is_empty() {
             return;
         }
-        let empty_keys = crate::sync::WriterKeyMap::new();
+        let empty_keys = WriterKeyMap::new();
         let empty_hist = StringMap::new();
         let signers =
             collect_missing_policy_bundle_signer_users(bundle.as_value(), &empty_keys, &empty_hist);
-        let key = format!("{principal_type}:{principal_id}");
+        let key = principal_history_scope_id(principal_type, principal_id);
         if let Some(entry) = self.staged.policy_signer_refs.get_or_insert_default(&key) {
             for uid in signers {
                 if self
@@ -267,6 +292,28 @@ impl GroupPolicyWarmupStep {
                 }
             }
         }
+    }
+
+    #[inline(never)]
+    pub(in crate::sync) fn accept_verified_bundle(
+        &mut self,
+        principal_type: &'static str,
+        organization_id: &str,
+        principal_id: &str,
+        bundle: VerifiedPolicyBundleRef<'_>,
+        with_admins: bool,
+        now_iso: &str,
+    ) -> Result<(), SyncError> {
+        let admins = with_admins
+            .then(|| match self.authorities.get(organization_id) {
+                Some(OrganizationAuthority::Verified(admins)) => Some(admins),
+                _ => None,
+            })
+            .flatten();
+        self.check_policy_signer_identities(organization_id, bundle, admins)?;
+        self.record_policy_signers(principal_type, organization_id, principal_id, bundle);
+        self.keep_served(bundle, now_iso);
+        Ok(())
     }
 
     pub(in crate::sync) fn finish_organization_verify<P: StepPorts>(
@@ -289,14 +336,14 @@ impl GroupPolicyWarmupStep {
         ) {
             Ok(directory) => {
                 let verified_bundle = VerifiedPolicyBundleRef::from_verified(bundle);
-                self.check_policy_signer_identities(&organization_id, verified_bundle, None)?;
-                self.record_policy_signers(
+                self.accept_verified_bundle(
                     "organization",
                     &organization_id,
                     &organization_id,
                     verified_bundle,
-                );
-                self.keep_served(verified_bundle, deps.env.now_iso);
+                    false,
+                    deps.env.now_iso,
+                )?;
                 let head = directory.head();
                 let _ = self.staged.stage_checkpoint(StagedPolicyCheckpoint {
                     principal_type: "organization",
@@ -353,9 +400,14 @@ impl GroupPolicyWarmupStep {
         };
         let verified_bundle = VerifiedPolicyBundleRef::from_verified(bundle);
         let admins = OrganizationAdmins::of_verified(directory, verified_bundle.as_value())?;
-        self.check_policy_signer_identities(&organization_id, verified_bundle, None)?;
-        self.record_policy_signers("group", &organization_id, &admins_id, verified_bundle);
-        self.keep_served(verified_bundle, deps.env.now_iso);
+        self.accept_verified_bundle(
+            "group",
+            &organization_id,
+            &admins_id,
+            verified_bundle,
+            false,
+            deps.env.now_iso,
+        )?;
         self.record_staged_group(
             &admins_id,
             &organization_id,
