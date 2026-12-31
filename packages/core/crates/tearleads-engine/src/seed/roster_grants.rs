@@ -5,7 +5,6 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
-use zeroize::Zeroizing;
 
 use crate::admin::group_metadata::encrypt_group_metadata;
 use crate::admin::http::AdminHttpClient;
@@ -18,20 +17,15 @@ use crate::admin::policy_types::{
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
     encode_organization_authority_descriptor, parse_organization_authority_descriptor,
 };
-use crate::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef, SyncLanePorts,
-    fetch_single_container_projection, share_container,
-};
+use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::roster_admins::{AddGroupMemberTarget, add_member_to_group_policy};
-use super::roster_rematerialize::{
-    RosterRematContext, merge_group_policies_with_named, snapshot_to_policy_ref,
-};
-use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
+use super::roster_rematerialize::{RosterRematContext, snapshot_to_policy_ref};
+use super::spec::SeedFolderAccess;
 
 /// Target custom group display name and members for [`ensure_custom_group_with_members`].
 #[derive(Clone, Copy)]
@@ -350,99 +344,6 @@ pub(super) fn folder_subject_grant_already_held(
                 _ => false,
             }
     })
-}
-
-/// Folder grant batch and verified policy context for [`grant_folder_groups`].
-#[derive(Debug)]
-pub struct FolderGroupGrantsInput<'a> {
-    /// Target folder container ID.
-    pub folder_id: &'a str,
-    /// Declared folder grants (non-group grants are ignored).
-    pub grants: &'a [SeedFolderGrant],
-    /// Provisioned custom group policy references keyed by display name.
-    pub group_policies_by_name: &'a StringMap<GroupPrincipalPolicyRef>,
-    /// Existing organization container grants used for idempotency checks.
-    pub existing_grants: &'a [OrgContainerGrantRow],
-    /// Verified container mutation context.
-    pub mutation_ctx: &'a ContainerMutationContext<'a>,
-}
-
-/// Applies declared folder group grants idempotently via
-/// [`crate::sync::mutations::share_container`], returning the count of newly
-/// created grants (`grantFolder` parity). Refreshes `folder_projection` from
-/// the server after each share so subsequent grants, documents, and child
-/// folders cite the latest verified container manifest.
-///
-/// # Errors
-/// Returns [`SeedError`] if a referenced group is missing or `share_container` fails.
-pub fn grant_folder_groups<S, H, K, C, R>(
-    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    folder_projection: &mut Value,
-    input: &FolderGroupGrantsInput<'_>,
-    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<usize, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let merged_policies = merge_group_policies_with_named(
-        input.mutation_ctx.group_policies,
-        input.group_policies_by_name,
-    );
-    let effective_ctx = ContainerMutationContext {
-        group_policies: &merged_policies,
-        unread_groups: None,
-        ..*input.mutation_ctx
-    };
-
-    let mut granted = 0_usize;
-    for grant in input.grants {
-        let SeedFolderGrantSubject::Group(ref group_name) = grant.subject else {
-            continue;
-        };
-        let Some(policy_ref) = input.group_policies_by_name.get(group_name) else {
-            return Err(SeedError::InvalidSpec(format!(
-                "The group {group_name} does not exist."
-            )));
-        };
-        if folder_grant_already_held(
-            input.existing_grants,
-            input.folder_id,
-            &policy_ref.principal_id,
-            grant.access,
-        ) || projection_already_grants_group(
-            folder_projection,
-            &policy_ref.principal_id,
-            grant.access,
-        ) {
-            continue;
-        }
-        let recipient = ContainerShareRecipient::Group {
-            policy: policy_ref,
-            access_level: grant.access.as_str(),
-        };
-        let _ = share_container(
-            lane,
-            input.folder_id,
-            folder_projection.clone(),
-            &recipient,
-            None,
-            &effective_ctx,
-            known_keks,
-        )?;
-        *folder_projection = fetch_single_container_projection(
-            lane.storage,
-            lane.client,
-            lane.held_citations,
-            input.folder_id,
-            &effective_ctx,
-        )?;
-        granted += 1;
-    }
-    Ok(granted)
 }
 
 pub(super) fn projection_already_grants_subject(

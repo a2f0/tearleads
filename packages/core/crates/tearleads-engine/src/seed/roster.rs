@@ -35,10 +35,8 @@ pub use super::roster_commit::{
     FolderGroupPolicyCommitRequest, RosterOnlineMutationState, admit_member_to_roster_online,
     grant_folder_group_with_policy_commit_online,
 };
+pub use super::roster_grants::folder_grant_already_held;
 use super::roster_grants::{CustomGroupTarget, ensure_custom_group_with_members};
-pub use super::roster_grants::{
-    FolderGroupGrantsInput, folder_grant_already_held, grant_folder_groups,
-};
 use super::roster_rematerialize::RosterRematContext;
 
 /// Registered member identity returned by [`MemberRegistrar::register_member`].
@@ -283,7 +281,8 @@ pub struct RosterSeedReport {
     pub roster_profiles_bound: usize,
     /// Resolved `contact_id -> RegisteredSeedMember`.
     pub registered_members: StringMap<RegisteredSeedMember>,
-    /// Resolved `group_name -> GroupPrincipalPolicyRef` ready for [`grant_folder_groups`].
+    /// Resolved `group_name -> GroupPrincipalPolicyRef` ready for
+    /// [`grant_folder_group_with_policy_commit_online`].
     pub group_policies_by_name: StringMap<GroupPrincipalPolicyRef>,
 }
 
