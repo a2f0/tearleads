@@ -45,6 +45,7 @@ export function findRestoredSyncedContactsNode<
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
 ): T | null {
+  if (rootContainerId == null) return null;
   for (const node of nodes) {
     const slot = node.systemSlot ?? null;
     if (
@@ -52,6 +53,7 @@ export function findRestoredSyncedContactsNode<
       slot === excludeSlot ||
       node.syncState?.status === "local-only" ||
       node.name !== CONTACTS_CONTAINER_NAME ||
+      node.parentId !== rootContainerId ||
       isReservedOrganizationSystemSlot(
         slot,
         node.organizationId || organizationId,
@@ -59,14 +61,7 @@ export function findRestoredSyncedContactsNode<
     ) {
       continue;
     }
-    if (rootContainerId != null) {
-      if (node.parentId === rootContainerId) return node;
-    } else if (
-      organizationId == null ||
-      node.organizationId === organizationId
-    ) {
-      return node;
-    }
+    return node;
   }
   return null;
 }

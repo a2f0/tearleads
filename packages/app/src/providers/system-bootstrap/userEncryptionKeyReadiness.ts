@@ -25,7 +25,9 @@ function isAwaitingUserEncryptionKeys(runtime: {
 /**
  * Engine-aware variant of {@link isAwaitingUserEncryptionKeys}: in Rust-engine
  * mode, epoch keys live inside the engine's enrolled-device keychain rather
- * than JS `InstallDeviceKeyHolder`.
+ * than JS `InstallDeviceKeyHolder`. Until enrollment completes with epoch-1
+ * keys and `contactsSystemSlotV2`, a signed-in install waits rather than
+ * creating or uploading a v1 Contacts folder (TLP-03-R14).
  */
 export function isAwaitingUserEncryptionKeysForRuntime(input: {
   readonly apiBaseUrl: string | null | undefined;
@@ -48,18 +50,17 @@ export function isAwaitingUserEncryptionKeysForRuntime(input: {
     runtime.auth.isAuthenticated &&
     runtime.auth.userId
   ) {
-    if (
-      !engineEnrollment.loaded ||
-      engineEnrollment.enrollment?.status === "pending"
-    ) {
+    if (!engineEnrollment.loaded) {
       return true;
     }
     const engineHasUserEncryptionKeys =
       engineEnrollment.enrollment?.status === "enrolled" &&
-      (engineEnrollment.enrollment.keyEpochCount ?? 0) > 0;
-    return (
-      !engineHasUserEncryptionKeys && isAwaitingUserEncryptionKeys(runtime)
-    );
+      (engineEnrollment.enrollment.keyEpochCount ?? 0) > 0 &&
+      Boolean(engineEnrollment.enrollment.contactsSystemSlotV2);
+    const hasJsEpochKeys =
+      Array.isArray(runtime.crypto.userEncryptionSecretKeys) &&
+      runtime.crypto.userEncryptionSecretKeys.length > 0;
+    return !engineHasUserEncryptionKeys && !hasJsEpochKeys;
   }
   return isAwaitingUserEncryptionKeys(runtime);
 }

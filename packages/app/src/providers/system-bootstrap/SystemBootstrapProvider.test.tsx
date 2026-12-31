@@ -12,15 +12,20 @@ import {
   type ContainerContentsStore,
   type ContainerNode,
   createDomainScope,
+  type EngineClient,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
 import * as ContactsStoreForContainer from "../../stores/contacts/useContactsStoreForContainer";
 import * as DeviceFirstProvider from "../../stores/device-first/DeviceFirstProvider";
+import * as UseEngineDeviceEnrollment from "../engine/useEngineDeviceEnrollment";
+import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
+import * as AppHostConfigProvider from "../host/AppHostConfigProvider";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import {
   accountNode,
   contactsSpec,
   systemNode,
+  V1_SLOT,
   V2_SLOT,
 } from "./contactsSlot.testUtils";
 import {
@@ -60,10 +65,17 @@ type Listing = ContainerNode[] | "unanswered" | Error;
  * repeats the last.
  */
 function mountSignedInInstall(input: {
+  readonly apiBaseUrl?: string | undefined;
+  readonly engineClient?: EngineClient | null | undefined;
+  readonly engineEnrollment?:
+    | UseEngineDeviceEnrollment.EngineDeviceEnrollmentState
+    | undefined;
+  readonly initialNodes?: ContainerNode[] | undefined;
   readonly listings: Listing[];
   readonly spec: UserSystemContainer;
+  readonly userEncryptionSecretKeys?: readonly Uint8Array[] | undefined;
 }) {
-  let snapshot = { nodes: [ROOT], ready: true };
+  let snapshot = { nodes: [ROOT, ...(input.initialNodes ?? [])], ready: true };
   const listeners = new Set<() => void>();
   const publish = (nodes: ContainerNode[]) => {
     snapshot = { nodes: [ROOT, ...nodes], ready: true };
@@ -124,6 +136,10 @@ function mountSignedInInstall(input: {
         typeof ContactsStoreForContainer.getOrCreateContactsStoreForRuntime
       >,
   );
+  const userEncryptionSecretKeys =
+    "userEncryptionSecretKeys" in input
+      ? input.userEncryptionSecretKeys
+      : [new Uint8Array([1])];
   const runtime = {
     auth: {
       authToken: "token",
@@ -134,7 +150,7 @@ function mountSignedInInstall(input: {
     },
     crypto: {
       signingFingerprint: "fingerprint",
-      userEncryptionSecretKeys: [new Uint8Array([1])],
+      userEncryptionSecretKeys,
     },
     infra: { dbId: "db-1", dbStatus: "ready" },
     state: {
@@ -144,6 +160,22 @@ function mountSignedInInstall(input: {
       online: true,
     },
   } as unknown as ReturnType<typeof TearleadsProvider.useTearleadsRuntime>;
+  if (input.engineClient !== undefined) {
+    spyOn(UseIdentityEngineClient, "useIdentityEngineClient").mockReturnValue(
+      input.engineClient,
+    );
+  }
+  if (input.apiBaseUrl !== undefined) {
+    spyOn(AppHostConfigProvider, "useOptionalAppHostConfig").mockReturnValue({
+      apiBaseUrl: input.apiBaseUrl,
+    } as ReturnType<typeof AppHostConfigProvider.useOptionalAppHostConfig>);
+  }
+  if (input.engineEnrollment !== undefined) {
+    spyOn(
+      UseEngineDeviceEnrollment,
+      "useEngineDeviceEnrollment",
+    ).mockReturnValue(input.engineEnrollment);
+  }
   spyOn(TearleadsProvider, "useTearleadsRuntime").mockReturnValue(runtime);
   spyOn(TearleadsProvider, "useTearleads").mockReturnValue({
     documents: {
@@ -250,4 +282,49 @@ test("a paired install adopts the account's v2 Contacts without creating a dupli
   expect(install.refreshRootLane).toHaveBeenCalledTimes(1);
   expect(install.ensureSystemContainer).not.toHaveBeenCalled();
   expect(install.statuses).not.toContain("error");
+});
+
+test("a signed-in Rust-engine install without enrollment holds Contacts bootstrap and promotion until v2 arrives", async () => {
+  const v1OnlySpec: UserSystemContainer = {
+    icon: "theme:address-book",
+    kind: "contacts",
+    name: "Contacts",
+    provisionedAtOrganizationCreation: false,
+    systemSlot: V1_SLOT,
+  };
+  const fakeEngine = {} as EngineClient;
+
+  // Empty account + no local copy: must not create a v1 Contacts folder.
+  const emptyInstall = mountSignedInInstall({
+    apiBaseUrl: "https://api.test",
+    engineClient: fakeEngine,
+    engineEnrollment: { enrollment: null, loaded: true },
+    listings: [[]],
+    spec: v1OnlySpec,
+    userEncryptionSecretKeys: undefined,
+  });
+  await advance(RETRY_MS * 4);
+  expect(emptyInstall.ensureSystemContainer).not.toHaveBeenCalled();
+  cleanup();
+
+  // Listed v2 account folder + pre-existing local-only v1 copy: must neither
+  // create another v1 copy nor promote/upload the v1 copy before v2 arrives.
+  const accountV2 = accountNode("account-v2", V2_SLOT);
+  const localV1 = systemNode({
+    id: "local-v1",
+    name: "Contacts",
+    slot: V1_SLOT,
+    status: "local-only",
+  });
+  const localV1Install = mountSignedInInstall({
+    apiBaseUrl: "https://api.test",
+    engineClient: fakeEngine,
+    engineEnrollment: { enrollment: null, loaded: true },
+    initialNodes: [localV1],
+    listings: [[accountV2]],
+    spec: v1OnlySpec,
+    userEncryptionSecretKeys: undefined,
+  });
+  await advance(RETRY_MS * 4);
+  expect(localV1Install.ensureSystemContainer).not.toHaveBeenCalled();
 });

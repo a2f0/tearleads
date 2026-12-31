@@ -91,6 +91,13 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
     ? null
     : (runtime.state.documentContainerId ?? null);
   const awaitingEngineEnrollment = enrollmentEnabled && !enrollmentLoaded;
+  // Once a v2 source is present, `deriveUserSystemContainers` ignores
+  // `isAuthenticated`, so omit auth flips from the scope to avoid flashing
+  // EMPTY and needlessly re-deriving across login/logout transitions.
+  const effectiveIsAuthenticated =
+    precomputedContactsV2Slot || epoch1UserEncryptionSecretKey
+      ? false
+      : runtime.auth.isAuthenticated;
   const scope = useMemo(
     () =>
       !awaitingEngineEnrollment &&
@@ -99,7 +106,7 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
         signingPrivateKey)
         ? {
             epoch1UserEncryptionSecretKey,
-            isAuthenticated: runtime.auth.isAuthenticated,
+            isAuthenticated: effectiveIsAuthenticated,
             organizationId,
             precomputedContactsV2Slot,
             rootContainerId: effectiveRootContainerId,
@@ -108,11 +115,11 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
         : null,
     [
       awaitingEngineEnrollment,
+      effectiveIsAuthenticated,
       effectiveRootContainerId,
       epoch1UserEncryptionSecretKey,
       organizationId,
       precomputedContactsV2Slot,
-      runtime.auth.isAuthenticated,
       signingPrivateKey,
     ],
   );

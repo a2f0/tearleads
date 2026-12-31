@@ -54,6 +54,7 @@ const SystemBootstrapContext =
   createContext<SystemBootstrapContextValue | null>(null);
 
 function useSystemBootstrapInput(input: {
+  readonly awaitingUserEncryptionKeys: boolean;
   readonly bootstrapContacts: boolean | null;
   readonly enabled: boolean;
   readonly engineClient: EngineClient | null;
@@ -104,7 +105,8 @@ function useSystemBootstrapInput(input: {
     appData.infra.dbStatus === "ready" &&
     Boolean(appData.state.documentContainerId) &&
     input.storeReady &&
-    (!input.bootstrapContacts || hasContactsSystemContainer) &&
+    (!input.bootstrapContacts ||
+      (hasContactsSystemContainer && !input.awaitingUserEncryptionKeys)) &&
     input.systemContainers.length > 0 &&
     canProvisionSystemContainers;
 
@@ -214,7 +216,14 @@ export function SystemBootstrapProvider({
   });
   const identityTransitionInFlight = useOptionalIdentityTransitionInFlight();
   const authenticationInFlight = useOptionalCryptoAuthenticationInFlight();
+  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeysForRuntime({
+    apiBaseUrl: hostConfig?.apiBaseUrl,
+    engineClient,
+    engineEnrollment,
+    runtime: appData,
+  });
   const { bootstrapInput, contactsContainerId } = useSystemBootstrapInput({
+    awaitingUserEncryptionKeys,
     bootstrapContacts,
     enabled,
     engineClient,
@@ -238,12 +247,6 @@ export function SystemBootstrapProvider({
     enabled,
     logError: tearleads.logError,
     runBootstrap: runSystemBootstrap,
-  });
-  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeysForRuntime({
-    apiBaseUrl: hostConfig?.apiBaseUrl,
-    engineClient,
-    engineEnrollment,
-    runtime: appData,
   });
   useSystemContainerSyncPasses({
     accountListingRetryMs,

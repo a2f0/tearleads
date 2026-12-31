@@ -5,11 +5,14 @@ import { isAwaitingUserEncryptionKeysForRuntime } from "./userEncryptionKeyReadi
 function makeEnrollment(
   status: EngineDeviceEnrollmentSummary["status"],
   keyEpochCount: number,
+  contactsSystemSlotV2: string | null = status === "enrolled"
+    ? "sys_v1_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    : null,
 ): EngineDeviceEnrollmentSummary {
   return {
     chainStateHash: "hash-1",
     chainVersion: status === "pending" ? 0 : 1,
-    contactsSystemSlotV2: null,
+    contactsSystemSlotV2,
     deviceId: "dev-1",
     encapsulationPublicKey: "enc-pub",
     identityTrustDomain: "https://api.test",
@@ -22,7 +25,7 @@ function makeEnrollment(
   };
 }
 
-test("waits while Rust-engine device enrollment is unloaded or pending", () => {
+test("waits while Rust-engine device enrollment is unloaded, pending, missing, or lacks contactsSystemSlotV2", () => {
   const base = {
     apiBaseUrl: "https://api.test",
     engineClient: {},
@@ -59,7 +62,16 @@ test("waits while Rust-engine device enrollment is unloaded or pending", () => {
   expect(
     isAwaitingUserEncryptionKeysForRuntime({
       ...base,
+      engineEnrollment: {
+        enrollment: makeEnrollment("enrolled", 1, null),
+        loaded: true,
+      },
+    }),
+  ).toBe(true);
+  expect(
+    isAwaitingUserEncryptionKeysForRuntime({
+      ...base,
       engineEnrollment: { enrollment: null, loaded: true },
     }),
-  ).toBe(false);
+  ).toBe(true);
 });
