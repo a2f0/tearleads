@@ -16,6 +16,7 @@ use self::submit::{
 use crate::sync::SyncError;
 use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::refuted_roles::ensure_destination_role_unchanged;
+use crate::sync::crawl::signed_places::cached_place_needs_refresh;
 use crate::sync::documents::document_link_set_authority::{
     Evidence, assert_link_set_author_access,
 };
@@ -420,8 +421,12 @@ where
     }
     if target_from_cache
         && t.op != DocumentLinkSetOp::Unlink
-        && ports.would_wait_for_moved_note(
-            t.document_id,
+        && let Some(local_id) = ports.moved_note_local_id(t.document_id)?
+        && cached_place_needs_refresh(
+            ports.exec,
+            ports.storage,
+            ports.exec.default_app_kind.as_str(),
+            &local_id,
             &parse_signed_projection_places(&target_proj, None)?,
         )?
     {

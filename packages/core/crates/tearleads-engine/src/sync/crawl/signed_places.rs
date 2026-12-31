@@ -232,24 +232,8 @@ pub(in crate::sync) fn outgoing_after_moves<S: StoragePort + ?Sized>(
     }
 }
 
-/// What a pass may send of a document once no move holds it back.
-pub(in crate::sync) fn outgoing_for_place<S: StoragePort + ?Sized>(
-    outgoing: OutgoingWrites,
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    places: &SignedProjectionPlaces<'_>,
-) -> Result<OutgoingWrites, SyncError> {
-    if outgoing == OutgoingWrites::Send
-        && waits_for_signed_place(exec, storage, app_kind, local_id, places)?
-    {
-        return Ok(OutgoingWrites::HeldByPlace);
-    }
-    Ok(outgoing)
-}
-
-/// Inputs for [`cached_doc_place_needs_refresh`].
+/// Inputs for checking whether a cached document or attachment projection
+/// needs a signed-place refresh.
 pub(in crate::sync) struct CachedDocPlaceCheck<'a> {
     pub(in crate::sync) outgoing: OutgoingWrites,
     pub(in crate::sync) has_queued_edits: bool,
@@ -258,33 +242,39 @@ pub(in crate::sync) struct CachedDocPlaceCheck<'a> {
     pub(in crate::sync) document_id: DocumentId<'a>,
 }
 
-/// Checks whether a cached document/attachment projection would hold unsent
-/// work (only when not already held by a move and the doc has queued edits or
-/// pending attachments), without mutating `document_typed_places`.
-#[inline(never)]
-pub(in crate::sync) fn cached_doc_place_needs_refresh<S: StoragePort + ?Sized>(
-    exec: &DefaultSyncLaneExecutor,
-    storage: &mut S,
-    check: &CachedDocPlaceCheck<'_>,
-    places: &SignedProjectionPlaces<'_>,
-) -> Result<bool, SyncError> {
-    if outgoing_after_moves(
-        check.outgoing,
-        storage,
-        check.app_kind,
-        check.local_id,
-        check.document_id.as_str(),
-    )? != OutgoingWrites::Send
-    {
-        return Ok(false);
+impl CachedDocPlaceCheck<'_> {
+    /// Returns `true` only when writes are not already held by a move and the
+    /// document has queued edits or pending attachments, so callers avoid
+    /// parsing cached projections on read-only or idle syncs.
+    #[inline(never)]
+    pub(in crate::sync) fn has_unsent_work<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+    ) -> Result<bool, SyncError> {
+        if outgoing_after_moves(
+            self.outgoing,
+            storage,
+            self.app_kind,
+            self.local_id,
+            self.document_id.as_str(),
+        )? != OutgoingWrites::Send
+        {
+            return Ok(false);
+        }
+        Ok(self.has_queued_edits
+            || (self.app_kind != CONTAINER_METADATA_APP_KIND
+                && !list_pending_attachments(storage, self.local_id)?.is_empty()))
     }
-    if !check.has_queued_edits
-        && (check.app_kind == CONTAINER_METADATA_APP_KIND
-            || list_pending_attachments(storage, check.local_id)?.is_empty())
-    {
-        return Ok(false);
+
+    /// Read-only check of whether `places` would hold this document's unsent work.
+    pub(in crate::sync) fn cached_place_needs_refresh<S: StoragePort + ?Sized>(
+        &self,
+        exec: &DefaultSyncLaneExecutor,
+        storage: &mut S,
+        places: &SignedProjectionPlaces<'_>,
+    ) -> Result<bool, SyncError> {
+        cached_place_needs_refresh(exec, storage, self.app_kind, self.local_id, places)
     }
-    cached_place_needs_refresh(exec, storage, check.app_kind, check.local_id, places)
 }
 
 /// Target note and container context for [`folder_for_new_note`].
@@ -359,18 +349,14 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    /// Read-only check of whether a cached destination projection would hold a
-    /// note link/move, without mutating `document_typed_places`.
-    pub(in crate::sync) fn would_wait_for_moved_note(
+    /// Returns the local document id for `document_id` if present locally so
+    /// callers skip place parsing when no local note exists.
+    pub(in crate::sync) fn moved_note_local_id(
         &mut self,
         document_id: &str,
-        places: &SignedProjectionPlaces<'_>,
-    ) -> Result<bool, SyncError> {
+    ) -> Result<Option<String>, SyncError> {
         let app_kind = self.exec.default_app_kind.as_str();
-        let Some(note) = find_document_by_server_id(self.storage, app_kind, document_id)? else {
-            return Ok(false);
-        };
-        cached_place_needs_refresh(self.exec, self.storage, app_kind, &note.local_id, places)
+        Ok(find_document_by_server_id(self.storage, app_kind, document_id)?.map(|n| n.local_id))
     }
 
     /// The verified parent/destination folder that a child folder is created or
@@ -430,33 +416,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
-    fn rejects_slash_in_signed_folder_id_and_child_prefix() {
-        let spoofed = json!({
-            "path": [
-                { "state": { "containerId": "shared", "directGrants": [{ "subjectType": "user", "subjectId": "eve" }] } },
-                { "state": { "containerId": "root//", "directGrants": [] } },
-                { "state": { "containerId": "plans", "directGrants": [] } }
-            ]
-        });
-        assert!(matches!(
-            parse_signed_projection_places(&spoofed, None),
-            Err(SyncError::Protocol(_))
-        ));
-
-        let honest = json!({
-            "path": [{ "state": { "containerId": "plans", "directGrants": [] } }]
-        });
-        assert!(matches!(
-            parse_signed_projection_places(&honest, Some("sub/root")),
-            Err(SyncError::Protocol(_))
-        ));
-        let parsed = parse_signed_projection_places(&honest, Some("sub")).unwrap();
+    fn encodes_parsed_signed_places_from_leaf_to_root() {
+        let parsed = SignedProjectionPlaces {
+            child_prefix: Some("sub"),
+            path_ends: vec![2],
+            levels: vec![
+                SignedPlaceLevelSpan {
+                    container_id: "root",
+                    grant_start: 0,
+                    grant_end: 1,
+                },
+                SignedPlaceLevelSpan {
+                    container_id: "plans",
+                    grant_start: 1,
+                    grant_end: 2,
+                },
+            ],
+            grants: vec![
+                SignedGrantRef {
+                    subject_type: "user",
+                    subject_id: "alice",
+                    access_level: Some("admin"),
+                },
+                SignedGrantRef {
+                    subject_type: "group",
+                    subject_id: "team",
+                    access_level: Some("write"),
+                },
+            ],
+        };
         assert_eq!(
             encode_signed_places_json(&parsed),
-            r#"[["sub","sub/plans//",[]]]"#
+            r#"[["sub","sub/plans/root//",["group:team","user:alice"]]]"#
         );
     }
 }

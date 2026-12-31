@@ -17,7 +17,7 @@ use crate::sync::attachments::{
     parse_document_attachments_list, parse_multipart_stage,
 };
 use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
-use crate::sync::crawl::signed_places::outgoing_for_place;
+use crate::sync::crawl::signed_places::waits_for_signed_place;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::wire_types::is_forbidden_error;
@@ -60,15 +60,20 @@ pub(in crate::sync) fn outgoing_attachments<P: StepPorts>(
 ) -> Result<OutgoingWrites, SyncError> {
     let outgoing =
         OutgoingWrites::Send.after_document_moves(deps.storage, local_id, document_id)?;
+    if outgoing != OutgoingWrites::Send {
+        return Ok(outgoing);
+    }
     let places = parse_signed_projection_places(projection, None)?;
-    outgoing_for_place(
-        outgoing,
+    if waits_for_signed_place(
         deps.exec,
         deps.storage,
         deps.exec.default_app_kind(),
         local_id,
         &places,
-    )
+    )? {
+        return Ok(OutgoingWrites::HeldByPlace);
+    }
+    Ok(outgoing)
 }
 
 pub(in crate::sync) enum UploadPhase {

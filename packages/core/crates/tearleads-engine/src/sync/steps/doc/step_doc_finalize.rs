@@ -13,7 +13,7 @@ use crate::sync::crawl::places::places_parse::{
     parse_doc_projection_head_epoch, parse_signed_projection_places,
 };
 use crate::sync::crawl::signed_places::{
-    CachedDocPlaceCheck, cached_doc_place_needs_refresh, outgoing_after_moves, outgoing_for_place,
+    CachedDocPlaceCheck, outgoing_after_moves, waits_for_signed_place,
 };
 use crate::sync::documents::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
 use crate::sync::documents::document_stale_heal_support::recover_prior_document_deks_from_log;
@@ -85,7 +85,6 @@ impl DocumentSyncStepMachine {
         from_prefetch: bool,
         proj: &Value,
     ) -> Result<bool, SyncError> {
-        let places = parse_signed_projection_places(proj, None)?;
         let check = CachedDocPlaceCheck {
             outgoing: self.outgoing,
             has_queued_edits: has_queued_local,
@@ -93,7 +92,12 @@ impl DocumentSyncStepMachine {
             local_id: &self.local_id,
             document_id: DocumentId::new(&self.document_id),
         };
-        let place_stale = cached_doc_place_needs_refresh(deps.exec, deps.storage, &check, &places)?;
+        let place_stale = check.has_unsent_work(deps.storage)?
+            && check.cached_place_needs_refresh(
+                deps.exec,
+                deps.storage,
+                &parse_signed_projection_places(proj, None)?,
+            )?;
         let pin_stale = !from_prefetch
             && cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)?;
         if place_stale || pin_stale {
@@ -118,16 +122,18 @@ impl DocumentSyncStepMachine {
             &self.local_id,
             &self.document_id,
         )?;
-        let projection = self.current_projection()?;
-        let places = parse_signed_projection_places(projection, None)?;
-        self.outgoing = outgoing_for_place(
-            outgoing,
-            deps.exec,
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &places,
-        )?;
+        self.outgoing = if outgoing == OutgoingWrites::Send
+            && waits_for_signed_place(
+                deps.exec,
+                deps.storage,
+                &self.app_kind,
+                &self.local_id,
+                &parse_signed_projection_places(self.current_projection()?, None)?,
+            )? {
+            OutgoingWrites::HeldByPlace
+        } else {
+            outgoing
+        };
         Ok(self.outgoing != OutgoingWrites::Send)
     }
 
