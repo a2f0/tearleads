@@ -21,6 +21,8 @@ pub(in crate::sync) mod purge_types;
 /// Explicit wire-JSON parsers for document purge proofs and manifest identities.
 pub(in crate::sync) mod purge_wire;
 #[cfg(test)]
+pub(in crate::sync) mod purge_wire_tests;
+#[cfg(test)]
 pub(in crate::sync) mod purge_world;
 #[cfg(test)]
 pub(in crate::sync) mod purge_world_people;

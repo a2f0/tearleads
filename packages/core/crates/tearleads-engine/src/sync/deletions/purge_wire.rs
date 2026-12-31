@@ -46,6 +46,16 @@ pub(in crate::sync) struct OwnedManifestIdentity {
 
 impl OwnedManifestIdentity {
     #[must_use]
+    fn from_borrowed(ident: ManifestIdentity<'_>) -> Self {
+        Self {
+            object_id: ident.object_id.to_owned(),
+            organization_id: ident.organization_id.as_str().to_owned(),
+            manifest_hash: ident.manifest_hash.as_str().to_owned(),
+            epoch: ident.epoch,
+        }
+    }
+
+    #[must_use]
     pub(in crate::sync) fn as_ref(&self) -> ManifestIdentity<'_> {
         ManifestIdentity {
             object_id: &self.object_id,
@@ -71,18 +81,12 @@ pub(in crate::sync) fn parse_manifest_identity<'a>(
         .get("epoch")
         .and_then(Value::as_i64)
         .ok_or_else(|| SyncError::protocol("purge proof manifest missing integer epoch"))?;
+    let org = req_field(state, "organizationId", "purge proof state")?;
+    let hash = req_field(bundle, "manifestHash", "purge proof manifest")?;
     Ok(ManifestIdentity {
         object_id: req_field(state, id_field, "purge proof state")?,
-        organization_id: OrganizationId::new(req_field(
-            state,
-            "organizationId",
-            "purge proof state",
-        )?),
-        manifest_hash: ManifestHash::new(req_field(
-            bundle,
-            "manifestHash",
-            "purge proof manifest",
-        )?),
+        organization_id: OrganizationId::new(org),
+        manifest_hash: ManifestHash::new(hash),
         epoch,
     })
 }
@@ -171,7 +175,36 @@ pub(in crate::sync) struct PurgeStandingInput {
     pub(in crate::sync) served_org_check: Value,
 }
 
+fn parse_predecessor_identities(proof: &Value) -> Result<Vec<OwnedManifestIdentity>, SyncError> {
+    proof
+        .get("documentManifestPredecessors")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|bundle| {
+            parse_manifest_identity(bundle, "documentId").map(OwnedManifestIdentity::from_borrowed)
+        })
+        .collect()
+}
+
 impl PurgeStandingInput {
+    fn from_parts(
+        head: &Value,
+        predecessors: Vec<OwnedManifestIdentity>,
+        authorizing_path: &[Value],
+    ) -> Result<Self, SyncError> {
+        let head_id = parse_manifest_identity(head, "documentId")?;
+        let served_org_check = crate::json_obj! {
+            "documentManifest": head,
+            "authorizingContainerPaths": crate::json_arr![crate::json_obj! { "path": authorizing_path }],
+        };
+        Ok(Self {
+            document_head: OwnedManifestIdentity::from_borrowed(head_id),
+            predecessors,
+            served_org_check,
+        })
+    }
+
     /// Extracts document manifest identity, predecessor identities, and the
     /// `{ documentManifest, authorizingContainerPaths }` payload checked against
     /// known organizations.
@@ -185,36 +218,7 @@ impl PurgeStandingInput {
         let head = proof
             .get("documentManifest")
             .ok_or_else(|| SyncError::protocol("purge proof missing documentManifest"))?;
-        let head_id = parse_manifest_identity(head, "documentId")?;
-        let mut predecessors = Vec::new();
-        for bundle in proof
-            .get("documentManifestPredecessors")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let pred = parse_manifest_identity(bundle, "documentId")?;
-            predecessors.push(OwnedManifestIdentity {
-                object_id: pred.object_id.to_owned(),
-                organization_id: pred.organization_id.as_str().to_owned(),
-                manifest_hash: pred.manifest_hash.as_str().to_owned(),
-                epoch: pred.epoch,
-            });
-        }
-        let served_org_check = crate::json_obj! {
-            "documentManifest": head,
-            "authorizingContainerPaths": crate::json_arr![crate::json_obj! { "path": authorizing_path }],
-        };
-        Ok(Self {
-            document_head: OwnedManifestIdentity {
-                object_id: head_id.object_id.to_owned(),
-                organization_id: head_id.organization_id.as_str().to_owned(),
-                manifest_hash: head_id.manifest_hash.as_str().to_owned(),
-                epoch: head_id.epoch,
-            },
-            predecessors,
-            served_org_check,
-        })
+        Self::from_parts(head, parse_predecessor_identities(proof)?, authorizing_path)
     }
 }
 
@@ -253,11 +257,7 @@ pub(in crate::sync) fn parse_purge_claim_signer(
 pub(in crate::sync) fn parse_proof_authorizing_path(
     proof: &Value,
 ) -> Result<Vec<CanonicalContainerHead>, SyncError> {
-    let served = proof
-        .get("authorizingContainerPath")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    parse_wire_container_path(served)
+    parse_wire_container_path(raw_proof_authorizing_path(proof))
 }
 
 /// Raw `authorizingContainerPath` slice on a wire purge proof.
@@ -279,7 +279,8 @@ pub(in crate::sync) struct ParsedPurgeProof {
     pub(in crate::sync) doc_state: Map<String, Value>,
     pub(in crate::sync) doc_epoch: i64,
     pub(in crate::sync) reclaimed_blob_storage_keys: Vec<String>,
-    pub(in crate::sync) raw_proof: Value,
+    doc_manifest: Value,
+    predecessors: Vec<OwnedManifestIdentity>,
 }
 
 impl ParsedPurgeProof {
@@ -315,9 +316,11 @@ impl ParsedPurgeProof {
             .get("body")
             .ok_or_else(|| SyncError::protocol("document purge proof missing purgeEvent.body"))?
             .clone();
-        let doc_manifest = proof_obj
+        let doc_manifest_value = proof_obj
             .get("documentManifest")
-            .and_then(Value::as_object)
+            .ok_or_else(|| SyncError::protocol("document purge proof missing documentManifest"))?;
+        let doc_manifest = doc_manifest_value
+            .as_object()
             .ok_or_else(|| SyncError::protocol("document purge proof missing documentManifest"))?;
         let doc_manifest_hash = doc_manifest
             .get("manifestHash")
@@ -353,13 +356,12 @@ impl ParsedPurgeProof {
         let reclaimed_blob_storage_keys = proof_obj
             .get("reclaimedBlobStorageKeys")
             .and_then(Value::as_array)
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let predecessors = parse_predecessor_identities(proof)?;
         Ok(Self {
             raw_event,
             raw_body,
@@ -367,19 +369,24 @@ impl ParsedPurgeProof {
             doc_state,
             doc_epoch,
             reclaimed_blob_storage_keys,
-            raw_proof: proof.clone(),
+            doc_manifest: doc_manifest_value.clone(),
+            predecessors,
         })
     }
 
     /// Builds the standing-comparison input for the given verified `authorizing_path`.
     ///
     /// # Errors
-    /// Returns [`SyncError::Protocol`] if `documentManifest` or any predecessor is malformed.
+    /// Returns [`SyncError::Protocol`] if `documentManifest` lacks a valid identity.
     pub(in crate::sync) fn standing_input(
         &self,
         authorizing_path: &VerifiedContainerPath,
     ) -> Result<PurgeStandingInput, SyncError> {
-        PurgeStandingInput::from_wire(&self.raw_proof, authorizing_path.as_slice())
+        PurgeStandingInput::from_parts(
+            &self.doc_manifest,
+            self.predecessors.clone(),
+            authorizing_path.as_slice(),
+        )
     }
 }
 
@@ -441,15 +448,18 @@ impl PurgeHistoryEvidence {
         Self(serde_json::json!({}))
     }
 
+    fn array_field(&self, field: &str) -> &[Value] {
+        self.0
+            .get(field)
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice)
+    }
+
     /// Extracts verified document manifest predecessor links (`manifestHash -> (prev, epoch)`).
     #[must_use]
     pub(in crate::sync) fn document_manifest_links(&self) -> StringMap<(Option<String>, i64)> {
         let mut links = StringMap::new();
-        let earlier = self
-            .0
-            .get("documentManifestHistory")
-            .and_then(Value::as_array);
-        collect_manifest_links(earlier.map_or(&[], Vec::as_slice), &mut links);
+        collect_manifest_links(self.array_field("documentManifestHistory"), &mut links);
         let last = self.0.get("documentManifest");
         collect_manifest_links(last.map_or(&[], std::slice::from_ref), &mut links);
         links
@@ -459,18 +469,11 @@ impl PurgeHistoryEvidence {
     #[must_use]
     pub(in crate::sync) fn container_manifest_links(&self) -> StringMap<(Option<String>, i64)> {
         let mut links = StringMap::new();
-        let path = self
-            .0
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        collect_manifest_links(path, &mut links);
-        let folders = self
-            .0
-            .get("documentContainerManifestHistory")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        collect_manifest_links(folders, &mut links);
+        collect_manifest_links(self.array_field("path"), &mut links);
+        collect_manifest_links(
+            self.array_field("documentContainerManifestHistory"),
+            &mut links,
+        );
         links
     }
 }
