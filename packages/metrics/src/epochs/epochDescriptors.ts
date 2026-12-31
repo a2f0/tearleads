@@ -6,7 +6,6 @@
  * forbids inbound TypeScript imports from other workspace packages.
  */
 
-import { PROBE_METRIC_SPECS } from "../probes/probeMetricSpecs";
 import {
   DIMENSION_ORDER,
   type MetricDirection,
@@ -19,6 +18,7 @@ import {
   sharedCanarySumPair,
   sharedScenarioSumPair,
 } from "./epochPairPickers";
+import { PROBE_METRIC_SPECS } from "./probeMetricSpecs";
 
 export { DIMENSION_ORDER, type MetricDirection, type MetricSpec };
 

@@ -11,14 +11,14 @@ import {
   largestRotationRow,
   type MetricSpec,
   settledReloadRow,
-} from "../epochs/epochMetricHelpers";
+} from "./epochMetricHelpers";
 import {
   sharedBaselinePair,
   sharedHydrationPair,
   sharedRealtimePair,
   sharedRotationPair,
   sharedSettledReloadPair,
-} from "../epochs/epochPairPickers";
+} from "./epochPairPickers";
 
 export const PROBE_METRIC_SPECS: readonly MetricSpec[] = [
   // Hydration
