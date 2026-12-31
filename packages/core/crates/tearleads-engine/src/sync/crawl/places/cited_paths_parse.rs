@@ -86,24 +86,18 @@ impl<'a> CitedContainerEntryRef<'a> {
     /// Extracts non-empty string hashes from `event.event.dependencyManifestHashes`.
     #[must_use]
     pub(crate) fn event_dependency_manifest_hashes(self) -> Vec<String> {
-        self.0
-            .pointer("/event/event/dependencyManifestHashes")
-            .and_then(Value::as_array)
-            .map(|deps| {
-                deps.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
+        non_empty_str_array(self.0.pointer("/event/event/dependencyManifestHashes"))
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
     }
 }
 
 macro_rules! cited_container_map_newtype {
     (
         $(#[$meta:meta])*
-        $vis:vis struct $name:ident;
+        $vis:vis struct $name:ident => $ctor:ident;
+        $($method:ident),+
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy)]
@@ -112,20 +106,24 @@ macro_rules! cited_container_map_newtype {
 
         impl<'m, 'a> $name<'m, 'a> {
             #[must_use]
-            $vis const fn from_verified(map: &'m StringMap<&'a Value>) -> Self {
+            $vis const fn $ctor(map: &'m StringMap<&'a Value>) -> Self {
                 Self(map)
             }
 
-            #[must_use]
-            $vis fn get(self, key: &str) -> Option<CitedContainerEntryRef<'a>> {
-                self.0.get(key).copied().map(CitedContainerEntryRef)
-            }
-
-            $vis fn iter(self) -> impl Iterator<Item = (&'m str, CitedContainerEntryRef<'a>)> {
-                self.0
-                    .iter()
-                    .map(|(k, &entry)| (k.as_str(), CitedContainerEntryRef(entry)))
-            }
+            $(cited_container_map_newtype!(@method $vis $method);)+
+        }
+    };
+    (@method $vis:vis get) => {
+        #[must_use]
+        $vis fn get(self, key: &str) -> Option<CitedContainerEntryRef<'a>> {
+            self.0.get(key).copied().map(CitedContainerEntryRef)
+        }
+    };
+    (@method $vis:vis iter) => {
+        $vis fn iter(self) -> impl Iterator<Item = (&'m str, CitedContainerEntryRef<'a>)> {
+            self.0
+                .iter()
+                .map(|(k, &entry)| (k.as_str(), CitedContainerEntryRef(entry)))
         }
     };
 }
@@ -160,14 +158,24 @@ macro_rules! cited_slice_newtype {
 
 cited_container_map_newtype!(
     /// Zero-cost borrowed view over a verified `manifestHash -> container entry` pool.
-    pub(crate) struct CitedContainerEntriesRef;
+    pub(crate) struct CitedContainerEntriesRef => from_verified;
+    get
+);
+
+cited_container_map_newtype!(
+    /// Zero-cost borrowed view over an indexed `manifestHash -> container bundle`
+    /// map before per-bundle verification (for extracting candidate event dependency
+    /// hashes prior to memoized verification).
+    pub(crate) struct CitedContainerBundlesWireRef => from_wire;
+    iter
 );
 
 cited_container_map_newtype!(
     /// Zero-cost borrowed view over a `containerId -> cited head entry` map, distinct
     /// from [`CitedContainerEntriesRef`] so callers cannot swap container-ID and
     /// manifest-hash maps at compile time.
-    pub(in crate::sync) struct CitedContainerHeadsByIdRef;
+    pub(in crate::sync) struct CitedContainerHeadsByIdRef => from_verified;
+    get, iter
 );
 
 cited_slice_newtype!(
@@ -193,9 +201,16 @@ impl<'a> CitedContainerPathSlice<'a> {
 pub(crate) struct CitedDocumentBundleRef<'a>(&'a Value);
 
 impl<'a> CitedDocumentBundleRef<'a> {
-    /// Wraps a verified or candidate document manifest bundle JSON value.
+    /// Wraps an already-verified document manifest bundle JSON value.
     #[must_use]
     pub(crate) const fn from_verified(bundle: &'a Value) -> Self {
+        Self(bundle)
+    }
+
+    /// Wraps a candidate wire document manifest bundle JSON value before
+    /// per-manifest cryptographic verification (e.g. for genesis-first ordering).
+    #[must_use]
+    pub(in crate::sync) const fn from_wire(bundle: &'a Value) -> Self {
         Self(bundle)
     }
 
@@ -222,16 +237,7 @@ impl<'a> CitedDocumentBundleRef<'a> {
     /// Extracts non-empty string hashes from `event.event.dependencyManifestHashes`.
     #[must_use]
     pub(crate) fn dependency_manifest_hashes(self) -> Vec<&'a str> {
-        self.0
-            .pointer("/event/event/dependencyManifestHashes")
-            .and_then(Value::as_array)
-            .map(|deps| {
-                deps.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default()
+        non_empty_str_array(self.0.pointer("/event/event/dependencyManifestHashes"))
     }
 
     /// Extracts non-empty `state.previousManifestHash`, falling back to
@@ -313,6 +319,18 @@ fn non_empty_pointer<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+fn non_empty_str_array(arr: Option<&Value>) -> Vec<&str> {
+    arr.and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Extracts non-empty string entries from `obj["dependencyManifestHashes"]`,
 /// returning an empty vector if the field is missing or not a JSON array.
 /// Non-string or empty entries are skipped only for pre-scoping container
@@ -320,15 +338,7 @@ fn non_empty_pointer<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
 /// malformed or non-string `dependencyManifestHashes` entries.
 #[must_use]
 pub(crate) fn read_dependency_hash_strs(obj: &Value) -> Vec<&str> {
-    obj.get("dependencyManifestHashes")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
+    non_empty_str_array(obj.get("dependencyManifestHashes"))
 }
 
 /// Converts a verified container manifest bundle JSON object into its canonical

@@ -13,8 +13,8 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
 use super::super::cited_paths::{
-    CitedContainerEntriesRef, CitedContainerEntryRef, CitedContainerHeadsByIdRef,
-    CitedDocumentBundleRef, CitedDocumentBundlesRef, CitedPathFloors,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedContainerHeadsByIdRef, CitedDocumentBundleRef, CitedDocumentBundlesRef, CitedPathFloors,
     collect_container_event_dependencies, collect_document_manifest_floor_hashes,
     container_path_entry_from_bundle, descends_from, index_all_verified_projection_manifests,
     reconstruct_cited_container_paths,
@@ -70,7 +70,7 @@ impl<'a> KeyBundleEvidence<'a> {
             documents: OwnedVerifiedDocumentMap::from_verified(documents),
             folders,
             citations: collect_container_event_dependencies(
-                CitedContainerEntriesRef::from_verified(&bundles),
+                CitedContainerBundlesWireRef::from_wire(&bundles),
             ),
             organization_id,
         })

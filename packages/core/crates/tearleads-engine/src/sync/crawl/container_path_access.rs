@@ -14,18 +14,15 @@ use tearleads_core::keying::enums::ContainerAccessLevel;
 use tearleads_core::keying::principal::policy::PrincipalPolicyDirectory;
 use tearleads_core::keying::read_artifacts;
 
+use crate::sync::crawl::places::path_access_parse::VerifiedPathArrayJson;
 pub(in crate::sync) use crate::sync::crawl::places::path_access_parse::{
-    VerifiedContainerPathSlice, build_current_group_path_evidence,
-};
-use crate::sync::crawl::places::path_access_parse::{
-    VerifiedPathArrayJson, verified_projection_access_paths,
+    VerifiedAccessProjectionRef, VerifiedContainerPathSlice, build_current_group_path_evidence,
 };
 use crate::sync::crawl::refused_moves;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::runner::executor_types::SignedAccessSideEffects;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
-use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::sync::{SyncError, artifact_from_json, artifact_undefined};
 
 /// Resolves the caller's verified effective access level along `ctr_proj` via
@@ -169,10 +166,11 @@ pub(in crate::sync) fn confirm_signed_container_path_access<S: StoragePort + ?Si
 }
 
 /// Persists verified caller access levels for all readable signed container
-/// paths in a verified container or document writer projection.
+/// paths in an already-verified (or locally acknowledged) container or document
+/// writer projection.
 pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>(
     storage: &mut S,
-    projection: ServedProjectionRef<'_>,
+    projection: VerifiedAccessProjectionRef<'_>,
     caller_user_id: &str,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     only_folders: Option<&crate::sync::mutations::projection_signers::Signatures>,
@@ -182,7 +180,7 @@ pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>
     if caller_user_id.is_empty() {
         return Ok(effects);
     }
-    for path in verified_projection_access_paths(projection, only_folders) {
+    for path in projection.access_paths(only_folders) {
         effects.merge(confirm_signed_container_path_access(
             storage,
             path,

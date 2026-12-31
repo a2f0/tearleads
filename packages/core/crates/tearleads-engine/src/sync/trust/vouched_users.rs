@@ -10,7 +10,9 @@ use tearleads_client::ports::StoragePort;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
-use crate::sync::crawl::containers::container_roles::confirm_signed_projection_access;
+use crate::sync::crawl::containers::container_roles::{
+    VerifiedAccessProjectionRef, confirm_signed_projection_access,
+};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::{Signatures, named_in_verified_document};
@@ -337,7 +339,7 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
     } else {
         confirm_signed_projection_access(
             storage,
-            crate::sync::trust::served_organization::ServedProjectionRef::from_wire(projection),
+            VerifiedAccessProjectionRef::from_verified(projection),
             caller_user_id,
             groups,
             Some(&primary),
@@ -359,7 +361,7 @@ pub(in crate::sync) fn accept_served<S: StoragePort + ?Sized>(
             accept_extra_projection(tx, &extra, Some(&signatures), env.now_iso)?;
             let extra_access = confirm_signed_projection_access(
                 tx,
-                crate::sync::trust::served_organization::ServedProjectionRef::from_wire(&extra),
+                VerifiedAccessProjectionRef::from_verified(&extra),
                 caller_user_id,
                 groups,
                 Some(&signatures),

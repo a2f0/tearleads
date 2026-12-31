@@ -28,7 +28,8 @@ use tearleads_core::canonical::StringMap;
 use crate::sync::SyncError;
 use crate::sync::containers_wire::ContainerSummaryWire;
 pub(in crate::sync) use crate::sync::crawl::container_path_access::{
-    confirm_signed_container_path_access, confirm_signed_projection_access,
+    VerifiedAccessProjectionRef, confirm_signed_container_path_access,
+    confirm_signed_projection_access,
 };
 pub(in crate::sync) use crate::sync::crawl::places::roles_parse::{
     ParsedProjectionKind, ParsedSignedContainerState, SignedNameStatus,

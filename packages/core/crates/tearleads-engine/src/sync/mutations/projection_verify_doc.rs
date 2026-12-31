@@ -5,7 +5,9 @@
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::SyncError;
-use super::super::cited_paths::{CitedContainerEntriesRef, collect_container_event_dependencies};
+use super::super::cited_paths::{
+    CitedContainerBundlesWireRef, collect_container_event_dependencies,
+};
 use super::super::ids::{ManifestHash, OrganizationId};
 use super::super::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use super::super::projections_verify::verify_content_key_bundle_signature;
@@ -119,7 +121,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
             .iter()
             .map(|(hash, node)| (hash.clone(), path_entry_json(node)))
             .collect(),
-        citations: collect_container_event_dependencies(CitedContainerEntriesRef::from_verified(
+        citations: collect_container_event_dependencies(CitedContainerBundlesWireRef::from_wire(
             history_by_hash.as_raw_map(),
         )),
         organization_id: header.doc_org_id,

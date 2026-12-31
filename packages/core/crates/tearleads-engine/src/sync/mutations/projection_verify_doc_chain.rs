@@ -15,8 +15,8 @@ use tearleads_core::keying::document::access::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifacts};
 
 use super::super::cited_paths::{
-    CitedContainerEntriesRef, CitedContainerHeadsByIdRef, CitedDocumentBundleRef,
-    CitedDocumentBundleSlice, CitedPathFloors, PrincipalPoliciesJsonRef,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerHeadsByIdRef,
+    CitedDocumentBundleRef, CitedDocumentBundleSlice, CitedPathFloors, PrincipalPoliciesJsonRef,
     build_authorizing_paths_evidence, collect_container_event_dependencies,
     collect_document_chain_since, reconstruct_cited_container_paths, record_document_chain_floors,
     select_target_container_path,
@@ -72,13 +72,13 @@ pub(super) fn verify_document_manifest_chain_with_core(
     memo: &mut VerificationMemo,
 ) -> Result<(StringSet, BTreeMap<String, Value>), SyncError> {
     let chain = collect_document_chain_since(
-        CitedDocumentBundleRef::from_verified(input.head_bundle.as_raw()),
+        CitedDocumentBundleRef::from_wire(input.head_bundle.as_raw()),
         CitedDocumentBundleSlice::from_wire(input.doc_history.as_slice()),
         input.since,
     )?;
     let policies_json = build_referenced_principal_policies_json(trust.group_policies);
     let container_event_deps = collect_container_event_dependencies(
-        CitedContainerEntriesRef::from_verified(ctr_bundles_by_hash.as_raw_map()),
+        CitedContainerBundlesWireRef::from_wire(ctr_bundles_by_hash.as_raw_map()),
     );
     let mut floor_by_container_id: BTreeMap<String, Value> = BTreeMap::new();
     let mut verified_hashes = StringSet::new();

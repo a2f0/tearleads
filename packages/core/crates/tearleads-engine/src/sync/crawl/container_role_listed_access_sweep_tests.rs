@@ -10,7 +10,10 @@ use tearleads_client::repos::listed_places::{compare_listed_access, find_listed_
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::container_roles_tests::{NOW, folder};
-use super::super::{confirm_signed_container_path_access, confirm_signed_projection_access};
+use super::super::{
+    VerifiedAccessProjectionRef, confirm_signed_container_path_access,
+    confirm_signed_projection_access,
+};
 use super::container_role_listed_access_tests::{group_policy, signed_path_bundle};
 use super::container_role_listed_place_tests::{NAME, open_signed_db};
 use crate::blobs::PureRustBulkCrypto;
@@ -28,7 +31,6 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_http::{ConcreteStepPorts, StepHttpEnv, StepRuntimeDeps};
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
 use crate::sync::trust::held_people::HeldPeople;
-use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::test_support::TestRng;
 
 #[test]
@@ -110,7 +112,7 @@ fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
     let pol = group_policy("grp-1", &[]);
     let _ = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&proj),
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &pol,
         None,

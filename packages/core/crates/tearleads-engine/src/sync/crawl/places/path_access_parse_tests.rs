@@ -4,12 +4,11 @@ use serde_json::json;
 use tearleads_core::canonical::StringMap;
 
 use super::{
-    VerifiedContainerPathSlice, build_current_group_path_evidence, verified_projection_access_paths,
+    VerifiedAccessProjectionRef, VerifiedContainerPathSlice, build_current_group_path_evidence,
 };
 use crate::sync::SyncError;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::Signatures;
-use crate::sync::trust::served_organization::ServedProjectionRef;
 
 fn policy(
     group_id: &str,
@@ -88,28 +87,28 @@ fn filters_projection_access_paths_by_signature_set() {
     });
     let ctr_proj = json!({ "path": [bundle] });
     assert_eq!(
-        verified_projection_access_paths(ServedProjectionRef::from_wire(&doc_proj), None).len(),
+        VerifiedAccessProjectionRef::from_verified(&doc_proj)
+            .access_paths(None)
+            .len(),
         1
     );
     assert_eq!(
-        verified_projection_access_paths(ServedProjectionRef::from_wire(&ctr_proj), None).len(),
+        VerifiedAccessProjectionRef::from_verified(&ctr_proj)
+            .access_paths(None)
+            .len(),
         1
     );
     let empty_sigs = Signatures::of_no_folder();
     assert_eq!(
-        verified_projection_access_paths(
-            ServedProjectionRef::from_wire(&doc_proj),
-            Some(&empty_sigs)
-        )
-        .len(),
+        VerifiedAccessProjectionRef::from_verified(&doc_proj)
+            .access_paths(Some(&empty_sigs))
+            .len(),
         0
     );
     assert_eq!(
-        verified_projection_access_paths(
-            ServedProjectionRef::from_wire(&ctr_proj),
-            Some(&empty_sigs)
-        )
-        .len(),
+        VerifiedAccessProjectionRef::from_verified(&ctr_proj)
+            .access_paths(Some(&empty_sigs))
+            .len(),
         0
     );
 }

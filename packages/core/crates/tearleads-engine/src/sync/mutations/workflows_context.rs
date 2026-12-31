@@ -138,7 +138,9 @@ impl ContainerMutationContext<'_> {
         let side_effects =
             super::super::containers::container_roles::confirm_signed_projection_access(
                 storage,
-                ServedProjectionRef::from_wire(projection),
+                super::super::containers::container_roles::VerifiedAccessProjectionRef::from_verified(
+                    projection,
+                ),
                 &self.author.signer_user_id,
                 self.group_policies,
                 None,

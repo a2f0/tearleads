@@ -12,8 +12,9 @@ use super::super::container_roles_tests::{
     NOW, folder, list_page, list_under, listed, open_db, read_name,
 };
 use super::super::{
-    accept_held_name, confirm_signed_container, confirm_signed_container_path_access,
-    confirm_signed_projection_access, parse_signed_container_state,
+    VerifiedAccessProjectionRef, accept_held_name, confirm_signed_container,
+    confirm_signed_container_path_access, confirm_signed_projection_access,
+    parse_signed_container_state,
 };
 use super::container_role_listed_place_tests::{NAME, open_signed_db, owes_read};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
@@ -22,7 +23,6 @@ use crate::sync::crawl::containers_membership::needs_full_root_fallback_for_ids_
 use crate::sync::crawl::containers_types::ContainerParentIdItemWire;
 use crate::sync::crawl::listing_reads::settle_listed_document_read;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
-use crate::sync::trust::served_organization::ServedProjectionRef;
 
 pub(super) fn signed_path_bundle(
     container_id: &str,
@@ -191,7 +191,7 @@ fn current_group_membership_governs_verified_folder_access() {
     let proj = json!({ "path": [root_bundle, group_bundle] });
     let _ = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&proj),
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &group_policy("grp-1", &["alice"]),
         None,
@@ -201,7 +201,7 @@ fn current_group_membership_governs_verified_folder_access() {
     assert_eq!(folder(&mut db).effective_access_level, "write");
     let _ = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&proj),
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &group_policy("grp-1", &[]),
         None,
@@ -234,7 +234,7 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     // Without grp-unread's policy loaded, folder and its descendants must not be saved as "read".
     let _ = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&proj),
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &StringMap::new(),
         None,
@@ -248,7 +248,7 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let stale = group_policy("grp-unread", &[]);
     let _ = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&proj),
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &stale,
         None,
@@ -265,7 +265,7 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     pol.state_hash = "g".repeat(64);
     let _ = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&proj),
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &current,
         None,
@@ -347,7 +347,7 @@ fn unreferenced_authorizing_path_is_skipped_by_confirm_signed_projection_access(
     let empty_sigs = Signatures::of_no_folder();
     let effects = confirm_signed_projection_access(
         &mut db,
-        ServedProjectionRef::from_wire(&doc_proj),
+        VerifiedAccessProjectionRef::from_verified(&doc_proj),
         "alice",
         &StringMap::new(),
         Some(&empty_sigs),

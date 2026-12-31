@@ -7,11 +7,11 @@ use tearleads_core::canonical::{StringMap, compare_canonical_strings};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::cited_paths::{
-    CitedContainerEntriesRef, CitedDocumentBundleRef, CitedDocumentBundlesRef, CitedPathFloors,
-    collect_container_event_dependencies, collect_document_manifest_floor_hashes,
-    container_path_entry_from_bundle, index_all_verified_projection_manifests,
-    index_verified_projection_manifests, intern_container_path_entry, pack_container_paths,
-    reconstruct_cited_container_paths,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedDocumentBundleRef,
+    CitedDocumentBundlesRef, CitedPathFloors, collect_container_event_dependencies,
+    collect_document_manifest_floor_hashes, container_path_entry_from_bundle,
+    index_all_verified_projection_manifests, index_verified_projection_manifests,
+    intern_container_path_entry, pack_container_paths, reconstruct_cited_container_paths,
 };
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::DocumentSyncUpdateWire;
@@ -216,7 +216,7 @@ impl<'a> VerifiedProjectionManifestIndex<'a> {
     /// Collects event-dependency hashes across all indexed verified container manifests.
     #[must_use]
     pub(crate) fn container_event_dependencies(&self) -> StringMap<Vec<String>> {
-        collect_container_event_dependencies(CitedContainerEntriesRef::from_verified(
+        collect_container_event_dependencies(CitedContainerBundlesWireRef::from_wire(
             &self.ctr_by_hash,
         ))
     }

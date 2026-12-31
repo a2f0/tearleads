@@ -26,8 +26,9 @@ use crate::sync::crawl::cited_paths_floors::{
     assert_cited_ancestors_do_not_regress, assert_container_heads_descend_from_floors,
 };
 pub(crate) use crate::sync::crawl::places::cited_paths_parse::{
-    CitedContainerEntriesRef, CitedContainerEntryRef, CitedDocumentBundleRef,
-    CitedDocumentBundlesRef, PrincipalPoliciesJsonRef, read_dependency_hash_strs,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedDocumentBundleRef, CitedDocumentBundlesRef, PrincipalPoliciesJsonRef,
+    read_dependency_hash_strs,
 };
 pub(in crate::sync) use crate::sync::crawl::places::cited_paths_parse::{
     CitedContainerHeadsByIdRef, CitedContainerPathSlice, CitedDocumentBundleSlice,

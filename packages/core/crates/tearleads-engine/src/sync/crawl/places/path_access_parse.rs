@@ -11,7 +11,58 @@ use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::runner::executor_authz::extract_verified_container_path_json;
 use crate::sync::runner::parse::VerifiedPathProjectionRef;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
-use crate::sync::trust::served_organization::ServedProjectionRef;
+
+/// Zero-cost borrowed view over an already-verified or locally acknowledged
+/// container or document projection whose signed paths may be persisted as
+/// verified caller access levels.
+///
+/// Precondition: callers must only construct this wrapper from a projection
+/// that has passed cryptographic signature verification (or from a locally
+/// acknowledged write projection). Never wrap unverified wire responses.
+#[derive(Debug, Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::sync) struct VerifiedAccessProjectionRef<'a>(&'a Value);
+
+impl<'a> VerifiedAccessProjectionRef<'a> {
+    /// Attests that `projection` is a verified or locally acknowledged
+    /// container or document projection safe for signed-access persistence.
+    #[must_use]
+    pub(in crate::sync) const fn from_verified(projection: &'a Value) -> Self {
+        Self(projection)
+    }
+
+    /// Collects every readable signed container path carried by verified `self`
+    /// (`authorizingContainerPaths[*].path` for document projections, or `path`
+    /// for container projections) that satisfies `only_folders` if supplied.
+    #[inline(never)]
+    #[must_use]
+    pub(in crate::sync) fn access_paths(
+        self,
+        only_folders: Option<&Signatures>,
+    ) -> Vec<VerifiedContainerPathSlice<'a>> {
+        let raw = self.0;
+        let mut out = Vec::new();
+        if raw.get("documentManifest").is_some() {
+            if let Some(paths) = raw
+                .get("authorizingContainerPaths")
+                .and_then(Value::as_array)
+            {
+                for entry in paths {
+                    if let Some(path) = entry.get("path").and_then(Value::as_array)
+                        && path_verified_by_signatures(path, only_folders)
+                    {
+                        out.push(VerifiedContainerPathSlice::from_verified(path.as_slice()));
+                    }
+                }
+            }
+        } else if let Some(path) = raw.get("path").and_then(Value::as_array)
+            && path_verified_by_signatures(path, only_folders)
+        {
+            out.push(VerifiedContainerPathSlice::from_verified(path.as_slice()));
+        }
+        out
+    }
+}
 
 /// Zero-cost borrowed slice over a verified container path (`[root, ..., leaf]`)
 /// whose bundles or canonical path entries are checked for access level.
@@ -174,38 +225,6 @@ pub(in crate::sync) fn build_current_group_path_evidence<'a>(
         });
     }
     Ok(path_evidence)
-}
-
-/// Collects every readable signed container path carried by `projection`
-/// (`authorizingContainerPaths[*].path` for document projections, or `path`
-/// for container projections) that satisfies `only_folders` if supplied.
-#[inline(never)]
-#[must_use]
-pub(in crate::sync) fn verified_projection_access_paths<'a>(
-    projection: ServedProjectionRef<'a>,
-    only_folders: Option<&Signatures>,
-) -> Vec<VerifiedContainerPathSlice<'a>> {
-    let raw = projection.as_value();
-    let mut out = Vec::new();
-    if raw.get("documentManifest").is_some() {
-        if let Some(paths) = raw
-            .get("authorizingContainerPaths")
-            .and_then(Value::as_array)
-        {
-            for entry in paths {
-                if let Some(path) = entry.get("path").and_then(Value::as_array)
-                    && path_verified_by_signatures(path, only_folders)
-                {
-                    out.push(VerifiedContainerPathSlice::from_verified(path.as_slice()));
-                }
-            }
-        }
-    } else if let Some(path) = raw.get("path").and_then(Value::as_array)
-        && path_verified_by_signatures(path, only_folders)
-    {
-        out.push(VerifiedContainerPathSlice::from_verified(path.as_slice()));
-    }
-    out
 }
 
 fn policy_covers_cited_group_head(

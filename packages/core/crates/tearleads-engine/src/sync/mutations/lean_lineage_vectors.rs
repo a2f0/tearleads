@@ -24,8 +24,8 @@ use super::projection_citations::{
 };
 use super::projection_replay::{VerificationMemo, VerifiedContainerNode};
 use crate::sync::crawl::cited_paths::{
-    CitedContainerEntriesRef, CitedContainerEntryRef, CitedContainerHeadsByIdRef,
-    CitedContainerPathSlice,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedContainerHeadsByIdRef, CitedContainerPathSlice,
 };
 use crate::sync::crawl::cited_paths_floors::{
     CitedPathFloors,
@@ -135,7 +135,9 @@ fn lean_lineage_floor_vectors_match_engine_verifiers() {
     let (memo, bundles) = build_floor_fixtures(&fixture);
     let entries_by_hash: StringMap<&Value> = bundles.iter().map(|(k, v)| (k.clone(), v)).collect();
     let entries_ref = CitedContainerEntriesRef::from_verified(&entries_by_hash);
-    let event_deps = collect_container_event_dependencies(entries_ref);
+    let event_deps = collect_container_event_dependencies(CitedContainerBundlesWireRef::from_wire(
+        &entries_by_hash,
+    ));
 
     assert!(!descends_from(
         entries_ref,

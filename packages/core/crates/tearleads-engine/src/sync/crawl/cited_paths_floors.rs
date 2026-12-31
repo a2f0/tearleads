@@ -11,9 +11,9 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::places::cited_paths_parse::{
-    CitedContainerEntriesRef, CitedContainerEntryRef, CitedContainerHeadsByIdRef,
-    CitedContainerPathSlice, CitedDocumentBundleRef, CitedDocumentBundleSlice,
-    CitedDocumentBundlesRef,
+    CitedContainerBundlesWireRef, CitedContainerEntriesRef, CitedContainerEntryRef,
+    CitedContainerHeadsByIdRef, CitedContainerPathSlice, CitedDocumentBundleRef,
+    CitedDocumentBundleSlice, CitedDocumentBundlesRef,
 };
 use crate::sync::mutations::projection_verify::MAX_HISTORY_CHAIN_STEPS;
 
@@ -240,7 +240,7 @@ pub(crate) fn collect_document_manifest_floor_hashes(
 /// container bundle in `ctr_by_hash`.
 #[must_use]
 pub(crate) fn collect_container_event_dependencies(
-    ctr_by_hash: CitedContainerEntriesRef<'_, '_>,
+    ctr_by_hash: CitedContainerBundlesWireRef<'_, '_>,
 ) -> StringMap<Vec<String>> {
     let mut out = StringMap::new();
     for (mh, bundle) in ctr_by_hash.iter() {

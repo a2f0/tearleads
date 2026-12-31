@@ -360,7 +360,7 @@ fn verify_document_writer_projection_enforces_multi_step_chain_floors_and_refuse
 
     // Sanity check direct helper ordering on newest-first input.
     let ordered = cited_paths::collect_document_chain_genesis_first(
-        cited_paths::CitedDocumentBundleRef::from_verified(&doc_v3),
+        cited_paths::CitedDocumentBundleRef::from_wire(&doc_v3),
         cited_paths::CitedDocumentBundleSlice::from_wire(&[doc_v3_rollback]),
     )
     .unwrap_err();
