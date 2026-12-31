@@ -1,8 +1,6 @@
 # Build output
 dist/
-public/worker.js
 public/engine-worker.js
-public/pdf.worker.js
 public/pdfjs/
 public/sqlite3.wasm
 public/sqlite3-licenses.md

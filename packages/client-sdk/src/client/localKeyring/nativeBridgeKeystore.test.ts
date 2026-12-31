@@ -165,20 +165,30 @@ test("native bridge keystore rejects manifests wrapped under a different provide
   await otherKeyring.getOrCreateSession(SCOPE);
   otherKeyring.close?.();
 
-  const { transport } = createMemoryBridgeTransport("electrobun-os-keychain");
   const nativeKeyring = createLocalKeyring({
     keystore: createNativeBridgeWrappingKeyKeystore({
       provider: "electrobun-os-keychain",
-      transport,
+      transport: otherBridge.transport,
     }),
     manifestStore,
   });
-  await expect(nativeKeyring.loadSession(SCOPE)).rejects.toThrow();
+  await expect(nativeKeyring.loadSession(SCOPE)).rejects.toThrow(
+    "Wrapped local secret provider is unsupported.",
+  );
   nativeKeyring.close?.();
 });
 
 test("deleteSession removes manifest and wrapping key even if loadManifest would fail", async () => {
-  const { transport } = createMemoryBridgeTransport("electrobun-os-keychain");
+  const { keys, transport } = createMemoryBridgeTransport(
+    "electrobun-os-keychain",
+  );
+  const keystore = createNativeBridgeWrappingKeyKeystore({
+    provider: "electrobun-os-keychain",
+    transport,
+  });
+  await keystore.getOrCreateWrappingKey(SCOPE);
+  expect(keys.size).toBe(1);
+
   let deleted = false;
   const corruptManifestStore = {
     async createManifestIfAbsent(manifest: LocalKeyringManifest) {
@@ -193,14 +203,12 @@ test("deleteSession removes manifest and wrapping key even if loadManifest would
     async saveManifest() {},
   };
   const keyring = createLocalKeyring({
-    keystore: createNativeBridgeWrappingKeyKeystore({
-      provider: "electrobun-os-keychain",
-      transport,
-    }),
+    keystore,
     manifestStore: corruptManifestStore,
   });
   await keyring.deleteSession(SCOPE);
   expect(deleted).toBe(true);
+  expect(keys.size).toBe(0);
   keyring.close?.();
 });
 

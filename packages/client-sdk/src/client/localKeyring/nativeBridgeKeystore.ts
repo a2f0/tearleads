@@ -122,8 +122,6 @@ class NativeBridgeWrappingKeyKeystore implements WrappingKeyKeystore {
     this.transport = options.transport;
   }
 
-  close(): void {}
-
   async deleteWrappingKey(scope: LocalKeyringScope): Promise<void> {
     const scopeHash = await localWrappingKeyScopeHash(
       normalizeLocalKeyringScope(scope),
