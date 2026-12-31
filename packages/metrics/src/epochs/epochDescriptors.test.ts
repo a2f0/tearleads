@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { METRIC_SPECS } from "./epochDescriptors";
-import {
-  matchingCanaryAggregatePair,
-  sharedBaselinePair,
-  sharedCanaryMaxPair,
-  sharedRealtimePair,
-  sharedRotationPair,
-  sharedScenarioSumPair,
-  sharedSettledReloadPair,
-} from "./epochPairPickers";
+import { sharedRotationPair } from "./epochPairPickers";
 
 const NO_PAIR_METRIC_KEYS = [
   "plans.seqScanQueries",
@@ -44,6 +36,7 @@ function makePairFixture(values: {
     canaries: {
       canaryCount: 2,
       apiLockHoldStatements: values.lockHold,
+      clientSqlMaxHoldMs: Math.max(values.maxHoldA, values.maxHoldB),
       byCanary: values.reverseCanaries ? byCanary.reverse() : byCanary,
     },
     scenarios: { scenarioCount: 2, requests: values.scenarioReqs },
@@ -81,48 +74,63 @@ function makePairFixture(values: {
         medianPgStatements: values.baselinePgStmts,
       },
     ],
+    inventory: { openapi: { unreadResponseFieldLeads: 3 } },
   };
 }
 
+function requireSpec(key: string) {
+  const spec = METRIC_SPECS.find((entry) => entry.key === key);
+  if (!spec) throw new Error(`Missing metric spec ${key}`);
+  return spec;
+}
+
 describe("epochDescriptors and epochPairPickers", () => {
-  test("preserves exact metadata, headline flags, and pair pickers across all 44 metric specs", () => {
-    expect(METRIC_SPECS.map((s) => s.key)).toEqual([
-      "canaries.requests",
-      "canaries.requestBytes",
-      "canaries.responseBytes",
-      "canaries.redundantBytes",
-      "canaries.exactHeadRereads",
-      "canaries.apiStatements",
-      "canaries.apiTxStatements",
-      "canaries.apiLockHoldStatements",
-      "canaries.apiPureReadRepeats",
-      "canaries.clientSqlStatements",
-      "canaries.clientSqlTxControls",
-      "canaries.clientSqlDurationMs",
-      "canaries.clientSqlMaxHoldMs",
-      "scenarios.requests",
-      "scenarios.apiStatements",
-      "scenarios.pureReadRepeats",
-      "scenarios.clientSqlStatements",
-      "hydration.coldPull.requests",
-      "hydration.coldPull.serialRequests",
-      "hydration.coldPull.totalMs",
-      "hydration.coldPull.responseBytes",
-      "hydration.coldPull.pgStatements",
-      "hydration.coldPull.pgBytesReturned",
-      "hydration.coldPull.localStatements",
-      "reload.settled.requests",
-      "reload.settled.responseBytes",
-      "reload.settled.pgBytesReturned",
-      "reload.settled.apiStatements",
-      "reload.settled.clientStatements",
-      "rotations.groupShrink.pgStatements",
-      "rotations.freshReader.requests",
-      "rotations.freshReader.pgBytesReturned",
-      "realtime.declaration.statements",
-      "realtime.declaration.bytesReturned",
-      "baselines.firstUnlink.pgStatements",
-      ...NO_PAIR_METRIC_KEYS,
+  test("preserves exact key order, dimensions, units, headline flags, and pickPair presence", () => {
+    expect(METRIC_SPECS.map((s) => [s.key, s.dimension, s.unit])).toEqual([
+      ["canaries.requests", "Wire", "reqs"],
+      ["canaries.requestBytes", "Wire", "B"],
+      ["canaries.responseBytes", "Wire", "B"],
+      ["canaries.redundantBytes", "Wire", "B"],
+      ["canaries.exactHeadRereads", "Wire", "reads"],
+      ["canaries.apiStatements", "API DB", "stmts"],
+      ["canaries.apiTxStatements", "API DB", "stmts"],
+      ["canaries.apiLockHoldStatements", "API DB", "stmts"],
+      ["canaries.apiPureReadRepeats", "API DB", "repeats"],
+      ["canaries.clientSqlStatements", "Client SQLite", "stmts"],
+      ["canaries.clientSqlTxControls", "Client SQLite", "stmts"],
+      ["canaries.clientSqlDurationMs", "Client SQLite", "ms"],
+      ["canaries.clientSqlMaxHoldMs", "Client SQLite", "ms"],
+      ["scenarios.requests", "Scenarios", "reqs"],
+      ["scenarios.apiStatements", "Scenarios", "stmts"],
+      ["scenarios.pureReadRepeats", "Scenarios", "repeats"],
+      ["scenarios.clientSqlStatements", "Scenarios", "stmts"],
+      ["hydration.coldPull.requests", "Hydration", "reqs"],
+      ["hydration.coldPull.serialRequests", "Hydration", "reqs"],
+      ["hydration.coldPull.totalMs", "Hydration", "ms"],
+      ["hydration.coldPull.responseBytes", "Hydration", "B"],
+      ["hydration.coldPull.pgStatements", "Hydration", "stmts"],
+      ["hydration.coldPull.pgBytesReturned", "Hydration", "B"],
+      ["hydration.coldPull.localStatements", "Hydration", "stmts"],
+      ["reload.settled.requests", "Reload", "reqs"],
+      ["reload.settled.responseBytes", "Reload", "B"],
+      ["reload.settled.pgBytesReturned", "Reload", "B"],
+      ["reload.settled.apiStatements", "Reload", "stmts"],
+      ["reload.settled.clientStatements", "Reload", "stmts"],
+      ["rotations.groupShrink.pgStatements", "Rotations", "stmts"],
+      ["rotations.freshReader.requests", "Rotations", "reqs"],
+      ["rotations.freshReader.pgBytesReturned", "Rotations", "B"],
+      ["realtime.declaration.statements", "Realtime", "stmts"],
+      ["realtime.declaration.bytesReturned", "Realtime", "B"],
+      ["baselines.firstUnlink.pgStatements", "Baselines", "stmts"],
+      ["plans.seqScanQueries", "Plans", "queries"],
+      ["plans.sortQueries", "Plans", "queries"],
+      ["plans.materializeQueries", "Plans", "queries"],
+      ["inventory.postgres.tables", "Schema", "tables"],
+      ["inventory.postgres.indexes", "Schema", "indexes"],
+      ["inventory.postgres.duplicateIndexes", "Schema", "indexes"],
+      ["inventory.sqlite.totalTables", "Schema", "tables"],
+      ["inventory.openapi.unreadLeads", "Schema", "fields"],
+      ["inventory.canaries.driftedPhases", "Schema", "phases"],
     ]);
     expect(METRIC_SPECS.filter((s) => s.headline).map((s) => s.key)).toEqual([
       "canaries.requests",
@@ -133,6 +141,9 @@ describe("epochDescriptors and epochPairPickers", () => {
       "hydration.coldPull.totalMs",
     ]);
     for (const spec of METRIC_SPECS) {
+      expect(spec.label.length).toBeGreaterThan(0);
+      expect(spec.shortLabel.length).toBeGreaterThan(0);
+      expect(spec.label).not.toBe(spec.unit);
       if (!spec.headline) {
         expect(Object.hasOwn(spec, "headline")).toBe(false);
       }
@@ -142,7 +153,7 @@ describe("epochDescriptors and epochPairPickers", () => {
     ).toEqual([...NO_PAIR_METRIC_KEYS]);
   });
 
-  test("pair pickers handle max, aggregate match, scenario fallback, and probe row filters", () => {
+  test("METRIC_SPECS pick and pickPair wire max, aggregate match, path overrides, and probe filters", () => {
     const before = makePairFixture({
       lockHold: 12,
       maxHoldA: 5,
@@ -168,26 +179,32 @@ describe("epochDescriptors and epochPairPickers", () => {
       rotationPgBytes: 420,
       baselinePgStmts: 15,
     });
-    expect(sharedCanaryMaxPair(before, after, "clientSqlMaxHoldMs")).toEqual([
-      9, 6,
-    ]);
+    expect(requireSpec("inventory.openapi.unreadLeads").pick(before)).toBe(3);
     expect(
-      matchingCanaryAggregatePair(before, after, "apiLockHoldStatements"),
+      requireSpec("canaries.clientSqlMaxHoldMs").pickPair?.(before, after),
+    ).toEqual([9, 6]);
+    expect(
+      requireSpec("canaries.apiLockHoldStatements").pickPair?.(before, after),
     ).toEqual([12, 8]);
-    expect(sharedScenarioSumPair(before, after, "requests")).toEqual([40, 30]);
-    expect(sharedSettledReloadPair(before, after, "medianRequests")).toEqual([
-      7, 5,
-    ]);
-    expect(sharedRealtimePair(before, after, "statements")).toEqual([11, 9]);
+    expect(requireSpec("scenarios.requests").pickPair?.(before, after)).toEqual(
+      [40, 30],
+    );
     expect(
-      sharedRotationPair(
+      requireSpec("reload.settled.requests").pickPair?.(before, after),
+    ).toEqual([7, 5]);
+    expect(
+      requireSpec("realtime.declaration.statements").pickPair?.(before, after),
+    ).toEqual([11, 9]);
+    // skipOneRequestDiff=true suppresses a 1-request step on fresh-reader PG bytes.
+    expect(
+      requireSpec("rotations.freshReader.pgBytesReturned").pickPair?.(
         before,
         after,
-        "fresh-reader-hydration",
-        "medianPgBytesReturned",
-        true,
       ),
     ).toBeUndefined();
+    expect(
+      requireSpec("rotations.freshReader.requests").pickPair?.(before, after),
+    ).toEqual([10, 11]);
     expect(
       sharedRotationPair(
         before,
@@ -198,11 +215,9 @@ describe("epochDescriptors and epochPairPickers", () => {
       ),
     ).toEqual([500, 420]);
     expect(
-      sharedBaselinePair(
+      requireSpec("baselines.firstUnlink.pgStatements").pickPair?.(
         before,
         after,
-        "first-unlink-rotate",
-        "medianPgStatements",
       ),
     ).toEqual([20, 15]);
   });
