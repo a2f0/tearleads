@@ -5,20 +5,23 @@
  * layer inventory.
  */
 
-import { kpiCard } from "./apiSurfaceView";
-import type {
-  FormalVerificationDay,
-  FormalVerificationHistory,
-} from "./formalVerification";
-import { renderMilestoneMarkersSvg, type UnifiedMilestone } from "./milestones";
-import { buildSvgLinePath } from "./pageLogic";
-import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
+import { kpiCard } from "../apiSurfaceView";
+import {
+  renderMilestoneMarkersSvg,
+  type UnifiedMilestone,
+} from "../milestones";
+import { buildSvgLinePath } from "../pageLogic";
+import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "../svgCharts";
 import {
   escapeHtml,
   formatIsoDate,
   formatNumber,
   GITHUB_REPO_URL,
-} from "./web";
+} from "../web";
+import type {
+  FormalVerificationDay,
+  FormalVerificationHistory,
+} from "./formalVerification";
 
 interface SurfaceSeries {
   readonly label: string;

@@ -3,16 +3,19 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "./apiSurface";
 import { renderAllBadges, renderSvgBadge } from "./badges";
-import { loadCiTimingsSummary, loadDeliverySummary } from "./ciDelivery";
 import { loadCodebaseLinesHistory } from "./codebaseLines";
-import { loadCodeHealthHistory } from "./codeHealth";
+import {
+  loadCiTimingsSummary,
+  loadDeliverySummary,
+} from "./delivery/ciDelivery";
 import { loadEngineWorkerLedger } from "./engineWorker";
-import { loadEpochLedger } from "./epochs";
-import { loadFormalVerificationHistory } from "./formalVerification";
+import { loadEpochLedger } from "./epochs/epochs";
+import { loadFormalVerificationHistory } from "./formal/formalVerification";
+import { loadCodeHealthHistory } from "./health/codeHealth";
 import { buildUnifiedMilestones, loadMilestoneRegistry } from "./milestones";
-import { loadNightlyProbes } from "./nightlyProbes";
+import { loadNightlyProbes } from "./probes/nightlyProbes";
 import { assessCollectorFreshness, renderPulseOverview } from "./pulseOverview";
-import { loadReviewsSummary } from "./reviews";
+import { loadReviewsSummary } from "./reviews/reviews";
 import { loadRustCoreBenchmarks } from "./rustCore";
 import {
   assertPublicExportSafe,

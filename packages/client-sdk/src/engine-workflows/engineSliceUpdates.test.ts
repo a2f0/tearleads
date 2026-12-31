@@ -66,17 +66,17 @@ describe("subscribeEngineSliceInvalidations", () => {
       ]);
       expect(changes).toBe(1);
 
-      // Legacy "documents" token expands to include both required slices.
+      // Unknown / non-canonical tokens are ignored without notifying subscribers.
       pushRef.current?.onInvalidateSlices?.(["documents"]);
-      expect(changes).toBe(2);
+      expect(changes).toBe(1);
 
       // Engine restart invalidates every slice, prompting a refresh.
       pushRef.current?.onEngineRestart?.();
-      expect(changes).toBe(3);
+      expect(changes).toBe(2);
 
       // Observing invalidations makes zero getSliceSnapshot RPCs.
       expect(executedMethods).toEqual([]);
-      expect(seenBatches).toHaveLength(5);
+      expect(seenBatches).toHaveLength(4);
 
       unsubChanges();
       unsubRaw?.();
@@ -84,7 +84,7 @@ describe("subscribeEngineSliceInvalidations", () => {
         "document-history",
         "sync-queues",
       ]);
-      expect(changes).toBe(3);
+      expect(changes).toBe(2);
     } finally {
       await client.close();
     }

@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadApiSurfaceHistory } from "./apiSurface";
-import { buildClientScript } from "./clientScript";
-import { loadCodebaseLinesHistory } from "./codebaseLines";
-import { loadEpochLedger } from "./epochs";
+import { loadApiSurfaceHistory } from "../apiSurface";
+import { buildClientScript } from "../clientScript";
+import { loadCodebaseLinesHistory } from "../codebaseLines";
+import { loadEpochLedger } from "../epochs/epochs";
+import { loadRustCoreBenchmarks } from "../rustCore";
+import { renderSite } from "../site";
 import {
   assertReviewsSummaryFresh,
   loadOptionalReviewsSummary,
@@ -15,10 +17,8 @@ import {
 } from "./reviews";
 import { reviewsExplorerDefaults } from "./reviewsExplorerState";
 import { renderReviewsView, reviewsTabLabel } from "./reviewsView";
-import { loadRustCoreBenchmarks } from "./rustCore";
-import { renderSite } from "./site";
 
-const srcDir = dirname(fileURLToPath(import.meta.url));
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const fixturePath = resolve(srcDir, "fixtures", "reviewsSummary.json");
 const fixtureV2Path = resolve(srcDir, "fixtures", "reviewsSummaryV2.json");
 const resultsDir = resolve(srcDir, "..", "..", "performance", "results");

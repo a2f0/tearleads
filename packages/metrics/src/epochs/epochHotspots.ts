@@ -6,15 +6,15 @@
  * with their rank shifts.
  */
 
-import { isRecord } from "./epochMetricHelpers";
-import { matchingCanaryAggregatePair } from "./epochPairPickers";
-import type { EpochCheckpoint, TopApiRoute } from "./epochs";
 import {
   escapeHtml,
   formatMetricValue,
   formatNumber,
   formatSignedPercent,
-} from "./web";
+} from "../web";
+import { isRecord } from "./epochMetricHelpers";
+import { matchingCanaryAggregatePair } from "./epochPairPickers";
+import type { EpochCheckpoint, TopApiRoute } from "./epochs";
 
 interface WireWasteField {
   readonly key: string;

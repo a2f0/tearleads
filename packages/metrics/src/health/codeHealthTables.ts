@@ -3,6 +3,12 @@
  * directory, sampled workspace topology, and the sampled client footprint.
  */
 
+import {
+  escapeHtml,
+  formatIsoDate,
+  formatNumber,
+  GITHUB_REPO_URL,
+} from "../web";
 import type {
   AnalysisSample,
   ByteSize,
@@ -11,12 +17,6 @@ import type {
   PackageCount,
   SampleCadence,
 } from "./codeHealthTypes";
-import {
-  escapeHtml,
-  formatIsoDate,
-  formatNumber,
-  GITHUB_REPO_URL,
-} from "./web";
 
 /** Rows shown for sampled series, newest first. */
 const SAMPLE_ROWS = 12;

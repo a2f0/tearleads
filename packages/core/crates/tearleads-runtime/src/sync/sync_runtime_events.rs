@@ -184,13 +184,17 @@ impl WasmSyncRuntime {
             self.evaluate_unacknowledged_catch_up(host.now_ms());
         }
         let mut slices = Vec::new();
-        if rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty() {
-            slices.push("containers".to_owned());
-        }
-        if !rt_effects.sync_document_ids.is_empty()
-            || !rt_effects.purge_hint_document_ids.is_empty()
-        {
-            slices.push("documents".to_owned());
+        let has_containers =
+            rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty();
+        let has_documents = !rt_effects.sync_document_ids.is_empty()
+            || !rt_effects.purge_hint_document_ids.is_empty();
+        if has_containers {
+            slices.extend(crate::slice_dirty::CONTAINER_SLICES.map(str::to_owned));
+            if has_documents {
+                slices.extend(crate::slice_dirty::DOCUMENT_EXTRA_SLICES.map(str::to_owned));
+            }
+        } else if has_documents {
+            slices.extend(crate::slice_dirty::DOCUMENT_SLICES.map(str::to_owned));
         }
         if rt_effects.refresh_organization_memberships {
             self.engine

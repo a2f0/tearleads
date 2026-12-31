@@ -5,7 +5,7 @@
  * before workspace preparation or Terraform applies.
  */
 
-import { loadOptionalReviewsSummary } from "../src/reviews";
+import { loadOptionalReviewsSummary } from "../src/reviews/reviews";
 
 const [summaryPath, maxAgeHoursRaw] = process.argv.slice(2);
 if (!summaryPath) {

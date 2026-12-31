@@ -461,7 +461,7 @@ pub fn discard_blocked_local_container_create<S: StoragePort + ?Sized>(
             || matches!(intent.hold, LocalIntentHold::Held { ref kind, .. } if kind != "awaiting_parent_listing")
             || intent.failure_code.is_some()
             || intent.last_error.is_some()
-            || super::typed_places::has_held_place(tx, "container-metadata", container_id, "")?;
+            || super::typed_places::has_held_place(tx, "container-metadata", container_id)?;
         if !is_blocked_or_held {
             return Err(RepoError::InvalidInput(format!(
                 "container '{container_id}' create intent is not blocked or errored"

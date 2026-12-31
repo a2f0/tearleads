@@ -10,18 +10,18 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadApiSurfaceHistory } from "../src/apiSurface";
+import { loadCodebaseLinesHistory } from "../src/codebaseLines";
 import {
   loadOptionalCiTimingsSummary,
   loadOptionalDeliverySummary,
-} from "../src/ciDelivery";
-import { loadCodebaseLinesHistory } from "../src/codebaseLines";
-import { loadCodeHealthHistory } from "../src/codeHealth";
+} from "../src/delivery/ciDelivery";
 import { loadEngineWorkerLedger } from "../src/engineWorker";
-import { loadEpochLedger } from "../src/epochs";
-import { loadFormalVerificationHistory } from "../src/formalVerification";
+import { loadEpochLedger } from "../src/epochs/epochs";
+import { loadFormalVerificationHistory } from "../src/formal/formalVerification";
+import { loadCodeHealthHistory } from "../src/health/codeHealth";
 import { loadMilestoneRegistry } from "../src/milestones";
-import { loadOptionalNightlyProbes } from "../src/nightlyProbes";
-import { loadOptionalReviewsSummary } from "../src/reviews";
+import { loadOptionalNightlyProbes } from "../src/probes/nightlyProbes";
+import { loadOptionalReviewsSummary } from "../src/reviews/reviews";
 import { loadRustCoreBenchmarks } from "../src/rustCore";
 import { renderSite } from "../src/site";
 import { parseDeployEnvironment } from "../src/web";

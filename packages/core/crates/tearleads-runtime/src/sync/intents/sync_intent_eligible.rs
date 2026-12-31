@@ -15,9 +15,7 @@ use tearleads_client::repos::intents::{
     list_local_intents_by_lane_status_bounded,
 };
 use tearleads_client::repos::typed_places::has_held_place;
-use tearleads_client::repos::waiting_moves::{
-    container_takes_nothing_yet, container_waits_for_move,
-};
+use tearleads_client::repos::waiting_moves::container_takes_nothing_yet;
 use tearleads_engine::editing::CONTAINER_METADATA_APP_KIND;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
@@ -97,7 +95,7 @@ fn will_be_created<S: StoragePort + ?Sized>(
     Ok(Some(
         matches!(intent.sync_status, LocalIntentSyncStatus::Pending)
             && !is_creation_held(&intent)
-            && !has_held_place(storage, CONTAINER_METADATA_APP_KIND, container_id, "")?,
+            && !has_held_place(storage, CONTAINER_METADATA_APP_KIND, container_id)?,
     ))
 }
 
@@ -163,7 +161,7 @@ fn select_create_intent<S: StoragePort + ?Sized>(
             _ => {}
         }
         if !subject_hydrated
-            && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id, "")?
+            && (has_held_place(storage, CONTAINER_METADATA_APP_KIND, &intent.subject_id)?
                 || get_container(storage, &intent.target_container_id)?
                     .is_some_and(|p| p.server_created_at.is_none())
                 || container_takes_nothing_yet(storage, &intent.target_container_id)?)
@@ -226,17 +224,15 @@ fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
     if tearleads_engine::editing::is_cancelled(intent) {
         return Ok(false);
     }
-    if let Some(local_id) = intent.local_id.as_deref().filter(|id| !id.is_empty())
-        && get_document(storage, app_kind, local_id)?.is_some_and(|doc| doc.document_id.is_none())
+    let Some(local_id) = intent.local_id.as_deref().filter(|id| !id.is_empty()) else {
+        return Ok(true);
+    };
+    if get_document(storage, app_kind, local_id)?.is_some_and(|doc| doc.document_id.is_none())
+        || has_held_place(storage, app_kind, local_id)?
     {
         return Ok(true);
     }
-    if has_held_place(
-        storage,
-        app_kind,
-        intent.local_id.as_deref().unwrap_or(""),
-        &intent.subject_id,
-    )? || get_container(storage, &intent.target_container_id)?
+    if get_container(storage, &intent.target_container_id)?
         .is_some_and(|dst| dst.server_created_at.is_none())
         || has_unsynced_container_create_intent(storage, &intent.target_container_id)?
     {
@@ -245,10 +241,6 @@ fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
     let targets = list_intent_link_targets(storage, std::slice::from_ref(&intent.id))?
         .remove(&intent.id)
         .unwrap_or_default();
-    // Without a list, the entry moves the note into the folder that it names.
-    if targets.is_empty() && container_waits_for_move(storage, &intent.target_container_id)? {
-        return Ok(true);
-    }
     for t in &targets {
         // `Keep` can be a taken-back `Unlink` that may still re-link into the folder.
         if t.operation.is_wanted() && takes_no_note_yet(storage, &t.container_id)? {

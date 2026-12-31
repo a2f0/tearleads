@@ -6,7 +6,7 @@ import {
   compareCheckpoints,
   renderCheckpointCompareHtml,
   transitionCheckpointCompare,
-} from "./checkpointCompareLogic";
+} from "./checkpoints/checkpointCompareLogic";
 import {
   computeMovingAverage,
   filterDatesByWindow,

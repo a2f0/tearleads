@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import * as checkpointCompareLogic from "./checkpointCompareLogic";
+import * as checkpointCompareLogic from "./checkpoints/checkpointCompareLogic";
 import * as pageLogic from "./pageLogic";
 import {
   barShade,

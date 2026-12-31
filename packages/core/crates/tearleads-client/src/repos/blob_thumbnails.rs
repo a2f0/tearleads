@@ -77,7 +77,7 @@ pub struct BlobThumbnailRecord {
     pub status: BlobThumbnailStatus,
     /// Encoding shared by the thumbnails; `None` unless `Ready`.
     pub mime_type: Option<String>,
-    /// Renderer version that recorded this outcome (`0` for legacy rows).
+    /// Renderer version that recorded this outcome (`0` when unrendered).
     pub renderer_version: u32,
     /// Failed retryable attempts recorded under `renderer_version`.
     pub attempt_count: u32,

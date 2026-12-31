@@ -78,21 +78,18 @@ MaxOverContainers(S, lvlMap) ==
             ELSE 1
 
 \* Server-accepted container links for `doc` reconstructed from local
-\* projection plus `document_intent_link_targets` (`Link`/`Unlink`/`Keep`) or
-\* legacy `source_container_id` when targets are empty.
+\* projection plus `document_intent_link_targets` (`Link`/`Unlink`/`Keep`).
 DerivedDocLinks ==
     IF ~DeriveDocFromServerLinks \/ ~docIntentActive THEN
         docLocalLinks
     ELSE
         LET keptFromProj == docLocalLinks \ docLinkSet
             baseline == keptFromProj \cup docUnlinkSet \cup docKeepSet
-            legacy == IF docLinkSet = {} /\ docUnlinkSet = {} /\ docKeepSet = {}
-                         /\ docSource # "none"
-                      THEN {docSource}
-                      ELSE IF ~PreserveUnlinksOnReplace /\ docReplace /\ docSource # "none"
-                      THEN {docSource}
-                      ELSE {}
-        IN baseline \cup legacy
+            replaceFallback ==
+                IF ~PreserveUnlinksOnReplace /\ docReplace /\ docSource # "none"
+                THEN {docSource}
+                ELSE {}
+        IN baseline \cup replaceFallback
 
 DeriveNextContainerLevels(obs) ==
     LET nextR1 == IF "r1" \in DOMAIN obs THEN obs["r1"] ELSE locLevel["r1"]

@@ -4,7 +4,8 @@
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::intents::{
-    LocalIntentHold, LocalIntentRecord, LocalIntentSyncStatus, list_unsynced_local_intents,
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    list_unsynced_local_intents,
 };
 use tearleads_client::repos::waiting_moves::RefusedFolderMoves;
 use tearleads_client::sync::attention::SyncRefusalCode;
@@ -433,11 +434,14 @@ fn name_writes_behind<H: EngineHostCallbacks>(
     let ids: Vec<String> = intents.iter().map(|row| row.id.clone()).collect();
     let listed = list_intent_link_targets(storage, &ids).map_err(crate::cmd_errors::repo_err)?;
     for row in intents {
-        let holds = match listed.get(&row.id) {
-            Some(folders) => folders.iter().any(|folder| {
-                folder.operation.is_wanted() && refused.hold_new_in(&folder.container_id)
-            }),
-            None => refused.hold_new_in(&row.target_container_id),
+        let holds = if row.lane == LocalIntentLane::DocumentPlacement {
+            listed.get(&row.id).is_some_and(|folders| {
+                folders.iter().any(|folder| {
+                    folder.operation.is_wanted() && refused.hold_new_in(&folder.container_id)
+                })
+            })
+        } else {
+            refused.hold_new_in(&row.target_container_id)
         };
         let is_tried = matches!(
             row.sync_status,

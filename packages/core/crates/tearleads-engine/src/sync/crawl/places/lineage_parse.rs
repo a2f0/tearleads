@@ -123,19 +123,6 @@ pub fn parse_container_projection_lineage(
     }
 }
 
-/// Parses a `manifestHash -> Value` map of stored verified container bundles
-/// into borrowed lineage views.
-#[inline(never)]
-#[must_use]
-pub(crate) fn parse_lineage_bundle_map(
-    bundles: &StringMap<Value>,
-) -> StringMap<ContainerLineageBundle<'_>> {
-    bundles
-        .iter()
-        .map(|(hash, bundle)| (hash.clone(), parse_container_lineage_bundle(bundle)))
-        .collect()
-}
-
 /// Parses a `manifestHash -> &Value` map of verified container bundles into
 /// borrowed lineage views.
 #[inline(never)]

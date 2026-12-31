@@ -1,6 +1,6 @@
 import { chmod, cp, mkdir, utimes } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { isRecord } from "./reviewsFields";
+import { isRecord } from "./reviews/reviewsFields";
 
 const METRICS_REPO_ROOT = resolve(import.meta.dir, "../../..");
 
@@ -28,16 +28,16 @@ export const METRICS_PREFLIGHT_PATHS = [
   "packages/metrics/scripts/externalFeeds.sh",
   "packages/metrics/scripts/validateExternalFeed.ts",
   "packages/metrics/scripts/validateReviewsSummary.ts",
-  "packages/metrics/src/ciDelivery.ts",
-  "packages/metrics/src/ciDeliveryTypes.ts",
-  "packages/metrics/src/ciTimings.ts",
-  "packages/metrics/src/nightlyProbes.ts",
-  "packages/metrics/src/nightlyProbesRegressions.ts",
-  "packages/metrics/src/nightlyProbesTypes.ts",
-  "packages/metrics/src/reviews.ts",
-  "packages/metrics/src/reviewsFields.ts",
-  "packages/metrics/src/reviewsTypes.ts",
-  "packages/metrics/src/reviewsV2.ts",
+  "packages/metrics/src/delivery/ciDelivery.ts",
+  "packages/metrics/src/delivery/ciDeliveryTypes.ts",
+  "packages/metrics/src/delivery/ciTimings.ts",
+  "packages/metrics/src/probes/nightlyProbes.ts",
+  "packages/metrics/src/probes/nightlyProbesRegressions.ts",
+  "packages/metrics/src/probes/nightlyProbesTypes.ts",
+  "packages/metrics/src/reviews/reviews.ts",
+  "packages/metrics/src/reviews/reviewsFields.ts",
+  "packages/metrics/src/reviews/reviewsTypes.ts",
+  "packages/metrics/src/reviews/reviewsV2.ts",
 ] as const;
 
 export type TestFeedMode =

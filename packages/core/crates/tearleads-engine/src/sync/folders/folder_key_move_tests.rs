@@ -219,5 +219,5 @@ fn move_replay_rechecks_place_when_accept_held_refreshes_destination() {
         sent.result
     );
     assert_eq!(sent.bodies(MOVE).len(), 0, "{:?}", sent.steps());
-    assert!(has_held_place(&mut case.world.db, "container-metadata", MOVING, "").unwrap());
+    assert!(has_held_place(&mut case.world.db, "container-metadata", MOVING).unwrap());
 }

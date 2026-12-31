@@ -5,26 +5,20 @@
  * wire-waste fields, and the top API route and client SQLite hotspots.
  */
 
-import type {
-  CompareCheckpointRecord,
-  CompareMetricSpec,
-  CompareWireWasteSpec,
-} from "./checkpointCompareLogic";
-import { renderNotesHtml, summarizeSql } from "./checkpointText";
-import { METRIC_SPECS, type MetricSpec } from "./epochDescriptors";
+import { METRIC_SPECS, type MetricSpec } from "../epochs/epochDescriptors";
 import {
   formatRankShift,
   readWireWaste,
   renderWireWasteChanges,
   stepRankShift,
   WIRE_WASTE_FIELDS,
-} from "./epochHotspots";
+} from "../epochs/epochHotspots";
 import {
   computeCheckpointDelta,
   type EpochCheckpoint,
   type StepDelta,
   type StepVerdict,
-} from "./epochs";
+} from "../epochs/epochs";
 import {
   escapeHtml,
   formatAgentEffort,
@@ -33,7 +27,13 @@ import {
   formatNumber,
   formatSignedPercent,
   GITHUB_REPO_URL,
-} from "./web";
+} from "../web";
+import type {
+  CompareCheckpointRecord,
+  CompareMetricSpec,
+  CompareWireWasteSpec,
+} from "./checkpointCompareLogic";
+import { renderNotesHtml, summarizeSql } from "./checkpointText";
 
 interface MetricStep {
   readonly spec: MetricSpec;

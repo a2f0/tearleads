@@ -4,7 +4,18 @@
  * of the step-regression detector.
  */
 
-import { expectAllowedCiDeliveryRepo } from "./ciTimings";
+import { expectAllowedCiDeliveryRepo } from "../delivery/ciTimings";
+import {
+  createExternalJsonLoader,
+  expectArray,
+  expectEnum,
+  expectExactObject,
+  expectIso,
+  expectNonNegInt,
+  expectNullableNonNegInt,
+  expectNullableNonNegNumber,
+  isRealCalendarDate,
+} from "../reviews/reviewsFields";
 import { detectNightlyRegressions } from "./nightlyProbesRegressions";
 import {
   NIGHTLY_BROWSERS,
@@ -37,17 +48,6 @@ import {
   type NightlyWasmCrateSize,
   type NightlyWasmSizeProbe,
 } from "./nightlyProbesTypes";
-import {
-  createExternalJsonLoader,
-  expectArray,
-  expectEnum,
-  expectExactObject,
-  expectIso,
-  expectNonNegInt,
-  expectNullableNonNegInt,
-  expectNullableNonNegNumber,
-  isRealCalendarDate,
-} from "./reviewsFields";
 
 const SUBJECT = "nightly probes history";
 const MAX_TOP_CRATES = 8;

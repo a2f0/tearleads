@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadApiSurfaceHistory } from "./apiSurface";
+import { loadApiSurfaceHistory } from "../apiSurface";
+import { loadCodebaseLinesHistory } from "../codebaseLines";
+import { loadEpochLedger } from "../epochs/epochs";
+import { loadRustCoreBenchmarks } from "../rustCore";
+import { renderSite } from "../site";
 import {
   assertCiTimingsFresh,
   assertDeliverySummaryFresh,
@@ -17,12 +21,8 @@ import {
   ciDeliveryTabLabel,
   renderCiDeliveryView,
 } from "./ciDeliveryView";
-import { loadCodebaseLinesHistory } from "./codebaseLines";
-import { loadEpochLedger } from "./epochs";
-import { loadRustCoreBenchmarks } from "./rustCore";
-import { renderSite } from "./site";
 
-const srcDir = dirname(fileURLToPath(import.meta.url));
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ciFixturePath = resolve(srcDir, "fixtures/ciTimings.json");
 const deliveryFixturePath = resolve(srcDir, "fixtures/deliverySummary.json");
 const reviewsFixturePath = resolve(srcDir, "fixtures/reviewsSummary.json");

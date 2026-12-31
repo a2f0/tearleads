@@ -3,15 +3,15 @@
  * Automated Nightly Watch (`#nightly-probes`) section.
  */
 
+import { renderDataTable } from "../reviews/reviewsViewParts";
+import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "../svgCharts";
+import { escapeHtml, formatNumber, GITHUB_REPO_URL } from "../web";
 import type {
   NightlyBrowserName,
   NightlyProbeRun,
   NightlyProbeStatus,
   NightlyRunStatus,
 } from "./nightlyProbesTypes";
-import { renderDataTable } from "./reviewsViewParts";
-import { renderCodebaseDualSvg, renderCodebaseSeriesKey } from "./svgCharts";
-import { escapeHtml, formatNumber, GITHUB_REPO_URL } from "./web";
 
 export const BROWSER_LABELS: Readonly<Record<NightlyBrowserName, string>> = {
   chromium: "Chromium",

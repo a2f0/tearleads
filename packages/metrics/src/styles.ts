@@ -4,7 +4,7 @@
  * top-level sections and epoch scopes.
  */
 
-import type { EpochScope } from "./epochsView";
+import type { EpochScope } from "./epochs/epochsView";
 import { renderExtraStyles } from "./stylesExtras";
 import { DARK, FONT_MONO, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
 

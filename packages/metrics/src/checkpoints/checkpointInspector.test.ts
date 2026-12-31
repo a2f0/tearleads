@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import type { EpochCheckpoint } from "../epochs/epochs";
 import { renderCheckpointInspector } from "./checkpointInspector";
-import type { EpochCheckpoint } from "./epochs";
 
 function checkpoint(
   seq: number,

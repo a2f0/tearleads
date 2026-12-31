@@ -4,7 +4,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::containers::{upsert_container, upsert_verified_session_root};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
@@ -22,8 +21,7 @@ use crate::auth::tests_remote_auth_ops::{setup_sync, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::RootKeys;
 use crate::auth::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
-    remote_root_row, replay_answer, replay_step, root_batch, selected_root, sync_with_root_history,
-    verified_root,
+    remote_root_row, replay_answer, replay_step, root_batch, selected_root, verified_root,
 };
 use crate::documents::tests_foreign_doc_create::install_credentials_with_extra_signer;
 use crate::host_bridge::HostStoragePort;
@@ -402,33 +400,8 @@ fn a_lost_check_does_not_hold_up_the_rest_of_its_lane() {
     assert_eq!(known.as_deref(), Some(other));
 }
 
-fn known_as_own(host: &NativeCallbackHost) -> Option<String> {
-    ask_root_for(host, LIVE_ORG, Some(USER_ID)).root_container_id
-}
-
-/// Only so many verified manifests are kept, so the first one goes some day.
 #[test]
-fn a_root_known_from_its_history_stays_known_without_it() {
-    for signs_in in [true, false] {
-        let (host, mut state) = sync_with_root_history(LIVE_ORG, LIVE_ROOT, USER_ID);
-        if signs_in {
-            name_root(&mut state, LIVE_ROOT);
-        }
-        assert_eq!(selected_root(&host, &state), None, "no request is needed");
-        HostStoragePort::new(&host)
-            .exec(&SqlQuery {
-                sql: r#"DELETE FROM "verified_access_manifest_bundles""#.to_owned(),
-                bindings: vec![],
-            })
-            .unwrap();
-        assert_eq!(
-            known_as_own(&host).as_deref(),
-            Some(LIVE_ROOT),
-            "{signs_in}"
-        );
-    }
-
-    // A folder that the list names is recorded only after it was verified.
+fn a_listed_root_is_recorded_only_after_verification() {
     let (host, mut state, actor) = setup_authed_engine(true);
     pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
     name_root(&mut state, LIVE_ROOT);

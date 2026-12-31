@@ -7,14 +7,14 @@
 
 import { readFile } from "node:fs/promises";
 import type { EngineWorkerLedger } from "./engineWorker";
-import type { EpochLedger } from "./epochs";
+import type { EpochLedger } from "./epochs/epochs";
 import {
   expectArray,
   expectEnum,
   expectExactObject,
   expectNonNegInt,
   isRealCalendarDate,
-} from "./reviewsFields";
+} from "./reviews/reviewsFields";
 import { projectDateFraction } from "./timeSeriesLogic";
 import { escapeHtml, formatIsoDate } from "./web";
 

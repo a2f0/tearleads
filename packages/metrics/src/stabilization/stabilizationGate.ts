@@ -12,7 +12,7 @@
  *    ratchet baselines, and recorded benchmark/metrics data).
  */
 
-import { nearestRank } from "../codeHealthStatic";
+import { nearestRank } from "../health/codeHealthStatic";
 import { isExcludedMetricsPath } from "../tokeiParser";
 
 export const DEFAULT_STABILIZATION_GATE_THRESHOLDS = {

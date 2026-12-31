@@ -3,6 +3,7 @@
  * metrics.tearleads.com. Zero browser fetches or external assets.
  */
 
+import { escapeHtml, formatIsoDate, formatNumber } from "../web";
 import type {
   ReviewDaySummary,
   ReviewedPrSummary,
@@ -21,7 +22,6 @@ import {
   renderPanel,
   tableRow,
 } from "./reviewsViewParts";
-import { escapeHtml, formatIsoDate, formatNumber } from "./web";
 
 function verdictBadge(verdict: ReviewVerdict | null): string {
   if (!verdict) return '<span class="badge badge-neutral">none</span>';

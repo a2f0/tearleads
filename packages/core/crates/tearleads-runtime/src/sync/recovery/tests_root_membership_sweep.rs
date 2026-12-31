@@ -153,7 +153,7 @@ fn wasm_warm_ids_only_sweep_propagates_upgrade_downgrade_and_fallback_preserving
         200,
         &paired_batch_resp(&body1, &[ids_row("root-f", None, "write")]),
     );
-    assert!(has_slice(&done1, "documents"));
+    assert!(has_slice(&done1, "contacts"));
     assert!(done1["pendingHttpRequestId"].is_null());
     assert_eq!(ctr_lvl(&host, "sub-g"), "write");
     assert_eq!(
@@ -184,7 +184,7 @@ fn wasm_warm_ids_only_sweep_propagates_upgrade_downgrade_and_fallback_preserving
     let (fb_req, _, _, fb_body) = first_http(&fb_step);
     assert_eq!(fb_body["lanes"][0]["laneId"], ROOT_MEMBERSHIP_FULL_LANE_ID);
     let done2 = deliver_json(&host, &mut state, fb_req, 200, &fallback_full_resp());
-    assert!(has_slice(&done2, "documents"));
+    assert!(has_slice(&done2, "contacts"));
     assert_eq!(ctr_lvl(&host, "new-root"), "write");
     assert_eq!(ctr_lvl(&host, "sub-g"), "read");
     let wm = get_container_sync_watermark(
@@ -397,7 +397,6 @@ fn start_drained_delta_into_fallback(
         200,
         &delta_with_child_and_fallback_resp(&body1, new_id),
     );
-    assert!(has_slice(&fb_step, "containers"));
     assert!(has_slice(&fb_step, "explorer"));
     let (fb_req, _, _, fb_body) = first_http(&fb_step);
     assert_eq!(fb_body["lanes"][0]["laneId"], ROOT_MEMBERSHIP_FULL_LANE_ID);

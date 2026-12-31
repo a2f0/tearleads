@@ -63,7 +63,10 @@ pub(crate) fn live_sync_invalidation_effect() -> HostEffect {
 pub(crate) fn push_refusal_effect(err: &SyncError, effects: &mut Vec<HostEffect>) {
     if keying_incident_code(err).is_some() || err.is_transparency_violation() {
         effects.push(HostEffect::InvalidateSlices {
-            slice_keys: vec!["containers".to_owned()],
+            slice_keys: crate::slice_dirty::CONTAINER_SLICES
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         });
     }
 }

@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { DayCommitTarget } from "../src/collectLinesLogic";
 import {
   mergeSampleSeries,
   planSamples,
@@ -23,13 +24,12 @@ import {
   summarizeDependencyReport,
   summarizeDeslopReport,
   summarizeStateMachineReport,
-} from "../src/codeHealthSampled";
+} from "../src/health/codeHealthSampled";
 import type {
   AnalysisSample,
   ByteSize,
   FootprintSample,
-} from "../src/codeHealthTypes";
-import type { DayCommitTarget } from "../src/collectLinesLogic";
+} from "../src/health/codeHealthTypes";
 import {
   checkoutRevision,
   runCommand,

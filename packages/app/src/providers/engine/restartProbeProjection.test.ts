@@ -178,7 +178,7 @@ test("interest barrier seams replay onto the RestartProbeConvergence model", () 
     recorder.record({ action: "AcknowledgeKnownContainers" });
 
     // With interest ready, a delivered hint reaches the sync runtime and
-    // invalidates the documents slice.
+    // invalidates canonical document slices.
     const hintStatus = host.syncOnWsFrame(
       serializeWsServerMessage({
         containerIds: [CONTAINER_ID],
@@ -188,7 +188,9 @@ test("interest barrier seams replay onto the RestartProbeConvergence model", () 
       }),
     );
     const invalidatedDocs = hintStatus.effects.some(
-      (e) => e.type === "invalidateSlices" && e.sliceKeys.includes("documents"),
+      (e) =>
+        e.type === "invalidateSlices" &&
+        e.sliceKeys.includes("document-session"),
     );
     expect(invalidatedDocs).toBe(true);
     recorder.record({ action: "RemoteBodyAdvance", delivered: true });
