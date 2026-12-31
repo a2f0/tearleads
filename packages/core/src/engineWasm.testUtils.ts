@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
@@ -73,6 +74,17 @@ export async function openMemoryEngineWasmHost(
     db,
     host,
   };
+}
+
+export function deriveOrganizationTrashSystemSlot(
+  organizationId: string,
+): string {
+  const label = JSON.stringify({
+    namespace: "tearleads.organization-trash",
+    organizationId,
+    version: 1,
+  });
+  return `sys_v1_${createHash("sha256").update(label).digest("base64url")}`;
 }
 
 export function captureCoreErrorCode(fn: () => void): ErrorCode {

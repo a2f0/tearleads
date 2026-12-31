@@ -396,7 +396,7 @@ fn build_rollback_test_archive() -> Vec<u8> {
         &PureRustBulkCrypto,
         &mut TestRng(13),
         BackupEncodeInput {
-            tables: &[table],
+            tables: &[table, super::baseline_ledger_table()],
             indexes: &[],
             missing_blob_storage_keys: &[],
             source: &BackupSourceMetadata {

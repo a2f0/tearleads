@@ -114,7 +114,8 @@ fn load_history(groups: &mut Groups, server: &NativeCallbackHost, group_id: &str
         let asked = asked
             .into_iter()
             .find(|id| url.contains(&format!("/{id}/policy")));
-        let answer = served_policy(server, asked.unwrap_or_else(|| panic!("{url}")));
+        let answer =
+            super::served_policy_for_url(server, asked.unwrap_or_else(|| panic!("{url}")), &url);
         next = deliver_json(host, state, id, 200, &answer);
     }
     let read = next["lastWorkflowResult"].clone();

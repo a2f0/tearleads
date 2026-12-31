@@ -33,10 +33,7 @@ use crate::sync::transport::http::SyncHttpClient;
 #[path = "session_root_proof.rs"]
 pub(crate) mod proof;
 
-pub use self::proof::{
-    PersonalRootProofBackfill, backfill_personal_root_proof_from_stored_manifests,
-    verify_personal_root_proof,
-};
+pub use self::proof::verify_personal_root_proof;
 use self::proof::{
     load_verified_container_manifest_bundles, record_personal_root_proof_from_projection,
     verified_personal_root_proof_creator,

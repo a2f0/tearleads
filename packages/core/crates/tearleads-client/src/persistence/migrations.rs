@@ -27,13 +27,6 @@ pub enum LocalSchemaState {
         /// Full step list to record in `local_schema_migrations`.
         record: Vec<LocalSchemaStep>,
     },
-    /// User tables exist without a ledger; record baseline and run every migration.
-    Legacy {
-        /// Baseline step to record before running pending migrations.
-        record: Vec<LocalSchemaStep>,
-        /// Pending migration versions to execute.
-        pending_versions: Vec<u32>,
-    },
     /// Ledger is valid but behind this build's newest step.
     Behind {
         /// Current highest recorded version.
@@ -123,7 +116,7 @@ pub fn classify_local_schema(
         name: LOCAL_SCHEMA_BASELINE_NAME.to_owned(),
     };
     let mut steps = Vec::with_capacity(migrations.len() + 1);
-    steps.push(baseline.clone());
+    steps.push(baseline);
     for &(raw_version, name) in migrations {
         let version = checked_version(raw_version).unwrap_or(0);
         steps.push(LocalSchemaStep {
@@ -142,9 +135,8 @@ pub fn classify_local_schema(
     };
     if raw_ledger.is_empty() {
         return if has_user_tables {
-            LocalSchemaState::Legacy {
-                record: vec![baseline],
-                pending_versions: steps.iter().skip(1).map(|step| step.version).collect(),
+            LocalSchemaState::Diverged {
+                reason: "user tables exist without a local_schema_migrations ledger".to_owned(),
             }
         } else {
             LocalSchemaState::Fresh { record: steps }
@@ -225,7 +217,6 @@ pub fn local_schema_state_error(state: &LocalSchemaState) -> Option<String> {
             "Local database schema history does not match this app: {reason}"
         )),
         LocalSchemaState::Fresh { .. }
-        | LocalSchemaState::Legacy { .. }
         | LocalSchemaState::Behind { .. }
         | LocalSchemaState::Current { .. } => None,
     }

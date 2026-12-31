@@ -173,39 +173,6 @@ const PRINCIPAL_HISTORY_STAGES: TableDefinition = TableDefinition {
     ],
 };
 
-/// Encrypted key candidates survive disposable progress reclamation.
-///
-/// Columns:
-/// - `organization_id`: Organization of the principal history the envelopes came from.
-/// - `principal_type`: Managed principal kind: `group` or `organization`.
-/// - `principal_id`: Managed principal id.
-/// - `key_fingerprint`: Hex SHA-256 fingerprint of the principal key the envelopes wrap;
-///   candidate lookups match on it.
-/// - `version`: Policy version of the head that supplied the envelopes. A candidate
-///   from an older version never replaces a newer one.
-/// - `envelopes_json`: JSON of that head's `currentMemberEnvelopes`: `principalType`,
-///   `principalId`, `epoch`, `stateHash`, and `envelopes`, the principal
-///   secret key wrapped to each member key. Read as a candidate when
-///   unwrapping the principal key with this fingerprint.
-const PRINCIPAL_KEY_ENVELOPE_ARCHIVE: TableDefinition = TableDefinition {
-    name: "principal_key_envelope_archive",
-    kind: TableKind::Table,
-    category: TableCategory::ClientSdk,
-    create_sql: r#"CREATE TABLE IF NOT EXISTS "principal_key_envelope_archive" (
-  "organization_id" TEXT NOT NULL,
-  "principal_type" TEXT NOT NULL,
-  "principal_id" TEXT NOT NULL,
-  "key_fingerprint" TEXT NOT NULL,
-  "version" INTEGER NOT NULL,
-  "envelopes_json" TEXT NOT NULL,
-  PRIMARY KEY ("organization_id", "principal_type", "principal_id", "key_fingerprint")
-)"#,
-    indexes: &[
-        r#"CREATE INDEX IF NOT EXISTS "principal_key_envelope_archive_fingerprint_idx" ON "principal_key_envelope_archive" ("key_fingerprint", "version")"#,
-    ],
-    required_columns: &[],
-};
-
 /// Verified immutable organization directory payloads keyed by the signed
 /// organization policy version and state hash. Readers must re-check
 /// `payload_ciphertext_hash` against the verified `principal_history_entries`
@@ -240,5 +207,4 @@ pub(super) const TABLES: &[TableDefinition] = &[
     PRINCIPAL_HISTORY_NODES,
     PRINCIPAL_HISTORY_PREFIXES,
     PRINCIPAL_HISTORY_STAGES,
-    PRINCIPAL_KEY_ENVELOPE_ARCHIVE,
 ];

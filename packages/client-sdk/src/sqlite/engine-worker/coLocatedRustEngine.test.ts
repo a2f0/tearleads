@@ -54,15 +54,15 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       if (!openResp.ok || openResp.payload.kind !== "opened") {
         throw new Error("expected opened payload");
       }
-      expect(openResp.payload.version.schemaVersion).toBe(41);
-      expect(openResp.payload.version.tableCount).toBe(95);
+      expect(openResp.payload.version.schemaVersion).toBe(42);
+      expect(openResp.payload.version.tableCount).toBe(94);
 
       const migResp = await worker.send({ method: "migrateSchema" });
       expect(migResp.ok).toBe(true);
       if (!migResp.ok || migResp.payload.kind !== "migrated") {
         throw new Error("expected migrated payload");
       }
-      expect(migResp.payload.result.tableCount).toBe(95);
+      expect(migResp.payload.result.tableCount).toBe(94);
 
       const ctrResp = await worker.send({
         method: "upsertContainer",

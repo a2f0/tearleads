@@ -89,8 +89,8 @@ fn catalog_matches_generated_database_sqlite_json_without_drift() {
 #[test]
 fn every_table_ddl_is_unique_valid_and_covers_its_required_columns() {
     let tables = all_tables();
-    assert_eq!(tables.len(), 95);
-    assert_eq!(client_sdk_tables().len(), 87);
+    assert_eq!(tables.len(), 94);
+    assert_eq!(client_sdk_tables().len(), 86);
     assert_eq!(fts5_tables().len(), 6);
     assert_eq!(host_projection_tables().len(), 1);
 
@@ -158,8 +158,8 @@ fn every_table_ddl_is_unique_valid_and_covers_its_required_columns() {
         }
     }
 
-    assert_eq!(sdk_index_count, 50);
-    assert_eq!(total_index_count, 51);
+    assert_eq!(sdk_index_count, 48);
+    assert_eq!(total_index_count, 49);
     assert!(find_table("nonexistent_table").is_none());
 }
 
@@ -243,8 +243,11 @@ fn with_savepoint_validates_name_commits_and_rolls_back_on_error() {
 }
 
 #[test]
-fn restorable_ledger_accepts_empty_and_prefix_and_rejects_ahead_or_diverged() {
-    assert!(assert_restorable_local_schema_ledger(&[]).is_ok());
+fn restorable_ledger_accepts_prefix_and_rejects_empty_ahead_or_diverged() {
+    assert!(matches!(
+        assert_restorable_local_schema_ledger(&[]),
+        Err(SchemaError::Refused(msg)) if msg.contains("local_schema_migrations")
+    ));
 
     let row = |version: i64, name: &str| {
         let mut columns = tearleads_core::canonical::StringMap::new();

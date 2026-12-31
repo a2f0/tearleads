@@ -65,9 +65,7 @@ function defaultKeyMaterial(platform: TargetPlatform): KeyMaterialStorage {
   if (platform === TargetPlatform.WEB) {
     return KeyMaterialStorage.NON_EXTRACTABLE_CRYPTO_KEY;
   }
-  return isWebViewPlatform(platform)
-    ? KeyMaterialStorage.RAW_BYTES
-    : KeyMaterialStorage.NATIVE_KEYCHAIN;
+  return KeyMaterialStorage.NATIVE_KEYCHAIN;
 }
 
 function collectWebCapabilityIssues(
@@ -89,13 +87,9 @@ function collectWebCapabilityIssues(
 
 function collectWebViewWarnings(
   storage: StorageBackend,
-  keyMaterial: KeyMaterialStorage,
   reuseDatabaseWorker: boolean,
   warnings: string[],
 ): void {
-  if (keyMaterial === KeyMaterialStorage.NON_EXTRACTABLE_CRYPTO_KEY) {
-    warnings.push("webview needs raw bytes");
-  }
   if (!reuseDatabaseWorker && storage === StorageBackend.OPFS_WORKER) {
     warnings.push("webview should reuse database worker");
   }
@@ -138,7 +132,6 @@ function jsEvaluateCapabilities(
   if (isWebViewPlatform(matrix.targetPlatform)) {
     collectWebViewWarnings(
       resolvedStorageBackend,
-      resolvedKeyMaterial,
       matrix.reuseDatabaseWorker ?? false,
       warnings,
     );

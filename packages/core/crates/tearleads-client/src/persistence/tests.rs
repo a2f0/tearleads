@@ -70,7 +70,7 @@ fn migration_validation_and_classification_cover_all_states() {
     ));
     assert!(matches!(
         classify_local_schema(Some(&[]), true, &migrations),
-        LocalSchemaState::Legacy { pending_versions, .. } if pending_versions == vec![2, 3]
+        LocalSchemaState::Diverged { ref reason } if reason.contains("local_schema_migrations")
     ));
     assert!(matches!(
         classify_local_schema(Some(&[(1.0, "baseline"), (2.0, "add_title")]), true, &migrations),

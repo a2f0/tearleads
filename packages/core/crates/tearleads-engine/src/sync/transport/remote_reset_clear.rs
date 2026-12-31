@@ -39,7 +39,6 @@ pub(in crate::sync) fn clear_derived_remote_tables<S: StoragePort + ?Sized>(
         "principal_history_entries",
         "principal_history_nodes",
         "principal_history_prefixes",
-        "principal_key_envelope_archive",
         "principal_history_stages",
     ] {
         tx.exec(&SqlQuery {

@@ -414,6 +414,10 @@ impl Organization {
                 "envelopes": parse(&held.current_member_envelopes_json),
             },
             "previousStates": parse(&held.previous_states_json),
+            "historyPage": {
+                "afterVersion": 0,
+                "nextAfterVersion": null,
+            },
         })
     }
 
