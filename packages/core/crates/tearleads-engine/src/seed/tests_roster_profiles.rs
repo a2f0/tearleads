@@ -15,6 +15,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::admin::group_metadata::GroupMetadataKey;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
@@ -27,6 +28,7 @@ use super::roster::{MemberRegistrar, RegisteredSeedMember, RosterSeedReport};
 use super::roster_admins::collect_roster_members;
 use super::roster_profiles::seed_roster_profiles_online;
 use super::runner::SeedContinuityOnlineInput;
+use super::runner_online::{OnlineDocExec, OnlineSeedCtx};
 use super::spec::{MemoryAssetSource, load_continuity_assets};
 use super::tests_metadata_recovery::FakeRegistrar;
 use super::tests_online::{make_admin_client, make_roster_ctx, owner_roster_entries};
@@ -200,52 +202,76 @@ impl ProfilesFixture {
         ctx.directory_users = directory_users;
         let mut source = build_multi_member_multi_grant_source();
         let assets = load_continuity_assets(&mut source).unwrap();
-        let mut input = SeedContinuityOnlineInput {
-            organization_id: "org-1",
-            root_id: "ctr-root",
-            root_projection: Value::Null,
-            signing_private_key: &owner_key,
-            epoch1_user_encryption_secret_key: &self.alice.kem_sk,
-            mutation_ctx: make_ctx(
+        let mut input = make_profile_online_input(
+            &self.alice.kem_sk,
+            &self.roster_projection,
+            &owner_key,
+            make_ctx(
                 &self.alice,
                 &caller_keys,
                 &user_targets,
                 &group_policies,
                 &signers,
             ),
-            container_projections: BTreeMap::from([(
-                "ctr-roster".to_owned(),
-                self.roster_projection.clone(),
-            )]),
-            known_keks: StringMap::new(),
-            existing_grants: Vec::new(),
-            reference_date: None,
-            owner_self_contact_local_id: None,
-            owner_encapsulation_public_key_b64: None,
-        };
+        );
         let mut report = RosterSeedReport {
             registered_members: self.members.clone(),
             ..RosterSeedReport::default()
         };
-        seed_roster_profiles_online(
+        let (mut blobs, mut held) = (MemoryBlobStore::new(), HeldProjectionCitations::default());
+        let lane = SyncLanePorts::new(
             db,
-            &mut MemoryBlobStore::new(),
             &mut sync_client,
-            &mut admin_client,
             &PureRustBulkCrypto,
             &mut self.rng,
-            &mut source,
-            &mut HeldProjectionCitations::default(),
-            &assets,
-            &collect_roster_members(&assets.spec).unwrap(),
+            &mut held,
+        );
+        let mut online_ctx = OnlineSeedCtx {
+            exec: OnlineDocExec {
+                lane,
+                blob_store: &mut blobs,
+                input: &mut input,
+                timestamp_iso: NOW_ISO,
+            },
+            asset_source: &mut source,
+            assets: &assets,
+        };
+        let members = collect_roster_members(&assets.spec).unwrap();
+        seed_roster_profiles_online(
+            &mut online_ctx,
+            &mut admin_client,
+            &members,
             &ctx,
-            &mut input,
-            NOW_ISO,
             &mut report,
             &mut |_| {},
         )
         .unwrap();
         (report.roster_profiles_bound, writes.take())
+    }
+}
+
+fn make_profile_online_input<'a>(
+    alice_kem_sk: &'a [u8],
+    roster_projection: &Value,
+    owner_key: &'a [u8; 32],
+    mutation_ctx: crate::sync::mutations::ContainerMutationContext<'a>,
+) -> SeedContinuityOnlineInput<'a> {
+    SeedContinuityOnlineInput {
+        organization_id: "org-1",
+        root_id: "ctr-root",
+        root_projection: Value::Null,
+        signing_private_key: owner_key,
+        epoch1_user_encryption_secret_key: alice_kem_sk,
+        mutation_ctx,
+        container_projections: BTreeMap::from([(
+            "ctr-roster".to_owned(),
+            roster_projection.clone(),
+        )]),
+        known_keks: StringMap::new(),
+        existing_grants: Vec::new(),
+        reference_date: None,
+        owner_self_contact_local_id: None,
+        owner_encapsulation_public_key_b64: None,
     }
 }
 

@@ -23,9 +23,7 @@ use crate::sync::document_push::{DocumentPushOutcome, random_uuid_v4};
 use crate::sync::document_stale_heal::{
     StaleHealPushSpec, fetch_single_document_projection, push_queued_document_updates_with_heal,
 };
-use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::DocumentId;
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
@@ -42,25 +40,31 @@ use super::owner_merge::{
     OwnerMergeAuthor, OwnerOnlinePersistMeta, apply_owner_merge_to_loro_doc,
     persist_owner_merge_online,
 };
-use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
+use super::runner_online::{
+    OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
+};
 use super::runner_online_attachments::resume_existing_doc_vacant_attachments;
 use super::runner_online_docs::seed_one_document_online;
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
+use super::spec::SeedAssetSource;
 
-#[allow(clippy::too_many_arguments)]
+struct OwnerSelfContactTarget<'a> {
+    existing: &'a DocumentRecord,
+    local_id: &'a str,
+    canonical_seed_id: &'a str,
+    document_id: &'a str,
+    contacts_container_id: &'a str,
+}
+
+struct OwnerPreparedSeed<'a> {
+    doc_with_avatar: &'a SeedDocument,
+    prepared: &'a [PreparedAttachment],
+    seed_tag: &'a str,
+}
+
 pub(super) fn seed_owner_contact_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
     owner_user_id: &str,
     contacts_container_id: &str,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
     report: &mut SeedContinuityOnlineReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
@@ -74,49 +78,34 @@ where
     A: SeedAssetSource + ?Sized,
 {
     let Some(owner_doc) = owner_seed_document(
-        &assets.spec,
+        &ctx.assets.spec,
         Some(owner_user_id),
-        input.owner_encapsulation_public_key_b64,
+        ctx.exec.input.owner_encapsulation_public_key_b64,
     ) else {
         return Ok(());
     };
     on_progress("seed owner self-contact");
-    let preferred_local_id = match input.owner_self_contact_local_id {
+    let preferred_local_id = match ctx.exec.input.owner_self_contact_local_id {
         Some(explicit) => explicit.to_owned(),
         None => seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
+            ctx.exec.input.signing_private_key,
+            ctx.exec.input.root_id,
+            &ctx.assets.dataset_sha256,
             &owner_doc.key,
         )?,
     };
     let document_id = derive_stable_document_id(&preferred_local_id);
-    let local_id = find_document_by_server_id(storage, "documents", &document_id)?
+    let local_id = find_document_by_server_id(ctx.exec.lane.storage, "documents", &document_id)?
         .map_or_else(|| preferred_local_id.clone(), |doc| doc.local_id);
 
     let created_before = report.documents_created;
     let purged_before = report.documents_skipped_purged;
-    seed_one_document_online(
-        storage,
-        blob_store,
-        sync_client,
-        crypto,
-        rng,
-        asset_source,
-        held_citations,
-        assets,
-        &local_id,
-        &owner_doc,
-        contacts_container_id,
-        input,
-        timestamp_iso,
-        report,
-    )?;
+    seed_one_document_online(ctx, &local_id, &owner_doc, contacts_container_id, report)?;
     if report.documents_skipped_purged > purged_before {
         return Ok(());
     }
     if report.documents_created == created_before
-        && let Some(existing) = get_document(storage, "documents", &local_id)?
+        && let Some(existing) = get_document(ctx.exec.lane.storage, "documents", &local_id)?
         && !matches!(
             existing.sync_failure,
             DocumentSyncFailure::RemotelyPurged { .. }
@@ -125,28 +114,25 @@ where
         let prepared = prepare_continuity_attachments(
             &preferred_local_id,
             &owner_doc,
-            &assets.manifest_entries,
-            asset_source,
+            &ctx.assets.manifest_entries,
+            ctx.asset_source,
         )?;
         let doc_with_avatar = with_continuity_avatar(&owner_doc, &prepared);
         let seed_tag = continuity_seed_tag(&doc_with_avatar, &prepared);
         merge_existing_owner_self_contact_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            &existing,
-            &local_id,
-            &preferred_local_id,
-            &document_id,
-            contacts_container_id,
-            &doc_with_avatar,
-            &prepared,
-            &seed_tag,
-            input,
-            timestamp_iso,
+            &mut ctx.exec,
+            &OwnerSelfContactTarget {
+                existing: &existing,
+                local_id: &local_id,
+                canonical_seed_id: &preferred_local_id,
+                document_id: &document_id,
+                contacts_container_id,
+            },
+            &OwnerPreparedSeed {
+                doc_with_avatar: &doc_with_avatar,
+                prepared: &prepared,
+                seed_tag: &seed_tag,
+            },
             report,
         )?;
     }
@@ -158,24 +144,10 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn merge_existing_owner_self_contact_online<S, B, H, C, R, K>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    existing: &DocumentRecord,
-    local_id: &str,
-    canonical_seed_id: &str,
-    document_id: &str,
-    contacts_container_id: &str,
-    doc_with_avatar: &SeedDocument,
-    prepared: &[PreparedAttachment],
-    seed_tag: &str,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    target: &OwnerSelfContactTarget<'_>,
+    seed: &OwnerPreparedSeed<'_>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
@@ -187,103 +159,85 @@ where
     K: ClockPort + ?Sized,
 {
     let mut peer_seed = [0_u8; 32];
-    rng.fill_bytes(&mut peer_seed)
+    exec.lane
+        .rng
+        .fill_bytes(&mut peer_seed)
         .map_err(|e| SeedError::Sync(SyncError::Protocol(e.to_string())))?;
     let peer_id = derive_peer_id(&peer_seed);
     let (doc_projection, pulled) = pull_owner_remote_updates(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        local_id,
-        document_id,
-        input,
+        &mut exec.lane,
+        target.local_id,
+        target.document_id,
+        exec.input,
     )?;
-    let recon = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)?;
-    let mut has_queued = !list_queued_history_updates(storage, "documents", local_id)?.is_empty();
+    let recon = reconstruct_document_from_storage(
+        exec.lane.storage,
+        "documents",
+        target.local_id,
+        peer_id,
+    )?;
+    let mut has_queued =
+        !list_queued_history_updates(exec.lane.storage, "documents", target.local_id)?.is_empty();
     if queue_owner_merge_delta_if_needed(
-        storage,
-        rng,
+        exec.lane.storage,
+        exec.lane.rng,
         &recon.doc,
-        doc_with_avatar,
-        prepared,
-        seed_tag,
-        local_id,
-        canonical_seed_id,
-        input,
-        timestamp_iso,
+        target,
+        seed,
+        exec.input,
+        exec.timestamp_iso,
     )? {
         has_queued = true;
     }
     if has_queued {
         push_and_persist_owner_merge_online(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            existing,
-            local_id,
-            document_id,
-            contacts_container_id,
+            exec,
+            target,
             doc_projection,
             &recon.doc,
             recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
             peer_id,
-            input,
-            timestamp_iso,
         )?;
     } else if pulled.accepted_update_count > 0 {
         let manifest_hash = doc_projection
             .pointer("/documentManifest/manifestHash")
             .and_then(serde_json::Value::as_str);
         persist_owner_merge_online(
-            storage,
-            existing,
-            local_id,
-            document_id,
+            exec.lane.storage,
+            target.existing,
+            target.local_id,
+            target.document_id,
             &recon.doc,
             &OwnerOnlinePersistMeta {
-                contacts_container_id,
-                organization_id: input.organization_id,
+                contacts_container_id: target.contacts_container_id,
+                organization_id: exec.input.organization_id,
                 expected_rev: recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
                 manifest_hash,
             },
-            timestamp_iso,
+            exec.timestamp_iso,
         )?;
     }
-    if !prepared.is_empty()
-        && let Some(refreshed) = get_document(storage, "documents", local_id)?
+    if !seed.prepared.is_empty()
+        && let Some(refreshed) = get_document(exec.lane.storage, "documents", target.local_id)?
     {
         report.attachments_uploaded += resume_existing_doc_vacant_attachments(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
+            exec,
             &refreshed,
-            document_id,
-            local_id,
-            contacts_container_id,
-            prepared,
-            input,
-            timestamp_iso,
+            target.document_id,
+            target.local_id,
+            target.contacts_container_id,
+            seed.prepared,
         )?;
     }
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn queue_owner_merge_delta_if_needed<S, R>(
     storage: &mut S,
     rng: &mut R,
     doc: &loro::LoroDoc,
-    doc_with_avatar: &SeedDocument,
-    prepared: &[PreparedAttachment],
-    seed_tag: &str,
-    local_id: &str,
-    canonical_seed_id: &str,
+    target: &OwnerSelfContactTarget<'_>,
+    seed: &OwnerPreparedSeed<'_>,
     input: &SeedContinuityOnlineInput<'_>,
     timestamp_iso: &str,
 ) -> Result<bool, SeedError>
@@ -291,10 +245,10 @@ where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if read_seed_tag(doc).as_deref() == Some(seed_tag) {
+    if read_seed_tag(doc).as_deref() == Some(seed.seed_tag) {
         return Ok(false);
     }
-    let detached_slots: StringSet = list_attachment_blob_projections(storage, local_id)?
+    let detached_slots: StringSet = list_attachment_blob_projections(storage, target.local_id)?
         .into_iter()
         .filter(|r| r.detached_at.is_some())
         .map(|r| r.slot_id)
@@ -302,12 +256,12 @@ where
     let before_vv = encode_version_vector(doc);
     apply_owner_merge_to_loro_doc(
         doc,
-        doc_with_avatar,
-        prepared,
+        seed.doc_with_avatar,
+        seed.prepared,
         &detached_slots,
-        seed_tag,
+        seed.seed_tag,
         &OwnerMergeAuthor {
-            local_id: canonical_seed_id,
+            local_id: target.canonical_seed_id,
             signing_private_key: input.signing_private_key,
             writer_user_id: &input.mutation_ctx.author.signer_user_id,
             timestamp_iso,
@@ -325,7 +279,7 @@ where
         &[DocumentHistoryUpdate {
             id: format!("local:{update_id}"),
             app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
+            local_id: target.local_id.to_owned(),
             update_data: encode_base64(&delta_bytes),
             created_at: timestamp_iso.to_owned(),
             state: HistoryUpdateState::QueuedLocal {
@@ -341,26 +295,17 @@ where
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_and_persist_owner_merge_online<S, H, C, R, K>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    existing: &DocumentRecord,
-    local_id: &str,
-    document_id: &str,
-    contacts_container_id: &str,
+fn push_and_persist_owner_merge_online<S, B, H, C, R, K>(
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    target: &OwnerSelfContactTarget<'_>,
     doc_projection: serde_json::Value,
     doc: &loro::LoroDoc,
     expected_rev: Option<&str>,
     peer_id: u64,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
     H: HttpPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
@@ -371,17 +316,19 @@ where
         .pointer("/documentManifest/manifestHash")
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned);
-    let base_frontier =
-        build_frontier_from_doc_projection(document_id, &doc_projection, Some(end_vv.clone()))?;
-    let mut ports = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
-    let doc_id = DocumentId::new(document_id);
-    let spec = StaleHealPushSpec::new("documents", local_id, doc_id, &base_frontier);
+    let base_frontier = build_frontier_from_doc_projection(
+        target.document_id,
+        &doc_projection,
+        Some(end_vv.clone()),
+    )?;
+    let doc_id = DocumentId::new(target.document_id);
+    let spec = StaleHealPushSpec::new("documents", target.local_id, doc_id, &base_frontier);
     let pushed = push_queued_document_updates_with_heal(
-        &mut ports,
+        &mut exec.lane,
         &spec,
         doc_projection,
-        &input.mutation_ctx,
-        &mut input.known_keks,
+        &exec.input.mutation_ctx,
+        &mut exec.input.known_keks,
     )?;
     let had_remote_updates = match pushed {
         DocumentPushOutcome::Synced {
@@ -391,32 +338,30 @@ where
         } if settled_count >= 1 => !response.updates.is_empty(),
         other => {
             return Err(SeedError::Sync(SyncError::Protocol(format!(
-                "failed to push merged owner self-contact update for {document_id}: {}",
+                "failed to push merged owner self-contact update for {}: {}",
+                target.document_id,
                 other.kind_name()
             ))));
         }
     };
-    if !list_queued_history_updates(storage, "documents", local_id)?.is_empty() {
+    if !list_queued_history_updates(exec.lane.storage, "documents", target.local_id)?.is_empty() {
         return Err(SeedError::Sync(SyncError::Protocol(format!(
-            "merged owner self-contact update still queued after push for {document_id}"
+            "merged owner self-contact update still queued after push for {}",
+            target.document_id
         ))));
     }
     // Pull concurrent updates from the sync response so checkpoint & projections stay current.
     let pulled_recon = if had_remote_updates {
         let _ = pull_owner_remote_updates(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            local_id,
-            document_id,
-            input,
+            &mut exec.lane,
+            target.local_id,
+            target.document_id,
+            exec.input,
         )?;
         Some(reconstruct_document_from_storage(
-            storage,
+            exec.lane.storage,
             "documents",
-            local_id,
+            target.local_id,
             peer_id,
         )?)
     } else {
@@ -430,28 +375,23 @@ where
         None => (doc, expected_rev),
     };
     persist_owner_merge_online(
-        storage,
-        existing,
-        local_id,
-        document_id,
+        exec.lane.storage,
+        target.existing,
+        target.local_id,
+        target.document_id,
         final_doc,
         &OwnerOnlinePersistMeta {
-            contacts_container_id,
-            organization_id: input.organization_id,
+            contacts_container_id: target.contacts_container_id,
+            organization_id: exec.input.organization_id,
             expected_rev: final_expected_rev,
             manifest_hash: manifest_hash.as_deref(),
         },
-        timestamp_iso,
+        exec.timestamp_iso,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn pull_owner_remote_updates<S, H, C, R, K>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     local_id: &str,
     document_id: &str,
     input: &mut SeedContinuityOnlineInput<'_>,
@@ -464,17 +404,17 @@ where
     K: ClockPort + ?Sized,
 {
     let doc_projection = fetch_single_document_projection(
-        storage,
-        sync_client,
-        held_citations,
+        lane.storage,
+        lane.client,
+        lane.held_citations,
         document_id,
         &input.mutation_ctx,
     )?;
     let pulled = pull_and_apply_verified_doc_pages(
-        storage,
-        sync_client,
-        crypto,
-        rng,
+        lane.storage,
+        lane.client,
+        lane.crypto,
+        lane.rng,
         &DocPullTarget {
             app_kind: "documents",
             local_id,
