@@ -6,7 +6,6 @@
 //! if the app closes before its read lands. The debt is therefore stored in the
 //! transaction that moves the watermark, and only a completed read pays it.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::container_reconcile::{
@@ -197,16 +196,17 @@ pub(in crate::sync) fn owe_listed_metadata_read<S: StoragePort + ?Sized>(
 }
 
 /// Pays the debt of a document whose sync has just completed, if the stored
-/// updates reach the advertised count and `projection`, the verified head that
-/// the sync used, is the advertised one or a later one. A replica that lags the
-/// listing can answer without either; the debt then waits for a later read. So
-/// does that of a folder whose signed head does not confirm the listed place.
+/// updates reach the advertised count and `verified_head_epoch`, from the
+/// verified head that the sync used, is the advertised one or a later one. A
+/// replica that lags the listing can answer without either; the debt then waits
+/// for a later read. So does that of a folder whose signed head does not
+/// confirm the listed place.
 pub(in crate::sync) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
     document_id: &str,
-    projection: &Value,
+    verified_head_epoch: Option<i64>,
 ) -> Result<(), RepoError> {
     let Some(record) = get_document(storage, app_kind, local_id)? else {
         return Ok(());
@@ -230,10 +230,7 @@ pub(in crate::sync) fn settle_listed_document_read<S: StoragePort + ?Sized>(
     let Some(owed) = find_document_listing_revalidation(storage, local_id, document_id)? else {
         return Ok(());
     };
-    let head_epoch = projection
-        .pointer("/documentManifest/state/epoch")
-        .and_then(Value::as_i64);
-    if head_epoch >= Some(owed.advertised_access_epoch)
+    if verified_head_epoch >= Some(owed.advertised_access_epoch)
         && has_read_updates(
             storage,
             app_kind,

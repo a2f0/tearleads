@@ -9,14 +9,18 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::listing_reads::settle_listed_document_read;
+use crate::sync::crawl::places::places_parse::{
+    parse_doc_projection_head_epoch, parse_signed_projection_places,
+};
 use crate::sync::crawl::signed_places::{
-    cached_doc_place_needs_refresh, outgoing_after_moves, outgoing_for_place,
+    CachedDocPlaceCheck, cached_doc_place_needs_refresh, outgoing_after_moves, outgoing_for_place,
 };
 use crate::sync::documents::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
 use crate::sync::documents::document_stale_heal_support::recover_prior_document_deks_from_log;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::peer_rebase::PeerRefusalKind;
 use crate::sync::documents::tail_settlement::compact_deferred_tail_cas;
+use crate::sync::ids::DocumentId;
 use crate::sync::placements::held_placements::settle_document_by_verified_head;
 use crate::sync::runner::executor_doc_purge::{read_bundle_epoch, record_sync_failure};
 use crate::sync::steps::doc::step_doc::{
@@ -81,16 +85,15 @@ impl DocumentSyncStepMachine {
         from_prefetch: bool,
         proj: &Value,
     ) -> Result<bool, SyncError> {
-        let place_stale = cached_doc_place_needs_refresh(
-            self.outgoing,
-            has_queued_local,
-            deps.exec,
-            deps.storage,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            proj,
-        )?;
+        let places = parse_signed_projection_places(proj, None)?;
+        let check = CachedDocPlaceCheck {
+            outgoing: self.outgoing,
+            has_queued_edits: has_queued_local,
+            app_kind: &self.app_kind,
+            local_id: &self.local_id,
+            document_id: DocumentId::new(&self.document_id),
+        };
+        let place_stale = cached_doc_place_needs_refresh(deps.exec, deps.storage, &check, &places)?;
         let pin_stale = !from_prefetch
             && cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)?;
         if place_stale || pin_stale {
@@ -116,13 +119,14 @@ impl DocumentSyncStepMachine {
             &self.document_id,
         )?;
         let projection = self.current_projection()?;
+        let places = parse_signed_projection_places(projection, None)?;
         self.outgoing = outgoing_for_place(
             outgoing,
             deps.exec,
             deps.storage,
             &self.app_kind,
             &self.local_id,
-            projection,
+            &places,
         )?;
         Ok(self.outgoing != OutgoingWrites::Send)
     }
@@ -317,7 +321,7 @@ impl DocumentSyncStepMachine {
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            proj,
+            parse_doc_projection_head_epoch(proj),
         )?;
         if cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)? {
             deps.exec.remove_verified_doc_projection(&self.document_id);

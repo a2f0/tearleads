@@ -26,6 +26,7 @@ use super::wire_types::{
     park_or_propagate_intent_http_error,
 };
 use super::workflows::{CreatedContainerResult, create_container};
+use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
 use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
 use crate::sync::documents::document_stale_heal_support::req_field;
@@ -149,12 +150,15 @@ where
             .cached_container_projection(ports.storage, target_container_id)?
     {
         let cached = cached.clone();
-        if let Some(cid) = child_id
-            && would_wait_for_signed_child_place(ports.exec, ports.storage, cid, &cached)?
-        {
-            ports
-                .exec
-                .remove_verified_container_projection(target_container_id);
+        if let Some(cid) = child_id {
+            let places = parse_signed_projection_places(&cached, Some(cid))?;
+            if would_wait_for_signed_child_place(ports.exec, ports.storage, cid, &places)? {
+                ports
+                    .exec
+                    .remove_verified_container_projection(target_container_id);
+            } else {
+                return Ok((cached, true));
+            }
         } else {
             return Ok((cached, true));
         }

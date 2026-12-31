@@ -23,6 +23,7 @@ use crate::sync::crawl::containers_wire::{
 };
 use crate::sync::crawl::listing_reads::owe_listed_document_read;
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::ids::ContainerId;
 use crate::sync::placements::held_placements::{hold_listed_tombstones, show_listed_placement};
 use crate::sync::runner::executor_doc_adopt::{
     ResolvedDiscoveredDoc, resolve_discovered_doc_record,
@@ -79,14 +80,16 @@ fn apply_document_lane_batch_result<S: StoragePort + ?Sized, R: RngPort + ?Sized
             let applied = apply_document_lane_page(
                 storage,
                 rng,
-                &entry.container_id,
-                &lane_key,
-                app_kind,
-                &items,
-                &tombstones,
-                next_watermark.as_ref(),
-                settle_rev,
-                now_iso,
+                &DocumentLanePageApplyInput {
+                    container_id: ContainerId::new(&entry.container_id),
+                    lane_key: &lane_key,
+                    app_kind,
+                    items: &items,
+                    tombstones: &tombstones,
+                    next_watermark: next_watermark.as_ref(),
+                    settle_revision: settle_rev,
+                    now_iso,
+                },
                 &mut entry.outcome,
             )?;
             if applied {
@@ -200,20 +203,26 @@ fn validate_document_lane_entries(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(in crate::sync) struct DocumentLanePageApplyInput<'a> {
+    pub(in crate::sync) container_id: ContainerId<'a>,
+    pub(in crate::sync) lane_key: &'a ContainerSyncLane,
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) items: &'a [ContainerDocumentSummaryWire],
+    pub(in crate::sync) tombstones: &'a [ContainerDocumentTombstoneWire],
+    pub(in crate::sync) next_watermark: Option<&'a SyncWatermarkWire>,
+    pub(in crate::sync) settle_revision: Option<&'a str>,
+    pub(in crate::sync) now_iso: &'a str,
+}
+
 pub(in crate::sync) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
     storage: &mut S,
     rng: &mut R,
-    container_id: &str,
-    lane_key: &ContainerSyncLane,
-    app_kind: &str,
-    items: &[ContainerDocumentSummaryWire],
-    tombstones: &[ContainerDocumentTombstoneWire],
-    next_watermark: Option<&SyncWatermarkWire>,
-    settle_revision: Option<&str>,
-    now_iso: &str,
+    input: &DocumentLanePageApplyInput<'_>,
     outcome: &mut DocumentLaneCrawlOutcome,
 ) -> Result<bool, SyncError> {
+    let container_id = input.container_id.as_str();
+    let (items, tombstones, app_kind, now_iso) =
+        (input.items, input.tombstones, input.app_kind, input.now_iso);
     validate_document_lane_entries(container_id, items, tombstones)?;
     // This device may have written a listed note before and lost its history with the
     // database. Its writer number is then known to the server, and the count behind
@@ -289,9 +298,9 @@ pub(in crate::sync) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngP
         settled = finish_document_lane_page_state(
             tx,
             container_id,
-            lane_key,
-            next_watermark,
-            settle_revision,
+            input.lane_key,
+            input.next_watermark,
+            input.settle_revision,
             skipped_for_placement,
             now_iso,
         )?;
@@ -304,52 +313,11 @@ pub(in crate::sync) fn apply_document_lane_page<S: StoragePort + ?Sized, R: RngP
         outcome.unplaced_document_ids.extend(page_unplaced);
         outcome.skipped_for_placement = skipped_for_placement;
         outcome.wake_local_intents = wake_local_intents;
-        if settle_revision.is_some() {
+        if input.settle_revision.is_some() {
             outcome.revalidation_settled = settled;
         }
     }
     Ok(applied)
-}
-
-/// Fetches and atomically applies one page of a container document listing lane
-/// (`POST /containers/documents/query`).
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure, protocol violation, watermark stall,
-/// or repository error.
-#[allow(clippy::too_many_arguments)]
-pub fn step_container_document_lane_page<S, R, H, K>(
-    storage: &mut S,
-    rng: &mut R,
-    client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    app_kind: &str,
-    lane_id: &str,
-    watermark: Option<&SyncWatermarkWire>,
-    revalidation_revision: Option<&str>,
-    now_iso: &str,
-    outcome: &mut DocumentLaneCrawlOutcome,
-) -> Result<ContainerLanePageStep, SyncError>
-where
-    S: StoragePort + ?Sized,
-    R: RngPort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    let mut entries = [DocumentLaneBatchEntry {
-        container_id: container_id.to_owned(),
-        lane_id: lane_id.to_owned(),
-        watermark: watermark.cloned(),
-        revalidation_revision: revalidation_revision.map(str::to_owned),
-        outcome: std::mem::take(outcome),
-    }];
-    let results =
-        step_container_document_lanes_batch(storage, rng, client, app_kind, now_iso, &mut entries);
-    *outcome = std::mem::take(&mut entries[0].outcome);
-    results?
-        .into_iter()
-        .next()
-        .ok_or_else(|| SyncError::protocol("document-lanes query returned empty results"))?
 }
 
 /// Crawls one container's document listing lane to exhaustion from its persisted
@@ -379,30 +347,30 @@ where
     K: ClockPort + ?Sized,
 {
     let mut outcome = DocumentLaneCrawlOutcome::default();
-    crawl_document_lane_pages(
-        storage,
-        rng,
-        client,
-        container_id,
+    let input = DocumentLaneCrawlInput {
+        container_id: ContainerId::new(container_id),
         app_kind,
         revalidation_revision,
         now_iso,
-        &mut outcome,
-    )?;
+    };
+    crawl_document_lane_pages(storage, rng, client, &input, &mut outcome)?;
     Ok(outcome)
+}
+
+pub(in crate::sync) struct DocumentLaneCrawlInput<'a> {
+    pub(in crate::sync) container_id: ContainerId<'a>,
+    pub(in crate::sync) app_kind: &'a str,
+    pub(in crate::sync) revalidation_revision: Option<&'a str>,
+    pub(in crate::sync) now_iso: &'a str,
 }
 
 /// The same for a caller that needs what the pages before a failure did: the
 /// watermark is past them, so the next crawl does not see them again.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn crawl_document_lane_pages<S, R, H, K>(
     storage: &mut S,
     rng: &mut R,
     client: &mut SyncHttpClient<'_, H, K>,
-    container_id: &str,
-    app_kind: &str,
-    revalidation_revision: Option<&str>,
-    now_iso: &str,
+    input: &DocumentLaneCrawlInput<'_>,
     outcome: &mut DocumentLaneCrawlOutcome,
 ) -> Result<(), SyncError>
 where
@@ -411,11 +379,12 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let container_id = input.container_id.as_str();
     if get_container_tombstone(storage, container_id)?.is_some_and(|t| !t.cleared) {
         return Ok(());
     }
     let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
-    let mut watermark = if is_full_rescan_revalidation(revalidation_revision) {
+    let watermark = if is_full_rescan_revalidation(input.revalidation_revision) {
         None
     } else {
         get_container_sync_watermark(storage, &lane_key)?.map(|wm| SyncWatermarkWire {
@@ -423,28 +392,47 @@ where
             updated_at: wm.watermark_updated_at,
         })
     };
-    let lane_id = format!("docs:{container_id}");
+    let mut entries = [DocumentLaneBatchEntry {
+        container_id: container_id.to_owned(),
+        lane_id: format!("docs:{container_id}"),
+        watermark,
+        revalidation_revision: input.revalidation_revision.map(str::to_owned),
+        outcome: std::mem::take(outcome),
+    }];
 
+    let mut crawl_err = None;
     for _ in 0..MAX_LANE_CRAWL_PAGES {
-        let step = step_container_document_lane_page(
+        let step_res = step_container_document_lanes_batch(
             storage,
             rng,
             client,
-            container_id,
-            app_kind,
-            &lane_id,
-            watermark.as_ref(),
-            revalidation_revision,
-            now_iso,
-            outcome,
-        )?;
-        if !step.has_more {
-            return Ok(());
+            input.app_kind,
+            input.now_iso,
+            &mut entries,
+        )
+        .and_then(|res| {
+            res.into_iter()
+                .next()
+                .ok_or_else(|| SyncError::protocol("document-lanes query returned empty results"))?
+        });
+        match step_res {
+            Ok(step) if !step.has_more => {
+                *outcome = std::mem::take(&mut entries[0].outcome);
+                return Ok(());
+            }
+            Ok(step) => {
+                entries[0].watermark = step.next_watermark;
+            }
+            Err(err) => {
+                crawl_err = Some(err);
+                break;
+            }
         }
-        watermark = step.next_watermark;
     }
-
-    Err(SyncError::Protocol(format!(
-        "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
-    )))
+    *outcome = std::mem::take(&mut entries[0].outcome);
+    Err(crawl_err.unwrap_or_else(|| {
+        SyncError::Protocol(format!(
+            "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
+        ))
+    }))
 }

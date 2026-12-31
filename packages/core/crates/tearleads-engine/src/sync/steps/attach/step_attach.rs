@@ -19,7 +19,9 @@ use super::step_attach_refused::{AttachWriteCheck, DetachAfterPrune};
 use super::step_attach_repair::{RepairAttachmentTask, is_retryable_repair_error};
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome};
 use crate::sync::SyncError;
-use crate::sync::crawl::signed_places::cached_doc_place_needs_refresh;
+use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
+use crate::sync::crawl::signed_places::{CachedDocPlaceCheck, cached_doc_place_needs_refresh};
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use crate::sync::steps::doc::step_doc_refused::has_refused_pending_attachments;
@@ -212,16 +214,16 @@ impl AttachmentSyncStepMachine {
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?
         {
-            let needs_fresh = cached_doc_place_needs_refresh(
-                self.outgoing,
-                false,
-                deps.exec,
-                deps.storage,
-                &app_kind,
-                &self.local_id,
-                &self.document_id,
-                &proj,
-            )?;
+            let places = parse_signed_projection_places(&proj, None)?;
+            let check = CachedDocPlaceCheck {
+                outgoing: self.outgoing,
+                has_queued_edits: false,
+                app_kind: &app_kind,
+                local_id: &self.local_id,
+                document_id: DocumentId::new(&self.document_id),
+            };
+            let needs_fresh =
+                cached_doc_place_needs_refresh(deps.exec, deps.storage, &check, &places)?;
             if !needs_fresh {
                 self.enter_with_projection(deps, proj, true)?;
                 return Ok(None);

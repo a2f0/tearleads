@@ -16,6 +16,7 @@ use crate::sync::attachments::{
     AttachmentAccessMaterial, PreparedBindEnvelope, is_multipart_stage_replaceable,
     parse_document_attachments_list, parse_multipart_stage,
 };
+use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::signed_places::outgoing_for_place;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
@@ -59,13 +60,14 @@ pub(in crate::sync) fn outgoing_attachments<P: StepPorts>(
 ) -> Result<OutgoingWrites, SyncError> {
     let outgoing =
         OutgoingWrites::Send.after_document_moves(deps.storage, local_id, document_id)?;
+    let places = parse_signed_projection_places(projection, None)?;
     outgoing_for_place(
         outgoing,
         deps.exec,
         deps.storage,
         deps.exec.default_app_kind(),
         local_id,
-        projection,
+        &places,
     )
 }
 

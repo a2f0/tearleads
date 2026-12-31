@@ -12,8 +12,9 @@ use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::document_link_set::replay_document_placement_intent;
 use tearleads_engine::sync::executor::{DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome};
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::ids::{ContainerId, OrganizationId};
 use tearleads_engine::sync::local_root_reconcile::{
-    reconcile_local_root_container, reconcile_local_system_container,
+    LocalContainerReconcileInput, LocalReconcileTarget, reconcile_local_container,
 };
 use tearleads_engine::sync::mutations::{
     ContainerCreateReplayOutcome, ContainerMoveReplayOutcome, replay_container_create_intent,
@@ -323,46 +324,48 @@ where
             local_root_id,
             remote_root_id,
             remote_org_id,
-        } => match reconcile_local_root_container(
-            ctx.exec,
-            ctx.tx,
-            ctx.client,
-            ctx.held,
-            local_root_id,
-            remote_root_id,
-            remote_org_id,
-            ctx.now_iso,
-        ) {
-            Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_root" }),
-            Err(err) if root_refusal_code(&err).is_some() => {
-                Ok(refused_target(&err, remote_root_id))
+        } => {
+            let req = LocalContainerReconcileInput {
+                remote_org_id: OrganizationId::new(remote_org_id),
+                target: LocalReconcileTarget::Root {
+                    local_root_id: ContainerId::new(local_root_id),
+                    remote_root_id: ContainerId::new(remote_root_id),
+                },
+                now_iso: ctx.now_iso,
+            };
+            match reconcile_local_container(ctx.exec, ctx.tx, ctx.client, ctx.held, &req) {
+                Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_root" }),
+                Err(err) if root_refusal_code(&err).is_some() => {
+                    Ok(refused_target(&err, remote_root_id))
+                }
+                Err(err) => Err(err),
             }
-            Err(err) => Err(err),
-        },
+        }
         ReplayWorkItem::ReconcileLocalSystemContainer {
             local_container_id,
             remote_container_id,
             remote_root_id,
             remote_org_id,
             system_slot,
-        } => match reconcile_local_system_container(
-            ctx.exec,
-            ctx.tx,
-            ctx.client,
-            ctx.held,
-            local_container_id,
-            remote_container_id,
-            remote_root_id,
-            remote_org_id,
-            system_slot,
-            ctx.now_iso,
-        ) {
-            Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_system" }),
-            Err(err) if root_refusal_code(&err).is_some() => {
-                Ok(refused_target(&err, remote_container_id))
+        } => {
+            let req = LocalContainerReconcileInput {
+                remote_org_id: OrganizationId::new(remote_org_id),
+                target: LocalReconcileTarget::System {
+                    local_container_id: ContainerId::new(local_container_id),
+                    remote_container_id: ContainerId::new(remote_container_id),
+                    remote_root_id: ContainerId::new(remote_root_id),
+                    system_slot,
+                },
+                now_iso: ctx.now_iso,
+            };
+            match reconcile_local_container(ctx.exec, ctx.tx, ctx.client, ctx.held, &req) {
+                Ok(()) => Ok(json_obj! { "outcome": "reconciled_local_system" }),
+                Err(err) if root_refusal_code(&err).is_some() => {
+                    Ok(refused_target(&err, remote_container_id))
+                }
+                Err(err) => Err(err),
             }
-            Err(err) => Err(err),
-        },
+        }
         ReplayWorkItem::Intent(intent) => ctx.replay_local_intent(intent, adopt_hydrated),
         ReplayWorkItem::CreateLocalDocument {
             local_id,

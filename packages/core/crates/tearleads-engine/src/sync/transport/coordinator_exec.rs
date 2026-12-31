@@ -19,8 +19,9 @@ use crate::sync::SyncError;
 use crate::sync::crawl::containers::{
     crawl_container_parent_lane, crawl_root_parent_lane_with_membership_with_fenced_cache,
 };
-use crate::sync::crawl::containers_docs::crawl_document_lane_pages;
+use crate::sync::crawl::containers_docs::{DocumentLaneCrawlInput, crawl_document_lane_pages};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
+use crate::sync::ids::ContainerId;
 use crate::sync::transport::coordinator::SyncEngine;
 use crate::sync::transport::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use crate::sync::transport::coordinator_types::{
@@ -433,16 +434,14 @@ impl SyncEngine {
         let app_kind = self.config().app_kind.clone();
         let mut client = self.http_client(deps.http, deps.clock)?;
         let mut outcome = DocumentLaneCrawlOutcome::default();
-        let crawled = crawl_document_lane_pages(
-            deps.storage,
-            deps.rng,
-            &mut client,
-            container_id,
-            &app_kind,
-            rev.as_deref(),
+        let req = DocumentLaneCrawlInput {
+            container_id: ContainerId::new(container_id),
+            app_kind: &app_kind,
+            revalidation_revision: rev.as_deref(),
             now_iso,
-            &mut outcome,
-        );
+        };
+        let crawled =
+            crawl_document_lane_pages(deps.storage, deps.rng, &mut client, &req, &mut outcome);
         // Also if a later page fails.
         if outcome.unplaced_document_ids != [] as [&str; 0] {
             self.request_held_placements(deps.storage);

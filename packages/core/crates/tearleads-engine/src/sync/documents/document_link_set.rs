@@ -14,6 +14,7 @@ use self::submit::{
     check_link_set_pin_before_submit, post_and_commit_link_set, sign_link_set_event,
 };
 use crate::sync::SyncError;
+use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::refuted_roles::ensure_destination_role_unchanged;
 use crate::sync::documents::document_link_set_authority::{
     Evidence, assert_link_set_author_access,
@@ -419,7 +420,10 @@ where
     }
     if target_from_cache
         && t.op != DocumentLinkSetOp::Unlink
-        && ports.would_wait_for_moved_note(t.document_id, &target_proj)?
+        && ports.would_wait_for_moved_note(
+            t.document_id,
+            &parse_signed_projection_places(&target_proj, None)?,
+        )?
     {
         attempts.read_again(ports.exec);
         return Ok(None);

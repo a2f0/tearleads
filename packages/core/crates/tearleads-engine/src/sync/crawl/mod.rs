@@ -31,6 +31,8 @@ pub mod local_root_reconcile;
 pub(in crate::sync) mod local_root_reconcile_fold;
 #[cfg(test)]
 pub(in crate::sync) mod outdated_folder_replay_tests;
+/// Wire-boundary parsers for signed folder places, grant lists, and parent summaries.
+pub(crate) mod places;
 #[cfg(test)]
 pub(in crate::sync) mod refused_extras_tests;
 pub(in crate::sync) mod refused_folder;

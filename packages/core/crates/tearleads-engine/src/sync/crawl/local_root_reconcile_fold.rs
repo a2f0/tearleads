@@ -23,8 +23,10 @@ use crate::editing::{CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND};
 use self::merged_places::place_that_only_the_user_reads;
 use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
-    require_personal_root, verify_root_reconciliation_target, verify_system_reconciliation_target,
+    LocalContainerReconcileInput, LocalReconcileTarget, require_personal_root,
+    verify_root_reconciliation_target, verify_system_reconciliation_target,
 };
+use crate::sync::crawl::places::places_parse::parse_folder_path_for_merge;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_adopt_cleanup::discard_unedited_auto_self_contact_duplicate;
@@ -375,9 +377,14 @@ pub(crate) fn fold_local_container<S: StoragePort + ?Sized>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Verifies the remote personal root (or a direct system-slot child under it)
+/// and folds the pre-login local container into it inside one savepoint with
+/// `verified_session_roots` and any root-signed `personal_root_proofs`.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
 #[inline(never)]
-fn reconcile_verified_target<
+pub fn reconcile_local_container<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
@@ -386,13 +393,32 @@ fn reconcile_verified_target<
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
-    local_id: &str,
-    remote_id: &str,
-    remote_root_id: &str,
-    remote_org_id: &str,
-    system_slot: Option<&str>,
-    now_iso: &str,
+    input: &LocalContainerReconcileInput<'_>,
 ) -> Result<(), SyncError> {
+    let (local_id, remote_id, remote_root_id, system_slot) = match input.target {
+        LocalReconcileTarget::Root {
+            local_root_id,
+            remote_root_id,
+        } => (
+            local_root_id.as_str(),
+            remote_root_id.as_str(),
+            remote_root_id.as_str(),
+            None,
+        ),
+        LocalReconcileTarget::System {
+            local_container_id,
+            remote_container_id,
+            remote_root_id,
+            system_slot,
+        } => (
+            local_container_id.as_str(),
+            remote_container_id.as_str(),
+            remote_root_id.as_str(),
+            Some(system_slot),
+        ),
+    };
+    let remote_org_id = input.remote_org_id.as_str();
+    let now_iso = input.now_iso;
     let user_id = exec.author().signer_user_id.clone();
     require_own_identity_pin(storage, client.api_origin(), &user_id)?;
     let proj =
@@ -409,7 +435,9 @@ fn reconcile_verified_target<
             &user_id,
         )?,
     };
-    let place = place_that_only_the_user_reads(&proj, &user_id, exec.group_policies());
+    let place = parse_folder_path_for_merge(&proj).and_then(|levels| {
+        place_that_only_the_user_reads(&levels, &user_id, exec.group_policies())
+    });
     let root_proof = extract_personal_root_proof_if_root(
         storage,
         client.api_origin(),
@@ -426,75 +454,4 @@ fn reconcile_verified_target<
         place: place.as_deref(),
     };
     fold_local_container(storage, local_id, &into, now_iso)
-}
-
-/// Verifies `remote_root_id` (personal root created by session user) and folds
-/// `local_root_id` into it inside one savepoint with `verified_session_roots`
-/// and any root-signed `personal_root_proofs`.
-///
-/// # Errors
-/// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
-#[allow(clippy::too_many_arguments)]
-pub fn reconcile_local_root_container<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    local_root_id: &str,
-    remote_root_id: &str,
-    remote_org_id: &str,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    reconcile_verified_target(
-        exec,
-        storage,
-        client,
-        held,
-        local_root_id,
-        remote_root_id,
-        remote_root_id,
-        remote_org_id,
-        None,
-        now_iso,
-    )
-}
-
-/// Verifies `remote_container_id` on `system_slot` under `remote_root_id` and
-/// folds `local_container_id` into it inside one savepoint.
-///
-/// # Errors
-/// Returns [`SyncError::Crypto`] on verification refusal, or [`SyncError`] on I/O failure.
-#[allow(clippy::too_many_arguments)]
-pub fn reconcile_local_system_container<
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
->(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    held: &mut HeldProjectionCitations,
-    local_container_id: &str,
-    remote_container_id: &str,
-    remote_root_id: &str,
-    remote_org_id: &str,
-    system_slot: &str,
-    now_iso: &str,
-) -> Result<(), SyncError> {
-    reconcile_verified_target(
-        exec,
-        storage,
-        client,
-        held,
-        local_container_id,
-        remote_container_id,
-        remote_root_id,
-        remote_org_id,
-        Some(system_slot),
-        now_iso,
-    )
 }
