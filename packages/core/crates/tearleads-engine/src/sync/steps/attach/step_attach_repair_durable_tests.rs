@@ -113,17 +113,22 @@ fn run_native_stage_status(
     let mut client = authed_mock_client(&mut http, &CLOCK);
     let mut rng = SplitMixRng(u64::from(stage_status));
     let mut held = HeldProjectionCitations::default();
-    let res = execute_attachment_sync(
-        &mut note.device.exec,
+    let mut ports = crate::sync::transport::coordinator_types::SyncLanePorts::new(
         &mut note.device.storage,
         &mut client,
-        blobs,
         &PureRustBulkCrypto,
         &mut rng,
         &mut held,
-        note.device.local_id,
-        DOC,
-        SIGNED_AT,
+    );
+    let res = execute_attachment_sync(
+        &mut note.device.exec,
+        &mut ports,
+        blobs,
+        crate::sync::transport::coordinator_types::AttachmentSyncTarget::new(
+            note.device.local_id,
+            DOC,
+            SIGNED_AT,
+        ),
     );
     drop(http);
     (res, note.device.exec.take_repair_retry_document(DOC))

@@ -145,11 +145,13 @@ pub(crate) fn execute_container_delete_purge<H: EngineHostCallbacks>(
                 client,
                 rng,
                 held,
-                "documents",
-                local_id,
-                document_id,
+                tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
+                    "documents",
+                    local_id,
+                    document_id,
+                    now_iso,
+                ),
                 expected,
-                now_iso,
             )?;
             if let DocumentPurgeOutcome::Purged(committed) = outcome {
                 let evicted =

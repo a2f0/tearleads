@@ -9,26 +9,18 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::step_http::run_step_machine_blocking_with_blobs;
-use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::coordinator_types::{AttachmentSyncTarget, SyncLanePorts};
 
 /// Executes one complete `AttachmentSync` lane pass by driving
-/// [`AttachmentSyncStepMachine`] synchronously over `client`.
-#[allow(clippy::too_many_arguments)]
+/// [`AttachmentSyncStepMachine`] synchronously over `ports.client`.
 pub(in crate::sync) fn execute_attachment_sync<S, H, B, C, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     blob_store: &mut B,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    local_id: &str,
-    document_id: &str,
-    now_iso: &str,
+    target: AttachmentSyncTarget<'_>,
 ) -> Result<(), SyncError>
 where
     S: StoragePort + ?Sized,
@@ -38,19 +30,20 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let document_id = target.document_id.as_str();
     let check_repair = exec.take_repair_check_document(document_id);
     exec.repair_retry_documents.remove(document_id);
-    let mut machine =
-        AttachmentSyncStepMachine::new(local_id, document_id).with_check_repair(check_repair);
+    let mut machine = AttachmentSyncStepMachine::new(target.local_id, document_id)
+        .with_check_repair(check_repair);
     let res = run_step_machine_blocking_with_blobs(
         exec,
-        storage,
+        ports.storage,
         blob_store,
-        client,
-        crypto,
-        rng,
-        held_citations,
-        now_iso,
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.held_citations,
+        target.now_iso,
         |deps, incoming| machine.step(deps, incoming),
     );
     if machine.needs_repair_retry() {

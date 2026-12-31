@@ -300,16 +300,14 @@ fn a_note_that_is_not_purged_is_shown_where_its_head_names_it() {
         assert_eq!(db.exec(&of_kind).unwrap().rows_affected, 1);
         let selected = ExpectedPurgePlacement::document(db, &note.local_id, &note.id).unwrap();
         let mut http = DynamicMockHttp::new(heads_of(&[&note]));
+        let now = after(2);
         let outcome = device.lane.purge_document(
             db,
             &mut authed_mock_client(&mut http, &clock),
             &mut SplitMixRng(3),
             &mut HeldProjectionCitations::default(),
-            kind,
-            &note.local_id,
-            &note.id,
+            crate::sync::coordinator::DocumentSyncTarget::new(kind, &note.local_id, &note.id, &now),
             &selected,
-            &after(2),
         );
         assert!(matches!(outcome.unwrap(), DocumentPurgeOutcome::Kept));
         assert_eq!(http.requests.len(), 1, "only the head");

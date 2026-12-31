@@ -1,38 +1,32 @@
 //! High-level container/document/purge workflow methods of
 //! [`crate::sync::runner::executor::DefaultSyncLaneExecutor`].
 
-use loro::LoroDoc;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 
 use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
-use crate::sync::deletions::purge::CommittedDocumentPurge;
 use crate::sync::deletions::purge_placement::{DocumentPurgeOutcome, ExpectedPurgePlacement};
 use crate::sync::documents::document_sync_types::DocumentWriteAuthorizationEvidence;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::{
     CreatedDocumentResult, DefaultSyncLaneExecutor, LocalDocumentPromoteOutcome,
-    VerifiedContainerProjection,
 };
 use crate::sync::runner::executor_authz::{
     build_attachment_document_authorization, build_current_document_authorization,
 };
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, is_freed_before_purge};
-use crate::sync::runner::executor_doc_ops::{
-    CreateDocumentInContainerInput, create_document_in_container,
-};
-use crate::sync::runner::executor_doc_promote::promote_local_document_in_container;
+pub use crate::sync::runner::executor_doc_ops::CreateDocumentInContainerInput;
+use crate::sync::runner::executor_doc_ops::create_document_in_container;
+use crate::sync::runner::executor_doc_promote::PromoteLocalDocumentInput;
+pub use crate::sync::runner::executor_doc_purge::FetchPurgeProofSpec;
 use crate::sync::runner::executor_doc_purge::{
-    DocumentPurgeSubmitSpec, FetchPurgeProofSpec, fetch_and_verify_purge_proof_impl,
-    submit_and_commit_document_purge,
+    DocumentPurgeSubmitSpec, submit_and_commit_document_purge,
 };
-use crate::sync::runner::executor_keys::{
-    ContainerUnwrapRequest, verify_and_unwrap_container_impl,
-};
+pub use crate::sync::runner::executor_keys::ContainerUnwrapRequest;
 use crate::sync::runner::executor_trust::fetch_and_verify_document_projection;
-use crate::sync::runner::parse::{VerifiedContainerProjectionRef, VerifiedDocumentHeadRef};
+use crate::sync::runner::parse::VerifiedDocumentHeadRef;
 use crate::sync::steps::attach::step_attach::{
     AttachmentSyncStepMachine, HydratedAttachmentDownload,
 };
@@ -40,6 +34,9 @@ use crate::sync::steps::doc::step_doc::DocumentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_verify::VerifyDocumentHistoryStepMachine;
 use crate::sync::steps::step_http::{
     run_step_machine_blocking, run_step_machine_blocking_with_blobs,
+};
+use crate::sync::transport::coordinator_types::{
+    AttachmentSyncTarget, DocumentSyncTarget, SyncLanePorts,
 };
 use crate::sync::transport::false_deletions::DeletionCheckOutcome;
 use crate::sync::transport::http::SyncHttpClient;
@@ -53,6 +50,38 @@ pub enum DocumentSyncPassOutcome {
     TerminallyPurged,
     /// A contradicted deletion record was checked instead of syncing live content.
     DeletionChecked(DeletionCheckOutcome),
+}
+
+/// Parameters for [`DefaultSyncLaneExecutor::promote_local_document`] and
+/// [`DefaultSyncLaneExecutor::promote_local_document_with_frozen_seed`].
+#[derive(Debug, Clone, Copy)]
+pub struct PromoteLocalDocumentParams<'a> {
+    /// Local document app kind (e.g. `"documents"`).
+    pub app_kind: &'a str,
+    /// Local document identifier.
+    pub local_id: &'a str,
+    /// Target remote container identifier.
+    pub container_id: &'a str,
+    /// Current UTC ISO-8601 timestamp.
+    pub now_iso: &'a str,
+}
+
+impl<'a> PromoteLocalDocumentParams<'a> {
+    /// Constructs promotion parameters from borrowed string slices.
+    #[must_use]
+    pub const fn new(
+        app_kind: &'a str,
+        local_id: &'a str,
+        container_id: &'a str,
+        now_iso: &'a str,
+    ) -> Self {
+        Self {
+            app_kind,
+            local_id,
+            container_id,
+            now_iso,
+        }
+    }
 }
 
 /// Parameters for [`DefaultSyncLaneExecutor::verify_document_history`].
@@ -84,46 +113,11 @@ pub struct DocumentSyncPrefetchOptions {
 }
 
 impl DefaultSyncLaneExecutor {
-    /// Fetches, cryptographically verifies, checkpoints, and unwraps KEKs for `container_id`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on HTTP failure, verification refusal, KEK unwrap,
-    /// or SQLite checkpoint rollback/equivocation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn verify_and_unwrap_container<
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-    >(
-        &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        held_citations: &mut HeldProjectionCitations,
-        container_id: &str,
-        recover_history_from_log: bool,
-        now_iso: &str,
-    ) -> Result<VerifiedContainerProjection, SyncError> {
-        verify_and_unwrap_container_impl(
-            self,
-            storage,
-            client,
-            crypto,
-            held_citations,
-            ContainerUnwrapRequest {
-                container_id,
-                recover_history_from_log,
-                now_iso,
-            },
-        )
-    }
-
-    /// Creates a new encrypted document linked to `container_id` via `POST /documents`.
+    /// Creates a new encrypted document linked to `input.container_id` via
+    /// `POST /documents`.
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
     pub fn create_document<
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -135,35 +129,17 @@ impl DefaultSyncLaneExecutor {
         client: &mut SyncHttpClient<'_, H, K>,
         rng: &mut R,
         held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        container_id: &str,
-        initial_doc: Option<&LoroDoc>,
-        now_iso: &str,
+        input: CreateDocumentInContainerInput<'_>,
     ) -> Result<CreatedDocumentResult, SyncError> {
-        create_document_in_container(
-            self,
-            storage,
-            client,
-            rng,
-            held_citations,
-            CreateDocumentInContainerInput {
-                app_kind,
-                local_id,
-                container_id,
-                initial_doc,
-                now_iso,
-            },
-        )
+        create_document_in_container(self, storage, client, rng, held_citations, input)
     }
 
     /// Promotes an existing local-only document (`documents.document_id IS NULL`)
-    /// into `container_id` via `POST /documents` using `recovery_document_id` or
-    /// `derive_stable_document_id(local_id)`.
+    /// into `params.container_id` via `POST /documents` using
+    /// `recovery_document_id` or `derive_stable_document_id(params.local_id)`.
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
     pub fn promote_local_document<
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -175,22 +151,20 @@ impl DefaultSyncLaneExecutor {
         client: &mut SyncHttpClient<'_, H, K>,
         rng: &mut R,
         held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        container_id: &str,
-        now_iso: &str,
+        params: PromoteLocalDocumentParams<'_>,
     ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
-        promote_local_document_in_container(
-            self,
+        self.promote_local_document_in_container(
             storage,
             client,
             rng,
             held_citations,
-            app_kind,
-            local_id,
-            container_id,
-            None,
-            now_iso,
+            PromoteLocalDocumentInput {
+                app_kind: params.app_kind,
+                local_id: params.local_id,
+                container_id: params.container_id,
+                frozen_seed: None,
+                now_iso: params.now_iso,
+            },
         )
     }
 
@@ -200,7 +174,6 @@ impl DefaultSyncLaneExecutor {
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, wrapping/signing, HTTP, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
     pub fn promote_local_document_with_frozen_seed<
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -212,27 +185,25 @@ impl DefaultSyncLaneExecutor {
         client: &mut SyncHttpClient<'_, H, K>,
         rng: &mut R,
         held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        container_id: &str,
+        params: PromoteLocalDocumentParams<'_>,
         frozen_seed: Option<&crate::sync::documents::document_push::FrozenInitialSeed>,
-        now_iso: &str,
     ) -> Result<LocalDocumentPromoteOutcome, SyncError> {
-        promote_local_document_in_container(
-            self,
+        self.promote_local_document_in_container(
             storage,
             client,
             rng,
             held_citations,
-            app_kind,
-            local_id,
-            container_id,
-            Some(
-                crate::sync::documents::document_push_seed::FrozenSeedOverride::from_option(
-                    frozen_seed,
+            PromoteLocalDocumentInput {
+                app_kind: params.app_kind,
+                local_id: params.local_id,
+                container_id: params.container_id,
+                frozen_seed: Some(
+                    crate::sync::documents::document_push_seed::FrozenSeedOverride::from_option(
+                        frozen_seed,
+                    ),
                 ),
-            ),
-            now_iso,
+                now_iso: params.now_iso,
+            },
         )
     }
 
@@ -244,7 +215,6 @@ impl DefaultSyncLaneExecutor {
     ///
     /// # Errors
     /// Returns [`SyncError`] on projection verification, HTTP, signature, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
     pub fn purge_document<
         S: StoragePort + ?Sized,
         H: HttpPort + ?Sized,
@@ -256,26 +226,24 @@ impl DefaultSyncLaneExecutor {
         client: &mut SyncHttpClient<'_, H, K>,
         rng: &mut R,
         held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
+        target: DocumentSyncTarget<'_>,
         expected: &ExpectedPurgePlacement,
-        now_iso: &str,
     ) -> Result<DocumentPurgeOutcome, SyncError> {
+        let document_id = target.document_id.as_str();
         let head = fetch_and_verify_document_projection(
             self,
             storage,
             client,
             held_citations,
             document_id,
-            now_iso,
+            target.now_iso,
         )?;
         let head_ref = VerifiedDocumentHeadRef::from_verified(&head);
-        let note = HeldNote::new(app_kind, local_id, document_id);
-        if is_freed_before_purge(self, storage, rng, client, note, head_ref, now_iso)? {
+        let note = HeldNote::new(target.app_kind, target.local_id, document_id);
+        if is_freed_before_purge(self, storage, rng, client, note, head_ref, target.now_iso)? {
             return Ok(DocumentPurgeOutcome::Kept);
         }
-        let shown_now = (client.requests_sent(), local_id, document_id);
+        let shown_now = (client.requests_sent(), target.local_id, document_id);
         let expected = expected.of_document_at(storage, shown_now)?;
         submit_and_commit_document_purge(
             self,
@@ -283,49 +251,12 @@ impl DefaultSyncLaneExecutor {
             client,
             rng,
             &DocumentPurgeSubmitSpec {
-                app_kind,
-                local_id,
+                app_kind: target.app_kind,
+                local_id: target.local_id,
                 document_id,
                 doc_projection: head_ref,
                 expected: &expected,
-                now_iso,
-            },
-        )
-    }
-
-    /// Fetches `GET /documents/{document_id}/purge`, resolves the purge event
-    /// signer from trusted signers, verifies the proof, and commits the checkpoint.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on HTTP failure, untrusted/invalid signature,
-    /// authorization failure, or checkpoint rollback/equivocation.
-    #[allow(clippy::too_many_arguments)]
-    pub fn fetch_and_verify_purge_proof<
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-    >(
-        &self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        app_kind: &str,
-        document_id: &str,
-        organization_id: &str,
-        verified_container_projection: VerifiedContainerProjectionRef<'_>,
-        checkpoint_manifest_hash: Option<&str>,
-        now_iso: &str,
-    ) -> Result<CommittedDocumentPurge, SyncError> {
-        fetch_and_verify_purge_proof_impl(
-            self,
-            storage,
-            client,
-            &FetchPurgeProofSpec {
-                app_kind,
-                document_id,
-                organization_id,
-                verified_container_projection,
-                checkpoint_manifest_hash,
-                now_iso,
+                now_iso: target.now_iso,
             },
         )
     }
@@ -362,26 +293,18 @@ impl DefaultSyncLaneExecutor {
         )
     }
 
-    /// Runs one complete `DocumentSync` lane pass synchronously over `client`,
+    /// Runs one complete `DocumentSync` lane pass synchronously over `ports.client`,
     /// optionally batch-prefetching additional document projections or
     /// `(container_id, metadata_document_id)` pairs in the same query round trip.
     ///
     /// # Errors
     /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
     /// crypto failure, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
     pub fn sync_document_with_prefetch<S, H, C, K, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
+        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+        target: DocumentSyncTarget<'_>,
         options: DocumentSyncPrefetchOptions,
-        now_iso: &str,
     ) -> Result<DocumentSyncPassOutcome, SyncError>
     where
         S: StoragePort + ?Sized,
@@ -390,42 +313,39 @@ impl DefaultSyncLaneExecutor {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let mut machine = DocumentSyncStepMachine::new(app_kind, local_id, document_id)
-            .with_prefetch_doc_ids(options.extra_prefetch_doc_ids)
-            .with_prefetch_meta_containers(options.extra_prefetch_meta_containers)
-            .with_pull_only(options.pull_only);
+        let mut machine = DocumentSyncStepMachine::new(
+            target.app_kind,
+            target.local_id,
+            target.document_id.as_str(),
+        )
+        .with_prefetch_doc_ids(options.extra_prefetch_doc_ids)
+        .with_prefetch_meta_containers(options.extra_prefetch_meta_containers)
+        .with_pull_only(options.pull_only);
         run_step_machine_blocking(
             self,
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            now_iso,
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held_citations,
+            target.now_iso,
             |deps, incoming| machine.step(deps, incoming),
         )?;
         Ok(machine.pass_outcome())
     }
 
-    /// Runs a read-only `AttachmentSync` hydration pass synchronously over `client`
-    /// (skipping pending uploads and removed-slot detaches) and returns every
-    /// first-time attachment download persisted during hydration.
+    /// Runs a read-only `AttachmentSync` hydration pass synchronously over
+    /// `ports.client` (skipping pending uploads and removed-slot detaches) and
+    /// returns every first-time attachment download persisted during hydration.
     ///
     /// # Errors
     /// Returns [`SyncError`] on purge refusal, verification failure, HTTP error,
     /// crypto failure, blob I/O error, or SQLite failure.
-    #[allow(clippy::too_many_arguments)]
     pub fn hydrate_attachments_with_downloads<S, H, B, C, K, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
+        ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
         blob_store: &mut B,
-        crypto: &C,
-        rng: &mut R,
-        held_citations: &mut HeldProjectionCitations,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
+        target: AttachmentSyncTarget<'_>,
     ) -> Result<Vec<HydratedAttachmentDownload>, SyncError>
     where
         S: StoragePort + ?Sized,
@@ -436,16 +356,17 @@ impl DefaultSyncLaneExecutor {
         R: RngPort + ?Sized,
     {
         let mut machine =
-            AttachmentSyncStepMachine::new(local_id, document_id).with_hydrate_only(true);
+            AttachmentSyncStepMachine::new(target.local_id, target.document_id.as_str())
+                .with_hydrate_only(true);
         run_step_machine_blocking_with_blobs(
             self,
-            storage,
+            ports.storage,
             blob_store,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            now_iso,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held_citations,
+            target.now_iso,
             |deps, incoming| machine.step(deps, incoming),
         )?;
         Ok(machine.take_completed_downloads())

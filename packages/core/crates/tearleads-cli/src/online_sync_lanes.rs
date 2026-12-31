@@ -278,9 +278,7 @@ impl CliSyncSession {
                 client,
                 crypto,
                 &mut self.held_citations,
-                container_id,
-                false,
-                now_iso,
+                tearleads_engine::sync::ContainerUnwrapRequest::new(container_id, now_iso),
             )
             .map(|v| v.projection)
             .map_err(|e| map_container_projection_err(container_id, e))
@@ -321,9 +319,7 @@ impl CliSyncSession {
                 client,
                 crypto,
                 &mut self.held_citations,
-                container_id,
-                true,
-                now_iso,
+                tearleads_engine::sync::ContainerUnwrapRequest::with_history(container_id, now_iso),
             )
             .map_err(|e| map_container_projection_err(container_id, e))?;
         let _ = self
@@ -356,19 +352,23 @@ impl CliSyncSession {
         }
         self.executor
             .sync_document_with_prefetch(
-                storage,
-                client,
-                crypto,
-                rng,
-                &mut self.held_citations,
-                DOCUMENTS_APP_KIND,
-                local_id,
-                document_id,
+                &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                    storage,
+                    client,
+                    crypto,
+                    rng,
+                    &mut self.held_citations,
+                ),
+                tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
+                    DOCUMENTS_APP_KIND,
+                    local_id,
+                    document_id,
+                    now_iso,
+                ),
                 DocumentSyncPrefetchOptions {
                     pull_only: true,
                     ..DocumentSyncPrefetchOptions::default()
                 },
-                now_iso,
             )
             .map_err(|err| map_document_projection_err(document_id, err))
     }
@@ -395,16 +395,20 @@ impl CliSyncSession {
     {
         self.executor
             .sync_document_with_prefetch(
-                storage,
-                client,
-                crypto,
-                rng,
-                &mut self.held_citations,
-                DOCUMENTS_APP_KIND,
-                local_id,
-                document_id,
+                &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
+                    storage,
+                    client,
+                    crypto,
+                    rng,
+                    &mut self.held_citations,
+                ),
+                tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
+                    DOCUMENTS_APP_KIND,
+                    local_id,
+                    document_id,
+                    now_iso,
+                ),
                 DocumentSyncPrefetchOptions::default(),
-                now_iso,
             )
             .map_err(|err| map_document_projection_err(document_id, err))
     }

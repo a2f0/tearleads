@@ -160,24 +160,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
     alice.connect_realtime_and_crawl();
     bob.connect_realtime_and_crawl();
 
-    let root_proj = {
-        let mut client = alice
-            .engine
-            .http_client(&mut alice.http, &alice.clock)
-            .unwrap();
-        alice
-            .executor
-            .verify_and_unwrap_container(
-                alice.store.db_mut(),
-                &mut client,
-                &alice.crypto,
-                alice.engine.held_citations_mut(),
-                &provision.alice.root_container_id,
-                false,
-                &NOW_ISO,
-            )
-            .expect("verify Alice root container")
-    };
+    let root_proj = alice.verify_container_projection(&provision.alice.root_container_id);
 
     // Create Folder A, Folder B, and child Sub under Folder A.
     let folder_a = create_child(&mut alice, root_proj.projection.clone());
@@ -260,24 +243,7 @@ fn live_api_02_containers_create_share_move_and_rekey() {
         .expect("share Folder B with Bob");
         *alice.executor.known_container_keks_mut() = known;
     }
-    let fresh_sub_proj = {
-        let mut client = alice
-            .engine
-            .http_client(&mut alice.http, &alice.clock)
-            .unwrap();
-        alice
-            .executor
-            .verify_and_unwrap_container(
-                alice.store.db_mut(),
-                &mut client,
-                &alice.crypto,
-                alice.engine.held_citations_mut(),
-                &sub_id,
-                false,
-                &NOW_ISO,
-            )
-            .expect("refresh Sub projection after Folder B share")
-    };
+    let fresh_sub_proj = alice.verify_container_projection(&sub_id);
     // Create Grandchild under Sub and share Grandchild directly with Bob so Sub sits
     // on a granted path below Folder B -> rotating Folder B must carry Sub!
     let grandchild = create_child(&mut alice, fresh_sub_proj.projection);
@@ -314,41 +280,11 @@ fn live_api_02_containers_create_share_move_and_rekey() {
 
     let _ = bob.poll_ws_until(Duration::from_secs(5), |fx, _| fx.crawl_root_lane);
     bob.drain_sync();
-    let bob_verified_b1 = {
-        let mut client = bob.engine.http_client(&mut bob.http, &bob.clock).unwrap();
-        bob.executor
-            .verify_and_unwrap_container(
-                bob.store.db_mut(),
-                &mut client,
-                &bob.crypto,
-                bob.engine.held_citations_mut(),
-                &folder_b_id,
-                false,
-                &NOW_ISO,
-            )
-            .expect("Bob verifies Folder B epoch 1")
-    };
+    let bob_verified_b1 = bob.verify_container_projection(&folder_b_id);
     assert_eq!(*bob_verified_b1.leaf_kek, *folder_b.container_kek);
 
     // Rekey Folder B via real POST /containers/{id}/rekey (carrying descendant Sub)!
-    let fresh_b_proj = {
-        let mut client = alice
-            .engine
-            .http_client(&mut alice.http, &alice.clock)
-            .unwrap();
-        alice
-            .executor
-            .verify_and_unwrap_container(
-                alice.store.db_mut(),
-                &mut client,
-                &alice.crypto,
-                alice.engine.held_citations_mut(),
-                &folder_b_id,
-                false,
-                &NOW_ISO,
-            )
-            .expect("refresh Folder B projection")
-    };
+    let fresh_b_proj = alice.verify_container_projection(&folder_b_id);
     let rotated = {
         let mut client = alice
             .engine
@@ -388,9 +324,10 @@ fn live_api_02_containers_create_share_move_and_rekey() {
                 &mut client,
                 &bob.crypto,
                 bob.engine.held_citations_mut(),
-                &folder_b_id,
-                true,
-                &NOW_ISO,
+                tearleads_engine::sync::ContainerUnwrapRequest::with_history(
+                    &folder_b_id,
+                    &NOW_ISO,
+                ),
             )
             .expect("Bob verifies rotated Folder B + KEK log")
     };

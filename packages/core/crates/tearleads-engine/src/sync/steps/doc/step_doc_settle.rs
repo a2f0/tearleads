@@ -402,15 +402,17 @@ impl DocumentSyncStepMachine {
                     && apply_peer_refusal_recovery(
                         deps.storage,
                         deps.rng,
-                        deps.exec.runtime_peer_seed(),
-                        deps.exec.peer_id(),
-                        &deps.exec.author().signer_user_id,
-                        &self.app_kind,
-                        &self.local_id,
-                        kind,
-                        &peer_frontiers,
-                        claim_signer.as_ref(),
-                        deps.env.now_iso,
+                        &crate::sync::runner::executor_doc_pull::PeerRefusalRecoveryInput {
+                            runtime_peer_seed: deps.exec.runtime_peer_seed(),
+                            base_peer_id: deps.exec.peer_id(),
+                            user_id: &deps.exec.author().signer_user_id,
+                            app_kind: &self.app_kind,
+                            local_id: &self.local_id,
+                            kind,
+                            frontiers: &peer_frontiers,
+                            signer: claim_signer.as_ref(),
+                            now_iso: deps.env.now_iso,
+                        },
                     )?
                 {
                     self.budget.rebase_retries = self.budget.rebase_retries.saturating_add(1);
