@@ -12,9 +12,23 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use crate::sync::SyncError;
 use crate::sync::crawl::cited_paths::build_authorization_json_for_dependencies;
 use crate::sync::documents::document_pull::document_authorization_key;
-use crate::sync::documents::document_sync_types::DocumentSyncUpdateWire;
+use crate::sync::documents::document_sync_types::{
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
+};
 use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
+
+fn build_authz_for_updates(
+    doc_proj: &Value,
+    updates: &[DocumentSyncUpdateWire],
+) -> Result<StringMap<DocumentWriteAuthorizationEvidence>, SyncError> {
+    build_document_write_authorizations_for_updates(
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(doc_proj),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[]),
+        updates,
+        &StringMap::new(),
+    )
+}
 
 fn ctr_bundle(
     mh: &str,
@@ -198,13 +212,7 @@ fn header_citing_pre_revocation_ancestor_head_is_refused_as_rollback() {
         None,
     );
 
-    let map = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
-        &[forged],
-        &StringMap::new(),
-    )
-    .unwrap();
+    let map = build_authz_for_updates(&doc_proj, &[forged]).unwrap();
     let mut evidence = map
         .get(&document_authorization_key(&doc_mh, &target_hash))
         .unwrap()
@@ -275,13 +283,7 @@ fn second_update_sharing_key_with_tampered_targets_is_refused() {
         &[&root_mh],
         Some(vec![tampered_target]),
     );
-    let err = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
-        &[first, second_tampered],
-        &StringMap::new(),
-    )
-    .unwrap_err();
+    let err = build_authz_for_updates(&doc_proj, &[first, second_tampered]).unwrap_err();
     assert!(
         err.to_string()
             .contains("authorizationTargets hash disagrees with writeHeader targetHash"),
@@ -327,13 +329,7 @@ fn header_citing_unverified_stray_history_bundle_is_refused_as_missing_dependenc
         &[&root_mh, &fam_forged_doc_hist_mh, &health_mh],
         None,
     );
-    let map = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[],
-        &[forged_update],
-        &StringMap::new(),
-    )
-    .unwrap();
+    let map = build_authz_for_updates(&doc_proj, &[forged_update]).unwrap();
     let evidence = map
         .get(&document_authorization_key(&doc_mh, &target_hash))
         .unwrap();

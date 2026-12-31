@@ -40,8 +40,10 @@ pub(super) fn init_export_work<P: StepPorts>(
     let organization_id = extract_doc_org_id(&doc_projection)?;
     let proj = extract_projection_artifacts(&doc_projection, &organization_id)?;
     let pending_policy_sources = extract_policy_history_sources(&doc_projection, &organization_id)?;
-    let (expected_ls, expected_th) = pull_frontier_expectations(&doc_projection)?;
-    let current_epoch = read_bundle_epoch(&doc_projection)?;
+    let doc_head =
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_projection);
+    let (expected_ls, expected_th) = pull_frontier_expectations(doc_head)?;
+    let current_epoch = read_bundle_epoch(doc_head)?;
     let current = unwrap_current_projection_dek(
         deps,
         document_id,

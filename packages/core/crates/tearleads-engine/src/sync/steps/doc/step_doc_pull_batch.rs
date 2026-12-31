@@ -82,9 +82,14 @@ pub(super) fn build_batch_pull_http_request<P: StepPorts>(
         let Ok(extra_peer_id) = deps.exec.peer_id_for_document(deps.storage, &ak, &lid) else {
             continue;
         };
-        let Ok((extra_frontier, extra_cursor)) =
-            build_current_frontier(deps.storage, &ak, &lid, &did, &extra_proj, extra_peer_id)
-        else {
+        let Ok((extra_frontier, extra_cursor)) = build_current_frontier(
+            deps.storage,
+            &ak,
+            &lid,
+            &did,
+            crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&extra_proj),
+            extra_peer_id,
+        ) else {
             continue;
         };
         let _ = expected_extras.insert(did, (extra_cursor, extra_frontier.content_key_epoch));

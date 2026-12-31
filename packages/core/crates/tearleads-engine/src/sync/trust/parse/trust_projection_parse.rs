@@ -234,12 +234,15 @@ pub(in crate::sync) fn verified_path_prefix_allows_write(
     let levels = path.as_value().get("path").and_then(Value::as_array);
     let levels = levels.map_or(&[][..], Vec::as_slice);
     let above = levels.get(..depth).unwrap_or(levels);
-    extract_verified_container_path_json(&crate::json_obj! { "path": above })
-        .and_then(|above| {
-            let above = above.as_array().map_or(&[][..], Vec::as_slice);
-            container_path_allows_write(above, user_id, group_policies)
-        })
-        .is_ok_and(|may| may)
+    let wrapped = crate::json_obj! { "path": above };
+    extract_verified_container_path_json(
+        crate::sync::runner::parse::VerifiedPathProjectionRef::from_verified(&wrapped),
+    )
+    .and_then(|above| {
+        let above = above.as_array().map_or(&[][..], Vec::as_slice);
+        container_path_allows_write(above, user_id, group_policies)
+    })
+    .is_ok_and(|may| may)
 }
 
 /// Invokes `visit` for every verified linked container path of `document`.

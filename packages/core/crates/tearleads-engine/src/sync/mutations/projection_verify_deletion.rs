@@ -47,7 +47,11 @@ pub(super) fn verify_container_deletion(
     verify_obligations(&obligations)?;
     let evidence = artifact_from_json(&crate::json_obj! {
         "event": crate::json_obj! { "eventHash": event_hash, "event": parts.event.as_raw() },
-        "authorizingContainerPath": extract_verified_container_path_json(projection.as_raw())?,
+        "authorizingContainerPath": extract_verified_container_path_json(
+            crate::sync::runner::parse::VerifiedPathProjectionRef::from_verified(
+                projection.as_raw(),
+            ),
+        )?,
         "expectedContainerId": parts.container_id,
         "principalPolicies": build_optional_policies(trust.group_policies).unwrap_or(Value::Null),
     })?;

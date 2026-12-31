@@ -248,7 +248,7 @@ impl AttachmentSyncStepMachine {
             local_id: &self.local_id,
             document_id: &self.document_id,
         };
-        leave_foreign_document_in_pass(deps, held, doc_projection.as_projection())
+        leave_foreign_document_in_pass(deps, held, doc_projection)
     }
 
     /// Goes on with the keys of the document's folders. A note held for somebody

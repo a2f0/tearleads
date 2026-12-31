@@ -409,7 +409,7 @@ impl DrainPullPagesStep {
                 &self.app_kind,
                 &self.local_id,
                 &self.document_id,
-                &self.doc_projection,
+                VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
                 doc_peer_id,
             )?
         };

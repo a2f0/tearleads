@@ -274,7 +274,7 @@ fn encrypt_and_build_push_request<P: StepPorts>(
     let stale = StaleDocumentFolders::of(deps.storage, proj, deps.exec.group_policies())?;
     let linked_check = parse_linked_folder_keys_check(proj)?;
     assert_linked_folder_keys_current(&linked_check, stale)?;
-    let base_projection_epoch = read_bundle_epoch(proj)?;
+    let base_projection_epoch = read_bundle_epoch(target.doc_head)?;
     let base_projection_commitment = ContentKeyBundleWire::from_head(target.doc_head)
         .and_then(ContentKeyBundleWire::commitment)
         .unwrap_or("")

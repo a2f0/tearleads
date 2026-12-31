@@ -3,112 +3,61 @@
 //! projections, historical pulled updates (`syncResponseAuthorization.ts`
 //! parity), and document purge proofs.
 
-use std::collections::BTreeMap;
-
-use serde_json::{Map, Value};
-use tearleads_core::canonical::compare_canonical_strings;
+use serde_json::Value;
+use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
-use crate::sync::crawl::cited_paths::{
-    CitedPathFloors, collect_container_event_dependencies, collect_document_manifest_floor_hashes,
-    container_path_entry_from_bundle, index_all_verified_projection_manifests,
-    index_verified_projection_manifests, intern_container_path_entry, pack_container_paths,
-    reconstruct_cited_container_paths,
-};
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::{
     DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash;
 use crate::sync::mutations::author::{
     GroupPrincipalPolicyRef, build_referenced_principal_policies_json,
+};
+use crate::sync::runner::parse::authz_parse::{
+    HistoricalContentKeyBundlesRef, IndexedContentKeyBundles, VerifiedPathProjectionRef,
+    VerifiedProjectionManifestIndex, canonicalize_target_refs, parse_doc_authz_head,
+    parse_document_id, parse_write_header_deps,
 };
 
 /// Builds `DocumentWriteAuthorizationEvidence` for the current verified
 /// `doc_projection` head (used for current-head updates).
 pub(in crate::sync) fn build_current_document_authorization(
-    doc_projection: &Value,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
     build_document_authorization(doc_projection, group_policies, false).map(|(auth, _)| auth)
 }
 
+#[inline(never)]
 fn build_document_authorization<'a>(
-    doc_projection: &'a Value,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    doc_projection: VerifiedDocumentHeadRef<'a>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
     include_public: bool,
 ) -> Result<
     (
         DocumentWriteAuthorizationEvidence,
-        tearleads_core::canonical::StringMap<&'a Value>,
+        VerifiedProjectionManifestIndex<'a>,
     ),
     SyncError,
 > {
-    let doc_manifest = doc_projection
-        .get("documentManifest")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentManifest"))?;
-    let kek_targets = doc_projection
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
-    let manifest_hash = req_field(doc_manifest, "manifestHash", "documentManifest")?;
-    let state = doc_manifest
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
-    let auth_paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    let mut containers = Vec::new();
-    let mut index_by_hash: BTreeMap<String, usize> = BTreeMap::new();
-    let mut chains = Vec::with_capacity(auth_paths.len());
-    let mut flat_paths = Vec::with_capacity(auth_paths.len() * 2);
-    for auth_path in auth_paths {
-        let path_arr = auth_path
-            .get("path")
-            .and_then(Value::as_array)
-            .filter(|a| !a.is_empty())
-            .ok_or_else(|| {
-                SyncError::protocol("authorizingContainerPaths entry missing non-empty path")
-            })?;
-        let mut chain = Vec::with_capacity(path_arr.len());
-        for node in path_arr {
-            let idx = intern_container_path_entry(node, &mut containers, &mut index_by_hash)?;
-            chain.push(idx);
-        }
-        let chain_idx = chains.len();
-        let len = chain.len();
-        chains.push(chain);
-        flat_paths.push(chain_idx);
-        flat_paths.push(len);
-    }
-    let (doc_by_hash, ctr_by_hash) = if include_public {
-        index_all_verified_projection_manifests(doc_projection)
-    } else {
-        index_verified_projection_manifests(doc_projection)
-    };
-    for bundle in ctr_by_hash.values() {
-        let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
-    }
-    let floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_manifest, &doc_by_hash)?;
-    let container_event_dependencies = collect_container_event_dependencies(&ctr_by_hash);
+    let parsed = parse_doc_authz_head(doc_projection, include_public)?;
     let principal_policies = build_optional_policies(group_policies);
     Ok((
         DocumentWriteAuthorizationEvidence {
-            document_manifest: crate::json_obj! {
-                "manifestHash": manifest_hash,
-                "state": state,
-            },
-            document_kek_targets: kek_targets.clone(),
-            containers,
-            chains,
-            authorizing_container_paths: flat_paths,
+            document_manifest: parsed.doc_manifest_json,
+            document_kek_targets: parsed.document_kek_targets,
+            containers: parsed.containers,
+            chains: parsed.chains,
+            authorizing_container_paths: parsed.flat_paths,
             principal_policies,
             historical: false,
-            floor_manifest_hashes,
-            container_event_dependencies,
+            floor_manifest_hashes: parsed.floor_manifest_hashes,
+            container_event_dependencies: parsed.container_event_dependencies,
         },
-        doc_by_hash,
+        parsed.index,
     ))
 }
 
@@ -119,12 +68,11 @@ fn build_document_authorization<'a>(
 /// write-header verification, including detached grace-period recovery and
 /// co-linked public-path folders).
 pub(in crate::sync) fn build_attachment_document_authorization(
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
     document_manifest_hash: &str,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    let (mut base, doc_by_hash) =
-        build_document_authorization(doc_projection, group_policies, true)?;
+    let (mut base, manifests) = build_document_authorization(doc_projection, group_policies, true)?;
     base.historical = true;
     if base
         .document_manifest
@@ -134,22 +82,14 @@ pub(in crate::sync) fn build_attachment_document_authorization(
     {
         return Ok(base);
     }
-    let doc_bundle = doc_by_hash
-        .get(document_manifest_hash)
-        .copied()
-        .ok_or_else(|| {
+    let (manifest_json, floors) =
+        manifests.resolve_document_manifest(document_manifest_hash, || {
             SyncError::Crypto(format!(
                 "attachment binding cites unverified document manifest {document_manifest_hash}"
             ))
         })?;
-    let state = doc_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("historical document manifest missing state"))?;
-    base.document_manifest = crate::json_obj! {
-        "manifestHash": document_manifest_hash,
-        "state": state,
-    };
-    base.floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_bundle, &doc_by_hash)?;
+    base.document_manifest = manifest_json;
+    base.floor_manifest_hashes = floors;
     Ok(base)
 }
 
@@ -158,12 +98,12 @@ pub(in crate::sync) fn build_attachment_document_authorization(
 /// # Errors
 /// Returns [`SyncError`] on malformed projection or unverified manifest/target hash.
 pub(crate) fn build_document_write_authorizations_for_updates(
-    doc_projection: &Value,
-    historical_bundles: &[Value],
+    doc_projection: VerifiedDocumentHeadRef<'_>,
+    historical_bundles: HistoricalContentKeyBundlesRef<'_>,
     updates: &[DocumentSyncUpdateWire],
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-) -> Result<tearleads_core::canonical::StringMap<DocumentWriteAuthorizationEvidence>, SyncError> {
-    let mut map = tearleads_core::canonical::StringMap::new();
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
+) -> Result<StringMap<DocumentWriteAuthorizationEvidence>, SyncError> {
+    let mut map = StringMap::new();
     let current = build_current_document_authorization(doc_projection, group_policies)?;
     let current_manifest_hash = req_field(
         &current.document_manifest,
@@ -180,105 +120,63 @@ pub(crate) fn build_document_write_authorizations_for_updates(
         current,
     );
 
-    let (doc_by_hash, ctr_by_hash) = index_verified_projection_manifests(doc_projection);
-    let mut bundle_by_epoch: Vec<(u32, &Value)> = Vec::new();
-    if let Some(cur_b) = doc_projection.get("contentKeyBundle")
-        && let Some(ep) = cur_b
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok())
-    {
-        bundle_by_epoch.push((ep, cur_b));
-    }
-    for b in historical_bundles {
-        if let Some(ep) = b
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok())
-        {
-            if let Some(slot) = bundle_by_epoch.iter_mut().find(|(e, _)| *e == ep) {
-                slot.1 = b;
-            } else {
-                bundle_by_epoch.push((ep, b));
-            }
-        }
-    }
-
-    let document_id = req_field(doc_projection, "documentId", "doc projection")?;
+    let manifests = VerifiedProjectionManifestIndex::from_verified(doc_projection, false);
+    let bundles = historical_bundles.index_by_epoch(doc_projection);
+    let document_id = parse_document_id(doc_projection)?;
     let principal_policies = build_optional_policies(group_policies);
+    let ctx = HistoricalUpdateAuthzContext {
+        document_id,
+        doc_projection,
+        manifests: &manifests,
+        bundles: &bundles,
+        principal_policies: principal_policies.as_ref(),
+    };
     for update in updates {
         let access_hash = req_field(&update.write_header, "accessManifestHash", "writeHeader")?;
         let target_hash = req_field(&update.write_header, "targetHash", "writeHeader")?;
         let key = format!("{access_hash}\0{target_hash}");
         if map.contains_key(&key) {
             if update.authorization_targets.is_some() {
-                verify_update_target_hash(update, target_hash, doc_projection, &bundle_by_epoch)?;
+                let _ = verify_update_target_hash(update, target_hash, doc_projection, &bundles)?;
             }
             continue;
         }
-        let evi = build_historical_update_authorization(
-            update,
-            document_id,
-            access_hash,
-            target_hash,
-            doc_projection,
-            &doc_by_hash,
-            &ctr_by_hash,
-            &bundle_by_epoch,
-            principal_policies.as_ref(),
-        )?;
+        let evi = build_historical_update_authorization(&ctx, update, access_hash, target_hash)?;
         let _ = map.insert(key, evi);
     }
     Ok(map)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct HistoricalUpdateAuthzContext<'a> {
+    document_id: &'a str,
+    doc_projection: VerifiedDocumentHeadRef<'a>,
+    manifests: &'a VerifiedProjectionManifestIndex<'a>,
+    bundles: &'a IndexedContentKeyBundles<'a>,
+    principal_policies: Option<&'a Value>,
+}
+
 fn build_historical_update_authorization(
+    ctx: &HistoricalUpdateAuthzContext<'_>,
     update: &DocumentSyncUpdateWire,
-    document_id: &str,
     access_hash: &str,
     target_hash: &str,
-    doc_projection: &Value,
-    doc_by_hash: &tearleads_core::canonical::StringMap<&Value>,
-    ctr_by_hash: &tearleads_core::canonical::StringMap<&Value>,
-    bundle_by_epoch: &[(u32, &Value)],
-    principal_policies: Option<&Value>,
 ) -> Result<DocumentWriteAuthorizationEvidence, SyncError> {
-    let doc_bundle = doc_by_hash.get(access_hash).copied().ok_or_else(|| {
-        SyncError::Crypto(format!(
-            "pulled update {} cites unverified document manifest {access_hash}",
-            update.id
-        ))
-    })?;
-    let doc_state = doc_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("document manifest missing state"))?;
+    let (document_manifest, floor_manifest_hashes) =
+        ctx.manifests.resolve_document_manifest(access_hash, || {
+            SyncError::Crypto(format!(
+                "pulled update {} cites unverified document manifest {access_hash}",
+                update.id
+            ))
+        })?;
     let sorted_targets =
-        verify_update_target_hash(update, target_hash, doc_projection, bundle_by_epoch)?;
-    let deps = update
-        .write_header
-        .get("dependencyManifestHashes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("writeHeader missing dependencyManifestHashes"))?;
-    let floor_manifest_hashes = collect_document_manifest_floor_hashes(doc_bundle, doc_by_hash)?;
-    let container_event_dependencies = collect_container_event_dependencies(ctr_by_hash);
-    let (mut containers, chains, flat_paths) = reconstruct_dependency_paths_evidence(
-        deps,
-        ctr_by_hash,
+        verify_update_target_hash(update, target_hash, ctx.doc_projection, ctx.bundles)?;
+    let dep_hashes = parse_write_header_deps(update)?;
+    let container_event_dependencies = ctx.manifests.container_event_dependencies();
+    let packed = ctx.manifests.reconstruct_dependency_paths(
+        &dep_hashes,
         &floor_manifest_hashes,
         &container_event_dependencies,
     )?;
-    let mut index_by_hash = tearleads_core::canonical::collect_btree_map(
-        containers.iter().enumerate().filter_map(|(idx, entry)| {
-            entry
-                .get("manifestHash")
-                .and_then(Value::as_str)
-                .map(|mh| (mh.to_owned(), idx))
-        }),
-    );
-    for bundle in ctr_by_hash.values() {
-        let _ = intern_container_path_entry(bundle, &mut containers, &mut index_by_hash)?;
-    }
     let linked_mh: Vec<Value> = sorted_targets
         .iter()
         .filter_map(|t| t.get("containerManifestHash").cloned())
@@ -288,22 +186,19 @@ fn build_historical_update_authorization(
         .filter_map(|t| t.get("containerKeyEpochId").cloned())
         .collect();
     Ok(DocumentWriteAuthorizationEvidence {
-        document_manifest: crate::json_obj! {
-            "manifestHash": access_hash,
-            "state": doc_state,
-        },
+        document_manifest,
         document_kek_targets: crate::json_obj! {
-            "documentId": document_id,
+            "documentId": ctx.document_id,
             "linkSetManifestHash": access_hash,
             "documentKeyTargetHash": target_hash,
             "linkedContainerManifestHashes": linked_mh,
             "linkedContainerKeyEpochIds": linked_ke,
             "targets": sorted_targets,
         },
-        containers,
-        chains,
-        authorizing_container_paths: flat_paths,
-        principal_policies: principal_policies.cloned(),
+        containers: packed.containers,
+        chains: packed.chains,
+        authorizing_container_paths: packed.flat_paths,
+        principal_policies: ctx.principal_policies.cloned(),
         historical: true,
         floor_manifest_hashes,
         container_event_dependencies,
@@ -313,31 +208,14 @@ fn build_historical_update_authorization(
 /// Extracts a verified container path array (`[{ manifestHash, state, principals }]`)
 /// from a verified `ContainerWriterProjection` or `DocumentWriterProjection`
 /// for `verify_and_commit_document_purge_proof`.
-pub(crate) fn extract_verified_container_path_json(projection: &Value) -> Result<Value, SyncError> {
-    let path_arr = if let Some(p) = projection.get("path").and_then(Value::as_array) {
-        p
-    } else if let Some(p) = projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|first| first.get("path"))
-        .and_then(Value::as_array)
-    {
-        p
-    } else {
-        return Err(SyncError::protocol(
-            "projection missing verified container path",
-        ));
-    };
-    let mut entries = Vec::with_capacity(path_arr.len());
-    for bundle in path_arr {
-        entries.push(container_path_entry_from_bundle(bundle)?);
-    }
-    Ok(Value::Array(entries))
+pub(crate) fn extract_verified_container_path_json(
+    projection: VerifiedPathProjectionRef<'_>,
+) -> Result<Value, SyncError> {
+    projection.extract_container_path_json()
 }
 
 pub(crate) fn build_optional_policies(
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Option<Value> {
     if group_policies.is_empty() {
         None
@@ -346,36 +224,11 @@ pub(crate) fn build_optional_policies(
     }
 }
 
-fn extract_target_ref_fields(entry: &Value) -> Value {
-    let mut obj = Map::new();
-    for key in [
-        "containerId",
-        "containerManifestHash",
-        "containerKeyEpochId",
-        "containerKeyEpoch",
-    ] {
-        if let Some(v) = entry.get(key) {
-            obj.insert(key.to_owned(), v.clone());
-        }
-    }
-    Value::Object(obj)
-}
-
-fn canonicalize_target_refs(entries: &[Value]) -> Vec<Value> {
-    let mut sorted: Vec<Value> = entries.iter().map(extract_target_ref_fields).collect();
-    tearleads_core::canonical::sort_stable_by(&mut sorted, |a, b| {
-        let ca = a.get("containerId").and_then(Value::as_str).unwrap_or("");
-        let cb = b.get("containerId").and_then(Value::as_str).unwrap_or("");
-        compare_canonical_strings(ca, cb)
-    });
-    sorted
-}
-
 fn verify_update_target_hash(
     update: &DocumentSyncUpdateWire,
     target_hash: &str,
-    doc_projection: &Value,
-    bundle_by_epoch: &[(u32, &Value)],
+    doc_projection: VerifiedDocumentHeadRef<'_>,
+    bundles: &IndexedContentKeyBundles<'_>,
 ) -> Result<Vec<Value>, SyncError> {
     if let Some(ref explicit) = update.authorization_targets {
         let sorted = canonicalize_target_refs(explicit);
@@ -387,28 +240,7 @@ fn verify_update_target_hash(
             update.id
         )));
     }
-    let key_epoch = update.content_key_epoch();
-    let mut candidates: Vec<&[Value]> = Vec::new();
-    let sources = [
-        bundle_by_epoch
-            .iter()
-            .find(|&&(ep, _)| ep == key_epoch)
-            .map(|&(_, b)| b),
-        doc_projection.get("contentKeyBundle"),
-        doc_projection.get("documentKekTargets"),
-    ];
-    for src in sources.into_iter().flatten().chain(
-        bundle_by_epoch
-            .iter()
-            .filter(|&&(ep, _)| ep != key_epoch)
-            .map(|&(_, b)| b),
-    ) {
-        if let Some(arr) = src.get("targets").and_then(Value::as_array)
-            && !arr.is_empty()
-        {
-            candidates.push(arr.as_slice());
-        }
-    }
+    let candidates = bundles.candidate_targets_for(doc_projection, update.content_key_epoch());
     if candidates.is_empty() {
         return Err(SyncError::protocol(
             "missing contentKeyBundle targets for target refill",
@@ -424,36 +256,4 @@ fn verify_update_target_hash(
         "pulled update {} authorizationTargets hash disagrees with writeHeader targetHash",
         update.id
     )))
-}
-
-#[allow(clippy::type_complexity)]
-fn reconstruct_dependency_paths_evidence(
-    deps: &[Value],
-    ctr_by_hash: &tearleads_core::canonical::StringMap<&Value>,
-    floor_manifest_hashes: &[String],
-    container_event_dependencies: &tearleads_core::canonical::StringMap<Vec<String>>,
-) -> Result<(Vec<Value>, Vec<Vec<usize>>, Vec<usize>), SyncError> {
-    let mut dep_hashes: Vec<&str> = Vec::with_capacity(deps.len());
-    for d in deps {
-        let h = d
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| SyncError::protocol("dependencyManifestHashes entry must be string"))?;
-        dep_hashes.push(h);
-    }
-    let mut path_entries: tearleads_core::canonical::StringMap<Value> =
-        tearleads_core::canonical::StringMap::new();
-    for (mh, bundle) in ctr_by_hash {
-        let _ = path_entries.insert(mh.clone(), container_path_entry_from_bundle(bundle)?);
-    }
-    let entries_by_hash = tearleads_core::canonical::StringMap::from_pairs(
-        path_entries.iter().map(|(mh, entry)| (mh.clone(), entry)),
-    );
-    let floors = CitedPathFloors {
-        floor_manifest_hashes,
-        floor_by_container_id: None,
-        container_event_dependencies: Some(container_event_dependencies),
-    };
-    let dep_paths = reconstruct_cited_container_paths(&dep_hashes, &entries_by_hash, &floors)?;
-    Ok(pack_container_paths(&dep_paths))
 }

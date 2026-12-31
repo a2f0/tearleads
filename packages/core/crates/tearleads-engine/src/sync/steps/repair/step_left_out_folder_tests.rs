@@ -146,11 +146,9 @@ fn a_document_is_made_in_the_folder_after_its_new_key() {
             &mut authed_mock_client(http, &CLOCK),
             &mut SplitMixRng(0xF0DE),
             &mut HeldProjectionCitations::default(),
-            "documents",
-            "local-1",
-            FOLDER,
-            None,
-            SIGNED_AT,
+            crate::sync::runner::executor_doc_ops::CreateDocumentInContainerInput::for_test_doc(
+                "local-1", FOLDER, SIGNED_AT,
+            ),
         )
     });
     assert!(refused.is_err(), "the server takes no document");

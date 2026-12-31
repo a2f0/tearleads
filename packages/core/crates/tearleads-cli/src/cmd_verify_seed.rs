@@ -459,11 +459,9 @@ fn verify_one_online_fixture<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: Rng
         &fixture.expected_folder,
         &fixture.document.key,
     )?;
-    let doc_auth = run
-        .account
-        .sync
-        .executor
-        .current_document_authorization(&projection)?;
+    let doc_auth = run.account.sync.executor.current_document_authorization(
+        tearleads_engine::sync::executor::VerifiedDocumentHeadRef::from_verified(&projection),
+    )?;
     verify_pulled_fixture_content(
         run,
         client,

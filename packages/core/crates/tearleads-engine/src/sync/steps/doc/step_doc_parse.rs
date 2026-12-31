@@ -232,7 +232,9 @@ pub(in crate::sync) fn parse_stale_heal_init(
     let kek_targets = proj
         .get("documentKekTargets")
         .ok_or_else(|| SyncError::protocol("document projection missing documentKekTargets"))?;
-    let stale_epoch = read_bundle_epoch(proj)?;
+    let stale_epoch = read_bundle_epoch(
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(proj),
+    )?;
     let stale_commitment = stale_bundle.require_commitment()?;
     let link_set_manifest_hash = verified_link_set_manifest_hash(proj, kek_targets)?;
     let expected_target_hash =

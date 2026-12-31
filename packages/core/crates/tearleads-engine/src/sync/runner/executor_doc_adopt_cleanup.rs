@@ -1,7 +1,6 @@
 //! Duplicate local-document cleanup and foreign-create failure helpers of
 //! document promotion and sync.
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
@@ -28,6 +27,7 @@ use crate::materializer::delete_document_projections;
 use crate::sync::SyncError;
 use crate::sync::documents::adopt_decisions::document_creator;
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_promote::LocalDocumentPromoteOutcome;
@@ -158,7 +158,7 @@ fn leave_foreign_document<S, R>(
     rng: &mut R,
     exec: &DefaultSyncLaneExecutor,
     held: HeldNote<'_>,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
     api_origin: &str,
     now_iso: &str,
 ) -> Result<bool, SyncError>
@@ -182,7 +182,8 @@ where
         return Ok(true);
     }
     if !was_made_here(&note, document_id)
-        || document_creator(doc_projection) == Some(exec.author().signer_user_id.as_str())
+        || document_creator(doc_projection.as_projection())
+            == Some(exec.author().signer_user_id.as_str())
     {
         return Ok(false);
     }
@@ -215,7 +216,7 @@ where
 pub(in crate::sync) fn leave_foreign_document_in_pass<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     held: HeldNote<'_>,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, SyncError> {
     leave_foreign_document(
         deps.storage,
@@ -236,7 +237,7 @@ pub(in crate::sync) fn is_freed_before_purge<S, H, K, R>(
     rng: &mut R,
     client: &SyncHttpClient<'_, H, K>,
     held: HeldNote<'_>,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
     now_iso: &str,
 ) -> Result<bool, SyncError>
 where
@@ -309,7 +310,7 @@ where
         rng,
         exec,
         held,
-        &doc_projection,
+        VerifiedDocumentHeadRef::from_verified(&doc_projection),
         api_origin,
         now_iso,
     )

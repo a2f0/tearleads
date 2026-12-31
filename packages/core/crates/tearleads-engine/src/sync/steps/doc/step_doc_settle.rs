@@ -56,14 +56,14 @@ impl DocumentSyncStepMachine {
             )));
         }
         self.pass_count = self.pass_count.saturating_add(1);
-        let proj = self.current_projection()?;
+        let doc_head = self.current_head()?;
         let held = HeldNote {
             app_kind: &self.app_kind,
             local_id: &self.local_id,
             document_id: &self.document_id,
         };
         // First, so that a note shows nothing of a stranger's document.
-        if leave_foreign_document_in_pass(deps, held, proj)? {
+        if leave_foreign_document_in_pass(deps, held, doc_head)? {
             return Ok(false);
         }
         self.audit_pending_live_rewind(deps)?;
@@ -158,7 +158,7 @@ impl DocumentSyncStepMachine {
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            &proj,
+            proj_head,
             doc_peer_id,
         )?;
         let pass = PushPassContext {

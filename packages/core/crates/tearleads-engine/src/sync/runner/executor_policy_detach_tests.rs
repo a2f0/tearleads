@@ -296,8 +296,8 @@ fn historical_authorization_builder_refills_targets_from_content_key_bundles() {
     };
 
     let map = build_document_write_authorizations_for_updates(
-        &doc_proj,
-        &[hist_bundle],
+        crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&doc_proj),
+        crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(&[hist_bundle]),
         &[update],
         &StringMap::new(),
     )
