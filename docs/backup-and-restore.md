@@ -298,7 +298,7 @@ and [purge checkpoint rules](../formal/tla/backup-restore/TerminalAnchors.md).
 ## Command-line backup and restore
 
 The native Rust [`tearleads-cli`](../packages/core/crates/tearleads-cli/README.md)
-([`cmd_backup.rs`](../packages/core/crates/tearleads-cli/src/cmd_backup.rs))
+([`cmd_backup.rs`](../packages/core/crates/tearleads-cli/src/backup/cmd_backup.rs))
 and [`scripts/dev/`](../scripts/dev/) launchers stream `.tbu` v19 archives
 chunk by chunk (5 MiB parts) directly to and from disk with no 256 MiB ceiling:
 
