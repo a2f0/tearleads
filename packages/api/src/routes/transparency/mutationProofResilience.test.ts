@@ -4,9 +4,10 @@ import { accessManifests } from "@tearleads/api-shared/schema";
 import { generateUserDeviceKeys } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principalPolicy";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import { loadDefaultOrganization } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principals/principalPolicy";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   buildCustomGroupPolicyCommitBody,
@@ -15,7 +16,6 @@ import {
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { resolveContainerManifestTransparencyProof } from "../../services/transparency/objectProofAttachment";

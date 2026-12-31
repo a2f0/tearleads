@@ -4,7 +4,7 @@ import {
   recordingStripeFetch as fakeFetch,
   STRIPE_PAYLOAD_CHECKOUT as SYNC_SUBSCRIPTION_INPUT,
   STRIPE_PAYLOAD_PRICE as VALID_TEAM_5_PRICE,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import {
   createSyncSubscription,
   getStripeSyncOption,

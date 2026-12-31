@@ -20,15 +20,15 @@ import invariant from "invariant";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
-} from "../../../test/helpers/containerDelete";
-import { grantedChild } from "../../../test/helpers/grantedChildContainer";
+} from "../../../test/helpers/containers/containerDelete";
+import { grantedChild } from "../../../test/helpers/containers/grantedChildContainer";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
   loadPrincipalPoliciesForContainerPath,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { joinOrg } from "../../../test/helpers/organizationMembership";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { joinOrg } from "../../../test/helpers/organizations/organizationMembership";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   queryContainerProjectionItem,

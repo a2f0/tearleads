@@ -17,12 +17,12 @@ axes.
 
 ## How it is kept honest
 
-- [`scripts/architecture/subsystems.ts`](../scripts/architecture/subsystems.ts)
-  is the machine-readable manifest: each subsystem lists the path prefixes and
-  exact files it owns. The client SDK's rows live in
-  [`scripts/architecture/clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts)
-  and `@tearleads/app-domain`'s rows live in
-  [`scripts/architecture/appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts).
+- [`subsystems.ts`](../scripts/architecture/subsystems.ts) composes the
+  per-package manifests:
+  [`apiSubsystems.ts`](../scripts/architecture/apiSubsystems.ts),
+  [`clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts),
+  [`appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts),
+  and [`appSubsystems.ts`](../scripts/architecture/appSubsystems.ts).
 - The `subsystem-registry-covers-every-source-file` architecture check requires
   every production source file in a registered package to map to **exactly one**
   subsystem, so a new file with no home fails `bun run lint:architecture`
@@ -140,14 +140,12 @@ Registered packages: [`packages/api`](../packages/api/),
 
 ## Adding or changing a subsystem
 
-1. Edit
-   [`scripts/architecture/subsystems.ts`](../scripts/architecture/subsystems.ts)
-   (or
-   [`clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts)
-   for the client SDK, or
-   [`appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts)
-   for `@tearleads/app-domain`) so the owning subsystem's `paths` claim the new
-   file, or add a new subsystem entry.
+1. Edit the package manifest
+   ([`apiSubsystems.ts`](../scripts/architecture/apiSubsystems.ts),
+   [`clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts),
+   [`appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts), or
+   [`appSubsystems.ts`](../scripts/architecture/appSubsystems.ts)) so the owning
+   subsystem's `paths` claim the new file, or add a new entry.
 2. Mirror the change in the table above.
 3. Run `bun run lint:architecture`. The coverage check reports any file that
    maps to zero or several subsystems; the docs check reports table/manifest

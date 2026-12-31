@@ -17,14 +17,14 @@ import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
+import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import {
   createPolicyTestGroup,
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registeredUser,

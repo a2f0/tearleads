@@ -13,8 +13,8 @@ import { createSignedMemoryBlobObjectStore } from "../../../src/adapters/signedM
 import { runBlobMaintenance } from "../../../src/services/blobs/blobMaintenance";
 import type { ApiServiceRuntime } from "../../../src/services/runtime";
 import { sha256Hex } from "../../../src/utils/sha256";
-import { uploadBlobObject } from "../blobObjectStore";
 import { createServiceTestRuntime } from "../serviceRuntime";
+import { uploadBlobObject } from "./blobObjectStore";
 
 const MAINTENANCE_ORGANIZATION_ID = "fd48148f-2bb0-420d-925a-7007d5c1c40f";
 

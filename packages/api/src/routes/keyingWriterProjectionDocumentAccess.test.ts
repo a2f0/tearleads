@@ -4,7 +4,12 @@ import { documentContentKeyEpochs } from "@tearleads/api-shared/schema";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
-import type { CreatedDocumentFixture } from "../../test/helpers/documentAcknowledgementFixture";
+import {
+  postDocumentSync,
+  revokeRoot,
+  shareRoot,
+} from "../../test/helpers/blobs/staleBundleHealKit";
+import type { CreatedDocumentFixture } from "../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   accessManifestFromContainerResponse,
   createDocument,
@@ -23,11 +28,6 @@ import {
   expectServedDocumentProjection,
   queryDocumentProjectionItem,
 } from "../../test/helpers/servedWriterProjection";
-import {
-  postDocumentSync,
-  revokeRoot,
-  shareRoot,
-} from "../../test/helpers/staleBundleHealKit";
 
 test("read-only document sync works for a user with read access to a linked container", async () => {
   const { created, owner, root } = await registeredRootDocument();

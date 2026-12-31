@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 import {
   PrincipalHistoryContinuation,

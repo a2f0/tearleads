@@ -3,14 +3,14 @@ import { MAX_CONTAINER_KEY_EPOCH } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import { withMetadataDocumentForCreate } from "../../../../test/helpers/containerCreateRequests";
+import { withMetadataDocumentForCreate } from "../../../../test/helpers/containers/containerCreateRequests";
 import {
   createTestContainerKekKeyring,
   createTestContainerKekMaterial,
   createTestFillerKeyringEntries,
-} from "../../../../test/helpers/containerKekMaterial";
-import { buildChildCreateRequest } from "../../../../test/helpers/containerMutationArtifactKit";
-import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containerRekey";
+} from "../../../../test/helpers/containers/containerKekMaterial";
+import { buildChildCreateRequest } from "../../../../test/helpers/containers/containerMutationArtifactKit";
+import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
 import {
   bootstrapRoot,
   buildRootGrantRequest,

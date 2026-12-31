@@ -3,8 +3,8 @@ import { createTestUser } from "@tearleads/test-utils";
 import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
-} from "../../../../test/helpers/containerCreateRequests";
-import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerCreateRequests";
+import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,

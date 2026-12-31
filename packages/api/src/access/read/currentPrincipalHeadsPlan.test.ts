@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { selectCurrentPrincipalHeads } from "../shared/internal/principalCurrentStates";
+import { selectCurrentPrincipalHeads } from "../shared/internal/principals/principalCurrentStates";
 
 const principals = [
   { principalType: "group", principalId: crypto.randomUUID() },

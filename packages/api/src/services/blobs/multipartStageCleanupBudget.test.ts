@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { withDatabaseStatementCounter } from "@tearleads/api-shared/postgres";
 import { blobStages } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
-import { declaredFirstPart } from "../../../test/helpers/blobStageParts";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
+import { declaredFirstPart } from "../../../test/helpers/blobs/blobStageParts";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
   cleanupExpiredBlobStages,

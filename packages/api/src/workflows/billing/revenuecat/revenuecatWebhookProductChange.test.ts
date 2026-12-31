@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { expectRevenueCatErrorAlert } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
-import { playReplacementApiDeps } from "../../../../test/helpers/revenuecatPlayReplacement";
+import { playReplacementApiDeps } from "../../../../test/helpers/billing/revenuecatPlayReplacement";
 import {
   applyInitialRevenueCatPurchase,
   expectRevenueCatApplied,
@@ -11,7 +10,8 @@ import {
   readPendingSeatCount,
   THIRTY_DAYS_MS,
   withMutedConsoleError,
-} from "../../../../test/helpers/revenuecatWebhook";
+} from "../../../../test/helpers/billing/revenuecatWebhook";
+import { expectRevenueCatErrorAlert } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import {
   APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,

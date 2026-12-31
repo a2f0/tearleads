@@ -7,8 +7,8 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { postMutation } from "../../../../test/helpers/containerMutationRoutes";
-import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containerRekey";
+import { postMutation } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 import * as persistence from "../../../workflows/containers/mutations/shared/persistence";

@@ -18,11 +18,12 @@ import {
   bindForTest,
   buildBind,
   stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
@@ -33,7 +34,6 @@ import {
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import { routeApp } from "../../routeApp";
 
 async function postAuthedJson(

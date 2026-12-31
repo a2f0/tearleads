@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { blobs } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import { registerServiceUser } from "../../../test/helpers/auth/registerServiceUser";
 import { expectErrorInstance } from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createReadableCommittedBlobFixture } from "../../../test/helpers/blobs/mutationFixtures";
-import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import {

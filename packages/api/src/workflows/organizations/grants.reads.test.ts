@@ -8,7 +8,7 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { observeDatabaseSelects } from "../../../test/helpers/observeDatabaseQueries";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { listOrganizationContainerGrantResponsesInTransaction } from "./grants";
 

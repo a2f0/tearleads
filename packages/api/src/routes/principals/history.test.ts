@@ -5,13 +5,13 @@ import {
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { principalHistoryPreparationFixture } from "../../../test/helpers/principalHistoryPreparation";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
+import { principalHistoryPreparationFixture } from "../../../test/helpers/principals/principalHistoryPreparation";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import * as containerKeys from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";
 import {

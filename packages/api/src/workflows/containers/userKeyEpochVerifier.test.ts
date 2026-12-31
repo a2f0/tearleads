@@ -11,14 +11,14 @@ import {
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import {
   accessManifestFromResponse,
   createChild,
   expectMutationSuccess,
   kekStateFromResponse,
   postMutation,
-} from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/containers/containerMutationRoutes";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { queryContainerWriterProjectionRequest } from "../../../test/helpers/servedWriterProjection";

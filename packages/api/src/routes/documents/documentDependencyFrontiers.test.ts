@@ -12,7 +12,7 @@ import {
   peerSpan,
   sharedWriterDocument,
   syncPeerSpans,
-} from "../../../test/helpers/documentPeerOwnership";
+} from "../../../test/helpers/documents/documentPeerOwnership";
 import { sharedWriterWithCommittedOwnerPeer } from "../../../test/helpers/documents/pullQueryFixtures";
 
 const ownerPeer = "900";

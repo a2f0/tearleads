@@ -4,8 +4,8 @@ import {
   expectBlobRewrapUnchanged,
   postBlobRewrap,
   snapshotBlobRewrap,
-} from "../../../../test/helpers/blobRewrapReadbackKit";
-import { buildDocumentLinkRequest } from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/blobs/blobRewrapReadbackKit";
+import { buildDocumentLinkRequest } from "../../../../test/helpers/documents/documentLinkMutation";
 
 for (const scenario of [
   "epoch",

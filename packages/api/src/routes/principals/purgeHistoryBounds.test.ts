@@ -3,8 +3,8 @@ import {
   DocumentPurgeProofResponseSchema,
   PrincipalPolicySnapshotPageResponseSchema,
 } from "@tearleads/validators/response";
-import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
-import { createLongPurgeHistoryFixture } from "../../../test/helpers/principalPurgeHistory";
+import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principals/principalHistoryHttpProbe";
+import { createLongPurgeHistoryFixture } from "../../../test/helpers/principals/principalPurgeHistory";
 import * as states from "../../access/read/principalStateStore";
 
 for (const versions of [64, 128]) {

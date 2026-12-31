@@ -9,8 +9,8 @@ import {
   PERIOD_START,
   readPlanState as readState,
   subscribedOrganization,
-} from "../../../test/helpers/stripePlanChangeFixtures";
-import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripePlanChangeFixtures";
+import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/billing/stripeWebhook";
 import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripe/stripePlanChange";
 import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripe/stripePlanUpgradeSettlement";
 import {

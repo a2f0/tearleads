@@ -15,15 +15,15 @@ import { and, eq } from "drizzle-orm";
 import {
   buildBind,
   buildDetach,
-} from "../../../test/helpers/blobAttachmentKit";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/stagedBlobEnvelope";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

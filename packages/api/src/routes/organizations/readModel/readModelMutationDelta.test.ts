@@ -7,23 +7,23 @@ import {
   isCreateOrganizationGroupResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { buildContainerGrantRequest } from "../../../../test/helpers/containerGrantMutation";
+import { buildContainerGrantRequest } from "../../../../test/helpers/containers/containerGrantMutation";
 import { createChildContainerFixture } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
-import { addMemberGroupUser } from "../../../../test/helpers/organizationMember";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
+import { addMemberGroupUser } from "../../../../test/helpers/organizations/organizationMember";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import {
   loadOrganizationReadModelSnapshot,
   loadOrganizationReadModelDelta as readFeed,
-} from "../../../../test/helpers/organizationReadModel";
-import { requestPreparedPrincipalPolicy } from "../../../../test/helpers/principalHistoryRequest";
+} from "../../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
-import { requestAfterPrincipalPreparation } from "../../../../test/helpers/principalPreparationRequest";
+import { requestPreparedPrincipalPolicy } from "../../../../test/helpers/principals/principalHistoryRequest";
+import { requestAfterPrincipalPreparation } from "../../../../test/helpers/principals/principalPreparationRequest";
 import { routeApp } from "../../../routeApp";
 
 function withHeldCursor(path: string, cursor: string): string {

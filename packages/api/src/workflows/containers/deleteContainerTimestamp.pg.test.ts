@@ -5,7 +5,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { eq, sql } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { deleteContainerAs } from "../../../test/helpers/containerDelete";
+import { deleteContainerAs } from "../../../test/helpers/containers/containerDelete";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,

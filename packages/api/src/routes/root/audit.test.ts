@@ -13,12 +13,12 @@ import {
   type RootAuditEventResponse,
 } from "@tearleads/validators/response";
 import { and, desc, eq } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { registerUser } from "../../../test/helpers/registerUser";
 import {
   grantTestRootAccess,
   testOperatorOrganization,
-} from "../../../test/helpers/rootOperator";
+} from "../../../test/helpers/auth/rootOperator";
+import { authenticate } from "../../../test/helpers/authenticate";
+import { registerUser } from "../../../test/helpers/registerUser";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 

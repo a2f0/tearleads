@@ -17,7 +17,7 @@ import {
   listContainerDocumentPage,
   readContainerDocumentLaneResults,
   requestContainerDocumentLanes,
-} from "../../../../test/helpers/containerDocumentLaneQuery";
+} from "../../../../test/helpers/containers/containerDocumentLaneQuery";
 import { createCurrentDocumentProjection } from "../../../../test/helpers/currentProtocolProjection";
 import { expectedDiscoveryId } from "../../../../test/helpers/discoveryTimestamp";
 import { registerUser } from "../../../../test/helpers/registerUser";

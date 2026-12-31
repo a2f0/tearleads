@@ -13,23 +13,23 @@ import {
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { buildRootGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { buildRootGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import {
   postRecite as post,
   buildReciteRequest as request,
   createReciteScenario as scenario,
-} from "../../../test/helpers/containerRecite";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/containers/containerRecite";
+import {
+  withStoredContainerManifest,
+  withStoredContainerMutation,
+} from "../../../test/helpers/containers/storedContainerMutation";
+import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import {
-  withStoredContainerManifest,
-  withStoredContainerMutation,
-} from "../../../test/helpers/storedContainerMutation";
 import { routeApp } from "../../routeApp";
 
 test.each(["billing_inactive", "sync_seat_unassigned"] as const)(

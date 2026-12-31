@@ -6,7 +6,7 @@ import {
   containerKeyWraps,
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
 import {
   decodeServedContainerProjection,
   decodeServedContainerProjectionItem,

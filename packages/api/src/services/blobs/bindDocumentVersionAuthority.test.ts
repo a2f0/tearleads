@@ -9,12 +9,16 @@ import {
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { buildBind, stageBlob } from "../../../test/helpers/blobAttachmentKit";
 import { bindAttachmentForSession } from "../../../test/helpers/blobs/bindTestFixtures";
-import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import {
+  buildBind,
+  stageBlob,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containers/containerCreateRequests";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   accessManifestFromContainerResponse,
@@ -25,7 +29,6 @@ import {
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 import { BlobMutationError } from "./blobMutations";
 
 /** An owner's root and a child container the owner shares with a writer. */

@@ -11,9 +11,9 @@ import { eq } from "drizzle-orm";
 import {
   readBlobObjectText,
   uploadBlobObject,
-} from "../../../../test/helpers/blobObjectStore";
-import type { CreatedDocumentFixture } from "../../../../test/helpers/documentAcknowledgementFixture";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
+} from "../../../../test/helpers/blobs/blobObjectStore";
+import type { CreatedDocumentFixture } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import {
   asVerifiedContainerManifest,
   createDocument,

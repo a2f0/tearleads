@@ -15,14 +15,15 @@ import invariant from "invariant";
 import {
   buildBind,
   buildDetach,
-} from "../../../test/helpers/blobAttachmentKit";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
-} from "../../../test/helpers/documentLinkMutation";
-import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
+} from "../../../test/helpers/documents/documentLinkMutation";
+import { buildDocumentPurgeRequest } from "../../../test/helpers/documents/documentPurge";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
@@ -33,7 +34,6 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/stagedBlobEnvelope";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

@@ -3,7 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { organizationBilling } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecat/revenuecatWebhook";

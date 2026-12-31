@@ -3,8 +3,8 @@ import {
   getDefaultApiDatabaseKind,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
+import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
 import {
   queryContainerWriterProjectionRequest,
   queryDocumentWriterProjectionRequest,

@@ -14,11 +14,11 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   createGroupRequest,
   deleteGroupRequest,
-} from "../../../test/helpers/organizationGroup";
+} from "../../../test/helpers/organizations/organizationGroup";
 import {
   loadOrganizationReadModelDelta,
   loadOrganizationReadModelSnapshot,
-} from "../../../test/helpers/organizationReadModel";
+} from "../../../test/helpers/organizations/organizationReadModel";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";

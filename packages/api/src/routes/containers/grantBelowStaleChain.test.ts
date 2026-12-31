@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,

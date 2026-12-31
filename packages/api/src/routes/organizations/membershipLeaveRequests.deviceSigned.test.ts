@@ -10,10 +10,10 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 

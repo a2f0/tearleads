@@ -20,12 +20,12 @@ import {
   type StoredContainerFixture,
   type StoredDocumentFixture,
   stageEncryptedBlob,
-} from "../../../test/helpers/blobMutationFixtures";
+} from "../../../test/helpers/blobs/blobMutationFixtures";
 import {
   bindMutationForTest,
   createMutationOwnerDocumentFixture,
 } from "../../../test/helpers/blobs/mutationFixtures";
-import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
+import { committedDocumentVersionVector } from "../../../test/helpers/documents/committedDocumentVersion";
 import { createSignedAccessEvent } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createFailingRuntime } from "../../../test/helpers/serviceRuntime";
 import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";

@@ -10,14 +10,14 @@ import {
   ReferencedPrincipalStateResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 
 async function commitSignedGroupPolicy(input: {
   readonly actor: ReturnType<typeof createTestUser>;

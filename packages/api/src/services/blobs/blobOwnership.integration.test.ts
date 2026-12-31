@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { documentWithRoot } from "../../../test/helpers/attachmentDocumentVersionKit";
+import { documentWithRoot } from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
+import { createStagedBindScenario } from "../../../test/helpers/blobs/bindTestFixtures";
 import {
   bindForTest,
   buildBind,
   buildDetach,
   detachForTest,
-} from "../../../test/helpers/blobAttachmentKit";
-import { createStagedBindScenario } from "../../../test/helpers/blobs/bindTestFixtures";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
 
 test("a cross-organization bind cannot revive a dereferenced blob", async () => {
   const source = await createStagedBindScenario();

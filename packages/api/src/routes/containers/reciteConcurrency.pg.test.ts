@@ -6,7 +6,7 @@ import {
   buildReciteRequest,
   createReciteScenario,
   postRecite,
-} from "../../../test/helpers/containerRecite";
+} from "../../../test/helpers/containers/containerRecite";
 import {
   holdAccessManifestHeadForUpdate,
   holdPostgresLock,

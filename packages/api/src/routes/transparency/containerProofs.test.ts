@@ -15,30 +15,30 @@ import invariant from "invariant";
 import {
   buildCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
-import { buildContainerDeleteRequest } from "../../../test/helpers/containerDelete";
+} from "../../../test/helpers/containers/containerCreateRequests";
+import { buildContainerDeleteRequest } from "../../../test/helpers/containers/containerDelete";
 import {
   buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
   loadPrincipalPoliciesForContainerPaths,
-} from "../../../test/helpers/containerMutationRotations";
-import { buildReciteRequest } from "../../../test/helpers/containerRecite";
-import { buildGrantRequest } from "../../../test/helpers/containerShareRequests";
+} from "../../../test/helpers/containers/containerMutationRotations";
+import { buildReciteRequest } from "../../../test/helpers/containers/containerRecite";
+import { buildGrantRequest } from "../../../test/helpers/containers/containerShareRequests";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
 import {
   buildManagedGroupGrantMutation,
   signGroupSuccessor,
   submitSuccessor,
-} from "../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

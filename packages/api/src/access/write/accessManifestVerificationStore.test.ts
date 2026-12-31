@@ -3,7 +3,7 @@ import {
   db,
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
-import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
+import { registerServiceUser } from "../../../test/helpers/auth/registerServiceUser";
 import {
   getAccessManifestBundles,
   selectAccessManifestVerificationMac,

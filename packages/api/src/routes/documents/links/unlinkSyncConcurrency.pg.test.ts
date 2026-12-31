@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
+import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../../test/helpers/documents/concurrencyFixtures";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
   rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
-import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../../test/helpers/documents/concurrencyFixtures";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   expectStoredUpdateAbsent,
   postDocumentRoute,

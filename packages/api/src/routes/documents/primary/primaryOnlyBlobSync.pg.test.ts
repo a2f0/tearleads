@@ -3,7 +3,7 @@ import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import { withPrimaryOnlyDatabase } from "../../../../test/helpers/documents/primaryOnlyFixtures";
 import { createFirstUpdateSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
 import { registeredRootDocument } from "../../../../test/helpers/keyingWriterProjectionKit";

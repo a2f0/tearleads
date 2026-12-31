@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { blobStages } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
+import { readBlobObjectText } from "../../../test/helpers/blobs/blobObjectStore";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
 import { stageMultipartTextBlob } from "../../../test/helpers/blobs/multipartStageFixtures";
 import { createFakeS3BlobObjectStore } from "../../../test/helpers/fakeS3BlobObjectStore";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";

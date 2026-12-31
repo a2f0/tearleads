@@ -4,20 +4,20 @@ import {
   expectDownloadedBlobSha256,
   withRouteApiClients,
 } from "../../../test/helpers/blobs/integrationFixtures";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import {
-  buildReciteRequest,
-  postRecite,
-} from "../../../test/helpers/containerRecite";
 import {
   buildBindFromProjection,
   buildDetachFromProjection,
   stageRouteBlob,
-} from "../../../test/helpers/pureApiBlobOps";
+} from "../../../test/helpers/blobs/pureApiBlobOps";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import {
+  buildReciteRequest,
+  postRecite,
+} from "../../../test/helpers/containers/containerRecite";
 import {
   createPureApiDocument,
   fetchDocumentProjection,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
 
 test("blob bind and detach return 409 attachment_access_state_stale after recite and reuse staged bytes on retry", async () => {
   const {

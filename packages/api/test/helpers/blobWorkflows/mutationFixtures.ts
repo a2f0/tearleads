@@ -15,10 +15,10 @@ import type { SessionEnv } from "../../../src/middleware/session";
 import { createRouteApp, routeApp } from "../../../src/routeApp";
 import { promoteStagedBlobIfPresent } from "../../../src/workflows/blobs/mutations/persistence";
 import { authenticate } from "../authenticate";
-import { blobAttachmentTestRuntime } from "../blobAttachmentKit";
-import { withMetadataDocumentForCreate } from "../containerCreateRequests";
-import { buildContainerGrantRequest } from "../containerGrantMutation";
-import { buildChildCreateRequest } from "../containerMutationArtifactKit";
+import { blobAttachmentTestRuntime } from "../blobs/blobAttachmentKit";
+import { withMetadataDocumentForCreate } from "../containers/containerCreateRequests";
+import { buildContainerGrantRequest } from "../containers/containerGrantMutation";
+import { buildChildCreateRequest } from "../containers/containerMutationArtifactKit";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,

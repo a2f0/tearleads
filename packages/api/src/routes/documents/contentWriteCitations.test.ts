@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { signWriteHeader, type WriteHeader } from "@tearleads/crypto";
-import { rootDocumentWithChild } from "../../../test/helpers/documentLinkMutation";
 import { stageAndBindDocumentBlob } from "../../../test/helpers/documents/blobRewrapFixtures";
+import { rootDocumentWithChild } from "../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";

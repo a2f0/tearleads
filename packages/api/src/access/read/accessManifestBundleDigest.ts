@@ -8,7 +8,7 @@ import {
   projectionAccessManifestRecord,
   projectionVerifiedAccessEventRecord,
 } from "../../keyingProjectionRecords";
-import { accessManifestState } from "../shared/internal/accessManifestJson";
+import { accessManifestState } from "../shared/internal/manifests/accessManifestJson";
 
 /**
  * The citation digest of the bundle a writer projection serves for a stored

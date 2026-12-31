@@ -8,8 +8,8 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq, isNull } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
-import { getDefaultOrganizationId } from "../../../test/helpers/principalPolicy";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/principals/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 
 test("a native tier accepts an over-capacity member without assigning a sync seat", async () => {

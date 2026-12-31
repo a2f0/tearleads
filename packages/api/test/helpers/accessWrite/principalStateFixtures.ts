@@ -8,6 +8,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { listCurrentPrincipalMemberRecipients } from "../../../src/access/read/principalMemberEnvelopes";
+import { seedGenesisUserDeviceState } from "../auth/userDeviceStateFixtures";
 import {
   signPrincipalStateBundle,
   storePrincipalState as storeVerifiedPrincipalState,
@@ -15,8 +16,7 @@ import {
 import {
   createPrincipalStateSigner,
   signPrincipalState,
-} from "../principalStateStoreFixtures";
-import { seedGenesisUserDeviceState } from "../userDeviceStateFixtures";
+} from "../principals/principalStateStoreFixtures";
 
 type SignPrincipalStateInput = Parameters<typeof signPrincipalState>[0];
 type SigningKeyPair = ReturnType<typeof generateSigningSeedAndKeyPair>;

@@ -23,9 +23,9 @@ import {
   type WriteHeader,
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
+import { registerServiceUser } from "../../../test/helpers/auth/registerServiceUser";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
-import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
 import {
   createRecordingDb,
   createServiceTestRuntime,

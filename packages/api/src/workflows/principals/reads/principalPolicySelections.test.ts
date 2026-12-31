@@ -3,7 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { principalStates } from "@tearleads/api-shared/schema";
 import { principalPolicyMatchesReference } from "@tearleads/crypto";
 import { and, eq } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import * as historyReads from "../../../access/read/principalHistoryProgress";
 import {
   preparePrincipalHistory,

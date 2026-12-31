@@ -13,7 +13,7 @@ import {
   REVENUECAT_WEBHOOK_ENV,
   STRIPE_WEBHOOK_ENV,
   stripeSubscriptionBody,
-} from "../stripeWebhook";
+} from "./stripeWebhook";
 
 export const DEFAULT_INVOICE_PERIOD_START = 1_783_036_800;
 export const DEFAULT_INVOICE_PERIOD_END = 1_785_715_200;

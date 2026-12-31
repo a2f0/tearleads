@@ -3,12 +3,12 @@ import { db } from "@tearleads/api-shared/postgres";
 import { organizationBilling } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { fakeStripeCheckout } from "../../../test/helpers/stripeCheckoutFake";
+import { fakeStripeCheckout } from "../../../test/helpers/billing/stripeCheckoutFake";
 import {
   REVENUECAT_WEBHOOK_ENV as REVENUECAT_ENV,
   STRIPE_WEBHOOK_ENV as STRIPE_ENV,
-} from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripeWebhook";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { createStripeCheckout } from "./stripeCheckout";
 import { createStripeCheckoutSession } from "./stripeHostedCheckout";

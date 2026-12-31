@@ -10,7 +10,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
-import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   getAccessManifestBundle,
   getContainerAncestorPathRowsWithBundles,

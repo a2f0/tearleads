@@ -6,7 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { eq, sql } from "drizzle-orm";
 import { withMigratedMemoryDatabase } from "../../../test/helpers/blobs/maintenanceFixtures";
-import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
+import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
 import { wallClockNowExpression } from "../../utils/postgresSql";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";
 import {

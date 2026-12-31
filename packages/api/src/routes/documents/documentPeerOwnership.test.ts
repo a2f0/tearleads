@@ -16,6 +16,7 @@ import {
   isDocumentSyncErrorResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
+import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import {
   committedUpdateIds,
   peerOwner,
@@ -23,9 +24,8 @@ import {
   peerSpan,
   sharedWriterDocument,
   syncPeerSpans,
-} from "../../../test/helpers/documentPeerOwnership";
+} from "../../../test/helpers/documents/documentPeerOwnership";
 import { sharedWriterWithCommittedOwnerPeer } from "../../../test/helpers/documents/pullQueryFixtures";
-import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 
 const ownerPeer = "900";
 const otherOwnerPeer = "1000";

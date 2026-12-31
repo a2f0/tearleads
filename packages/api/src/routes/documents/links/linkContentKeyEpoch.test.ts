@@ -1,21 +1,21 @@
 import { expect, test } from "bun:test";
 import { isDocumentWriterProjectionResponse } from "@tearleads/validators/response";
-import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
-import { currentDocumentLinkRows } from "../../../../test/helpers/currentDocumentLinks";
-import {
-  buildDocumentLinkRequest,
-  rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
-import { buildRotatedLinkContentKeyBundle } from "../../../../test/helpers/documents/blobRewrapFixtures";
-import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
-import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
-import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
-import { registeredRootDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 import {
   getWriterProjection,
   postDocumentSync,
   shareAndRevokeRoot,
-} from "../../../../test/helpers/staleBundleHealKit";
+} from "../../../../test/helpers/blobs/staleBundleHealKit";
+import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
+import { buildRotatedLinkContentKeyBundle } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { currentDocumentLinkRows } from "../../../../test/helpers/documents/currentDocumentLinks";
+import {
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../../../../test/helpers/documents/documentLinkMutation";
+import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
+import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
+import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
+import { registeredRootDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 
 async function linkedDocumentFixture(input: { readonly committed: boolean }) {
   const { child, createdDocument, owner, root } = await rootDocumentWithChild();

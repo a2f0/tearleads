@@ -6,15 +6,15 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
 import { postOrganizationGroup } from "../../../../test/helpers/organizations/groupRouteFixtures";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
+import { submitPolicyCommitRequest } from "../../../../test/helpers/principals/compoundPolicyFixtures";
+import { signPolicySuccessorBundle } from "../../../../test/helpers/principals/policyFixtures";
 import {
   buildOrganizationGroupPolicyCommitRequest,
   submitOrganizationGroupPolicyCommit,
   toPolicyRequest,
-} from "../../../../test/helpers/principalPolicy";
-import { submitPolicyCommitRequest } from "../../../../test/helpers/principals/compoundPolicyFixtures";
-import { signPolicySuccessorBundle } from "../../../../test/helpers/principals/policyFixtures";
+} from "../../../../test/helpers/principals/principalPolicy";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import {
   getCurrentPrincipalState,

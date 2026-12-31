@@ -7,7 +7,7 @@ import {
 import { createPolicySigner } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { isPrincipalPolicyPageResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import { PrincipalHistoryContinuation } from "../history/principalHistoryTransaction";
 import { runReadCurrentPrincipalPolicyWorkflow } from "./readCurrentPrincipalPolicy";
 

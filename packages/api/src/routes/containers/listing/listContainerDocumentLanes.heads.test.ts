@@ -16,8 +16,8 @@ import {
   listContainerDocumentPage,
   readContainerDocumentLaneResults,
   requestContainerDocumentLanes,
-} from "../../../../test/helpers/containerDocumentLaneQuery";
-import { createReciteScenario } from "../../../../test/helpers/containerRecite";
+} from "../../../../test/helpers/containers/containerDocumentLaneQuery";
+import { createReciteScenario } from "../../../../test/helpers/containers/containerRecite";
 import { createCurrentDocumentProjection } from "../../../../test/helpers/currentProtocolProjection";
 import { expectedDiscoveryId } from "../../../../test/helpers/discoveryTimestamp";
 import { registerUser } from "../../../../test/helpers/registerUser";

@@ -3,12 +3,12 @@ import { db } from "@tearleads/api-shared/postgres";
 import {
   bindForTest,
   buildBind,
-} from "../../../../test/helpers/blobAttachmentKit";
-import { buildDocumentLinkRequest } from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   buildChildBlobWrapTarget,
   stageAndBindDocumentBlob,
 } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { buildDocumentLinkRequest } from "../../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRouteJson } from "../../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {

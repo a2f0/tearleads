@@ -16,7 +16,7 @@ import { eq, inArray } from "drizzle-orm";
 import {
   blobBudgetOwner,
   prepareBlobUnlink,
-} from "../../../../test/helpers/blobRewrapBudgetKit";
+} from "../../../../test/helpers/blobs/blobRewrapBudgetKit";
 import { getLatestBlobContentKeyBundle } from "../../../access/read/blobContentKeyStore";
 
 async function targetRows(blobId: string) {

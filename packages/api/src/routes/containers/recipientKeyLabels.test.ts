@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,

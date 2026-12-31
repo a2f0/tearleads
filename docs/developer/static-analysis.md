@@ -201,9 +201,7 @@ out-of-date count on `main`: verify merged with fresh `main` when changing
 forward by splitting files or refreshing the exact count if concurrent merges
 collide. Intentional
 holistic exceptions:
-[`packages/client-sdk/src/index.ts`](../../packages/client-sdk/src/index.ts),
-[`scripts/architecture/subsystems.ts`](../../scripts/architecture/subsystems.ts),
-[`dependency-cruiser.config.ts`](../../dependency-cruiser.config.ts), and
+[`packages/client-sdk/src/index.ts`](../../packages/client-sdk/src/index.ts) and
 [`formal/tla/document-sync/DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla)
 (every `.tla` under [`formal/tla/`](../../formal/tla/) must be a registered
 model in

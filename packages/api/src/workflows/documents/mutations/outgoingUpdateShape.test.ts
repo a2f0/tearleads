@@ -11,7 +11,7 @@ import {
 import {
   CONTENT_KEY_COMMITMENT_FIXTURE,
   documentEnvelopeFixture,
-} from "../../../../test/helpers/documentEnvelopeFixture";
+} from "../../../../test/helpers/documents/documentEnvelopeFixture";
 import {
   assertOutgoingDeclaredDependencies,
   assertOutgoingDeclaredSpan,

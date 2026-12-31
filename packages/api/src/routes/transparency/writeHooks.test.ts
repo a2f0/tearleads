@@ -19,19 +19,19 @@ import {
   buildDetach,
   detachForTest,
   stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
-} from "../../../test/helpers/containerDelete";
-import { createReciteScenario } from "../../../test/helpers/containerRecite";
+} from "../../../test/helpers/containers/containerDelete";
+import { createReciteScenario } from "../../../test/helpers/containers/containerRecite";
 import {
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
   linkDocumentToChild,
   rootDocumentWithChild,
-} from "../../../test/helpers/documentLinkMutation";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+} from "../../../test/helpers/documents/documentLinkMutation";
+import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import {
   asVerifiedContainerManifest,
   registeredRootDocument,

@@ -11,13 +11,13 @@ import {
   seedLegacyPrunedBlob,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
+import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
+import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
 import {
   asVerifiedContainerManifest,
   registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";

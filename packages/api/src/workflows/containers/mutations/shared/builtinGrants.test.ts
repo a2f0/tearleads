@@ -21,8 +21,8 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { storeChildContainerAccessManifest } from "../../../../../test/helpers/containerManifests";
-import { getDefaultOrganizationId } from "../../../../../test/helpers/organizationMembership";
+import { storeChildContainerAccessManifest } from "../../../../../test/helpers/containers/containerManifests";
+import { getDefaultOrganizationId } from "../../../../../test/helpers/organizations/organizationMembership";
 import { registerUser } from "../../../../../test/helpers/registerUser";
 import { listOrganizationContainerGrantRows } from "../../../organizations/containerGrants";
 import { assertContainerBuiltinGrantPolicyPreserved } from "./builtinGrants";

@@ -27,15 +27,15 @@ import {
   seedStripePersonalBilling,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
-import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
 import {
   authenticatorCode,
   enableTwoFactorForTest,
-} from "../../../test/helpers/twoFactor";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
+} from "../../../test/helpers/auth/twoFactor";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { isLiveUserSession, listUserSessions } from "../../middleware/session";
 import { deleteAccount } from "../../services/auth/accountDeletion";
 import { createChallenge } from "../../services/auth/createChallenge";

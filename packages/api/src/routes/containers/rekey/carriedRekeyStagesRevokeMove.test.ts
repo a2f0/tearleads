@@ -5,32 +5,32 @@ import {
   MAX_ROTATION_CONTAINER_REKEYS,
   MAX_STAGED_CARRIED_REKEYS_CHUNK,
 } from "@tearleads/validators/util";
-import { seedGrantedLeavesUnder } from "../../../../test/helpers/carriedRekeyCapSeed";
+import { seedGrantedLeavesUnder } from "../../../../test/helpers/containers/carriedRekeyCapSeed";
 import {
   carriedRekeyStageHeaders,
   createContainerRotationStage,
   expectCarriedRekeyStageStatus,
   promoteContainerRotationWithStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../../test/helpers/carriedRekeyStages";
+} from "../../../../test/helpers/containers/carriedRekeyStages";
 import {
   buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
-} from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
   kekStateFromResponse,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   createOwnedTree,
   isPathCurrent,
-} from "../../../../test/helpers/ownedContainerTree";
+} from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   deriveRotatedContainerState,
   fetchContainerProjection,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import {
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,

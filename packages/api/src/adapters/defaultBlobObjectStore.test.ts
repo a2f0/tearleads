@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { readBlobObjectText } from "../../test/helpers/blobObjectStore";
+import { readBlobObjectText } from "../../test/helpers/blobs/blobObjectStore";
 import { sha256Hex } from "../utils/sha256";
 import type { BlobObjectStore } from "./blobObjectStore";
 import {

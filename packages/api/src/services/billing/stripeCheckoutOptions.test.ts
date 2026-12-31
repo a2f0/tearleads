@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 
 import { createTestUser } from "@tearleads/test-utils";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { addSyntheticMember } from "../../../test/helpers/revenuecatWebhook";
-import { activeStripePrice } from "../../../test/helpers/stripeCatalog";
+import { addSyntheticMember } from "../../../test/helpers/billing/revenuecatWebhook";
+import { activeStripePrice } from "../../../test/helpers/billing/stripeCatalog";
 import {
   REVENUECAT_WEBHOOK_ENV as REVENUECAT_ENV,
   createRespondingFetch as respondingFetch,
   STRIPE_WEBHOOK_ENV as STRIPE_ENV,
-} from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripeWebhook";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { getStripeCheckoutOptions } from "./stripeCheckoutOptions";
 

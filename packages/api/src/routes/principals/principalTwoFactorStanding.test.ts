@@ -7,17 +7,17 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
+import { enableTwoFactorForTest } from "../../../test/helpers/auth/twoFactor";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { prepareOrganizationPolicyAdvance } from "../../../test/helpers/organizationPolicyOutcome";
-import { principalHistoryPreparationFixture } from "../../../test/helpers/principalHistoryPreparation";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { prepareOrganizationPolicyAdvance } from "../../../test/helpers/organizations/organizationPolicyOutcome";
+import { principalHistoryPreparationFixture } from "../../../test/helpers/principals/principalHistoryPreparation";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { enableTwoFactorForTest } from "../../../test/helpers/twoFactor";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 import { issueProjectionPolicyHistoryGrant } from "../../workflows/principals/projection/projectionPolicyHistoryGrant";

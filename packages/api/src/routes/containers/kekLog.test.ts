@@ -8,18 +8,18 @@ import {
   type ContainerKekLogResponse,
   isContainerKekLogResponse,
 } from "@tearleads/validators/response";
+import { shareRoot } from "../../../test/helpers/blobs/staleBundleHealKit";
 import {
   getKekLog,
   readKekLog,
   rotateRootTwice,
   servesEnvelopeTo,
   wrapField,
-} from "../../../test/helpers/containerKekLog";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/containers/containerKekLog";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
 import { registeredUser } from "../../../test/helpers/registerUser";
-import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 
 test("GET /containers/:containerId/kek-log serves the full rotation log ascending", async () => {
   const owner = await registeredUser();

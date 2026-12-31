@@ -3,7 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { containerSyncTombstones } from "@tearleads/api-shared/schema";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { sql } from "drizzle-orm";
-import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
+import { registerServiceUser } from "../../../test/helpers/auth/registerServiceUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { discoveryCursor } from "./discoveryCursor";
 import { readDiscoveryKey } from "./discoverySnapshot";

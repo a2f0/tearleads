@@ -20,25 +20,25 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import {
-  asVerifiedContainerManifest,
-  loadPrincipalPoliciesForContainerPaths,
-} from "../../../test/helpers/containerMutationRotations";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import {
   buildBindFromProjection,
   stageRouteBlob,
-} from "../../../test/helpers/pureApiBlobOps";
+} from "../../../test/helpers/blobs/pureApiBlobOps";
+import {
+  asVerifiedContainerManifest,
+  loadPrincipalPoliciesForContainerPaths,
+} from "../../../test/helpers/containers/containerMutationRotations";
 import {
   createPureApiChild,
   rekeyPureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
 import {
   createPureApiDocument,
   fetchDocumentProjection,
   linkPureApiDocument,
   syncPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
+import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { routeApp } from "../../routeApp";
 import { sha256Hex } from "../../utils/sha256";
 

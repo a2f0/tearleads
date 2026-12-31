@@ -4,8 +4,8 @@ import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   addMemberGroupUser,
   removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+} from "../../../test/helpers/organizations/organizationMember";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";

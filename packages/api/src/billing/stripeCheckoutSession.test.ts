@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { activeStripePrice } from "../../test/helpers/stripeCatalog";
+import { activeStripePrice } from "../../test/helpers/billing/stripeCatalog";
 import {
   STRIPE_PAYLOAD_ENV as ENV,
   recordingStripeFetch as fakeFetch,
   STRIPE_PAYLOAD_PRICE as VALID_TEAM_5_PRICE,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import { createCheckoutSession } from "./stripeCheckoutSession";
 
 test("createCheckoutSession stamps org metadata onto the subscription", async () => {

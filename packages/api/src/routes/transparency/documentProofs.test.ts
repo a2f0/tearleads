@@ -19,20 +19,20 @@ import { and, eq } from "drizzle-orm";
 import {
   buildCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+} from "../../../test/helpers/containers/containerCreateRequests";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
-} from "../../../test/helpers/documentLinkMutation";
-import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
+} from "../../../test/helpers/documents/documentLinkMutation";
+import { buildDocumentPurgeRequest } from "../../../test/helpers/documents/documentPurge";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

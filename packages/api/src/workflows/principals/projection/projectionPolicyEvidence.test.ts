@@ -8,7 +8,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { isAccessManifestBundleWireResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
 import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRootKek";
 import * as historyReads from "../../../access/read/principalHistoryProgress";

@@ -4,15 +4,15 @@ import { computeBlobContentKeyTargetHash } from "@tearleads/crypto";
 import {
   bindForTest,
   buildBind,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   blobRewrapFixture,
   postBlobRewrap,
-} from "../../../../test/helpers/blobRewrapReadbackKit";
+} from "../../../../test/helpers/blobs/blobRewrapReadbackKit";
 import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
-import { buildDocumentUnlinkRequest } from "../../../../test/helpers/documentLinkMutation";
 import { buildLinkRequestWithBlobRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
+import { buildDocumentUnlinkRequest } from "../../../../test/helpers/documents/documentLinkMutation";
 import { createDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../../test/helpers/serviceRuntime";
 import { probeTransactions } from "../../../../test/helpers/transactionProgress";

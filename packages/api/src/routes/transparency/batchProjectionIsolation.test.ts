@@ -16,21 +16,21 @@ import { createOrganizationRequestBody } from "../../../test/helpers/api";
 import {
   buildCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
-import { loadPrincipalPoliciesForContainerPaths } from "../../../test/helpers/containerMutationRotations";
+} from "../../../test/helpers/containers/containerCreateRequests";
+import { loadPrincipalPoliciesForContainerPaths } from "../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
 import {
   buildManagedGroupGrantMutation,
   signGroupSuccessor,
   submitSuccessor,
-} from "../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

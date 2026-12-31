@@ -8,12 +8,7 @@ import type {
 import { MAX_DOCUMENT_SYNC_OUTGOING_UPDATES } from "@tearleads/validators/util";
 import { getDefaultApiServiceRuntime } from "../../../src/services/runtime";
 import { runQueryDocumentPullsWorkflow } from "../../../src/workflows/documents/mutations";
-import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
-import {
-  peerSpan,
-  sharedWriterDocument,
-  syncPeerSpans,
-} from "../documentPeerOwnership";
+import { postDocumentSync } from "../blobs/staleBundleHealKit";
 import { createSignedDocumentSyncRequest } from "../documentUpdateRequests";
 import {
   bootstrapRoot,
@@ -21,8 +16,13 @@ import {
   registeredRootDocument,
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../organizationMembership";
-import { postDocumentSync } from "../staleBundleHealKit";
+import { getDefaultOrganizationId } from "../organizations/organizationMembership";
+import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
+import {
+  peerSpan,
+  sharedWriterDocument,
+  syncPeerSpans,
+} from "./documentPeerOwnership";
 import { postDocumentPullsQuery } from "./routeFixtures";
 
 export interface DocumentPullTargetRef {

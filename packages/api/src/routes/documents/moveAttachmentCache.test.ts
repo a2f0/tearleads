@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
-import {
-  buildDocumentLinkRequest,
-  buildDocumentUnlinkRequest,
-  rootDocumentWithChild,
-} from "../../../test/helpers/documentLinkMutation";
 import {
   buildChildBlobWrapTarget,
   canonicalizeBlobWrapTarget,
   stageAndBindDocumentBlob,
 } from "../../../test/helpers/documents/blobRewrapFixtures";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
+import {
+  buildDocumentLinkRequest,
+  buildDocumentUnlinkRequest,
+  rootDocumentWithChild,
+} from "../../../test/helpers/documents/documentLinkMutation";
 import { kekStateFromContainerResponse } from "../../../test/helpers/keyingWriterProjectionKit";
 import { routeApp } from "../../routeApp";
 

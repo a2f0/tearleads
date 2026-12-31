@@ -21,7 +21,7 @@ import {
 } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
-import { storeBlobContentWriteHeader } from "./blobContentWriteHeaderStore";
+import { storeBlobContentWriteHeader } from "./blobs/blobContentWriteHeaderStore";
 import {
   createContentWriteHeaderStore,
   writeHeaderColumns,

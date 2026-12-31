@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { playReplacementApiDeps } from "../../test/helpers/revenuecatPlayReplacement";
+import { playReplacementApiDeps } from "../../test/helpers/billing/revenuecatPlayReplacement";
 import { verifyRevenueCatPlaySubscriptionReplacement } from "./revenueCatApi";
 
 const INPUT = {

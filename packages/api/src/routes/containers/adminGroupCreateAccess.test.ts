@@ -4,14 +4,14 @@ import {
   isPrincipalPolicyStaleErrorResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { test } from "../../../test/helpers/containerMutationRoutes";
+import { test } from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   arrangeOwnerRoot,
   postCompositeCreate,
 } from "../../../test/helpers/containers/createFixtures";
 import { findRootAdminGrant } from "../../../test/helpers/containers/mutationFixtures";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import { registeredUser } from "../../../test/helpers/registerUser";
 
 test("POST /containers/with-metadata-document accepts owner create after Admins policy advances", async () => {

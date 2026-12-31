@@ -6,11 +6,11 @@ import {
   isDocumentPurgeResponse,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import {
   countDocumentRows,
   countTombstones,
-} from "../../../../test/helpers/documentPurgeFootprint";
+} from "../../../../test/helpers/documents/documentPurgeFootprint";
 import { getAuthedRoute } from "../../../../test/helpers/documents/routeFixtures";
 import { registeredRootDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { createFailingRuntime } from "../../../../test/helpers/serviceRuntime";

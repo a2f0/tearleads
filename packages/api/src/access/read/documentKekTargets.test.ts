@@ -6,7 +6,7 @@ import {
   createVerifiedDocumentLinkSetManifest,
   insertContainerKeyEpoch,
 } from "../../../test/helpers/documentContentKeyStoreFixtures";
-import { staleLink } from "../../../test/helpers/documentKekTargetFixtures";
+import { staleLink } from "../../../test/helpers/documents/documentKekTargetFixtures";
 import { storeVerifiedAccessManifest } from "../write/accessManifestStore";
 import { resolveCurrentDocumentKekTargets } from "./documentKekTargets";
 

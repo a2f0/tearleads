@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
-import { buildBind } from "../../../test/helpers/blobAttachmentKit";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildBind } from "../../../test/helpers/blobs/blobAttachmentKit";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import {
   buildChildBlobWrapTarget,
   stageAndBindDocumentBlob,
 } from "../../../test/helpers/documents/blobRewrapFixtures";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
@@ -16,7 +17,6 @@ import {
   registeredRoot,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 
 test("own-document container with stale parent KEK edge is still refused on bind and link", async () => {
   const { owner: alice, root } = await registeredRoot();
