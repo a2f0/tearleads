@@ -10,17 +10,15 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_grants::update_organization_roster_profile;
 use crate::blobs::BlobStorePort;
-use crate::sync::http::SyncHttpClient;
-use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
 use super::documents::{ContinuityGroupMember, SeedDocument};
 use super::ordered_json::OrderedFields;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
-use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
+use super::runner_online::{OnlineSeedCtx, SeedContinuityOnlineReport};
 use super::runner_online_docs::seed_one_document_online;
-use super::spec::{LoadedContinuityAssets, SeedAssetSource};
+use super::spec::SeedAssetSource;
 
 /// Local ID of a member's roster profile (`getRosterProfileDocumentLocalId`).
 /// The document ID derives from it, so every client finds the same document.
@@ -64,21 +62,11 @@ fn roster_profile_document(
 /// and binds it to their roster entry. A member whose entry already has a
 /// profile keeps it, so a rerun never undoes a rename, and one whose profile was
 /// permanently deleted stays unnamed.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn seed_roster_profiles_online<S, B, H, HA, C, R, K, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
+    ctx: &mut OnlineSeedCtx<'_, '_, '_, S, B, H, C, R, K, A>,
     admin_client: &mut AdminHttpClient<'_, HA, K>,
-    crypto: &C,
-    rng: &mut R,
-    asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
     roster_members: &[ContinuityGroupMember],
-    ctx: &RosterProvisioningContext<'_>,
-    input: &mut SeedContinuityOnlineInput<'_>,
-    timestamp_iso: &str,
+    roster_ctx: &RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<(), SeedError>
@@ -106,7 +94,7 @@ where
                     member.contact_id
                 ))
             })?;
-        let already_named = ctx
+        let already_named = roster_ctx
             .directory_users
             .iter()
             .any(|u| u.user_id == registered.user_id && u.profile_document_id.is_some());
@@ -114,29 +102,22 @@ where
             continue;
         }
         on_progress(&format!("seed roster profile: {}", member.contact_id));
-        let preferred_local_id = roster_profile_local_id(ctx.organization_id, &registered.user_id);
+        let preferred_local_id =
+            roster_profile_local_id(roster_ctx.organization_id, &registered.user_id);
         let document_id = derive_stable_document_id(&preferred_local_id);
         // Sync files a profile another device created under a different local
         // ID. Reuse that row: a second one would duplicate the document.
-        let local_id = find_document_by_server_id(storage, "documents", &document_id)?
-            .map_or(preferred_local_id, |doc| doc.local_id);
+        let local_id =
+            find_document_by_server_id(ctx.exec.lane.storage, "documents", &document_id)?
+                .map_or(preferred_local_id, |doc| doc.local_id);
         // The profile is not one of the dataset's documents, so it is counted
         // on the roster report instead.
         let mut outcome = SeedContinuityOnlineReport::default();
         seed_one_document_online(
-            storage,
-            blob_store,
-            sync_client,
-            crypto,
-            rng,
-            asset_source,
-            held_citations,
-            assets,
+            ctx,
             &local_id,
             &roster_profile_document(member, registered),
-            ctx.roster_profile_container_id,
-            input,
-            timestamp_iso,
+            roster_ctx.roster_profile_container_id,
             &mut outcome,
         )?;
         if outcome.documents_skipped_purged > 0 {
@@ -144,7 +125,7 @@ where
         }
         update_organization_roster_profile(
             admin_client,
-            ctx.organization_id,
+            roster_ctx.organization_id,
             &registered.user_id,
             Some(&document_id),
         )?;
