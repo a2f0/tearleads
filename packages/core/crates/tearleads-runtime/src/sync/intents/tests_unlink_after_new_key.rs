@@ -94,9 +94,9 @@ impl World {
         let at = "2026-04-07T00:00:00.000Z";
         let mut storage = HostStoragePort::new(&host);
         replace_document_container_links(&mut storage, NOTE, &[ABOVE, BELOW], at).unwrap();
-        let left = json!({ "localId": "note", "removeContainerIds": [BELOW] });
-        let queued = call_ok(&host, &mut state, "relinkDocument", &left);
-        assert_eq!(queued["intentEnqueued"], true);
+        let left = crate::test_host::relink_links_req("note", &[], &[BELOW]);
+        let queued = crate::test_host::relink_document_proto(&host, &mut state, &left).unwrap();
+        assert!(queued.intent_enqueued);
 
         let mut rng = HostRng::new(&host);
         let above = build_container_fixture(&mut rng, ORG_ID, ABOVE, &actor);

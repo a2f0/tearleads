@@ -346,26 +346,16 @@ fn unsynced_non_owner_seeded_doc_moved_away_and_back_verifies() {
 
     // Relink the unsynced todo doc to ROOT_ID, then back to Shared (leaving
     // `document_container_projection` empty for a single-link unsynced doc).
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "relinkDocument",
-        &json!({
-            "localId": todo_local,
-            "sourceContainerId": shared_folder,
-            "targetContainerId": ROOT_ID,
-        }),
-    );
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "relinkDocument",
-        &json!({
-            "localId": todo_local,
-            "sourceContainerId": ROOT_ID,
-            "targetContainerId": shared_folder,
-        }),
-    );
+    for (src, dst) in [
+        (shared_folder.as_str(), ROOT_ID),
+        (ROOT_ID, shared_folder.as_str()),
+    ] {
+        let mut req = crate::test_host::relink_req(&todo_local);
+        req.source_container_id = Some(src.to_owned());
+        req.target_container_id = Some(dst.to_owned());
+        let _ =
+            crate::test_host::relink_document_proto(&env.host_b, &mut env.state_b, &req).unwrap();
+    }
     let mut verify_req = seed_verify_local_req(ROOT_ID, USER_ID, &env.signing_sk, &env.assets);
     verify_req.verify_folders_reference_date = Some("2026-04-02".to_owned());
     verify_req.expect_member_additions = false;

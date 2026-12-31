@@ -189,11 +189,15 @@ fn live_sync_signs_nothing_once_the_device_is_found_removed() {
         let mut server = MockAuthServer::new(TEST_USER_ID);
         let mut phone = Install::enroll(&mut server, &keys);
         go_live(&phone.host, &mut phone.state);
-        let root = json!({
-            "id": ROOT_ID, "organizationId": "org-1", "displayName": "Root",
-            "effectiveAccessLevel": "admin", "serverCreatedAt": NOW_ISO,
-        });
-        let _ = phone.call("upsertContainer", &root);
+        crate::test_host::upsert_synced_container_proto(
+            &phone.host,
+            &mut phone.state,
+            ROOT_ID,
+            "org-1",
+            None,
+            Some("Root"),
+            Some(NOW_ISO),
+        );
         let mut laptop = Install::enroll(&mut server, &keys);
         if removed {
             laptop.remove(&mut server, &keys, &phone.row().device_id);

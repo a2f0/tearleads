@@ -20,7 +20,6 @@ use crate::host_bridge::HostStoragePort;
 use crate::session_state::WasmEngineState;
 use crate::sync::intents::sync_intent_reconcile::tests::{parent_page, run_parent_crawl};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
 
 #[path = "tests_remote_purge_hidden.rs"]
@@ -66,11 +65,15 @@ fn an_unsent_document_goes_from_a_folder_in_a_folder_that_were_never_sent() {
     let [outer, inner] = ["b6", "b7"].map(|end| format!("20000000-0000-4000-8000-0000000000{end}"));
     let mut trash = LargeTrash::with(0, 0);
     for (folder, parent) in [(&outer, CHILD), (&inner, outer.as_str())] {
-        let input = json!({
-            "id": folder, "organizationId": ORG_ID, "parentId": parent, "displayName": "New",
-            "effectiveAccessLevel": "admin",
-        });
-        let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
+        crate::test_host::upsert_synced_container_proto(
+            &trash.host,
+            &mut trash.state,
+            folder,
+            ORG_ID,
+            Some(parent),
+            Some("New"),
+            None,
+        );
     }
     save_in(&trash.host, &mut trash.state, &inner, "c-unsent", None);
     let (data, ops) = trash.run_with(&Value::Null, None, None);
@@ -85,11 +88,15 @@ fn an_unsent_document_goes_from_a_folder_in_a_folder_that_were_never_sent() {
 fn a_folder_that_was_never_sent_stays_in_one_that_may_have_been_restored() {
     const INNER: &str = "20000000-0000-4000-8000-0000000000b8";
     let mut trash = LargeTrash::with(0, 0);
-    let input = json!({
-        "id": INNER, "organizationId": ORG_ID, "parentId": CHILD, "displayName": "New",
-        "effectiveAccessLevel": "admin",
-    });
-    let _ = call_ok(&trash.host, &mut trash.state, "upsertContainer", &input);
+    crate::test_host::upsert_synced_container_proto(
+        &trash.host,
+        &mut trash.state,
+        INNER,
+        ORG_ID,
+        Some(CHILD),
+        Some("New"),
+        None,
+    );
     save_in(&trash.host, &mut trash.state, INNER, "c-unsent", None);
     list_at_home(&trash.host, PARENT);
     let out = crate::test_host::expect_local_purge_ctr(

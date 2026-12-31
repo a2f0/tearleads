@@ -335,8 +335,8 @@ pub(crate) fn create_child_id_proto(
 }
 
 macro_rules! session_rpc {
-    ($fn_name:ident, $rpc:literal, $req:ty, $resp:ty) => {
-        pub(crate) fn $fn_name(
+    ($res_fn:ident, $ok_fn:ident, $rpc:literal, $req:ty, $resp:ty) => {
+        pub(crate) fn $res_fn(
             host: &dyn EngineHostCallbacks,
             state: &mut WasmEngineState,
             req: &$req,
@@ -344,17 +344,28 @@ macro_rules! session_rpc {
             let resp: $resp = rpc_res(host, state, SESS_SVC, $rpc, req)?;
             Ok(resp.snapshot.expect("session snapshot"))
         }
+
+        pub(crate) fn $ok_fn(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &$req,
+        ) -> pb::DocumentSessionSnapshot {
+            $res_fn(host, state, req)
+                .unwrap_or_else(|err| panic!(concat!($rpc, "({}) failed: {:?}"), req.local_id, err))
+        }
     };
 }
 
 session_rpc!(
     open_session_res_proto,
+    open_session_proto,
     "OpenDocumentSession",
     pb::OpenDocumentSessionRequest,
     pb::OpenDocumentSessionResponse
 );
 session_rpc!(
     apply_session_req_res_proto,
+    apply_session_req_proto,
     "ApplyDocumentSessionEdit",
     pb::ApplyDocumentSessionEditRequest,
     pb::ApplyDocumentSessionEditResponse
@@ -413,4 +424,78 @@ pub(crate) fn remove_attachments_edit(slot_ids: &[&str]) -> pb::document_session
     pb::document_session_edit::Edit::RemoveAttachments(pb::RemoveAttachmentsSessionEdit {
         slot_ids: slot_ids.iter().map(|s| (*s).to_owned()).collect(),
     })
+}
+
+pub(crate) fn relink_document_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::RelinkDocumentRequest,
+) -> Result<pb::RelinkDocumentResponse, ErrorResponse> {
+    rpc_res(host, state, DOC_SVC, "RelinkDocument", req)
+}
+
+pub(crate) fn relink_req(local_id: &str) -> pb::RelinkDocumentRequest {
+    pb::RelinkDocumentRequest {
+        local_id: Some(local_id.to_owned()),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn relink_links_req(
+    local_id: &str,
+    add: &[&str],
+    remove: &[&str],
+) -> pb::RelinkDocumentRequest {
+    let mut req = relink_req(local_id);
+    req.add_container_ids = add.iter().map(|s| (*s).to_owned()).collect();
+    req.remove_container_ids = remove.iter().map(|s| (*s).to_owned()).collect();
+    req
+}
+
+pub(crate) fn relink_move_req(local_id: &str, from: &str, to: &str) -> pb::RelinkDocumentRequest {
+    let mut req = relink_links_req(local_id, &[to], &[from]);
+    req.target_container_id = Some(to.to_owned());
+    req
+}
+
+pub(crate) fn relink_replace_req(
+    local_id: &str,
+    source: Option<&str>,
+    target: &str,
+) -> pb::RelinkDocumentRequest {
+    let mut req = relink_req(local_id);
+    req.source_container_id = source.map(str::to_owned);
+    req.target_container_id = Some(target.to_owned());
+    req.replace_linked_containers = true;
+    req
+}
+
+pub(crate) fn upsert_synced_ctr_req(
+    id: &str,
+    org_id: &str,
+    parent_id: Option<&str>,
+    display_name: Option<&str>,
+    server_created_at: Option<&str>,
+) -> pb::UpsertContainerRequest {
+    let mut req = pb::UpsertContainerRequest::default();
+    id.clone_into(&mut req.id);
+    org_id.clone_into(&mut req.organization_id);
+    req.parent_id = parent_id.map(str::to_owned);
+    req.display_name = display_name.map(str::to_owned);
+    req.effective_access_level = Some("admin".to_owned());
+    req.server_created_at = server_created_at.map(str::to_owned);
+    req
+}
+
+pub(crate) fn upsert_synced_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    id: &str,
+    org_id: &str,
+    parent_id: Option<&str>,
+    display_name: Option<&str>,
+    server_created_at: Option<&str>,
+) {
+    let req = upsert_synced_ctr_req(id, org_id, parent_id, display_name, server_created_at);
+    crate::test_host_proto::upsert_container_req_proto(host, state, &req);
 }

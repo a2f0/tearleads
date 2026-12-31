@@ -68,12 +68,13 @@ fn note_beside_a_trash() -> (NativeCallbackHost, WasmEngineState, LiveActor, Ser
 }
 
 fn move_to_trash(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let to_trash = json!({
-        "localId": LOCAL_ID, "targetContainerId": TRASH,
-        "addContainerIds": [TRASH], "removeContainerIds": [ROOT_ID],
-    });
-    let moved = call_ok(host, state, "relinkDocument", &to_trash);
-    assert_eq!(moved["changed"], true, "{moved}");
+    let moved = crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, TRASH),
+    )
+    .unwrap();
+    assert!(moved.changed, "{moved:?}");
 }
 
 /// Empties the Trash. Returns how many documents were deleted and kept, after checking

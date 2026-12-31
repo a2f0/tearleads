@@ -247,11 +247,13 @@ impl Device {
     }
 
     fn move_note(&mut self, from: &str, to: &str) {
-        let moved = json!({
-            "localId": NOTE, "sourceContainerId": from, "targetContainerId": to,
-            "replaceLinkedContainers": true,
-        });
-        assert_eq!(self.call("relinkDocument", &moved)["changed"], true);
+        let moved = crate::test_host::relink_document_proto(
+            &self.host,
+            &mut self.state,
+            &crate::test_host::relink_replace_req(NOTE, Some(from), to),
+        )
+        .unwrap();
+        assert!(moved.changed);
     }
 
     fn move_folder(&mut self) {

@@ -58,7 +58,7 @@ pub(crate) fn setup_warm_cache_move_f1_to_f2(
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F1, LocalIntentSyncStatus::Denied);
 
     let moved = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
-    assert_eq!(moved["intentEnqueued"], json!(true));
+    assert!(moved.intent_enqueued);
     (host, state, doc_fix, f2_fix)
 }
 
@@ -110,14 +110,11 @@ fn stale_cache_evicts_before_403_and_unreconciled_park_survives_noop_relink() {
     );
 
     // No-op relink to optimistic folder preserves unreconciled parked intent.
-    let noop = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2] }),
-    );
-    assert_eq!(noop["changed"], json!(false));
-    assert_eq!(noop["intentEnqueued"], json!(false));
+    let mut noop_req = crate::test_host::relink_links_req("doc-pl", &[MOVE_F2], &[]);
+    noop_req.target_container_id = Some(MOVE_F2.to_owned());
+    let noop = crate::test_host::relink_document_proto(&host, &mut state, &noop_req).unwrap();
+    assert!(!noop.changed);
+    assert!(!noop.intent_enqueued);
     assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
 }
 
@@ -127,7 +124,7 @@ fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
         &[(MOVE_F1, "F1"), (MOVE_F2, "F2"), (MOVE_F3, "F3")],
         MOVE_DOC_ID,
         MOVE_F1,
-        &json!({ "localId": "doc-pl", "targetContainerId": MOVE_F2, "addContainerIds": [MOVE_F2], "removeContainerIds": [MOVE_F1] }),
+        &crate::test_host::relink_move_req("doc-pl", MOVE_F1, MOVE_F2),
         MOVE_F2,
         "30000000-0000-4000-8000-000000000073",
     );
@@ -146,8 +143,8 @@ fn moving_back_pending_placement_wakes_owed_doc_revalidation() {
 
     // Take back F1 -> F2; one read settles it and wakes owed F3 revalidation.
     let back = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
-    assert_eq!(back["changed"], json!(true));
-    assert_eq!(back["intentEnqueued"], json!(true));
+    assert!(back.changed);
+    assert!(back.intent_enqueued);
 
     let read = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (head, _, url, _) = find_http_effect(&read).expect("doc head");

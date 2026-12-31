@@ -185,18 +185,14 @@ fn setup_misplaced_own_create(
     serde_json::Value,
 ) {
     let (host, mut state, actor, _) = setup_foreign_collision_engine();
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": birth_id,
-            "organizationId": ORG_ID,
-            "parentId": ROOT_ID,
-            "displayName": "Birth",
-            "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z"
-        }),
+        birth_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Birth"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     let doc_id = derive_stable_document_id(local_id);
     seed_local_doc(&host, &mut state, local_id, "Own copy in wrong folder");
@@ -329,21 +325,18 @@ fn moving_parked_foreign_create_into_real_birth_folder_unparks_and_adopts() {
     assert_parked_foreign_doc(&host, local_id);
 
     // No-op relink to the same folder keeps the refusal parked.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({ "localId": local_id, "targetContainerId": ROOT_ID, "replaceLinkedContainers": false }),
-    );
+    let mut noop_req = crate::test_host::relink_req(local_id);
+    noop_req.target_container_id = Some(ROOT_ID.to_owned());
+    let _ = crate::test_host::relink_document_proto(&host, &mut state, &noop_req).unwrap();
     assert_parked_foreign_doc(&host, local_id);
 
     // Moving the local copy into its real birth folder clears the refusal and adopts on retry.
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": local_id, "targetContainerId": birth_id, "replaceLinkedContainers": true }),
-    );
+        &crate::test_host::relink_replace_req(local_id, None, birth_id),
+    )
+    .unwrap();
     let before = state.sync.as_ref().unwrap().trust_epoch();
     let _ = drive_conflicted_doc_create(
         &host,
@@ -399,12 +392,12 @@ fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries
 
     // User moves the unsent document to its real birth folder while the 409
     // projection check for ROOT_ID is still in flight.
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": local_id, "targetContainerId": birth_id, "replaceLinkedContainers": true }),
-    );
+        &crate::test_host::relink_replace_req(local_id, None, birth_id),
+    )
+    .unwrap();
     let step4 = deliver_http_json(&host, &mut state, req3, 200, &own_birth_proj);
     {
         let mut storage = HostStoragePort::new(&host);
