@@ -13,7 +13,7 @@ use tearleads_client::repos::document_attribution::{
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::own_device_labels::list_own_device_labels;
-use tearleads_core::canonical::{StringMap, StringSet, compare_canonical_strings};
+use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::document::canonical_peer_owner_device_id;
 use tearleads_core::transparency::serialize_transparency_trust_manifest;
@@ -24,9 +24,7 @@ use tearleads_engine::editing::{
 use tearleads_engine::provenance::{
     verify_provenance_bundle_offline, verify_provenance_report_to_json,
 };
-use tearleads_engine::sync::document_attribution::{
-    read_attribution_baseline_spans, read_document_attribution_ledger,
-};
+use tearleads_engine::sync::document_attribution::read_document_attribution_ledger;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::peer_claim::format_own_device_label;
 use tearleads_proto::engine::v1::{
@@ -200,14 +198,12 @@ pub(crate) fn encode_verified_attribution_span_proto(
 }
 
 /// Maps unambiguous Loro peers to their verified signing identity using Rust's
-/// canonical [`writer_by_peer_id`] resolver, omitting any pre-v36 baseline
-/// peers whose unindexed pre-ledger counters make peer-only attribution unsafe.
+/// canonical [`writer_by_peer_id`] resolver.
 #[must_use]
 pub(crate) fn encode_peer_writers_proto(
     intervals: &[DocumentAttributionInterval],
-    baseline_peers: &[String],
 ) -> HashMap<String, PeerWriterAttribution> {
-    let mut peer_writers: HashMap<String, PeerWriterAttribution> = writer_by_peer_id(intervals)
+    writer_by_peer_id(intervals)
         .into_sorted_vec()
         .into_iter()
         .filter_map(|(peer_id, maybe_writer)| {
@@ -220,60 +216,12 @@ pub(crate) fn encode_peer_writers_proto(
                 },
             ))
         })
-        .collect();
-    for peer in baseline_peers {
-        let _ = peer_writers.remove(peer);
-    }
-    peer_writers
-}
-
-fn read_attribution_baseline_peers<H: EngineHostCallbacks>(
-    host: &H,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<Vec<String>, (&'static str, String)> {
-    let mut storage = HostStoragePort::new(host);
-    let baseline = read_attribution_baseline_spans(&mut storage, app_kind, local_id)
-        .map_err(|err| ("storage_error", err.to_string()))?;
-    let mut unique = StringSet::new();
-    for span in baseline {
-        if span.end_counter > span.start_counter && !span.peer_id.is_empty() {
-            unique.insert(span.peer_id);
-        }
-    }
-    let mut peers: Vec<String> = unique.into_iter().collect();
-    tearleads_core::canonical::sort_stable_by(&mut peers, |l, r| compare_canonical_strings(l, r));
-    Ok(peers)
-}
-
-/// Combined verified attribution spans and pre-v36 baseline peers read from
-/// SQLite for one document.
-pub(crate) struct RuntimeDocumentAttributionContext {
-    pub(crate) spans: Vec<VerifiedAttributionSpan>,
-    pub(crate) baseline_peers: Vec<String>,
-}
-
-/// Reads both the verified attribution spans and any pre-v36 baseline peers for
-/// `(app_kind, local_id)` so every peer-level attribution/blame surface omits
-/// pre-v36 baseline peers consistently.
-pub(crate) fn read_runtime_document_attribution_context<H: EngineHostCallbacks>(
-    host: &H,
-    state: &WasmEngineState,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<RuntimeDocumentAttributionContext, (&'static str, String)> {
-    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)?;
-    let baseline_peers = read_attribution_baseline_peers(host, app_kind, local_id)?;
-    Ok(RuntimeDocumentAttributionContext {
-        spans,
-        baseline_peers,
-    })
+        .collect()
 }
 
 pub(crate) struct DocumentSliceAttributionProto {
     pub(crate) spans: Vec<DocumentVerifiedAttributionSpan>,
     pub(crate) peer_writers: HashMap<String, PeerWriterAttribution>,
-    pub(crate) baseline_peers: Vec<String>,
 }
 
 pub(crate) fn read_document_slice_attribution_proto<H: EngineHostCallbacks>(
@@ -281,20 +229,18 @@ pub(crate) fn read_document_slice_attribution_proto<H: EngineHostCallbacks>(
     state: &WasmEngineState,
     local_id: &str,
 ) -> Result<DocumentSliceAttributionProto, EngineProtoError> {
-    let ctx = read_runtime_document_attribution_context(host, state, DOCUMENTS_APP_KIND, local_id)
+    let spans = read_runtime_document_attribution_spans(host, state, DOCUMENTS_APP_KIND, local_id)
         .map_err(EngineProtoError::from_cmd_err)?;
-    let intervals = spans_to_attribution_intervals(&ctx.spans);
-    let peer_writers = encode_peer_writers_proto(&intervals, &ctx.baseline_peers);
+    let intervals = spans_to_attribution_intervals(&spans);
+    let peer_writers = encode_peer_writers_proto(&intervals);
     let (own_user_id, device_labels) = load_own_device_label_map(host, state);
-    let proto_spans = ctx
-        .spans
+    let proto_spans = spans
         .into_iter()
         .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
         .collect();
     Ok(DocumentSliceAttributionProto {
         spans: proto_spans,
         peer_writers,
-        baseline_peers: ctx.baseline_peers,
     })
 }
 
@@ -305,9 +251,9 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
     let local_id = require_non_empty(&request.local_id, "localId")?;
     let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
         .unwrap_or(DOCUMENTS_APP_KIND);
-    let attr = read_runtime_document_attribution_context(ctx.host, ctx.state, app_kind, local_id)
+    let spans = read_runtime_document_attribution_spans(ctx.host, ctx.state, app_kind, local_id)
         .map_err(EngineProtoError::from_cmd_err)?;
-    let intervals = spans_to_attribution_intervals(&attr.spans);
+    let intervals = spans_to_attribution_intervals(&spans);
     let contributors = summarize_document_contributors(&intervals)
         .into_iter()
         .map(|c| DocumentBlameContributor {
@@ -316,10 +262,9 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
             op_count: c.op_count,
         })
         .collect();
-    let peer_writers = encode_peer_writers_proto(&intervals, &attr.baseline_peers);
+    let peer_writers = encode_peer_writers_proto(&intervals);
     let (own_user_id, device_labels) = load_own_device_label_map(ctx.host, ctx.state);
-    let proto_spans = attr
-        .spans
+    let proto_spans = spans
         .into_iter()
         .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
         .collect();

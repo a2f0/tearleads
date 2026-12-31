@@ -307,16 +307,13 @@ pub fn summarize_field_blame(
 ///
 /// `max_utf16_chars` is optional (`None` = unbounded). Counter-exact oplog
 /// resolution resolves every field and row cell by exact `(peer_id, counter)`,
-/// handling reused peers with multiple signers and mixed pre-/post-v36 histories
-/// without peer-level ambiguity. `baseline_peers` applies only to the defensive
-/// peer-only fallback if an entry has no oplog op.
+/// handling reused peers with multiple signers without peer-level ambiguity.
 ///
 /// # Errors
 /// Returns [`EditingError`] if oplog export or chunk cursor extraction fails.
 pub fn compute_document_blame_report(
     doc: &LoroDoc,
     segments: &[DocumentAttributionInterval],
-    baseline_peers: &[String],
     max_utf16_chars: Option<usize>,
 ) -> Result<DocumentBlameReport, EditingError> {
     let document_kind = read_document_kind(doc);
@@ -335,10 +332,7 @@ pub fn compute_document_blame_report(
     }
 
     let resolver = OpIdResolver::new(segments);
-    let mut by_peer = writer_by_peer_id(segments);
-    for peer in baseline_peers {
-        let _ = by_peer.insert(peer.clone(), None);
-    }
+    let by_peer = writer_by_peer_id(segments);
     let schema = export_oplog(doc)?;
     let winners = collect_map_winners(&schema);
 

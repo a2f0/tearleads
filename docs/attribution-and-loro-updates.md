@@ -22,9 +22,10 @@ ML-DSA-87 signed `PeerClaim` (`metadata["peerClaim:<peerId>"]`, domain
 Loro metadata before committing edits
 ([peer claim keying](../packages/core/crates/tearleads-core/src/keying/document/peer_claim.rs),
 [engine peer claims](../packages/core/crates/tearleads-engine/src/sync/documents/peer_claim.rs)).
-When no enrolled signing key is available (such as signed-out local drafts or
-pre-upgrade records), the writer falls back to deriving a peer ID from the
-device-local runtime seed, user ID, record ID, and optional salt
+When no enrolled signing key is available (such as signed-out local drafts or a
+newly created local folder's initial metadata update before the server assigns
+its `metadataDocumentId`), the writer derives a peer ID from the device-local
+runtime seed, user ID, record ID, and optional salt
 ([peer seed derivation](../packages/client-sdk/src/data/sync/crdtPeerSeed.ts),
 [peer ID hashing](../packages/loro/src/document.ts)). An exclusive Web Lock
 prevents two browser tabs from sharing a device seed; a second tab uses a
@@ -131,9 +132,9 @@ Each resolved span carries:
   verified `WriteHeader` uploader while edit-range details surface the claimed
   peer author alongside `authorityKind: "relayed"`.
 - `authorityKind: "direct"` for verified server-committed uploads on peers
-  without a verified `PeerClaim` (for example, pre-`PeerClaim` historical
-  updates, unsigned local drafts uploaded later, or a newly created local
-  folder's initial birth metadata update created before the server assigns its
+  without a verified `PeerClaim` (for example, unsigned signed-out local drafts
+  uploaded after sign-in, root-signed updates, or a newly created local folder's
+  initial birth metadata update created before the server assigns its
   `metadataDocumentId`).
 - `authorityKind: "local_uncommitted"` synthesized dynamically for unsynced
   edits authored under this signed-in device's own peer ID(s).
@@ -196,25 +197,21 @@ Each view reads Loro metadata at the granularity that container provides:
   ([oplog blame](../packages/core/crates/tearleads-engine/src/editing/blame_oplog.rs),
   [tombstone recovery](../packages/core/crates/tearleads-engine/src/editing/blame_tombstones.rs),
   [blame engine](../packages/core/crates/tearleads-engine/src/editing/blame.rs)),
-  disambiguating reused peers and mixed pre-/post-v36 histories per exact op
-  counter while matching live rows by `ContainerID` even across row
-  delete-and-recreate. The same oplog layer exposes chronological field history,
-  row history, deleted text regions (author and deleter), and deleted row
-  tombstones. For fast live row summaries, the Rust `document-session`
-  ViewModel slice also exposes peer-level `peerWriters`
+  disambiguating reused peers per exact op counter while matching live rows by
+  `ContainerID` even across row delete-and-recreate. The same oplog layer
+  exposes chronological field history, row history, deleted text regions (author
+  and deleter), and deleted row tombstones. For fast live row summaries, the
+  Rust `document-session` ViewModel slice also exposes peer-level `peerWriters`
   ([row storage](../packages/core/crates/tearleads-engine/src/editing/session_ops.rs),
   [row writers](../packages/app/src/stores/documents/useDocumentRowWriters.ts)):
   - **Proven**: every verified (or `local_uncommitted`) span for the peer names
     the same signing identity. The page shows that writer.
   - **Not known yet**: the Rust slice is still loading or lagging behind the
-    settled version, changes are still syncing to or from the server, or the
-    peer holds pre-v36 upgraded baseline operations (`attributionBaselinePeers`)
-    recorded before the local attribution ledger existed. The page shows only
-    the time.
+    settled version, or changes are still syncing to or from the server. The
+    page shows only the time.
   - **Not proven**: the local copy is synced with the server and its ledger was
-    read, and the peer is not a pre-v36 baseline peer, but the peer has no
-    verified spans or spans multiple signing identities. The page says that the
-    writer is not verified.
+    read, but the peer has no verified spans or spans multiple signing
+    identities. The page says that the writer is not verified.
 - **Document history stops**: `documents.openHistory` replays the durable local
   oplog as ordered stops, each carrying its `peerId`, counter range, and
   self-reported `committedAt`
@@ -236,10 +233,9 @@ writers when bounds are reached (see
 
 When attribution is incomplete, the UI distinguishes two cases:
 
-- **Unattributed**: signed-out local edits, pre-v36 upgraded baseline
-  operations before a full `verifyHistory` backfill, operations whose carrying
-  update was locally voided without a valid replacement, or map fields whose
-  peer spans conflicting signing identities.
+- **Unattributed**: signed-out local edits, operations whose carrying update was
+  locally voided without a valid replacement, or map fields whose peer spans
+  conflicting signing identities.
 - **Unavailable**: documents whose local attribution snapshot could not be read
   keep the rest of Document Info readable.
 
@@ -343,10 +339,10 @@ and `.tlproof` export as incompatible with deniable authoring by design.
   relayed operations, so blame, contributors, and history stops credit the
   verified `WriteHeader` uploader while surfacing the peer-claim holder
   separately.
-- **Legacy unclaimed peers (`"direct"`)**: for pre-`PeerClaim` historical
-  updates or drafts created without an enrolled signing key, attribution proves
-  only which authorized key uploaded the batch, not who typed every embedded
-  operation.
+- **Unclaimed peers (`"direct"`)**: for drafts created without an enrolled
+  signing key, initial local folder metadata before `metadataDocumentId`
+  assignment, or root-signed updates, attribution proves only which authorized
+  key uploaded the batch, not who typed every embedded operation.
 - **Does not detect server omission or trailing truncation**: offline
   `.tlproof` bundles require direct inclusion in a witness-cosigned checkpoint
   (closing log split views within the external C2SP Ed25519 witness quorum

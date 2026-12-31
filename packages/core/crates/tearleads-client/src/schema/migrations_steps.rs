@@ -1,5 +1,5 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
-//! through v40).
+//! through v41).
 //!
 //! Note: steps routed through `add_column_if_missing` and
 //! `drop_column_if_present` inspect `pragma_table_info` before issuing
@@ -19,7 +19,7 @@ use super::migrations_steps_late::{
     step_36_add_document_verified_attribution, step_37_add_transparency_log_pins,
     step_38_add_peer_claim_attribution_and_device_labels,
     step_39_drop_dormant_metadata_sweep_requests,
-    step_40_add_blob_and_container_verified_attribution,
+    step_40_add_blob_and_container_verified_attribution, step_41_drop_attribution_baseline_version,
 };
 
 const DIRECTORY_USERS_TABLE: &str = "organization_read_model_directory_users";
@@ -28,7 +28,7 @@ const CALENDAR_ITEMS_COLUMNS: &str = "local_id, item_key, category, title, all_d
     end_date, end_time, time_zone, location, notes, repeat, repeat_interval, \
     repeat_until, exdates, row_id";
 
-/// Runs one canonical migration step by version number (`2..=40`).
+/// Runs one canonical migration step by version number (`2..=41`).
 pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
     storage: &mut S,
     version: u32,
@@ -113,6 +113,7 @@ pub(super) fn apply_canonical_step<S: StoragePort + ?Sized>(
         38 => step_38_add_peer_claim_attribution_and_device_labels(storage),
         39 => step_39_drop_dormant_metadata_sweep_requests(storage),
         40 => step_40_add_blob_and_container_verified_attribution(storage),
+        41 => step_41_drop_attribution_baseline_version(storage),
         other => Err(SchemaError::UnknownMigrationVersion(other)),
     }
 }

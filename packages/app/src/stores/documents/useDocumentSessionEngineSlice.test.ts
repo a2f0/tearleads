@@ -7,7 +7,6 @@ const STORED: EngineSliceView<"document-session"> = {
   revision: 1,
   slice: "document-session",
   state: {
-    attributionBaselinePeers: [],
     attributionSpans: [],
     containerIds: ["c-1"],
     document: {

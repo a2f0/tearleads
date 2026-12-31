@@ -70,53 +70,42 @@ fn seed_doc_kind(
         .unwrap();
 }
 
-fn set_baseline(db: &mut NativeSqliteConnection, local_id: &str, vv: &str) {
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "document_sync_progress" SET attribution_baseline_version = ?2 WHERE app_kind = 'documents' AND local_id = ?1"#.to_owned(),
-            bindings: vec![SqlValue::Text(local_id.to_owned()), SqlValue::Text(vv.to_owned())],
-        })
-        .unwrap();
-}
-
 fn seed_doc(conn: &mut NativeSqliteConnection, local_id: &str, document_id: &str) {
     seed_doc_kind(conn, "documents", local_id, document_id);
 }
 
-fn seed_v35_synced_doc(conn: &mut NativeSqliteConnection) {
-    for stmt in [
-        r#"CREATE TABLE "documents" ("app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT, "committed_version" TEXT, "snapshot_end_version" TEXT NOT NULL, "updated_at" TEXT NOT NULL, PRIMARY KEY ("app_kind", "local_id"))"#,
-        r#"CREATE TABLE "document_sync_progress" ("app_kind" TEXT NOT NULL, "local_id" TEXT NOT NULL, "document_id" TEXT NOT NULL, "through_update_id" TEXT, "through_update_count" INTEGER, "through_version" TEXT, "judge" TEXT, "pull_judge" TEXT, "pull_sent_cursor" TEXT, "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0, "own_peer_ids" TEXT NOT NULL DEFAULT '', PRIMARY KEY ("app_kind", "local_id"))"#,
-        r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'pre-loc', 'pre-doc', 'vv-pre-v36', 'vv-pre-v36', '2026-04-10T00:00:00.000Z')"#,
-        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'pre-loc', 'pre-doc', 'u-pre', 'vv-pre-v36')"#,
-        r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'rebound-committed', 'doc-new', 'vv-new', 'vv-new', '2026-04-10T00:00:00.000Z')"#,
-        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'rebound-committed', 'doc-old', 'u-old', 'vv-old')"#,
-        r#"INSERT INTO "documents" (app_kind, local_id, document_id, committed_version, snapshot_end_version, updated_at) VALUES ('documents', 'rebound-empty', 'doc-new-2', NULL, '', '2026-04-10T00:00:00.000Z')"#,
-        r#"INSERT INTO "document_sync_progress" (app_kind, local_id, document_id, through_update_id, through_version) VALUES ('documents', 'rebound-empty', 'doc-old-2', 'u-old-2', 'vv-old-2')"#,
-    ] {
-        let _ = conn
-            .exec(&SqlQuery {
-                sql: stmt.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
-    }
+fn table_column_names(conn: &mut NativeSqliteConnection, table: &str) -> Vec<String> {
+    let cols = conn
+        .exec(&SqlQuery {
+            sql: format!("SELECT name FROM pragma_table_info('{table}')"),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    cols.rows
+        .into_iter()
+        .filter_map(|r| match r.columns.get("name") {
+            Some(SqlValue::Text(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
-#[test]
-fn migration_v35_to_v36_creates_document_verified_attribution_with_gate3_columns() {
+fn migrate_subset_then_latest(
+    start_version: u32,
+    before_upgrade: impl FnOnce(&mut NativeSqliteConnection),
+) -> NativeSqliteConnection {
     let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    let up_to_v35 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..34];
-    assert_eq!(up_to_v35.last().unwrap().version, 35);
-    let _ = migrate_local_schema_subset(&mut conn, up_to_v35, 1000, |_| Ok(())).unwrap();
-    seed_v35_synced_doc(&mut conn);
-
+    let subset_len = usize::try_from(start_version - 1).unwrap();
+    let prefix = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..subset_len];
+    assert_eq!(prefix.last().unwrap().version, start_version);
+    let _ = migrate_local_schema_subset(&mut conn, prefix, 1000, |_| Ok(())).unwrap();
+    before_upgrade(&mut conn);
     let state = migrate_local_schema(&mut conn, 2000).unwrap();
     assert_eq!(
         state,
         LocalSchemaState::Behind {
-            version: 35,
-            pending_versions: (36..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
+            version: start_version,
+            pending_versions: ((start_version + 1)..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
         }
     );
     assert_eq!(
@@ -125,42 +114,34 @@ fn migration_v35_to_v36_creates_document_verified_attribution_with_gate3_columns
             version: LOCAL_SCHEMA_LATEST_VERSION,
         }
     );
-    let progress = get_document_sync_progress(&mut conn, "documents", "pre-loc")
-        .unwrap()
-        .expect("pre-v36 progress row preserved");
-    assert_eq!(
-        progress.attribution_baseline_version.as_deref(),
-        Some("vv-pre-v36")
-    );
-    let rebound_committed = get_document_sync_progress(&mut conn, "documents", "rebound-committed")
-        .unwrap()
-        .expect("rebound committed doc recreated under new document_id");
-    assert_eq!(rebound_committed.document_id, "doc-new");
-    assert_eq!(rebound_committed.through_version, None);
-    assert_eq!(
-        rebound_committed.attribution_baseline_version.as_deref(),
-        Some("vv-new")
-    );
-    assert_eq!(
-        get_document_sync_progress(&mut conn, "documents", "rebound-empty").unwrap(),
-        None,
-        "stale mismatched progress row with no committed version must be deleted"
-    );
+    conn
+}
 
-    let cols = conn
-        .exec(&SqlQuery {
-            sql: "SELECT name FROM pragma_table_info('document_verified_attribution')".to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    let names: Vec<String> = cols
-        .rows
-        .into_iter()
-        .filter_map(|r| match r.columns.get("name") {
-            Some(SqlValue::Text(s)) => Some(s.clone()),
-            _ => None,
-        })
-        .collect();
+#[test]
+fn migration_v40_to_v41_drops_attribution_baseline_version() {
+    let mut conn = migrate_subset_then_latest(40, |db| {
+        let _ = db
+            .exec(&SqlQuery {
+                sql: r#"CREATE TABLE "document_sync_progress" (
+                    "app_kind" TEXT NOT NULL,
+                    "local_id" TEXT NOT NULL,
+                    "document_id" TEXT NOT NULL,
+                    "attribution_baseline_version" TEXT,
+                    PRIMARY KEY ("app_kind", "local_id")
+                )"#
+                .to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+    });
+    let names = table_column_names(&mut conn, "document_sync_progress");
+    assert!(!names.iter().any(|c| c == "attribution_baseline_version"));
+}
+
+#[test]
+fn migration_v35_to_latest_creates_document_verified_attribution_with_gate3_columns() {
+    let mut conn = migrate_subset_then_latest(35, |_| {});
+    let names = table_column_names(&mut conn, "document_verified_attribution");
     for required in [
         "app_kind",
         "local_id",
@@ -309,7 +290,6 @@ fn attribution_repo_cleans_up_on_progress_rebind_and_document_delete() {
         "rebinding document_sync_progress to doc-2 must clear doc-1 attribution rows"
     );
 
-    set_baseline(&mut db, "loc-1", "vv-old");
     let u2 = direct(
         "u-2",
         "bob",
@@ -320,13 +300,6 @@ fn attribution_repo_cleans_up_on_progress_rebind_and_document_delete() {
     assert_eq!(
         replace_document_verified_attribution(&mut db, "documents", "loc-1", &[u2]).unwrap(),
         1
-    );
-    assert_eq!(
-        get_document_sync_progress(&mut db, "documents", "loc-1")
-            .unwrap()
-            .unwrap()
-            .attribution_baseline_version,
-        None
     );
     assert!(delete_document_local_records(&mut db, "documents", "loc-1").unwrap());
     assert_eq!(
@@ -437,44 +410,4 @@ fn container_role_rebind_push_then_pull_preserves_pushed_attribution() {
     let surviving = list_document_verified_attribution(&mut db, META_KIND, "ctr-1").unwrap();
     assert_eq!(surviving.len(), 1);
     assert_eq!(surviving[0].update_id, "u-new-push");
-}
-
-#[test]
-fn rebinding_via_pulling_or_abandoned_clears_attribution_baseline() {
-    let mut db = open_db();
-    for (local_id, page_kind) in [
-        ("loc-pulling", PullPageKind::First),
-        ("loc-held", PullPageKind::Held),
-    ] {
-        seed_doc(&mut db, local_id, "doc-1");
-        record_committed_seed_progress(&mut db, "documents", local_id, "doc-1", "u-1", "vv1", "j1")
-            .unwrap();
-        set_baseline(&mut db, local_id, "vv-old");
-        seed_doc(&mut db, local_id, "doc-2");
-        let _ = record_document_sync_verdicts(
-            &mut db,
-            &DocumentSyncVerdictInput {
-                app_kind: "documents",
-                local_id,
-                document_id: "doc-2",
-                judge: "j1",
-                now_iso: "2026-04-10T00:01:00.000Z",
-                accepted_update_ids: &[],
-                voids: &[],
-                preemptions: &[],
-                pull_page: Some(&PullPagePosition {
-                    kind: page_kind,
-                    sent_cursor: None,
-                    through_update_count: 1,
-                    through_update_id: Some("u-doc2".to_owned()),
-                }),
-            },
-        )
-        .unwrap();
-        let progress = get_document_sync_progress(&mut db, "documents", local_id)
-            .unwrap()
-            .expect("progress row updated");
-        assert_eq!(progress.document_id, "doc-2");
-        assert_eq!(progress.attribution_baseline_version, None);
-    }
 }

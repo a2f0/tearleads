@@ -247,7 +247,6 @@ const SLICE_RESPONSE_MAPPERS: {
       revision,
       slice: "document-session",
       state: {
-        attributionBaselinePeers: [...v.attributionBaselinePeers],
         attributionSpans: v.attributionSpans.map(mapVerifiedAttributionSpan),
         containerIds: [...v.containerIds],
         document: v.document ? mapReadDocumentResponse(v.document) : null,

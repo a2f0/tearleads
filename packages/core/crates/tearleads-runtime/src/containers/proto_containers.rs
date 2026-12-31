@@ -44,7 +44,7 @@ use crate::containers::proto_containers_recovery::{
 };
 use crate::documents::proto_documents_attribution::{
     encode_verified_attribution_span_proto, load_own_device_label_map,
-    read_runtime_document_attribution_context, spans_to_attribution_intervals,
+    read_runtime_document_attribution_spans, spans_to_attribution_intervals,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_dispatch::{
@@ -335,14 +335,14 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             container_id,
         )
         .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
-        let meta_attr = read_runtime_document_attribution_context(
+        let meta_spans = read_runtime_document_attribution_spans(
             self.host,
             self.state,
             CONTAINER_METADATA_APP_KIND,
             container_id,
         )
         .map_err(EngineProtoError::from_cmd_err)?;
-        let intervals = spans_to_attribution_intervals(&meta_attr.spans);
+        let intervals = spans_to_attribution_intervals(&meta_spans);
         let metadata_contributors = summarize_document_contributors(&intervals)
             .into_iter()
             .map(|c| DocumentBlameContributor {
@@ -356,8 +356,7 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             .into_iter()
             .map(|rec| encode_access_event_attribution_proto(rec, &own_user_id, &device_labels))
             .collect();
-        let metadata_spans = meta_attr
-            .spans
+        let metadata_spans = meta_spans
             .into_iter()
             .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
             .collect();

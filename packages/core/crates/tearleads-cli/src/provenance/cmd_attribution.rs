@@ -12,14 +12,11 @@ use tearleads_client::repos::document_attribution::{
     LocalUncommittedAuthor, VerifiedAttributionSpan,
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
-use tearleads_core::canonical::StringSet;
 use tearleads_engine::editing::{
     CONTAINER_METADATA_APP_KIND, DocumentAttributionInterval, DocumentBlameReport,
     compute_document_blame_report, summarize_document_contributors,
 };
-use tearleads_engine::sync::document_attribution::{
-    read_attribution_baseline_spans, read_document_attribution_ledger,
-};
+use tearleads_engine::sync::document_attribution::read_document_attribution_ledger;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::keychain::KeychainBackend;
 
@@ -244,20 +241,10 @@ fn build_document_report<S: StoragePort + ?Sized>(
     .collect();
     let intervals = spans_to_intervals(&spans);
     let contributors = summarize_document_contributors(&intervals);
-    let baseline = read_attribution_baseline_spans(storage, DOCUMENTS_APP_KIND, local_id)?;
-    let mut baseline_set = StringSet::new();
-    for b in baseline {
-        if b.end_counter > b.start_counter && !b.peer_id.is_empty() {
-            baseline_set.insert(b.peer_id);
-        }
-    }
-    let baseline_peers: Vec<String> = baseline_set.into_iter().collect();
     let blame: Option<DocumentBlameReport> =
         reconstruct_document_from_storage(storage, DOCUMENTS_APP_KIND, local_id, 1)
             .ok()
-            .and_then(|recon| {
-                compute_document_blame_report(&recon.doc, &intervals, &baseline_peers, None).ok()
-            });
+            .and_then(|recon| compute_document_blame_report(&recon.doc, &intervals, None).ok());
     let link_events = match document_id {
         Some(doc_id) if !doc_id.is_empty() => list_container_verified_attribution(
             storage,

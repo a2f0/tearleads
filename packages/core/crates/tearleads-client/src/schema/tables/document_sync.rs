@@ -81,11 +81,6 @@ const DOCUMENT_PEER_PREEMPTIONS: TableDefinition = TableDefinition {
 /// - `own_peer_ids`: Canonical sorted comma-separated Loro `PeerID`s this device
 ///   has authored under for this document, retained across tail compaction and
 ///   seed/salt rotations so lost-ops reconciliation never drops prior local peers.
-/// - `attribution_baseline_version`: Optional pre-v36 committed Loro version
-///   vector captured when migrating an existing synced database to v36 so later
-///   updates cannot falsely steal credit for pre-ledger counters and pre-v36
-///   committed own-peer edits are not misclassified as `local_uncommitted`.
-///   Cleared once a complete verified rebuild replaces the ledger from genesis.
 const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
     name: "document_sync_progress",
     kind: TableKind::Table,
@@ -102,16 +97,10 @@ const DOCUMENT_SYNC_PROGRESS: TableDefinition = TableDefinition {
   "pull_sent_cursor" TEXT,
   "reconcile_lost_ops" INTEGER NOT NULL DEFAULT 0,
   "own_peer_ids" TEXT NOT NULL DEFAULT '',
-  "attribution_baseline_version" TEXT,
   PRIMARY KEY ("app_kind", "local_id")
 )"#,
     indexes: &[],
-    required_columns: &[
-        "through_update_count",
-        "reconcile_lost_ops",
-        "own_peer_ids",
-        "attribution_baseline_version",
-    ],
+    required_columns: &["through_update_count", "reconcile_lost_ops", "own_peer_ids"],
 };
 
 /// Served updates this device will never apply: their payload is not the

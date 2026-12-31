@@ -166,7 +166,7 @@ pub fn record_document_verified_attribution<S: StoragePort + ?Sized>(
 
 /// Atomically merges `incoming` attribution updates into
 /// `document_verified_attribution` while treating `pre_covered_spans` (such as
-/// a pre-v36 committed version vector baseline) as already covered.
+/// `documents.committed_version`) as already covered.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
@@ -283,8 +283,7 @@ fn apply_attribution_plan<S: StoragePort + ?Sized>(
 
 /// Atomically replaces all `document_verified_attribution` rows for
 /// `(app_kind, local_id)` from a fresh ordered stream of verified updates
-/// (used when replacing a damaged local history copy from a complete verified read)
-/// and clears any pre-v36 `attribution_baseline_version` marker.
+/// (used when replacing a damaged local history copy from a complete verified read).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -298,17 +297,6 @@ pub fn replace_document_verified_attribution<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "replace_doc_attribution", |tx| {
         let _ = delete_document_verified_attribution(tx, app_kind, local_id)?;
         apply_attribution_plan(tx, app_kind, local_id, &plan)?;
-        let _ = exec_sql(
-            tx,
-            r#"UPDATE "document_sync_progress"
-               SET attribution_baseline_version = NULL
-               WHERE app_kind = ?1 AND local_id = ?2
-                 AND attribution_baseline_version IS NOT NULL"#,
-            vec![
-                SqlValue::Text(app_kind.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
-        )?;
         Ok(plan.insert_rows.len())
     })
 }
@@ -406,8 +394,8 @@ pub fn overlay_local_uncommitted_spans(
 }
 
 /// Like [`overlay_local_uncommitted_spans`], while treating `committed_spans`
-/// (e.g. `documents.committed_version` and any pre-v36 baseline) as already
-/// committed so committed counters are never mislabeled `local_uncommitted`.
+/// (such as `documents.committed_version`) as already committed so committed
+/// counters are never mislabeled `local_uncommitted`.
 #[must_use]
 pub fn overlay_local_uncommitted_spans_with_baseline(
     persisted: &[VerifiedAttributionSpan],

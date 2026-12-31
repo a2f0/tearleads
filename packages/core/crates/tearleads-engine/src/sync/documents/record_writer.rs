@@ -1,6 +1,6 @@
 //! Per-document CRDT peer ID derivation and salt sampling (`documents.peer_salt`),
 //! using HKDF-SHA256 bound to the device's ML-DSA-87 signing public key when
-//! enrolled and falling back to legacy runtime-seed derivation otherwise.
+//! enrolled and deriving from the device-local runtime peer seed otherwise.
 
 use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::documents::get_document;
@@ -12,7 +12,7 @@ use super::document_write::random_uuid_v4;
 use super::peer_claim::{PeerIdDerivationInput, derive_peer_id_with_optional_key};
 use crate::sync::SyncError;
 
-/// Derives the legacy CRDT peer ID using the `recordPeerSeed` JSON array layout
+/// Derives a runtime-seed CRDT peer ID using the `recordPeerSeed` JSON array layout
 /// (`JSON.stringify([runtimeSeed, userId ?? "", localId, ...optionalPeerSalt])`).
 ///
 /// # Errors
@@ -90,7 +90,7 @@ pub struct RecordWriterScope<'a> {
     pub local_id: &'a str,
     /// Optional server document ID hint before the row exists.
     pub document_id_hint: Option<&'a str>,
-    /// Runtime peer seed for legacy seed derivation.
+    /// Runtime peer seed used when no enrolled signing key or server document scope is available.
     pub runtime_seed: &'a str,
     /// Authenticated user ID, if known.
     pub user_id: Option<&'a str>,
@@ -132,7 +132,7 @@ pub(crate) fn new_record_writer_for_signer(
     })
 }
 
-/// Returns the Loro peer ID under which this device edits a record (legacy seed path).
+/// Returns the Loro peer ID under which this device edits a record (runtime-seed path).
 ///
 /// # Errors
 /// Returns [`SyncError`] if the row cannot be read or there are no random bytes.

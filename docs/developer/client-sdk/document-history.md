@@ -219,7 +219,7 @@ During pagination it writes
 [read-window](../../glossary/sync.md#loro-read-window) rows — one a page, each
 removed before the next page is requested — and on a full clean history walk it
 atomically backfills local verified attribution spans in
-`document_verified_attribution` and clears any pre-v36 baseline marker. As with
+`document_verified_attribution`. As with
 every window, while one is open no other window of the same process counts a
 death. A process that dies while verifying leaves one such row: it counts toward
 no update, and the document's next sync pass removes it.

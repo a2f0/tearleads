@@ -47,7 +47,7 @@ fn migration_v39_to_v40_creates_blob_and_container_verified_attribution_tables()
         migrate_local_schema(&mut conn, 2000).unwrap(),
         LocalSchemaState::Behind {
             version: 39,
-            pending_versions: vec![40],
+            pending_versions: (40..=LOCAL_SCHEMA_LATEST_VERSION).collect(),
         }
     );
     assert_eq!(
