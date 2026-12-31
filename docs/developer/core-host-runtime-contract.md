@@ -147,9 +147,10 @@ that the host allocates with `tearleads_engine_alloc` (its length is read with
 `host_last_len`). Frames are binary, version `2`, and encoded by
 [`sql_codec.rs`](../../packages/core/crates/tearleads-engine-wasm/src/sql_codec.rs)
 and decoded by
-[`engineWasmCodec.ts`](../../packages/core/src/engineWasmCodec.ts) (and the
-reverse for responses). Integers are little-endian; `len` and `count` are
-`u32`; `text` is `u32 len` + strict UTF-8; `bytes` is `u32 len` + raw bytes.
+[`engineWasmCodec.ts`](../../packages/core/src/engine-wasm/engineWasmCodec.ts)
+(and the reverse for responses). Integers are little-endian; `len` and `count`
+are `u32`; `text` is `u32 len` + strict UTF-8; `bytes` is `u32 len` + raw
+bytes.
 
 | Frame | Layout |
 | --- | --- |
@@ -167,7 +168,7 @@ A `value` is a `u8` tag and its payload: `0` null, `1` integer (`i64`),
   count across it, so reads, `SAVEPOINT`, and `PRAGMA` report `0`.
 - A SQLite adapter that offers `execInto` writes a statement's result into the
   response frame while SQLite steps it
-  ([`engineWasmSqlResult.ts`](../../packages/core/src/engineWasmSqlResult.ts)),
+  ([`engineWasmSqlResult.ts`](../../packages/core/src/engine-wasm/engineWasmSqlResult.ts)),
   so a row is never a JavaScript array of strings on the way. The worker's
   `sqlite3.wasm` backend does so for the statements it caches: it copies
   blobs and ASCII text of up to 256 bytes out of the SQLite heap and decodes

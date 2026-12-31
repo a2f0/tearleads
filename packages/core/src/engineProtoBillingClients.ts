@@ -1,11 +1,11 @@
-import { toOptionalBigInt } from "./engineProtoBackupMethods";
+import { toOptionalBigInt } from "./engine-proto/engineProtoBackupMethods";
 import {
   buildCommonRootQueryFields,
   encodeOptionalEnum,
   encodeRequiredEnum,
-} from "./engineProtoRemoteMappers";
-import { requireProtoSyncStatus } from "./engineProtoSyncMappers";
-import type { EngineWasmSyncStatus } from "./engineWasmSyncTypes";
+} from "./engine-proto/engineProtoRemoteMappers";
+import { requireProtoSyncStatus } from "./engine-proto/engineProtoSyncMappers";
+import type { EngineWasmSyncStatus } from "./engine-wasm/engineWasmSyncTypes";
 import {
   type AsyncEngineBillingServiceClient,
   createAsyncEngineBillingServiceClient,

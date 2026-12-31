@@ -2,7 +2,7 @@ import {
   type EngineProtoClients,
   RealtimeState,
   SyncHttpMethod,
-} from "./engineProtoClients";
+} from "./engine-proto/engineProtoClients";
 import type {
   HostEffect,
   SendHttpEffect,

@@ -1,6 +1,6 @@
 //! Versioned little-endian binary frame primitives for the `host_sql_exec`
 //! and `host_blob_op` imports, mirrored byte for byte by
-//! `packages/core/src/engineWasmFrame.ts`.
+//! `packages/core/src/engine-wasm/engineWasmFrame.ts`.
 //!
 //! Every frame starts with [`HOST_FRAME_VERSION`]. Lengths and counts are
 //! `u32`, integers `i64`, reals IEEE-754 `f64`, all little-endian. Decoders

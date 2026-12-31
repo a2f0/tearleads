@@ -1,13 +1,13 @@
-import { createEngineProtoMethods } from "./engineProtoMethods";
-import type { EngineWasmHost } from "./engineSliceTypes";
-import { EngineWasmHostImpl } from "./engineWasmHostImpl";
-import type { CreateEngineWasmHostOptions } from "./engineWasmTypes";
+import type { EngineWasmHost } from "./engine/engineSliceTypes";
+import { createEngineProtoMethods } from "./engine-proto/engineProtoMethods";
+import { EngineWasmHostImpl } from "./engine-wasm/engineWasmHostImpl";
+import type { CreateEngineWasmHostOptions } from "./engine-wasm/engineWasmTypes";
 
 export type {
   AsyncEngineHost,
   AsyncEngineSliceMethods,
-} from "./engineAsyncMethods";
-export { createAsyncEngineHost } from "./engineAsyncMethods";
+} from "./engine/engineAsyncMethods";
+export { createAsyncEngineHost } from "./engine/engineAsyncMethods";
 export type {
   EngineCheckedDocumentFile,
   EngineContactSummary,
@@ -35,7 +35,7 @@ export type {
   EngineResolveDisplayIdentitiesInput,
   EngineResolveDisplayIdentitiesResult,
   EngineSecurityIncidentSummary,
-} from "./engineCommandTypes";
+} from "./engine/engineCommandTypes";
 export type {
   EngineDeletedRowTombstone,
   EngineDeletedTextRegion,
@@ -53,17 +53,17 @@ export type {
   EngineRowHistoryEntry,
   EngineVerifyProvenanceBundleInput,
   EngineVerifyProvenanceBundleResult,
-} from "./engineDocumentOplogTypes";
+} from "./engine/engineDocumentOplogTypes";
 export type {
   EngineItemSyncState,
   EngineListItemWindowInput,
   EngineListItemWindowResult,
   EngineWindowItem,
-} from "./engineItemWindow";
+} from "./engine/engineItemWindow";
 export {
   isEngineLocalIntentLane,
   isEngineLocalIntentStatus,
-} from "./engineLocalIntents";
+} from "./engine/engineLocalIntents";
 export type {
   EngineCancelContainerMoveResult,
   EngineContainerNodeResult,
@@ -95,7 +95,7 @@ export type {
   EngineSeedVerifyLocalInput,
   EngineSeedVerifyLocalResult,
   EngineSetContainerIconInput,
-} from "./engineMutationTypes";
+} from "./engine/engineMutationTypes";
 export type {
   EngineConfirmHeldPlaceInput,
   EngineConfirmHeldPlaceResult,
@@ -112,50 +112,7 @@ export type {
   EnginePendingWriteOperationStatus,
   EnginePendingWritesResult,
   EngineRefusedDocumentMove,
-} from "./enginePendingWritesTypes";
-export {
-  type AsyncEngineProtoClients,
-  AuthoredPrincipalMutationKind,
-  BlobInfoAttachmentKind,
-  BlobInfoSortDirection,
-  BlobInfoSortKey,
-  BlobThumbnailStatus,
-  ContainerSyncState,
-  createAsyncEngineProtoClients,
-  createEngineProtoClients,
-  DocumentSessionAction,
-  DocumentSessionCommitMode,
-  DocumentSessionWriteAccess,
-  type EngineProtoClients,
-  IdentityCheckStatus,
-  IdentityPinProvenance,
-  ListAllDocumentsSort,
-  OrgDeviceDocumentUsageCategory,
-  PendingDownloadObjectKind,
-  PendingDownloadReason,
-  QueryScopeKind,
-  RealtimeState,
-  RemoteWorkflowKind,
-  SearchItemKind,
-  SearchSortDirection,
-  SearchSortKey,
-  SyncHttpMethod,
-  SyncLifecycle,
-  TextSpliceEncoding,
-  UnreadablePolicyJournalReason,
-  VfsEntryKind,
-} from "./engineProtoClients";
-export type {
-  EngineLocalPolicyHistoryEntry,
-  EngineLocalPolicyHistoryGrantChange,
-  EngineLocalPolicyHistoryGroupChange,
-  EngineLocalPolicyHistoryGroupDetailsStatus,
-  EngineLocalPolicyHistoryMemberChange,
-  EngineLocalPolicyHistoryPage,
-  EngineLocalPolicyHistoryPageInput,
-  EngineLocalPolicyHistoryPrincipalType,
-} from "./engineProtoPolicyHistoryMappers";
-export { encodeSyncInstallCredentialsRequestProto } from "./engineProtoSyncMappers";
+} from "./engine/enginePendingWritesTypes";
 export type {
   EngineBlobsNeedingThumbnailsResult,
   EngineBlobThumbnailCandidate,
@@ -192,13 +149,13 @@ export type {
   EngineSearchDocumentsDetailedResult,
   EngineSearchResultItem,
   EngineSetIdentityAccountBindingInput,
-} from "./engineQueryTypes";
+} from "./engine/engineQueryTypes";
 export type {
   EngineRemoteGroupCommitBaseInput,
   EngineRemoteGroupCommitChange,
   EngineRemoteOrgWorkflowInput,
   EngineRemotePrincipalSignerInput,
-} from "./engineRemoteOrgWorkflowTypes";
+} from "./engine/engineRemoteOrgWorkflowTypes";
 export type {
   EngineRemoteAuthWorkflowInput,
   EngineRemoteContainerMutationAuthorInput,
@@ -207,11 +164,11 @@ export type {
   EngineRemoteDeviceDescriptorInput,
   EngineRemoteRootAdminInput,
   EngineRemoteTwoFactorInput,
-} from "./engineRemoteWorkflowTypes";
+} from "./engine/engineRemoteWorkflowTypes";
 export {
   decodeEngineSyncStatusProto,
   readRpcResponseSyncStatus,
-} from "./engineRpcSyncStatus";
+} from "./engine/engineRpcSyncStatus";
 export type {
   EngineApplyDocumentSessionEditInput,
   EngineCloseDocumentSessionOptions,
@@ -240,11 +197,11 @@ export type {
   EngineOpenDocumentSessionInput,
   EnginePeerWriterAttribution,
   EngineSessionMethods,
-} from "./engineSessionTypes";
+} from "./engine/engineSessionTypes";
 export type {
   DirtySliceSaveHints,
   EngineGetSliceSnapshotInput,
-} from "./engineSliceHelpers";
+} from "./engine/engineSliceHelpers";
 export {
   buildEngineSliceSnapshotInput,
   createEngineSliceMapTable,
@@ -256,7 +213,7 @@ export {
   indexEngineSliceRevisions,
   initialLoadingEngineSliceView,
   narrowEngineSliceSnapshot,
-} from "./engineSliceHelpers";
+} from "./engine/engineSliceHelpers";
 export type {
   EngineCalendarSliceParams,
   EngineCalendarSliceState,
@@ -286,78 +243,13 @@ export type {
   EngineSystemMonitorSliceParams,
   EngineSystemMonitorSliceState,
   EngineWasmHost,
-} from "./engineSliceTypes";
+} from "./engine/engineSliceTypes";
 export {
   CONTAINER_TREE_ENGINE_SLICE_ID,
   ENGINE_SLICE_IDS,
   isEngineSliceId,
   ORGANIZATION_ENGINE_SLICE_ID,
-} from "./engineSliceTypes";
-export type {
-  EngineWasmBlobStore,
-  EngineWasmSqliteDatabase,
-} from "./engineWasmCodec";
-export { isStorageFullError } from "./engineWasmCodec";
-export type { EngineWasmSqlResultSink } from "./engineWasmSqlResult";
-export type {
-  EngineWasmHostEvent,
-  EngineWasmHostState,
-  TearleadsEngineWasmExports,
-} from "./engineWasmState";
-export {
-  EngineWasmTrappedError,
-  INITIAL_ENGINE_WASM_HOST_STATE,
-  MAX_ENGINE_WASM_REQUEST_BYTES,
-  transitionEngineWasmHostState,
-} from "./engineWasmState";
-export type {
-  EngineWasmHostEffect,
-  EngineWasmLoroWindowPolicy,
-  EngineWasmOrganizationMembership,
-  EngineWasmPendingDocumentSync,
-  EngineWasmRealtimeState,
-  EngineWasmRefreshRootLaneOptions,
-  EngineWasmRemoteWorkflowKind,
-  EngineWasmSyncConfig,
-  EngineWasmSyncCredentialsInput,
-  EngineWasmSyncHttpHeader,
-  EngineWasmSyncHttpResponse,
-  EngineWasmSyncLifecycle,
-  EngineWasmSyncLoginWsTicket,
-  EngineWasmSyncLogoutOptions,
-  EngineWasmSyncLoroLifetimeConfig,
-  EngineWasmSyncMethods,
-  EngineWasmSyncSessionInput,
-  EngineWasmSyncStatus,
-  EngineWasmSyncWorkflowResult,
-} from "./engineWasmSyncTypes";
-export type {
-  CreateEngineWasmHostOptions,
-  EngineWasmAttachmentInput,
-  EngineWasmBackupExportCommonOptions,
-  EngineWasmBackupExportOptions,
-  EngineWasmBackupExportResult,
-  EngineWasmBackupInspectResult,
-  EngineWasmBackupRestoreOptions,
-  EngineWasmBackupRestoreResult,
-  EngineWasmBlobEncryption,
-  EngineWasmCalendarItem,
-  EngineWasmContainerInput,
-  EngineWasmContainerSummary,
-  EngineWasmContainerSyncState,
-  EngineWasmDocumentAvatar,
-  EngineWasmDocumentSummary,
-  EngineWasmMigrateResult,
-  EngineWasmReadDocumentResult,
-  EngineWasmSaveDocumentInput,
-  EngineWasmSaveDocumentResult,
-  EngineWasmVersionInfo,
-} from "./engineWasmTypes";
-export type {
-  EngineWasmWorkerHost,
-  EngineWasmWorkerSyncMethods,
-} from "./engineWasmWorkerHost";
-export { createEngineWasmWorkerHost } from "./engineWasmWorkerHost";
+} from "./engine/engineSliceTypes";
 export type {
   EngineAbandonPolicyJournalInput,
   EngineAuthoredPrincipalMutation,
@@ -398,7 +290,115 @@ export type {
   EngineSetContainerPrimaryDocumentInput,
   EngineSetContainerPrimaryDocumentResult,
   EngineWorkflowMethods,
-} from "./engineWorkflowTypes";
+} from "./engine/engineWorkflowTypes";
+export {
+  type AsyncEngineProtoClients,
+  AuthoredPrincipalMutationKind,
+  BlobInfoAttachmentKind,
+  BlobInfoSortDirection,
+  BlobInfoSortKey,
+  BlobThumbnailStatus,
+  ContainerSyncState,
+  createAsyncEngineProtoClients,
+  createEngineProtoClients,
+  DocumentSessionAction,
+  DocumentSessionCommitMode,
+  DocumentSessionWriteAccess,
+  type EngineProtoClients,
+  IdentityCheckStatus,
+  IdentityPinProvenance,
+  ListAllDocumentsSort,
+  OrgDeviceDocumentUsageCategory,
+  PendingDownloadObjectKind,
+  PendingDownloadReason,
+  QueryScopeKind,
+  RealtimeState,
+  RemoteWorkflowKind,
+  SearchItemKind,
+  SearchSortDirection,
+  SearchSortKey,
+  SyncHttpMethod,
+  SyncLifecycle,
+  TextSpliceEncoding,
+  UnreadablePolicyJournalReason,
+  VfsEntryKind,
+} from "./engine-proto/engineProtoClients";
+export type {
+  EngineLocalPolicyHistoryEntry,
+  EngineLocalPolicyHistoryGrantChange,
+  EngineLocalPolicyHistoryGroupChange,
+  EngineLocalPolicyHistoryGroupDetailsStatus,
+  EngineLocalPolicyHistoryMemberChange,
+  EngineLocalPolicyHistoryPage,
+  EngineLocalPolicyHistoryPageInput,
+  EngineLocalPolicyHistoryPrincipalType,
+} from "./engine-proto/engineProtoPolicyHistoryMappers";
+export { encodeSyncInstallCredentialsRequestProto } from "./engine-proto/engineProtoSyncMappers";
+export type {
+  EngineWasmBlobStore,
+  EngineWasmSqliteDatabase,
+} from "./engine-wasm/engineWasmCodec";
+export { isStorageFullError } from "./engine-wasm/engineWasmCodec";
+export type { EngineWasmSqlResultSink } from "./engine-wasm/engineWasmSqlResult";
+export type {
+  EngineWasmHostEvent,
+  EngineWasmHostState,
+  TearleadsEngineWasmExports,
+} from "./engine-wasm/engineWasmState";
+export {
+  EngineWasmTrappedError,
+  INITIAL_ENGINE_WASM_HOST_STATE,
+  MAX_ENGINE_WASM_REQUEST_BYTES,
+  transitionEngineWasmHostState,
+} from "./engine-wasm/engineWasmState";
+export type {
+  EngineWasmHostEffect,
+  EngineWasmLoroWindowPolicy,
+  EngineWasmOrganizationMembership,
+  EngineWasmPendingDocumentSync,
+  EngineWasmRealtimeState,
+  EngineWasmRefreshRootLaneOptions,
+  EngineWasmRemoteWorkflowKind,
+  EngineWasmSyncConfig,
+  EngineWasmSyncCredentialsInput,
+  EngineWasmSyncHttpHeader,
+  EngineWasmSyncHttpResponse,
+  EngineWasmSyncLifecycle,
+  EngineWasmSyncLoginWsTicket,
+  EngineWasmSyncLogoutOptions,
+  EngineWasmSyncLoroLifetimeConfig,
+  EngineWasmSyncMethods,
+  EngineWasmSyncSessionInput,
+  EngineWasmSyncStatus,
+  EngineWasmSyncWorkflowResult,
+} from "./engine-wasm/engineWasmSyncTypes";
+export type {
+  CreateEngineWasmHostOptions,
+  EngineWasmAttachmentInput,
+  EngineWasmBackupExportCommonOptions,
+  EngineWasmBackupExportOptions,
+  EngineWasmBackupExportResult,
+  EngineWasmBackupInspectResult,
+  EngineWasmBackupRestoreOptions,
+  EngineWasmBackupRestoreResult,
+  EngineWasmBlobEncryption,
+  EngineWasmCalendarItem,
+  EngineWasmContainerInput,
+  EngineWasmContainerSummary,
+  EngineWasmContainerSyncState,
+  EngineWasmDocumentAvatar,
+  EngineWasmDocumentSummary,
+  EngineWasmMigrateResult,
+  EngineWasmReadDocumentResult,
+  EngineWasmSaveDocumentInput,
+  EngineWasmSaveDocumentResult,
+  EngineWasmVersionInfo,
+} from "./engine-wasm/engineWasmTypes";
+export type {
+  EngineWasmWorkerHost,
+  EngineWasmWorkerSyncMethods,
+} from "./engine-wasm/engineWasmWorkerHost";
+export { createEngineWasmWorkerHost } from "./engine-wasm/engineWasmWorkerHost";
 export type {
   EngineBlobVerifiedAttributionEvent,
   EngineListBlobAttributionInput,

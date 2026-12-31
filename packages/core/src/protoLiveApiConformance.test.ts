@@ -2,7 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createEngineProtoClients, SyncLifecycle } from "./engineProtoClients";
+import {
+  createEngineProtoClients,
+  SyncLifecycle,
+} from "./engine-proto/engineProtoClients";
 import { IdentityPinProvenance } from "./generated/tearleads/engine/v1/org_pb";
 import { RemoteAuthWorkflowOperation } from "./generated/tearleads/engine/v1/remote_pb";
 import { RemoteOrgWorkflowOperation } from "./generated/tearleads/engine/v1/remote_types_pb";
