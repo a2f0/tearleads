@@ -11,6 +11,7 @@ use super::document_link_set::DocumentLinkSetOp;
 use super::document_link_set::submit::UpdatedDocProjectionInput;
 use super::document_link_set_helpers::carry_existing_doc_target_envelope;
 use super::document_stale_heal::is_content_key_bundle_stale;
+use super::document_stale_heal_parse::parse_stale_content_key_bundle;
 use super::document_stale_heal_seal::{
     SealHealedBundleSpec, extract_doc_org_id, seal_and_sign_healed_bundle, wrap_dek_for_targets,
 };
@@ -183,6 +184,7 @@ where
     if !must_rotate {
         return carry_link_set_bundle(rng, &spec);
     }
+    let parsed_bundle = parse_stale_content_key_bundle(spec.bundle)?;
     let prior_entries = recover_prior_document_deks(
         storage,
         client,
@@ -192,7 +194,7 @@ where
             spec.current_ck_epoch,
             spec.current_commitment,
         ),
-        spec.bundle,
+        &parsed_bundle,
         spec.collected_keks,
     )?;
     let prior_dek = prior_entries

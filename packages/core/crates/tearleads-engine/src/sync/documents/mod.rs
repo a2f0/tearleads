@@ -5,6 +5,7 @@ pub mod current_folder;
 pub(in crate::sync) mod document_access_parse;
 /// Local-first verified attribution ledger settlement and offline synthesis.
 pub mod document_attribution;
+pub(in crate::sync) mod document_heads_parse;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
 pub mod document_link_set;
 pub(in crate::sync) mod document_link_set_authority;
@@ -32,6 +33,7 @@ pub(in crate::sync) mod document_push_settle;
 pub(in crate::sync) mod document_queue_merge;
 /// Stale document content-key bundle heal and automatic ancestor KEK repair push coordination.
 pub(crate) mod document_stale_heal;
+pub(in crate::sync) mod document_stale_heal_parse;
 pub(in crate::sync) mod document_stale_heal_seal;
 pub(in crate::sync) mod document_stale_heal_support;
 pub(in crate::sync) mod document_sync_types;

@@ -16,6 +16,7 @@ use crate::sync::crawl::signed_places::{
     CachedDocPlaceCheck, outgoing_after_moves, waits_for_signed_place,
 };
 use crate::sync::documents::document_push::{SentUpdateMeta, rekey_sent_updates_after_conflict};
+use crate::sync::documents::document_stale_heal_parse::parse_dek_log_recovery;
 use crate::sync::documents::document_stale_heal_seal::StaleDekLogSpec;
 use crate::sync::documents::document_stale_heal_support::recover_prior_document_deks_from_log;
 use crate::sync::documents::document_write::random_uuid_v4;
@@ -151,17 +152,15 @@ impl DocumentSyncStepMachine {
             }
             SyncStepProgress::Done(log_epochs) => {
                 let proj = self.current_projection()?.clone();
-                let stale_bundle = proj.get("contentKeyBundle").ok_or_else(|| {
-                    SyncError::protocol("doc projection missing contentKeyBundle")
-                })?;
+                let log_in = parse_dek_log_recovery(&proj, &log_epochs)?;
                 let doc_id = DocumentId::new(&self.document_id);
                 let spec = StaleDekLogSpec::new(doc_id, state.stale_epoch, &state.stale_commitment);
                 let prior_entries = recover_prior_document_deks_from_log(
                     deps.crypto,
                     spec,
-                    stale_bundle,
+                    log_in.sealed_keyring.as_ref(),
                     state.direct_prior.clone(),
-                    &log_epochs,
+                    &log_in.parsed_epochs,
                     &state.collected_keks,
                 )?;
                 let (req, meta) = build_stale_heal_push_request(

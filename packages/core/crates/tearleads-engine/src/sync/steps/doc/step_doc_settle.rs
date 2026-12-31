@@ -10,6 +10,7 @@ use crate::sync::SyncError;
 use crate::sync::documents::document_push::DocumentPushOutcome;
 use crate::sync::documents::document_queue_merge::coalesce_queued_local_updates;
 use crate::sync::documents::document_stale_heal::is_content_key_bundle_stale;
+use crate::sync::documents::document_stale_heal_parse::parse_inline_dek_history;
 use crate::sync::documents::document_stale_heal_support::try_recover_inline_dek_history;
 use crate::sync::documents::document_sync_wire::DocumentSyncConflictKind;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
@@ -211,7 +212,7 @@ impl DocumentSyncStepMachine {
                 &self.document_id,
                 state.stale_epoch,
                 &state.stale_commitment,
-                stale_bundle,
+                parse_inline_dek_history(stale_bundle),
                 prior_dek,
             )?
         {

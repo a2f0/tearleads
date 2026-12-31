@@ -9,8 +9,10 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_stale_heal::ResolvedStaleHealMaterial;
-use crate::sync::documents::document_stale_heal_support::{
-    VerifiedDocWrapTarget, req_field, verified_link_set_manifest_hash, verified_targets,
+pub(crate) use crate::sync::documents::document_stale_heal_parse::extract_doc_org_id;
+pub(in crate::sync) use crate::sync::documents::document_stale_heal_parse::{
+    ParsedRefreshedFrontier, VerifiedDocWrapTarget, VerifiedTargetEntry,
+    build_authorizing_path_refs, collect_authorizing_manifest_hashes,
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
@@ -255,53 +257,6 @@ where
     )))
 }
 
-pub(in crate::sync) fn build_authorizing_path_refs(
-    doc_projection: &Value,
-) -> Result<Value, SyncError> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    let mut all_refs = Vec::with_capacity(paths.len());
-    for auth in paths {
-        let arr = auth
-            .get("path")
-            .and_then(Value::as_array)
-            .ok_or_else(|| SyncError::protocol("authorizing path missing path"))?;
-        let mut refs = Vec::with_capacity(arr.len());
-        for b in arr {
-            let cid = b
-                .get("state")
-                .and_then(|s| s.get("containerId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("auth path bundle missing containerId"))?;
-            let mh = req_field(b, "manifestHash", "auth path bundle")?;
-            refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
-        }
-        all_refs.push(Value::Array(refs));
-    }
-    Ok(Value::Array(all_refs))
-}
-
-pub(in crate::sync) fn collect_authorizing_manifest_hashes(
-    doc_projection: &Value,
-) -> Result<Vec<String>, SyncError> {
-    let mut set = StringSet::new();
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    for auth in paths {
-        if let Some(arr) = auth.get("path").and_then(Value::as_array) {
-            for b in arr {
-                let mh = req_field(b, "manifestHash", "auth path bundle")?;
-                let _ = set.insert(mh.to_owned());
-            }
-        }
-    }
-    Ok(set.into_iter().collect())
-}
-
 pub(in crate::sync) fn repair_and_refresh_document_projection<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -357,34 +312,24 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     )
 }
 
-pub(crate) fn extract_doc_org_id(doc_projection: &Value) -> Result<String, SyncError> {
-    doc_projection
-        .get("documentManifest")
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| SyncError::protocol("doc projection missing organizationId"))
-}
-
 pub(in crate::sync) fn build_refreshed_frontier(
     base_frontier: &DocumentPullFrontier,
-    doc_projection: &Value,
+    input: &ParsedRefreshedFrontier<'_>,
     content_key_epoch: u32,
 ) -> Result<DocumentPullFrontier, SyncError> {
-    let kek_targets = doc_projection
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
     let mut frontier = base_frontier.clone();
     frontier.content_key_epoch = content_key_epoch;
-    verified_link_set_manifest_hash(doc_projection, kek_targets)?
+    input
+        .link_set_manifest_hash
+        .as_str()
         .clone_into(&mut frontier.expected_link_set_manifest_hash);
-    frontier.expected_target_hash = verified_target_hash(doc_projection)?;
+    frontier.expected_target_hash = verified_target_hash(&input.verified_targets)?;
     Ok(frontier)
 }
 
 /// The hash of the folder keys that the document's key has to be wrapped for, as
 /// a write header signs it. The one in `documentKekTargets` is the server's word.
-fn verified_target_hash(doc_projection: &Value) -> Result<String, SyncError> {
-    compute_document_content_key_target_hash(&Value::Array(verified_targets(doc_projection)?))
+fn verified_target_hash(targets: &[VerifiedTargetEntry<'_>]) -> Result<String, SyncError> {
+    let json_targets = targets.iter().map(VerifiedTargetEntry::to_json).collect();
+    compute_document_content_key_target_hash(&Value::Array(json_targets))
 }

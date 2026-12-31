@@ -16,10 +16,10 @@ use crate::sync::documents::document_push::{
 use crate::sync::documents::document_stale_heal::{
     ResolvedStaleHealMaterial, StaleHealTarget, finish_stale_heal_with_prior_entries,
 };
-use crate::sync::documents::document_stale_heal_seal::{
-    build_authorizing_path_refs, build_refreshed_frontier, collect_authorizing_manifest_hashes,
-    extract_doc_org_id,
+use crate::sync::documents::document_stale_heal_parse::{
+    parse_push_projection, parse_stale_heal_wrap_plan,
 };
+use crate::sync::documents::document_stale_heal_seal::build_refreshed_frontier;
 use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, req_field, verified_link_set_manifest_hash,
 };
@@ -202,7 +202,7 @@ pub(in crate::sync) fn build_stale_heal_push_request<P: StepPorts>(
     let healed = finish_stale_heal_with_prior_entries(
         deps.crypto,
         deps.rng,
-        proj,
+        parse_stale_heal_wrap_plan(proj)?,
         &StaleHealTarget {
             document_id: DocumentId::new(document_id),
             organization_id: OrganizationId::new(&state.organization_id),
@@ -297,19 +297,17 @@ fn encrypt_and_build_push_request<P: StepPorts>(
         .and_then(read_bundle_commitment)
         .unwrap_or("")
         .to_owned();
-    let doc_org_id = extract_doc_org_id(proj)?;
-    let auth_refs = build_authorizing_path_refs(proj)?;
-    let dep_hashes = collect_authorizing_manifest_hashes(proj)?;
-    let push_frontier = build_refreshed_frontier(base_frontier, proj, epoch)?;
+    let push = parse_push_projection(proj)?;
+    let push_frontier = build_refreshed_frontier(base_frontier, &push.frontier_input, epoch)?;
     let author = deps.exec.author();
     let push_req = DocumentPushRequest {
         app_kind,
         local_id,
-        organization_id: &doc_org_id,
+        organization_id: &push.organization_id,
         frontier: &push_frontier,
         current_dek: dek,
-        authorizing_container_path_refs: &auth_refs,
-        dependency_manifest_hashes: &dep_hashes,
+        authorizing_container_path_refs: &push.auth_refs,
+        dependency_manifest_hashes: &push.dep_hashes,
         writer_user_id: &author.signer_user_id,
         writer_device_id: &author.signer_device_id,
         writer_public_key: &author.signer_public_key,
@@ -348,7 +346,7 @@ fn encrypt_and_build_push_request<P: StepPorts>(
         .map(|w| w.partial_start_version_vector.clone())
         .collect();
     let meta = PendingPushMeta {
-        organization_id: doc_org_id,
+        organization_id: push.organization_id,
         push_frontier,
         base_projection_epoch,
         base_projection_commitment,
