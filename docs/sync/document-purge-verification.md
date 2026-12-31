@@ -89,7 +89,7 @@ device knows the document, the deletion elsewhere is false
   each run that syncs, for the organizations it backs up. It does so before it
   asks which documents there are, so that a document that was taken back is
   already in the archive of the same run
-  ([`online_sync_false_deletions.rs`](../../packages/core/crates/tearleads-cli/src/online_sync_false_deletions.rs)).
+  ([`online_sync_false_deletions.rs`](../../packages/core/crates/tearleads-cli/src/sync/online_sync_false_deletions.rs)).
 - If the user founded it, the record and the head of the other organization go,
   the copy is no longer marked as deleted, and every folder of the true
   organization is listed once from its beginning, because a deletion leaves no
