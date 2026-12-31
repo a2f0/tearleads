@@ -39,14 +39,32 @@ function resolvePrecomputedContactsV2Slot(
 function shouldReadEngineEnrollment(input: {
   readonly apiBaseUrl: string | null | undefined;
   readonly engineClient: ReturnType<typeof useIdentityEngineClient>;
-  readonly hasIdentity: boolean;
+  readonly epoch1UserEncryptionSecretKey: Uint8Array | null;
+  readonly isAuthenticated: boolean;
+  readonly signingFingerprint: string | null | undefined;
+  readonly signingPrivateKey: Uint8Array | null;
   readonly userId: string | null | undefined;
 }): boolean {
-  return Boolean(
-    input.engineClient &&
-      input.apiBaseUrl &&
-      (input.userId || input.hasIdentity),
+  if (!input.engineClient || !input.apiBaseUrl) return false;
+  if (input.isAuthenticated && input.userId) return true;
+  // Seedless paired/recovered installs hold no root private key in JS, so the
+  // persisted engine enrollment is their sole source for Contacts v2 offline.
+  const hasSeedlessEngineIdentity = Boolean(
+    !input.signingPrivateKey &&
+      !input.epoch1UserEncryptionSecretKey &&
+      input.signingFingerprint,
   );
+  // Read persisted enrollment while signed out without a bound userId so
+  // offline/logged-out enrolled installs keep v2 Contacts, while avoiding a
+  // mid-registration (`!isAuthenticated && userId`) pre-read that would fire
+  // Contacts promotion before sign-in commits and realtime ack arrives.
+  const hasUnboundOfflineIdentity = Boolean(
+    !input.userId &&
+      (input.signingFingerprint ||
+        input.signingPrivateKey ||
+        input.epoch1UserEncryptionSecretKey),
+  );
+  return hasSeedlessEngineIdentity || hasUnboundOfflineIdentity;
 }
 
 export function UserSystemContainersProvider({ children }: PropsWithChildren) {
@@ -60,18 +78,13 @@ export function UserSystemContainersProvider({ children }: PropsWithChildren) {
     runtime.crypto.userEncryptionSecretKeys?.at(-1) ?? null;
   const signingPrivateKey =
     runtime.crypto.signingKeyPair?.signingPrivateKey ?? null;
-  // Read persisted engine enrollment whenever an identity is open (including
-  // seedless installs and logged-out enrolled installs) so the v2 Contacts
-  // slot stays active offline and across sign-out reloads.
-  const hasIdentity = Boolean(
-    runtime.crypto.signingFingerprint ||
-      signingPrivateKey ||
-      epoch1UserEncryptionSecretKey,
-  );
   const enrollmentEnabled = shouldReadEngineEnrollment({
     apiBaseUrl: hostConfig?.apiBaseUrl,
     engineClient,
-    hasIdentity,
+    epoch1UserEncryptionSecretKey,
+    isAuthenticated: runtime.auth.isAuthenticated,
+    signingFingerprint: runtime.crypto.signingFingerprint,
+    signingPrivateKey,
     userId: runtime.auth.userId,
   });
   const { enrollment, loaded: enrollmentLoaded } = useEngineDeviceEnrollment({
