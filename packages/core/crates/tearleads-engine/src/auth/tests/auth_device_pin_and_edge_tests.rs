@@ -11,14 +11,16 @@ use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, enroll_user_device,
     fetch_optional_verified_device_chain, self_pin_root_identity,
 };
 use crate::auth::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DevicePublicKeys, DeviceStateSigner,
     PreviousChainContext, author_user_device_state, generate_user_device_keys,
 };
-use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
+use crate::auth::device_management::{
+    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
+};
 use crate::auth::device_pairing::{
     DevicePairingPollOutcome, InitiatorPairingState, poll_device_pairing, start_device_pairing,
 };
@@ -390,12 +392,14 @@ fn device_removal_preserves_pending_org_rotation_marker_on_non_conflict_failure(
     let _ = http.inner.seed_genesis_for_db(
         &mut db1,
         ORIGIN,
-        uid,
-        &root,
         &mut rng,
-        Some("D1"),
-        None,
-        NOW,
+        &EnrollUserDeviceInput {
+            user_id: uid,
+            root_keys: &root,
+            label: Some("D1"),
+            descriptor: None,
+            now_iso: NOW,
+        },
     );
     let dev2_id = {
         let mut c2 = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
@@ -405,11 +409,13 @@ fn device_removal_preserves_pending_org_rotation_marker_on_non_conflict_failure(
             &mut c2,
             &PureRustBulkCrypto,
             &mut rng,
-            uid,
-            &root,
-            Some("D2"),
-            None,
-            NOW,
+            &EnrollUserDeviceInput {
+                user_id: uid,
+                root_keys: &root,
+                label: Some("D2"),
+                descriptor: None,
+                now_iso: NOW,
+            },
         )
         .unwrap()
         {
@@ -426,12 +432,14 @@ fn device_removal_preserves_pending_org_rotation_marker_on_non_conflict_failure(
         &mut c1,
         &PureRustBulkCrypto,
         &mut rng,
-        uid,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        DeviceMutationActor::Root(&root),
-        &dev2_id,
-        NOW,
+        &RemoveUserDeviceInput {
+            user_id: uid,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: DeviceMutationActor::Root(&root),
+            target_device_id: &dev2_id,
+            now_iso: NOW,
+        },
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 500));

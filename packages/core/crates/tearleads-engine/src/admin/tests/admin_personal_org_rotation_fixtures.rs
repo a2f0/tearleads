@@ -407,11 +407,13 @@ pub(crate) fn enroll_dev4(
         &mut dev4_client,
         &PureRustBulkCrypto,
         rng,
-        ALICE,
-        root,
-        Some("dev4"),
-        None,
-        NOW_ISO,
+        &crate::auth::device_enrollment::EnrollUserDeviceInput {
+            user_id: ALICE,
+            root_keys: root,
+            label: Some("dev4"),
+            descriptor: None,
+            now_iso: NOW_ISO,
+        },
     )
     .unwrap() else {
         panic!("expected dev4 enrolled");

@@ -25,7 +25,8 @@ use crate::crdt::document_shape::{
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan, signer_keys_for};
 use crate::test_support::{
-    AttachmentTestFixture, TestRng, build_signed_attachment_summary_json, seed_document_stub,
+    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
+    seed_document_stub,
 };
 
 use super::{
@@ -349,7 +350,11 @@ fn attachment_hydration_refuses_unvouched_binding_signer_without_pinning() {
     )
     .unwrap();
     let mut bogus = build_signed_attachment_summary_json(
-        &fx, &mut rng, blob_id, "bind-1", "doc-hyd", "slot-1", &doc_mh, &ctr_mh, &ck, &plan,
+        &fx,
+        &mut rng,
+        AttachmentBindingIds::new(blob_id, "bind-1", "doc-hyd", "slot-1"),
+        (&doc_mh, &ctr_mh),
+        (&ck, &plan),
     )["attachments"][0]
         .clone();
     bogus["writeHeader"]["writerUserId"] = json!(dana.id());

@@ -458,6 +458,40 @@ pub(crate) fn make_ctx<'a>(
     }
 }
 
+pub(crate) struct ContainerTestEnv<'a, R = TestRng> {
+    pub(crate) db: &'a mut tearleads_sqlite::NativeSqliteConnection,
+    pub(crate) rng: &'a mut R,
+    pub(crate) held: &'a mut crate::sync::projections_wire::HeldProjectionCitations,
+    pub(crate) clock: &'a FixedClock,
+}
+
+impl<'a, R> ContainerTestEnv<'a, R> {
+    pub(crate) fn new(
+        db: &'a mut tearleads_sqlite::NativeSqliteConnection,
+        rng: &'a mut R,
+        held: &'a mut crate::sync::projections_wire::HeldProjectionCitations,
+        clock: &'a FixedClock,
+    ) -> Self {
+        Self {
+            db,
+            rng,
+            held,
+            clock,
+        }
+    }
+
+    pub(crate) fn parts(
+        self,
+    ) -> (
+        &'a mut tearleads_sqlite::NativeSqliteConnection,
+        &'a mut R,
+        &'a mut crate::sync::projections_wire::HeldProjectionCitations,
+        &'a FixedClock,
+    ) {
+        (self.db, self.rng, self.held, self.clock)
+    }
+}
+
 pub(crate) fn status_resp(status: u16, body: &Value) -> HttpResponse {
     HttpResponse {
         status,

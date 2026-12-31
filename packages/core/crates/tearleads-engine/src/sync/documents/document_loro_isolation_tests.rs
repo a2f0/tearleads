@@ -35,8 +35,8 @@ use crate::sync::document_sync_wire::{
 };
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::tests::sync_document_voids_tests::{
-    build_encrypted_wire_update, make_apply_input, make_doc_auths, make_single_dek,
-    make_valid_note_update_bytes, make_writer_keys,
+    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
+    make_single_dek, make_valid_note_update_bytes, make_writer_keys,
 };
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
@@ -274,14 +274,10 @@ impl PullCtx {
     fn enc(&mut self, id: &str, bytes: &[u8]) -> DocumentSyncUpdateWire {
         build_encrypted_wire_update(
             &mut self.rng,
-            DOC_ID,
-            ORG_ID,
-            id,
-            1,
+            WireUpdateTarget::new(DOC_ID, ORG_ID, id, 1),
             &self.dek,
             bytes,
-            &self.pub_k,
-            &self.priv_k,
+            (&self.pub_k, &self.priv_k),
             false,
         )
     }

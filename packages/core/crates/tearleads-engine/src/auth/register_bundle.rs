@@ -239,24 +239,6 @@ pub(super) struct FoundingOrgSpec<'a, 's> {
     pub(super) commit_ts_secs: i64,
 }
 
-impl<'a, 's> FoundingOrgSpec<'a, 's> {
-    pub(super) const fn new(
-        containers: (&'a str, &'a str),
-        profiles: (Option<&'a str>, Option<&'a str>),
-        system_containers: &'s [ProvisionedSystemContainerSpec],
-        commit_ts_secs: i64,
-    ) -> Self {
-        Self {
-            root_container_id: containers.0,
-            org_metadata_container_id: containers.1,
-            organization_profile_name: profiles.0,
-            roster_profile_nickname: profiles.1,
-            system_containers,
-            commit_ts_secs,
-        }
-    }
-}
-
 pub(super) fn build_founding_organization_bundle<'s, C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     rng: &mut dyn RngPort,

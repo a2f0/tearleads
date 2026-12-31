@@ -22,7 +22,7 @@ use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, SplitMixRng, authed_mock_client, make_root_plan, status_resp,
 };
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
-use crate::test_support::{AttachmentPlace, FixedClock, TestRng};
+use crate::test_support::{AttachmentBindingIds, AttachmentPlace, FixedClock, TestRng};
 
 use super::{
     BINDING, BLOB, BYTES, KEY, ORIGIN, attached_by, case, keys_for, manifest_hash, public_key,
@@ -259,14 +259,9 @@ fn listing_with_extra(
     }
     .listing(
         &mut TestRng(seed),
-        BLOB,
-        BINDING,
-        DOCUMENT,
-        "slot-1",
-        doc_mh,
-        folder.manifest_hash,
-        &KEY,
-        &plan,
+        AttachmentBindingIds::new(BLOB, BINDING, DOCUMENT, "slot-1"),
+        (doc_mh, folder.manifest_hash),
+        (&KEY, &plan),
     );
     (listed, file)
 }

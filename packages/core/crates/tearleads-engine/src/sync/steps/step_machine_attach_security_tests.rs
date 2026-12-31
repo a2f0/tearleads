@@ -32,7 +32,7 @@ use crate::crdt::document_shape::{
 };
 use crate::crdt::{create_document_with_peer_id, encode_base64, export_updates_since};
 use crate::test_support::{
-    AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
+    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
     make_bind_ack_from_request, raw_resp, seed_document_stub, staged_pending_attachment,
 };
 
@@ -220,20 +220,15 @@ fn step_attach_bind_rejects_grant_etag_ack_and_forged_adoption() {
     let mut bad_ack =
         make_bind_ack_from_request(&Value::Object(prepared.base_body.clone()), blob_id);
     bad_ack["eventHash"] = Value::String("f".repeat(64));
+    let mut active = upload_in_progress(pending, payload, plan, access);
+    active.binding_id = Some(bind_id.to_owned());
     let forged_summary = build_signed_attachment_summary_json(
         &other_fx,
         &mut rng,
-        blob_id,
-        bind_id,
-        "doc-1",
-        "slot-1",
-        &doc_mh,
-        &ctr_mh,
-        &content_key,
-        &plan,
+        AttachmentBindingIds::new(blob_id, bind_id, "doc-1", "slot-1"),
+        (&doc_mh, &ctr_mh),
+        (&content_key, &active.plan),
     );
-    let mut active = upload_in_progress(pending, payload, plan, access);
-    active.binding_id = Some(bind_id.to_owned());
 
     let mut deps = sec_deps(&mut exec, &mut db, Some(&mut blobs), &mut rng, &mut held);
 
@@ -402,7 +397,11 @@ fn step_attach_hydrate_skips_oversized_slot_and_protects_held_intent_mismatch() 
             .encrypt_transport_part(&PureRustBulkCrypto, &SliceBlobSource(pt), 0)
             .unwrap();
         let sum = build_signed_attachment_summary_json(
-            &fx, rng, bid, bind_id, "doc-hyd", slot_id, &doc_mh, &ctr_mh, &ck, &plan,
+            &fx,
+            rng,
+            AttachmentBindingIds::new(bid, bind_id, "doc-hyd", slot_id),
+            (&doc_mh, &ctr_mh),
+            (&ck, &plan),
         );
         (sum["attachments"][0].clone(), plan, ct)
     };

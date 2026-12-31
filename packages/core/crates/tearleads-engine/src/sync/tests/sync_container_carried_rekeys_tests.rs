@@ -6,8 +6,8 @@ use tearleads_core::canonical::StringMap;
 
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    ContainerTestEnv, DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client,
+    make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_bundle;
 use super::sync_transport_tests::json_resp;
@@ -121,15 +121,14 @@ fn carried_descendant_rekeys_on_409_and_cap_enforcement() {
     }
 
     verify_carried_rekey_guards(
-        &mut db,
+        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
         &mut client,
-        &mut rng,
-        &mut held,
-        &clock,
         &alice,
-        &root.writer_projection,
-        &mid.writer_projection,
-        &leaf.writer_projection,
+        [
+            &root.writer_projection,
+            &mid.writer_projection,
+            &leaf.writer_projection,
+        ],
         &ctx,
         &known_keks,
     );
@@ -185,20 +184,15 @@ fn build_three_level_children(
     (mid, leaf)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    env: ContainerTestEnv<'_>,
     client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
     alice: &UserActor,
-    root_proj: &Value,
-    mid_proj: &Value,
-    leaf_proj: &Value,
+    [root_proj, mid_proj, leaf_proj]: [&Value; 3],
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) {
+    let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
     // Cap enforcement: MAX_STAGED_CARRIED_REKEYS + 1 -> ContainerCarriedRekeyLimit!
     let primary_plan = build_container_rekey_plan(

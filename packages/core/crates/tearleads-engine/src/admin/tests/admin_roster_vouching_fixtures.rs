@@ -28,9 +28,11 @@ use crate::admin::roster_vouching::{
     RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_recipient,
 };
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
 };
-use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
+use crate::auth::device_management::{
+    DeviceMutationActor, RotateUserDeviceKeyEpochInput, rotate_user_device_key_epoch,
+};
 use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -140,12 +142,14 @@ impl RosterUser {
         } = chain_http.seed_genesis_for_db(
             &mut db,
             ORIGIN,
-            user_id,
-            &root,
             rng,
-            Some("dev"),
-            None,
-            NOW_ISO,
+            &EnrollUserDeviceInput {
+                user_id,
+                root_keys: &root,
+                label: Some("dev"),
+                descriptor: None,
+                now_iso: NOW_ISO,
+            },
         )
         else {
             panic!("expected enrolled outcome");
@@ -158,11 +162,13 @@ impl RosterUser {
                 &mut client,
                 &PureRustBulkCrypto,
                 rng,
-                user_id,
-                &root.signing_public_key,
-                &root.recovery_public_key,
-                DeviceMutationActor::Root(&root),
-                NOW_ISO,
+                &RotateUserDeviceKeyEpochInput {
+                    user_id,
+                    root_signing_public_key: &root.signing_public_key,
+                    root_recovery_public_key: &root.recovery_public_key,
+                    actor: DeviceMutationActor::Root(&root),
+                    now_iso: NOW_ISO,
+                },
             )
             .unwrap();
             chain_state_hash = rotated.state_hash;
@@ -211,11 +217,13 @@ impl RosterUser {
             &mut client,
             &PureRustBulkCrypto,
             rng,
-            self.user_id,
-            &self.root.signing_public_key,
-            &self.root.recovery_public_key,
-            DeviceMutationActor::device(&keys, None),
-            NOW_ISO,
+            &RotateUserDeviceKeyEpochInput {
+                user_id: self.user_id,
+                root_signing_public_key: &self.root.signing_public_key,
+                root_recovery_public_key: &self.root.recovery_public_key,
+                actor: DeviceMutationActor::device(&keys, None),
+                now_iso: NOW_ISO,
+            },
         )
         .unwrap();
         self.device_links.clone_from(&device.chain.links);

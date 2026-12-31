@@ -38,17 +38,36 @@ use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(crate) struct WireUpdateTarget<'a> {
+    pub(crate) doc_id: &'a str,
+    pub(crate) org_id: &'a str,
+    pub(crate) update_id: &'a str,
+    pub(crate) epoch: u32,
+}
+
+impl<'a> WireUpdateTarget<'a> {
+    pub(crate) const fn new(
+        doc_id: &'a str,
+        org_id: &'a str,
+        update_id: &'a str,
+        epoch: u32,
+    ) -> Self {
+        Self {
+            doc_id,
+            org_id,
+            update_id,
+            epoch,
+        }
+    }
+}
+
 pub(crate) fn build_encrypted_wire_update(
     rng: &mut TestRng,
-    doc_id: &str,
-    org_id: &str,
-    update_id: &str,
-    epoch: u32,
+    target: WireUpdateTarget<'_>,
     dek: &[u8; 32],
     plaintext: &[u8],
-    writer_pub: &[u8],
-    writer_priv: &[u8],
+    (writer_pub, writer_priv): (&[u8], &[u8]),
     tamper_ciphertext: bool,
 ) -> DocumentSyncUpdateWire {
     let crypto = PureRustBulkCrypto;
@@ -65,10 +84,10 @@ pub(crate) fn build_encrypted_wire_update(
         })
         .unwrap_or_default();
     let meta = DocumentUpdateRecordMeta {
-        organization_id: org_id,
-        document_id: doc_id,
-        content_key_epoch: epoch,
-        update_id,
+        organization_id: target.org_id,
+        document_id: target.doc_id,
+        content_key_epoch: target.epoch,
+        update_id: target.update_id,
         partial_start_vv: &start_vv,
         partial_end_vv: &end_vv,
         dependency_vv: &dep_vv,
@@ -86,13 +105,13 @@ pub(crate) fn build_encrypted_wire_update(
     let signed = sign_write_header(
         rng,
         &WriteHeaderSignInput {
-            organization_id: org_id,
+            organization_id: target.org_id,
             object_kind: "document",
-            object_id: doc_id,
+            object_id: target.doc_id,
             access_manifest_hash: &manifest_hash,
-            content_key_epoch: epoch,
+            content_key_epoch: target.epoch,
             target_hash: &target_hash,
-            content_record_id: update_id,
+            content_record_id: target.update_id,
             nonce_domain_hash: &env.nonce_domain_hash,
             metadata_hash: &env.metadata_hash,
             ciphertext_hash: &env.ciphertext_hash,
@@ -106,9 +125,9 @@ pub(crate) fn build_encrypted_wire_update(
     )
     .unwrap();
     DocumentSyncUpdateWire {
-        id: update_id.to_owned(),
-        document_id: doc_id.to_owned(),
-        access_epoch: epoch,
+        id: target.update_id.to_owned(),
+        document_id: target.doc_id.to_owned(),
+        access_epoch: target.epoch,
         author_fingerprint: hex_lower(&sha256_bytes(writer_pub)),
         created_at: "2026-04-01T00:00:00.000Z".to_owned(),
         dependency_version_vector: dep_vv,
@@ -194,26 +213,18 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
 
     let u_bad_ct = build_encrypted_wire_update(
         &mut rng,
-        "doc-v",
-        "org-1",
-        "44444444-4444-4444-8444-444444444444",
-        1,
+        WireUpdateTarget::new("doc-v", "org-1", "44444444-4444-4444-8444-444444444444", 1),
         &real_dek,
         &valid_bytes,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         true,
     );
     let u_good = build_encrypted_wire_update(
         &mut rng,
-        "doc-v",
-        "org-1",
-        "55555555-5555-4555-8555-555555555555",
-        1,
+        WireUpdateTarget::new("doc-v", "org-1", "55555555-5555-4555-8555-555555555555", 1),
         &real_dek,
         &valid_bytes,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         false,
     );
     let resp = DocumentSyncResponseWire {
@@ -327,38 +338,26 @@ fn build_budget_test_page(
     let before_bytes = export_updates_since(&d_before, None).unwrap();
     let u_before = build_encrypted_wire_update(
         rng,
-        "doc-b",
-        "org-1",
-        "55555555-5555-4555-8555-555555555555",
-        1,
+        WireUpdateTarget::new("doc-b", "org-1", "55555555-5555-4555-8555-555555555555", 1),
         real_dek,
         &before_bytes,
-        pub_k,
-        priv_k,
+        (pub_k, priv_k),
         false,
     );
     let u_bad_loro = build_encrypted_wire_update(
         rng,
-        "doc-b",
-        "org-1",
-        "66666666-6666-4666-8666-666666666666",
-        1,
+        WireUpdateTarget::new("doc-b", "org-1", "66666666-6666-4666-8666-666666666666", 1),
         real_dek,
         &reused_delta,
-        pub_k,
-        priv_k,
+        (pub_k, priv_k),
         false,
     );
     let u_after_bad = build_encrypted_wire_update(
         rng,
-        "doc-b",
-        "org-1",
-        "77777777-7777-4777-8777-777777777777",
-        1,
+        WireUpdateTarget::new("doc-b", "org-1", "77777777-7777-4777-8777-777777777777", 1),
         real_dek,
         &valid_bytes,
-        pub_k,
-        priv_k,
+        (pub_k, priv_k),
         false,
     );
     let resp = DocumentSyncResponseWire {

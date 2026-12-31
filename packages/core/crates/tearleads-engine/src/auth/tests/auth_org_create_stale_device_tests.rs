@@ -16,9 +16,12 @@ use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys
 use crate::admin::http::AdminHttpClient;
 use crate::admin::policy_mutations::{PrincipalMemberEnvelope, unwrap_principal_secret_with_key};
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
+    enroll_user_device,
 };
-use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
+use crate::auth::device_management::{
+    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
+};
 use crate::auth::register::{
     ProvisionOrganizationInput, ProvisionedOrganization, provision_organization,
 };
@@ -123,28 +126,24 @@ impl Devices {
 
     /// Adds a device that keeps its rows in `db`: its id and the user's newest key.
     fn enroll(&mut self, db: &mut NativeSqliteConnection) -> (String, Zeroizing<[u8; 32]>) {
+        let enroll_input = EnrollUserDeviceInput {
+            user_id: USER,
+            root_keys: &self.root,
+            label: None,
+            descriptor: None,
+            now_iso: NOW,
+        };
         let outcome = if self.server.chain.links.is_empty() {
-            self.server.chain.seed_genesis_for_db(
-                db,
-                ORIGIN,
-                USER,
-                &self.root,
-                &mut self.rng,
-                None,
-                None,
-                NOW,
-            )
+            self.server
+                .chain
+                .seed_genesis_for_db(db, ORIGIN, &mut self.rng, &enroll_input)
         } else {
             enroll_user_device(
                 db,
                 &mut authed_mock_client(&mut self.server, &CLOCK),
                 &PureRustBulkCrypto,
                 &mut self.rng,
-                USER,
-                &self.root,
-                None,
-                None,
-                NOW,
+                &enroll_input,
             )
             .unwrap()
         };
@@ -167,12 +166,14 @@ impl Devices {
             &mut authed_mock_client(&mut self.server, &CLOCK),
             &PureRustBulkCrypto,
             &mut self.rng,
-            USER,
-            &self.root.signing_public_key,
-            &self.root.recovery_public_key,
-            DeviceMutationActor::device(&keys, None),
-            device_id,
-            NOW,
+            &RemoveUserDeviceInput {
+                user_id: USER,
+                root_signing_public_key: &self.root.signing_public_key,
+                root_recovery_public_key: &self.root.recovery_public_key,
+                actor: DeviceMutationActor::device(&keys, None),
+                target_device_id: device_id,
+                now_iso: NOW,
+            },
         )
         .unwrap()
         .key_epoch_secrets

@@ -18,9 +18,12 @@ use crate::admin::policy_mutations_ops::{
     InitialOrgPolicyInput, build_initial_organization_policy,
 };
 use crate::admin::policy_types::PrincipalSigner;
-use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
-use crate::auth::device_management::DeviceMutationActor;
-use crate::auth::device_management::remove_user_device;
+use crate::auth::device_enrollment::{
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, enroll_user_device,
+};
+use crate::auth::device_management::{
+    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
+};
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -190,10 +193,7 @@ fn another_identity_for_the_member_settles_nothing() {
     assert_eq!((report.settled, world.unchecked()), (0, 1));
 }
 
-/// Dave pairs a second device, which signs, and then removes it.
-#[test]
-fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
-    let mut world = World::new(9);
+fn dave_chain(world: &World) -> StatefulDeviceChainHttp {
     let mut chain = StatefulDeviceChainHttp::new();
     chain.links.clone_from(&world.dave.device_links);
     chain.head = Some(world.dave.device_head.clone());
@@ -201,9 +201,24 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
         .key_envelopes
         .clone_from(&world.dave.device_key_envelopes);
     chain.sealed_keyring.clone_from(&world.dave.sealed_keyring);
+    chain
+}
+
+/// Dave pairs a second device, which signs, and then removes it.
+#[test]
+fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
+    let mut world = World::new(9);
+    let mut chain = dave_chain(&world);
     let clock = FixedClock(1_775_000_000_000);
     let dir = TempTestDir::new("leave-second-device");
     let mut second = open_chacha_db(&dir, "second.db", 0x12);
+    let enroll_in = EnrollUserDeviceInput {
+        user_id: DAVE,
+        root_keys: &world.dave.root,
+        label: Some("phone"),
+        descriptor: None,
+        now_iso: NOW_ISO,
+    };
     let paired = {
         let mut client = SyncHttpClient::new(ORIGIN, &mut chain, &clock).unwrap();
         client.set_session(session(DAVE)).unwrap();
@@ -216,18 +231,16 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
             &mut client,
             &PureRustBulkCrypto,
             &mut world.rng,
-            DAVE,
-            &world.dave.root,
-            Some("phone"),
-            None,
-            NOW_ISO,
+            &enroll_in,
         )
         .unwrap()
         else {
             panic!("expected the second device to enroll");
         };
-        let keys = crate::auth::device_enrollment::decode_enrollment_keys(&enrollment).unwrap();
-        (keys, chain_state_hash)
+        (
+            crate::auth::device_enrollment::decode_enrollment_keys(&enrollment).unwrap(),
+            chain_state_hash,
+        )
     };
     let serve = |world: &mut World, chain: &StatefulDeviceChainHttp| {
         let _ = world.http.device_states.insert(
@@ -252,23 +265,25 @@ fn a_request_from_a_paired_device_is_shown_until_that_device_is_removed() {
         &world.dave.pin(IdentityPinProvenance::SelfPin),
     )
     .unwrap();
-    {
-        let mut client = SyncHttpClient::new(ORIGIN, &mut chain, &clock).unwrap();
-        client.set_session(session(DAVE)).unwrap();
-        let _ = remove_user_device(
-            &mut root_db,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut world.rng,
-            DAVE,
-            &world.dave.root.signing_public_key,
-            &world.dave.root.recovery_public_key,
-            DeviceMutationActor::Root(&world.dave.root),
-            &paired.0.device_id,
-            NOW_ISO,
-        )
-        .unwrap();
-    }
+    let remove_in = RemoveUserDeviceInput {
+        user_id: DAVE,
+        root_signing_public_key: &world.dave.root.signing_public_key,
+        root_recovery_public_key: &world.dave.root.recovery_public_key,
+        actor: DeviceMutationActor::Root(&world.dave.root),
+        target_device_id: &paired.0.device_id,
+        now_iso: NOW_ISO,
+    };
+    let mut client = SyncHttpClient::new(ORIGIN, &mut chain, &clock).unwrap();
+    client.set_session(session(DAVE)).unwrap();
+    let _ = remove_user_device(
+        &mut root_db,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut world.rng,
+        &remove_in,
+    )
+    .unwrap();
+    drop(client);
     serve(&mut world, &chain);
     // Alice's install verified the newer chain elsewhere, for example for a share.
     let head = chain.head.clone().unwrap();

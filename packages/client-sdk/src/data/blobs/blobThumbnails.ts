@@ -34,14 +34,6 @@ export function isBlobThumbnailSourceType(mimeType: string | null): boolean {
   return blobThumbnailSourceType(mimeType) !== null;
 }
 
-/**
- * The identity's thumbnail namespace sits beside its blob namespace, so
- * clearing the cache removes one directory and leaves attachments alone.
- */
-export function blobThumbnailNamespace(identityNamespace: string): string {
-  return `${identityNamespace}.thumbnails`;
-}
-
 export interface BlobThumbnailRenderRequest {
   /** The longest edge of each image to draw, in pixels. */
   readonly edges: ReadonlyArray<number>;

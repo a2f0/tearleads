@@ -12,8 +12,8 @@ use zeroize::Zeroizing;
 
 use super::sync_container_query_helpers::encode_container_query_response;
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    ContainerTestEnv, DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client,
+    make_ctx, make_root_plan, signer_keys_for, status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -60,37 +60,27 @@ fn rekey_override_lineage_and_move_replay_depth_guards() {
     let clock = FixedClock(3_000);
 
     let rk2 = verify_rekey_override_lineage(
-        &mut db,
-        &mut rng,
-        &mut held,
-        &clock,
+        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
         &root_a,
         &ctx,
         &mut known_keks,
     );
     verify_move_replay_and_depth_guard(
-        &mut db,
-        &mut rng,
-        &mut held,
-        &clock,
+        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
         &alice,
-        &rk2.writer_projection,
-        &root_b.writer_projection,
+        (&rk2.writer_projection, &root_b.writer_projection),
         &ctx,
         &mut known_keks,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_rekey_override_lineage(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
+    env: ContainerTestEnv<'_>,
     root_a: &crate::sync::mutations::ContainerCreatePlan,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> crate::sync::mutations::RotatedContainerResult {
+    let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
     let s1 = root_a.head.state.clone();
     let mut http1 = DynamicMockHttp::new(move |req| {
@@ -203,18 +193,14 @@ fn assert_verified_move_access(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_move_replay_and_depth_guard(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
+    env: ContainerTestEnv<'_>,
     alice: &UserActor,
-    parent_proj: &Value,
-    root_b_proj: &Value,
+    (parent_proj, root_b_proj): (&Value, &Value),
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) {
+    let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
     let child = build_child_container_create_plan(
         crypto,

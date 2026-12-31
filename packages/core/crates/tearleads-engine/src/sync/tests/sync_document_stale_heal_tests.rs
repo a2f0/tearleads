@@ -10,8 +10,8 @@ use tearleads_core::keying::KeyingVerificationCode;
 use super::sync_container_query_helpers::encode_document_query_response;
 use super::sync_container_stale_projection_helpers::assert_refused;
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
-    signer_keys_for, status_resp,
+    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx,
+    make_root_plan, signer_keys_for, status_resp,
 };
 use super::sync_document_stale_heal_keyring_helpers::{
     CapturedHealedBundle, assert_corrupt_inline_keyring_fails_hard, push_note_with_heal,
@@ -106,23 +106,21 @@ fn stale_document_dek_heal_roundtrip_dek_log_fallback_and_409_push_recovery() {
         &mut rng,
         &clock,
         &alice,
-        &doc_plan,
-        &root_v2,
-        &healed2,
-        &healed2_dek,
-        &ctx,
-        &known_keks,
+        (&doc_plan, &root_v2),
+        (&healed2, &healed2_dek),
+        (&ctx, &known_keks),
     );
     let mut push = |db_name: &str, refreshed: &Value| {
         push_again_after_409(
-            &mut open_chacha_db(&dir, db_name, 7),
-            &mut rng,
-            &mut held,
-            &clock,
+            ContainerTestEnv::new(
+                &mut open_chacha_db(&dir, db_name, 7),
+                &mut rng,
+                &mut held,
+                &clock,
+            ),
             &doc_plan,
             &stale_doc_proj,
-            refreshed,
-            &v2_target_hash,
+            (refreshed, &v2_target_hash),
             &ctx,
             &mut known_keks,
         )
@@ -249,17 +247,19 @@ fn verify_healed_epoch2_bundle(
     unwrapped_new
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_dek_log_fallback_epoch3(
     rng: &mut SplitMixRng,
     clock: &FixedClock,
     alice: &UserActor,
-    doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
-    root_v2: &crate::sync::mutations::ContainerRotationPlan,
-    healed2: &CapturedHealedBundle,
-    healed2_dek: &zeroize::Zeroizing<[u8; 32]>,
-    ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
-    known_keks: &StringMap<zeroize::Zeroizing<[u8; 32]>>,
+    (doc_plan, root_v2): (
+        &crate::sync::mutations::MetadataDocumentCreatePlan,
+        &crate::sync::mutations::ContainerRotationPlan,
+    ),
+    (healed2, healed2_dek): (&CapturedHealedBundle, &zeroize::Zeroizing<[u8; 32]>),
+    (ctx, known_keks): (
+        &crate::sync::mutations::ContainerMutationContext<'_>,
+        &StringMap<zeroize::Zeroizing<[u8; 32]>>,
+    ),
 ) {
     let crypto = &PureRustBulkCrypto;
     let doc_id = &doc_plan.document_id;
@@ -280,7 +280,12 @@ fn verify_dek_log_fallback_epoch3(
     )
     .unwrap();
     assert_corrupt_inline_keyring_fails_hard(
-        rng, clock, alice, doc_plan, &root_v3, healed2, ctx, known_keks,
+        rng,
+        clock,
+        alice,
+        (doc_plan, &root_v3, healed2),
+        ctx,
+        known_keks,
     );
 
     let mut bundle_ep2_no_kr = healed2.response_bundle.clone();
@@ -305,23 +310,10 @@ fn verify_dek_log_fallback_epoch3(
             json_resp(
                 200,
                 &json!({
-                    "documentId": did_for_log,
-                    "hasMore": false,
+                    "documentId": did_for_log, "hasMore": false,
                     "epochs": [
-                        {
-                            "contentKeyEpoch": 1,
-                            "contentKeyCommitment": ep1_comm,
-                            "predecessorBridge": Value::Null,
-                            "sealedKeyring": Value::Null,
-                            "targets": [],
-                        },
-                        {
-                            "contentKeyEpoch": 2,
-                            "contentKeyCommitment": ep2_comm,
-                            "predecessorBridge": ep2_bridge,
-                            "sealedKeyring": Value::Null,
-                            "targets": [],
-                        },
+                        { "contentKeyEpoch": 1, "contentKeyCommitment": ep1_comm, "predecessorBridge": Value::Null, "sealedKeyring": Value::Null, "targets": [] },
+                        { "contentKeyEpoch": 2, "contentKeyCommitment": ep2_comm, "predecessorBridge": ep2_bridge, "sealedKeyring": Value::Null, "targets": [] },
                     ],
                 }),
             )
@@ -360,19 +352,15 @@ fn verify_dek_log_fallback_epoch3(
     assert_eq!(*opened_kr3[1].key_material, **healed2_dek);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_again_after_409(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut SplitMixRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
+    env: ContainerTestEnv<'_, SplitMixRng>,
     doc_plan: &crate::sync::mutations::MetadataDocumentCreatePlan,
     stale_doc_proj: &Value,
-    refreshed: &Value,
-    v2_target_hash: &str,
+    (refreshed, v2_target_hash): (&Value, &str),
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &mut StringMap<zeroize::Zeroizing<[u8; 32]>>,
 ) -> Result<DocumentPushOutcome, SyncError> {
+    let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
     let update_id = "22222222-2222-4222-8222-222222222222";
     queue_local_note_update(db, "local-note-1", update_id, ctx.now_iso);

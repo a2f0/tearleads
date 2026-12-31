@@ -27,8 +27,8 @@ use crate::sync::document_sync_wire::{
 use crate::sync::hex_lower;
 use crate::sync::ids::DocumentId;
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
-    open_chacha_db, raw_resp, staged_pending_attachment,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TempTestDir, TestRng,
+    build_signed_attachment_summary_json, open_chacha_db, raw_resp, staged_pending_attachment,
 };
 
 fn binding_list_entry(blob_id: &str, write_header: &Value, target_hash: &str) -> Value {
@@ -312,14 +312,9 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
     let summary_json = build_signed_attachment_summary_json(
         &fx,
         &mut rng,
-        blob_id,
-        "bind-ct-1",
-        "doc-ct-1",
-        "slot-1",
-        &doc_manifest,
-        &ctr_manifest,
-        &[0x99_u8; 32],
-        &plan,
+        AttachmentBindingIds::new(blob_id, "bind-ct-1", "doc-ct-1", "slot-1"),
+        (&doc_manifest, &ctr_manifest),
+        (&[0x99_u8; 32], &plan),
     );
 
     // Dishonest API serves different bytes whose descriptor sha256 matches those bytes,

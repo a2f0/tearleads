@@ -30,8 +30,8 @@ use zeroize::Zeroizing;
 use crate::admin::tests::admin_roster_vouching_fixtures::ORIGIN;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::test_support::{
-    AttachmentTestFixture, TestRng, build_signed_attachment_summary_json, raw_resp,
-    seed_document_stub,
+    AttachmentBindingIds, AttachmentTestFixture, TestRng, build_signed_attachment_summary_json,
+    raw_resp, seed_document_stub,
 };
 
 use crate::sync::attachments::prepare_blob_encryption;
@@ -169,14 +169,9 @@ impl RecoveryHarness {
         let mut summary = build_signed_attachment_summary_json(
             &self.fx,
             &mut self.rng,
-            blob_id,
-            binding_id,
-            "doc-1",
-            slot_id,
-            &self.doc_mh,
-            &self.ctr_mh,
-            &ck,
-            &plan,
+            AttachmentBindingIds::new(blob_id, binding_id, "doc-1", slot_id),
+            (&self.doc_mh, &self.ctr_mh),
+            (&ck, &plan),
         )["attachments"][0]
             .clone();
         summary.as_object_mut().unwrap().insert(

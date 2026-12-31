@@ -13,11 +13,13 @@ use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, USER_DEVICE_STATE_CONFLICT_CODE, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial,
+    USER_DEVICE_STATE_CONFLICT_CODE, enroll_user_device,
 };
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceFieldUpdate, DeviceMutationActor, UpdateUserDeviceFieldInput, list_user_devices,
+    DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, RemoveUserDeviceInput,
+    RotateUserDeviceKeyEpochInput, UpdateUserDeviceFieldInput, list_user_devices,
     remove_user_device, rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
@@ -198,11 +200,19 @@ fn enroll_rename_rotate_remove_and_409_retry_end_to_end() {
         &mut db_b,
         &mut ctx,
         actor_a,
-        &dev_a_id,
-        &dev_a_kem_sk,
-        &desc_a,
+        &DeviceAView {
+            device_id: &dev_a_id,
+            kem_sk: &dev_a_kem_sk,
+            descriptor: &desc_a,
+        },
         &second_device_id,
     );
+}
+
+struct DeviceAView<'a> {
+    device_id: &'a str,
+    kem_sk: &'a [u8],
+    descriptor: &'a UserDeviceDescriptor,
 }
 
 fn enroll_genesis_device_a(
@@ -219,12 +229,14 @@ fn enroll_genesis_device_a(
     } = ctx.http.seed_genesis_for_db(
         db_a,
         ctx.origin,
-        ctx.user_id,
-        ctx.root,
         ctx.rng,
-        Some("MacBook Pro"),
-        Some(desc_a),
-        now,
+        &EnrollUserDeviceInput {
+            user_id: ctx.user_id,
+            root_keys: ctx.root,
+            label: Some("MacBook Pro"),
+            descriptor: Some(desc_a),
+            now_iso: now,
+        },
     )
     else {
         panic!("expected Enrolled");
@@ -267,11 +279,13 @@ fn enroll_second_device_b(
         &mut client,
         &PureRustBulkCrypto,
         ctx.rng,
-        ctx.user_id,
-        ctx.root,
-        Some("iPhone"),
-        Some(desc_b),
-        "2026-06-01T00:01:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id: ctx.user_id,
+            root_keys: ctx.root,
+            label: Some("iPhone"),
+            descriptor: Some(desc_b),
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
     )
     .unwrap()
     else {
@@ -296,12 +310,14 @@ fn assert_listed_devices_match(
         db_a,
         &mut client,
         &PureRustBulkCrypto,
-        ctx.user_id,
-        &ctx.root.signing_public_key,
-        &ctx.root.recovery_public_key,
-        dev_a_kem_sk,
-        Some(dev_a_id),
-        "2026-06-01T00:02:00.000Z",
+        &ListUserDevicesInput {
+            user_id: ctx.user_id,
+            root_signing_public_key: &ctx.root.signing_public_key,
+            root_recovery_public_key: &ctx.root.recovery_public_key,
+            unwrap_secret_key: dev_a_kem_sk,
+            current_device_id: Some(dev_a_id),
+            now_iso: "2026-06-01T00:02:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(devices.len(), 2);
@@ -353,11 +369,13 @@ fn exercise_rename_and_rotate(
         &mut client,
         &crypto,
         ctx.rng,
-        ctx.user_id,
-        &ctx.root.signing_public_key,
-        &ctx.root.recovery_public_key,
-        actor_a,
-        "2026-06-01T00:04:00.000Z",
+        &RotateUserDeviceKeyEpochInput {
+            user_id: ctx.user_id,
+            root_signing_public_key: &ctx.root.signing_public_key,
+            root_recovery_public_key: &ctx.root.recovery_public_key,
+            actor: actor_a,
+            now_iso: "2026-06-01T00:04:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(
@@ -374,15 +392,12 @@ fn exercise_rename_and_rotate(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn exercise_remove_and_scrub(
     db_a: &mut impl tearleads_client::ports::StoragePort,
     db_b: &mut impl tearleads_client::ports::StoragePort,
     ctx: &mut DeviceTestCtx<'_>,
     actor_a: DeviceMutationActor<'_>,
-    dev_a_id: &str,
-    dev_a_kem_sk: &[u8],
-    desc_a: &UserDeviceDescriptor,
+    dev_a: &DeviceAView<'_>,
     second_device_id: &str,
 ) {
     let crypto = PureRustBulkCrypto;
@@ -393,12 +408,14 @@ fn exercise_remove_and_scrub(
         &mut client,
         &crypto,
         ctx.rng,
-        ctx.user_id,
-        &ctx.root.signing_public_key,
-        &ctx.root.recovery_public_key,
-        actor_a,
-        second_device_id,
-        "2026-06-01T00:05:00.000Z",
+        &RemoveUserDeviceInput {
+            user_id: ctx.user_id,
+            root_signing_public_key: &ctx.root.signing_public_key,
+            root_recovery_public_key: &ctx.root.recovery_public_key,
+            actor: actor_a,
+            target_device_id: second_device_id,
+            now_iso: "2026-06-01T00:05:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(
@@ -417,28 +434,32 @@ fn exercise_remove_and_scrub(
         db_a,
         &mut client,
         &crypto,
-        ctx.user_id,
-        &ctx.root.signing_public_key,
-        &ctx.root.recovery_public_key,
-        dev_a_kem_sk,
-        Some(dev_a_id),
-        "2026-06-01T00:06:00.000Z",
+        &ListUserDevicesInput {
+            user_id: ctx.user_id,
+            root_signing_public_key: &ctx.root.signing_public_key,
+            root_recovery_public_key: &ctx.root.recovery_public_key,
+            unwrap_secret_key: dev_a.kem_sk,
+            current_device_id: Some(dev_a.device_id),
+            now_iso: "2026-06-01T00:06:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].label.as_deref(), Some("MacBook Pro"));
-    assert_eq!(remaining[0].descriptor.as_ref(), Some(desc_a));
+    assert_eq!(remaining[0].descriptor.as_ref(), Some(dev_a.descriptor));
 
     let outcome = enroll_user_device(
         db_b,
         &mut client,
         &crypto,
         ctx.rng,
-        ctx.user_id,
-        ctx.root,
-        None,
-        None,
-        "2026-06-01T00:07:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id: ctx.user_id,
+            root_keys: ctx.root,
+            label: None,
+            descriptor: None,
+            now_iso: "2026-06-01T00:07:00.000Z",
+        },
     )
     .unwrap();
     assert!(matches!(outcome, DeviceEnrollmentOutcome::Removed { .. }));
@@ -471,11 +492,13 @@ fn device_enrollment_fails_after_three_409_conflicts() {
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
-        uid,
-        &root,
-        None,
-        None,
-        "2026-06-01T00:00:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id: uid,
+            root_keys: &root,
+            label: None,
+            descriptor: None,
+            now_iso: "2026-06-01T00:00:00.000Z",
+        },
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));

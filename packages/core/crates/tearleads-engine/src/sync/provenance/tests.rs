@@ -49,8 +49,8 @@ use crate::sync::trust::served_organization_tests::{
 };
 use crate::sync::trust::vouched_users::accept_signed_document;
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TestRng, build_signed_attachment_summary_json,
-    seed_document_stub, staged_pending_attachment,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TestRng,
+    build_signed_attachment_summary_json, seed_document_stub, staged_pending_attachment,
 };
 
 fn forged_stray_container_bundle(container_id: &str, org_id: &str, fake_hash: &str) -> Value {
@@ -490,14 +490,9 @@ fn adopted_bind_persists_verified_row_and_rejects_tampered_unsigned_wire_fields(
     let genuine = build_signed_attachment_summary_json(
         &fx,
         &mut rng,
-        blob_id,
-        bind_id,
-        "doc-adopt",
-        "slot-1",
-        &doc_mh,
-        &ctr_mh,
-        &content_key,
-        &plan,
+        AttachmentBindingIds::new(blob_id, bind_id, "doc-adopt", "slot-1"),
+        (&doc_mh, &ctr_mh),
+        (&content_key, &plan),
     );
     let mut active = upload_in_progress(pending, payload, plan, access);
     active.binding_id = Some(bind_id.to_owned());

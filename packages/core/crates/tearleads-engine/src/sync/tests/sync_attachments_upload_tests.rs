@@ -17,8 +17,8 @@ use crate::sync::attachments::{
 };
 use crate::sync::hex_lower;
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
-    make_bind_ack_from_request, open_chacha_db,
+    AttachmentBindingIds, AttachmentTestFixture, FixedClock, TempTestDir, TestRng,
+    build_signed_attachment_summary_json, make_bind_ack_from_request, open_chacha_db,
 };
 
 fn empty_resp(status: u16, headers: Vec<HttpHeader>) -> HttpResponse {
@@ -392,14 +392,9 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     let adopted_list = build_signed_attachment_summary_json(
         &fx,
         &mut rng,
-        persisted_blob_id,
-        "bind-adopted-1",
-        "doc-2",
-        "slot-2",
-        &"1".repeat(64),
-        &"a".repeat(64),
-        &[0x77_u8; 32],
-        &plan,
+        AttachmentBindingIds::new(persisted_blob_id, "bind-adopted-1", "doc-2", "slot-2"),
+        (&"1".repeat(64), &"a".repeat(64)),
+        (&[0x77_u8; 32], &plan),
     );
     let mut http_adopt = ScriptedHttp::new(vec![
         json_resp(

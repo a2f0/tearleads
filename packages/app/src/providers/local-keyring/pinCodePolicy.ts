@@ -4,18 +4,9 @@
  * The PIN is stretched with PBKDF2 (310k iterations, random per-key salt) before
  * it wraps the keyring's root key, which is the right cost for a password but
  * does not rescue a low-entropy PIN: the candidate space, not the KDF, bounds an
- * offline attack. That attack is only reachable where the *inner* wrapping key is
- * also recoverable — i.e. on shells persisting it as raw bytes (Capacitor and
- * Electrobun, see `WrappingKeyMaterialStorage`), where an attacker holding a
- * device backup has both halves. On a browser the inner key is a non-extractable
- * CryptoKey, so the PIN is not independently attackable.
+ * offline attack.
  *
- * The policy is applied uniformly rather than per-shell: the same manifest can be
- * opened by whichever shell the user installs next, so the weakest shell that can
- * ever read it sets the bar.
- *
- * Enforced on set/change only. Unlock deliberately does not validate — a PIN
- * chosen before this policy existed must still open the keyring it wrapped.
+ * Enforced on set/change only; unlock does not reject an existing wrapped PIN.
  */
 export const MIN_PIN_CODE_LENGTH = 6;
 

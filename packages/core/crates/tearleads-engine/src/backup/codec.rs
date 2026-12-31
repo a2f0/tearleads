@@ -7,28 +7,35 @@ use tearleads_client::backup::header::{
 use tearleads_client::backup::table::{BackupIndex, BackupTable};
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 
-use crate::blobs::{BlobByteSource, SliceBlobSource, derive_pbkdf2_sha256_key};
+#[cfg(test)]
+use crate::blobs::SliceBlobSource;
+use crate::blobs::{BlobByteSource, derive_pbkdf2_sha256_key};
 
+#[cfg(test)]
+use super::BackupArchiveBlob;
+#[cfg(test)]
+pub(crate) use super::BackupBlobStreamEntry;
 use super::codec_chunks::{
     ChunkEncoder, write_manifest_and_schema, write_single_blob_part_chunks, write_table_row_chunks,
 };
 use super::{
-    BACKUP_CHUNK_END, BACKUP_DEFAULT_KDF_ITERATIONS, BACKUP_MANIFEST_FORMAT, BackupArchiveBlob,
-    BackupManifest, BackupSourceMetadata, BackupSummary, EngineBackupError,
+    BACKUP_CHUNK_END, BACKUP_DEFAULT_KDF_ITERATIONS, BACKUP_MANIFEST_FORMAT, BackupManifest,
+    BackupSourceMetadata, BackupSummary, EngineBackupError,
 };
 pub use super::{
-    BackupBlobStreamEntry, BackupByteSink, VecBackupSink, create_backup_file_name,
-    create_backup_file_name_from_parts,
+    BackupByteSink, VecBackupSink, create_backup_file_name, create_backup_file_name_from_parts,
 };
 
 pub(super) enum BlobSourceRef<'a> {
+    #[cfg(test)]
     Borrowed(&'a dyn BlobByteSource),
-    Owned(Box<dyn BlobByteSource>),
+    Owned(Box<dyn BlobByteSource + 'a>),
 }
 
 impl BlobSourceRef<'_> {
     fn as_source(&self) -> &dyn BlobByteSource {
         match self {
+            #[cfg(test)]
             Self::Borrowed(src) => *src,
             Self::Owned(src) => &**src,
         }
@@ -37,21 +44,21 @@ impl BlobSourceRef<'_> {
 
 /// Metadata, tables, indexes, and encryption options for encoding a `.tbu` v19 backup.
 #[derive(Clone, Copy)]
-pub struct BackupEncodeInput<'a> {
+pub(crate) struct BackupEncodeInput<'a> {
     /// Exported SQLite table schemas and rows.
-    pub tables: &'a [BackupTable],
+    pub(crate) tables: &'a [BackupTable],
     /// Exported SQLite index definitions.
-    pub indexes: &'a [BackupIndex],
+    pub(crate) indexes: &'a [BackupIndex],
     /// Optional PBKDF2-HMAC-SHA256 iteration count override.
-    pub kdf_iterations: Option<u32>,
+    pub(crate) kdf_iterations: Option<u32>,
     /// Storage keys of referenced blobs missing from local storage.
-    pub missing_blob_storage_keys: &'a [String],
+    pub(crate) missing_blob_storage_keys: &'a [String],
     /// Backup source provenance metadata.
-    pub source: &'a BackupSourceMetadata,
+    pub(crate) source: &'a BackupSourceMetadata,
     /// ISO-8601 archive creation timestamp.
-    pub created_at: &'a str,
+    pub(crate) created_at: &'a str,
     /// Optional password protecting the archive.
-    pub password: Option<&'a str>,
+    pub(crate) password: Option<&'a str>,
 }
 
 impl std::fmt::Debug for BackupEncodeInput<'_> {
@@ -75,7 +82,8 @@ impl std::fmt::Debug for BackupEncodeInput<'_> {
 /// # Errors
 /// Returns [`EngineBackupError`] on invalid password/KDF bounds, oversized
 /// rows, blob source read failures, crypto/RNG failure, or sink write errors.
-pub fn encode_backup_to_sink<
+#[cfg(test)]
+pub(crate) fn encode_backup_to_sink<
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
     W: BackupByteSink + ?Sized,
@@ -206,7 +214,8 @@ where
 /// # Errors
 /// Returns [`EngineBackupError`] on invalid password/KDF bounds, oversized
 /// rows, or crypto/RNG failure.
-pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+#[cfg(test)]
+pub(crate) fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
     input: BackupEncodeInput<'_>,

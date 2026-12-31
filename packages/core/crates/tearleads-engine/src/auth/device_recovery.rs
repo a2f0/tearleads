@@ -19,9 +19,11 @@ use tearleads_core::identity::{SeedPhraseError, derive_identity_key_pairs, read_
 use zeroize::Zeroizing;
 
 use super::copy_zeroized_secrets;
-use super::device_enrollment::{RootKeyMaterial, build_enrollment_row, self_pin_root_identity};
+use super::device_enrollment::{
+    EnrollmentRowSpec, RootKeyMaterial, build_enrollment_row, self_pin_root_identity,
+};
 use super::device_keys::UserDeviceDescriptor;
-use super::device_recovery_enroll::enroll_recovered_device;
+use super::device_recovery_enroll::{RecoveryEnrollInput, enroll_recovered_device};
 use crate::sync::SyncError;
 use crate::sync::auth::{
     AuthenticateOptions, AuthenticatedSession, TwoFactorCredential, authenticate_with_signing_key,
@@ -154,7 +156,6 @@ impl std::fmt::Debug for SeedPhraseRecoveryOutcome {
 /// Returns [`SyncError`] on account mismatch, HTTP/2FA failure, device-chain
 /// verification/equivocation failure, conflict exhaustion, or storage error.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub fn recover_with_seed_phrase<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -216,16 +217,16 @@ where
 
     let api_origin = client.api_origin().to_owned();
     let raw_secrets = copy_zeroized_secrets(&enrolled.key_epoch_secrets);
-    let enrollment_row = build_enrollment_row(
-        &api_origin,
-        &user_id,
-        DeviceEnrollmentStatus::Enrolled,
-        &enrolled.device_keys,
-        &raw_secrets,
-        i64::from(enrolled.chain_version),
-        &enrolled.chain_state_hash,
+    let enrollment_row = build_enrollment_row(&EnrollmentRowSpec {
+        api_origin: &api_origin,
+        user_id: &user_id,
+        status: DeviceEnrollmentStatus::Enrolled,
+        keys: &enrolled.device_keys,
+        secrets: &raw_secrets,
+        chain_version: i64::from(enrolled.chain_version),
+        chain_state_hash: &enrolled.chain_state_hash,
         now_iso,
-    )?;
+    })?;
     let checkpoint = UserDeviceChainCheckpoint {
         identity_trust_domain: api_origin.clone(),
         user_id: user_id.clone(),
@@ -267,7 +268,6 @@ where
     )))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn authenticate_and_enroll_recovery<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -315,7 +315,16 @@ where
     let user_id = root_auth.session.user_id.clone();
 
     let enrolled = match enroll_recovered_device(
-        storage, client, crypto, rng, &user_id, root_keys, options, now_iso,
+        storage,
+        client,
+        crypto,
+        rng,
+        &RecoveryEnrollInput {
+            user_id: &user_id,
+            root_keys,
+            options,
+            now_iso,
+        },
     ) {
         Ok(state) => state,
         Err(err) => {
@@ -364,7 +373,6 @@ fn restore_previous_session<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn persist_recovered_identity_atomically<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,

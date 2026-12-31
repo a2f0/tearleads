@@ -12,7 +12,7 @@ use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, enroll_user_device,
     fetch_optional_verified_device_chain, self_pin_root_identity,
 };
 use crate::auth::device_keys::{
@@ -351,11 +351,13 @@ fn device_enrollment_crash_recovery_from_pending_and_removed() {
                 &mut client,
                 &PureRustBulkCrypto,
                 &mut rng,
-                uid,
-                &root,
-                Some("CrashMac"),
-                None,
-                "2026-06-01T00:00:00.000Z",
+                &EnrollUserDeviceInput {
+                    user_id: uid,
+                    root_keys: &root,
+                    label: Some("CrashMac"),
+                    descriptor: None,
+                    now_iso: "2026-06-01T00:00:00.000Z",
+                },
             )
             .is_err()
         );
@@ -379,11 +381,13 @@ fn device_enrollment_crash_recovery_from_pending_and_removed() {
             &mut client,
             &PureRustBulkCrypto,
             &mut rng,
-            uid,
-            &root,
-            Some("CrashMac"),
-            None,
-            "2026-06-01T00:00:05.000Z",
+            &EnrollUserDeviceInput {
+                user_id: uid,
+                root_keys: &root,
+                label: Some("CrashMac"),
+                descriptor: None,
+                now_iso: "2026-06-01T00:00:05.000Z",
+            },
         )
         .unwrap()
         else {
@@ -443,11 +447,13 @@ fn assert_removed_pending_resume_succeeds(
         &mut client,
         &PureRustBulkCrypto,
         rng,
-        uid,
-        root,
-        Some("RecoveredMac"),
-        None,
-        "2026-06-01T00:01:05.000Z",
+        &EnrollUserDeviceInput {
+            user_id: uid,
+            root_keys: root,
+            label: Some("RecoveredMac"),
+            descriptor: None,
+            now_iso: "2026-06-01T00:01:05.000Z",
+        },
     )
     .unwrap()
     else {
@@ -481,11 +487,13 @@ fn device_enrollment_non_conflict_409_is_not_retried() {
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
-        uid,
-        &root,
-        None,
-        None,
-        "2026-06-01T00:02:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id: uid,
+            root_keys: &root,
+            label: None,
+            descriptor: None,
+            now_iso: "2026-06-01T00:02:00.000Z",
+        },
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 409));

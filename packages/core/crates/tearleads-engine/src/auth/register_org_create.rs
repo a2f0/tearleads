@@ -92,11 +92,11 @@ pub struct ProvisionedOrganization {
 /// Returns [`SyncError`] if no active device enrollment or trusted self identity
 /// pin is stored, crypto/signing fails, the server refuses the request, or
 /// local SQLite persistence fails.
-pub fn provision_organization<S, H, K, C, R>(
+pub fn provision_organization<S, H, K, C>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &ProvisionOrganizationInput<'_>,
 ) -> Result<ProvisionedOrganization, SyncError>
 where
@@ -104,7 +104,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort,
 {
     let mut read_again = false;
     loop {
@@ -128,11 +127,11 @@ where
 }
 
 #[allow(clippy::too_many_lines)]
-pub(crate) fn provision_with_enrollment<S, H, K, C, R>(
+pub(crate) fn provision_with_enrollment<S, H, K, C>(
     storage: &mut S,
     client: &mut AdminHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &ProvisionOrganizationInput<'_>,
     enrollment: &UserDeviceEnrollment,
 ) -> Result<ProvisionedOrganization, SyncError>
@@ -141,7 +140,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort,
 {
     #[cfg(feature = "billing")]
     let native_subscription_restore = input.native_subscription_restore;

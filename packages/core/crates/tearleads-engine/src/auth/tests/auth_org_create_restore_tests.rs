@@ -17,7 +17,7 @@ use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_create::remove_native_restore_provisioning_attempt;
 use crate::auth::derive_registration_organization_id;
-use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
+use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
 use crate::auth::register::{ProvisionOrganizationInput, provision_organization};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -90,12 +90,14 @@ fn setup(
     let enrolled = server.chain.seed_genesis_for_db(
         &mut db,
         "https://api.tearleads.test",
-        USER,
-        &root,
         &mut rng,
-        None,
-        None,
-        NOW,
+        &EnrollUserDeviceInput {
+            user_id: USER,
+            root_keys: &root,
+            label: None,
+            descriptor: None,
+            now_iso: NOW,
+        },
     );
     assert!(matches!(enrolled, DeviceEnrollmentOutcome::Enrolled { .. }));
     (dir, db, server)
