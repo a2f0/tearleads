@@ -75,9 +75,8 @@ impl Device {
     }
 
     fn lose_answers(&mut self) -> Vec<u64> {
-        let status = self.call("syncStatus", &json!({}));
-        let asked: Vec<u64> = serde_json::from_value(status["activeHttpRequestIds"].clone())
-            .unwrap_or_else(|err| panic!("{err}: {status}"));
+        let asked = crate::test_host::sync_status_proto(&self.host, &mut self.state)
+            .active_http_request_ids;
         for id in &asked {
             let lost = json!({ "requestId": id, "message": "offline" });
             let _ = self.call("syncDeliverHttpError", &lost);

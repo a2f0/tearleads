@@ -13,6 +13,7 @@ use crate::sync::documents::document_stale_heal::is_content_key_bundle_stale;
 use crate::sync::documents::document_stale_heal_support::try_recover_inline_dek_history;
 use crate::sync::documents::document_sync_wire::DocumentSyncConflictKind;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::runner::executor_doc::MAX_STATE_STALE_RETRIES;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
@@ -122,7 +123,8 @@ impl DocumentSyncStepMachine {
         }
         // Before anything is asked for, as an edit could not be sent afterwards.
         let stale = StaleDocumentFolders::of(deps.storage, &proj, deps.exec.group_policies())?;
-        assert_linked_folder_keys_current(&proj, stale)?;
+        let linked_check = parse_linked_folder_keys_check(&proj)?;
+        assert_linked_folder_keys_current(&linked_check, stale)?;
         let doc_peer_id =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;

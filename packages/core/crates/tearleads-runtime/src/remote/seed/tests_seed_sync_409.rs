@@ -108,11 +108,11 @@ impl TwoSeededDevices {
 
     pub(super) fn pull_on_a(&mut self, docs: &[(&str, &str)]) {
         for (local_id, doc_id) in docs {
-            let _ = call_ok(
+            crate::test_host::queue_doc_sync_proto(
                 &self.host_a,
                 &mut self.state_a,
-                "syncRequestDocumentSync",
-                &json!({ "localId": local_id, "documentId": doc_id }),
+                local_id,
+                doc_id,
             );
         }
         pump_until_idle(&self.host_a, &mut self.state_a, &mut self.server);
@@ -253,13 +253,13 @@ fn two_devices_seeding_same_workspace_with_different_clocks_converge_via_409_wit
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     assert!(env.server.doc_create_conflicts.len() >= 5);
     assert_eq!(env.server.purge_probes.len(), 0);
-    assert!(
-        call_ok(&env.host_a, &mut env.state_a, "syncStatus", &json!({}))["primaryAttention"]
-            .is_null()
+    assert_eq!(
+        crate::test_host::sync_status_proto(&env.host_a, &mut env.state_a).primary_attention,
+        None
     );
-    assert!(
-        call_ok(&env.host_b, &mut env.state_b, "syncStatus", &json!({}))["primaryAttention"]
-            .is_null()
+    assert_eq!(
+        crate::test_host::sync_status_proto(&env.host_b, &mut env.state_b).primary_attention,
+        None
     );
     env.assert_converged_with_additions();
     env.verify_both(true);

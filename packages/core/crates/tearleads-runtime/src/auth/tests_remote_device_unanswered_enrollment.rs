@@ -41,7 +41,7 @@ fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
     let mut install = Install::from(signed_in_install(&mut server, &keys));
     let own_id = leave_unanswered(&mut install, &mut server, &keys, true);
     let live = install_root_key(&install.host, &mut install.state, &keys);
-    assert_eq!(live["ok"], true, "{live}");
+    assert!(live.is_ok(), "{live:?}");
     let listed = install.listed_as_this_one(&mut server, &keys);
 
     let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &own_id);
@@ -57,8 +57,11 @@ fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
     assert_eq!(left, stopped, "result, record, wiped keys, live sync");
     assert_eq!(listed, [json!(own_id)]);
 
-    let refused = install_root_key(&install.host, &mut install.state, &keys);
-    assert_eq!(refused["code"], "device_removed", "{refused}");
+    let refused = install_root_key(&install.host, &mut install.state, &keys).unwrap_err();
+    assert!(
+        refused.message.starts_with("[device_removed]"),
+        "{refused:?}"
+    );
     install.expect_refused(&mut server, &keys, "device_removed", &phone_id);
     let (is_sent, result) = install.rotate_groups(&mut server, &keys);
     assert_eq!(result["errorCode"], "device_removed", "{result}");

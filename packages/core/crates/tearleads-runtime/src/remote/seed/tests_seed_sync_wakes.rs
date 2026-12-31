@@ -87,12 +87,7 @@ fn completed_document_sync_skips_attachment_wake_when_refused() {
 
     let (host, mut state, fix) = read_only_refused_device("read");
     clear_queued_updates(&host, LOCAL_ID);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
-    );
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let r_s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (r_id1, _, _, _) = find_http_effect(&r_s1).expect("refused doc projection");
     let r_s2 = deliver_http_json(&host, &mut state, r_id1, 200, &fix.projection);
@@ -157,11 +152,11 @@ fn manual_sync_now_wakes_durable_pending_attachments() {
     let mut server = SeedSyncServer::new();
     server.register_doc_from_batch(&fixture.projection);
     pump_until_idle(&host, &mut state, &mut server);
-    let st = call_ok(&host, &mut state, "syncStatus", &json!({}));
+    let st = crate::test_host::sync_status_proto(&host, &mut state);
     assert_eq!(
         server.bound_attachments,
         vec![(DOC_ID.to_owned(), "slot-1".to_owned())],
-        "status={st}"
+        "status={st:?}"
     );
     let mut storage = HostStoragePort::new(&host);
     let remaining = storage
@@ -412,8 +407,8 @@ fn seeded_docs_and_folder_links_sync_in_shared_workspace_without_consent_hold() 
             .contains(&(note_doc_id.clone(), target_id.clone())),
         "shared-target folder link must sync without stalling on signed-place consent"
     );
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert!(status["primaryAttention"].is_null(), "status={status}");
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    assert_eq!(status.primary_attention, None, "status={status:?}");
 }
 
 #[test]

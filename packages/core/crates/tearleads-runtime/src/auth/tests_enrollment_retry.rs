@@ -373,8 +373,8 @@ fn ending_enrollment_retry_during_sending_drops_inflight_workflow() {
         .unwrap_or_else(|err| panic!("sync runtime missing: {err:?}"))
         .end_enrollment_retry();
     assert!(!world.is_open());
-    let after = world.call("syncStatus", &json!({}));
-    assert!(after["pendingHttpRequestId"].is_null(), "{after}");
+    let after = crate::test_host::sync_status_proto(&world.laptop.host, &mut world.laptop.state);
+    assert_eq!(after.pending_http_request_id, None, "{after:?}");
 
     let late = crate::auth::tests_remote_auth_ops::deliver_json(
         &world.laptop.host,

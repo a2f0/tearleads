@@ -196,10 +196,11 @@ fn seed_org_directory_and_credentials(
             &enc_fp,
         );
     }
-    let mut cred_params = live_actor(alice, ORG_ID).credentials_json("seed");
-    cred_params["author"]["signerUserId"] = json!(ALICE_ID);
-    cred_params["author"]["signerDeviceId"] = json!("dev-1");
-    let _ = call_ok(host, state, "syncInstallCredentials", &cred_params);
+    let mut req = live_actor(alice, ORG_ID).credentials_proto("seed");
+    let author = req.author.as_mut().unwrap();
+    ALICE_ID.clone_into(&mut author.signer_user_id);
+    author.signer_device_id = Some("dev-1".to_owned());
+    let _ = crate::test_host::sync_install_credentials_proto(host, state, &req);
 }
 
 fn setup_shared_rotation_transparency_fixture() -> SharedRotationTransparencyFixture {

@@ -40,12 +40,37 @@ impl Groups {
 
     /// Starts a session that has the keys `people`, and those of `signers`.
     pub(super) fn install_keys(&mut self, people: &Value, signers: &Value) {
-        let mut params = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
-        params["author"]["signerDeviceId"] = json!("dev-1");
-        params["userTargets"] = people.clone();
-        params["signerPublicKeys"] = signers.clone();
-        let method = "syncInstallCredentials";
-        let _ = call_ok(&self.host, &mut self.state, method, &params);
+        use tearleads_core::keying::base64::decode_canonical_base64;
+        use tearleads_proto::engine::v1::{SyncTrustedSignerPublicKey, SyncUserEncryptionTarget};
+
+        let mut req = live_actor(&self.fx.alice, ORG_ID).credentials_proto("seed");
+        req.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+        req.user_targets = people
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| SyncUserEncryptionTarget {
+                user_id: p["userId"].as_str().unwrap().to_owned(),
+                user_device_state_hash: p["userDeviceStateHash"].as_str().unwrap().to_owned(),
+                user_key_epoch: u32::try_from(p["userKeyEpoch"].as_u64().unwrap()).unwrap(),
+                public_key: decode_canonical_base64(p["publicKeyBase64"].as_str().unwrap())
+                    .unwrap(),
+                key_fingerprint: p["keyFingerprint"].as_str().unwrap().to_owned(),
+            })
+            .collect();
+        req.signer_public_keys = signers
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| SyncTrustedSignerPublicKey {
+                user_id: s["userId"].as_str().unwrap().to_owned(),
+                device_id: s["deviceId"].as_str().unwrap().to_owned(),
+                key_fingerprint: s["keyFingerprint"].as_str().unwrap().to_owned(),
+                public_key: decode_canonical_base64(s["publicKeyBase64"].as_str().unwrap())
+                    .unwrap(),
+            })
+            .collect();
+        let _ = crate::test_host::sync_install_credentials_proto(&self.host, &mut self.state, &req);
     }
 
     /// Asks for a change, and answers what the engine reads to plan it. The server has the

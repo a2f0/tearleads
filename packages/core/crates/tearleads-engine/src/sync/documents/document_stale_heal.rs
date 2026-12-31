@@ -24,6 +24,7 @@ use crate::sync::documents::document_stale_heal_support::{
 };
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
+use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
 use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, unwrap_document_dek_from_targets,
@@ -307,7 +308,8 @@ pub(crate) fn push_queued_document_updates_with_heal<
         }
 
         let stale = StaleDocumentFolders::of(ports.storage, &doc_projection, ctx.group_policies)?;
-        assert_linked_folder_keys_current(&doc_projection, stale)?;
+        let linked_check = parse_linked_folder_keys_check(&doc_projection)?;
+        assert_linked_folder_keys_current(&linked_check, stale)?;
         let active = resolve_active_push_material(
             ports,
             spec.document_id,

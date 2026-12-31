@@ -12,8 +12,8 @@ use crate::documents::tests_moved_note_place::nothing_listed;
 use crate::host_bridge::{EngineHostCallbacks as _, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_cmd, call_ok,
-    deliver_http_json, find_http_effect,
+    DocProjectionFixture, LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json,
+    find_http_effect,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -122,13 +122,8 @@ pub(crate) fn start_authed_engine(
     let _ = crate::test_host::sync_step_proto(host, &mut state);
     let _ = crate::test_host::sync_on_ws_open_proto(host, &mut state);
     if install_creds {
-        let st = call_ok(
-            host,
-            &mut state,
-            "syncInstallCredentials",
-            &actor.credentials_json(RUNTIME_SEED),
-        );
-        assert_eq!(st["credentialsInstalled"], true);
+        let st = actor.install_creds(host, &mut state, RUNTIME_SEED);
+        assert!(st.credentials_installed);
     }
     state
 }
@@ -182,22 +177,20 @@ pub(crate) fn seed_synced_note(
 fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     let (host, mut state, actor) = setup_authed_engine(false);
     let bad_actor = LiveActor::new(9, ORG_ID, "other-user", DEV_ID);
-    let err = call_cmd(
+    let err = crate::test_host::sync_install_credentials_res_proto(
         &host,
         &mut state,
-        "syncInstallCredentials",
-        &bad_actor.credentials_json(RUNTIME_SEED),
+        &bad_actor.credentials_proto(RUNTIME_SEED),
+    )
+    .unwrap_err();
+    crate::test_host::assert_proto_err_tag(
+        &err,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "invalid_params",
     );
-    assert_eq!(err["ok"], false);
-    assert_eq!(err["code"], "invalid_params");
 
     // Request document sync BEFORE credentials are installed -> buffered cleanly
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "local-buf", "documentId": DOC_ID }),
-    );
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, "local-buf", DOC_ID);
     let st_before = call_ok(&host, &mut state, "syncStep", &json!({}));
     assert_eq!(st_before["credentialsInstalled"], false);
     assert!(
@@ -206,13 +199,8 @@ fn credentials_mismatch_rejected_and_buffered_lanes_drain_on_install() {
     );
 
     // Install credentials -> buffered DocumentSync drains on next syncStep!
-    let st_installed = call_ok(
-        &host,
-        &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(RUNTIME_SEED),
-    );
-    assert_eq!(st_installed["credentialsInstalled"], true);
+    let st_installed = actor.install_creds(&host, &mut state, RUNTIME_SEED);
+    assert!(st_installed.credentials_installed);
     let st_after = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (_rid, method, url, _) = find_http_effect(&st_after).expect("buffered lane should fire");
     assert_eq!(method, "POST");
@@ -452,28 +440,22 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
     seed_synced_note(&host, &mut state, "local-swap", "Swap in flight");
     let swap1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (swap_rid, _, _, _) = find_http_effect(&swap1).expect("expected in-flight projection POST");
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(RUNTIME_SEED),
-    );
+    let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     let after_swap = deliver_http_json(&host, &mut state, swap_rid, 200, &fixture.projection);
     let (_restarted_rid, restarted_method, restarted_url, _) =
         find_http_effect(&after_swap).expect("cancelled lane must restart under new executor");
     assert_eq!(restarted_method, "POST");
     assert!(restarted_url.ends_with("/documents/writer-projections/query"));
 
-    // Missing or empty runtimePeerSeed must be rejected (peerId-only installs are not accepted).
-    let mut no_seed = actor.credentials_json(RUNTIME_SEED);
-    no_seed.as_object_mut().unwrap().remove("runtimePeerSeed");
-    let err_missing = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
-    assert_eq!(err_missing["ok"], false);
-    assert_eq!(err_missing["code"], "invalid_params");
-    no_seed["runtimePeerSeed"] = json!("");
-    let err_empty = call_cmd(&host, &mut state, "syncInstallCredentials", &no_seed);
-    assert_eq!(err_empty["ok"], false);
-    assert_eq!(err_empty["code"], "invalid_params");
+    // Empty runtimePeerSeed must be rejected (peerId-only installs are not accepted).
+    let no_seed = actor.credentials_proto("");
+    let err_empty =
+        crate::test_host::sync_install_credentials_res_proto(&host, &mut state, &no_seed)
+            .unwrap_err();
+    assert_eq!(
+        err_empty.code(),
+        tearleads_proto::v1::ErrorCode::InvalidArgument
+    );
 
     // Logout drops the executor (zeroizing keys on drop) and refuses further authenticated steps.
     let logged_out = crate::test_host::sync_logout_proto(&host, &mut state);
@@ -489,6 +471,6 @@ fn cancel_on_delete_and_logout_drops_credentials_and_ignores_stale_responses() {
 
     // clearSession wipes sync state completely
     crate::test_host::clear_session_proto(&host, &mut state);
-    let after_clear = call_cmd(&host, &mut state, "syncStatus", &json!({}));
-    assert_eq!(after_clear["ok"], false);
+    let after_clear = crate::test_host::sync_status_res_proto(&host, &mut state);
+    assert!(after_clear.is_err());
 }

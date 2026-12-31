@@ -462,11 +462,11 @@ fn wasm_sweep_protocol_error_fails_root_lane_instead_of_completing() {
     // inside `step_root_membership_lane_page`.
     let resp = paired_batch_resp(&body1, &[ids_row("bad-self", Some("bad-self"), "read")]);
     let _ = deliver_json(&host, &mut state, req1, 200, &resp);
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
     assert_eq!(
-        status["primaryAttention"].as_str(),
+        status.primary_attention.as_deref(),
         Some("server_rejected"),
-        "expected server_rejected attention on sweep protocol error, got {status}"
+        "expected server_rejected attention on sweep protocol error, got {status:?}"
     );
-    assert_eq!(status["treeReady"], json!(false));
+    assert!(!status.tree_ready);
 }

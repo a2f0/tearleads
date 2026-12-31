@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, get_document, list_document_create_targets, set_document_sync_failure,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::auth::derive_stable_document_id;
 
 use crate::host_bridge::HostStoragePort;
@@ -51,14 +50,9 @@ pub(crate) fn install_credentials_with_extra_signer(
     actor: &LiveActor,
     extra: &LiveActor,
 ) {
-    let mut creds = actor.credentials_json(RUNTIME_SEED);
-    creds["signerPublicKeys"] = json!([{
-        "userId": extra.author.signer_user_id,
-        "deviceId": extra.author.signer_device_id,
-        "keyFingerprint": extra.signer_fp,
-        "publicKeyBase64": encode_canonical_base64(&extra.author.signer_public_key),
-    }]);
-    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+    let mut creds = actor.credentials_proto(RUNTIME_SEED);
+    creds.signer_public_keys.push(extra.trusted_signer_proto());
+    let _ = crate::test_host::sync_install_credentials_proto(host, state, &creds);
 }
 
 fn setup_foreign_collision_engine() -> (
@@ -286,9 +280,9 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
 
     assert_parked_foreign_doc(&host, collided_local_id);
 
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert_eq!(status["lastLaneErrors"], json!({}));
-    assert!(status["primaryAttention"].is_null());
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    assert_eq!(status.last_lane_errors.len(), 0);
+    assert_eq!(status.primary_attention, None);
 
     // Fail sibling with 503 just to end the tape cleanly, then verify container
     // crawl recovery preserves foreign_document_create while clearing write_access_denied.

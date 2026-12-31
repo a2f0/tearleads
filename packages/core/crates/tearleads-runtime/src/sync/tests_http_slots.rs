@@ -124,14 +124,14 @@ fn reads_start_beside_background_sync_until_the_pool_is_full() {
     let (mut sync, ticket) = Sync::with_background_request();
     let reads: Vec<u64> = (0..4).map(|_| sync.start_read()).collect();
 
-    let status = sync.call("syncStatus", &json!({}));
+    let status = crate::test_host::sync_status_proto(&sync.host, &mut sync.state);
     assert_eq!(
-        status["activeHttpRequestIds"],
-        json!([ticket, reads[0], reads[1], reads[2], reads[3]])
+        status.active_http_request_ids,
+        vec![ticket, reads[0], reads[1], reads[2], reads[3]]
     );
-    assert_eq!(status["activeForegroundWorkflowIds"], json!(reads));
-    assert_eq!(status["pendingHttpRequestId"], json!(ticket));
-    assert_eq!(status["canStartForegroundConcurrent"], false);
+    assert_eq!(status.active_foreground_workflow_ids, reads);
+    assert_eq!(status.pending_http_request_id, Some(ticket));
+    assert!(!status.can_start_foreground_concurrent);
     let _ = sync.refuse_read();
 
     // Answers settle in any order, each for its own caller.
@@ -156,10 +156,9 @@ fn background_sync_continues_beside_a_read() {
         sends_http(&next) || crate::test_host::find_send_http_effect(&crawl).is_some(),
         "{next} {crawl:?}"
     );
-    let status = sync.call("syncStatus", &json!({}));
-    let active = status["activeHttpRequestIds"].as_array().unwrap();
-    assert_eq!(active.len(), 2);
-    assert_eq!(active[0], json!(read));
+    let status = crate::test_host::sync_status_proto(&sync.host, &mut sync.state);
+    assert_eq!(status.active_http_request_ids.len(), 2);
+    assert_eq!(status.active_http_request_ids[0], read);
 }
 
 #[test]
@@ -260,8 +259,10 @@ fn going_offline_answers_every_waiting_caller() {
     );
     assert_eq!(offline["activeHttpRequestIds"], json!([]));
     assert_eq!(
-        sync.call("syncStatus", &json!({}))["cancelledWorkflowResults"],
-        json!([])
+        crate::test_host::sync_status_proto(&sync.host, &mut sync.state)
+            .cancelled_workflow_results
+            .len(),
+        0
     );
 }
 

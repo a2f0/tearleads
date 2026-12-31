@@ -8,15 +8,12 @@
 //! It also needs the present key of every group that can open it
 //! ([`StaleLevels`](crate::sync::mutations::stale_levels::StaleLevels)).
 
-use serde_json::Value;
-
 use crate::sync::SyncError;
-use crate::sync::documents::document_stale_heal_support::{
-    collect_verified_container_heads, req_field,
-};
+use crate::sync::folders::folder_key_parse::{FolderKekLevelRef, LinkedFolderKeysCheck};
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 
 pub use self::share::FolderForShare;
+pub use crate::sync::folders::folder_key_parse::FolderShareProjection;
 
 #[cfg(test)]
 #[path = "folder_key_currency_tests.rs"]
@@ -94,62 +91,37 @@ enum KeyCurrency {
 }
 
 impl FolderPublicKey {
-    /// The key of the last folder on a verified `path`, whose verified key
-    /// levels are `keks`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if a field is missing, or if the folder's state and
-    /// its key level name different keys.
-    pub fn of_path(path: &[Value], keks: &[Value]) -> Result<Self, SyncError> {
-        let (Some(folder), Some(level)) = (path.last(), keks.last()) else {
-            return Err(SyncError::protocol("folder path is empty"));
-        };
-        if path.len() != keks.len() {
-            return Err(SyncError::protocol(
-                "projection containerKeks length must match path",
-            ));
-        }
-        let state = state_of(folder)?;
-        if req_field(state, "containerKeyEpochId", "folder state")?
-            != req_field(level, "containerKeyEpochId", "folder key level")?
-        {
-            return Err(SyncError::protocol(
-                "folder state containerKeyEpochId disagrees with its key level",
-            ));
-        }
-        let outdated = outdated_levels(keks).next();
-        Ok(Self {
-            key: req_field(state, "containerKeyPublicKey", "folder state")?.to_owned(),
-            currency: outdated.map_or(KeyCurrency::Current, |id| KeyCurrency::Outdated {
+    /// Builds a [`FolderPublicKey`] for a verified folder path given the leaf's
+    /// public key and the first outdated container on its KEK chain, if any.
+    #[must_use]
+    pub(in crate::sync) fn from_verified_path(
+        public_key: &str,
+        first_outdated: Option<&str>,
+    ) -> Self {
+        Self {
+            key: public_key.to_owned(),
+            currency: first_outdated.map_or(KeyCurrency::Current, |id| KeyCurrency::Outdated {
                 container_id: id.to_owned(),
             }),
-        })
+        }
     }
 
-    /// The key of the last folder on a verified public path of
-    /// `doc_projection`, for which no key levels are served.
-    pub(in crate::sync) fn of_public_path(
-        path: &[Value],
-        doc_projection: &Value,
-    ) -> Result<Self, SyncError> {
-        let folder = path
-            .last()
-            .ok_or_else(|| SyncError::protocol("public folder path is empty"))?;
-        let mut currency = KeyCurrency::Current;
-        for pair in path.windows(2) {
-            let [above, below] = pair else { continue };
-            if !hangs_on_present_key(state_of(above)?, state_of(below)?, doc_projection)? {
-                let container_id = req_field(state_of(below)?, "containerId", "folder state")?;
-                currency = KeyCurrency::OutdatedElsewhere {
-                    container_id: container_id.to_owned(),
-                };
-                break;
-            }
+    /// Builds a [`FolderPublicKey`] for a verified public folder path given the
+    /// leaf's public key and the first outdated container on that inaccessible
+    /// path, if any.
+    #[must_use]
+    pub(in crate::sync) fn from_verified_public_path(
+        public_key: &str,
+        outdated_elsewhere: Option<&str>,
+    ) -> Self {
+        Self {
+            key: public_key.to_owned(),
+            currency: outdated_elsewhere.map_or(KeyCurrency::Current, |id| {
+                KeyCurrency::OutdatedElsewhere {
+                    container_id: id.to_owned(),
+                }
+            }),
         }
-        Ok(Self {
-            key: req_field(state_of(folder)?, "containerKeyPublicKey", "folder state")?.to_owned(),
-            currency,
-        })
     }
 
     /// The key, to encrypt something new for it.
@@ -176,87 +148,27 @@ impl FolderPublicKey {
     }
 }
 
-/// The folders, from the root down, whose key was made under an older key of
-/// the folder above. Accepting a projection has compared
-/// `parentContainerKeyEpochId` with what the folder's signed state says.
-pub(in crate::sync) fn outdated_levels(keks: &[Value]) -> impl Iterator<Item = &str> {
-    keks.windows(2).filter_map(|pair| {
-        let [above, below] = pair else { return None };
-        let present = above.get("containerKeyEpochId").and_then(Value::as_str);
-        let made_under = below
-            .get("parentContainerKeyEpochId")
-            .and_then(Value::as_str);
-        (present.is_none() || made_under != present).then(|| {
-            below
-                .get("containerId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-        })
-    })
-}
-
-/// Whether the key of `below` was made under the present key of `above`.
-fn hangs_on_present_key(
-    above: &Value,
-    below: &Value,
-    doc_projection: &Value,
-) -> Result<bool, SyncError> {
-    let present = req_field(above, "containerKeyEpochId", "folder state")?;
-    let pin = req_field(below, "parentManifestHash", "folder state")?;
-    let mut pinned = served_folder_bundles(doc_projection)
-        .filter(|bundle| bundle.get("manifestHash").and_then(Value::as_str) == Some(pin))
-        .peekable();
-    // One of several copies was verified, and nothing says which.
-    Ok(pinned.peek().is_some()
-        && pinned.all(|bundle| {
-            bundle
-                .pointer("/state/containerKeyEpochId")
-                .and_then(Value::as_str)
-                == Some(present)
-        }))
-}
-
-/// Every copy of a folder's state in a document projection.
-fn served_folder_bundles(doc_projection: &Value) -> impl Iterator<Item = &Value> {
-    let paths = ["authorizingContainerPaths", "linkedContainerPublicPaths"]
-        .into_iter()
-        .flat_map(|field| items(doc_projection, field));
-    items(doc_projection, "documentContainerManifestHistory").chain(paths.flat_map(|path| {
-        items(path, "path").chain(
-            items(path, "containerKeks").flat_map(|level| items(level, "containerManifestHistory")),
-        )
-    }))
-}
-
-fn items<'a>(value: &'a Value, field: &str) -> impl Iterator<Item = &'a Value> {
-    value
-        .get(field)
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-}
-
-fn state_of(bundle: &Value) -> Result<&Value, SyncError> {
-    bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("folder manifest bundle missing state"))
+/// Checks whether adjacent KEK levels `(above, below)` show that `below` was
+/// wrapped under an older key of `above`, returning `below`'s container ID when so.
+#[must_use]
+pub(in crate::sync) fn outdated_child_level<'a>(
+    above: FolderKekLevelRef<'a>,
+    below: FolderKekLevelRef<'a>,
+) -> Option<&'a str> {
+    let present = above.key_epoch_id;
+    let made_under = below.parent_key_epoch_id;
+    (present.is_none() || made_under != present).then(|| below.container.unwrap_or_default())
 }
 
 /// Refuses to encrypt anything new under the document's present key while the
 /// key of a folder it is linked to is outdated, for that opens the present key.
 /// `stale` says which folders are, as far as their keys and groups are served.
 pub(in crate::sync) fn assert_linked_folder_keys_current(
-    doc_projection: &Value,
+    check: &LinkedFolderKeysCheck,
     stale: StaleDocumentFolders,
 ) -> Result<(), SyncError> {
-    let heads = collect_verified_container_heads(doc_projection)?;
-    let linked = doc_projection
-        .pointer("/documentManifest/state/linkedContainerIds")
-        .and_then(Value::as_array)
-        .filter(|ids| !ids.is_empty())
-        .ok_or_else(|| SyncError::protocol("documentManifest missing linkedContainerIds"))?;
-    for folder in linked.iter().filter_map(Value::as_str) {
-        let (.., public_key) = heads.get(folder).ok_or_else(|| {
+    for folder in &check.linked_container_ids {
+        let (.., public_key) = check.heads.get(folder.as_str()).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing verified container head for linked {folder}"
             ))

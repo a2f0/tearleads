@@ -15,10 +15,10 @@ use crate::sync::tests::sync_device_chain_tests::{
 };
 use crate::test_support::TestRng;
 
-use super::super::FolderForShare;
 use super::super::fixture::last_kek;
 use super::super::new_device_tests::share_at;
 use super::super::server_fixture::{Lane, Sent};
+use super::super::{FolderForShare, FolderShareProjection};
 use super::race::ports_of;
 use super::{FOLDER_READ, NOW, REKEY_SUB, SUB, Server, Shared, create_the_note, strangers};
 use crate::sync::steps::repair::step_recipient_refresh_user_tests::{
@@ -34,7 +34,8 @@ fn share(
     user: &UserEncryptionTarget,
     access_level: &str,
 ) -> Result<(), SyncError> {
-    let folder = match ports_of(l).folder_for_share(SUB, held, user, access_level, NOW)? {
+    let share_view = FolderShareProjection::inspect(held, user, access_level);
+    let folder = match ports_of(l).folder_for_share(SUB, &share_view, NOW)? {
         FolderForShare::Renewed(folder) => folder,
         FolderForShare::AsGiven { refusal: None } => held.clone(),
         FolderForShare::AsGiven { refusal } => panic!("{refusal:?}"),

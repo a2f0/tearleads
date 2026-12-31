@@ -69,18 +69,12 @@ pub(crate) fn enroll_and_remove(
 /// Starts sync on `host` with the keys of its stored enrollment.
 pub(crate) fn go_live(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     start_sync(host, state, TEST_USER_ID, &enrollment(host).device_id, true);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_install_enrolled_creds_proto(
         host,
         state,
-        "syncInstallCredentials",
-        &json!({
-            "author": {
-                "useEnrolledDeviceSigner": true,
-                "organizationId": "org-1",
-                "signerUserId": TEST_USER_ID,
-            },
-            "runtimePeerSeed": "seed",
-        }),
+        "org-1",
+        TEST_USER_ID,
+        "seed",
     );
 }
 

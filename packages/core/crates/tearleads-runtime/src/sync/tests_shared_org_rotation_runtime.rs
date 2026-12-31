@@ -182,19 +182,15 @@ pub(super) fn drain_root_crawl(install: &mut Install, mut status: Value) -> Valu
     status
 }
 
-pub(super) fn install_enrolled_credentials(install: &mut Install) -> Value {
-    call_ok(
+pub(super) fn install_enrolled_credentials(
+    install: &mut Install,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_install_enrolled_creds_proto(
         &install.host,
         &mut install.state,
-        "syncInstallCredentials",
-        &json!({
-            "author": {
-                "useEnrolledDeviceSigner": true,
-                "organizationId": TEAM_ORG,
-                "signerUserId": TEST_USER_ID,
-            },
-            "runtimePeerSeed": "seed",
-        }),
+        TEAM_ORG,
+        TEST_USER_ID,
+        "seed",
     )
 }
 

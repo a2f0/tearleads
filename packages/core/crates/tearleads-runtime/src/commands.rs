@@ -17,10 +17,9 @@ use crate::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
     sync::commands_sync::{
-        cmd_sync_http_error, cmd_sync_http_response, cmd_sync_request_crawl,
-        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_status, cmd_sync_step,
+        cmd_sync_http_error, cmd_sync_http_response, cmd_sync_request_crawl, cmd_sync_set_online,
+        cmd_sync_step,
     },
-    sync::commands_sync_creds::cmd_sync_install_credentials,
 };
 
 #[cfg(test)]
@@ -77,9 +76,7 @@ fn dispatch_method<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     match method {
         "saveDocument" => cmd_save_document(host, state, params),
-        "syncInstallCredentials" => cmd_sync_install_credentials(host, state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(host, state, params),
-        "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
@@ -87,7 +84,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
         "syncSetOnline" => cmd_sync_set_online(host, state, params),
-        "syncStatus" => cmd_sync_status(state),
         other => Err((
             "unknown_method",
             format!("unknown tearleads-runtime method '{other}'"),

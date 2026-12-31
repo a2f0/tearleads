@@ -148,8 +148,12 @@ fn remote_purge_commit_drops_queued_lanes_for_single_and_tree_purges() {
     );
     h.set_pause(false);
     h.assert_pending(&[("loc-3", DOC_ID_3), ("loc-6", DOC_ID_6)], &[]);
-    let after = h.call("syncStatus", &json!({}));
-    assert!(!has_lane_error(&after, &format!("doc:{DOC_ID_4}")));
+    let after = crate::test_host::sync_status_proto(&h.host, &mut h.state);
+    assert!(
+        !after
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID_4}"))
+    );
 }
 
 #[test]
@@ -176,8 +180,12 @@ fn clear_remote_sync_state_drops_stale_queued_and_inflight_document_lanes() {
 
     let _ = clear_remote_sync_state_proto(&h.host, &mut h.state, ORG_ID, None, None).unwrap();
     h.assert_pending(&[], &[]);
-    let after_reset = h.call("syncStatus", &json!({}));
-    assert!(has_lane_error(&after_reset, &format!("doc:{DOC_ID}")));
+    let after_reset = crate::test_host::sync_status_proto(&h.host, &mut h.state);
+    assert!(
+        after_reset
+            .last_lane_errors
+            .contains_key(&format!("doc:{DOC_ID}"))
+    );
 
     // Going offline and back online before HTTP settles must NOT resurrect the cancelled op
     // and must clear the prior lane error on the cancelled lane.

@@ -95,8 +95,11 @@ fn expect_stopped(install: &mut Install, keys: &RootKeys, device_id: &str) {
 }
 
 fn expect_no_live_sync(install: &mut Install, keys: &RootKeys) {
-    let refused = install_root_key(&install.host, &mut install.state, keys);
-    assert_eq!(refused["code"], "device_removed", "{refused}");
+    let refused = install_root_key(&install.host, &mut install.state, keys).unwrap_err();
+    assert!(
+        refused.message.starts_with("[device_removed]"),
+        "{refused:?}"
+    );
     assert!(!is_live(&install.state), "live sync holds no keys");
 }
 
