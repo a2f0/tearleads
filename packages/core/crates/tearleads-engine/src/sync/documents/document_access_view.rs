@@ -84,6 +84,7 @@ pub(super) enum ProjectionSummaryOutcome {
     TornRead(String),
 }
 
+#[inline(never)]
 fn hash_mismatch(message: &str) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::HashMismatch,
@@ -91,15 +92,16 @@ fn hash_mismatch(message: &str) -> SyncError {
     ))
 }
 
-fn sorted_target_strings(
-    targets: &[DocumentTargetRef],
-    select: fn(&DocumentTargetRef) -> &str,
-) -> Vec<String> {
-    let mut values: Vec<String> = targets.iter().map(|t| select(t).to_owned()).collect();
+fn sorted_target_strs<'a>(
+    targets: &[DocumentTargetRef<'a>],
+    select: fn(&DocumentTargetRef<'a>) -> &'a str,
+) -> Vec<&'a str> {
+    let mut values: Vec<&'a str> = targets.iter().map(select).collect();
     sort_stable_by(&mut values, |a, b| compare_canonical_strings(a, b));
     values
 }
 
+#[inline(never)]
 fn check_served_str(
     got: Option<&str>,
     key: &str,
@@ -120,32 +122,37 @@ fn check_served_str(
 /// `documentKeyTargetHash` as `None` when a read-only member cannot observe
 /// every co-linked folder's head.
 pub(super) fn verify_projection_summary_fields(
-    inputs: &ParsedProjectionSummaryInputs,
+    inputs: &ParsedProjectionSummaryInputs<'_>,
 ) -> Result<ProjectionSummaryOutcome, SyncError> {
     let kek = &inputs.kek_targets;
     check_served_str(
-        kek.link_set_manifest_hash.as_deref(),
+        kek.link_set_manifest_hash,
         "linkSetManifestHash",
-        &inputs.link_set_manifest_hash,
+        inputs.link_set_manifest_hash,
         "documentKekTargets",
     )?;
-    if sorted_target_strings(&kek.targets, |t| &t.id) != inputs.linked_ids {
+    if sorted_target_strs(&kek.targets, |t| t.id) != inputs.linked_ids {
         return Err(hash_mismatch(
             "documentKekTargets.targets containerId set mismatch",
         ));
     }
-    let served_json: Vec<Value> = kek.targets.iter().map(DocumentTargetRef::to_json).collect();
+    let served_json: Vec<Value> = kek
+        .targets
+        .iter()
+        .copied()
+        .map(DocumentTargetRef::to_json)
+        .collect();
     let served_kek_hash = compute_document_content_key_target_hash(&Value::Array(served_json))?;
     check_served_str(
-        kek.document_key_target_hash.as_deref(),
+        kek.document_key_target_hash,
         "documentKeyTargetHash",
         &served_kek_hash,
         "documentKekTargets",
     )?;
-    if kek.linked_manifest_hashes != sorted_target_strings(&kek.targets, |t| &t.manifest_hash) {
+    if kek.linked_manifest_hashes != sorted_target_strs(&kek.targets, |t| t.manifest_hash) {
         return Err(hash_mismatch("linkedContainerManifestHashes mismatch"));
     }
-    if kek.linked_key_epoch_ids != sorted_target_strings(&kek.targets, |t| &t.key_epoch_id) {
+    if kek.linked_key_epoch_ids != sorted_target_strs(&kek.targets, |t| t.key_epoch_id) {
         return Err(hash_mismatch("linkedContainerKeyEpochIds mismatch"));
     }
 
@@ -154,12 +161,13 @@ pub(super) fn verify_projection_summary_fields(
         .content_key
         .targets
         .iter()
+        .copied()
         .map(DocumentTargetRef::to_json)
         .collect();
     let content_key_target_hash =
         compute_document_content_key_target_hash(&Value::Array(bundle_json))?;
     check_served_str(
-        inputs.content_key.target_hash.as_deref(),
+        inputs.content_key.target_hash,
         "targetHash",
         &content_key_target_hash,
         "contentKeyBundle",
@@ -170,11 +178,11 @@ pub(super) fn verify_projection_summary_fields(
     // KEK-target read and its folder-path read, so report TornRead for a retry.
     let mut verified_head_count = 0_usize;
     for target in &kek.targets {
-        let cid = target.id.as_str();
+        let cid = target.id;
         if let Some((head_mh, head_ep_id, head_ep, _)) = inputs.heads.get(cid) {
             verified_head_count += 1;
-            let matches_head = target.manifest_hash == *head_mh
-                && target.key_epoch_id == *head_ep_id
+            let matches_head = target.manifest_hash == head_mh.as_str()
+                && target.key_epoch_id == head_ep_id.as_str()
                 && target.key_epoch == u64::from(*head_ep);
             if !matches_head {
                 return Ok(ProjectionSummaryOutcome::TornRead(format!(
@@ -190,7 +198,7 @@ pub(super) fn verify_projection_summary_fields(
             document_kek_target_count: verified_head_count,
             linked_container_key_epoch_count: verified_head_count,
             linked_container_manifest_count: verified_head_count,
-            link_set_manifest_hash: inputs.link_set_manifest_hash.clone(),
+            link_set_manifest_hash: inputs.link_set_manifest_hash.to_owned(),
             content_key_target_hash,
             content_key_target_count,
         },

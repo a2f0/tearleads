@@ -18,7 +18,7 @@ pub(crate) struct BirthManifestView<'a> {
     pub(crate) current_org_id: Option<&'a str>,
     pub(crate) birth_org_id: Option<&'a str>,
     pub(crate) birth_signer_user_id: Option<&'a str>,
-    pub(crate) birth_linked_container_ids: Option<Vec<String>>,
+    pub(crate) birth_linked_container_ids: Option<Vec<&'a str>>,
 }
 
 /// Borrowed scope fields extracted from a container manifest `state` object.
@@ -101,13 +101,7 @@ fn parse_birth_manifest_view(doc_proj: &Value) -> BirthManifestView<'_> {
     let birth_linked_container_ids = birth_state
         .and_then(|s| s.get("linkedContainerIds"))
         .and_then(Value::as_array)
-        .map(|linked| {
-            linked
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        });
+        .map(|linked| linked.iter().filter_map(Value::as_str).collect());
     BirthManifestView {
         current_org_id,
         birth_org_id: birth_state

@@ -37,6 +37,7 @@ pub enum BirthManifestMatch {
     },
 }
 
+#[inline]
 pub(crate) fn classify_birth_manifest_view(
     view: &BirthManifestView<'_>,
     expected_org_id: OrganizationId<'_>,
@@ -52,20 +53,21 @@ pub(crate) fn classify_birth_manifest_view(
     {
         return BirthManifestMatch::Foreign;
     }
-    let Some(birth_linked_ids) = view.birth_linked_container_ids.clone() else {
+    let Some(linked) = view.birth_linked_container_ids.as_deref() else {
         return BirthManifestMatch::Foreign;
     };
-    if birth_linked_ids
-        .iter()
-        .any(|cid| cid == container_id.as_str())
-    {
-        return BirthManifestMatch::CurrentTarget { birth_linked_ids };
+    if linked.iter().any(|&cid| cid == container_id.as_str()) {
+        return BirthManifestMatch::CurrentTarget {
+            birth_linked_ids: linked.iter().map(|&s| s.to_owned()).collect(),
+        };
     }
-    if birth_linked_ids
+    if linked
         .iter()
-        .any(|cid| prior_targets.iter().any(|prior| prior == cid))
+        .any(|&cid| prior_targets.iter().any(|prior| prior == cid))
     {
-        return BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids };
+        return BirthManifestMatch::PriorAttemptedTarget {
+            birth_linked_ids: linked.iter().map(|&s| s.to_owned()).collect(),
+        };
     }
     BirthManifestMatch::Foreign
 }
@@ -254,6 +256,7 @@ fn check_state_scope<'a>(
         .ok_or("remote projection is a root container, not a child folder")
 }
 
+#[inline]
 pub(crate) fn check_adoptable_head_scope<'a>(
     head: &AdoptableContainerHeadView<'a>,
     container: &ContainerRecord,
@@ -273,6 +276,7 @@ pub(crate) fn check_adoptable_head_scope<'a>(
     .map_err(|msg| (REFUSAL_FOREIGN, msg.to_owned()))
 }
 
+#[inline]
 pub(crate) fn check_adoptable_birth_scope<'a>(
     birth: &AdoptableContainerBirthView<'a>,
     container: &ContainerRecord,

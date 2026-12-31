@@ -1,7 +1,7 @@
 //! Explicit JSON parsing boundary for verified document/folder access Get Info
 //! projections and folder direct-grant lookups.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_core::canonical::{compare_canonical_strings, sort_stable_by};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -11,6 +11,26 @@ use crate::sync::documents::document_stale_heal_support::{
     VerifiedHeadMap, collect_verified_container_heads,
 };
 use crate::sync::mutations::stale_levels::path_states;
+
+const FOLDER_STATE_KEYS: [&str; 4] = [
+    "containerId",
+    "eventHash",
+    "parentContainerId",
+    "parentManifestHash",
+];
+const FOLDER_KEY_STR_KEYS: [&str; 4] = [
+    "containerKeyEpochId",
+    "keyEpochHash",
+    "keyTargetHash",
+    "parentContainerKeyEpochId",
+];
+const FOLDER_COUNT_KEYS: [&str; 5] = [
+    "directGrantCount",
+    "manifestHistoryCount",
+    "recipientTargetCount",
+    "referencedPrincipalCount",
+    "wrapCount",
+];
 
 /// Looks up the direct grant access level for `(subject_type, subject_id)` on
 /// the leaf folder state of a verified folder projection.
@@ -29,41 +49,35 @@ pub(in crate::sync) fn folder_direct_grant_access<'p>(
     })
 }
 
-/// Signed folder state fields displayed for one path level.
-#[derive(Clone, Copy)]
-pub(in crate::sync) struct FolderLevelState<'a> {
-    pub(in crate::sync) container_id: Option<&'a str>,
-    pub(in crate::sync) event_hash: Option<&'a str>,
-    pub(in crate::sync) parent_container_id: Option<&'a str>,
-    pub(in crate::sync) parent_manifest_hash: Option<&'a str>,
+#[inline(never)]
+fn insert_opt_strs(map: &mut Map<String, Value>, pairs: &[(&str, Option<&str>)]) {
+    for &(key, val) in pairs {
+        let _ = map.insert(
+            key.to_owned(),
+            val.map_or(Value::Null, |s| Value::String(s.to_owned())),
+        );
+    }
 }
 
-/// Folder KEK level metadata displayed for one path level.
-#[derive(Clone, Copy)]
-pub(in crate::sync) struct FolderLevelKey<'a> {
-    pub(in crate::sync) epoch: Option<i64>,
-    pub(in crate::sync) epoch_id: Option<&'a str>,
-    pub(in crate::sync) epoch_hash: Option<&'a str>,
-    pub(in crate::sync) target_hash: Option<&'a str>,
-    pub(in crate::sync) parent_epoch_id: Option<&'a str>,
+#[inline(never)]
+fn insert_opt_i64(map: &mut Map<String, Value>, key: &str, val: Option<i64>) {
+    let _ = map.insert(key.to_owned(), val.map_or(Value::Null, Value::from));
 }
 
-/// Summary counts displayed for one path level.
-#[derive(Clone, Copy)]
-pub(in crate::sync) struct FolderLevelCounts {
-    pub(in crate::sync) direct_grants: usize,
-    pub(in crate::sync) manifest_history: usize,
-    pub(in crate::sync) recipient_targets: usize,
-    pub(in crate::sync) referenced_principals: usize,
-    pub(in crate::sync) wraps: usize,
+#[inline(never)]
+fn insert_counts(map: &mut Map<String, Value>, keys: &[&str], counts: &[usize]) {
+    for (&key, &count) in keys.iter().zip(counts) {
+        let _ = map.insert(key.to_owned(), Value::from(count));
+    }
 }
 
 /// Borrowed view of one folder level along a verified folder path for Get Info.
 pub(in crate::sync) struct FolderAccessLevelView<'a> {
     pub(in crate::sync) manifest_hash: Option<&'a str>,
-    pub(in crate::sync) state: FolderLevelState<'a>,
-    pub(in crate::sync) key: FolderLevelKey<'a>,
-    pub(in crate::sync) counts: FolderLevelCounts,
+    pub(in crate::sync) state_vals: [Option<&'a str>; 4],
+    pub(in crate::sync) key_epoch: Option<i64>,
+    pub(in crate::sync) key_str_vals: [Option<&'a str>; 4],
+    pub(in crate::sync) counts: [usize; 5],
 }
 
 /// Borrowed view of one direct grant row on a verified folder path.
@@ -77,44 +91,37 @@ pub(in crate::sync) struct FolderAccessGrantView<'a> {
 }
 
 impl FolderAccessLevelView<'_> {
+    #[inline(never)]
     pub(in crate::sync) fn to_json(&self) -> Value {
-        let (st, k, c) = (self.state, self.key, self.counts);
-        crate::json_obj! {
-            "containerId": st.container_id,
-            "containerKeyEpoch": k.epoch,
-            "containerKeyEpochId": k.epoch_id,
-            "directGrantCount": c.direct_grants,
-            "eventHash": st.event_hash,
-            "keyEpochHash": k.epoch_hash,
-            "keyTargetHash": k.target_hash,
-            "manifestHash": self.manifest_hash,
-            "manifestHistoryCount": c.manifest_history,
-            "parentContainerId": st.parent_container_id,
-            "parentContainerKeyEpochId": k.parent_epoch_id,
-            "parentManifestHash": st.parent_manifest_hash,
-            "recipientTargetCount": c.recipient_targets,
-            "referencedPrincipalCount": c.referenced_principals,
-            "wrapCount": c.wraps,
+        let mut level = Map::new();
+        for (&key, &val) in FOLDER_STATE_KEYS.iter().zip(&self.state_vals) {
+            insert_opt_strs(&mut level, &[(key, val)]);
         }
+        insert_opt_i64(&mut level, "containerKeyEpoch", self.key_epoch);
+        for (&key, &val) in FOLDER_KEY_STR_KEYS.iter().zip(&self.key_str_vals) {
+            insert_opt_strs(&mut level, &[(key, val)]);
+        }
+        insert_opt_strs(&mut level, &[("manifestHash", self.manifest_hash)]);
+        insert_counts(&mut level, &FOLDER_COUNT_KEYS, &self.counts);
+        Value::Object(level)
     }
 }
 
 impl FolderAccessGrantView<'_> {
+    #[inline(never)]
     pub(in crate::sync) fn to_json(self) -> Value {
-        let Self {
-            access_level,
-            subject_id,
-            subject_type,
-            source_container_id,
-            inherited,
-        } = self;
-        crate::json_obj! {
-            "accessLevel": access_level,
-            "inherited": inherited,
-            "sourceContainerId": source_container_id,
-            "subjectId": subject_id,
-            "subjectType": subject_type,
-        }
+        let mut row = Map::new();
+        insert_opt_strs(
+            &mut row,
+            &[
+                ("accessLevel", self.access_level),
+                ("sourceContainerId", self.source_container_id),
+                ("subjectId", self.subject_id),
+                ("subjectType", self.subject_type),
+            ],
+        );
+        let _ = row.insert("inherited".to_owned(), Value::Bool(self.inherited));
+        Value::Object(row)
     }
 }
 
@@ -129,6 +136,7 @@ fn str_opt<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 /// Extracts folder levels and direct grants from a verified folder projection.
+#[inline(never)]
 pub(in crate::sync) fn parse_folder_access_view(folder: &Value) -> FolderAccessView<'_> {
     let path = list(folder, "path");
     let mut levels = Vec::with_capacity(path.len());
@@ -139,26 +147,16 @@ pub(in crate::sync) fn parse_folder_access_view(folder: &Value) -> FolderAccessV
         let source_container_id = str_opt(state, "containerId");
         levels.push(FolderAccessLevelView {
             manifest_hash: str_opt(bundle, "manifestHash"),
-            state: FolderLevelState {
-                container_id: source_container_id,
-                event_hash: str_opt(state, "eventHash"),
-                parent_container_id: str_opt(state, "parentContainerId"),
-                parent_manifest_hash: str_opt(state, "parentManifestHash"),
-            },
-            key: FolderLevelKey {
-                epoch: key.get("containerKeyEpoch").and_then(Value::as_i64),
-                epoch_id: str_opt(key, "containerKeyEpochId"),
-                epoch_hash: str_opt(key, "keyEpochHash"),
-                target_hash: str_opt(key, "keyTargetHash"),
-                parent_epoch_id: str_opt(key, "parentContainerKeyEpochId"),
-            },
-            counts: FolderLevelCounts {
-                direct_grants: given.len(),
-                manifest_history: list(key, "containerManifestHistory").len(),
-                recipient_targets: list(key, "recipientTargets").len(),
-                referenced_principals: list(state, "referencedPrincipalHeads").len(),
-                wraps: list(key, "wraps").len(),
-            },
+            state_vals: FOLDER_STATE_KEYS.map(|k| str_opt(state, k)),
+            key_epoch: key.get("containerKeyEpoch").and_then(Value::as_i64),
+            key_str_vals: FOLDER_KEY_STR_KEYS.map(|k| str_opt(key, k)),
+            counts: [
+                given.len(),
+                list(key, "containerManifestHistory").len(),
+                list(key, "recipientTargets").len(),
+                list(state, "referencedPrincipalHeads").len(),
+                list(key, "wraps").len(),
+            ],
         });
         let inherited = index + 1 < path.len();
         for grant in given {
@@ -192,6 +190,7 @@ pub(in crate::sync) fn projection_has_document_manifest(
         .any(|entry| entry.get("manifestHash").and_then(Value::as_str) == Some(manifest_hash))
 }
 
+#[inline(never)]
 fn hash_mismatch(message: &str) -> SyncError {
     SyncError::Keying(KeyingRefusal::verification(
         KeyingVerificationCode::HashMismatch,
@@ -199,7 +198,8 @@ fn hash_mismatch(message: &str) -> SyncError {
     ))
 }
 
-fn sorted_served_strings(obj: &Value, field: &str) -> Result<Vec<String>, SyncError> {
+#[inline(never)]
+fn sorted_served_strs<'a>(obj: &'a Value, field: &str) -> Result<Vec<&'a str>, SyncError> {
     let arr = obj
         .get(field)
         .and_then(Value::as_array)
@@ -211,33 +211,55 @@ fn sorted_served_strings(obj: &Value, field: &str) -> Result<Vec<String>, SyncEr
                 "documentKekTargets.{field} entry must be a string"
             ))
         })?;
-        values.push(s.to_owned());
+        values.push(s);
     }
     sort_stable_by(&mut values, |a, b| compare_canonical_strings(a, b));
     Ok(values)
 }
 
-/// Typed target entry parsed from `documentKekTargets.targets` or
+#[inline(never)]
+fn target_str_field<'a>(
+    obj: &'a Map<String, Value>,
+    key: &str,
+    label: &str,
+) -> Result<&'a str, SyncError> {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| hash_mismatch(&format!("{label} missing {key}")))
+}
+
+/// Borrowed typed target entry parsed from `documentKekTargets.targets` or
 /// `contentKeyBundle.targets`.
-pub(in crate::sync) struct DocumentTargetRef {
-    pub(in crate::sync) id: String,
-    pub(in crate::sync) manifest_hash: String,
-    pub(in crate::sync) key_epoch_id: String,
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct DocumentTargetRef<'a> {
+    pub(in crate::sync) id: &'a str,
+    pub(in crate::sync) manifest_hash: &'a str,
+    pub(in crate::sync) key_epoch_id: &'a str,
     pub(in crate::sync) key_epoch: u64,
 }
 
-impl DocumentTargetRef {
-    pub(in crate::sync) fn to_json(&self) -> Value {
-        crate::json_obj! {
-            "containerId": self.id.as_str(),
-            "containerManifestHash": self.manifest_hash.as_str(),
-            "containerKeyEpochId": self.key_epoch_id.as_str(),
-            "containerKeyEpoch": self.key_epoch,
-        }
+impl DocumentTargetRef<'_> {
+    #[inline(never)]
+    pub(in crate::sync) fn to_json(self) -> Value {
+        let mut obj = Map::new();
+        insert_opt_strs(
+            &mut obj,
+            &[
+                ("containerId", Some(self.id)),
+                ("containerKeyEpochId", Some(self.key_epoch_id)),
+                ("containerManifestHash", Some(self.manifest_hash)),
+            ],
+        );
+        let _ = obj.insert("containerKeyEpoch".to_owned(), Value::from(self.key_epoch));
+        Value::Object(obj)
     }
 }
 
-fn parse_target_refs(value: &Value, label: &str) -> Result<Vec<DocumentTargetRef>, SyncError> {
+#[inline(never)]
+fn parse_target_refs<'a>(
+    value: &'a Value,
+    label: &str,
+) -> Result<Vec<DocumentTargetRef<'a>>, SyncError> {
     let arr = value
         .as_array()
         .ok_or_else(|| hash_mismatch(&format!("{label} must be an array")))?;
@@ -246,20 +268,14 @@ fn parse_target_refs(value: &Value, label: &str) -> Result<Vec<DocumentTargetRef
         let Some(obj) = entry.as_object() else {
             return Err(hash_mismatch(&format!("{label} entry must be an object")));
         };
-        let req = |k: &str| {
-            obj.get(k)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .ok_or_else(|| hash_mismatch(&format!("{label} missing {k}")))
-        };
         let epoch = obj
             .get("containerKeyEpoch")
             .and_then(Value::as_u64)
             .ok_or_else(|| hash_mismatch(&format!("{label} missing containerKeyEpoch")))?;
         out.push(DocumentTargetRef {
-            id: req("containerId")?,
-            manifest_hash: req("containerManifestHash")?,
-            key_epoch_id: req("containerKeyEpochId")?,
+            id: target_str_field(obj, "containerId", label)?,
+            manifest_hash: target_str_field(obj, "containerManifestHash", label)?,
+            key_epoch_id: target_str_field(obj, "containerKeyEpochId", label)?,
             key_epoch: epoch,
         });
     }
@@ -267,28 +283,28 @@ fn parse_target_refs(value: &Value, label: &str) -> Result<Vec<DocumentTargetRef
 }
 
 /// Parsed `documentKekTargets` summary fields from a verified document projection.
-pub(in crate::sync) struct ParsedKekTargets {
-    pub(in crate::sync) link_set_manifest_hash: Option<String>,
-    pub(in crate::sync) document_key_target_hash: Option<String>,
-    pub(in crate::sync) linked_manifest_hashes: Vec<String>,
-    pub(in crate::sync) linked_key_epoch_ids: Vec<String>,
-    pub(in crate::sync) targets: Vec<DocumentTargetRef>,
+pub(in crate::sync) struct ParsedKekTargets<'a> {
+    pub(in crate::sync) link_set_manifest_hash: Option<&'a str>,
+    pub(in crate::sync) document_key_target_hash: Option<&'a str>,
+    pub(in crate::sync) linked_manifest_hashes: Vec<&'a str>,
+    pub(in crate::sync) linked_key_epoch_ids: Vec<&'a str>,
+    pub(in crate::sync) targets: Vec<DocumentTargetRef<'a>>,
 }
 
 /// Parsed `contentKeyBundle` target summary fields from a verified document projection.
-pub(in crate::sync) struct ParsedContentKeyTargets {
-    pub(in crate::sync) target_hash: Option<String>,
-    pub(in crate::sync) targets: Vec<DocumentTargetRef>,
+pub(in crate::sync) struct ParsedContentKeyTargets<'a> {
+    pub(in crate::sync) target_hash: Option<&'a str>,
+    pub(in crate::sync) targets: Vec<DocumentTargetRef<'a>>,
 }
 
-/// Parsed fields of a verified document projection required to cross-check
-/// `documentKekTargets` and `contentKeyBundle` summary hashes.
-pub(in crate::sync) struct ParsedProjectionSummaryInputs {
-    pub(in crate::sync) link_set_manifest_hash: String,
-    pub(in crate::sync) linked_ids: Vec<String>,
+/// Borrowed parsed fields of a verified document projection required to
+/// cross-check `documentKekTargets` and `contentKeyBundle` summary hashes.
+pub(in crate::sync) struct ParsedProjectionSummaryInputs<'a> {
+    pub(in crate::sync) link_set_manifest_hash: &'a str,
+    pub(in crate::sync) linked_ids: Vec<&'a str>,
     pub(in crate::sync) heads: VerifiedHeadMap,
-    pub(in crate::sync) kek_targets: ParsedKekTargets,
-    pub(in crate::sync) content_key: ParsedContentKeyTargets,
+    pub(in crate::sync) kek_targets: ParsedKekTargets<'a>,
+    pub(in crate::sync) content_key: ParsedContentKeyTargets<'a>,
 }
 
 /// Parses verified document projection summary inputs at the JSON boundary.
@@ -297,16 +313,16 @@ pub(in crate::sync) struct ParsedProjectionSummaryInputs {
 /// Returns [`SyncError::Protocol`] if `documentManifest.manifestHash` is
 /// missing, or [`SyncError::Keying`] (`HashMismatch`) if required summary
 /// sections or target entries are missing or malformed.
+#[inline(never)]
 pub(in crate::sync) fn parse_projection_summary_inputs(
     doc_projection: &Value,
-) -> Result<ParsedProjectionSummaryInputs, SyncError> {
+) -> Result<ParsedProjectionSummaryInputs<'_>, SyncError> {
     let link_set_manifest_hash = doc_projection
         .pointer("/documentManifest/manifestHash")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("verified documentManifest missing manifestHash"))?
-        .to_owned();
-    let linked_ids = sorted_served_strings(
+        .ok_or_else(|| SyncError::protocol("verified documentManifest missing manifestHash"))?;
+    let linked_ids = sorted_served_strs(
         doc_projection
             .pointer("/documentManifest/state")
             .unwrap_or(&Value::Null),
@@ -319,14 +335,14 @@ pub(in crate::sync) fn parse_projection_summary_inputs(
         .filter(|v| v.is_object())
         .ok_or_else(|| hash_mismatch("projection missing documentKekTargets"))?;
     let kek_targets = ParsedKekTargets {
-        link_set_manifest_hash: str_opt(kek_obj, "linkSetManifestHash").map(str::to_owned),
-        document_key_target_hash: str_opt(kek_obj, "documentKeyTargetHash").map(str::to_owned),
+        link_set_manifest_hash: str_opt(kek_obj, "linkSetManifestHash"),
+        document_key_target_hash: str_opt(kek_obj, "documentKeyTargetHash"),
         targets: parse_target_refs(
             kek_obj.get("targets").unwrap_or(&Value::Null),
             "documentKekTargets.targets",
         )?,
-        linked_manifest_hashes: sorted_served_strings(kek_obj, "linkedContainerManifestHashes")?,
-        linked_key_epoch_ids: sorted_served_strings(kek_obj, "linkedContainerKeyEpochIds")?,
+        linked_manifest_hashes: sorted_served_strs(kek_obj, "linkedContainerManifestHashes")?,
+        linked_key_epoch_ids: sorted_served_strs(kek_obj, "linkedContainerKeyEpochIds")?,
     };
 
     let ckb_obj = doc_projection
@@ -338,7 +354,7 @@ pub(in crate::sync) fn parse_projection_summary_inputs(
             ckb_obj.get("targets").unwrap_or(&Value::Null),
             "contentKeyBundle.targets",
         )?,
-        target_hash: str_opt(ckb_obj, "targetHash").map(str::to_owned),
+        target_hash: str_opt(ckb_obj, "targetHash"),
     };
 
     Ok(ParsedProjectionSummaryInputs {
@@ -362,23 +378,21 @@ pub(in crate::sync) struct AuthorizingPathDisplayView<'a> {
 }
 
 impl AuthorizingPathDisplayView<'_> {
+    #[inline(never)]
     pub(in crate::sync) fn to_json(self) -> Value {
-        let Self {
-            container_id,
-            container_key_epoch,
-            container_key_epoch_id,
-            leaf_manifest_hash,
-            organization_id,
-            path_length,
-        } = self;
-        crate::json_obj! {
-            "containerId": container_id,
-            "containerKeyEpoch": container_key_epoch,
-            "containerKeyEpochId": container_key_epoch_id,
-            "leafManifestHash": leaf_manifest_hash,
-            "organizationId": organization_id,
-            "pathLength": path_length,
-        }
+        let mut obj = Map::new();
+        insert_opt_strs(
+            &mut obj,
+            &[
+                ("containerId", Some(self.container_id)),
+                ("containerKeyEpochId", self.container_key_epoch_id),
+                ("leafManifestHash", self.leaf_manifest_hash),
+                ("organizationId", Some(self.organization_id)),
+            ],
+        );
+        insert_opt_i64(&mut obj, "containerKeyEpoch", self.container_key_epoch);
+        let _ = obj.insert("pathLength".to_owned(), Value::from(self.path_length));
+        Value::Object(obj)
     }
 }
 
@@ -407,6 +421,7 @@ pub(in crate::sync) struct DocumentAccessDisplayView<'a> {
 }
 
 /// Extracts typed display fields from a verified document projection for Get Info.
+#[inline(never)]
 pub(in crate::sync) fn parse_document_access_display(
     doc_projection: &Value,
 ) -> DocumentAccessDisplayView<'_> {
@@ -427,10 +442,8 @@ pub(in crate::sync) fn parse_document_access_display(
             let leaf_state = leaf_bundle.get("state").unwrap_or(&Value::Null);
             let leaf_kek = list(entry, "containerKeks").last().unwrap_or(&Value::Null);
             let pick = |key: &str| {
-                leaf_state
-                    .get(key)
-                    .or_else(|| entry.get(key))
-                    .and_then(Value::as_str)
+                str_opt(leaf_state, key)
+                    .or_else(|| str_opt(entry, key))
                     .unwrap_or_default()
             };
             AuthorizingPathDisplayView {
