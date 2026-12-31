@@ -34,8 +34,8 @@ use crate::sync::tests_live_sync::{
     start_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_for_container, call_ok,
-    deliver_http_json, find_http_effect,
+    DocProjectionFixture, LiveActor, build_doc_projection_for_container, deliver_http_json,
+    find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -122,8 +122,8 @@ impl Device {
         HostStoragePort::new(&self.host)
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn save(&mut self, text: &str) {
@@ -312,7 +312,7 @@ impl Device {
     /// Answers until the device asks for nothing more. No time passes.
     fn serve(&mut self) {
         let mut waiting = VecDeque::new();
-        let mut step = self.call("syncStep", &json!({}));
+        let mut step = self.sync_step();
         for _ in 0..60 {
             let effects = step["effects"].as_array().cloned().unwrap_or_default();
             for eff in &effects {

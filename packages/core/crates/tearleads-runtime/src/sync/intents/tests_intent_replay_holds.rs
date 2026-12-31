@@ -19,7 +19,7 @@ use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projectio
 use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, cancel_container_move_proto};
 
@@ -43,7 +43,7 @@ fn container_create_slot_taken_and_path_too_deep_holds_without_tight_loop() {
             .container
             .unwrap()
             .id;
-        let st1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let st1 = sync_step_json(&host, &mut state);
         let (r1, _, _, _) = find_http_effect(&st1).expect("parent proj");
         let st2 = deliver_http_json(
             &host,
@@ -220,7 +220,7 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
         f2,
         "30000000-0000-4000-8000-000000000049",
     );
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, _, _) = find_http_effect(&s1).expect("doc proj");
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &doc_fix.projection);
     let (r2, _, _, _) = find_http_effect(&s2).expect("target ctr proj");
@@ -258,7 +258,7 @@ fn document_placement_replay_links_and_parks_4xx_without_tight_loop() {
         &crate::test_host::relink_links_req("doc-pl", &[], &[f1]),
     )
     .unwrap();
-    let p1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let p1 = sync_step_json(&host, &mut state);
     let (pr1, _, _, _) = find_http_effect(&p1).expect("doc proj for unlink");
     let p2 = deliver_http_json(
         &host,
@@ -306,8 +306,7 @@ pub(crate) fn start_move_f1_to(
         fixture_cid,
         meta_doc_id,
     );
-    let (r1, _, _, _) =
-        find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).expect("doc");
+    let (r1, _, _, _) = find_http_effect(&sync_step_json(&host, &mut state)).expect("doc");
     let (r2, _, _, _) = find_http_effect(&deliver_http_json(
         &host,
         &mut state,
@@ -439,7 +438,7 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
 
     // Also prove structural 409 container_path_too_deep revert parks instead of creating P->A->P.
     let _ = actor;
-    let cur = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let cur = sync_step_json(&host, &mut state);
     let (rid, method, url, _) = find_http_effect(&cur).expect("move projection fetch");
     assert_eq!(method, "POST");
     assert!(

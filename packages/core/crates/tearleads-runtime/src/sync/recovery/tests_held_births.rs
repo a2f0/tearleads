@@ -21,7 +21,7 @@ use crate::sync::tests_live_sync::{
     DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::sync::tests_proto_sync_unwrap::sync_rpc;
 use crate::test_host::NativeCallbackHost;
@@ -84,7 +84,7 @@ fn replay(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
         .unwrap()
         .engine
         .request_local_intents_replay();
-    call_ok(host, state, "syncStep", &json!({}))
+    sync_step_json(host, state)
 }
 
 fn exec(host: &NativeCallbackHost, sql: &str, texts: &[&str]) -> u64 {
@@ -159,10 +159,10 @@ fn an_import_whose_tab_closed_is_released_by_the_engine_that_goes_on() {
 
     // From here on nothing but the time asks for a pass.
     host.advance_ms(due_at - host.now_ms() - 1);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 0, "the import may still run");
     host.advance_ms(1);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 1);
 }
 
@@ -226,7 +226,7 @@ fn an_open_document_knows_of_its_release_whatever_started_it() {
     for event in ["timer", "connected", "online"] {
         let (host, mut state, _) = setup();
         open_import(&host, &mut state, "doc-import");
-        let planned = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let planned = sync_step_json(&host, &mut state);
         let (timer_id, delay_ms) = timer(&planned);
         let mut engine = ProtoHarness { host, state };
         let go_online = |engine: &mut ProtoHarness, online| {
@@ -390,7 +390,7 @@ fn a_hold_that_a_killed_app_left_is_released_after_the_next_start() {
     // The start itself looks for what is due; nobody asks for a pass.
     host.advance_ms(MAX_BIRTH_HOLD_MS);
     let mut state = start_after_a_kill(&host, state, &actor);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     assert_eq!(queued(&host, "doc-import"), 1);
 }
 
@@ -445,7 +445,7 @@ fn an_unreadable_document_neither_stops_the_others_nor_loops() {
     let (request, _, _, _) = find_http_effect(&sent).unwrap();
     deliver_http_json(&host, &mut state, request, 503, &json!({}));
     host.advance_ms(MAX_BIRTH_HOLD_MS);
-    call_ok(&host, &mut state, "syncStep", &json!({}));
+    sync_step_json(&host, &mut state);
     let reported = failures(&mut state);
     assert!(!reported.iter().any(|text| text.contains("doc-broken")));
 }

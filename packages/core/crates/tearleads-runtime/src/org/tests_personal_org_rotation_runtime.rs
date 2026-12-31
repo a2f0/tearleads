@@ -10,7 +10,7 @@ use tearleads_engine::auth::device_enrollment::decode_key_epoch_secrets;
 
 use super::super::{FIRST_WAIT_MS, MAX_QUIET_WAIT_MS, UNANSWERED_FIRST_WAIT_MS};
 use crate::auth::commands_remote_auth_removal::REMOVAL_ROTATION_TIMEOUT_MS;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_org_removed_device::go_live;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
@@ -227,7 +227,7 @@ fn remove_device_commits_removal_evicts_caches_and_arms_retry_on_503() {
 
     // After FIRST_WAIT_MS, pumping starts the background personal-org rotation.
     laptop.host.advance_ms(FIRST_WAIT_MS);
-    let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let stepped = sync_step_json(&laptop.host, &mut laptop.state);
     let retry_req = pending(&stepped).expect("expected retry HTTP request");
     assert!(
         retry_req.url.contains("/auth/device-states/"),
@@ -319,7 +319,7 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
     );
 
     laptop.host.advance_ms(UNANSWERED_FIRST_WAIT_MS);
-    let mut follow = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let mut follow = sync_step_json(&laptop.host, &mut laptop.state);
     for _ in 0..8 {
         let req = pending(&follow).expect("expected follow-up request");
         if req
@@ -401,7 +401,7 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
         .unwrap();
     }
     state = reopen_with_org(&host, &device_id);
-    let pre_ack = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let pre_ack = sync_step_json(&host, &mut state);
     assert!(
         pending(&pre_ack).is_none_or(|req| {
             !req.url.contains("/auth/device-states/") && !req.url.contains("/principals/")
@@ -493,7 +493,7 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
         });
     rt.personal_org_rotation
         .apply(PersonalOrgRotationEvent::LocalCheckWanted);
-    let skipped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let skipped = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(
         pending(&skipped).is_none_or(|r| !r.url.contains("/auth/device-states/")),
         "{skipped}"

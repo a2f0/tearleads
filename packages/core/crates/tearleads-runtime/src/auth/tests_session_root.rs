@@ -33,7 +33,7 @@ use crate::sync::intents::sync_intent_reconcile::tests::{QueueHttp, json_http};
 use crate::sync::intents::sync_intent_roots::ReplayWorkItem::VerifyOrganizationRoot as Verify;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, call_ok, deliver_http_json, find_http_effect, know_founder,
+    LiveActor, deliver_http_json, find_http_effect, know_founder, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -135,7 +135,7 @@ pub(crate) fn replay_answer(
 pub(crate) fn replay_step(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let sync = state.sync.as_mut().unwrap();
     sync.engine.request_local_intents_replay();
-    call_ok(host, state, "syncStep", &json!({}))
+    sync_step_json(host, state)
 }
 
 /// Answers the projection that `step` asks for; returns the next step.

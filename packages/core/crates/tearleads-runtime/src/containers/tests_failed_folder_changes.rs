@@ -27,7 +27,7 @@ use crate::sync::tests_live_sync::{
 };
 use crate::sync::tests_live_sync_attach::seed_pending_attachment_doc;
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, call_ok, deliver_http_json, find_http_effect,
+    ContainerFixture, LiveActor, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{
     NativeCallbackHost, list_pending_writes_proto, read_document_proto, rename_container_proto,
@@ -104,8 +104,8 @@ impl Device {
         self.note = note.projection;
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn edit(&mut self, text: &str) {
@@ -142,7 +142,7 @@ impl Device {
     /// Syncs until nothing is asked for any more, while no time passes. Returns
     /// what was asked for, in order and without the reads of keys.
     fn sync(&mut self) -> Vec<&'static str> {
-        let step = self.call("syncStep", &json!({}));
+        let step = self.sync_step();
         self.sync_from(step)
     }
 

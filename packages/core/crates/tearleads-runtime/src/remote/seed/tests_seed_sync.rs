@@ -47,7 +47,7 @@ use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_for_container, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -132,7 +132,7 @@ pub(super) fn pump_from_effects(
     let mut idle_steps = 0;
     for _ in 0..400 {
         if queue.is_empty() {
-            let step = call_ok(host, state, "syncStep", &json!({}));
+            let step = sync_step_json(host, state);
             queue.extend(collect_http_effects(&step));
             if queue.is_empty() {
                 idle_steps += 1;
@@ -148,20 +148,13 @@ pub(super) fn pump_from_effects(
         let next = if headers.is_empty() {
             deliver_http_json(host, state, rid, status, &resp)
         } else {
-            let hdrs: Vec<Value> = headers
-                .into_iter()
-                .map(|(n, v)| json!({ "name": n, "value": v }))
-                .collect();
-            call_ok(
+            crate::test_host::deliver_http_with_headers_json(
                 host,
                 state,
-                "syncDeliverHttpResponse",
-                &json!({
-                    "requestId": rid,
-                    "status": status,
-                    "headers": hdrs,
-                    "bodyBase64": "",
-                }),
+                rid,
+                status,
+                &headers,
+                Vec::new(),
             )
         };
         queue.extend(collect_http_effects(&next));

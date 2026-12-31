@@ -14,7 +14,7 @@ use tearleads_proto::engine::v1::{
 use tearleads_proto::v1::{RpcRequest, RpcResponse, rpc_response};
 
 use super::super::SharedKeyRotationTimingMs;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, start_sync,
 };
@@ -296,7 +296,7 @@ fn idle_look_surfaces_cached_refusals_on_system_monitor_and_clears_on_pause_or_l
 
     // Advancing after_connect_ms runs synchronous idle looks (zero HTTP) for both orgs in one pump.
     laptop.host.advance_ms(50);
-    let step1 = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(
         pending(&step1).is_none(),
         "idle look must send zero HTTP: {step1}"
@@ -361,7 +361,7 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
 
     // After after_connect_ms, the shared look starts reading device states over HTTP.
     laptop.host.advance_ms(50);
-    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let started = sync_step_json(&laptop.host, &mut laptop.state);
     let first_req = pending(&started).expect("expected shared look HTTP request");
     assert!(
         first_req.url.contains("/auth/device-states/"),
@@ -389,11 +389,11 @@ fn due_shared_look_starts_http_and_retries_after_failure() {
     );
 
     laptop.host.advance_ms(249);
-    let too_soon = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let too_soon = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(pending(&too_soon).is_none(), "{too_soon}");
 
     laptop.host.advance_ms(1);
-    let retried = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let retried = sync_step_json(&laptop.host, &mut laptop.state);
     let retry_req = pending(&retried).expect("expected retry HTTP request after 250ms");
     assert!(
         retry_req.url.contains("/auth/device-states/"),

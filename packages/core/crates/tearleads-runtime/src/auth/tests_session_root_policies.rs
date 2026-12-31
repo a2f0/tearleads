@@ -33,7 +33,7 @@ use crate::sync::tests_live_sync::{
     setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -178,7 +178,7 @@ impl Check {
                 step = deliver_http_json(&self.host, &mut self.state, id, status, answer);
             }
             self.host.advance_ms(5_000);
-            step = call_ok(&self.host, &mut self.state, "syncStep", &json!({}));
+            step = sync_step_json(&self.host, &mut self.state);
         }
         asked
     }
@@ -223,7 +223,7 @@ fn a_policy_that_cannot_be_read_leaves_the_root_to_be_checked_again() {
 
             // Nobody signs in, restarts or switches.
             check.host.advance_ms(60_000);
-            let again = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+            let again = sync_step_json(&check.host, &mut check.state);
             let plain = root_batch(
                 &check.host,
                 check.organization_id,
@@ -395,7 +395,7 @@ fn edits_of_a_known_note_go_out_while_the_users_own_root_keeps_failing() {
         assert!(failure.contains("503"), "{text}: {status:?}");
         // The check is due again.
         check.host.advance_ms(60_000);
-        step = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+        step = sync_step_json(&check.host, &mut check.state);
     }
 }
 
@@ -441,7 +441,7 @@ fn a_session_refresh_wakes_a_backed_off_listed_root_check() {
         check.host.now_ms(),
         Some("ws-live-2"),
     );
-    let resumed = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));
+    let resumed = sync_step_json(&check.host, &mut check.state);
     let (_, _, url, body) = find_http_effect(&resumed).expect("woken without waiting");
     assert!(
         url.contains("/containers/writer-projections/query"),

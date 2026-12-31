@@ -320,7 +320,7 @@ fn late_foreign_org_sync_does_not_displace_active_org_ws_declaration() {
 
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = crate::session_state::WasmEngineState::default();
-    crate::commands::migrate_schema_core(&host, &mut state).unwrap();
+    crate::proto_system::migrate_schema_core(&host, &mut state).unwrap();
     let mut rt = acknowledged_runtime("org-b");
     let mut effects = Vec::new();
     rt.driver.transition(

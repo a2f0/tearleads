@@ -1,18 +1,16 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, StoragePort};
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, save_user_device_enrollment,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::BlobError;
 use tearleads_proto::engine::v1 as pb;
 use tearleads_proto::v1::ErrorResponse;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 pub(crate) use crate::test_host_mutations::{
@@ -36,19 +34,20 @@ pub(crate) use crate::test_host_proto::{
     SeedFolderNote, apply_session_action_proto, apply_session_edit_proto, apply_session_edit_req,
     assert_proto_cmd_err_tag, assert_proto_err_tag, attachment_input_proto, call_proto,
     call_proto_err, call_proto_ok, call_proto_raw, close_session_proto, delete_document_proto,
-    deliver_http_json_proto, find_send_http_effect, get_blob_thumbnail_proto, get_container_proto,
-    install_blob_key_proto, last_remote_workflow_result, list_slice_revisions_proto,
-    nullable_fields, open_new_session_proto, open_session_req, purge_container_proto,
-    queue_attachment_sync_proto, queue_doc_sync_if_needed_proto, queue_doc_sync_proto,
-    read_blob_proto, record_blob_thumbnail_proto, save_doc_proto_req, save_document_proto,
-    save_note_proto, search_documents_proto, set_container_primary_doc_proto,
-    set_org_sync_pause_proto, set_text_edit, sync_step_proto, upsert_and_save_note_proto,
-    upsert_child_container_proto, upsert_container_proto, upsert_container_req_proto,
-    write_blob_proto,
+    deliver_http_json_proto, deliver_http_with_headers_proto, find_send_http_effect,
+    get_blob_thumbnail_proto, get_container_proto, install_blob_key_proto,
+    last_remote_workflow_result, list_slice_revisions_proto, nullable_fields,
+    open_new_session_proto, open_session_req, purge_container_proto, queue_attachment_sync_proto,
+    queue_doc_sync_if_needed_proto, queue_doc_sync_proto, read_blob_proto,
+    record_blob_thumbnail_proto, save_doc_proto_req, save_document_proto, save_note_proto,
+    search_documents_proto, set_container_primary_doc_proto, set_org_sync_pause_proto,
+    set_text_edit, sync_step_proto, upsert_and_save_note_proto, upsert_child_container_proto,
+    upsert_container_proto, upsert_container_req_proto, write_blob_proto,
 };
 // Grouped into short domain re-exports (container/doc/org helpers, sync
 // transport/effect helpers, then sync/workflow RPCs) to stay readable and avoid
 // multi-line import-list clone matches.
+pub(crate) use crate::test_host_status::proto_status_to_test_json;
 pub(crate) use crate::test_host_sync::{
     acknowledge_ws_proto, deliver_http_raw_proto, find_scheduled_timer_effect,
     find_send_http_by_url, find_send_ws_text_effect, require_send_http_effect,
@@ -194,27 +193,29 @@ impl EngineHostCallbacks for NativeCallbackHost {
     }
 }
 
-pub(crate) fn call_state_raw<H: EngineHostCallbacks>(
+pub(crate) fn sync_step_json<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
 ) -> Value {
-    let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
-        .expect("serialize engine command request");
-    let resp_bytes = dispatch_engine_command_with_state(host, state, &req);
-    serde_json::from_slice(&resp_bytes).expect("engine response is JSON")
+    proto_status_to_test_json(&sync_step_proto(host, state))
 }
 
-pub(crate) fn call_state_ok_result<H: EngineHostCallbacks>(
+pub(crate) fn deliver_http_with_headers_json<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
+    request_id: u64,
+    status: u16,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
 ) -> Value {
-    let val = call_state_raw(host, state, method, params);
-    assert_eq!(val["ok"], true, "expected {method} ok, got {val}");
-    val["result"].clone()
+    proto_status_to_test_json(&deliver_http_with_headers_proto(
+        host,
+        state,
+        request_id,
+        u32::from(status),
+        headers,
+        body,
+    ))
 }
 
 pub(crate) fn setup_migrated_host() -> (NativeCallbackHost, WasmEngineState) {
@@ -267,18 +268,13 @@ pub(crate) fn deliver_json_result<H: EngineHostCallbacks>(
     status: u16,
     body: &Value,
 ) -> Value {
-    let bytes = serde_json::to_vec(body).expect("serialize test HTTP JSON body");
-    call_state_ok_result(
+    proto_status_to_test_json(&deliver_http_json_proto(
         host,
         state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": request_id,
-            "status": status,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(&bytes),
-        }),
-    )
+        request_id,
+        u32::from(status),
+        body,
+    ))
 }
 
 pub(crate) fn slice_rev(
@@ -573,133 +569,4 @@ pub(crate) fn org_flush_rotation_req(
     req.root_recovery_public_key = Some(root_pks.1.to_vec());
     req.actor = actor;
     req
-}
-
-fn proto_workflow_result_to_json(wf: &pb::SyncWorkflowResult) -> Option<Value> {
-    let pb::sync_workflow_result::Result::RemoteWorkflow(rw) = wf.result.as_ref()?;
-    let mut obj = json!({
-        "requestId": rw.request_id,
-        "ok": rw.ok,
-        "operation": rw.operation,
-        "error": rw.error,
-        "errorCode": rw.error_code,
-        "status": rw.status,
-        "serverMayHaveCommitted": rw.server_may_have_committed,
-        "sensitiveResultAvailable": rw.sensitive_result_available,
-    });
-    if let Some(raw) = rw.data_json.as_deref() {
-        obj["data"] = serde_json::from_str::<Value>(raw).expect("valid workflow data JSON");
-    }
-    Some(obj)
-}
-
-fn proto_effect_to_json(effect: &pb::HostEffect) -> Value {
-    match effect.effect.as_ref().expect("host effect") {
-        pb::host_effect::Effect::SendHttp(http) => {
-            let method = match http.method() {
-                pb::SyncHttpMethod::Post => "POST",
-                pb::SyncHttpMethod::Put => "PUT",
-                pb::SyncHttpMethod::Patch => "PATCH",
-                pb::SyncHttpMethod::Delete => "DELETE",
-                pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
-            };
-            let headers: Vec<Value> = http
-                .headers
-                .iter()
-                .map(|h| json!({ "name": h.name, "value": h.value }))
-                .collect();
-            json!({
-                "type": "sendHttp",
-                "requestId": http.request_id,
-                "method": method,
-                "url": http.url,
-                "headers": headers,
-                "bodyBase64": http.body.as_deref().map(encode_canonical_base64),
-            })
-        }
-        pb::host_effect::Effect::InvalidateSlices(inv) => {
-            json!({ "type": "invalidateSlices", "sliceKeys": inv.slice_keys })
-        }
-        pb::host_effect::Effect::ScheduleTimer(t) => {
-            json!({ "type": "scheduleTimer", "timerId": t.timer_id, "delayMs": t.delay_ms })
-        }
-        pb::host_effect::Effect::CancelTimer(t) => {
-            json!({ "type": "cancelTimer", "timerId": t.timer_id })
-        }
-        pb::host_effect::Effect::ConnectWebSocket(ws) => {
-            json!({ "type": "connectWebSocket", "url": ws.url })
-        }
-        pb::host_effect::Effect::SendWebSocket(ws) => match &ws.frame {
-            Some(pb::send_web_socket_effect::Frame::Text(t)) => {
-                json!({ "type": "sendWebSocket", "text": t })
-            }
-            _ => json!({ "type": "sendWebSocket" }),
-        },
-        pb::host_effect::Effect::CloseWebSocket(_) => json!({ "type": "closeWebSocket" }),
-    }
-}
-
-/// Converts a Protobuf `SyncStatus` into the JSON shape expected by legacy
-/// `deliver_json` / `drive_workflow` test harnesses still migrating to Protobuf.
-pub(crate) fn proto_status_to_test_json(status: &pb::SyncStatus) -> Value {
-    let effects: Vec<Value> = status.effects.iter().map(proto_effect_to_json).collect();
-    let last_wf = status
-        .last_workflow_result
-        .as_ref()
-        .and_then(proto_workflow_result_to_json)
-        .unwrap_or(Value::Null);
-    let cancelled: Vec<Value> = status
-        .cancelled_workflow_results
-        .iter()
-        .filter_map(proto_workflow_result_to_json)
-        .collect();
-    let standing = match status.session_standing() {
-        pb::SessionStanding::Renewing => "renewing",
-        pb::SessionStanding::SignInRequired => "sign_in_required",
-        pb::SessionStanding::Usable | pb::SessionStanding::Unspecified => "usable",
-    };
-    let lifecycle = match status.lifecycle() {
-        pb::SyncLifecycle::Active | pb::SyncLifecycle::Unspecified => "active",
-        pb::SyncLifecycle::LoggedOut => "logged_out",
-    };
-    let mut out = serde_json::Map::new();
-    let _ = out.insert("lifecycle".to_owned(), json!(lifecycle));
-    let _ = out.insert("authenticated".to_owned(), json!(status.authenticated));
-    let _ = out.insert("sessionStanding".to_owned(), json!(standing));
-    let _ = out.insert(
-        "primaryAttention".to_owned(),
-        json!(status.primary_attention),
-    );
-    let _ = out.insert("lastLaneErrors".to_owned(), json!(status.last_lane_errors));
-    let _ = out.insert(
-        "renewedSessionWorkflowId".to_owned(),
-        json!(status.renewed_session_workflow_id),
-    );
-    let _ = out.insert("effects".to_owned(), Value::Array(effects));
-    let _ = out.insert(
-        "activeHttpRequestIds".to_owned(),
-        json!(status.active_http_request_ids),
-    );
-    let _ = out.insert(
-        "activeForegroundWorkflowIds".to_owned(),
-        json!(status.active_foreground_workflow_ids),
-    );
-    let _ = out.insert(
-        "canStartForegroundConcurrent".to_owned(),
-        json!(status.can_start_foreground_concurrent),
-    );
-    let _ = out.insert(
-        "canStartExclusive".to_owned(),
-        json!(status.can_start_exclusive),
-    );
-    let _ = out.insert(
-        "pendingHttpRequestId".to_owned(),
-        json!(status.pending_http_request_id),
-    );
-    let _ = out.insert("lastWorkflowResult".to_owned(), last_wf);
-    let _ = out.insert(
-        "cancelledWorkflowResults".to_owned(),
-        Value::Array(cancelled),
-    );
-    Value::Object(out)
 }

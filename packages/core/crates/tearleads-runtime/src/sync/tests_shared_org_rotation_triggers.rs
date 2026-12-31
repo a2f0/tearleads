@@ -14,7 +14,7 @@ use super::runtime_tests::{
     CAROL, CLUB_ORG, TEAM_ORG, connect_with_orgs, deliver_memberships, drain_root_crawl, pause_org,
     read_system_monitor_refusals, reopen_fresh_sync, seed_cached_refusals, seed_due_org,
 };
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, drive_workflow,
 };
@@ -82,7 +82,7 @@ pub(super) fn advance_and_expect_device_state_look(
     context: &str,
 ) {
     laptop.host.advance_ms(advance_ms);
-    let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let stepped = sync_step_json(&laptop.host, &mut laptop.state);
     let req = pending(&stepped).unwrap_or_else(|| panic!("{context}: {stepped}"));
     assert!(req.url.contains("/auth/device-states/"), "{}", req.url);
 }
@@ -96,7 +96,7 @@ pub(super) fn connect_settled_org(
     seed_cached_refusals(&laptop.host, org_id, now, refusals);
     connect_with_orgs(laptop, &[(org_id, false)]);
     laptop.host.advance_ms(50);
-    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&laptop.host, &mut laptop.state);
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn pausing_in_flight_look_drops_it_ignores_late_answer_and_unblocks_sync() {
     connect_with_orgs(&mut laptop, &[(CLUB_ORG, false), (TEAM_ORG, false)]);
 
     laptop.host.advance_ms(50);
-    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let started = sync_step_json(&laptop.host, &mut laptop.state);
     let club_req = pending(&started).expect("expected CLUB_ORG HTTP request");
     assert_eq!(
         laptop
@@ -173,7 +173,7 @@ fn offline_interrupts_in_flight_look_and_retries_after_reconnect() {
     connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
 
     laptop.host.advance_ms(50);
-    let started = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let started = sync_step_json(&laptop.host, &mut laptop.state);
     assert!(pending(&started).is_some());
 
     // Going offline interrupts the in-flight look cleanly without recording a lane failure.
@@ -272,7 +272,7 @@ fn leaving_and_verified_pin_and_removal_drive_shared_org_rotation() {
 
     // Run that follow-up (settled again), then remove another device -> must wake shared orgs!
     laptop.host.advance_ms(250);
-    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&laptop.host, &mut laptop.state);
     assert_eq!(shared_rotation_due_at(&laptop), None);
     let removed = laptop.start_removal(&keys, &phone_id);
     let done = drive_workflow(&laptop.host, &mut laptop.state, &mut server, removed);
@@ -310,7 +310,7 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
     // Advance past after_connect while the foreground read is in flight: the quiet
     // shared-org look must defer without starting an orphaned exclusive drain lease.
     laptop.host.advance_ms(50);
-    let stepped = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let stepped = sync_step_json(&laptop.host, &mut laptop.state);
     assert_eq!(
         stepped["canStartForegroundConcurrent"], true,
         "quiet shared-org look must not start an exclusive drain lease: {stepped}"
@@ -355,7 +355,7 @@ fn quiet_shared_org_look_does_not_drain_while_foreground_read_is_in_flight() {
     connect_with_orgs(&mut laptop, &[(TEAM_ORG, false)]);
     let overdue_read_id = laptop.start_read_model_sync(CLUB_ORG);
     laptop.host.advance_ms(550);
-    let draining = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let draining = sync_step_json(&laptop.host, &mut laptop.state);
     assert_eq!(
         draining["canStartForegroundConcurrent"], false,
         "overdue shared-org look must take an exclusive drain lease: {draining}"
@@ -395,7 +395,7 @@ fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
     connect_with_orgs(&mut laptop, &[(CLUB_ORG, false), (TEAM_ORG, false)]);
 
     laptop.host.advance_ms(50);
-    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&laptop.host, &mut laptop.state);
     assert_eq!(shared_rotation_due_at(&laptop), None);
 
     // Equal epoch (1) does not wake any org.
@@ -421,7 +421,7 @@ fn user_key_epoch_hint_wakes_only_orgs_listing_user_and_deduplicates() {
 
     // Duplicate epoch 2 is ignored after TEAM_ORG's look runs; CLUB_ORG is untouched.
     laptop.host.advance_ms(250);
-    let _ = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
+    let _ = sync_step_json(&laptop.host, &mut laptop.state);
     assert_eq!(shared_rotation_due_at(&laptop), None);
     send_key_epoch_hint(&mut laptop, CAROL, 2);
     assert_eq!(shared_rotation_due_at(&laptop), None);

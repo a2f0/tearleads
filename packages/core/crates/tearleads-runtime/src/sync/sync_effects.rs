@@ -1,19 +1,12 @@
-//! Step-driven Sans-I/O port adapters (`StepHttpPort`, `EffectWebSocketPort`),
-//! `HostEffect` JSON encoding, HTTP response decoding, and organization sync
-//! pause loading for `tearleads-engine-wasm`.
+//! Step-driven Sans-I/O port adapters (`StepHttpPort`, `EffectWebSocketPort`)
+//! and in-flight sync operation state for `tearleads-engine-wasm`.
 
 use serde_json::Value;
-#[cfg(test)]
-use serde_json::json;
 use tearleads_client::execution::HostEffect;
-#[cfg(test)]
-use tearleads_client::ports::{HttpHeader, HttpMethod};
 use tearleads_client::ports::{
     HttpResponse, PortError, WebSocketFrame, WebSocketPort, WebSocketState,
 };
 use tearleads_core::canonical::StringMap;
-#[cfg(test)]
-use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::sync::containers::DocumentLaneBatchEntry;
 use tearleads_engine::sync::coordinator::SyncLaneKind;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
@@ -217,171 +210,6 @@ impl WebSocketPort for EffectWebSocketPort {
             reason: reason.map(str::to_owned),
         });
     }
-}
-
-#[cfg(test)]
-const fn http_method_str(method: HttpMethod) -> &'static str {
-    match method {
-        HttpMethod::Get => "GET",
-        HttpMethod::Post => "POST",
-        HttpMethod::Put => "PUT",
-        HttpMethod::Patch => "PATCH",
-        HttpMethod::Delete => "DELETE",
-    }
-}
-
-/// Serializes emitted [`HostEffect`] items into the worker JSON protocol.
-#[cfg(test)]
-pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
-    let mut out = Vec::with_capacity(effects.len());
-    for eff in effects {
-        let encoded = match eff {
-            HostEffect::SendHttp {
-                request_id,
-                request,
-            } => {
-                let headers: Vec<Value> = request
-                    .headers
-                    .iter()
-                    .map(|h| json!({ "name": h.name, "value": h.value }))
-                    .collect();
-                let body_b64 =
-                    (!request.body.is_empty()).then(|| encode_canonical_base64(&request.body));
-                json!({
-                    "type": "sendHttp",
-                    "requestId": request_id,
-                    "method": http_method_str(request.method),
-                    "url": request.url,
-                    "headers": headers,
-                    "bodyBase64": body_b64,
-                })
-            }
-            HostEffect::ConnectWebSocket { url } => json!({
-                "type": "connectWebSocket",
-                "url": url,
-            }),
-            HostEffect::SendWebSocket { frame } => match frame {
-                WebSocketFrame::Text(text) => json!({
-                    "type": "sendWebSocket",
-                    "text": text,
-                }),
-                WebSocketFrame::Binary(bytes) => json!({
-                    "type": "sendWebSocket",
-                    "bytesBase64": encode_canonical_base64(bytes),
-                }),
-            },
-            HostEffect::CloseWebSocket { code, reason } => json!({
-                "type": "closeWebSocket",
-                "code": code,
-                "reason": reason,
-            }),
-            HostEffect::ScheduleTimer { timer_id, delay_ms } => json!({
-                "type": "scheduleTimer",
-                "timerId": timer_id,
-                "delayMs": delay_ms,
-            }),
-            HostEffect::CancelTimer { timer_id } => json!({
-                "type": "cancelTimer",
-                "timerId": timer_id,
-            }),
-            HostEffect::InvalidateSlices { slice_keys } => json!({
-                "type": "invalidateSlices",
-                "sliceKeys": slice_keys,
-            }),
-            HostEffect::ExecuteSql { .. }
-            | HostEffect::SaveFile { .. }
-            | HostEffect::ClearNativeCache { .. } => continue,
-        };
-        out.push(encoded);
-    }
-    out
-}
-
-/// Decodes an HTTP response delivered by the JS Dedicated Worker `fetch` driver.
-///
-/// # Errors
-/// Returns `("invalid_params", message)` on invalid status, headers, or body.
-#[cfg(test)]
-pub(crate) fn decode_http_response(
-    params: &Value,
-    max_body_bytes: usize,
-) -> Result<HttpResponse, (&'static str, String)> {
-    let status_u64 = params
-        .get("status")
-        .and_then(Value::as_u64)
-        .filter(|&s| (100..=599).contains(&s))
-        .ok_or_else(|| {
-            (
-                "invalid_params",
-                "HTTP response 'status' must be an integer 100..=599".to_owned(),
-            )
-        })?;
-    let status = u16::try_from(status_u64).unwrap_or(500);
-    let mut headers = Vec::new();
-    if let Some(raw_headers) = params.get("headers") {
-        let Some(arr) = raw_headers.as_array() else {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "HTTP response 'headers' must be an array",
-            ));
-        };
-        for item in arr {
-            let name = item
-                .get("name")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    (
-                        "invalid_params",
-                        "HTTP header missing non-empty 'name'".to_owned(),
-                    )
-                })?;
-            let value = item.get("value").and_then(Value::as_str).ok_or_else(|| {
-                crate::cmd_errors::err_msg("invalid_params", "HTTP header missing 'value'")
-            })?;
-            headers.push(HttpHeader {
-                name: name.to_owned(),
-                value: value.to_owned(),
-            });
-        }
-    }
-    let max_b64_len = max_body_bytes.div_ceil(3).saturating_mul(4);
-    let body = match params.get("bodyBase64") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::String(s)) if s.is_empty() => Vec::new(),
-        Some(Value::String(b64)) => {
-            if b64.len() > max_b64_len {
-                return Err((
-                    "invalid_params",
-                    format!("HTTP response body exceeds {max_body_bytes}-byte limit"),
-                ));
-            }
-            let bytes = decode_canonical_base64(b64).ok_or_else(|| {
-                (
-                    "invalid_params",
-                    "HTTP response 'bodyBase64' must be canonical base64".to_owned(),
-                )
-            })?;
-            if bytes.len() > max_body_bytes {
-                return Err((
-                    "invalid_params",
-                    format!("HTTP response body exceeds {max_body_bytes}-byte limit"),
-                ));
-            }
-            bytes
-        }
-        Some(_) => {
-            return Err(crate::cmd_errors::err_msg(
-                "invalid_params",
-                "HTTP response 'bodyBase64' must be string or null",
-            ));
-        }
-    };
-    Ok(HttpResponse {
-        status,
-        headers,
-        body,
-    })
 }
 
 /// Lane-typed target returned when credential replacement cancels an in-flight
