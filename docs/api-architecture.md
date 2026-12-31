@@ -79,7 +79,7 @@ Write surfaces:
 | Purge a document | `POST /documents/:documentId/purge` | [`DocumentPurgeRequest`](../packages/validators/src/request/document.ts) |
 | Sync encrypted Loro updates | `POST /documents/:documentId/sync` | [`DocumentSyncRequest`](../packages/validators/src/request/documentSyncSchema.ts) |
 | Initiate multipart blob stage (returns the first parts' upload sources) | `POST /blobs/stages/multipart` | [`InitiateMultipartBlobStageRequest`](../packages/validators/src/request/blob.ts) |
-| Authorize a later or renewed direct multipart blob part | `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload` | [`MultipartBlobPartUploadRequest`](../packages/validators/src/operation/multipartPartUploads.ts) |
+| Authorize a later or renewed direct multipart blob part | `POST /blobs/stages/multipart/:stageId/parts/:partNumber/upload` | [`MultipartBlobPartUploadRequest`](../packages/validators/src/operation/blobs/multipartPartUploads.ts) |
 | Bind or replace blob attachment (completes a staged upload) | `POST /blobs/:blobId/attachment-bindings` | [`BlobAttachmentBindRequest`](../packages/validators/src/request/blob.ts) |
 | Detach blob attachment | `POST /blobs/:blobId/attachment-bindings/:bindingId/detach` | [`BlobAttachmentDetachRequest`](../packages/validators/src/request/blob.ts) |
 

@@ -6,7 +6,7 @@ import {
   isOrganizationGroupContainersResponse,
   isOrganizationProfileResponse,
   isOrganizationUserDetailResponse,
-} from "./index";
+} from ".";
 import {
   createOrganizationContainerGrantFixture,
   createOrganizationDirectoryUserFixture,

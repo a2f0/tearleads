@@ -1,9 +1,4 @@
 import {
-  bindBlobAttachmentOperation,
-  detachBlobAttachmentOperation,
-  listDocumentAttachmentsOperation,
-} from "./attachments";
-import {
   challengeOperation,
   deleteAccountOperation,
   destroySessionOperation,
@@ -20,10 +15,25 @@ import {
   receiveStripeWebhookOperation,
 } from "./billingWebhooks";
 import {
+  bindBlobAttachmentOperation,
+  detachBlobAttachmentOperation,
+  listDocumentAttachmentsOperation,
+} from "./blobs/attachments";
+import {
   getBlobBytesOperation,
   reportMissingBlobBytesOperation,
-} from "./blobBytes";
-import { getBlobDownloadOperation } from "./blobDownloads";
+} from "./blobs/blobBytes";
+import { getBlobDownloadOperation } from "./blobs/blobDownloads";
+import {
+  getMultipartBlobStageOperation,
+  initiateMultipartBlobStageOperation,
+} from "./blobs/multipartBlobs";
+import { authorizeMultipartBlobPartUploadOperation } from "./blobs/multipartPartUploads";
+import {
+  listAccessibleOrganizationPendingBlobDeletionsOperation,
+  listOrganizationPendingBlobDeletionsOperation,
+  listRootPendingBlobDeletionsOperation,
+} from "./blobs/pendingBlobDeletions";
 import {
   abandonCarriedRekeyStageOperation,
   createCarriedRekeyStageOperation,
@@ -65,11 +75,6 @@ import {
 } from "./documentSync";
 import { getHealthOperation } from "./health";
 import {
-  getMultipartBlobStageOperation,
-  initiateMultipartBlobStageOperation,
-} from "./multipartBlobs";
-import { authorizeMultipartBlobPartUploadOperation } from "./multipartPartUploads";
-import {
   claimNativeOrganizationSubscriptionOperation,
   getOrganizationBillingHistoryOperation,
   getOrganizationBillingManagementUrlOperation,
@@ -95,11 +100,6 @@ import {
   updateOrganizationRosterTwoFactorOperation,
 } from "./organizations";
 import {
-  listAccessibleOrganizationPendingBlobDeletionsOperation,
-  listOrganizationPendingBlobDeletionsOperation,
-  listRootPendingBlobDeletionsOperation,
-} from "./pendingBlobDeletions";
-import {
   commitOrganizationGroupPolicyOperation,
   getPrincipalMemberEnvelopesOperation,
   getPrincipalPolicyOperation,
@@ -114,29 +114,29 @@ import {
   getRootIdentityOperation,
   listRootIdentitiesOperation,
   listRootIdentityOrganizationsOperation,
-} from "./root";
-import { listRootAuditEventsOperation } from "./rootAudit";
+} from "./root/root";
+import { listRootAuditEventsOperation } from "./root/rootAudit";
 import {
   getRootJobRunOperation,
   listRootJobRunsOperation,
   listRootJobsOperation,
-} from "./rootJobs";
-import { getRootOpsHealthReportOperation } from "./rootOpsHealth";
+} from "./root/rootJobs";
+import { getRootOpsHealthReportOperation } from "./root/rootOpsHealth";
 import {
   getRootOrganizationDataUsageOperation,
   getRootOrganizationOperation,
   listRootDataUsageReportOperation,
   listRootOrganizationIdentitiesOperation,
   listRootOrganizationsOperation,
-} from "./rootOrganizations";
+} from "./root/rootOrganizations";
 import {
   listRootOrganizationRevenuecatEventsOperation,
   listRootRevenuecatEventsReportOperation,
-} from "./rootRevenuecat";
+} from "./root/rootRevenuecat";
 import {
   liftRootIdentitySuspensionOperation,
   suspendRootIdentityOperation,
-} from "./rootSuspension";
+} from "./root/rootSuspension";
 import {
   cancelStripeSubscriptionOperation,
   changeStripePlanOperation,

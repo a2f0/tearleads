@@ -15,12 +15,12 @@ import {
   containerWriterProjectionQueryRuntimeRefinements,
   documentWriterProjectionQueryRuntimeRefinements,
 } from "../writerProjectionRefinements";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import {
   createContainerWriterProjectionResponse,
   createDocumentWriterProjectionResponse,
   jsonRoundTrip,
-} from "./openApiTestFixtures";
+} from "./openapi/openApiTestFixtures";
 import {
   isQueryContainerWriterProjectionsOperationResponse,
   isQueryDocumentWriterProjectionsOperationResponse,

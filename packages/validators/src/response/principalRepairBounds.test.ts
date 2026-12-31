@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ContainerMutationFailureResponseSchema } from "./containerMutationError";
+import { ContainerMutationFailureResponseSchema } from "./containers/containerMutationError";
 import { DocumentSyncErrorResponseSchema } from "./documentSyncError";
 
 const head = {

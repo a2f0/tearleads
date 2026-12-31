@@ -13,7 +13,7 @@ import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
   ListContainerParentLanesResponseSchema,
 } from "../response";
-import { ListContainerDocumentLanesResponseSchema } from "../response/containerDocumentLanes";
+import { ListContainerDocumentLanesResponseSchema } from "../response/containers/containerDocumentLanes";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import {
   ContainerKekLogQuerySchema,
@@ -26,7 +26,7 @@ import {
   listContainerDocumentLanesOperation,
   listContainerParentLanesOperation,
 } from "./containerReads";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import {
   createContainerKekLogKeyring,
   createContainerKekLogResponse,
@@ -35,7 +35,7 @@ import {
   createListContainerParentLanesRequest,
   createListContainerParentLanesResponse,
   jsonRoundTrip,
-} from "./openApiTestFixtures";
+} from "./openapi/openApiTestFixtures";
 
 test("container read operations own their complete wire metadata", () => {
   expect(getContainerKekLogOperation).toMatchObject({

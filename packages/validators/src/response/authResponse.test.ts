@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   createContainerWithMetadataDocumentResponse,
   createDocumentCreateResponse,
-} from "../operation/openApiTestFixtures";
+} from "../operation/openapi/openApiTestFixtures";
 import {
   isOrganizationProvisioningResponse,
   isRegistrationResponse,
@@ -10,7 +10,7 @@ import {
   RegistrationResponseSchema,
   VerifyFailureResponseSchema,
   VerifySuccessResponseSchema,
-} from "./index";
+} from ".";
 
 const VALID_CHALLENGE = "a".repeat(64);
 

@@ -31,7 +31,7 @@ import {
   unlinkDocumentOperation,
 } from "./documentMutations";
 import { DocumentSyncPathParamsSchema } from "./documentSync";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import {
   createDocumentCreateRequest,
   createDocumentCreateResponse,
@@ -40,7 +40,7 @@ import {
   createDocumentPurgeProofResponse,
   createDocumentPurgeRequest,
   createDocumentPurgeResponse,
-} from "./openApiTestFixtures";
+} from "./openapi/openApiTestFixtures";
 import {
   expectStringPathParam,
   sessionFailureResponses,

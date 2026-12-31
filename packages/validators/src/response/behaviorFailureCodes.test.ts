@@ -7,20 +7,20 @@ import {
 import {
   CONTAINER_MUTATION_ERROR_CODES,
   ContainerMutationFailureResponseSchema,
-} from "./containerMutationError";
+} from "./containers/containerMutationError";
 import {
   CONTAINER_NOT_FOUND_ERROR_CODE,
   ContainerNotFoundErrorResponseSchema,
-} from "./containerNotFoundError";
-import {
-  DOCUMENT_MUTATION_ERROR_CODES,
-  DocumentMutationFailureResponseSchema,
-} from "./documentMutationError";
+} from "./containers/containerNotFoundError";
 import {
   DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
   DOCUMENT_SYNC_ERROR_CODES,
   DocumentSyncBadRequestErrorResponseSchema,
 } from "./documentSyncError";
+import {
+  DOCUMENT_MUTATION_ERROR_CODES,
+  DocumentMutationFailureResponseSchema,
+} from "./documents/documentMutationError";
 import {
   MULTIPART_BLOB_STAGE_ERROR_CODES,
   MultipartBlobStageConflictErrorResponseSchema,

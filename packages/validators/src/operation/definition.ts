@@ -1,8 +1,8 @@
 import type { z } from "zod";
 import { isPlainObject } from "../isPlainObject";
 import { SessionFailureResponseSchema } from "../response/auth/sessionFailure";
+import { PaymentRequiredErrorResponseSchema } from "../response/billing/organizationBilling";
 import { ErrorResponseSchema } from "../response/error";
-import { PaymentRequiredErrorResponseSchema } from "../response/organizationBilling";
 
 export type HttpOperationMethod = "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
 export type JsonOperationMethod = HttpOperationMethod;

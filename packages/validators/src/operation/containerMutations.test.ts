@@ -31,7 +31,7 @@ import {
   revokeContainerOperation,
   shareContainerOperation,
 } from "./containerMutations";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 import {
   createContainerDeleteResponse,
   createContainerMutation,
@@ -39,7 +39,7 @@ import {
   createContainerWithMetadataDocumentRequest,
   createContainerWithMetadataDocumentResponse,
   jsonRoundTrip,
-} from "./openApiTestFixtures";
+} from "./openapi/openApiTestFixtures";
 import { expectStringPathParam } from "./operationContract.testUtils";
 
 const standardFailureStatuses = [400, 401, 402, 403, 404, 409, 500, 503];

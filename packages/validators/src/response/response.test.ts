@@ -23,7 +23,7 @@ import {
   isUserIdentityResponse,
   isUserSessionResponse,
   isWebSocketTicketResponse,
-} from "./index";
+} from ".";
 import {
   createPrincipalMemberEnvelopesResponseFixture,
   createPrincipalStateResponseFixture,
