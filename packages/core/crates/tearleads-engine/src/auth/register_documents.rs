@@ -52,8 +52,8 @@ pub(super) struct BuiltSeededDocument {
 
 /// Creates the initial Loro update for a container's metadata document
 /// (`container.name`, optional `container.icon`) with a deterministic commit timestamp.
-pub(super) fn build_container_metadata_loro_update<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn build_container_metadata_loro_update(
+    rng: &mut dyn RngPort,
     name: &str,
     icon: Option<&str>,
     commit_ts_secs: i64,
@@ -77,8 +77,8 @@ pub(super) fn build_container_metadata_loro_update<R: RngPort + ?Sized>(
 /// Creates the initial Loro update for a structured profile document
 /// (`organization_profile` or `contact` self roster profile) with a deterministic
 /// commit timestamp so replay never reads wall-clock time.
-pub(super) fn build_structured_profile_loro_update<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn build_structured_profile_loro_update(
+    rng: &mut dyn RngPort,
     kind: &str,
     fields: &tearleads_core::canonical::StringMap<Option<String>>,
     commit_ts_secs: i64,
@@ -92,38 +92,39 @@ pub(super) fn build_structured_profile_loro_update<R: RngPort + ?Sized>(
     Ok((update, vv))
 }
 
+/// Inputs for [`build_provisioned_document`].
+#[derive(Clone, Copy)]
+pub(super) struct SeededDocumentInput<'a> {
+    pub(super) document_id: &'a str,
+    pub(super) target_container: &'a BuiltContainerPlan,
+    pub(super) target_path_containers: &'a [&'a BuiltContainerPlan],
+    pub(super) initial_update: &'a [u8],
+    pub(super) snapshot_end_version: &'a str,
+}
+
 /// Builds a complete signed `ProvisionedDocumentRequest` (content-key bundle,
 /// `document.link` access event, link-set manifest hash, and 1 encrypted+signed
 /// `initialSync.outgoingUpdates` entry).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
-    document_id: &str,
-    target_container: &BuiltContainerPlan,
-    target_path_containers: &[&BuiltContainerPlan],
-    initial_update: &[u8],
-    snapshot_end_version: String,
+    input: &SeededDocumentInput<'_>,
 ) -> Result<BuiltSeededDocument, SyncError> {
+    let (doc_id, target) = (input.document_id, input.target_container);
     let mut dek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *dek)?;
-    let content_key_commitment = derive_document_content_key_commitment(document_id, 1, &dek)?;
+    let content_key_commitment = derive_document_content_key_commitment(doc_id, 1, &dek)?;
 
     let body_json = json_obj! {
         "eventType": "document.link",
-        "containerId": &target_container.container_id,
-        "containerManifestHash": &target_container.manifest_hash,
+        "containerId": &target.container_id,
+        "containerManifestHash": &target.manifest_hash,
         "blobRewraps": json_arr![],
     };
-    let path_refs: Vec<Value> = target_path_containers
-        .iter()
-        .map(|c| c.manifest_ref_json())
-        .collect();
-    let mut dep_hashes: Vec<String> = target_path_containers
-        .iter()
-        .map(|c| c.manifest_hash.clone())
-        .collect();
+    let paths = input.target_path_containers;
+    let path_refs: Vec<Value> = paths.iter().map(|c| c.manifest_ref_json()).collect();
+    let mut dep_hashes: Vec<String> = paths.iter().map(|c| c.manifest_hash.clone()).collect();
     tearleads_core::canonical::sort_stable(&mut dep_hashes);
     dep_hashes.dedup();
 
@@ -132,19 +133,19 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
         ctx,
         "document.link",
         "document",
-        document_id,
+        doc_id,
         &dep_hashes,
         &body_json,
     )?;
 
     let link_state_json = json_obj! {
         "version": 1,
-        "documentId": document_id,
+        "documentId": doc_id,
         "organizationId": ctx.organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
         "eventHash": &event_hash,
-        "linkedContainerIds": json_arr![&target_container.container_id],
+        "linkedContainerIds": json_arr![&target.container_id],
     };
     let link_art = artifact_from_json(&link_state_json)?;
     let manifest_hash = read_artifact(Some(&link_art), "documentLinkSetManifestState", |v| {
@@ -154,13 +155,13 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
     })??;
 
     let (target_envelope, target_hash) =
-        wrap_document_dek_for_container(rng, document_id, target_container, &dek)?;
+        wrap_document_dek_for_container(rng, doc_id, target, &dek)?;
     let signed_bundle = build_signed_content_key_bundle(
         rng,
         ctx,
-        document_id,
+        doc_id,
         &manifest_hash,
-        std::slice::from_ref(&target_container.manifest_hash),
+        std::slice::from_ref(&target.manifest_hash),
         &dep_hashes,
         &content_key_commitment,
     )?;
@@ -175,17 +176,15 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
         "signedBundle": signed_bundle,
     };
 
-    let (update_id, outgoing_update) = build_signed_seed_update(
-        crypto,
-        rng,
-        ctx,
-        document_id,
-        &manifest_hash,
-        &target_hash,
-        &dep_hashes,
-        &dek,
-        initial_update,
-    )?;
+    let seed_input = SignedSeedUpdateInput {
+        document_id: doc_id,
+        manifest_hash: &manifest_hash,
+        target_hash: &target_hash,
+        dep_hashes: &dep_hashes,
+        dek: &dek,
+        initial_update: input.initial_update,
+    };
+    let (update_id, outgoing_update) = build_signed_seed_update(crypto, rng, ctx, &seed_input)?;
     let initial_sync_json = json_obj! { "outgoingUpdates": json_arr![outgoing_update] };
     let base_create_json = json_obj! {
         "event": event_json,
@@ -201,13 +200,13 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
     provisioned_map.insert("initialSync".to_owned(), initial_sync_json.clone());
 
     Ok(BuiltSeededDocument {
-        document_id: document_id.to_owned(),
-        container_id: target_container.container_id.clone(),
+        document_id: doc_id.to_owned(),
+        container_id: target.container_id.clone(),
         event_hash,
         manifest_hash,
         seed_update_id: update_id,
-        snapshot_end_version,
-        initial_update: initial_update.to_vec(),
+        snapshot_end_version: input.snapshot_end_version.to_owned(),
+        initial_update: input.initial_update.to_vec(),
         base_create_json,
         initial_sync_json,
         provisioned_request_json: Value::Object(provisioned_map),
@@ -215,8 +214,8 @@ pub(super) fn build_provisioned_document<C: BulkCryptoPort + ?Sized, R: RngPort 
 }
 
 #[inline(never)]
-fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
-    rng: &mut R,
+fn wrap_document_dek_for_container(
+    rng: &mut dyn RngPort,
     document_id: &str,
     target_container: &BuiltContainerPlan,
     dek: &[u8; 32],
@@ -278,19 +277,30 @@ fn wrap_document_dek_for_container<R: RngPort + ?Sized>(
     Ok((target_envelope, target_hash))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct SignedSeedUpdateInput<'a> {
+    document_id: &'a str,
+    manifest_hash: &'a str,
+    target_hash: &'a str,
+    dep_hashes: &'a [String],
+    dek: &'a [u8; 32],
+    initial_update: &'a [u8],
+}
+
 #[inline(never)]
-fn build_signed_seed_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+fn build_signed_seed_update<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
-    document_id: &str,
-    manifest_hash: &str,
-    target_hash: &str,
-    dep_hashes: &[String],
-    dek: &[u8; 32],
-    initial_update: &[u8],
+    input: &SignedSeedUpdateInput<'_>,
 ) -> Result<(String, Value), SyncError> {
+    let SignedSeedUpdateInput {
+        document_id,
+        manifest_hash,
+        target_hash,
+        dep_hashes,
+        dek,
+        initial_update,
+    } = *input;
     let blob_meta = get_import_blob_metadata(initial_update)?;
     let update_id = random_uuid_v4(rng)?;
     let record_meta = DocumentUpdateRecordMeta {
@@ -337,8 +347,8 @@ fn build_signed_seed_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
 }
 
 #[inline(never)]
-fn build_signed_content_key_bundle<R: RngPort + ?Sized>(
-    rng: &mut R,
+fn build_signed_content_key_bundle(
+    rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
     document_id: &str,
     link_set_manifest_hash: &str,

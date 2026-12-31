@@ -35,6 +35,39 @@ impl BlobSourceRef<'_> {
     }
 }
 
+/// Metadata, tables, indexes, and encryption options for encoding a `.tbu` v19 backup.
+#[derive(Clone, Copy)]
+pub struct BackupEncodeInput<'a> {
+    /// Exported SQLite table schemas and rows.
+    pub tables: &'a [BackupTable],
+    /// Exported SQLite index definitions.
+    pub indexes: &'a [BackupIndex],
+    /// Optional PBKDF2-HMAC-SHA256 iteration count override.
+    pub kdf_iterations: Option<u32>,
+    /// Storage keys of referenced blobs missing from local storage.
+    pub missing_blob_storage_keys: &'a [String],
+    /// Backup source provenance metadata.
+    pub source: &'a BackupSourceMetadata,
+    /// ISO-8601 archive creation timestamp.
+    pub created_at: &'a str,
+    /// Optional password protecting the archive.
+    pub password: Option<&'a str>,
+}
+
+impl std::fmt::Debug for BackupEncodeInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupEncodeInput")
+            .field("table_count", &self.tables.len())
+            .field("index_count", &self.indexes.len())
+            .field("missing_blob_count", &self.missing_blob_storage_keys.len())
+            .field("source", &self.source)
+            .field("created_at", &self.created_at)
+            .field("has_password", &self.password.is_some())
+            .field("kdf_iterations", &self.kdf_iterations)
+            .finish()
+    }
+}
+
 /// Streams tables, indexes, and attachment blob byte sources into a `.tbu` v19
 /// binary archive written incrementally to `sink`, returning the committed
 /// manifest and total wire bytes written.
@@ -42,7 +75,6 @@ impl BlobSourceRef<'_> {
 /// # Errors
 /// Returns [`EngineBackupError`] on invalid password/KDF bounds, oversized
 /// rows, blob source read failures, crypto/RNG failure, or sink write errors.
-#[allow(clippy::too_many_arguments)]
 pub fn encode_backup_to_sink<
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
@@ -50,45 +82,25 @@ pub fn encode_backup_to_sink<
 >(
     crypto: &C,
     rng: &mut R,
-    tables: &[BackupTable],
-    indexes: &[BackupIndex],
+    input: BackupEncodeInput<'_>,
     blobs: &[BackupBlobStreamEntry<'_>],
-    missing_blob_storage_keys: &[String],
-    source: BackupSourceMetadata,
-    created_at: &str,
-    password: Option<&str>,
-    kdf_iterations: Option<u32>,
     sink: &mut W,
 ) -> Result<(BackupManifest, u64), EngineBackupError> {
     let descriptors: Vec<(&str, u64)> = blobs
         .iter()
         .map(|blob| (blob.storage_key, blob.source.byte_length()))
         .collect();
-    encode_backup_to_sink_with_blobs(
-        crypto,
-        rng,
-        tables,
-        indexes,
-        &descriptors,
-        missing_blob_storage_keys,
-        source,
-        created_at,
-        password,
-        kdf_iterations,
-        sink,
-        |idx, _| {
-            blobs
-                .get(idx)
-                .map(|b| b.source)
-                .ok_or_else(|| {
-                    EngineBackupError::InvalidArchive("Backup blob index out of range.".to_owned())
-                })
-                .map(BlobSourceRef::Borrowed)
-        },
-    )
+    encode_backup_to_sink_with_blobs(crypto, rng, input, &descriptors, sink, |idx, _| {
+        blobs
+            .get(idx)
+            .map(|b| b.source)
+            .ok_or_else(|| {
+                EngineBackupError::InvalidArchive("Backup blob index out of range.".to_owned())
+            })
+            .map(BlobSourceRef::Borrowed)
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_backup_to_sink_with_blobs<
     'a,
     C: BulkCryptoPort + ?Sized,
@@ -98,14 +110,8 @@ pub(super) fn encode_backup_to_sink_with_blobs<
 >(
     crypto: &C,
     rng: &mut R,
-    tables: &[BackupTable],
-    indexes: &[BackupIndex],
+    input: BackupEncodeInput<'_>,
     blob_descriptors: &[(&str, u64)],
-    missing_blob_storage_keys: &[String],
-    source: BackupSourceMetadata,
-    created_at: &str,
-    password: Option<&str>,
-    kdf_iterations: Option<u32>,
     sink: &mut W,
     mut open_blob: F,
 ) -> Result<(BackupManifest, u64), EngineBackupError>
@@ -121,23 +127,24 @@ where
     let summary = BackupSummary {
         blob_bytes: total_blob_bytes,
         blob_count: u64::try_from(blob_descriptors.len()).unwrap_or(0),
-        missing_blob_count: u64::try_from(missing_blob_storage_keys.len()).unwrap_or(0),
-        row_count: tables
+        missing_blob_count: u64::try_from(input.missing_blob_storage_keys.len()).unwrap_or(0),
+        row_count: input
+            .tables
             .iter()
             .map(|t| u64::try_from(t.rows.len()).unwrap_or(0))
             .sum(),
-        table_count: u64::try_from(tables.len()).unwrap_or(0),
+        table_count: u64::try_from(input.tables.len()).unwrap_or(0),
     };
     let manifest = BackupManifest {
-        created_at: created_at.to_owned(),
+        created_at: input.created_at.to_owned(),
         format: BACKUP_MANIFEST_FORMAT.to_owned(),
-        missing_blob_storage_keys: missing_blob_storage_keys.to_vec(),
-        source,
+        missing_blob_storage_keys: input.missing_blob_storage_keys.to_vec(),
+        source: input.source.clone(),
         summary: summary.clone(),
         version: BACKUP_FORMAT_VERSION,
     };
 
-    let (file_header, key, base_iv) = match password {
+    let (file_header, key, base_iv) = match input.password {
         None => (
             encode_backup_file_header(false, None, &[], &[])?,
             None,
@@ -149,7 +156,9 @@ where
                     "Enter a backup password.".to_owned(),
                 ));
             }
-            let iterations = kdf_iterations.unwrap_or(BACKUP_DEFAULT_KDF_ITERATIONS);
+            let iterations = input
+                .kdf_iterations
+                .unwrap_or(BACKUP_DEFAULT_KDF_ITERATIONS);
             let mut salt = [0_u8; BACKUP_SALT_BYTES];
             let mut iv = [0_u8; BACKUP_IV_BYTES];
             rng.fill_bytes(&mut salt)?;
@@ -171,8 +180,8 @@ where
     };
     enc.emit_raw(&file_header)?;
 
-    write_manifest_and_schema(&mut enc, &manifest, tables, indexes)?;
-    write_table_row_chunks(&mut enc, tables)?;
+    write_manifest_and_schema(&mut enc, &manifest, input.tables, input.indexes)?;
+    write_table_row_chunks(&mut enc, input.tables)?;
     for (idx, &(storage_key, expected_len)) in blob_descriptors.iter().enumerate() {
         let blob_ref = open_blob(idx, storage_key)?;
         write_single_blob_part_chunks(&mut enc, storage_key, expected_len, blob_ref.as_source())?;
@@ -197,18 +206,11 @@ where
 /// # Errors
 /// Returns [`EngineBackupError`] on invalid password/KDF bounds, oversized
 /// rows, or crypto/RNG failure.
-#[allow(clippy::too_many_arguments)]
 pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     crypto: &C,
     rng: &mut R,
-    tables: &[BackupTable],
-    indexes: &[BackupIndex],
+    input: BackupEncodeInput<'_>,
     blobs: &[BackupArchiveBlob],
-    missing_blob_storage_keys: &[String],
-    source: BackupSourceMetadata,
-    created_at: &str,
-    password: Option<&str>,
-    kdf_iterations: Option<u32>,
 ) -> Result<(BackupManifest, Vec<u8>), EngineBackupError> {
     let sources: Vec<SliceBlobSource<'_>> =
         blobs.iter().map(|b| SliceBlobSource(&b.bytes)).collect();
@@ -221,18 +223,6 @@ pub fn encode_backup_archive<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
         })
         .collect();
     let mut sink = VecBackupSink::new();
-    let (manifest, _) = encode_backup_to_sink(
-        crypto,
-        rng,
-        tables,
-        indexes,
-        &entries,
-        missing_blob_storage_keys,
-        source,
-        created_at,
-        password,
-        kdf_iterations,
-        &mut sink,
-    )?;
+    let (manifest, _) = encode_backup_to_sink(crypto, rng, input, &entries, &mut sink)?;
     Ok((manifest, sink.into_bytes()))
 }

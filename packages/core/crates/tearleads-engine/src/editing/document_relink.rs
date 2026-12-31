@@ -19,9 +19,9 @@ use super::cancelled_moves::{
     UnsyncedRelinkFinish, finish_unsynced_document_relink, try_cancel_document_placement_intent,
 };
 use super::document_relink_intent::{
-    DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
-    clear_parked_document_placement_intent, load_placed_document, resolve_relink_primary,
-    write_document_placement_intent, write_relink_projections,
+    DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput,
+    classify_parked_placement_state, clear_parked_document_placement_intent, load_placed_document,
+    resolve_relink_primary, write_document_placement_intent, write_relink_projections,
 };
 
 use super::error::EditingError;
@@ -428,12 +428,14 @@ pub fn relink_document<S: StoragePort + ?Sized>(
     let intent_enqueued = run_in_savepoint(storage, "relink_document", |tx| {
         let _ = write_relink_projections(
             tx,
-            &doc_row.local_id,
-            doc_row.document_id.as_deref(),
-            &primary_container_id,
-            expected_org.as_deref(),
-            &all_links,
-            &next_links,
+            &RelinkProjectionInput {
+                local_id: &doc_row.local_id,
+                server_doc_id: doc_row.document_id.as_deref(),
+                primary_container_id: &primary_container_id,
+                expected_org: expected_org.as_deref(),
+                links: &all_links,
+                chosen: &next_links,
+            },
             input.now_iso,
         )?;
         let Some(ref server_doc_id) = doc_row.document_id else {

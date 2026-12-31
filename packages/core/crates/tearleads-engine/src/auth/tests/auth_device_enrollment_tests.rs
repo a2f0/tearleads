@@ -17,8 +17,8 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceFieldUpdate, DeviceMutationActor, list_user_devices, remove_user_device,
-    rotate_user_device_key_epoch, update_user_device_field,
+    DeviceFieldUpdate, DeviceMutationActor, UpdateUserDeviceFieldInput, list_user_devices,
+    remove_user_device, rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -333,13 +333,15 @@ fn exercise_rename_and_rotate(
         &mut client,
         &crypto,
         ctx.rng,
-        ctx.user_id,
-        &ctx.root.signing_public_key,
-        &ctx.root.recovery_public_key,
-        actor_a,
-        second_device_id,
-        DeviceFieldUpdate::Label(Some(" Work iPhone ".to_owned())),
-        "2026-06-01T00:03:00.000Z",
+        UpdateUserDeviceFieldInput {
+            user_id: ctx.user_id,
+            root_signing_public_key: &ctx.root.signing_public_key,
+            root_recovery_public_key: &ctx.root.recovery_public_key,
+            actor: actor_a,
+            target_device_id: second_device_id,
+            update: &DeviceFieldUpdate::Label(Some(" Work iPhone ".to_owned())),
+            now_iso: "2026-06-01T00:03:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(

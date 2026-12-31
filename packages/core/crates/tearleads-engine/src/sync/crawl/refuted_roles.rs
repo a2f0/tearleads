@@ -31,9 +31,9 @@ use tearleads_client::repos::watermarks::{ContainerSyncLane, delete_container_sy
 use tearleads_core::canonical::StringSet;
 
 use crate::editing::document_relink_intent::{
-    fallback_primary_container, invert_placement_intent_links, load_placed_document,
-    mark_parked_placement_reconciled, request_revalidation_for_unreconciled_parked_move,
-    write_relink_projections,
+    RelinkProjectionInput, fallback_primary_container, invert_placement_intent_links,
+    load_placed_document, mark_parked_placement_reconciled,
+    request_revalidation_for_unreconciled_parked_move, write_relink_projections,
 };
 use crate::editing::{DOCUMENTS_APP_KIND, EditingError};
 use crate::sync::SyncError;
@@ -267,14 +267,18 @@ fn withdraw_move<S: StoragePort + ?Sized>(
         return request_revalidation_for_unreconciled_parked_move(tx, intent, now_iso);
     }
     let source = intent.source_container_id.as_deref();
+    let primary = fallback_primary_container(source, placed.primary(), &restored);
+    let empty = StringSet::new();
     let _ = write_relink_projections(
         tx,
-        &placed.row.local_id,
-        subject,
-        &fallback_primary_container(source, placed.primary(), &restored),
-        placed.organization_id(),
-        &restored,
-        &StringSet::new(),
+        &RelinkProjectionInput {
+            local_id: &placed.row.local_id,
+            server_doc_id: subject,
+            primary_container_id: &primary,
+            expected_org: placed.organization_id(),
+            links: &restored,
+            chosen: &empty,
+        },
         now_iso,
     )?;
     mark_parked_placement_reconciled(tx, &intent.id, now_iso)?;

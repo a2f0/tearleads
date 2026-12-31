@@ -16,7 +16,7 @@ pub(crate) struct ManifestEpoch(i64);
 
 impl ManifestEpoch {
     /// Wraps a positive (`>= 1`) manifest epoch parsed from a wire state object.
-    pub(super) const fn from_positive(epoch: i64) -> Option<Self> {
+    const fn from_positive(epoch: i64) -> Option<Self> {
         if epoch >= 1 { Some(Self(epoch)) } else { None }
     }
 
