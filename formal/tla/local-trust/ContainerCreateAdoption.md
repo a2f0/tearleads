@@ -75,5 +75,5 @@ create nor `404 container_not_found` is modeled as taking no step: it is
 recorded and retried on a later pass. It starts from a lost response, so it
 leaves out the acknowledged seeded create, which settles the seed and skips the
 folder's first metadata read; a peer's hint arriving before that response is
-the step [QueuedDocumentCreate](./QueuedDocumentCreate.md) models with
+the step [QueuedDocumentCreate](./authoring/QueuedDocumentCreate.md) models with
 `PeerEditIsPulled`.

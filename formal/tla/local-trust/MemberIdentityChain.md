@@ -9,7 +9,7 @@ historical policy check. Trust ultimately terminates at this device's self/link
 pin. Observed pins alone, cycles, self-admission, and forward trust do not root
 a proof.
 
-This extends the boundary of [DurableIdentityBinding](./DurableIdentityBinding.md),
+This extends the boundary of [DurableIdentityBinding](./identity/DurableIdentityBinding.md),
 not its persistent provenance. New roster enrollment and direct identity
 admission still require self/link verification. Successful chain admission
 never upgrades a stored pin to a new provenance. It relies on the complete

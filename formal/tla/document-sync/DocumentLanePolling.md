@@ -3,9 +3,9 @@
 [`DocumentLanePolling.tla`](./DocumentLanePolling.tla) models how a client
 finds a change to a folder's document lane without listing every document lane
 it knows after each acknowledged connection.
-[DocumentListingConvergence](./DocumentListingConvergence.md) starts from a
-listing of the lane and shows that the listing finds a peer's edit. This model
-is the step before it: what makes the client list the lane at all.
+[DocumentListingConvergence](./listing/DocumentListingConvergence.md) starts
+from a listing of the lane and shows that the listing finds a peer's edit. This
+model is the step before it: what makes the client list the lane at all.
 [CatchUpCoordination](./CatchUpCoordination.md) models the catch-up state
 machine's deferral, superseding, overdue turn bound, and fallback-vouching
 rules around that crawl.
@@ -92,7 +92,7 @@ root-membership sweep that saves no cursor and derives policy-driven access
 changes below the root (`Roster Profiles` is a member-readable independent
 root listed directly like `Organization Metadata`); that sweep is modeled
 separately in
-[RootAccessPropagation](./RootAccessPropagation.md). A crawl that
+[RootAccessPropagation](./sharing/RootAccessPropagation.md). A crawl that
 did not complete vouches for nothing: the catch-up then falls back to listing
 every known lane except those listed cleanly after the latest acknowledgement
 with no candidate left pending (fenced per container by `pending_generations`
@@ -102,11 +102,11 @@ whose connection is never acknowledged is outside the model
 ([DiscoveryLaneResumption](./DiscoveryLaneResumption.tla) covers the lanes
 such a start resumes). The serialized publication order that makes "past the
 watermark" mean "not yet served" is
-[DiscoveryPublication](./DiscoveryPublication.tla)'s subject. Access gained or
-lost through a principal policy changes each row's effective access level
-without republishing descendant rows, so it remains outside this single-lane
-TLA+ model and is checked in
-[RootAccessPropagation](./RootAccessPropagation.md).
+[DiscoveryPublication](./listing/DiscoveryPublication.tla)'s subject. Access
+gained or lost through a principal policy changes each row's effective access
+level without republishing descendant rows, so it remains outside this
+single-lane TLA+ model and is checked in
+[RootAccessPropagation](./sharing/RootAccessPropagation.md).
 
 The model has one server that answers every listing from its current state.
 Two things production does are assumptions here, not checked properties. A

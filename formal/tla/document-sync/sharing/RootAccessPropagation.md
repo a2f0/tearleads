@@ -5,7 +5,7 @@ sync engine propagates policy-driven container and linked-document effective
 access changes below the root on warm catch-up
 ([#3898](https://github.com/a2f0/tearleads/issues/3898)), without republishing
 descendant container rows or linked documents on the API.
-[DocumentLanePolling](./DocumentLanePolling.md) models which document lanes a
+[DocumentLanePolling](../DocumentLanePolling.md) models which document lanes a
 catch-up lists for content writes; this model covers the paired unwatermarked
 `idsOnly: true` root-membership sweep that keeps local effective access levels
 current across principal-policy changes.
@@ -16,7 +16,7 @@ an unwatermarked `idsOnly: true` `"root:membership"` lane in the same
 single SQLite savepoint derives each non-paused synced container's
 `effective_access_level` and `root_lane_member` via the additive path-access
 law (`max(direct grant, server-accepted parent)`, proved in
-[`PathAccess.lean`](../../lean/Tearleads/Access/PathAccess.lean)) and recomputes
+[`PathAccess.lean`](../../../lean/Tearleads/Access/PathAccess.lean)) and recomputes
 ordinary synced documents from their server-accepted container links. Incomplete
 or failed sweeps abort without reconciling; pending local container moves anchor
 access derivation to `source_container_id` (updated atomically on remote
@@ -27,13 +27,13 @@ organizations defer access writes until resume requests a fresh root crawl.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `QueueContainerMove` | [`move_container`](../../../packages/core/crates/tearleads-engine/src/editing/container_move.rs) recording an optimistic local move with server-accepted `source_container_id` |
-| `ApplyDeltaSub` | [`apply_parent_lane_items_in_tx`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_apply.rs) preserving optimistic local parent while calling [`update_unsynced_container_move_source`](../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs) |
-| `CancelContainerMove` | [`cancel_container_move`](../../../packages/core/crates/tearleads-engine/src/editing/container_move.rs) restoring `source_container_id` via `abandon_container_move_intent_cas` |
-| `QueueDocMove`, `QueueDocTrashReplace`, `QueueDocReplaceKeep` | [`relink_document`](../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) and [`coalesce_placement_targets`](../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) recording `Link`, `Unlink`, and `Keep` targets |
-| `PauseOrg`, `ResumeOrg` | [`set_org_sync_pause_core`](../../../packages/core/crates/tearleads-runtime/src/org/commands_org.rs) pausing organization sync and calling `request_container_crawl` on resume |
-| `StartSweep`, `SweepPage2`, `FailSweepPage2`, `AbortFailedSweep` | [`RootMembershipSweep`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_membership.rs), [`transition_root_membership_sweep`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_membership.rs), [`step_root_membership_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_root_crawl.rs), and [`WasmSweepLifecycle`](../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_root_membership.rs) |
-| `ReconcileSweep`, `DerivedDocLinks`, `DeriveNextContainerLevels` | [`reconcile_root_membership_and_effective_access`](../../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`list_unsynced_container_move_sources`](../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs), and [`recompute_documents_effective_access_for_server_ids`](../../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs) |
+| `QueueContainerMove` | [`move_container`](../../../../packages/core/crates/tearleads-engine/src/editing/container_move.rs) recording an optimistic local move with server-accepted `source_container_id` |
+| `ApplyDeltaSub` | [`apply_parent_lane_items_in_tx`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_apply.rs) preserving optimistic local parent while calling [`update_unsynced_container_move_source`](../../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs) |
+| `CancelContainerMove` | [`cancel_container_move`](../../../../packages/core/crates/tearleads-engine/src/editing/container_move.rs) restoring `source_container_id` via `abandon_container_move_intent_cas` |
+| `QueueDocMove`, `QueueDocTrashReplace`, `QueueDocReplaceKeep` | [`relink_document`](../../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) and [`coalesce_placement_targets`](../../../../packages/core/crates/tearleads-engine/src/editing/document_relink.rs) recording `Link`, `Unlink`, and `Keep` targets |
+| `PauseOrg`, `ResumeOrg` | [`set_org_sync_pause_core`](../../../../packages/core/crates/tearleads-runtime/src/org/commands_org.rs) pausing organization sync and calling `request_container_crawl` on resume |
+| `StartSweep`, `SweepPage2`, `FailSweepPage2`, `AbortFailedSweep` | [`RootMembershipSweep`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_membership.rs), [`transition_root_membership_sweep`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_membership.rs), [`step_root_membership_lane_page`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_root_crawl.rs), and [`WasmSweepLifecycle`](../../../../packages/core/crates/tearleads-runtime/src/sync/recovery/sync_root_membership.rs) |
+| `ReconcileSweep`, `DerivedDocLinks`, `DeriveNextContainerLevels` | [`reconcile_root_membership_and_effective_access`](../../../../packages/core/crates/tearleads-client/src/repos/container_access.rs), [`list_unsynced_container_move_sources`](../../../../packages/core/crates/tearleads-client/src/repos/containers_removal.rs), and [`recompute_documents_effective_access_for_server_ids`](../../../../packages/core/crates/tearleads-client/src/repos/container_access_docs.rs) |
 
 Four safety invariants and one temporal liveness property are checked:
 
@@ -52,7 +52,7 @@ Four safety invariants and one temporal liveness property are checked:
   levels converge to server-accepted truth.
 
 Six guard parameters carry registered negative controls in
-[`protocolRootAccessPropagationNegativeControls.ts`](../../../scripts/protocol/negative-controls/protocolRootAccessPropagationNegativeControls.ts):
+[`protocolRootAccessPropagationNegativeControls.ts`](../../../../scripts/protocol/negative-controls/protocolRootAccessPropagationNegativeControls.ts):
 
 - `RequireCompleteSweep = FALSE` lets a failed sweep reconcile page 1 alone,
   violating `NoPartialSweepDemotion`.
@@ -78,4 +78,4 @@ The model abstracts `MembershipFull` fallback paging, generation-bound
 and multi-linked document settlement replay; those seams are verified by Rust
 unit and live-API parity tests (`live_api_07_catchup_propagates_access_below_root`)
 and the Lean 4 path-access algebra in
-[`PathAccess.lean`](../../lean/Tearleads/Access/PathAccess.lean).
+[`PathAccess.lean`](../../../lean/Tearleads/Access/PathAccess.lean).

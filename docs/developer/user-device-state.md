@@ -60,7 +60,7 @@ All stages of [#3503](https://github.com/a2f0/tearleads/issues/3503) and
 | Public-key pairing rendezvous, `pair-device` tray app, Devices UI, and device removal (see [Managing devices](#managing-devices)) | Shipped |
 | Automatic admin-side shared-group rotation after member device removal, found by a [daily look](client-sdk/runtime-behavior.md#shared-organizations) | Shipped |
 | Persisted peer device-chain checkpoints and verified chains, bounded LRU cache, and negative cache | Shipped |
-| Protocol model ([`UserDeviceChain`](../../formal/tla/local-trust/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped |
+| Protocol model ([`UserDeviceChain`](../../formal/tla/local-trust/identity/UserDeviceChain.md)) and multi-device scenarios in [`packages/bob-and-alice`](../../packages/bob-and-alice/) | Shipped |
 
 ## Two tiers of keys
 
