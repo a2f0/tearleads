@@ -14,6 +14,7 @@ use zeroize::Zeroizing;
 use crate::crdt::encode_base64;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{ContainerMutationContext, fetch_single_container_projection};
@@ -21,8 +22,8 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::container_metadata::{
-    NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
-    unique_child_folder_name,
+    ContainerDisplayTarget, NamedContainerOutcome, NamedContainerTarget,
+    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
 };
 use super::deterministic::{
     SYNC_REFUSALS_NAMESPACE, TRASH_CONTAINER_ICON, TRASH_CONTAINER_NAME,
@@ -31,7 +32,9 @@ use super::deterministic::{
 use super::document_builder::{
     SeedDocumentBuildInput, build_seeded_document_create_plan, build_seeded_loro_document,
 };
-use super::document_online_recovery::{FoundingContentCheck, recover_409_online_document};
+use super::document_online_recovery::{
+    FoundingContentCheck, OnlineDocRecoveryTarget, recover_409_online_document,
+};
 use super::documents::SeedDocument;
 
 pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
@@ -87,41 +90,40 @@ where
     } else {
         desired_name.to_owned()
     };
-    if let Some(existing) = get_container(storage, folder_id)? {
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    if let Some(existing) = get_container(lane.storage, folder_id)? {
         let proj = fetch_single_container_projection(
-            storage,
-            sync_client,
-            held_citations,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
             folder_id,
             mutation_ctx,
         )?;
         let target_name = existing.display_name.as_deref().unwrap_or(&display_name);
         ensure_container_metadata_committed(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
+            &mut lane,
             folder_id,
             &proj,
-            target_name,
-            None,
+            ContainerDisplayTarget {
+                display_name: target_name,
+                icon: None,
+            },
             mutation_ctx,
             known_keks,
         )?;
         return Ok(proj);
     }
     let proj = match create_or_fetch_named_container(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+        &mut lane,
         parent_projection.clone(),
-        folder_id,
-        None,
-        &display_name,
-        None,
+        &NamedContainerTarget {
+            container_id: folder_id,
+            system_slot: None,
+            display: ContainerDisplayTarget {
+                display_name: &display_name,
+                icon: None,
+            },
+        },
         mutation_ctx,
         known_keks,
     )? {
@@ -256,20 +258,20 @@ where
             let fallback_ctr =
                 projection_leaf_container_id(container_projection).unwrap_or(root_id);
             let title_prefix = text.lines().next().unwrap_or("");
+            let founding_check = FoundingContentCheck::RefusalNote {
+                expected_title_prefix: title_prefix,
+            };
+            let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
             let _ = recover_409_online_document(
-                storage,
-                sync_client,
-                crypto,
-                rng,
-                held_citations,
-                &local_id,
-                &document_id,
-                fallback_ctr,
-                Some(container_projection),
-                mutation_ctx.author.organization_id.as_str(),
-                &FoundingContentCheck::RefusalNote {
-                    expected_title_prefix: title_prefix,
+                &mut lane,
+                &OnlineDocRecoveryTarget {
+                    local_id: &local_id,
+                    document_id: &document_id,
+                    fallback_container_id: fallback_ctr,
+                    container_projection: Some(container_projection),
+                    organization_id: mutation_ctx.author.organization_id.as_str(),
                 },
+                &founding_check,
                 mutation_ctx,
                 known_keks,
                 ts,

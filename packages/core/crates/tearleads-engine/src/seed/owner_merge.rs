@@ -112,17 +112,21 @@ pub(super) fn record_initial_owner_seeded_markers(
     Ok(())
 }
 
+/// Content-addressed owner self-contact entries to merge into a Loro document.
+pub(crate) struct OwnerSeedMergeEntries<'a> {
+    pub(crate) atts: &'a [DocumentAttachment],
+    pub(crate) fields: &'a StringMap<String>,
+    pub(crate) rows: &'a [DocumentRow],
+    pub(crate) skipped_slots: &'a StringSet,
+}
+
 /// Shared content-addressed owner merge engine used by both
 /// [`apply_owner_merge_to_loro_doc`] (seeding) and cross-version `409`
 /// reconciliation (`merge_owner_seed_version_onto`).
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn merge_owner_seeded_entries(
     doc: &LoroDoc,
-    incoming_atts: &[DocumentAttachment],
-    incoming_fields: &StringMap<String>,
-    incoming_rows: &[DocumentRow],
-    skipped_slots: &StringSet,
+    entries: &OwnerSeedMergeEntries<'_>,
     seed_tag: &str,
     commit_only_if_changed: bool,
 ) -> Result<(), SeedError> {
@@ -132,9 +136,11 @@ pub(crate) fn merge_owner_seeded_entries(
         .map(|a| a.slot_id)
         .collect();
     let mut missing_atts = Vec::new();
-    for att in incoming_atts {
+    for att in entries.atts {
         let slot = att.slot_id.as_str();
-        if seeded_slots.contains(slot) || live_slots.contains(slot) || skipped_slots.contains(slot)
+        if seeded_slots.contains(slot)
+            || live_slots.contains(slot)
+            || entries.skipped_slots.contains(slot)
         {
             seeded_slots.insert(slot.to_owned());
             continue;
@@ -149,10 +155,10 @@ pub(crate) fn merge_owner_seeded_entries(
     }
 
     let mut seeded_fields = read_owner_seeded_set(doc, OWNER_SEEDED_FIELDS_KEY);
-    if !incoming_fields.is_empty() {
+    if !entries.fields.is_empty() {
         let existing_fields = read_raw_structured_fields(doc);
         let mut patch = StringMap::new();
-        for (k, v) in incoming_fields {
+        for (k, v) in entries.fields {
             if k != "isSelf" && seeded_fields.contains(k.as_str()) {
                 continue;
             }
@@ -178,10 +184,10 @@ pub(crate) fn merge_owner_seeded_entries(
     }
 
     let mut seeded_rows = read_owner_seeded_set(doc, OWNER_SEEDED_ROWS_KEY);
-    if !incoming_rows.is_empty() {
+    if !entries.rows.is_empty() {
         let existing_rows = list_document_rows(doc);
         let mut existing_ids: StringSet = existing_rows.iter().map(|r| r.id.clone()).collect();
-        for row in incoming_rows {
+        for row in entries.rows {
             if seeded_rows.contains(row.id.as_str()) {
                 continue;
             }
@@ -214,21 +220,25 @@ pub(crate) fn merge_owner_seeded_entries(
     Ok(())
 }
 
+/// Authoring credentials and timestamp for merging `spec.owner` rows.
+pub(super) struct OwnerMergeAuthor<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) signing_private_key: &'a [u8],
+    pub(super) writer_user_id: &'a str,
+    pub(super) timestamp_iso: &'a str,
+}
+
 /// Merges `spec.owner` attachments, fields, rows, and `seedTag` into `doc` in
 /// place without clobbering user edits, cleared fields, deleted rows, or
 /// removed photos (backed by synced `seededOwnerFields`, `seededOwnerRows`,
 /// and `seededOwnerSlots` sets).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_owner_merge_to_loro_doc(
     doc: &LoroDoc,
     doc_with_avatar: &SeedDocument,
     prepared: &[PreparedAttachment],
     skipped_slots: &StringSet,
     seed_tag: &str,
-    local_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    timestamp_iso: &str,
+    author: &OwnerMergeAuthor<'_>,
 ) -> Result<(), SeedError> {
     let incoming_atts: Vec<DocumentAttachment> =
         prepared.iter().map(|p| p.intent.clone()).collect();
@@ -240,14 +250,14 @@ pub(super) fn apply_owner_merge_to_loro_doc(
     let mut incoming_rows = Vec::new();
     if let Some(ref rows) = doc_with_avatar.rows {
         for row in rows {
-            let row_id = owner_seed_row_id(signing_private_key, local_id, row)?;
+            let row_id = owner_seed_row_id(author.signing_private_key, author.local_id, row)?;
             incoming_rows.push(DocumentRow {
                 id: row_id,
                 fields: row.to_string_map(),
-                created_by: writer_user_id.to_owned(),
-                created_at: timestamp_iso.to_owned(),
-                updated_by: writer_user_id.to_owned(),
-                updated_at: timestamp_iso.to_owned(),
+                created_by: author.writer_user_id.to_owned(),
+                created_at: author.timestamp_iso.to_owned(),
+                updated_by: author.writer_user_id.to_owned(),
+                updated_at: author.timestamp_iso.to_owned(),
                 updated_by_peer: None,
                 created_by_peer: None,
                 field_editors: StringMap::new(),
@@ -256,33 +266,39 @@ pub(super) fn apply_owner_merge_to_loro_doc(
     }
     merge_owner_seeded_entries(
         doc,
-        &incoming_atts,
-        &incoming_fields,
-        &incoming_rows,
-        skipped_slots,
+        &OwnerSeedMergeEntries {
+            atts: &incoming_atts,
+            fields: &incoming_fields,
+            rows: &incoming_rows,
+            skipped_slots,
+        },
         seed_tag,
         false,
     )
 }
 
+/// Placement and revision metadata for persisting a merged owner self-contact.
+pub(super) struct OwnerOnlinePersistMeta<'a> {
+    pub(super) contacts_container_id: &'a str,
+    pub(super) organization_id: &'a str,
+    pub(super) expected_rev: Option<&'a str>,
+    pub(super) manifest_hash: Option<&'a str>,
+}
+
 /// Persists checkpoint, document row metadata, and materialized projections
 /// for an online-merged or remote-pulled owner self-contact.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
     storage: &mut S,
     existing: &DocumentRecord,
     local_id: &str,
     document_id: &str,
-    contacts_container_id: &str,
-    organization_id: &str,
     doc: &LoroDoc,
-    expected_rev: Option<&str>,
-    manifest_hash: Option<&str>,
+    meta: &OwnerOnlinePersistMeta<'_>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
     let snapshot_b64 = encode_base64(&export_full_history_snapshot(doc)?);
     let end_vv = encode_version_vector(doc);
-    let next_rev = expected_rev.map_or_else(
+    let next_rev = meta.expected_rev.map_or_else(
         || "seed-owner-merge".to_owned(),
         |p| format!("{p}+owner-seed"),
     );
@@ -297,7 +313,7 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
                 revision: next_rev.clone(),
                 updated_at: timestamp_iso.to_owned(),
             },
-            expected_rev,
+            meta.expected_rev,
         )? {
             return Err(RepoError::Conflict(format!(
                 "checkpoint CAS conflict persisting merged owner self-contact {local_id}"
@@ -308,7 +324,8 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
             get_document(tx, "documents", local_id)?.unwrap_or_else(|| existing.clone());
         next_row.snapshot_end_version.clone_from(&end_vv);
         next_row.pending_base_version = Some(end_vv.clone());
-        next_row.access_state_hash = manifest_hash
+        next_row.access_state_hash = meta
+            .manifest_hash
             .map(str::to_owned)
             .or(next_row.access_state_hash);
         timestamp_iso.clone_into(&mut next_row.updated_at);
@@ -319,8 +336,8 @@ pub(super) fn persist_owner_merge_online<S: StoragePort + ?Sized>(
             &DocumentMaterializationInput {
                 local_id,
                 document_id: Some(document_id),
-                container_id: Some(contacts_container_id),
-                organization_id: Some(organization_id),
+                container_id: Some(meta.contacts_container_id),
+                organization_id: Some(meta.organization_id),
                 icon: None,
                 updated_at: timestamp_iso,
             },

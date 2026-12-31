@@ -14,8 +14,8 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use super::SeedError;
 use super::calendar_resolve::resolve_seed_calendar_document;
 use super::container_metadata::{
-    NamedContainerOutcome, create_or_fetch_named_container, ensure_container_metadata_committed,
-    unique_child_folder_name,
+    ContainerDisplayTarget, NamedContainerOutcome, NamedContainerTarget,
+    create_or_fetch_named_container, ensure_container_metadata_committed, unique_child_folder_name,
 };
 use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
 use super::documents::{resolve_seed_document_for_account, seed_file_document, seed_note_document};
@@ -228,14 +228,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if let Some(existing) = get_container(storage, folder_id)? {
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    if let Some(existing) = get_container(lane.storage, folder_id)? {
         if existing.parent_id.as_deref() != Some(input.root_id) {
             return Ok(None);
         }
         let proj = current_container_projection(
-            storage,
-            sync_client,
-            held_citations,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
             &mut input.container_projections,
             folder_id,
             &input.mutation_ctx,
@@ -244,32 +245,30 @@ where
             .display_name
             .unwrap_or_else(|| folder_name.to_owned());
         ensure_container_metadata_committed(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
+            &mut lane,
             folder_id,
             proj.as_value(),
-            &display_name,
-            folder_icon,
+            ContainerDisplayTarget {
+                display_name: &display_name,
+                icon: folder_icon,
+            },
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
         return Ok(Some((false, proj.into_value())));
     }
-    let display_name = unique_child_folder_name(storage, input.root_id, folder_name)?;
+    let display_name = unique_child_folder_name(lane.storage, input.root_id, folder_name)?;
     let (created, proj) = match create_or_fetch_named_container(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+        &mut lane,
         input.root_projection.clone(),
-        folder_id,
-        None,
-        &display_name,
-        folder_icon,
+        &NamedContainerTarget {
+            container_id: folder_id,
+            system_slot: None,
+            display: ContainerDisplayTarget {
+                display_name: &display_name,
+                icon: folder_icon,
+            },
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )? {

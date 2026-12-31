@@ -29,14 +29,19 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
-use super::container_metadata_pull::{PulledDocSummary, pull_and_apply_verified_doc_pages};
+use super::container_metadata_pull::{
+    DocPullTarget, PulledDocSummary, pull_and_apply_verified_doc_pages,
+};
 use super::container_metadata_retry::build_frontier_from_doc_projection;
 use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::documents::{
     PreparedAttachment, SeedDocument, continuity_seed_tag, owner_seed_document,
     prepare_continuity_attachments, with_continuity_avatar,
 };
-use super::owner_merge::{apply_owner_merge_to_loro_doc, persist_owner_merge_online};
+use super::owner_merge::{
+    OwnerMergeAuthor, OwnerOnlinePersistMeta, apply_owner_merge_to_loro_doc,
+    persist_owner_merge_online,
+};
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::resume_existing_doc_vacant_attachments;
 use super::runner_online_docs::seed_one_document_online;
@@ -238,11 +243,13 @@ where
             existing,
             local_id,
             document_id,
-            contacts_container_id,
-            input.organization_id,
             &recon.doc,
-            recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
-            manifest_hash,
+            &OwnerOnlinePersistMeta {
+                contacts_container_id,
+                organization_id: input.organization_id,
+                expected_rev: recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+                manifest_hash,
+            },
             timestamp_iso,
         )?;
     }
@@ -299,10 +306,12 @@ where
         prepared,
         &detached_slots,
         seed_tag,
-        canonical_seed_id,
-        input.signing_private_key,
-        &input.mutation_ctx.author.signer_user_id,
-        timestamp_iso,
+        &OwnerMergeAuthor {
+            local_id: canonical_seed_id,
+            signing_private_key: input.signing_private_key,
+            writer_user_id: &input.mutation_ctx.author.signer_user_id,
+            timestamp_iso,
+        },
     )?;
     doc.commit();
     let delta_bytes = export_updates_since(doc, Some(&before_vv))?;
@@ -425,11 +434,13 @@ where
         existing,
         local_id,
         document_id,
-        contacts_container_id,
-        input.organization_id,
         final_doc,
-        final_expected_rev,
-        manifest_hash.as_deref(),
+        &OwnerOnlinePersistMeta {
+            contacts_container_id,
+            organization_id: input.organization_id,
+            expected_rev: final_expected_rev,
+            manifest_hash: manifest_hash.as_deref(),
+        },
         timestamp_iso,
     )
 }
@@ -464,11 +475,13 @@ where
         sync_client,
         crypto,
         rng,
-        "documents",
-        local_id,
-        document_id,
-        None,
-        &doc_projection,
+        &DocPullTarget {
+            app_kind: "documents",
+            local_id,
+            document_id,
+            extra_container_projection: None,
+            doc_projection: &doc_projection,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
