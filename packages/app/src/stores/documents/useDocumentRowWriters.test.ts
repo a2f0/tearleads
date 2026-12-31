@@ -62,7 +62,6 @@ const ALICE_SPAN: DocumentVerifiedAttributionSpan = {
 function readySessionSlice(
   peerWriters: DocumentPeerWriters,
   options: {
-    readonly attributionBaselinePeers?: ReadonlyArray<string>;
     readonly attributionSpans?: ReadonlyArray<DocumentVerifiedAttributionSpan>;
     readonly versionVector?: string;
   } = {},
@@ -72,7 +71,6 @@ function readySessionSlice(
     revision: 1,
     slice: "document-session",
     state: {
-      attributionBaselinePeers: options.attributionBaselinePeers ?? [],
       attributionSpans: options.attributionSpans ?? [ALICE_SPAN],
       containerIds: [],
       document: {
@@ -251,32 +249,6 @@ test("useRowWritersForDocument subscribes to the Rust slice for Contacts without
   expect(calls.at(-1)).toEqual({ enabled: true, localId: "contact-1" });
   expect(enabled.result.current("7")).toEqual(provenWriter("user-alice"));
   expect(enabled.result.current("9")).toEqual(UNPROVEN_WRITER);
-});
-
-test("pre-v36 attribution baseline peers resolve to unknown instead of unproven", () => {
-  const baseline = new Set(["7"]);
-  const synced = createRowWriterResolver({}, true, baseline);
-  expect(synced("7")).toEqual(UNKNOWN_WRITER);
-  expect(synced("9")).toEqual(UNPROVEN_WRITER);
-
-  const serverCopy = serverCopyOf({
-    documentId: "srv-doc-1",
-    hasPendingLocalWrites: false,
-    ready: true,
-    syncing: false,
-    versionVector: versionOf(["7", 5]),
-  });
-  const upgraded = renderHook(() =>
-    useRowWritersForDocument({
-      currentAuthorId: "user-alice",
-      enabled: true,
-      engineSlice: readySessionSlice({}, { attributionBaselinePeers: ["7"] }),
-      localId: "contact-1",
-      serverCopy,
-    }),
-  );
-  expect(upgraded.result.current("7")).toEqual(UNKNOWN_WRITER);
-  expect(upgraded.result.current("9")).toEqual(UNPROVEN_WRITER);
 });
 
 test("useDocumentAttributionSpans settles to empty on slice error or missing engine", () => {

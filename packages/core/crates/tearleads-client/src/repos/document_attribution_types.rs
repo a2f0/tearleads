@@ -12,7 +12,9 @@ pub enum AttributionAuthorityKind {
     /// to a different user, sibling device, or key (preserving both author and relayer).
     Relayed,
     /// Earliest accepted signed upload whose verified `WriteHeader` carried this span
-    /// without a verified `PeerClaim` (legacy, root-only, or pre-claim history).
+    /// without a verified `PeerClaim` (for example, signed-out local drafts uploaded later,
+    /// initial local folder metadata before server document assignment, root-signed updates,
+    /// or rejected/unverified claims).
     Direct,
     /// Unsynced local edit authored under this device's own peer ID(s).
     LocalUncommitted,

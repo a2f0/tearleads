@@ -20,7 +20,6 @@ use tearleads_proto::engine::v1::{
 };
 
 use crate::containers::tests_proto_containers::TestRes;
-use crate::documents::tests_proto_attribution_slices::rewind_doc_to_pre_v36_and_migrate;
 use crate::host_bridge::HostStoragePort;
 use crate::tests_proto_dispatch::ProtoHarness;
 
@@ -420,47 +419,4 @@ pub(crate) fn fetch_document_session_slice(
         Some(get_slice_snapshot_response::State::DocumentSession(state)) => Ok(state),
         _ => Err("expected DocumentSession slice".into()),
     }
-}
-
-#[test]
-fn proto_document_session_slice_exposes_pre_v36_attribution_baseline_peers() -> TestRes<()> {
-    let mut h = ProtoHarness::open_migrated()?;
-    upsert_slice_folder(&mut h)?;
-    save_doc_proto(&mut h, "pre-v36-doc", "note", Some("Pre-v36 note"), &[])?;
-    let initial_vv = fetch_document_session_slice(&mut h, "pre-v36-doc")?
-        .document
-        .ok_or("missing saved doc")?
-        .version_vector
-        .clone();
-    let mut hist_req = InspectDocumentHistoryRequest::default();
-    hist_req.local_id = "pre-v36-doc".to_owned();
-    let history: InspectDocumentHistoryResponse = h.call(
-        "tearleads.engine.v1.EngineDocumentSessionService/InspectDocumentHistory",
-        &hist_req,
-    )?;
-    let peer_id = history
-        .stops
-        .first()
-        .map(|s| s.peer_id.clone())
-        .ok_or("missing history stop peer")?;
-
-    // Rewind the DB to pre-v36 synced state and re-run `MigrateSchema` so the
-    // real v36 migration populates `attribution_baseline_version`.
-    rewind_doc_to_pre_v36_and_migrate(&mut h, "pre-v36-doc", &initial_vv)?;
-
-    let upgraded = fetch_document_session_slice(&mut h, "pre-v36-doc")?;
-    assert_eq!(upgraded.attribution_baseline_peers, vec![peer_id.clone()]);
-    assert_eq!(upgraded.peer_writers.len(), 0);
-
-    seed_alice_note_attribution(&h, "pre-v36-doc", peer_id.clone())?;
-    let backfilled = fetch_document_session_slice(&mut h, "pre-v36-doc")?;
-    assert_eq!(backfilled.attribution_baseline_peers.len(), 0);
-    assert_eq!(
-        backfilled
-            .peer_writers
-            .get(&peer_id)
-            .map(|w| w.writer_user_id.as_str()),
-        Some("user-alice")
-    );
-    Ok(())
 }

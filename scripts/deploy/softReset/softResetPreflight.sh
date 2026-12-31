@@ -51,16 +51,20 @@ case "$MODE" in
       import { readBillingReturnOrigins } from "./src/billing/returnOrigins";
       readBillingReturnOrigins({ ...process.env, NODE_ENV: "production" });
     ') >&2
+    WITNESS_FLAG=""
+    if [[ -f "$REPO_ROOT/.secrets/$TIER/witness.env" ]]; then
+      WITNESS_FLAG=',"hasWitnessEnv":true'
+    fi
     if [[ -n "${TRANSPARENCY_ACTIVE_LOG_ID:-}" ]]; then
       if [[ "$TRANSPARENCY_ACTIVE_LOG_ID" =~ [[:space:]\"\\] ]]; then
         echo 'Invalid TRANSPARENCY_ACTIVE_LOG_ID.' >&2
         exit 1
       fi
-      printf '{"account":"%s","organization":"%s","domain":"%s","transparencyActiveLogId":"%s"}\n' \
-        "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain" "$TRANSPARENCY_ACTIVE_LOG_ID"
+      printf '{"account":"%s","organization":"%s","domain":"%s","transparencyActiveLogId":"%s"%s}\n' \
+        "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain" "$TRANSPARENCY_ACTIVE_LOG_ID" "$WITNESS_FLAG"
     else
-      printf '{"account":"%s","organization":"%s","domain":"%s"}\n' \
-        "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain"
+      printf '{"account":"%s","organization":"%s","domain":"%s"%s}\n' \
+        "$TF_VAR_cloudflare_account_id" "$ORGANIZATION" "$TF_VAR_domain" "$WITNESS_FLAG"
     fi
     ;;
   transparency-config)
@@ -71,6 +75,18 @@ case "$MODE" in
           TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
           TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
           bun -e 'import { validateTransparencyEnvConfig } from "./src/workflows/transparency/configValidation"; validateTransparencyEnvConfig(process.env);'
+      )
+    fi
+    if [[ -f "$REPO_ROOT/.secrets/$TIER/witness.env" ]]; then
+      _source_optional_env_file "$REPO_ROOT/.secrets/$TIER/witness.env"
+      (
+        cd "$REPO_ROOT/packages/witness"
+        WITNESS_SLOTS_JSON="${WITNESS_SLOTS_JSON:-}" \
+          WITNESS_ALLOWED_LOGS_JSON="${WITNESS_ALLOWED_LOGS_JSON:-}" \
+          TRANSPARENCY_ACTIVE_LOG_ID="${TRANSPARENCY_ACTIVE_LOG_ID:-}" \
+          TRANSPARENCY_LOG_SIGNING_CONFIG_JSON="${TRANSPARENCY_LOG_SIGNING_CONFIG_JSON:-}" \
+          TRANSPARENCY_WITNESS_CONFIG_JSON="${TRANSPARENCY_WITNESS_CONFIG_JSON:-}" \
+          bun scripts/validateWitnessEnv.ts
       )
     fi
     ;;
@@ -128,6 +144,10 @@ case "$MODE" in
       # Do not call build_api_worker here: that helper also uploads Sentry maps.
       bunx --no-install wrangler deploy --dry-run --outdir "$TMPDIR/api-readiness" \
         --env "$TIER" --config "$CONFIG" ${DEFINES[@]+"${DEFINES[@]}"}
+      if [[ -f "$REPO_ROOT/.secrets/$TIER/witness.env" ]]; then
+        (cd "$REPO_ROOT/packages/witness" &&
+          bunx --no-install wrangler deploy --dry-run --outdir "$TMPDIR/witness-readiness" --env "$TIER")
+      fi
     fi
     ;;
 esac

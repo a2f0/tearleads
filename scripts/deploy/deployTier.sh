@@ -5,18 +5,20 @@
 #   1. Prepare the workspace (locked install, @tearleads/core WASM bundle)
 #   2. Prepare the environment's independent R2 storage
 #   3. Terraform apply (independent PlanetScale Postgres stack)
-#   4. API deploy (migrations, Worker secrets, Worker publish)
-#   5. App-web deploy (build, upload Sentry maps, Workers Static Assets)
-#   6. Terraform apply (edge stack: API, app, and demo hostnames)
-#   7. API verification over the public hostname
-#   8. Website deploy (build, Wrangler, independent domain Terraform)
-#   9. Metrics deploy (build, Wrangler, independent domain Terraform)
+#   4. Witness deploy (when .secrets/<tier>/witness.env exists: Worker,
+#      secrets, and independent witness domain Terraform)
+#   5. API deploy (migrations, Worker secrets, Worker publish)
+#   6. App-web deploy (build, upload Sentry maps, Workers Static Assets)
+#   7. Terraform apply (edge stack: API, app, and demo hostnames)
+#   8. API verification over the public hostname
+#   9. Website deploy (build, Wrangler, independent domain Terraform)
+#  10. Metrics deploy (build, Wrangler, independent domain Terraform)
 #
 # The edge stack attaches hostnames to Workers that must already exist, so the
 # API and app Workers publish before it runs.
 #
 # Pass --skip-terraform when a caller already prepared storage, the database,
-# the edge hostnames, and the website and metrics domains.
+# the witness domain, the edge hostnames, and the website and metrics domains.
 # Pass --without-reviews, --without-ci, --without-delivery, or
 # --without-nightly-probes to deploy metrics without specific external feeds.
 set -euo pipefail
@@ -53,7 +55,7 @@ usage() {
 Usage: deploy${TIER_PASCAL}.sh [--skip-terraform] [--without-reviews] [--without-ci] [--without-delivery] [--without-nightly-probes]
 
 Options:
-  --skip-terraform          Skip every Terraform apply (storage, database, edge, and website domains); Workers and assets still deploy.
+  --skip-terraform          Skip every Terraform apply (storage, database, witness, edge, website, and metrics domains); Workers and assets still deploy.
   --without-reviews         Deploy metrics without the optional external agent-reviews summary.
   --without-ci              Deploy metrics without the optional external CI timings summary.
   --without-delivery        Deploy metrics without the optional external delivery summary.
@@ -99,6 +101,9 @@ metrics_feeds_preflight "$REPO_ROOT"
 # shellcheck source=scripts/lib/stepTimings.sh
 # shellcheck disable=SC1091
 . "$REPO_ROOT/scripts/lib/stepTimings.sh"
+# shellcheck source=scripts/lib/secretsStore.sh
+# shellcheck disable=SC1091
+. "$REPO_ROOT/scripts/lib/secretsStore.sh"
 step_timings_reset
 
 echo "=== Tearleads ${TIER_TITLE} Deployment ==="
@@ -115,6 +120,17 @@ if [[ "$SKIP_TERRAFORM" == true ]]; then
 else
   step_timings_run "storage" "${REPO_ROOT}/terraform/scripts/prepare-storage.sh" "$TIER"
   step_timings_run "postgres" "${REPO_ROOT}/terraform/scripts/prepare-postgres.sh" "$TIER"
+fi
+
+secrets_store_link "$REPO_ROOT" >&2 || true
+if [[ -f "${REPO_ROOT}/.secrets/${TIER}/witness.env" ]]; then
+  if [[ "$SKIP_TERRAFORM" == true ]]; then
+    step_timings_run "witness" "${REPO_ROOT}/scripts/deploy/deploy${TIER_PASCAL}Witness.sh" --skip-terraform
+  else
+    step_timings_run "witness" "${REPO_ROOT}/scripts/deploy/deploy${TIER_PASCAL}Witness.sh"
+  fi
+else
+  step_timings_skip "witness" "no .secrets/${TIER}/witness.env"
 fi
 
 step_timings_run "api" "${REPO_ROOT}/packages/api/scripts/deployApi.sh" "$TIER"

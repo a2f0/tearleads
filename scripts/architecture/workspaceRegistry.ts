@@ -176,6 +176,12 @@ export const workspaceRegistry = [
     packageName: "@tearleads/windowing",
     role: "shared-library",
   },
+  {
+    directory: "witness",
+    key: "witness",
+    packageName: "witness",
+    role: "deployment-target",
+  },
 ] as const satisfies readonly WorkspaceDefinition[];
 
 export type WorkspaceKey = (typeof workspaceRegistry)[number]["key"];

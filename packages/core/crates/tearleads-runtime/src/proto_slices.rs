@@ -157,7 +157,6 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
                 container_ids: Vec::new(),
                 attribution_spans: Vec::new(),
                 peer_writers: std::collections::HashMap::new(),
-                attribution_baseline_peers: Vec::new(),
             });
         };
         let document = match self.read_document(ReadDocumentRequest {
@@ -179,7 +178,6 @@ impl<H: EngineHostCallbacks> EngineDispatchCtx<'_, H> {
             container_ids,
             attribution_spans: attribution.spans,
             peer_writers: attribution.peer_writers,
-            attribution_baseline_peers: attribution.baseline_peers,
         })
     }
 

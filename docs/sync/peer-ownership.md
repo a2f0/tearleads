@@ -26,7 +26,8 @@ peer id or replaying a `PeerClaim` across documents, while distinguishing
 `"authored"` uploads from `"relayed"` uploads cleanly.
 
 When no enrolled signing key is available (for example signed-out local drafts
-or pre-upgrade records), the writer falls back to deriving a peer id from a
+or a newly created local folder's initial metadata update before server
+`metadataDocumentId` assignment), the writer derives a peer id from a
 seed that never leaves its device, the signed-in user, and the record
 ([`getRuntimePeerSeed`](../../packages/client-sdk/src/data/sync/crdtPeerSeed.ts)).
 Another member therefore cannot read a device's peer id on a document from that
