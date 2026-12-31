@@ -455,9 +455,11 @@ impl FetchVerifiedProjectionStep {
         used_citations: UsedHeldCitations,
         held: HeldPeople,
     ) -> Result<(), SyncError> {
-        let served = extras.iter().map(|(_, extra)| extra);
-        let served: Vec<&Value> = std::iter::once(&projection).chain(served).collect();
-        let sub = Box::new(GroupPolicyWarmupStep::for_served(deps, &served, held)?);
+        let raw: Vec<&Value> = std::iter::once(&projection)
+            .chain(extras.iter().map(|(_, e)| e))
+            .collect();
+        let wire = super::step_policy_warmup::parse::ServedProjectionsWire::from_wire(&raw);
+        let sub = Box::new(GroupPolicyWarmupStep::for_served(deps, wire, held)?);
         self.phase = ProjectionStepPhase::WarmGroupPolicies {
             projection,
             extras,
