@@ -9,6 +9,7 @@ use tearleads_client::repos::containers::{get_container, list_child_containers};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_core::pqc::ML_KEM1024_SECRET_KEY_BYTES;
 use zeroize::Zeroizing;
 
@@ -16,14 +17,15 @@ use crate::crdt::{
     EngineCrdtError, create_document, encode_base64, export_all_updates, get_import_blob_metadata,
 };
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates, random_uuid_v4,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, CreatedContainerResult,
-    GroupPrincipalPolicyRef, create_container, fetch_single_container_projection,
+    ContainerMutationContext, CreatedContainerResult, create_container,
+    fetch_single_container_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -48,6 +50,20 @@ pub(super) enum NamedContainerOutcome {
     ExistingInPlace(Value),
     /// Recovered via `409`, but moved to a different parent (or mismatched `system_slot`).
     MovedElsewhere(Value),
+}
+
+/// Target display name and optional icon for a seeded container's metadata document.
+#[derive(Clone, Copy)]
+pub(super) struct ContainerDisplayTarget<'a> {
+    pub(super) display_name: &'a str,
+    pub(super) icon: Option<&'a str>,
+}
+
+/// Target identity and display metadata for creating or recovering a named container.
+pub(super) struct NamedContainerTarget<'a> {
+    pub(super) container_id: &'a str,
+    pub(super) system_slot: Option<&'a str>,
+    pub(super) display: ContainerDisplayTarget<'a>,
 }
 
 /// Local `app_kind` used for container metadata Loro documents.
@@ -120,18 +136,11 @@ where
 /// (`container["name"]` and optional `container["icon"]`) to
 /// `POST /documents/{metadataDocumentId}/sync`, then updates the local SQLite
 /// `containers` row with the committed `display_name` and `icon`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    author: &ContainerMutationAuthor,
-    group_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     created: &CreatedContainerResult,
-    display_name: &str,
-    icon: Option<&str>,
-    now_iso: &str,
+    display: ContainerDisplayTarget<'_>,
+    mutation_ctx: &ContainerMutationContext<'_>,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -140,13 +149,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let author = mutation_ctx.author;
+    let now_iso = mutation_ctx.now_iso;
     let container_id = &created.ack.container.container_id;
     let end_vv = queue_container_metadata_fields(
-        storage,
-        rng,
+        lane.storage,
+        lane.rng,
         container_id,
-        Some(display_name),
-        icon,
+        Some(display.display_name),
+        display.icon,
         now_iso,
     )?;
     let (path_refs, dep_hashes) = extract_container_path_refs(&created.writer_projection)?;
@@ -163,10 +174,10 @@ where
     };
     let auth_path_refs = Value::Array(vec![Value::Array(path_refs)]);
     let outcome = push_queued_document_updates(
-        storage,
-        sync_client,
-        crypto,
-        rng,
+        lane.storage,
+        lane.client,
+        lane.crypto,
+        lane.rng,
         &DocumentPushRequest {
             app_kind: CONTAINER_METADATA_APP_KIND,
             local_id: container_id,
@@ -188,14 +199,11 @@ where
     match outcome {
         DocumentPushOutcome::Synced { settled_count, .. } if settled_count >= 1 => {
             upsert_committed_container_display(
-                storage,
+                lane.storage,
                 container_id,
                 &created.writer_projection,
-                display_name,
-                icon,
-                &author.signer_user_id,
-                group_policies,
-                now_iso,
+                display,
+                mutation_ctx,
             )
         }
         other => Err(SeedError::Sync(SyncError::Protocol(format!(
@@ -211,20 +219,12 @@ where
 /// cryptographically verified projection fetch and metadata recovery on HTTP `409`.
 ///
 /// Returns `(writer_projection, newly_created)`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn create_or_fetch_named_container<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     parent_projection: Value,
-    container_id: &str,
-    system_slot: Option<&str>,
-    display_name: &str,
-    icon: Option<&str>,
+    target: &NamedContainerTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<NamedContainerOutcome, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -242,46 +242,22 @@ where
         .and_then(Value::as_str)
         .map(str::to_owned);
     let spec = crate::sync::mutations::CreateContainerSpec {
-        container_id: Some(container_id),
+        container_id: Some(target.container_id),
         metadata_document_id: None,
-        system_slot,
+        system_slot: target.system_slot,
         initial_group_grants: &[],
     };
-    let mut lane = crate::sync::mutations::SyncLanePorts::new(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-    );
-    match create_container(
-        &mut lane,
-        parent_projection,
-        &spec,
-        mutation_ctx,
-        known_keks,
-    ) {
+    match create_container(lane, parent_projection, &spec, mutation_ctx, known_keks) {
         Ok(created) => {
-            push_container_metadata_display_name(
-                storage,
-                sync_client,
-                crypto,
-                rng,
-                mutation_ctx.author,
-                mutation_ctx.group_policies,
-                &created,
-                display_name,
-                icon,
-                mutation_ctx.now_iso,
-            )?;
+            push_container_metadata_display_name(lane, &created, target.display, mutation_ctx)?;
             Ok(NamedContainerOutcome::Created(created.writer_projection))
         }
         Err(SyncError::HttpStatus(http)) if http.status == 409 => {
             let proj = fetch_single_container_projection(
-                storage,
-                sync_client,
-                held_citations,
-                container_id,
+                lane.storage,
+                lane.client,
+                lane.held_citations,
+                target.container_id,
                 mutation_ctx,
             )?;
             let parent_matches = projection_leaf_parent_id(&proj) == expected_parent_id.as_deref();
@@ -292,20 +268,15 @@ where
                 .and_then(|leaf| leaf.get("state"))
                 .and_then(|s| s.get("systemSlot"))
                 .and_then(Value::as_str);
-            let slot_matches = actual_slot == system_slot;
+            let slot_matches = actual_slot == target.system_slot;
             if !parent_matches || !slot_matches {
                 return Ok(NamedContainerOutcome::MovedElsewhere(proj));
             }
             ensure_container_metadata_committed(
-                storage,
-                sync_client,
-                crypto,
-                rng,
-                held_citations,
-                container_id,
+                lane,
+                target.container_id,
                 &proj,
-                display_name,
-                icon,
+                target.display,
                 mutation_ctx,
                 known_keks,
             )?;
@@ -352,30 +323,32 @@ where
     let active_slot = derive_contacts_system_slot_v2(input.epoch1_user_encryption_secret_key)?;
     let existing =
         find_existing_contacts_container(storage, input.root_id, &v1_slot, Some(&active_slot))?;
+    let display = ContainerDisplayTarget {
+        display_name: CONTACTS_CONTAINER_NAME,
+        icon: Some(CONTACTS_CONTAINER_ICON),
+    };
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
     if let Some(existing_id) = existing {
-        if get_container(storage, &existing_id)?.is_some_and(|c| c.metadata_document_id.is_none()) {
+        if get_container(lane.storage, &existing_id)?
+            .is_some_and(|c| c.metadata_document_id.is_none())
+        {
             return Err(SeedError::InvalidSpec(format!(
                 "local seeded Contacts container {existing_id} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases"
             )));
         }
         let proj = current_container_projection(
-            storage,
-            sync_client,
-            held_citations,
+            lane.storage,
+            lane.client,
+            lane.held_citations,
             &mut input.container_projections,
             &existing_id,
             &input.mutation_ctx,
         )?;
         ensure_container_metadata_committed(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
+            &mut lane,
             &existing_id,
             proj.as_value(),
-            CONTACTS_CONTAINER_NAME,
-            Some(CONTACTS_CONTAINER_ICON),
+            display,
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
@@ -384,16 +357,13 @@ where
     let contacts_id =
         seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
     let proj = match create_or_fetch_named_container(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
+        &mut lane,
         input.root_projection.clone(),
-        &contacts_id,
-        Some(&active_slot),
-        CONTACTS_CONTAINER_NAME,
-        Some(CONTACTS_CONTAINER_ICON),
+        &NamedContainerTarget {
+            container_id: &contacts_id,
+            system_slot: Some(&active_slot),
+            display,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )? {

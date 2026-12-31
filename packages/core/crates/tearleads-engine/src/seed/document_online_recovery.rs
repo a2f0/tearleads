@@ -29,16 +29,15 @@ use crate::crdt::{
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_stale_heal::fetch_single_document_projection;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
-use crate::sync::projections_wire::HeldProjectionCitations;
 use tearleads_client::projectors::RawFieldValue;
 
 use super::SeedError;
 use super::container_metadata_pull::{
-    pull_and_apply_verified_doc_pages, reconstruct_loro_from_history,
+    DocPullTarget, pull_and_apply_verified_doc_pages, reconstruct_loro_from_history,
 };
 use super::container_metadata_retry::derive_effective_access_level;
 use super::documents::{PreparedAttachment, SeedDocument};
@@ -70,23 +69,31 @@ pub(super) struct RecoveredOnlineDocument {
     pub(super) linked_container_id: String,
 }
 
+/// Document identity and container placement for `409` recovery.
+pub(super) struct OnlineDocRecoveryTarget<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) fallback_container_id: &'a str,
+    pub(super) container_projection: Option<&'a Value>,
+    pub(super) organization_id: &'a str,
+}
+
+struct RecoveredDocMeta<'a> {
+    manifest_epoch: ManifestEpoch,
+    manifest_hash: &'a str,
+    effective_access_level: &'a str,
+    pulled_commit_lsn: Option<&'a str>,
+    linked_container_ids: &'a [&'a str],
+}
+
 /// Recovers a deterministic online document after `POST /documents` returned
 /// HTTP `409` (e.g. crash between server ack and local save, or fresh DB rerun):
 /// verifies the remote `DocumentWriterProjection`, pulls & verifies every remote
 /// update inside a savepoint, validates the founding update's author and fixture
 /// content (rolling back cleanly on mismatch), and persists local SQLite state.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn recover_409_online_document<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    local_id: &str,
-    document_id: &str,
-    fallback_container_id: &str,
-    container_projection: Option<&Value>,
-    organization_id: &str,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &OnlineDocRecoveryTarget<'_>,
     founding_check: &FoundingContentCheck<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
@@ -100,14 +107,14 @@ where
     R: RngPort + ?Sized,
 {
     let doc_projection = fetch_single_document_projection(
-        storage,
-        sync_client,
-        held_citations,
-        document_id,
+        lane.storage,
+        lane.client,
+        lane.held_citations,
+        target.document_id,
         mutation_ctx,
     )?;
     let (manifest_hash, linked_container_ids) =
-        extract_verified_doc_manifest_meta(&doc_projection, organization_id)?;
+        extract_verified_doc_manifest_meta(&doc_projection, target.organization_id)?;
     let manifest_epoch = ManifestEpoch::of_projection(&doc_projection)?;
     let effective_access = derive_doc_effective_access(
         &doc_projection,
@@ -115,17 +122,19 @@ where
         mutation_ctx.group_policies,
     );
 
-    run_seed_in_savepoint(storage, "seed_recover_409_doc", |tx| {
+    run_seed_in_savepoint(lane.storage, "seed_recover_409_doc", |tx| {
         let pulled = pull_and_apply_verified_doc_pages(
             tx,
-            sync_client,
-            crypto,
-            rng,
-            "documents",
-            local_id,
-            document_id,
-            container_projection,
-            &doc_projection,
+            lane.client,
+            lane.crypto,
+            lane.rng,
+            &DocPullTarget {
+                app_kind: "documents",
+                local_id: target.local_id,
+                document_id: target.document_id,
+                extra_container_projection: target.container_projection,
+                doc_projection: &doc_projection,
+            },
             mutation_ctx,
             known_keks,
         )?;
@@ -133,46 +142,45 @@ where
             != Some(mutation_ctx.author.signer_user_id.as_str())
         {
             return Err(SeedError::VerificationFailed(format!(
-                "existing remote document {document_id} was not founded by {}",
-                mutation_ctx.author.signer_user_id
+                "existing remote document {} was not founded by {}",
+                target.document_id, mutation_ctx.author.signer_user_id
             )));
         }
-        let founding_doc = reconstruct_founding_update(tx, local_id, document_id)?;
-        verify_founding_content(&founding_doc, document_id, founding_check)?;
+        let founding_doc = reconstruct_founding_update(tx, target.local_id, target.document_id)?;
+        verify_founding_content(&founding_doc, target.document_id, founding_check)?;
 
         let remote_doc = reconstruct_loro_from_history(
             tx,
             "documents",
-            local_id,
-            format!("recover-409:{local_id}").as_bytes(),
+            target.local_id,
+            format!("recover-409:{}", target.local_id).as_bytes(),
         )?;
         let version_vector = encode_version_vector(&remote_doc);
         let snapshot_b64 = encode_base64(&export_full_history_snapshot(&remote_doc)?);
         let primary_container = linked_container_ids
             .first()
-            .map_or(fallback_container_id, String::as_str)
+            .map_or(target.fallback_container_id, String::as_str)
             .to_owned();
         let link_refs: Vec<&str> = linked_container_ids.iter().map(String::as_str).collect();
 
         persist_recovered_document_rows(
             tx,
-            local_id,
-            document_id,
-            manifest_epoch,
-            &manifest_hash,
-            &effective_access,
-            pulled.commit_lsn.as_deref(),
+            target,
+            &remote_doc,
             &version_vector,
             &snapshot_b64,
-            &link_refs,
-            &primary_container,
-            organization_id,
-            &remote_doc,
+            &RecoveredDocMeta {
+                manifest_epoch,
+                manifest_hash: &manifest_hash,
+                effective_access_level: &effective_access,
+                pulled_commit_lsn: pulled.commit_lsn.as_deref(),
+                linked_container_ids: &link_refs,
+            },
             now_iso,
         )?;
 
         Ok(RecoveredOnlineDocument {
-            document_id: document_id.to_owned(),
+            document_id: target.document_id.to_owned(),
             manifest_hash,
             version_vector,
             linked_container_id: primary_container,
@@ -331,25 +339,22 @@ fn verify_founding_content(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
-    local_id: &str,
-    document_id: &str,
-    manifest_epoch: ManifestEpoch,
-    manifest_hash: &str,
-    effective_access_level: &str,
-    pulled_commit_lsn: Option<&str>,
+    target: &OnlineDocRecoveryTarget<'_>,
+    remote_doc: &LoroDoc,
     version_vector: &str,
     snapshot_b64: &str,
-    linked_container_ids: &[&str],
-    primary_container_id: &str,
-    organization_id: &str,
-    remote_doc: &LoroDoc,
+    meta: &RecoveredDocMeta<'_>,
     now_iso: &str,
 ) -> Result<(), SeedError> {
-    let existing_doc = get_document(tx, "documents", local_id)?;
-    let last_commit_lsn = pulled_commit_lsn.map(str::to_owned).or_else(|| {
+    let primary_container_id = meta
+        .linked_container_ids
+        .first()
+        .copied()
+        .unwrap_or(target.fallback_container_id);
+    let existing_doc = get_document(tx, "documents", target.local_id)?;
+    let last_commit_lsn = meta.pulled_commit_lsn.map(str::to_owned).or_else(|| {
         existing_doc
             .as_ref()
             .and_then(|d| d.last_commit_lsn.clone())
@@ -358,11 +363,11 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
         tx,
         &DocumentRecord {
             app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: Some(document_id.to_owned()),
-            access_epoch: manifest_epoch.get(),
-            access_state_hash: Some(manifest_hash.to_owned()),
-            effective_access_level: effective_access_level.to_owned(),
+            local_id: target.local_id.to_owned(),
+            document_id: Some(target.document_id.to_owned()),
+            access_epoch: meta.manifest_epoch.get(),
+            access_state_hash: Some(meta.manifest_hash.to_owned()),
+            effective_access_level: meta.effective_access_level.to_owned(),
             last_commit_lsn,
             pending_base_version: Some(version_vector.to_owned()),
             pull_continuation: None,
@@ -376,33 +381,34 @@ fn persist_recovered_document_rows<S: StoragePort + ?Sized>(
             updated_at: now_iso.to_owned(),
         },
     )?;
-    let prev_rev = get_history_checkpoint(tx, "documents", local_id)?.map(|c| c.revision);
+    let prev_rev = get_history_checkpoint(tx, "documents", target.local_id)?.map(|c| c.revision);
     let saved = save_history_checkpoint_cas(
         tx,
         &DocumentHistoryCheckpoint {
             app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
+            local_id: target.local_id.to_owned(),
             snapshot: snapshot_b64.to_owned(),
             end_version_vector: version_vector.to_owned(),
-            revision: format!("recovered-409-{document_id}"),
+            revision: format!("recovered-409-{}", target.document_id),
             updated_at: now_iso.to_owned(),
         },
         prev_rev.as_deref(),
     )?;
     if !saved {
         return Err(SeedError::Repo(RepoError::Conflict(format!(
-            "history checkpoint CAS conflict recovering 409 document {local_id}"
+            "history checkpoint CAS conflict recovering 409 document {}",
+            target.local_id
         ))));
     }
-    replace_document_container_links(tx, document_id, linked_container_ids, now_iso)?;
+    replace_document_container_links(tx, target.document_id, meta.linked_container_ids, now_iso)?;
     let _ = materialize_document_projections(
         tx,
         remote_doc,
         &DocumentMaterializationInput {
-            local_id,
-            document_id: Some(document_id),
+            local_id: target.local_id,
+            document_id: Some(target.document_id),
             container_id: Some(primary_container_id),
-            organization_id: Some(organization_id),
+            organization_id: Some(target.organization_id),
             icon: None,
             updated_at: now_iso,
         },

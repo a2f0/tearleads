@@ -128,63 +128,64 @@ fn extract_container_path_leaf(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct InitialSyncSeed<'a> {
+    document_id: &'a str,
+    updates: &'a [u8],
+    author: &'a ContainerMutationAuthor,
+    signed_at: &'a str,
+}
+
 fn build_initial_sync_payload<C, R>(
     crypto: &C,
     rng: &mut R,
     leaf: &ExtractedContainerLeaf<'_>,
-    document_id: &str,
-    document_dek: &[u8; 32],
-    manifest_hash: &str,
-    target_hash: &str,
-    updates: &[u8],
-    author: &ContainerMutationAuthor,
-    signed_at: &str,
+    signed: &SignedCreateArtifacts,
+    seed: &InitialSyncSeed<'_>,
 ) -> Result<Option<(String, Value)>, SeedError>
 where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    if updates.is_empty() {
+    if seed.updates.is_empty() {
         return Ok(None);
     }
-    let meta = get_import_blob_metadata(updates)?;
+    let meta = get_import_blob_metadata(seed.updates)?;
     let update_id = random_uuid_v4(rng)?;
     let encrypted = encrypt_document_loro_update(
         crypto,
         rng,
-        document_dek,
+        &signed.document_dek,
         &DocumentUpdateRecordMeta {
             organization_id: leaf.organization_id,
-            document_id,
+            document_id: seed.document_id,
             content_key_epoch: 1,
             update_id: &update_id,
             partial_start_vv: &meta.partial_start_version_vector,
             partial_end_vv: &meta.partial_end_version_vector,
             dependency_vv: &meta.dependency_version_vector,
         },
-        updates,
+        seed.updates,
     )?;
     let write_header = sign_write_header(
         rng,
         &WriteHeaderSignInput {
             organization_id: leaf.organization_id,
             object_kind: "document",
-            object_id: document_id,
-            access_manifest_hash: manifest_hash,
+            object_id: seed.document_id,
+            access_manifest_hash: &signed.manifest_hash,
             content_key_epoch: 1,
-            target_hash,
+            target_hash: &signed.target_hash,
             content_record_id: &update_id,
             nonce_domain_hash: &encrypted.nonce_domain_hash,
             metadata_hash: &encrypted.metadata_hash,
             ciphertext_hash: &encrypted.ciphertext_hash,
             dependency_manifest_hashes: &leaf.dep_hashes,
-            writer_user_id: &author.signer_user_id,
-            writer_device_id: &author.signer_device_id,
-            writer_public_key: &author.signer_public_key,
-            signed_at,
+            writer_user_id: &seed.author.signer_user_id,
+            writer_device_id: &seed.author.signer_device_id,
+            writer_public_key: &seed.author.signer_public_key,
+            signed_at: seed.signed_at,
         },
-        &author.signer_secret_key,
+        &seed.author.signer_secret_key,
     )?;
     let outgoing = DocumentOutgoingUpdateWire {
         id: update_id.clone(),
@@ -201,7 +202,8 @@ where
         Ok(Some((update_id, initial_sync)))
     } else {
         Err(SeedError::InvalidSpec(format!(
-            "seeded document {document_id} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})"
+            "seeded document {} initialSync payload ({serialized_len} bytes) exceeds MAX_DOCUMENT_SYNC_REQUEST_BYTES ({MAX_DOCUMENT_SYNC_REQUEST_BYTES})",
+            seed.document_id
         )))
     }
 }
@@ -384,13 +386,13 @@ where
         crypto,
         rng,
         &leaf,
-        document_id,
-        &signed.document_dek,
-        &signed.manifest_hash,
-        &signed.target_hash,
-        &built.updates,
-        author,
-        signed_at,
+        &signed,
+        &InitialSyncSeed {
+            document_id,
+            updates: &built.updates,
+            author,
+            signed_at,
+        },
     )? {
         if let Some(obj) = signed.request.as_object_mut() {
             obj.insert("initialSync".to_owned(), initial_sync);

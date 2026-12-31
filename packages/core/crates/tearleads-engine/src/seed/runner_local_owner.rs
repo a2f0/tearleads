@@ -33,7 +33,8 @@ use super::documents::{
     prepare_continuity_attachments, with_continuity_avatar,
 };
 use super::owner_merge::{
-    apply_owner_merge_to_loro_doc, eligible_owner_blob_slots, write_missing_owner_blobs,
+    OwnerMergeAuthor, apply_owner_merge_to_loro_doc, eligible_owner_blob_slots,
+    write_missing_owner_blobs,
 };
 use super::runner::{SeedContinuityLocalInput, SeedContinuityLocalReport};
 use super::runner_local_docs::seed_one_document_local;
@@ -228,10 +229,12 @@ where
             prepared,
             &detached_slots,
             seed_tag,
-            canonical_seed_id,
-            signing_private_key,
-            writer_user_id,
-            timestamp_iso,
+            &OwnerMergeAuthor {
+                local_id: canonical_seed_id,
+                signing_private_key,
+                writer_user_id,
+                timestamp_iso,
+            },
         )?;
         recon.doc.commit();
     }
