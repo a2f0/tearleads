@@ -8,12 +8,8 @@ import {
   localKeyringManifestScopeHash,
   type NativeBridgeManifestTransport,
 } from "./nativeBridgeManifestStore";
-import {
-  INITIAL_LEGACY_MANIFEST_BACKING_STATE,
-  transitionLegacyManifestBackingState,
-} from "./nativeBridgeManifestStoreState";
 import { createLocalKeyring } from "./service";
-import type { LocalKeyringManifestStore, LocalKeyringScope } from "./types";
+import type { LocalKeyringScope } from "./types";
 
 class InMemoryBridgeTransport implements NativeBridgeManifestTransport {
   readonly files = new Map<string, string>();
@@ -54,14 +50,11 @@ function createMapTransport(): {
   return { files: transport.files, transport };
 }
 
-async function seedLegacySession(
-  legacyStore: LocalKeyringManifestStore,
-  scope: LocalKeyringScope,
-) {
+async function createSampleSession(scope: LocalKeyringScope) {
   const keystore = createMemoryWrappingKeyKeystore();
   const session = await createLocalKeyring({
     keystore,
-    manifestStore: legacyStore,
+    manifestStore: createMemoryLocalKeyringManifestStore(),
   }).getOrCreateSession(scope);
   return { keystore, session };
 }
@@ -78,29 +71,28 @@ describe("nativeBridgeManifestStore", () => {
     expect(await localKeyringManifestScopeHash(scope)).toBe(hash);
   });
 
-  test("migrates a legacy manifest on load, prefers native on race, and enforces closed state", async () => {
+  test("roundtrips CRUD, atomic createManifestIfAbsent races, and closed enforcement", async () => {
     const { files, transport } = createMapTransport();
-    const legacy = createMemoryLocalKeyringManifestStore();
-    const scope = { namespace: "tearleads.migrate" };
-    const { keystore, session } = await seedLegacySession(legacy, scope);
+    const scope = { namespace: "tearleads.native" };
+    const { keystore, session } = await createSampleSession(scope);
 
     const store = createNativeBridgeLocalKeyringManifestStore({
-      createLegacyManifestStore: () => legacy,
       storeLabel: "Test native",
       transport,
     });
 
-    const loaded = await store.loadManifest(scope);
-    expect(loaded).toEqual(session.manifest);
+    expect(await store.loadManifest(scope)).toBeNull();
+    const first = await store.createManifestIfAbsent(session.manifest);
+    expect(first).toEqual({ created: true, manifest: session.manifest });
     expect(files.size).toBe(1);
-    expect(await legacy.loadManifest(scope)).toBeNull();
+    expect(await store.loadManifest(scope)).toEqual(session.manifest);
 
     const replacement = await createLocalKeyring({
       keystore,
       manifestStore: createMemoryLocalKeyringManifestStore(),
     }).getOrCreateSession(scope);
-    const created = await store.createManifestIfAbsent?.(replacement.manifest);
-    expect(created).toEqual({ created: false, manifest: session.manifest });
+    const raced = await store.createManifestIfAbsent(replacement.manifest);
+    expect(raced).toEqual({ created: false, manifest: session.manifest });
 
     await store.saveManifest(replacement.manifest);
     expect(await store.loadManifest(scope)).toEqual(replacement.manifest);
@@ -118,8 +110,7 @@ describe("nativeBridgeManifestStore", () => {
 
   test("rejects mismatched manifest scope and malformed transport responses", async () => {
     const { files, transport } = createMapTransport();
-    const legacy = createMemoryLocalKeyringManifestStore();
-    const { session: wrongSession } = await seedLegacySession(legacy, {
+    const { session: wrongSession } = await createSampleSession({
       namespace: "tearleads.other",
     });
     const scope = { namespace: "tearleads.expected" };
@@ -128,7 +119,6 @@ describe("nativeBridgeManifestStore", () => {
       JSON.stringify(wrongSession.manifest),
     );
     const store = createNativeBridgeLocalKeyringManifestStore({
-      createLegacyManifestStore: () => createMemoryLocalKeyringManifestStore(),
       storeLabel: "Test native",
       transport,
     });
@@ -154,55 +144,5 @@ describe("nativeBridgeManifestStore", () => {
       );
     }
     wrongSession.dispose();
-  });
-
-  test("propagates legacy delete errors without deleting the native manifest", async () => {
-    const { files, transport } = createMapTransport();
-    const scope = { namespace: "tearleads.delete-guard" };
-    const { session } = await seedLegacySession(
-      createMemoryLocalKeyringManifestStore(),
-      scope,
-    );
-    files.set(
-      await localKeyringManifestScopeHash(scope),
-      JSON.stringify(session.manifest),
-    );
-    const failingLegacy: LocalKeyringManifestStore = {
-      async createManifestIfAbsent() {
-        throw new Error("unused");
-      },
-      async deleteManifest() {
-        throw new Error("legacy delete failed");
-      },
-      async loadManifest() {
-        return null;
-      },
-      async saveManifest() {},
-    };
-    const store = createNativeBridgeLocalKeyringManifestStore({
-      createLegacyManifestStore: () => failingLegacy,
-      transport,
-    });
-
-    await expect(store.deleteManifest(scope)).rejects.toThrow(
-      "legacy delete failed",
-    );
-    expect(files.size).toBe(1);
-    session.dispose();
-  });
-
-  test("transitionLegacyManifestBackingState closes late opens once closed", () => {
-    const legacy = createMemoryLocalKeyringManifestStore();
-    const closed = transitionLegacyManifestBackingState(
-      INITIAL_LEGACY_MANIFEST_BACKING_STATE,
-      { type: "close" },
-    );
-    expect(closed.state).toEqual({ status: "closed" });
-    const lateOpen = transitionLegacyManifestBackingState(closed.state, {
-      store: legacy,
-      type: "open",
-    });
-    expect(lateOpen.state).toEqual({ status: "closed" });
-    expect(lateOpen.closeStore).toBe(legacy);
   });
 });

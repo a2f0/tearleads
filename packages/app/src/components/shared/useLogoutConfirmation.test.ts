@@ -1,8 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  blobThumbnailNamespace,
-  createDomainScope,
-} from "@tearleads/client-sdk";
+import { createDomainScope } from "@tearleads/client-sdk";
 import { act, renderHook } from "@testing-library/react";
 import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
 import { useOptionalPurchases } from "../../providers/purchases/PurchasesProvider";
@@ -246,11 +243,8 @@ test("wiping local data removes the identity's attachments and thumbnails", asyn
       },
       signingFingerprint: loggedOut,
     });
-    expect(opfs.blobs).toEqual(new Set([other, blobThumbnailNamespace(other)]));
-    expect(opfs.removals).toEqual([
-      `blobs/${loggedOut}`,
-      `blobs/${blobThumbnailNamespace(loggedOut)}`,
-    ]);
+    expect(opfs.blobs).toEqual(new Set([other]));
+    expect(opfs.removals).toEqual([`blobs/${loggedOut}`]);
   } finally {
     opfs.restore();
   }

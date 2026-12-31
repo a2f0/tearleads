@@ -111,8 +111,8 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 521,
-      "bytes": 16414
+      "lines": 518,
+      "bytes": 16324
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 568,

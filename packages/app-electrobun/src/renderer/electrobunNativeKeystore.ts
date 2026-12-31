@@ -2,7 +2,6 @@ import {
   createIndexedDbWrappingKeyKeystore,
   createNativeBridgeWrappingKeyKeystore,
   type NativeBridgeKeystoreTransport,
-  type WrappedLocalSecretEnvelope,
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
 import type { AppHostConfigOptions } from "app/host/AppHostConfig";
@@ -20,16 +19,9 @@ const ELECTROBUN_HEADLESS_CRYPTO_KEY_PROVIDER =
   "electrobun-indexeddb-cryptokey";
 const ELECTROBUN_HEADLESS_CRYPTO_KEY_DATABASE =
   "tearleads-local-keyring-cryptokey";
-const LEGACY_BROWSER_INDEXED_DB_PROVIDER = "browser-indexeddb";
-
-export interface ElectrobunNativeKeystoreOptions {
-  /** Override IndexedDB factory used only during lazy legacy manifest migration. */
-  readonly legacyIndexedDB?: IDBFactory | undefined;
-}
 
 export interface ElectrobunHeadlessKeystoreOptions {
   readonly indexedDB?: IDBFactory | undefined;
-  readonly legacyIndexedDB?: IDBFactory | undefined;
 }
 
 function readRequiredString(
@@ -122,22 +114,12 @@ function createElectrobunKeystoreTransport(
  * Renderer-side `WrappingKeyKeystore` backed by the Electrobun Bun main process
  * OS Keychain / Credential Manager / Secret Service bridge. Raw wrapping-key
  * bytes stay strictly inside the Bun/Rust host process and never cross into the
- * WebView. Pre-existing `browser-indexeddb` raw-bytes manifests are unwrapped
- * lazily on first open and transparently re-wrapped onto the OS keychain.
+ * WebView.
  */
 export function createElectrobunNativeKeystore(
   bridge: ElectrobunNativeBridgeClient,
-  options?: ElectrobunNativeKeystoreOptions,
 ): WrappingKeyKeystore {
   return createNativeBridgeWrappingKeyKeystore({
-    legacyKeystore: {
-      create: () =>
-        createIndexedDbWrappingKeyKeystore({
-          indexedDB: options?.legacyIndexedDB,
-          keyMaterialStorage: "raw-bytes",
-        }),
-      provider: LEGACY_BROWSER_INDEXED_DB_PROVIDER,
-    },
     provider: ELECTROBUN_OS_KEYCHAIN_PROVIDER,
     transport: createElectrobunKeystoreTransport(bridge),
   });
@@ -145,57 +127,17 @@ export function createElectrobunNativeKeystore(
 
 /**
  * Headless Linux fallback keystore when D-Bus Secret Service is unavailable.
- * Stores fresh wrapping keys as non-extractable `CryptoKey`s in Chromium CEF
- * IndexedDB while lazily unwrapping and upgrading any pre-existing `raw-bytes`
- * `browser-indexeddb` manifests (plain or PIN-locked) from earlier Electrobun
- * builds.
+ * Stores wrapping keys as non-extractable `CryptoKey`s in Chromium CEF
+ * IndexedDB.
  */
 export function createElectrobunHeadlessCryptoKeyKeystore(
   options?: ElectrobunHeadlessKeystoreOptions,
 ): WrappingKeyKeystore {
-  const primary = createIndexedDbWrappingKeyKeystore({
+  return createIndexedDbWrappingKeyKeystore({
     databaseName: ELECTROBUN_HEADLESS_CRYPTO_KEY_DATABASE,
     indexedDB: options?.indexedDB,
-    keyMaterialStorage: "crypto-key",
     provider: ELECTROBUN_HEADLESS_CRYPTO_KEY_PROVIDER,
   });
-  let legacyInstance: WrappingKeyKeystore | null = null;
-  const getLegacy = (): WrappingKeyKeystore => {
-    if (!legacyInstance) {
-      legacyInstance = createIndexedDbWrappingKeyKeystore({
-        indexedDB: options?.legacyIndexedDB ?? options?.indexedDB,
-        keyMaterialStorage: "raw-bytes",
-      });
-    }
-    return legacyInstance;
-  };
-  const isLegacyEnvelope = (envelope: WrappedLocalSecretEnvelope): boolean =>
-    envelope.provider === LEGACY_BROWSER_INDEXED_DB_PROVIDER;
-
-  return {
-    provider: ELECTROBUN_HEADLESS_CRYPTO_KEY_PROVIDER,
-    close() {
-      primary.close?.();
-      const legacy = legacyInstance;
-      legacyInstance = null;
-      legacy?.close?.();
-    },
-    async cleanupMigratedWrappingKey(scope, envelope) {
-      if (isLegacyEnvelope(envelope)) {
-        await getLegacy().deleteWrappingKey(scope);
-      }
-    },
-    deleteWrappingKey: (scope) => primary.deleteWrappingKey(scope),
-    getOrCreateWrappingKey: (scope) => primary.getOrCreateWrappingKey(scope),
-    needsRewrap: isLegacyEnvelope,
-    unwrapSecret(input) {
-      if (isLegacyEnvelope(input.envelope)) {
-        return getLegacy().unwrapSecret(input);
-      }
-      return primary.unwrapSecret(input);
-    },
-    wrapSecret: (input) => primary.wrapSecret(input),
-  };
 }
 
 /**
@@ -203,9 +145,7 @@ export function createElectrobunHeadlessCryptoKeyKeystore(
  * - OS keystore enabled (macOS, Windows, desktop Linux): wraps in the Bun main
  *   process via OS Keychain / Credential Manager / Secret Service and persists
  *   manifests in native desktop app-data storage
- *   (`Utils.paths.userData/native-keyring/`) via the Bun bridge, lazily
- *   migrating and cleaning up pre-upgrade `raw-bytes` keys and WebView
- *   IndexedDB manifests.
+ *   (`Utils.paths.userData/native-keyring/`) via the Bun bridge.
  * - Headless Linux without D-Bus Secret Service: wraps with non-extractable
  *   `CryptoKey`s in Chromium CEF IndexedDB and keeps manifests in IndexedDB
  *   beside those keys so clearing or evicting the WebView origin resets both

@@ -68,7 +68,6 @@ export {
   createRevenueCatPurchases,
   createUnavailableDirectCheckout,
   createUnavailablePurchases,
-  createWebViewLocalKeyring,
   Database,
   type DatabaseSnapshot,
   type DatabaseStatus,
@@ -262,7 +261,6 @@ export {
   WRAPPED_LOCAL_SECRET_FORMAT,
   type WrappedLocalSecretEnvelope,
   type WrappingKeyKeystore,
-  type WrappingKeyMaterialStorage,
 } from "./client";
 export {
   BACKUP_HEADER_SIZE,
@@ -297,7 +295,6 @@ export {
   type BlobThumbnailRenderer,
   type BlobThumbnailRenderRequest,
   type BlobThumbnailSize,
-  blobThumbnailNamespace,
   blobThumbnailSourceType,
   isBlobThumbnailSourceType,
   type RenderedBlobThumbnails,

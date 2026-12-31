@@ -9,7 +9,6 @@ export type { BrowserLocalKeyringOptions } from "./browser";
 export {
   createBrowserLocalKeyring,
   createBrowserLocalKeyringManifestStore,
-  createWebViewLocalKeyring,
   resolveBrowserLocalKeyringManifestStore,
 } from "./browser";
 export {
@@ -69,7 +68,6 @@ export type {
   WrappedLocalSecretEnvelope,
   WrappingKeyHandle,
   WrappingKeyKeystore,
-  WrappingKeyMaterialStorage,
 } from "./types";
 export {
   LOCAL_KEYRING_MANIFEST_FORMAT,

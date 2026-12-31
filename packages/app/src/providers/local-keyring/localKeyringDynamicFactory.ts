@@ -97,7 +97,7 @@ export function useDynamicLocalKeyringFactory(input: {
   readonly lockState: LockState;
   readonly unlockedPinCode: string | null;
 }): LocalKeyringFactory {
-  // Memoized so the shell's keystore / key-material config is baked in once.
+  // Memoized so the shell's keystore config is baked in once.
   // The cached keyring's identity compares this by reference, so minting a
   // fresh closure per render would drop the cached keyring on every render.
   const browserCreateLocalKeyring = useMemo(
@@ -108,13 +108,11 @@ export function useDynamicLocalKeyringFactory(input: {
           input.environment.hostCreateLocalKeyringManifestStore,
         createWrappingKeyKeystore:
           input.environment.hostCreateWrappingKeyKeystore,
-        keyMaterialStorage: input.environment.keyMaterialStorage,
       }),
     [
       input.createBrowserLocalKeyring,
       input.environment.hostCreateLocalKeyringManifestStore,
       input.environment.hostCreateWrappingKeyKeystore,
-      input.environment.keyMaterialStorage,
     ],
   );
   const stateRef = useRef<DynamicKeyringState>({
