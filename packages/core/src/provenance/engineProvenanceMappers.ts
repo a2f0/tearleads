@@ -1,7 +1,7 @@
 import type {
   EngineDocumentAttributionAuthorityKind,
   EngineDocumentVerifiedAttributionSpan,
-} from "../engineSessionTypes";
+} from "../engine/engineSessionTypes";
 import { ErrorCode } from "../generated/tearleads/core/v1/rpc_pb";
 import type {
   BlobVerifiedAttributionEvent,

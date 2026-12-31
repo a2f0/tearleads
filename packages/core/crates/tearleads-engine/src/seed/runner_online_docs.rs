@@ -14,15 +14,11 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::encode_base64;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
-use crate::sync::document_write::{
-    DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server,
-};
 
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
 use super::document_builder::{
-    BuiltSeedDocument, SeedDocumentBuildInput, build_seeded_document_create_plan,
-    build_seeded_loro_document,
+    BuiltSeedDocument, SeedDocumentBuildInput, build_seeded_loro_document,
 };
 use super::document_online_recovery::{
     FoundingContentCheck, OnlineDocRecoveryTarget, recover_409_online_document,
@@ -32,6 +28,9 @@ use super::documents::{
     prepare_continuity_attachments, with_continuity_avatar,
 };
 use super::held_containers::current_container_projection;
+use super::resilience::{
+    SeededDocCreateOutcome, SeededDocCreateTarget, create_seeded_document_with_recovery,
+};
 use super::runner_online::{OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineReport};
 use super::runner_online_attachments::{
     SeedAttachmentDocTarget, resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
@@ -42,7 +41,6 @@ use super::spec::SeedAssetSource;
 struct PreparedOnlineDoc<'a> {
     local_id: &'a str,
     container_id: &'a str,
-    container_proj: &'a Value,
     doc_with_avatar: &'a SeedDocument,
     seed_tag: &'a str,
     prepared: &'a [PreparedAttachment],
@@ -125,39 +123,21 @@ where
         runtime_peer_seed: None,
         strict_validation: true,
     })?;
-    let container_proj = current_container_projection(
-        ctx.exec.lane.storage,
-        ctx.exec.lane.client,
-        ctx.exec.lane.held_citations,
-        &mut ctx.exec.input.container_projections,
-        container_id,
-        &ctx.exec.input.mutation_ctx,
-    )?;
-    let plan = build_seeded_document_create_plan(
-        ctx.exec.lane.crypto,
-        ctx.exec.lane.rng,
-        container_proj.as_value(),
-        &document_id,
-        &built,
-        ctx.exec.input.mutation_ctx.author,
-        ctx.exec.timestamp_iso,
-    )?;
     let doc = PreparedOnlineDoc {
         local_id,
         container_id,
-        container_proj: container_proj.as_value(),
         doc_with_avatar: &doc_with_avatar,
         seed_tag: &seed_tag,
         prepared: &prepared,
     };
-    submit_and_persist_online_document(&mut ctx.exec, &doc, &built, &plan, report)
+    submit_and_persist_online_document(&mut ctx.exec, &document_id, &doc, &built, report)
 }
 
 fn submit_and_persist_online_document<S, B, H, C, R, K>(
     exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    document_id: &str,
     doc: &PreparedOnlineDoc<'_>,
     built: &BuiltSeedDocument,
-    plan: &super::document_builder::SeededDocumentCreatePlan,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
 where
@@ -168,30 +148,51 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let create_res = create_document_on_server(
+    let initial_proj = current_container_projection(
         exec.lane.storage,
         exec.lane.client,
-        &plan.request,
-        &DocumentCreatePlanExpectation {
-            expected_document_id: &plan.document_id,
-            expected_content_key_epoch: 1,
-            expected_bundle_digest: &plan.bundle_digest,
-            expected_event_hash: &plan.event_hash,
-            expected_manifest_hash: &plan.manifest_hash,
-            expected_target_hash: &plan.target_hash,
-            expected_seed_update_id: plan.seed_update_id.as_deref(),
-        },
-        Some(("documents", doc.local_id, &built.version_vector)),
-    );
-    match create_res {
-        Ok(ack) => {
+        exec.lane.held_citations,
+        &mut exec.input.container_projections,
+        doc.container_id,
+        &exec.input.mutation_ctx,
+    )?
+    .into_value();
+    let target = SeededDocCreateTarget {
+        local_id: doc.local_id,
+        document_id,
+        built,
+        timestamp_iso: exec.timestamp_iso,
+    };
+    let outcome = create_seeded_document_with_recovery(
+        &mut exec.lane,
+        doc.container_id,
+        initial_proj,
+        &target,
+        &exec.input.mutation_ctx,
+        &mut exec.input.known_keks,
+    )?;
+    let container_projection = outcome.container_projection().clone();
+    let _ = exec
+        .input
+        .container_projections
+        .insert(doc.container_id.to_owned(), container_projection.clone());
+    if doc.container_id == exec.input.root_id {
+        exec.input.root_projection = container_projection.clone();
+    }
+    match outcome {
+        SeededDocCreateOutcome::Created { ack, .. } => {
             persist_online_seeded_document(
                 exec.lane.storage,
-                doc.local_id,
-                &ack,
-                doc.container_id,
-                exec.input.organization_id,
                 built,
+                &PersistOnlineSeedDoc {
+                    local_id: doc.local_id,
+                    document_id: &ack.id,
+                    manifest_hash: &ack.manifest_hash,
+                    seed_commit_lsn: ack.seed_commit_lsn.as_deref(),
+                    container_id: Some(doc.container_id),
+                    organization_id: exec.input.organization_id,
+                    revision_prefix: "online-seed",
+                },
                 exec.timestamp_iso,
             )?;
             report.documents_created += 1;
@@ -211,29 +212,29 @@ where
             }
             Ok(())
         }
-        Err(SyncError::HttpStatus(http)) if http.status == 409 => {
-            handle_409_recovered_doc(exec, &plan.document_id, doc, report)
+        SeededDocCreateOutcome::AlreadyExists { .. } => {
+            handle_409_recovered_doc(exec, document_id, &container_projection, doc, report)
         }
-        Err(SyncError::HttpStatus(http)) if http.status == 410 => {
+        SeededDocCreateOutcome::Purged { .. } => {
             verify_and_pin_purged_online_document(
                 exec.lane.storage,
                 exec.lane.client,
-                &plan.document_id,
+                document_id,
                 exec.input.organization_id,
-                doc.container_proj,
+                &container_projection,
                 &exec.input.mutation_ctx,
                 exec.timestamp_iso,
             )?;
             report.documents_skipped_purged += 1;
             Ok(())
         }
-        Err(err) => Err(SeedError::Sync(err)),
     }
 }
 
 fn handle_409_recovered_doc<S, B, H, C, R, K>(
     exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
     document_id: &str,
+    container_projection: &Value,
     doc: &PreparedOnlineDoc<'_>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<(), SeedError>
@@ -260,7 +261,7 @@ where
             local_id: doc.local_id,
             document_id,
             fallback_container_id: doc.container_id,
-            container_projection: Some(doc.container_proj),
+            container_projection: Some(container_projection),
             organization_id: exec.input.organization_id,
         },
         &founding_check,
@@ -275,7 +276,7 @@ where
                 exec.lane.client,
                 document_id,
                 exec.input.organization_id,
-                doc.container_proj,
+                container_projection,
                 &exec.input.mutation_ctx,
                 exec.timestamp_iso,
             )?;
@@ -302,28 +303,34 @@ where
     Ok(())
 }
 
-fn persist_online_seeded_document<S: StoragePort + ?Sized>(
+pub(super) struct PersistOnlineSeedDoc<'a> {
+    pub(super) local_id: &'a str,
+    pub(super) document_id: &'a str,
+    pub(super) manifest_hash: &'a str,
+    pub(super) seed_commit_lsn: Option<&'a str>,
+    pub(super) container_id: Option<&'a str>,
+    pub(super) organization_id: &'a str,
+    pub(super) revision_prefix: &'a str,
+}
+
+pub(super) fn persist_online_seeded_document<S: StoragePort + ?Sized>(
     storage: &mut S,
-    local_id: &str,
-    ack: &DocumentCreateAck,
-    container_id: &str,
-    organization_id: &str,
     built: &BuiltSeedDocument,
+    doc: &PersistOnlineSeedDoc<'_>,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
-    let document_id = ack.id.as_str();
     let snapshot_b64 = encode_base64(&built.snapshot);
     run_in_savepoint(storage, "seed_persist_online_doc", |tx| {
         upsert_document(
             tx,
             &DocumentRecord {
                 app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                document_id: Some(document_id.to_owned()),
+                local_id: doc.local_id.to_owned(),
+                document_id: Some(doc.document_id.to_owned()),
                 access_epoch: 1,
-                access_state_hash: Some(ack.manifest_hash.clone()),
+                access_state_hash: Some(doc.manifest_hash.to_owned()),
                 effective_access_level: "admin".to_owned(),
-                last_commit_lsn: ack.seed_commit_lsn.clone(),
+                last_commit_lsn: doc.seed_commit_lsn.map(str::to_owned),
                 pending_base_version: Some(built.version_vector.clone()),
                 pull_continuation: None,
                 peer_salt: None,
@@ -340,28 +347,31 @@ fn persist_online_seeded_document<S: StoragePort + ?Sized>(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
+                local_id: doc.local_id.to_owned(),
                 snapshot: snapshot_b64,
                 end_version_vector: built.version_vector.clone(),
-                revision: format!("online-seed-{document_id}"),
+                revision: format!("{}-{}", doc.revision_prefix, doc.document_id),
                 updated_at: timestamp_iso.to_owned(),
             },
             None,
         )?;
         if !saved {
             return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict persisting online seeded document {local_id}"
+                "history checkpoint CAS conflict persisting online seeded document {}",
+                doc.local_id
             )));
         }
-        replace_document_container_links(tx, document_id, &[container_id], timestamp_iso)?;
+        if let Some(cid) = doc.container_id {
+            replace_document_container_links(tx, doc.document_id, &[cid], timestamp_iso)?;
+        }
         let _ = materialize_document_projections(
             tx,
             &built.doc,
             &DocumentMaterializationInput {
-                local_id,
-                document_id: Some(document_id),
-                container_id: Some(container_id),
-                organization_id: Some(organization_id),
+                local_id: doc.local_id,
+                document_id: Some(doc.document_id),
+                container_id: doc.container_id,
+                organization_id: Some(doc.organization_id),
                 icon: None,
                 updated_at: timestamp_iso,
             },

@@ -9,7 +9,7 @@ import {
   LockIcon,
   LockOpenIcon,
 } from "../../../components/icons/themedIcons";
-import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../../identity/onboarding/useAccountBootstrapProgress";
 import { MINI_APP_MENU_ITEMS } from "../../../mini-apps/catalog";
 import { useVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/useVisibleMiniAppItems";
 import { useAppNavigationState } from "../../../navigation/AppNavigationProvider";

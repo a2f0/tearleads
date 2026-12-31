@@ -1,0 +1,407 @@
+import { describe, expect, test } from "bun:test";
+import type {
+  EngineRemoteGroupCommitChange,
+  EngineRemoteOrgWorkflowInput,
+} from "../engine/engineRemoteOrgWorkflowTypes";
+import { IdentityPinProvenance } from "../generated/tearleads/engine/v1/org_pb";
+import { RemoteOrgWorkflowOperation } from "../generated/tearleads/engine/v1/remote_types_pb";
+import {
+  assertRemoteRoundTrips,
+  CONTAINER_ID,
+  DSA_KEYS,
+  type ExpectedRemoteOutcome,
+  GROUP_COMMIT,
+  GROUP_ID,
+  HEX64_A,
+  KEM_PUB_B64,
+  ORG_ID,
+  openAuthedRemoteHost,
+  SIG_PUB_B64,
+  SIGNER,
+  USER_ID,
+} from "./engineProtoRemoteContainerOrg.testUtils";
+import { buildRemoteOrgWorkflowRequest } from "./engineProtoRemoteOrgMappers";
+
+const OTHER_USER_ID = "66666666-6666-4666-8666-666666666666";
+
+const GROUP_CHANGES: ReadonlyArray<EngineRemoteGroupCommitChange> = [
+  { name: "Family", operation: "createGroup" },
+  { operation: "deleteGroup" },
+  {
+    chosenGroupName: "Family",
+    operation: "addUserToGroup",
+    userId: OTHER_USER_ID,
+  },
+  {
+    chosenGroupName: "Family",
+    operation: "removeUserFromGroup",
+    userId: OTHER_USER_ID,
+  },
+  {
+    accessLevel: "write",
+    chosenGroupName: "Family",
+    containerId: CONTAINER_ID,
+    operation: "setGrant",
+  },
+  { containerId: CONTAINER_ID, operation: "revokeGrant" },
+];
+
+const HISTORY_PAGE: EngineRemoteOrgWorkflowInput = {
+  operation: "loadPolicyHistoryPage",
+  organizationId: ORG_ID,
+  pinnedStateHash: HEX64_A,
+  principalId: GROUP_ID,
+  principalType: "group",
+};
+
+/** Every read of a group asks first what the organization says of it. */
+const ORGANIZATION_READ = {
+  kind: "http",
+  method: "GET",
+  path: `/principals/organization/${ORG_ID}/policy`,
+} as const;
+
+describe("Typed Protobuf RemoteOrgWorkflow mapper and round-trips", () => {
+  test("preserves security-bearing fields across org operations", () => {
+    const profileClear = buildRemoteOrgWorkflowRequest({
+      operation: "updateOrgProfile",
+      organizationId: ORG_ID,
+      profileDocumentId: null,
+    });
+    expect(profileClear.request.operation).toBe(
+      RemoteOrgWorkflowOperation.UPDATE_ORG_PROFILE,
+    );
+    expect(profileClear.request.clearProfileDocumentId).toBe(true);
+    expect(profileClear.request.profileDocumentId).toBeUndefined();
+
+    const finalize = buildRemoteOrgWorkflowRequest({
+      finalizeReplacement: true,
+      operation: "createOrganization",
+      replacementSignerPublicKeyBase64: SIG_PUB_B64,
+      replacesOrganizationId: ORG_ID,
+      userId: USER_ID,
+    });
+    expect(finalize.request.finalizeReplacement).toBe(true);
+    expect(finalize.request.replacesOrganizationId).toBe(ORG_ID);
+    expect(finalize.request.replacementSignerPublicKey).toEqual(
+      DSA_KEYS.publicKey,
+    );
+
+    const verifiedUser = buildRemoteOrgWorkflowRequest({
+      expectedBundleFingerprint: HEX64_A,
+      operation: "importVerifiedUser",
+      organizationId: ORG_ID,
+      pinOnly: true,
+      provenance: "self",
+      useCachedPin: true,
+      userId: USER_ID,
+    });
+    expect(verifiedUser.request.organizationId).toBe(ORG_ID);
+    expect(verifiedUser.request.provenance).toBe(IdentityPinProvenance.SELF);
+    expect(verifiedUser.request.useCachedPin).toBe(true);
+    expect(verifiedUser.request.pinOnly).toBe(true);
+  });
+
+  test("a history page names its cursor", () => {
+    const { request } = buildRemoteOrgWorkflowRequest({
+      ...HISTORY_PAGE,
+      beforeVersion: 40,
+    });
+    expect(request).toMatchObject({
+      beforeVersion: 40n,
+      operation: RemoteOrgWorkflowOperation.LOAD_POLICY_HISTORY_PAGE,
+      pinnedStateHash: HEX64_A,
+      principalId: GROUP_ID,
+    });
+  });
+
+  test("a group commit carries the change and its author, and no key but the author's", () => {
+    const { request, secrets } = buildRemoteOrgWorkflowRequest({
+      ...GROUP_COMMIT,
+      chosenGroupName: "Engineering",
+      operation: "addUserToGroup",
+      userId: OTHER_USER_ID,
+    });
+    expect(request.operation).toBe(
+      RemoteOrgWorkflowOperation.ADD_USER_TO_GROUP,
+    );
+    expect(request.groupCommit).toMatchObject({
+      author: { organizationId: ORG_ID, signerUserId: USER_ID },
+      groupId: GROUP_ID,
+      readModelCursor: "cur-1",
+      scope: { organizationId: ORG_ID, userId: USER_ID },
+      userId: OTHER_USER_ID,
+    });
+    // The signing key is wiped once encoded.
+    expect(secrets).toHaveLength(1);
+  });
+
+  test("each group commit sends only the fields its change names", () => {
+    const changeFields = [
+      "accessLevel",
+      "chosenGroupName",
+      "containerId",
+      "identityBundleFingerprint",
+      "metadataProjectionJson",
+      "name",
+      "userId",
+    ];
+    for (const change of GROUP_CHANGES) {
+      const { request } = buildRemoteOrgWorkflowRequest({
+        ...GROUP_COMMIT,
+        ...change,
+      });
+      const { operation: _, ...fields } = change;
+      const sent = Object.entries(request.groupCommit ?? {}).filter(([field]) =>
+        changeFields.includes(field),
+      );
+      expect(Object.fromEntries(sent)).toEqual(fields);
+    }
+  });
+
+  test("all 22 RemoteOrgWorkflow operations + finalize/leave emit expected outcomes", () => {
+    const host = openAuthedRemoteHost();
+    try {
+      const cases: ReadonlyArray<
+        readonly [EngineRemoteOrgWorkflowInput, ExpectedRemoteOutcome]
+      > = [
+        [
+          {
+            operation: "syncReadModel",
+            organizationId: ORG_ID,
+            requesterUserId: USER_ID,
+          },
+          {
+            kind: "http",
+            method: "GET",
+            path: `/organizations/${ORG_ID}/read-model`,
+          },
+        ],
+        [
+          {
+            operation: "syncDataUsage",
+            organizationId: ORG_ID,
+            requesterUserId: USER_ID,
+          },
+          {
+            kind: "http",
+            method: "GET",
+            path: `/organizations/${ORG_ID}/data-usage`,
+          },
+        ],
+        [
+          {
+            cursor: "c-1",
+            limit: 10,
+            operation: "listPendingBlobDeletions",
+            organizationId: ORG_ID,
+          },
+          {
+            kind: "http",
+            method: "GET",
+            path: `/organizations/${ORG_ID}/blobs/pending-deletion?cursor=c-1&limit=10`,
+          },
+        ],
+        [
+          {
+            cursor: "m1-cur",
+            limit: 15,
+            operation: "listAccessiblePendingBlobDeletions",
+            organizationId: ORG_ID,
+          },
+          {
+            kind: "http",
+            method: "GET",
+            path: `/organizations/${ORG_ID}/blobs/pending-deletion/accessible?cursor=m1-cur&limit=15`,
+          },
+        ],
+        [
+          {
+            operation: "policyJournalRecover",
+            scope: GROUP_COMMIT.scope,
+            signingPublicKeyBase64: SIG_PUB_B64,
+          },
+          { kind: "local", ok: true },
+        ],
+        [
+          {
+            finalizeReplacement: true,
+            operation: "createOrganization",
+            replacesOrganizationId: ORG_ID,
+            userId: USER_ID,
+          },
+          {
+            errorIncludes: "organization replacement attempt is unavailable",
+            kind: "local",
+            ok: false,
+          },
+        ],
+        [
+          {
+            operation: "provisionOrganization",
+            organizationProfileName: "Acme",
+            userId: USER_ID,
+          },
+          {
+            errorIncludes: "enrolled user device encryption key",
+            kind: "local",
+            ok: false,
+          },
+        ],
+        [
+          {
+            operation: "leaveOrganization",
+            organizationId: ORG_ID,
+            withdraw: true,
+          },
+          {
+            kind: "http",
+            method: "DELETE",
+            path: `/organization-memberships/${ORG_ID}/leave-request`,
+          },
+        ],
+        [
+          {
+            operation: "leaveOrganization",
+            organizationId: ORG_ID,
+            signer: SIGNER,
+          },
+          // This engine knows no policy of the organization and none of its
+          // folders, so it says that it is not ready, and asks for nothing.
+          { kind: "local", ok: true },
+        ],
+        [
+          {
+            actor: { kind: "enrolledDevice" },
+            operation: "leaveOrganization",
+            organizationId: ORG_ID,
+            userId: USER_ID,
+          },
+          {
+            // This engine has no enrolled device, and nothing else signs for it.
+            errorIncludes: "enrolled",
+            kind: "local",
+            ok: false,
+          },
+        ],
+        [
+          { operation: "listUserOrganizations" },
+          { kind: "http", method: "GET", path: "/organization-memberships" },
+        ],
+        [
+          {
+            operation: "updateOrganizationMembership",
+            organizationId: ORG_ID,
+            syncPaused: true,
+          },
+          {
+            bodyMatch: { syncPaused: true },
+            kind: "http",
+            method: "PUT",
+            path: `/organization-memberships/${ORG_ID}`,
+          },
+        ],
+        ...GROUP_CHANGES.map(
+          (change) =>
+            [{ ...GROUP_COMMIT, ...change }, ORGANIZATION_READ] as const,
+        ),
+        [
+          {
+            operation: "updateOrgProfile",
+            organizationId: ORG_ID,
+            profileDocumentId: null,
+          },
+          {
+            bodyMatch: { profileDocumentId: null },
+            kind: "http",
+            method: "PUT",
+            path: `/organizations/${ORG_ID}/profile`,
+          },
+        ],
+        [
+          {
+            operation: "updateRosterEntry",
+            organizationId: ORG_ID,
+            profileDocumentId: CONTAINER_ID,
+            userId: USER_ID,
+          },
+          {
+            bodyMatch: { profileDocumentId: CONTAINER_ID },
+            kind: "http",
+            method: "PUT",
+            path: `/organizations/${ORG_ID}/roster/${USER_ID}`,
+          },
+        ],
+        [
+          {
+            operation: "setRosterTwoFactorRequired",
+            organizationId: ORG_ID,
+            required: true,
+            userId: USER_ID,
+          },
+          {
+            bodyMatch: { required: true },
+            kind: "http",
+            method: "PUT",
+            path: `/organizations/${ORG_ID}/roster/${USER_ID}/two-factor`,
+          },
+        ],
+        [{ ...HISTORY_PAGE, beforeVersion: 40 }, ORGANIZATION_READ],
+        // No signed policy names this person, so the server is not asked.
+        [
+          {
+            operation: "importVerifiedUser",
+            organizationId: ORG_ID,
+            provenance: "observed",
+            userId: OTHER_USER_ID,
+          },
+          { kind: "local", ok: true },
+        ],
+        [
+          {
+            expectedBundleFingerprint: HEX64_A,
+            operation: "importVerifiedUser",
+            provenance: "link",
+            userId: USER_ID,
+          },
+          {
+            kind: "http",
+            method: "GET",
+            path: `/auth/user-identity/${USER_ID}`,
+          },
+        ],
+        [
+          {
+            operation: "flushPersonalOrgRotation",
+            organizationId: ORG_ID,
+            rootRecoveryPublicKeyBase64: KEM_PUB_B64,
+            rootSigningPublicKeyBase64: SIG_PUB_B64,
+            userId: USER_ID,
+          },
+          {
+            errorIncludes: "this device is not enrolled",
+            kind: "local",
+            ok: false,
+          },
+        ],
+      ];
+      expect(cases).toHaveLength(25);
+
+      assertRemoteRoundTrips(host, "remoteOrgWorkflow", cases, (input) =>
+        host.remoteOrgWorkflow(input),
+      );
+
+      // Closing the open root identity refuses root-backed leaveOrganization and group commits.
+      host.closeIdentity();
+      expect(() =>
+        host.remoteOrgWorkflow({
+          operation: "leaveOrganization",
+          organizationId: ORG_ID,
+          signer: SIGNER,
+        }),
+      ).toThrow(/open root identity/i);
+    } finally {
+      host.close();
+    }
+  });
+});

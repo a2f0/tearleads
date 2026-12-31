@@ -9,8 +9,8 @@ import {
   MiniAppSectionHeading,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
-import { useLegalTermsAgreement } from "../../../identity/legalTermsAgreement";
-import { useAccountBootstrapProgress } from "../../../identity/useAccountBootstrapProgress";
+import { useLegalTermsAgreement } from "../../../identity/onboarding/legalTermsAgreement";
+import { useAccountBootstrapProgress } from "../../../identity/onboarding/useAccountBootstrapProgress";
 import { useDeveloperMode } from "../../../providers/developer-mode/DeveloperModeProvider";
 import type { useIdentityManager } from "../IdentityManagerController";
 import { compactIdentifier } from "../sessions/IdentityManagerSessionDisplay";

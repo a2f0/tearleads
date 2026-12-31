@@ -4,7 +4,7 @@ import {
   AUTO_PROVISIONING_IDLE,
   type AutoProvisioningStep,
 } from "./autoProvisioningStatus";
-import { autoRegisterFailureMessage } from "./registrationRecoveryError";
+import { autoRegisterFailureMessage } from "./recovery/registrationRecoveryError";
 
 /**
  * What the autopilot runs for the current identity, when it can run anything:

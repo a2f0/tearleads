@@ -100,6 +100,7 @@ pub use self::ack_verify::{
     parse_and_verify_container_mutation_ack, parse_and_verify_container_recite_ack,
     parse_and_verify_container_rotation_ack,
 };
+pub(crate) use self::ancestor_repair::projection_for_wrapping;
 pub use self::ancestor_repair::{
     carries_direct_grant, projection_with_current_ancestors, repair_document_ancestors_standalone,
 };
@@ -162,9 +163,7 @@ pub use self::plan_share::{
 };
 pub use self::purge_limits::purge_request_limit;
 pub(crate) use self::wire_types::is_stage_overtaken_conflict;
-pub(crate) use self::workflows_context::{
-    fetch_single_container_projection, query_single_container_projection,
-};
+pub(crate) use self::workflows_context::query_single_container_projection;
 pub use crate::sync::transport::lane_ports::SyncLanePorts;
 // Checks signatures only. Callers outside `sync` get
 // `step_projection_checkpoints::accept_container_projection` instead.

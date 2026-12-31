@@ -3,17 +3,17 @@ import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { useState } from "react";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import { accountBootstrapCopy } from "../../identity/accountBootstrapPhase";
-import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
 } from "../../identity/autoProvisioningStatus";
+import { accountBootstrapCopy } from "../../identity/onboarding/accountBootstrapPhase";
+import { ACCOUNT_NAMING_IDLE } from "../../identity/onboarding/accountNamingMachine";
 import {
   type IdentityOnboardingState,
   INITIAL_ONBOARDING,
   transitionIdentityOnboarding,
-} from "../../identity/identityOnboardingMachine";
+} from "../../identity/onboarding/identityOnboardingMachine";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { AccountBootstrapProgressPanel } from "./AccountBootstrapProgressPanel";
 

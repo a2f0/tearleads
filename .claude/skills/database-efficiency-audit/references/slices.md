@@ -118,7 +118,7 @@ it.
 - Per-row statements a multi-row statement within the bind budget could
   replace; transaction controls per operation; schema ensures on hot paths.
 - Native CLI SQLite execution (`packages/core/crates/tearleads-sqlite`,
-  `packages/core/src/nativeSqlite.ts`): prefer `rowMode: "array"` over
+  `packages/core/src/native/nativeSqlite.ts`): prefer `rowMode: "array"` over
   `"object"` on fixed-column hot queries where JSON object-key allocation
   dominates, and confirm queries stay compatible with the native VFS temp-file
   refusal rule (`bun run perf:rust-native -- --filter sqlite`).

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import {
   useLegalTermsAgreement,
   useLegalTermsAgreementStore,
-} from "../../identity/legalTermsAgreement";
+} from "../../identity/onboarding/legalTermsAgreement";
 import { useIdentityEngineClient } from "../engine/useIdentityEngineClient";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";

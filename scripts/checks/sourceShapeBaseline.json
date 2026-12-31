@@ -54,14 +54,11 @@
     "packages/app-web/e2e": 121,
     "packages/app-web/scripts": 64,
     "packages/app/src/document-types/shared": 122,
-    "packages/app/src/identity": 62,
     "packages/app/src/providers/engine": 76,
     "packages/app/test/helpers": 108,
     "packages/bob-and-alice/src/scenarios": 118,
     "packages/client-sdk/src/sqlite/engine-worker": 106,
-    "packages/core/crates/tearleads-client/src/repos": 94,
     "packages/core/crates/tearleads-engine/src/seed": 86,
-    "packages/core/src": 142,
     "packages/validators/src/operation": 99,
     "packages/validators/src/response": 95
   },
@@ -76,7 +73,7 @@
     },
     "docs/limits-hard.md": {
       "lines": 308,
-      "bytes": 51559
+      "bytes": 51532
     },
     "docs/subsystems.md": {
       "lines": 154,

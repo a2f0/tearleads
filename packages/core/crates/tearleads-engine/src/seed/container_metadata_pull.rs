@@ -2,6 +2,7 @@
 //! container metadata recovery (`409` / unnamed folders) and online document
 //! `409` crash recovery.
 
+use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use zeroize::Zeroizing;
@@ -17,12 +18,13 @@ use crate::sync::mutations::ContainerMutationContext;
 use crate::sync::{SyncError, build_document_write_authorizations_for_updates, draw_new_row_salt};
 
 use super::SeedError;
-use super::container_metadata::{CONTAINER_METADATA_APP_KIND, read_display_from_storage};
+use super::container_metadata::CONTAINER_METADATA_APP_KIND;
 pub(super) use super::container_metadata_pull_keys::reconstruct_loro_from_history;
 use super::container_metadata_pull_keys::{
     UnwrappedDocDek, extract_frontier_hashes, fetch_and_recover_dek_log,
     recover_unwrapped_doc_deks, unwrap_doc_projection_dek, unwrap_pull_keks,
 };
+use super::resilience::warm_missing_update_device_signers;
 
 const MAX_DOCUMENT_PULL_PAGES: usize = 64;
 
@@ -58,6 +60,32 @@ struct DekLogState<'a> {
     deks: crate::sync::projections_logs::RecoveredDocumentDeks,
 }
 
+fn init_pull_dek_state<'a, C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    target: &DocPullTarget<'a>,
+    mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<DekLogState<'a>, SeedError> {
+    let unwrapped_keks = unwrap_pull_keks(
+        crypto,
+        target.extra_container_projection,
+        target.doc_projection,
+        mutation_ctx,
+        known_keks,
+    )?;
+    let unwrapped =
+        unwrap_doc_projection_dek(target.document_id, target.doc_projection, &unwrapped_keks)?;
+    let deks =
+        recover_unwrapped_doc_deks(crypto, target.document_id, &unwrapped, &[], &unwrapped_keks)?;
+    Ok(DekLogState {
+        unwrapped,
+        unwrapped_keks,
+        fetched: false,
+        historical_bundles: Vec::new(),
+        deks,
+    })
+}
+
 /// Pulls, verifies `WriteHeader` signatures, decrypts, and applies every remote
 /// update for `target` from `target.doc_projection`.
 ///
@@ -81,29 +109,13 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let unwrapped_keks = unwrap_pull_keks(
-        crypto,
-        target.extra_container_projection,
-        target.doc_projection,
-        mutation_ctx,
-        known_keks,
-    )?;
-    let unwrapped =
-        unwrap_doc_projection_dek(target.document_id, target.doc_projection, &unwrapped_keks)?;
-    let deks =
-        recover_unwrapped_doc_deks(crypto, target.document_id, &unwrapped, &[], &unwrapped_keks)?;
-    let mut dek_state = DekLogState {
-        unwrapped,
-        unwrapped_keks,
-        fetched: false,
-        historical_bundles: Vec::new(),
-        deks,
-    };
+    let mut dek_state = init_pull_dek_state(crypto, target, mutation_ctx, known_keks)?;
     let (link_set_hash, target_hash) = extract_frontier_hashes(target.doc_projection)?;
     let normalized_proj = normalize_doc_projection_ids(target.doc_projection, target.document_id);
     let own_peer_id = random_peer_id(rng)?;
     let new_row_salt = draw_new_row_salt(storage, rng, target.app_kind, target.local_id)?;
     let mut pull_cursor = None;
+    let mut warmed_signers = None;
     let (mut last_commit_lsn, mut first_accepted_writer_user_id, mut accepted_update_count) =
         (None, None, 0_usize);
 
@@ -133,6 +145,14 @@ where
             &response.updates,
             mutation_ctx.group_policies,
         )?;
+        let page_signers = warm_missing_update_device_signers(
+            storage,
+            sync_client,
+            &response.updates,
+            &dek_state.historical_bundles,
+            mutation_ctx,
+            &mut warmed_signers,
+        )?;
         let applied = judge_and_apply_pulled_document_page(
             storage,
             crypto,
@@ -143,7 +163,7 @@ where
                 organization_id: &mutation_ctx.author.organization_id,
                 own_peer_id,
                 deks: &dek_state.deks,
-                writer_public_keys: mutation_ctx.signer_public_keys,
+                writer_public_keys: page_signers.as_ref(),
                 document_authorizations: &page_auths,
                 is_first_page: page_idx == 0,
                 sent_processed_cursor: None,
@@ -310,4 +330,28 @@ where
         known_keks,
     )?;
     read_display_from_storage(lane.storage, target.container_id)
+}
+
+pub(super) fn read_display_from_storage<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<(Option<String>, Option<String>), SeedError> {
+    let recon = crate::sync::tail_settlement::reconstruct_document_from_storage(
+        storage,
+        CONTAINER_METADATA_APP_KIND,
+        container_id,
+        1,
+    )?;
+    Ok(read_container_map_display(&recon.doc))
+}
+
+fn read_container_map_display(doc: &LoroDoc) -> (Option<String>, Option<String>) {
+    let map = doc.get_map("container");
+    let read_str = |key: &str| match map.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) if !s.trim().is_empty() => {
+            Some((*s).clone())
+        }
+        _ => None,
+    };
+    (read_str("name"), read_str("icon"))
 }

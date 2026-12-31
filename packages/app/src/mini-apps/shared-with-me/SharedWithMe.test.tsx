@@ -18,7 +18,7 @@ import {
   createMiniApps,
   EmptyMiniApp,
 } from "../../../test/helpers/miniAppBusFixtures";
-import * as AccountBootstrapProgress from "../../identity/useAccountBootstrapProgress";
+import * as AccountBootstrapProgress from "../../identity/onboarding/useAccountBootstrapProgress";
 import { MiniAppBusProvider, useMiniAppMessage } from "../shared/bus/bus";
 import * as SharedWithMeHook from "./hooks/useSharedWithMe";
 import { SHARED_WITH_ME_LABELS } from "./labels";

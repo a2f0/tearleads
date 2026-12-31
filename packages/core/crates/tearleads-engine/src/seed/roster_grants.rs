@@ -22,6 +22,7 @@ use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
+use super::resilience::normalize_policy_commit_error;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::roster_admins::{AddGroupMemberTarget, add_member_to_group_policy};
 use super::roster_rematerialize::{RosterRematContext, snapshot_to_policy_ref};
@@ -178,9 +179,10 @@ where
         "organizationPolicy": signed_org.request_json,
     });
     let _ = match storage {
-        Some(storage) => client.post_json_verified(storage, &create_path, Some(&body), true)?,
-        None => client.post_json(&create_path, Some(&body), true)?,
-    };
+        Some(storage) => client.post_json_verified(storage, &create_path, Some(&body), true),
+        None => client.post_json(&create_path, Some(&body), true),
+    }
+    .map_err(normalize_policy_commit_error)?;
     ctx.organization_policy.head = signed_org.head;
     ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.encapsulation_public_key =

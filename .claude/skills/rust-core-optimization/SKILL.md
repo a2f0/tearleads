@@ -6,9 +6,9 @@ description: Profile and optimize Tearleads' Rust/WASM/native core under package
 # Rust Core Optimization
 
 Profile and optimize `@tearleads/core` (`packages/core`), its Protobuf FFI
-boundary (`packages/core/src/rpc.ts`, `rpcWire.ts`, `nativeCore.ts`), and its
-native `SQLite3MultipleCiphers` driver (`crates/tearleads-sqlite`) using
-measured before-and-after baselines.
+boundary (`packages/core/src/rpc.ts`, `rpcWire.ts`, `native/nativeCore.ts`),
+and its native `SQLite3MultipleCiphers` driver (`crates/tearleads-sqlite`)
+using measured before-and-after baselines.
 
 Keep byte-identical copies of this skill under
 `.agents/skills/rust-core-optimization/SKILL.md` and

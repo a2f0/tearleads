@@ -465,7 +465,7 @@ explicit recovery UX.
 - **`tearleads-client`:** durable `logId`-keyed pins (`transparency_log_pins`:
   `latest_seen_checkpoint_json`, `latest_witnessed_checkpoint_json`,
   `unwitnessed_checkpoints_json`) in SQLite schema v37 via
-  [`transparency_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/transparency_pins.rs),
+  [`transparency_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/transparency/transparency_pins.rs),
   integrated into `.tbu` v19 backup security-anchor merge
   ([`anchors_transparency.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_transparency.rs)).
 - **`tearleads-engine`:** atomic scope-to-`logId`, proof, quorum, dual-timer

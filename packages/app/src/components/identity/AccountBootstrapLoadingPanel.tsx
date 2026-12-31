@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { AccountBootstrapCopy } from "../../identity/accountBootstrapPhase";
+import type { AccountBootstrapCopy } from "../../identity/onboarding/accountBootstrapPhase";
 import { MiniAppStatePanel } from "../mini-app/MiniAppLayout";
 import { AccountBootstrapProgressPanel } from "./AccountBootstrapProgressPanel";
 

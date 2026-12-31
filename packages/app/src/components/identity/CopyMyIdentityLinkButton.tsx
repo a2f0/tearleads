@@ -1,4 +1,4 @@
-import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../identity/onboarding/useAccountBootstrapProgress";
 import { useUserIdentityLink } from "../../providers/identity-links/useUserIdentityLink";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { CheckIcon, ClipboardIcon } from "../icons/themedIcons";

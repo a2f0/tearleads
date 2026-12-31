@@ -32,9 +32,11 @@ pub(in crate::sync) use crate::sync::crawl::container_path_access::{
     confirm_signed_projection_access,
 };
 pub(in crate::sync) use crate::sync::crawl::places::roles_parse::{
-    ParsedProjectionKind, ParsedSignedContainerState, SignedNameStatus,
-    parse_signed_container_state, parse_signed_name_status, parse_signed_path_naming,
+    ParsedProjectionKind, SignedNameStatus, parse_signed_name_status, parse_signed_path_naming,
     signed_metadata_document_id,
+};
+pub(crate) use crate::sync::crawl::places::roles_parse::{
+    ParsedSignedContainerState, parse_signed_container_state,
 };
 use crate::sync::crawl::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::crawl::signed_places::encode_readers_json;
@@ -323,7 +325,7 @@ pub(in crate::sync) fn accept_held_name_for_step<P: crate::sync::steps::step_htt
 
 /// Takes a folder's place, role and name document from a parsed verified bundle state.
 /// If that takes a role away, so is the unsent work that relied on it.
-pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
+pub(crate) fn confirm_signed_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     signed: &ParsedSignedContainerState<'_>,
     now_iso: &str,

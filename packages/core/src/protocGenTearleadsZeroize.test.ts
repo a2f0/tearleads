@@ -14,7 +14,7 @@ import {
   findZeroizeExtension,
   validateZeroizeAnnotations,
 } from "../scripts/protocGenTearleadsGuards";
-import { runProtocGenTearleads } from "./engineWasm.testUtils";
+import { runProtocGenTearleads } from "./engine-wasm/engineWasm.testUtils";
 import { file_tearleads_core_v1_envelope } from "./generated/tearleads/core/v1/envelope_pb";
 import { file_tearleads_core_v1_hash } from "./generated/tearleads/core/v1/hash_pb";
 import { file_tearleads_core_v1_identity } from "./generated/tearleads/core/v1/identity_pb";

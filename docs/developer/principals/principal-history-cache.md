@@ -6,24 +6,24 @@ saves](principal-history-recovery.md#what-is-saved), and what it removes.
 - **One history for each [principal](../../glossary/principals.md#principal).**
   Its head, its signed entries and the nodes of its index are saved, and an
   older history never replaces a newer one
-  ([`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_stages.rs)).
+  ([`principal_history_stages.rs`](../../../packages/core/crates/tearleads-client/src/repos/principals/principal_history_stages.rs)).
 - **Signed entries** are never removed by normal retention.
 - **Nodes of the index** are counted by what refers to them. Each newer history
   gives up the root before it, and up to 64 nodes that nothing refers to any
   more are removed. More of them go with later histories
-  ([`principal_history_retention.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_history_retention.rs)).
+  ([`principal_history_retention.rs`](../../../packages/core/crates/tearleads-client/src/repos/principals/principal_history_retention.rs)).
   The counts prove nothing: a wrong one keeps a node too long or loses it, and
   an entry that the index cannot prove is read from the server again.
 - **Policies** are saved with all of their earlier states, and a newer policy
   leaves the one before it in place
-  ([`principal_policy.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy.rs)).
+  ([`principal_policy.rs`](../../../packages/core/crates/tearleads-client/src/repos/principals/principal_policy.rs)).
 - **[Checkpoints](../../glossary/sync.md#checkpoint)** always stay.
 
 The saved histories of a principal therefore grow with its versions. Three
 things remove them and keep the checkpoints: **Rebuild Sync State** clears them
 across local storage (via `syncRefreshRootLane` with
 `clearPrincipalPolicyCaches`;
-[`principal_key_archive.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_key_archive.rs)),
+[`principal_key_archive.rs`](../../../packages/core/crates/tearleads-client/src/repos/principals/principal_key_archive.rs)),
 the [recovery of a purged
 organization](../billing/billing-purge-recovery.md) deletes them for that
 [organization](../../glossary/principals.md#organization)

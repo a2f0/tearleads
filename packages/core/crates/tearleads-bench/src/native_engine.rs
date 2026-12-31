@@ -3,7 +3,7 @@
 //! Every `engine.*` benchmark goes through the three symbols a Bun, desktop,
 //! or mobile host calls: `tearleads_native_engine_open_memory`,
 //! `tearleads_native_engine_proto_call` (`callRawProto` in
-//! `packages/core/src/nativeEngine.ts`), and `tearleads_native_engine_close`.
+//! `packages/core/src/native/nativeEngine.ts`), and `tearleads_native_engine_close`.
 //! The measured work is therefore the shipped command bus over
 //! `NativeSqliteConnection`, including the handle lookup, the instance lock,
 //! and the copy of the response out of library memory.

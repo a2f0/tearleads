@@ -170,7 +170,7 @@ requests, corrupt records and expired lifetimes cannot use this helper to erase
 the saved operation. The next mutation still reads and verifies current policies
 before authoring. Hosts should handle pending-mutation and unknown-outcome
 results from
-[`principal_policy_journal.rs`](../../../packages/core/crates/tearleads-client/src/repos/principal_policy_journal.rs)
+[`principal_policy_journal.rs`](../../../packages/core/crates/tearleads-client/src/repos/principals/principal_policy_journal.rs)
 and
 [`policy_journal.rs`](../../../packages/core/crates/tearleads-engine/src/admin/policy_journal.rs)
 across all runtime policy API variants.

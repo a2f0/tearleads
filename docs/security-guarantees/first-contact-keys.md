@@ -78,7 +78,7 @@ This is what it checks before it uses such keys, and what stays open.
   proofs are stored separately in `organization_observed_identity_pins`, scoped
   strictly to `(identity_trust_domain, organization_id, user_id)` with a
   per-organization unique signing-key index
-  ([`org_identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/org_identity_pins.rs),
+  ([`org_identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identities/org_identity_pins.rs),
   [`executor_org_trust.rs`](../../packages/core/crates/tearleads-engine/src/sync/runner/executor_org_trust.rs)).
   A server and an admin of one organization that the user belongs to can still
   get a false identity pinned as `observed` inside that organization — and
@@ -105,7 +105,7 @@ This is what it checks before it uses such keys, and what stays open.
   a global `link` pin in `trusted_user_identity_pins`, supersedes any
   conflicting unverified global `observed` row, deletes all superseded
   `organization_observed_identity_pins` rows for that user or signing key
-  ([`identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identity_pins.rs)),
+  ([`identity_pins.rs`](../../packages/core/crates/tearleads-client/src/repos/identities/identity_pins.rs)),
   and evicts live org-scoped observed trust so the false identity is refused
   even in the rogue organization without a local data reset.
 - **Folders shared with a user directly:** The signed folder state cites a state

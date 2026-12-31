@@ -1,7 +1,7 @@
 //! Engine side of the binary frame codec between Rust
 //! `StoragePort`/`BlobStorePort` and the synchronous browser Dedicated Worker
 //! JS host (`sqlite3.wasm` + blobs). The host side is
-//! `packages/core/src/engineWasmCodec.ts`; the layout is specified in
+//! `packages/core/src/engine-wasm/engineWasmCodec.ts`; the layout is specified in
 //! `docs/developer/core-host-runtime-contract.md`.
 //!
 //! Request encoders size the frame first and allocate it once, so a request

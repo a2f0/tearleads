@@ -10,7 +10,7 @@ import {
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
 import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
-import { createLegalTermsAgreementStore } from "../../../identity/legalTermsAgreement";
+import { createLegalTermsAgreementStore } from "../../../identity/onboarding/legalTermsAgreement";
 import {
   type SeedAccountsStatus,
   useSeedAccounts,

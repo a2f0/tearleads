@@ -16,7 +16,7 @@ Audit how Tearleads talks to its databases:
   and `repos/` plus `packages/client-sdk/src/data/sqlite`, executed by SQLite
   wasm in `packages/sqlite-worker` (browser/app/SDK tests) and native
   `SQLite3MultipleCiphers` in `packages/core/crates/tearleads-sqlite` via
-  `packages/core/src/nativeSqlite.ts` (CLI and native hosts), plus app
+  `packages/core/src/native/nativeSqlite.ts` (CLI and native hosts), plus app
   projection tables under `packages/app-domain/src/document-projectors`.
 
 The audit asks whether each operation issues more statements, round trips,
