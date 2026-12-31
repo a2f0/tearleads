@@ -3,13 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tearleads_core::canonical::StringMap;
-
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort};
 use tearleads_client::repos::org_read_model::{
     OrgContainerGrantRow, OrgDirectoryUserRow, OrgGroupMemberRow,
 };
+use tearleads_core::canonical::StringMap;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::org_read_model::{
     OrgReadModelReconcileOutcome, reconcile_organization_read_model,
@@ -32,8 +31,8 @@ use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use zeroize::Zeroizing;
 
 use crate::cmd_seed_delegated_grants::{
-    DelegatedGrantsReport, DelegatedGrantsScope, PendingDelegatedGrant, bootstrap_co_admin_session,
-    collect_existing_custom_groups,
+    self as delegated, CoAdminIdentity, DelegatedGrantsReport, DelegatedGrantsScope,
+    PendingDelegatedGrant,
 };
 use crate::cmd_seed_roster::{
     load_roster_recipient_checkpoints, require_policy_snapshot, resolve_existing_member_targets,
@@ -56,90 +55,124 @@ struct CoAdminOrgState {
     container_projections: BTreeMap<String, Value>,
 }
 
+pub(crate) struct CoAdminSessionInput<'a> {
+    pub(crate) auth: &'a tearleads_engine::sync::auth::AuthenticatedSession,
+    pub(crate) scope: &'a DelegatedGrantsScope<'a>,
+    pub(crate) admin_derived: &'a DerivedIdentity,
+    pub(crate) tasks: &'a [PendingDelegatedGrant],
+    pub(crate) now_iso: &'a str,
+    pub(crate) tracer: &'a Tracer,
+}
+
+struct CoAdminClients<
+    'a,
+    'b,
+    'c,
+    H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+> {
+    store: &'a mut NativeAccountStore,
+    client: &'a mut SyncHttpClient<'b, H, K>,
+    admin_client: &'a mut AdminHttpClient<'c, HA, K>,
+    session: &'a mut CliSyncSession,
+}
+
+struct CoAdminGrantPorts<
+    'a,
+    'b,
+    'c,
+    H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+> {
+    store: &'a mut NativeAccountStore,
+    client: &'a mut SyncHttpClient<'b, H, K>,
+    admin_client: &'a mut AdminHttpClient<'c, HA, K>,
+    rng: &'a mut NativeRng,
+}
+
+struct CoAdminGrantState<'a> {
+    mutation_ctx: &'a ContainerMutationContext<'a>,
+    held_citations: &'a mut HeldProjectionCitations,
+    container_projections: &'a mut BTreeMap<String, Value>,
+    known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    group_policies_by_name: &'a mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    existing_grants: &'a [OrgContainerGrantRow],
+    roster_ctx: &'a mut RosterProvisioningContext<'a>,
+}
+
 /// Bootstraps a promoted co-admin against the owner's organization, verifies
 /// principal policies, decrypts custom group names via `Organization Metadata`,
 /// unwraps target folder KEKs, and commits each delegated grant.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_co_admin_session<F: HttpPortFactory>(
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, TracingHttpPort<F::Port>, NativeClock>,
-    auth: &tearleads_engine::sync::auth::AuthenticatedSession,
     rng: &mut NativeRng,
     http_factory: &F,
-    scope: &DelegatedGrantsScope<'_>,
-    admin_derived: &DerivedIdentity,
-    tasks: &[PendingDelegatedGrant],
-    now_iso: &str,
-    tracer: &Tracer,
+    input: &CoAdminSessionInput<'_>,
 ) -> Result<DelegatedGrantsReport, CliError> {
-    let crypto = PureRustBulkCrypto;
-    let admin_user_id = auth.session.user_id.clone();
-    let mut session = bootstrap_co_admin_session(
+    let admin = CoAdminIdentity {
+        derived: input.admin_derived,
+        user_id: &input.auth.session.user_id,
+    };
+    let mut session = delegated::bootstrap_co_admin_session(
         store,
         client,
         rng,
-        crypto,
-        scope,
-        admin_derived,
-        &admin_user_id,
-        now_iso,
+        input.scope,
+        admin,
+        input.now_iso,
     )?;
 
     with_seed_admin_client(
         http_factory,
-        scope.api_origin,
-        &auth.session,
-        tracer,
+        input.scope.api_origin,
+        &input.auth.session,
+        input.tracer,
         |admin_client| {
-            let state = prepare_co_admin_org_state(
+            let mut clients = CoAdminClients {
                 store,
                 client,
                 admin_client,
-                &mut session,
-                crypto,
-                scope,
-                &admin_user_id,
-                tasks,
-                now_iso,
+                session: &mut session,
+            };
+            let state = prepare_co_admin_org_state(
+                &mut clients,
+                input.scope,
+                admin.user_id,
+                input.tasks,
+                input.now_iso,
             )?;
             apply_co_admin_grant_tasks(
-                store,
-                client,
-                admin_client,
-                &mut session,
-                crypto,
+                &mut clients,
                 rng,
-                scope,
-                admin_derived,
-                &admin_user_id,
+                input.scope,
+                admin,
                 state,
-                tasks,
-                now_iso,
+                input.tasks,
+                input.now_iso,
             )
         },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn prepare_co_admin_org_state<
     H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 >(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
-    session: &mut CliSyncSession,
-    crypto: PureRustBulkCrypto,
+    clients: &mut CoAdminClients<'_, '_, '_, H, HA, K>,
     scope: &DelegatedGrantsScope<'_>,
     admin_user_id: &str,
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
 ) -> Result<CoAdminOrgState, CliError> {
+    let crypto = PureRustBulkCrypto;
     let org_id = scope.owner.org_id;
     let (directory_users, group_members, existing_grants) = match reconcile_organization_read_model(
-        store.db_mut(),
-        admin_client,
+        clients.store.db_mut(),
+        clients.admin_client,
         org_id,
         admin_user_id,
         now_iso,
@@ -156,7 +189,7 @@ fn prepare_co_admin_org_state<
         }
     };
     let organization_policy = require_policy_snapshot(
-        session,
+        clients.session,
         "organization",
         org_id,
         "Co-admin missing verified organization policy snapshot.",
@@ -164,37 +197,37 @@ fn prepare_co_admin_org_state<
     let descriptor =
         parse_organization_authority_descriptor(&organization_policy.payload_ciphertext)?;
     let admin_group_policy = require_policy_snapshot(
-        session,
+        clients.session,
         "group",
         &descriptor.admin_group_id,
         "Co-admin missing verified Admins group policy snapshot.",
     )?;
     let member_group_policy = require_policy_snapshot(
-        session,
+        clients.session,
         "group",
         &descriptor.member_group_id,
         "Co-admin missing verified Members group policy snapshot.",
     )?;
-    let _ = session.executor.verify_and_unwrap_container(
-        store.db_mut(),
-        client,
+    let _ = clients.session.executor.verify_and_unwrap_container(
+        clients.store.db_mut(),
+        clients.client,
         &crypto,
-        &mut session.held_citations,
+        &mut clients.session.held_citations,
         tearleads_engine::sync::ContainerUnwrapRequest::with_history(
             scope.org_metadata_container_id,
             now_iso,
         ),
     )?;
-    let existing_custom_groups = collect_existing_custom_groups(
+    let existing_custom_groups = delegated::collect_existing_custom_groups(
         &descriptor,
         org_id,
         scope.org_metadata_container_id,
-        session,
+        clients.session,
     );
     resolve_existing_member_targets(
-        session,
-        store.db_mut(),
-        client,
+        clients.session,
+        clients.store.db_mut(),
+        clients.client,
         org_id,
         admin_user_id,
         &organization_policy,
@@ -204,10 +237,7 @@ fn prepare_co_admin_org_state<
         now_iso,
     )?;
     let container_projections = unwrap_co_admin_target_containers(
-        store,
-        client,
-        session,
-        crypto,
+        clients,
         scope,
         admin_user_id,
         &existing_custom_groups,
@@ -227,18 +257,19 @@ fn prepare_co_admin_org_state<
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn unwrap_co_admin_target_containers<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    session: &mut CliSyncSession,
-    crypto: PureRustBulkCrypto,
+fn unwrap_co_admin_target_containers<
+    H: HttpPort + ?Sized,
+    HA: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+>(
+    clients: &mut CoAdminClients<'_, '_, '_, H, HA, K>,
     scope: &DelegatedGrantsScope<'_>,
     admin_user_id: &str,
     existing_custom_groups: &StringMap<CurrentPrincipalPolicySnapshot>,
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, CliError> {
+    let crypto = PureRustBulkCrypto;
     let org_id = scope.owner.org_id;
     let mut containers_to_unwrap: BTreeSet<String> = BTreeSet::new();
     for task in tasks {
@@ -248,9 +279,9 @@ fn unwrap_co_admin_target_containers<H: HttpPort + ?Sized, K: ClockPort + ?Sized
                 if let Some(member) = scope.registered_members.get(cid)
                     && member.user_id != admin_user_id
                 {
-                    session.ensure_user_chain_resolved(
-                        store.db_mut(),
-                        client,
+                    clients.session.ensure_user_chain_resolved(
+                        clients.store.db_mut(),
+                        clients.client,
                         org_id,
                         &member.user_id,
                         now_iso,
@@ -268,11 +299,11 @@ fn unwrap_co_admin_target_containers<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     }
     let mut container_projections = BTreeMap::new();
     for cid in &containers_to_unwrap {
-        let verified = session.executor.verify_and_unwrap_container(
-            store.db_mut(),
-            client,
+        let verified = clients.session.executor.verify_and_unwrap_container(
+            clients.store.db_mut(),
+            clients.client,
             &crypto,
-            &mut session.held_citations,
+            &mut clients.session.held_citations,
             tearleads_engine::sync::ContainerUnwrapRequest::with_history(cid, now_iso),
         )?;
         let _ = container_projections.insert(cid.clone(), verified.projection);
@@ -280,21 +311,15 @@ fn unwrap_co_admin_target_containers<H: HttpPort + ?Sized, K: ClockPort + ?Sized
     Ok(container_projections)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_co_admin_grant_tasks<
     H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 >(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
-    session: &mut CliSyncSession,
-    crypto: PureRustBulkCrypto,
+    clients: &mut CoAdminClients<'_, '_, '_, H, HA, K>,
     rng: &mut NativeRng,
     scope: &DelegatedGrantsScope<'_>,
-    admin_derived: &DerivedIdentity,
-    admin_user_id: &str,
+    admin: CoAdminIdentity<'_>,
     mut state: CoAdminOrgState,
     tasks: &[PendingDelegatedGrant],
     now_iso: &str,
@@ -302,31 +327,32 @@ fn apply_co_admin_grant_tasks<
     let org_id = scope.owner.org_id;
     let admin_projection = build_projection_member(
         scope.api_origin,
-        admin_user_id,
+        admin.user_id,
         "admin",
-        &admin_derived.keys.signing_public_key,
-        &admin_derived.keys.encapsulation_public_key,
+        &admin.derived.keys.signing_public_key,
+        &admin.derived.keys.encapsulation_public_key,
     )?;
-    let known_member_targets = session.member_encryption_targets(org_id);
+    let known_member_targets = clients.session.member_encryption_targets(org_id);
     let admin_enc_target = known_member_targets
-        .get(admin_user_id)
+        .get(admin.user_id)
         .cloned()
         .ok_or_else(|| {
             CliError::Runtime("Missing co-admin encryption target from device chain.".to_owned())
         })?;
-    let checkpoints = load_roster_recipient_checkpoints(store.db_mut(), org_id)?;
+    let checkpoints = load_roster_recipient_checkpoints(clients.store.db_mut(), org_id)?;
     let mut roster_ctx = RosterProvisioningContext {
         organization_id: org_id,
         identity_trust_domain: scope.api_origin,
         signer: PrincipalSigner {
-            user_id: admin_user_id,
-            device_id: &session.executor.author().signer_device_id,
-            signing_public_key: &admin_derived.keys.signing_public_key,
-            signing_secret_key: &admin_derived.keys.signing_secret_key,
+            user_id: admin.user_id,
+            device_id: &clients.session.executor.author().signer_device_id,
+            signing_public_key: &admin.derived.keys.signing_public_key,
+            signing_secret_key: &admin.derived.keys.signing_secret_key,
             checkpoints,
         },
-        owner_signing_private_key: &admin_derived.keys.signing_secret_key,
-        owner_encryption_secret_key: session
+        owner_signing_private_key: &admin.derived.keys.signing_secret_key,
+        owner_encryption_secret_key: clients
+            .session
             .own_latest_encryption_secret_key
             .as_deref()
             .map(Vec::as_slice),
@@ -347,59 +373,51 @@ fn apply_co_admin_grant_tasks<
         signed_at: now_iso,
     };
 
-    let mut held_citations = std::mem::take(&mut session.held_citations);
-    let mut known_keks = session.executor.known_container_keks().clone();
+    let mut held_citations = std::mem::take(&mut clients.session.held_citations);
+    let mut known_keks = clients.session.executor.known_container_keks().clone();
     let mut group_policies_by_name = scope.group_policies_by_name.clone();
-    let trust_scope = session.executor.trust_scope_for_org(Some(org_id));
-    let mutation_ctx = mutation_context_for_scope(&session.executor, &trust_scope, now_iso);
+    let trust_scope = clients.session.executor.trust_scope_for_org(Some(org_id));
+    let mutation_ctx = mutation_context_for_scope(&clients.session.executor, &trust_scope, now_iso);
     let mut report = DelegatedGrantsReport::default();
-    for task in tasks {
-        apply_one_co_admin_grant_task(
-            store,
-            client,
-            admin_client,
-            crypto,
+    {
+        let mut ports = CoAdminGrantPorts {
+            store: clients.store,
+            client: clients.client,
+            admin_client: clients.admin_client,
             rng,
-            scope,
-            &mutation_ctx,
-            &mut held_citations,
-            &mut state.container_projections,
-            &mut known_keks,
-            &mut group_policies_by_name,
-            &state.existing_grants,
-            &mut roster_ctx,
-            task,
-            &mut report,
-        )?;
+        };
+        let mut grant_state = CoAdminGrantState {
+            mutation_ctx: &mutation_ctx,
+            held_citations: &mut held_citations,
+            container_projections: &mut state.container_projections,
+            known_keks: &mut known_keks,
+            group_policies_by_name: &mut group_policies_by_name,
+            existing_grants: &state.existing_grants,
+            roster_ctx: &mut roster_ctx,
+        };
+        for task in tasks {
+            apply_one_co_admin_grant_task(&mut ports, scope, &mut grant_state, task, &mut report)?;
+        }
     }
     drop(trust_scope);
-    session.held_citations = held_citations;
+    clients.session.held_citations = held_citations;
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_one_co_admin_grant_task<
     H: HttpPort + ?Sized,
     HA: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 >(
-    store: &mut NativeAccountStore,
-    client: &mut SyncHttpClient<'_, H, K>,
-    admin_client: &mut AdminHttpClient<'_, HA, K>,
-    crypto: PureRustBulkCrypto,
-    rng: &mut NativeRng,
+    ports: &mut CoAdminGrantPorts<'_, '_, '_, H, HA, K>,
     scope: &DelegatedGrantsScope<'_>,
-    mutation_ctx: &ContainerMutationContext<'_>,
-    held_citations: &mut HeldProjectionCitations,
-    container_projections: &mut BTreeMap<String, Value>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    existing_grants: &[OrgContainerGrantRow],
-    roster_ctx: &mut RosterProvisioningContext<'_>,
+    state: &mut CoAdminGrantState<'_>,
     task: &PendingDelegatedGrant,
     report: &mut DelegatedGrantsReport,
 ) -> Result<(), CliError> {
-    let mut folder_proj = container_projections
+    let crypto = PureRustBulkCrypto;
+    let mut folder_proj = state
+        .container_projections
         .get(&task.folder_id)
         .cloned()
         .ok_or_else(|| {
@@ -411,24 +429,26 @@ fn apply_one_co_admin_grant_task<
     match &task.grant.subject {
         SeedFolderGrantSubject::Group(group_name) => {
             if grant_folder_group_with_policy_commit_online(
-                store.db_mut(),
-                client,
-                admin_client,
+                ports.store.db_mut(),
+                ports.client,
+                ports.admin_client,
                 &crypto,
-                rng,
-                held_citations,
-                mutation_ctx,
-                container_projections,
-                known_keks,
+                ports.rng,
+                state.held_citations,
+                state.mutation_ctx,
+                state.container_projections,
+                state.known_keks,
                 &task.folder_id,
                 &mut folder_proj,
                 group_name,
                 task.grant.access,
-                group_policies_by_name,
-                existing_grants,
-                roster_ctx,
+                state.group_policies_by_name,
+                state.existing_grants,
+                state.roster_ctx,
             )? {
-                let _ = container_projections.insert(task.folder_id.clone(), folder_proj);
+                let _ = state
+                    .container_projections
+                    .insert(task.folder_id.clone(), folder_proj);
                 report.group_grants += 1;
             }
         }
@@ -439,7 +459,7 @@ fn apply_one_co_admin_grant_task<
                 ))
             })?;
             let expected = member.to_encryption_target();
-            if let Some(observed) = roster_ctx.known_member_targets.get(&member.user_id)
+            if let Some(observed) = state.roster_ctx.known_member_targets.get(&member.user_id)
                 && (observed.public_key != expected.public_key
                     || observed.user_device_state_hash != expected.user_device_state_hash
                     || observed.user_key_epoch != expected.user_key_epoch)
@@ -450,20 +470,20 @@ fn apply_one_co_admin_grant_task<
             }
             let recipient = member_target_to_user_encryption_target(&expected)?;
             if grant_folder_user_online(
-                store.db_mut(),
-                client,
+                ports.store.db_mut(),
+                ports.client,
                 &crypto,
-                rng,
-                held_citations,
+                ports.rng,
+                state.held_citations,
                 &task.folder_id,
                 &mut folder_proj,
                 &recipient,
                 task.grant.access,
-                existing_grants,
-                mutation_ctx,
-                roster_ctx,
-                container_projections,
-                known_keks,
+                state.existing_grants,
+                state.mutation_ctx,
+                state.roster_ctx,
+                state.container_projections,
+                state.known_keks,
             )? {
                 report.user_grants += 1;
             }

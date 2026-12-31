@@ -30,6 +30,13 @@ use crate::sync_transfer::{
 use crate::sync_transfer_doc_read::{PulledDocumentSnapshot, read_subtree_documents};
 use crate::trace::Tracer;
 
+/// Common CLI arguments shared by `export-keepass` and `restore-keepass`.
+pub(crate) struct KeepassCommandArgs<'a> {
+    pub(crate) file: &'a Path,
+    pub(crate) folder_name_override: Option<&'a str>,
+    pub(crate) key_file_path: Option<&'a Path>,
+}
+
 /// `tearleads export-keepass <file.kdbx> [--name <folder>] [--key-file <path>]`.
 ///
 /// Always uses an ephemeral in-memory store so every folder's listing is complete.
@@ -38,43 +45,28 @@ use crate::trace::Tracer;
 /// Returns [`CliError`] if target file exists, parent dir is missing, stdin
 /// conflicts with `--key-stdin`, password is empty/mismatched, any passcode is
 /// unwritable, or encryption/write fails.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_export_keepass<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
-    file: &Path,
-    folder_name_override: Option<&str>,
-    key_file_path: Option<&Path>,
+    args: &KeepassCommandArgs<'_>,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    run_export_keepass_with_kdf(
-        env,
-        global,
-        file,
-        folder_name_override,
-        key_file_path,
-        KEEPASS_WRITE_KDF,
-        tracer,
-        io,
-    )
+    run_export_keepass_with_kdf(env, global, args, KEEPASS_WRITE_KDF, tracer, io)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
-    file: &Path,
-    folder_name_override: Option<&str>,
-    key_file_path: Option<&Path>,
+    args: &KeepassCommandArgs<'_>,
     kdf: KeepassKdfConfig,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
-    let abs_file = resolve_abs_path(file)?;
+    let abs_file = resolve_abs_path(args.file)?;
     // Check before signing in, so an existing file costs no session.
     check_keepass_target(&abs_file)?;
-    let key_file_bytes = match key_file_path {
+    let key_file_bytes = match args.key_file_path {
         Some(kf) => Some(Zeroizing::new(read_local_keepass_file(
             kf,
             "key file",
@@ -108,7 +100,7 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default();
-    let selector = folder_name_override.unwrap_or(default_name).to_owned();
+    let selector = args.folder_name_override.unwrap_or(default_name).to_owned();
 
     let res = with_authenticated_session(
         env,
@@ -122,13 +114,15 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
                 &mut store,
                 client,
                 rng,
-                auth,
-                &cred.derived,
-                global.org.as_deref(),
-                &selector,
-                &label,
-                &now_iso,
-                tracer,
+                &KeepassExportFetch {
+                    auth,
+                    derived: &cred.derived,
+                    requested_org_id: global.org.as_deref(),
+                    selector: &selector,
+                    label: &label,
+                    now_iso: &now_iso,
+                    tracer,
+                },
             )
         },
     );
@@ -168,18 +162,21 @@ pub(crate) fn run_export_keepass_with_kdf<K: KeychainBackend, F: HttpPortFactory
     report_keepass_export(io, global, &abs_file, &folder_id, &folder_name, &built)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct KeepassExportFetch<'a> {
+    auth: &'a tearleads_engine::sync::auth::AuthenticatedSession,
+    derived: &'a crate::io_ctx::DerivedIdentity,
+    requested_org_id: Option<&'a str>,
+    selector: &'a str,
+    label: &'a str,
+    now_iso: &'a str,
+    tracer: &'a Tracer,
+}
+
 fn fetch_keepass_export_tree<H, K, R>(
     store: &mut NativeAccountStore,
     client: &mut tearleads_engine::sync::http::SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    auth: &tearleads_engine::sync::auth::AuthenticatedSession,
-    derived: &crate::io_ctx::DerivedIdentity,
-    requested_org_id: Option<&str>,
-    selector: &str,
-    label: &str,
-    now_iso: &str,
-    tracer: &Tracer,
+    fetch: &KeepassExportFetch<'_>,
 ) -> Result<(String, String, BuiltKeepassExport), CliError>
 where
     H: tearleads_client::ports::HttpPort + ?Sized,
@@ -190,19 +187,19 @@ where
         store,
         client,
         rng,
-        auth,
-        derived,
-        requested_org_id,
+        fetch.auth,
+        fetch.derived,
+        fetch.requested_org_id,
         "export-keepass",
-        now_iso,
-        tracer,
+        fetch.now_iso,
+        fetch.tracer,
     )?;
     let top = select_export_folder(
         &account.containers,
         &account.root_id,
         &account.metadata_ready_ids,
-        selector,
-        label,
+        fetch.selector,
+        fetch.label,
     )?;
     let folder_id = top.id.clone();
     let folder_name = top.display_name.clone().unwrap_or_default();
@@ -215,8 +212,8 @@ where
         client,
         rng,
         &subtree_refs,
-        now_iso,
-        tracer,
+        fetch.now_iso,
+        fetch.tracer,
     )?;
     let built = build_export_database(&subtree_owned, &docs)?;
     Ok((folder_id, folder_name, built))

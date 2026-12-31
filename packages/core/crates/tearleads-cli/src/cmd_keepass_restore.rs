@@ -9,6 +9,7 @@ use tearleads_host::keychain::KeychainBackend;
 use zeroize::Zeroizing;
 
 use crate::args::GlobalOptions;
+use crate::cmd_keepass_export::KeepassCommandArgs;
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, printable, resolve_api_origin,
@@ -34,13 +35,10 @@ const UNNAMED_GROUP: &str = "Untitled group";
 /// # Errors
 /// Returns [`CliError`] on stdin conflict, missing/unreadable files, wrong
 /// master password/key file, API sync error, or I/O error.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &mut CliEnv<K, F>,
     global: &GlobalOptions,
-    file: &Path,
-    folder_name_override: Option<&str>,
-    key_file_path: Option<&Path>,
+    args: &KeepassCommandArgs<'_>,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<(), CliError> {
@@ -51,8 +49,9 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
         ));
     }
     let cred = resolve_credential(env, global, io)?;
-    let kdbx_bytes = read_local_keepass_file(file, "KeePass database", KEEPASS_MAX_FILE_BYTES)?;
-    let key_file_bytes = match key_file_path {
+    let kdbx_bytes =
+        read_local_keepass_file(args.file, "KeePass database", KEEPASS_MAX_FILE_BYTES)?;
+    let key_file_bytes = match args.key_file_path {
         Some(kf) => Some(Zeroizing::new(read_local_keepass_file(
             kf,
             "key file",
@@ -92,14 +91,16 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
                 &mut store,
                 client,
                 rng,
-                auth,
-                &cred.derived,
-                global.org.as_deref(),
-                file,
-                folder_name_override,
-                &database,
-                &now_iso,
-                tracer,
+                &KeepassRestoreUpload {
+                    auth,
+                    derived: &cred.derived,
+                    requested_org_id: global.org.as_deref(),
+                    file: args.file,
+                    folder_name_override: args.folder_name_override,
+                    database: &database,
+                    now_iso: &now_iso,
+                    tracer,
+                },
             )
         },
     );
@@ -108,19 +109,22 @@ pub(crate) fn run_restore_keepass<K: KeychainBackend, F: HttpPortFactory, I: Cli
     report_keepass_restore(io, global, &database, &folder_id, &folder_name, passcodes)
 }
 
-#[allow(clippy::too_many_arguments)]
+struct KeepassRestoreUpload<'a> {
+    auth: &'a tearleads_engine::sync::auth::AuthenticatedSession,
+    derived: &'a crate::io_ctx::DerivedIdentity,
+    requested_org_id: Option<&'a str>,
+    file: &'a Path,
+    folder_name_override: Option<&'a str>,
+    database: &'a KeepassDatabase,
+    now_iso: &'a str,
+    tracer: &'a Tracer,
+}
+
 fn upload_keepass_database<H, K, R>(
     store: &mut NativeAccountStore,
     client: &mut tearleads_engine::sync::http::SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    auth: &tearleads_engine::sync::auth::AuthenticatedSession,
-    derived: &crate::io_ctx::DerivedIdentity,
-    requested_org_id: Option<&str>,
-    file: &Path,
-    folder_name_override: Option<&str>,
-    database: &KeepassDatabase,
-    now_iso: &str,
-    tracer: &Tracer,
+    upload: &KeepassRestoreUpload<'_>,
 ) -> Result<(String, String, usize), CliError>
 where
     H: tearleads_client::ports::HttpPort + ?Sized,
@@ -131,14 +135,15 @@ where
         store,
         client,
         rng,
-        auth,
-        derived,
-        requested_org_id,
+        upload.auth,
+        upload.derived,
+        upload.requested_org_id,
         "restore-keepass",
-        now_iso,
-        tracer,
+        upload.now_iso,
+        upload.tracer,
     )?;
-    let base_name = choose_restore_folder_name(folder_name_override, database, file);
+    let base_name =
+        choose_restore_folder_name(upload.folder_name_override, upload.database, upload.file);
     let siblings: BTreeSet<String> = account
         .containers
         .iter()
@@ -154,7 +159,7 @@ where
             client,
             rng,
             &folder_name,
-            &database.root,
+            &upload.database.root,
             &|g: &KeepassGroup| g.groups.as_slice(),
             &|g: &KeepassGroup| {
                 let t = g.name.trim();
@@ -164,8 +169,8 @@ where
                     t.to_owned()
                 }
             },
-            now_iso,
-            tracer,
+            upload.now_iso,
+            upload.tracer,
         )?;
         let restore_folder_id = groups
             .first()
@@ -190,8 +195,8 @@ where
             "passcode",
             &restore_folder_id,
             "tearleads.keepass",
-            now_iso,
-            tracer,
+            upload.now_iso,
+            upload.tracer,
         )?;
         Ok((restore_folder_id, passcodes))
     })();

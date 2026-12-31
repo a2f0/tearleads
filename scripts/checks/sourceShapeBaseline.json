@@ -156,27 +156,6 @@
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
       "biomeIgnore": 1
     },
-    "packages/core/crates/tearleads-cli/src/cmd_keepass_export.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_keepass_restore.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_additions.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_additions_doc.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_delegated_grants.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_seed_delegated_session.rs": {
-      "rustTooManyArguments": 5
-    },
     "packages/core/crates/tearleads-cli/src/cmd_seed_external_shares.rs": {
       "rustTooManyArguments": 3
     },
@@ -191,9 +170,6 @@
     },
     "packages/core/crates/tearleads-cli/src/cmd_seed_v9.rs": {
       "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-cli/src/cmd_verify_seed_content.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-cli/src/online_sync_doc_lanes.rs": {
       "rustTooManyArguments": 4
