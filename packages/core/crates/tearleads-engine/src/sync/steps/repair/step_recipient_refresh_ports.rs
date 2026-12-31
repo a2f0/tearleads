@@ -149,16 +149,16 @@ where
             return Ok(true);
         }
         let mut step = RecipientRefreshStep::new(outdated);
-        run_step_machine_blocking(
-            self.exec,
+        let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
             self.storage,
             self.client,
             self.crypto,
             self.rng,
             self.held,
-            now_iso,
-            |deps, incoming| step.step(deps, incoming),
-        )?;
+        );
+        run_step_machine_blocking(self.exec, &mut lane_ports, now_iso, |deps, incoming| {
+            step.step(deps, incoming)
+        })?;
         Ok(true)
     }
 }

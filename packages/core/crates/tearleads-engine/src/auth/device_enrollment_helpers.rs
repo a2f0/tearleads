@@ -134,8 +134,10 @@ pub(super) fn persist_enrolled_from_recovered<S: StoragePort + ?Sized>(
     let raw = copy_zeroized_secrets(&key_epoch_secrets);
     let version = chain_version(snap)?;
     let row = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-        scope.api_origin,
-        scope.user_id,
+        EnrollmentIdentity {
+            api_origin: scope.api_origin,
+            user_id: scope.user_id,
+        },
         DeviceEnrollmentStatus::Enrolled,
         scope.device_keys,
         &raw,
@@ -181,8 +183,8 @@ pub(super) fn scrub_removed_enrollment<S: StoragePort + ?Sized>(
 /// failure (for example on `GET /auth/device-state/keys`) leaves no pending keys behind. The row
 /// of one that takes the place of a removed device names the newest state of the chain, which
 /// tells it from a first enrollment: that one starts without a state.
-pub(super) fn prepare_pending_enrollment<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn prepare_pending_enrollment(
+    rng: &mut dyn RngPort,
     api_origin: &str,
     user_id: &str,
     existing: Option<&UserDeviceEnrollment>,
@@ -196,8 +198,10 @@ pub(super) fn prepare_pending_enrollment<R: RngPort + ?Sized>(
         Some(row) if row.status == DeviceEnrollmentStatus::Removed => {
             let fresh = generate_user_device_keys(rng)?;
             let pending = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-                api_origin,
-                user_id,
+                EnrollmentIdentity {
+                    api_origin,
+                    user_id,
+                },
                 DeviceEnrollmentStatus::Pending,
                 &fresh,
                 &[],
@@ -345,9 +349,9 @@ pub(super) fn finalize_committed_enrollment<S: StoragePort + ?Sized>(
     })
 }
 
-pub(super) fn author_enrollment_transition<C, R>(
+pub(super) fn author_enrollment_transition<C>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &super::device_enrollment::EnrollUserDeviceInput<'_>,
     device_keys: &GeneratedDeviceKeys,
     snapshot: &VerifiedDeviceChainSnapshot,
@@ -355,7 +359,6 @@ pub(super) fn author_enrollment_transition<C, R>(
 ) -> Result<AuthoredDeviceStateBundle, SyncError>
 where
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let add_spec = AuthoredDeviceSpec {
         device_id: &device_keys.device_id,
@@ -387,6 +390,12 @@ where
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct EnrollmentIdentity<'a> {
+    pub(crate) api_origin: &'a str,
+    pub(crate) user_id: &'a str,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct EnrollmentRowSpec<'a> {
     pub(crate) api_origin: &'a str,
     pub(crate) user_id: &'a str,
@@ -400,8 +409,7 @@ pub(crate) struct EnrollmentRowSpec<'a> {
 
 impl<'a> EnrollmentRowSpec<'a> {
     pub(crate) fn at_checkpoint(
-        api_origin: &'a str,
-        user_id: &'a str,
+        identity: EnrollmentIdentity<'a>,
         status: DeviceEnrollmentStatus,
         keys: &'a GeneratedDeviceKeys,
         secrets: &'a [[u8; 32]],
@@ -409,8 +417,8 @@ impl<'a> EnrollmentRowSpec<'a> {
         now_iso: &'a str,
     ) -> Self {
         Self {
-            api_origin,
-            user_id,
+            api_origin: identity.api_origin,
+            user_id: identity.user_id,
             status,
             keys,
             secrets,

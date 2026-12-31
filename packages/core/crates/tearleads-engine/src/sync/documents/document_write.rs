@@ -2,7 +2,7 @@
 //! acknowledgement validation.
 
 use serde_json::Value;
-use tearleads_client::ports::RngPort;
+use tearleads_client::ports::{RngPort, RngRef};
 use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -84,6 +84,15 @@ pub struct SignedWriteHeader {
 /// Returns [`SyncError`] if any header field is invalid or signing fails.
 pub fn sign_write_header<R: RngPort + ?Sized>(
     rng: &mut R,
+    input: &WriteHeaderSignInput<'_>,
+    writer_signing_secret_key: &[u8],
+) -> Result<SignedWriteHeader, SyncError> {
+    sign_write_header_dyn(&mut RngRef(rng), input, writer_signing_secret_key)
+}
+
+#[inline(never)]
+fn sign_write_header_dyn(
+    rng: &mut dyn RngPort,
     input: &WriteHeaderSignInput<'_>,
     writer_signing_secret_key: &[u8],
 ) -> Result<SignedWriteHeader, SyncError> {

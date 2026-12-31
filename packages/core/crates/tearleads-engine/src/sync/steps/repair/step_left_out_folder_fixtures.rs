@@ -154,11 +154,13 @@ impl LeftOut {
         self.run(|team, http| {
             run_step_machine_blocking(
                 &mut team.lane,
-                &mut team.here.storage,
-                &mut authed_mock_client(http, &CLOCK),
-                &PureRustBulkCrypto,
-                &mut rng,
-                &mut HeldProjectionCitations::default(),
+                &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                    &mut team.here.storage,
+                    &mut authed_mock_client(http, &CLOCK),
+                    &PureRustBulkCrypto,
+                    &mut rng,
+                    &mut HeldProjectionCitations::default(),
+                ),
                 SIGNED_AT,
                 step,
             )

@@ -103,27 +103,20 @@ pub struct BuiltPrincipalPolicy {
     pub request_json: Value,
 }
 
-impl std::fmt::Debug for BuiltPrincipalPolicy {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "BuiltPrincipalPolicy {{ principal_type: {:?}, principal_id: {:?}, state_hash: {:?}, .. }}",
-            self.principal_type, self.principal_id, self.state_hash
-        )
-    }
-}
+super::impl_redacted_debug!(BuiltPrincipalPolicy, "BuiltPrincipalPolicy", |s| [
+    ("principal_type", &s.principal_type),
+    ("principal_id", &s.principal_id),
+    ("state_hash", &s.state_hash),
+]);
 
 impl BuiltPrincipalPolicy {
     /// Encodes a full v1 `PrincipalHeadRef` JSON object referencing this policy.
     #[must_use]
     pub fn referenced_head_json(&self) -> Value {
         json_obj! {
-            "principalType": &self.principal_type,
-            "principalId": &self.principal_id,
-            "version": 1,
-            "keyEpoch": 1,
-            "stateHash": &self.state_hash,
-            "keyFingerprint": &self.key_fingerprint,
+            "principalType": &self.principal_type, "principalId": &self.principal_id,
+            "version": 1, "keyEpoch": 1,
+            "stateHash": &self.state_hash, "keyFingerprint": &self.key_fingerprint,
         }
     }
 
@@ -131,10 +124,8 @@ impl BuiltPrincipalPolicy {
     #[must_use]
     pub fn policy_ref_json(&self) -> Value {
         json_obj! {
-            "principalType": &self.principal_type,
-            "principalId": &self.principal_id,
-            "version": 1,
-            "stateHash": &self.state_hash,
+            "principalType": &self.principal_type, "principalId": &self.principal_id,
+            "version": 1, "stateHash": &self.state_hash,
         }
     }
 }

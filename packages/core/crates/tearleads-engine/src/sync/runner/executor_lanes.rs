@@ -43,20 +43,13 @@ where
 
     fn read_signed_state(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         step: &mut SignedReadStep,
         now_iso: &str,
     ) -> Result<SignedReadOutcome, SyncError> {
-        run_step_machine_blocking(
-            self,
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held_citations,
-            now_iso,
-            |deps, incoming| step.step(deps, incoming),
-        )
+        run_step_machine_blocking(self, &mut ports, now_iso, |deps, incoming| {
+            step.step(deps, incoming)
+        })
     }
 
     fn invalidate_projection_caches(&mut self) {

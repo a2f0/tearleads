@@ -155,7 +155,7 @@
     "packages/core/crates/tearleads-engine/src": 166,
     "packages/core/crates/tearleads-engine/src/admin": 1504,
     "packages/core/crates/tearleads-engine/src/admin/tests": 943,
-    "packages/core/crates/tearleads-engine/src/auth": 677,
+    "packages/core/crates/tearleads-engine/src/auth": 665,
     "packages/core/crates/tearleads-engine/src/auth/tests": 278,
     "packages/core/crates/tearleads-engine/src/backup": 170,
     "packages/core/crates/tearleads-engine/src/backup/tests": 329,

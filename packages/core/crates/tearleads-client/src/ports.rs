@@ -385,6 +385,22 @@ pub trait RngPort {
     fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError>;
 }
 
+/// Forwarding adapter that lets a `&mut R` (`R: RngPort + ?Sized`) be
+/// coerced to `&mut dyn RngPort` without double-boxing.
+pub struct RngRef<'a, R: RngPort + ?Sized>(pub &'a mut R);
+
+impl<R: RngPort + ?Sized> core::fmt::Debug for RngRef<'_, R> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("RngRef").finish_non_exhaustive()
+    }
+}
+
+impl<R: RngPort + ?Sized> RngPort for RngRef<'_, R> {
+    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
+        self.0.fill_bytes(dest)
+    }
+}
+
 /// Execution backend selected for bulk symmetric cryptography.
 ///
 /// Per #3682 measurement findings, Web targets keep bulk AES-256-GCM on

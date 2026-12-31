@@ -440,11 +440,13 @@ fn a_run_looks_up_only_the_notes_that_it_asks_for() {
     let mut looked_up = None;
     let _ = run_step_machine_blocking(
         &mut device.lane,
-        &mut storage,
-        &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xB0B),
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut storage,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xB0B),
+            &mut HeldProjectionCitations::default(),
+        ),
         &after(15),
         |deps, incoming| {
             if incoming.is_some() && looked_up.is_none() {

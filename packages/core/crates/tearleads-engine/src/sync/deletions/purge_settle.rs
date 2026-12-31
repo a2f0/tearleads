@@ -43,16 +43,11 @@ where
         document_id.to_owned(),
     );
     let mut warmed_users = StringSet::new();
-    match run_step_machine_blocking(
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        target.now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
-    ) {
+    let mut lane_ports =
+        crate::sync::transport::lane_ports::SyncLanePorts::new(storage, client, crypto, rng, held);
+    match run_step_machine_blocking(exec, &mut lane_ports, target.now_iso, |deps, incoming| {
+        step.step(deps, incoming, &mut warmed_users)
+    }) {
         Ok(_) => Ok(true),
         Err(ref err)
             if err.is_http_status(404)

@@ -45,11 +45,13 @@ impl Here {
         let mut warmed = StringSet::new();
         run_step_machine_blocking(
             &mut self.lane,
-            &mut self.org.storage,
-            &mut authed_mock_client(&mut http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut NoopRng,
-            &mut HeldProjectionCitations::default(),
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut self.org.storage,
+                &mut authed_mock_client(&mut http, &CLOCK),
+                &PureRustBulkCrypto,
+                &mut NoopRng,
+                &mut HeldProjectionCitations::default(),
+            ),
             SIGNED_AT,
             |deps, incoming| {
                 if incoming.is_some()

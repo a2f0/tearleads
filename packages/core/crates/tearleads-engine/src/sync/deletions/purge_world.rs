@@ -470,16 +470,16 @@ impl World {
                 (None, _) => people.send(request).unwrap(),
             }
         });
-        let result = run_step_machine_blocking(
-            &mut self.lane,
+        let mut client = authed_mock_client(&mut http, &CLOCK);
+        let mut held = HeldProjectionCitations::default();
+        let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
             &mut self.db,
-            &mut authed_mock_client(&mut http, &CLOCK),
+            &mut client,
             &PureRustBulkCrypto,
             &mut self.rng,
-            &mut HeldProjectionCitations::default(),
-            NOW,
-            advance,
+            &mut held,
         );
+        let result = run_step_machine_blocking(&mut self.lane, &mut ports, NOW, advance);
         self.asked
             .extend(http.requests.into_iter().map(|request| request.url));
         result

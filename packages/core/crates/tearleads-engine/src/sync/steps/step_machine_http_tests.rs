@@ -117,11 +117,13 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     let mut issued = false;
     let err1 = run_step_machine_blocking(
         &mut exec,
-        &mut storage,
-        &mut client1,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut storage,
+            &mut client1,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
         "2026-04-07T00:00:00.000Z",
         |deps, incoming| {
             if !issued {
@@ -159,11 +161,13 @@ fn blocking_step_runner_preserves_ambiguous_503_and_prep_exhausted_attempts() {
     let mut issued2 = false;
     let err2 = run_step_machine_blocking(
         &mut exec,
-        &mut storage,
-        &mut client2,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut storage,
+            &mut client2,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
         "2026-04-07T00:00:00.000Z",
         |deps, incoming| {
             if !issued2 {

@@ -74,6 +74,22 @@ impl<'a, 's, 'r, H: EngineHostCallbacks> TapeDispatchPorts<'a, 's, 'r, H> {
     }
 }
 
+fn container_exec_ctx<'a, 's, 'c, 'r, H: EngineHostCallbacks>(
+    storage: &'a mut HostStoragePort<'s, H>,
+    client: &'a mut SyncHttpClient<'c, StepHttpPort, FixedClock>,
+    rng: &'a mut HostRng<'r, H>,
+    held: &'a mut HeldProjectionCitations,
+    executor: Option<&'a mut DefaultSyncLaneExecutor>,
+) -> ContainerMutationExecCtx<'a, 's, 'c, 'r, H> {
+    ContainerMutationExecCtx {
+        storage,
+        client,
+        rng,
+        held,
+        executor,
+    }
+}
+
 fn build_tape_sync_client<'a>(
     api_origin: &str,
     session_snapshot: Option<&SessionContext>,
@@ -118,29 +134,22 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
             if let Some(refusal) = refuse_unknown_person(ports.tx, &mut admin, s, input.now_iso)? {
                 return Ok(refusal);
             }
-            execute_container_mutation(
-                ContainerMutationExecCtx {
-                    storage: ports.tx,
-                    client: admin.as_sync_client_mut(),
-                    rng: ports.rng,
-                    held: ports.held,
-                    executor,
-                },
-                s,
-                &input.refused,
-                input.now_iso,
-            )
+            let ctx = container_exec_ctx(
+                ports.tx,
+                admin.as_sync_client_mut(),
+                ports.rng,
+                ports.held,
+                executor,
+            );
+            execute_container_mutation(ctx, s, &input.refused, input.now_iso)
         }
-        RemoteTapeSpec::ContainerDeletePurge(s) => execute_container_delete_purge(
-            ports.tx,
-            &mut sync_client,
-            ports.rng,
-            ports.held,
-            executor,
-            s,
-            purge_request_limit(answered, ports.tx.now_ms().saturating_sub(input.now_ms)),
-            input.now_iso,
-        ),
+        RemoteTapeSpec::ContainerDeletePurge(s) => {
+            let max_requests =
+                purge_request_limit(answered, ports.tx.now_ms().saturating_sub(input.now_ms));
+            let ctx =
+                container_exec_ctx(ports.tx, &mut sync_client, ports.rng, ports.held, executor);
+            execute_container_delete_purge(ctx, s, max_requests, input.now_iso)
+        }
         RemoteTapeSpec::AuthWorkflow(s) => {
             let scratch =
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;

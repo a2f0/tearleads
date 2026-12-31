@@ -19,9 +19,10 @@ use super::device_enrollment::{
 use super::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceStateBundle, author_user_device_state,
 };
+#[cfg(test)]
+use super::device_management::RotateUserDeviceKeyEpochOutcome;
 use super::device_management::{
-    DeviceMutationActor, RemoveUserDeviceOutcome, RotateUserDeviceKeyEpochOutcome,
-    recover_secrets_for_mutation, require_chain,
+    DeviceMutationActor, RemoveUserDeviceOutcome, recover_secrets_for_mutation, require_chain,
 };
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -43,15 +44,11 @@ pub struct RemoveUserDeviceInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for RemoveUserDeviceInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "RemoveUserDeviceInput {{ user_id: {:?}, target_device_id: {:?}, now_iso: {:?}, .. }}",
-            self.user_id, self.target_device_id, self.now_iso
-        )
-    }
-}
+super::impl_redacted_debug!(RemoveUserDeviceInput<'_>, "RemoveUserDeviceInput", |s| [
+    ("user_id", &s.user_id),
+    ("target_device_id", &s.target_device_id),
+    ("now_iso", &s.now_iso),
+]);
 
 struct CommittedKeyEpochRotation {
     authored: AuthoredDeviceStateBundle,
@@ -70,11 +67,11 @@ struct KeyEpochRotationRequest<'a> {
     exhausted_msg: &'static str,
 }
 
-fn commit_key_epoch_rotation<S, H, K, C, R>(
+fn commit_key_epoch_rotation<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     req: &KeyEpochRotationRequest<'_>,
 ) -> Result<CommittedKeyEpochRotation, SyncError>
 where
@@ -82,7 +79,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let api_origin = client.api_origin().to_owned();
     let remove_ids: &[&str] = req.remove_device_id.as_slice();
@@ -170,11 +166,11 @@ where
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid target/actor, conflict exhaustion, or HTTP/storage error.
-pub fn remove_user_device<S, H, K, C, R>(
+pub fn remove_user_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &RemoveUserDeviceInput<'_>,
 ) -> Result<RemoveUserDeviceOutcome, SyncError>
 where
@@ -182,7 +178,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let api_origin = client.api_origin().to_owned();
     let stored_is_target = get_user_device_enrollment(storage, &api_origin, input.user_id)?
@@ -223,29 +218,27 @@ where
 }
 
 /// Inputs for [`rotate_user_device_key_epoch`].
+#[cfg(test)]
 #[derive(Clone, Copy)]
-pub struct RotateUserDeviceKeyEpochInput<'a> {
+pub(crate) struct RotateUserDeviceKeyEpochInput<'a> {
     /// Target user identifier.
-    pub user_id: &'a str,
+    pub(crate) user_id: &'a str,
     /// Root ML-DSA-87 signing public key bytes.
-    pub root_signing_public_key: &'a [u8],
+    pub(crate) root_signing_public_key: &'a [u8],
     /// Root ML-KEM-1024 recovery public key bytes.
-    pub root_recovery_public_key: &'a [u8],
+    pub(crate) root_recovery_public_key: &'a [u8],
     /// Signing and unwrapping actor authorizing the rotation.
-    pub actor: DeviceMutationActor<'a>,
+    pub(crate) actor: DeviceMutationActor<'a>,
     /// ISO-8601 timestamp for signing and local persistence.
-    pub now_iso: &'a str,
+    pub(crate) now_iso: &'a str,
 }
 
-impl std::fmt::Debug for RotateUserDeviceKeyEpochInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "RotateUserDeviceKeyEpochInput {{ user_id: {:?}, now_iso: {:?}, .. }}",
-            self.user_id, self.now_iso
-        )
-    }
-}
+#[cfg(test)]
+super::impl_redacted_debug!(
+    RotateUserDeviceKeyEpochInput<'_>,
+    "RotateUserDeviceKeyEpochInput",
+    |s| [("user_id", &s.user_id), ("now_iso", &s.now_iso)]
+);
 
 /// Rotates the user's encryption key epoch (`key_epoch + 1`) across all currently
 /// active devices without adding or removing any device, durably recording
@@ -253,11 +246,12 @@ impl std::fmt::Debug for RotateUserDeviceKeyEpochInput<'_> {
 ///
 /// # Errors
 /// Returns [`SyncError`] on headroom refusal, conflict exhaustion, or HTTP/storage error.
-pub fn rotate_user_device_key_epoch<S, H, K, C, R>(
+#[cfg(test)]
+pub(crate) fn rotate_user_device_key_epoch<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &RotateUserDeviceKeyEpochInput<'_>,
 ) -> Result<RotateUserDeviceKeyEpochOutcome, SyncError>
 where
@@ -265,7 +259,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let committed = commit_key_epoch_rotation(
         storage,

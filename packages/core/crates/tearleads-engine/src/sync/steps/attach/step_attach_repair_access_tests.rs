@@ -20,12 +20,12 @@ use tearleads_core::hash::sha256_bytes;
 use crate::admin::tests::admin_group_commit_fixtures::{
     ADMINS, Organization, SIGNED_AT as ORG_SIGNED_AT,
 };
-use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::sync::tests::sync_container_query_helpers::{
     encode_document_query_response, share_container_to,
 };
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, authed_mock_client, signer_keys_for, status_resp,
+    DynamicMockHttp, SplitMixRng, signer_keys_for, status_resp,
 };
 use crate::sync::tests::sync_realtime_tests::MockWs;
 
@@ -33,7 +33,7 @@ use super::repair_tests::{
     BROKEN_BINDING, BROKEN_BLOB, PAYLOAD, bind_ack_resp, broken_listing, dummy_summary,
     multipart_stage_resp, run_repair_pass, writable_repair_note,
 };
-use super::{CLOCK, replace_loro_slots};
+use super::{replace_loro_slots, run_attach_machine};
 use crate::sync::SyncError;
 use crate::sync::attachments::MAX_DOCUMENT_VERSION_REFRESHES;
 use crate::sync::hex_lower;
@@ -42,7 +42,6 @@ use crate::sync::keys::content_key_signer_fixture::{
 };
 use crate::sync::keys::content_key_signer_folder::FIRST_KEY;
 use crate::sync::mutations::ContainerShareRecipient;
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_refused_group_tests::{LOCAL, policies_served};
@@ -50,7 +49,6 @@ use crate::sync::steps::repair::step_recipient_refresh_fixtures::{
     Folder, group_of, policy_answer,
 };
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
-use crate::sync::steps::step_http::run_step_machine_blocking_with_blobs;
 use crate::sync::steps::step_machine_repair_tests::{
     seed_queued_doc, seed_typed_places_from_projection,
 };
@@ -203,20 +201,15 @@ fn unread_write_group_on_stale_access_refresh_completes_repair() {
         }
         status_resp(404, &json!({ "error": format!("unexpected {}", req.url) }))
     });
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(0x6209);
-    let mut held = HeldProjectionCitations::default();
     let mut machine = AttachmentSyncStepMachine::new(LOCAL, DOC).with_check_repair(true);
-    run_step_machine_blocking_with_blobs(
+    run_attach_machine(
         &mut lane,
         &mut org.storage,
         &mut blobs,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut http,
+        &mut machine,
+        0x6209,
         ORG_SIGNED_AT,
-        |deps, incoming| machine.step(deps, incoming),
     )
     .unwrap();
     drop(http);
@@ -264,21 +257,16 @@ fn repair_held_by_waiting_move_preserves_held_state_and_repair_retry() {
         }
         status_resp(404, &json!({ "error": format!("unexpected {}", req.url) }))
     });
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(0x4E1D);
-    let mut held = HeldProjectionCitations::default();
     let mut machine =
         AttachmentSyncStepMachine::new(note.device.local_id, DOC).with_check_repair(true);
-    run_step_machine_blocking_with_blobs(
+    run_attach_machine(
         &mut note.device.exec,
         &mut note.device.storage,
         &mut blobs,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut http,
+        &mut machine,
+        0x4E1D,
         SIGNED_AT,
-        |deps, incoming| machine.step(deps, incoming),
     )
     .unwrap();
     drop(http);

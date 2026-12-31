@@ -202,16 +202,17 @@ impl FolderDeletions {
             );
             // What was just stored for the folder before does not excuse an older proof.
             step.rollback.judge_from(exec.trust_commit_epoch(), false);
-            let proof = run_step_machine_blocking(
-                &mut exec,
+            let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
                 ports.storage,
                 ports.client,
                 ports.crypto,
                 ports.rng,
                 ports.held,
-                ctx.now_iso,
-                |deps, incoming| step.step(deps, incoming, &mut warmed_users),
-            )?;
+            );
+            let proof =
+                run_step_machine_blocking(&mut exec, &mut lane_ports, ctx.now_iso, |d, i| {
+                    step.step(d, i, &mut warmed_users)
+                })?;
             if let Some(groups_now) = groups_now {
                 let parsed_proof = parse_verified_deletion_proof(&proof)?;
                 let mut standing_ports = DeletionStandingPorts {

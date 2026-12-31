@@ -21,7 +21,7 @@ mod device_field_update;
 pub mod device_keys;
 mod device_list_read;
 pub use device_list_read::{DeviceListRead, DeviceListReadStep};
-/// Device listing, label and descriptor updates, removal, and key-epoch rotation.
+/// Device listing, label and descriptor updates, and removal (with key-epoch rotation).
 pub mod device_management;
 mod device_management_ops;
 /// Multi-device pairing initiator and approver workflows.
@@ -81,6 +81,32 @@ pub(crate) const STABLE_DOCUMENT_ID_NAMESPACE: [u8; 16] = [
 pub(crate) const SYSTEM_CONTAINER_ID_NAMESPACE: [u8; 16] = [
     0xc5, 0x5e, 0x8f, 0x2e, 0x3d, 0x82, 0x4b, 0x4d, 0x8d, 0xbd, 0x0d, 0xd2, 0xd3, 0x60, 0xb3, 0x6d,
 ];
+
+/// Formats selected non-sensitive fields of a struct with `debug_struct(...).finish_non_exhaustive()`,
+/// preserving `{:#?}` pretty-printing while redacting secret fields.
+pub(super) fn debug_non_exhaustive(
+    f: &mut std::fmt::Formatter<'_>,
+    name: &str,
+    fields: &[(&str, &dyn std::fmt::Debug)],
+) -> std::fmt::Result {
+    let mut d = f.debug_struct(name);
+    for (k, v) in fields {
+        d.field(k, v);
+    }
+    d.finish_non_exhaustive()
+}
+
+macro_rules! impl_redacted_debug {
+    ($ty:ty, $name:literal, |$s:ident| [ $( ($field:literal, $expr:expr) ),+ $(,)? ]) => {
+        impl std::fmt::Debug for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let $s = self;
+                $crate::auth::debug_non_exhaustive(f, $name, &[$(($field, $expr)),+])
+            }
+        }
+    };
+}
+pub(super) use impl_redacted_debug;
 
 /// Builds a canonical JSON object from `(key, value)` pairs.
 #[inline(never)]
