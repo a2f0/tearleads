@@ -12,7 +12,7 @@ import {
   LiveSyncHarness,
   makeLiveSyncFixture,
   makeTarget,
-} from "../../../../test/helpers/engineLiveSyncFixtures";
+} from "../../../../test/helpers/engine/engineLiveSyncFixtures";
 import { resolveCanonicalApiOrigin } from "./useEngineLiveSync";
 
 afterEach(cleanup);

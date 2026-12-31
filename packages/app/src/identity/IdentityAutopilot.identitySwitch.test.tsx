@@ -8,8 +8,8 @@ import {
   within,
 } from "@testing-library/react";
 import { useEffect } from "react";
-import { confirmRecoveryKeyBackup } from "../../test/helpers/accountNamePrompt";
-import { openIdentityManagerFromPane } from "../../test/helpers/identityPaneTestUtils";
+import { confirmRecoveryKeyBackup } from "../../test/helpers/identity/accountNamePrompt";
+import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
@@ -21,7 +21,7 @@ import {
   renderPane,
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
-} from "../../test/helpers/paneTestUtils";
+} from "../../test/helpers/pane/paneTestUtils";
 import { compactIdentifier } from "../mini-apps/identity-manager/sessions/IdentityManagerSessionDisplay";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";

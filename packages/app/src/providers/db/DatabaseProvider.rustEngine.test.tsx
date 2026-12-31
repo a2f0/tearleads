@@ -7,8 +7,8 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import {
   createFakeEngineClient,
   type FakeEngineClientHandle,
-} from "../../../test/helpers/fakeEngineClient";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+} from "../../../test/helpers/engine/fakeEngineClient";
+import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/identity/sharedMemoryLocalKeyring";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";

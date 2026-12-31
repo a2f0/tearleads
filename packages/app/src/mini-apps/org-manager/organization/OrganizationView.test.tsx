@@ -13,8 +13,8 @@ import {
   within,
 } from "@testing-library/react";
 import type { ContextType } from "react";
-import { mockClipboardWrites } from "../../../../test/helpers/identityLinkResolverTestKit";
-import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
+import { mockClipboardWrites } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";

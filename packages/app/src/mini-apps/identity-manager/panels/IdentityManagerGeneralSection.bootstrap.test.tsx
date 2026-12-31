@@ -12,7 +12,7 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

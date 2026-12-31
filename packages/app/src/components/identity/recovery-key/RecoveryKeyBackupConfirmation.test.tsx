@@ -8,17 +8,17 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { RECOVERY_KEY_BACKUP_AGREEMENT_LABEL } from "../../../../test/helpers/accountNamePrompt";
+import { RECOVERY_KEY_BACKUP_AGREEMENT_LABEL } from "../../../../test/helpers/identity/accountNamePrompt";
 import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
-} from "../../../../test/helpers/identityManagerTestRuntime";
-import { installPrintFrameStub } from "../../../../test/helpers/printFrameTestKit";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
+import { installPrintFrameStub } from "../../../../test/helpers/identity/printFrameTestKit";
 import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   installClipboardWriteMock,
-} from "../../../../test/helpers/recoveryKeyTestKit";
+} from "../../../../test/helpers/identity/recoveryKeyTestKit";
 import type { PasswordKeychainEntry } from "../../../host/PasswordKeychain";
 import { RecoveryKeyBackupConfirmation } from "./RecoveryKeyBackupConfirmation";
 import {

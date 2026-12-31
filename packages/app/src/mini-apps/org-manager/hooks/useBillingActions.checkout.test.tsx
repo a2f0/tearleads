@@ -11,7 +11,7 @@ import {
   OPTION,
   purchaseTraceEntries,
   renderBillingActions,
-} from "../../../../test/helpers/billingActionsTestKit";
+} from "../../../../test/helpers/billing/billingActionsTestKit";
 import { NON_ADMIN_BILLING_SCOPE } from "../../../../test/helpers/org-manager/billingFixtures";
 import { startPresentedPurchaseAndSwitchUser } from "../../../../test/helpers/org-manager/billingTestHarness";
 import { IOS_BILLING_NOTICES, ORG_MANAGER_LABELS } from "../labels";

@@ -9,7 +9,7 @@ import {
   createTestHostConfig,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
 import {
   type SeedRunnerContextValue,

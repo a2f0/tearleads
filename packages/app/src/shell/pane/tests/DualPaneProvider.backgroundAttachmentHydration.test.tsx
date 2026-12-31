@@ -26,13 +26,14 @@ import {
   createChildContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   getLifecycleConnectionGeneration,
   observeReconnectSweep,
@@ -40,9 +41,8 @@ import {
   trackEngineLifecycle,
   waitForLifecycleConnection,
   waitForLifecycleDisconnect,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { type PaneSide, usePaneSide } from "../dual-pane";

@@ -11,7 +11,7 @@ import { useState } from "react";
 import { createTestAppHostConfig } from "../../../test/helpers/appTestHostConfig";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
-import { cleanupPaneTestEnvironment } from "../../../test/helpers/paneTestUtils";
+import { cleanupPaneTestEnvironment } from "../../../test/helpers/pane/paneTestUtils";
 import { LocalKeyringUnlockGate } from "../../mini-apps/shared/gates/LocalKeyringUnlockGate";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";

@@ -1,9 +1,9 @@
 import "../../../../test/helpers/msw/server";
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
+import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
-import { renderRootWithSession } from "../../../../test/helpers/renderRootConsole";
+import { renderRootWithSession } from "../../../../test/helpers/root/renderRootConsole";
 
 afterEach(async () => {
   globalThis.localStorage.clear();

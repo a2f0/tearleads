@@ -1,11 +1,11 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act, fireEvent, waitFor } from "@testing-library/react";
-import { createIdentityManagerHostConfig } from "../../../../test/helpers/identityManagerTestRuntime";
+import { createIdentityManagerHostConfig } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   renderRecoveryKeyView,
-} from "../../../../test/helpers/recoveryKeyTestKit";
+} from "../../../../test/helpers/identity/recoveryKeyTestKit";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../components/identity/recovery-key/recoveryKeyDisclosure";

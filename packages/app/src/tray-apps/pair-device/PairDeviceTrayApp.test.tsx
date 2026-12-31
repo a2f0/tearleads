@@ -19,15 +19,15 @@ import {
 import {
   cleanupIdentityManagerTestEnvironment,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../test/helpers/msw/server";
 import * as enginePairingAndDevices from "@tearleads/client-sdk/engine-workflows";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
   capturePairingPollInterval,
   openPairDeviceDialog,
   renderPairDeviceInRuntime,
-} from "../../../test/helpers/pairDeviceTestKit";
+} from "../../../test/helpers/identity/pairDeviceTestKit";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import * as enginePairingInitiator from "../../providers/engine/enginePairingInitiator";
 import { TRAY_APPS } from "../registry";
 import { PairDeviceTrayApp } from "./PairDeviceTrayApp";

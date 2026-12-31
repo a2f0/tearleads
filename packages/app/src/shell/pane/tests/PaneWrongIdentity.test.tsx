@@ -20,6 +20,7 @@ import {
   createGroupAndAddPeer,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -29,13 +30,12 @@ import {
   unmountLifecyclePane,
   waitForLifecycleConnection,
   waitForLifecycleQuiet,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
-} from "../../../../test/helpers/paneTestUtils";
-import { renderPersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { renderPersistedLifecyclePane } from "../../../../test/helpers/pane/persistedLifecyclePane";
 import type { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 import { WRONG_KEYS_GUIDANCE } from "../../../components/security-incidents/securityIncidentGuidance";
 import { DESTROY_KEY_PACKAGE_CONFIRMATION_PHRASE } from "../../../components/shared/DestroyKeyPackageConfirmationDialog";

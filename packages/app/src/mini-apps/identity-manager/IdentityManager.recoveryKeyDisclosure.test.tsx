@@ -2,14 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { act, fireEvent } from "@testing-library/react";
 import { useState } from "react";
-import { TestWebSocket } from "../../../test/helpers/identityManagerTestRuntime";
+import { TestWebSocket } from "../../../test/helpers/identity/identityManagerTestRuntime";
 import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   installClipboardWriteMock,
   installDeferredClipboardWriteMock,
   renderRecoveryKeyView,
-} from "../../../test/helpers/recoveryKeyTestKit";
+} from "../../../test/helpers/identity/recoveryKeyTestKit";
 import "../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../components/identity/recovery-key/recoveryKeyDisclosure";

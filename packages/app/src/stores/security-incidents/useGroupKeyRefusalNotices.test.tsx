@@ -13,11 +13,11 @@ import {
   renderHook,
   waitFor,
 } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import {
   makeOrgReadModelStateFixture,
   makeOrgReadModelUserFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { GroupKeyRefusalPaneBannerView } from "../../shell/layout/GroupKeyRefusalPaneBanner";
 import { useNamedGroupKeyRefusals } from "./useGroupKeyRefusalNotices";
 

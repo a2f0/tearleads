@@ -4,7 +4,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   createFakeDocumentIndexes,
   type FakeDocumentIndexes,
-} from "../../../test/helpers/fakeDocumentIndexes";
+} from "../../../test/helpers/engine/fakeDocumentIndexes";
 import * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useDocumentIndex } from "./useDocumentIndex";
 

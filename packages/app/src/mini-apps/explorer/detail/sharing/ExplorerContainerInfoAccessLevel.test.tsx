@@ -8,6 +8,10 @@ import { EngineRemoteWorkflowError } from "@tearleads/client-sdk/engine-workflow
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { cloneElement } from "react";
 import {
+  createTestContainerGroup,
+  createTestContainerSecurity,
+} from "../../../../../test/helpers/explorer/containerInfoFixtures";
+import {
   containerInfo,
   grant,
   openMenuOptions,
@@ -19,11 +23,7 @@ import {
   READ_MODEL_WITH_GROUPS,
   rows,
   type ShareWithUser,
-} from "../../../../../test/helpers/containerInfoPanelKit";
-import {
-  createTestContainerGroup,
-  createTestContainerSecurity,
-} from "../../../../../test/helpers/explorer/containerInfoFixtures";
+} from "../../../../../test/helpers/explorer/containerInfoPanelKit";
 import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
 import { EXPLORER_LABELS } from "../../labels";
 import {

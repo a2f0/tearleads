@@ -3,7 +3,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import {
   createExplorerModel,
   renderExplorerRoutedChrome as renderChrome,
-} from "../../../../test/helpers/explorerRoutedChromeTestUtils";
+} from "../../../../test/helpers/explorer/explorerRoutedChromeTestUtils";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
 

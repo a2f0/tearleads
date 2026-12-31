@@ -28,6 +28,7 @@ import {
   updateEngineDeviceDescriptor,
 } from "@tearleads/client-sdk/engine-workflows";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
+import { testEngineIdentityKeys } from "../../../test/helpers/engine/testEngineIdentityKeys";
 import {
   createTestTearleads,
   createWorkflowTransportHarness,
@@ -35,7 +36,6 @@ import {
   makeInspectPairingDataFixture,
 } from "../../../test/helpers/engineIntegrationHarness";
 import { createAuthenticatedEngineTearleads } from "../../../test/helpers/providers/engineTestFixtures";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 test("loginViaEngine, logoutRemoteViaEngine, and registerViaEngine handle busy retries, claim tokens, enrolled devices, and auth errors", async () => {
   const tearleads = await createTestTearleads();

@@ -1,7 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { TwoFactorLoginError } from "@tearleads/client-sdk";
+import { renderPairingAndRecoveryActions } from "../../../test/helpers/identity/renderPairingAndRecoveryActions";
 import { createMockPairingSwitchTearleads } from "../../../test/helpers/providers/identityTestFixtures";
-import { renderPairingAndRecoveryActions } from "../../../test/helpers/renderPairingAndRecoveryActions";
 import type { LocalIdentityRepository } from "./localIdentityRegistry";
 
 test("switchActiveIdentity persists the current identity, transitions cleanly, and strips the app-only option", async () => {

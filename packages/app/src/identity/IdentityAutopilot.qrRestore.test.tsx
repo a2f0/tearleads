@@ -1,6 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { fireEvent, waitFor, within } from "@testing-library/react";
+import { installRecoveryQrCamera } from "../../test/helpers/identity/recoveryQrCameraTestKit";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -8,13 +9,12 @@ import {
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-} from "../../test/helpers/paneLifecycleTestUtils";
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../test/helpers/paneTestUtils";
-import { installRecoveryQrCamera } from "../../test/helpers/recoveryQrCameraTestKit";
+} from "../../test/helpers/pane/paneTestUtils";
 
 let restoreCamera: (() => void) | undefined;
 afterEach(async () => {

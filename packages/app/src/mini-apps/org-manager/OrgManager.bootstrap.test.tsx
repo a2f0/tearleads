@@ -4,7 +4,7 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
-import { renderLifecyclePane } from "../../../test/helpers/paneLifecycleTestUtils";
+import { renderLifecyclePane } from "../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
@@ -13,7 +13,7 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPaneRuntimeToSettle,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

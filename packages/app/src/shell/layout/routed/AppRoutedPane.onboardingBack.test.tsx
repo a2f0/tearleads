@@ -6,11 +6,11 @@ import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import {
   forceTabletRoutedTier,
   renderRoutedPane,
-} from "../../../../test/helpers/routedPaneTestUtils";
+} from "../../../../test/helpers/pane/routedPaneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

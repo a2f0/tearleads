@@ -6,7 +6,7 @@ import {
 } from "@tearleads/client-sdk";
 import { generateSigningKeyPair } from "@tearleads/crypto";
 import { act, cleanup, render } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import { mockCryptoSessionPersistenceSpies } from "../../../test/helpers/providers/cryptoSessionTestFixtures";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import {

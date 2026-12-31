@@ -3,17 +3,17 @@ import type { EngineClient, Tearleads } from "@tearleads/client-sdk";
 import { waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import { getExplorerSidebarItem } from "../../../../test/helpers/dual-pane/dualPaneCore";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
+import {
+  expectOnlyLocalReads,
+  storePeerFolder,
+} from "../../../../test/helpers/explorer/openExplorerReads";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { ensureTestApiApp } from "../../../../test/helpers/msw/testApiApp";
-import {
-  expectOnlyLocalReads,
-  storePeerFolder,
-} from "../../../../test/helpers/openExplorerReads";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   expectLifecycleNotes,
   expectLifecycleReads,
@@ -27,11 +27,11 @@ import {
   waitForLifecycleConnection,
   waitForLifecycleDisconnect,
   waitForLifecycleTreeCrawl,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

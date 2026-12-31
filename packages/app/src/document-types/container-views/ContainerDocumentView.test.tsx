@@ -13,8 +13,8 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
-import { ContainerDocumentViewHost } from "../../../test/helpers/containerDocumentViewHost";
 import { HostBack } from "../../../test/helpers/documentRowHost";
+import { ContainerDocumentViewHost } from "../../../test/helpers/explorer/containerDocumentViewHost";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import * as Contact from "../contact/ContactDocumentApp";
 import * as Notes from "../note/NoteDocumentApp";

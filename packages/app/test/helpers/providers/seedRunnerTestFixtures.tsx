@@ -15,7 +15,7 @@ import {
 } from "../../../src/shell/pane/dual-pane";
 import { PaneProvider } from "../../../src/shell/pane/runtime/PaneProvider";
 import { AppLayoutTestProviders } from "../appLayoutTestProviders";
-import { bootRealEngineAppRuntime } from "../rustEngineStoreTestHarness";
+import { bootRealEngineAppRuntime } from "../engine/rustEngineStoreTestHarness";
 
 export function createMinimalContinuityAssetMap(): ReadonlyMap<
   string,

@@ -20,6 +20,7 @@ import {
   generateIdentityKeyPairsFromSeedPhrase,
   toFingerprint,
 } from "@tearleads/crypto";
+import { testEngineIdentityKeys } from "../../../test/helpers/engine/testEngineIdentityKeys";
 import {
   createMockIdentityOpenedResult,
   createTestTearleads,
@@ -32,7 +33,6 @@ import {
   createDeferredRemoteAuthClient,
   switchToFreshIdentity,
 } from "../../../test/helpers/providers/engineTestFixtures";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
 
 test("registerViaEngine drops late response and skips binding when identity changes in flight", async () => {
   const tearleads = await createTestTearleads();

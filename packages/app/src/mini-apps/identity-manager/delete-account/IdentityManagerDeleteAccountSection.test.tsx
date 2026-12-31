@@ -10,11 +10,11 @@ import {
   renderDeleteAccountHarness,
   renderToggleableDeleteAccountRuntime,
   stubNativeManagementUrl,
-} from "../../../../test/helpers/deleteAccountTestHarness";
+} from "../../../../test/helpers/identity/deleteAccountTestHarness";
 import {
   cleanupIdentityManagerTestEnvironment,
   seedAuthenticatedIdentity,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import type { OpenSubscriptionManagementFn } from "../../../host/AppHostConfig";

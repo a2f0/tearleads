@@ -2,17 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EngineClient } from "@tearleads/client-sdk";
-import {
-  clearInMemoryTestEngineVaults,
-  createInMemoryEngineClientFactory,
-} from "../../../test/helpers/inMemoryEngineClientFactory";
-import { nativeTestEngineVaultRoot } from "../../../test/helpers/nativeTestEngineVault";
-import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
+import { nativeTestEngineVaultRoot } from "../../../test/helpers/engine/nativeTestEngineVault";
 import {
   cleanUpTestEngineVaults,
   runEveryCleanup,
   takeTestEngineVaultMisuses,
-} from "../../../test/helpers/testEngineVaultHooks";
+} from "../../../test/helpers/engine/testEngineVaultHooks";
+import {
+  clearInMemoryTestEngineVaults,
+  createInMemoryEngineClientFactory,
+} from "../../../test/helpers/inMemoryEngineClientFactory";
+import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
 import { createWasmPersistedPaneStorage } from "../../../test/helpers/wasmPersistedPaneStorage";
 
 afterEach(() => {

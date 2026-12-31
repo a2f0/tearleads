@@ -3,11 +3,11 @@ import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { ORG_MANAGER_LABELS } from "../../../src/mini-apps/org-manager/labels";
 import { settleAppTestRuntimeInAct } from "../appRuntimeIdle";
+import { createPeerIdentityLink } from "../identity/identityLinkFixtures";
 import {
   summarizeProxiedApiRequests,
   truncateText,
-} from "../dualPaneRequestSummary";
-import { createPeerIdentityLink } from "../identityLinkFixtures";
+} from "../pane/dualPaneRequestSummary";
 import { waitForCondition } from "../waitForCondition";
 import {
   interact,

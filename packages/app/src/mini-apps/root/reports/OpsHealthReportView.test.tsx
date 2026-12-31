@@ -1,14 +1,14 @@
 import "../../../../test/helpers/msw/server";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { fireEvent, within } from "@testing-library/react";
-import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
+import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   clickRootToolbarButton,
   openRootReport,
   renderRootWithSession,
-} from "../../../../test/helpers/renderRootConsole";
-import { ROOT_TEST_ORGANIZATION } from "../../../../test/helpers/rootConsoleFixtures";
+} from "../../../../test/helpers/root/renderRootConsole";
+import { ROOT_TEST_ORGANIZATION } from "../../../../test/helpers/root/rootConsoleFixtures";
 
 afterEach(async () => {
   await cleanupIdentityManagerTestEnvironment();

@@ -3,14 +3,14 @@ import type { EngineClient, SecurityIncident } from "@tearleads/client-sdk";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../test/helpers/openSystemMonitor";
-import { listVaultContainers } from "../../../test/helpers/paneContactsFolders";
+import { listVaultContainers } from "../../../test/helpers/pane/paneContactsFolders";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   openExplorer,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../test/helpers/paneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { systemMonitorModeStorageKey } from "../../mini-apps/system-monitor/systemMonitorMode";
 import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";

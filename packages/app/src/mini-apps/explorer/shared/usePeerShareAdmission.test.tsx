@@ -9,7 +9,7 @@ import { cloneElement } from "react";
 import {
   panelElement,
   type ShareWithUser,
-} from "../../../../test/helpers/containerInfoPanelKit";
+} from "../../../../test/helpers/explorer/containerInfoPanelKit";
 import { renderInfoPage } from "../../../../test/helpers/explorer/infoPage";
 import * as identityLinks from "../../../providers/identity-links/useIdentityLinks";
 import * as peerPane from "../../../shell/pane/dual-pane";

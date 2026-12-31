@@ -5,8 +5,8 @@ import {
 } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { recoverEnginePurgedOrganization } from "@tearleads/client-sdk/engine-workflows";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
-import { billingFixture } from "../../../test/helpers/organizationBillingTestFixtures";
+import { billingFixture } from "../../../test/helpers/billing/organizationBillingTestFixtures";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 
 const spies: Array<{ mockRestore: () => void }> = [];
 

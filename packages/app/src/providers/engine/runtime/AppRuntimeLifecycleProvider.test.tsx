@@ -4,7 +4,7 @@ import {
   type EngineClient,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../../test/helpers/engine/fakeEngineClient";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { CreateEngineClientOptions } from "../../../host/AppHostConfig";
 import { AppRuntimeProvider } from "../../AppRuntimeProvider";

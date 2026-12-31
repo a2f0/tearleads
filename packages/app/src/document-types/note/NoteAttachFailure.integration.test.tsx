@@ -11,7 +11,7 @@ import { useState } from "react";
 import {
   bootRealEngineAppRuntime,
   listEngineContainerDocumentIds,
-} from "../../../test/helpers/rustEngineStoreTestHarness";
+} from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import { Notes } from "../../mini-apps/notes/Notes";
 import { LogProvider } from "../../providers/logging/LogProvider";
 import {

@@ -17,8 +17,8 @@ import {
 } from "../../../src/providers/identity/localIdentitySwitching";
 import { localIdentityScope } from "../../../src/providers/local-keyring/localKeyringScopes";
 import type { useTearleads } from "../../../src/providers/sdk/TearleadsProvider";
-import { createSharedMemoryLocalKeyringFactory } from "../sharedMemoryLocalKeyring";
-import { testEngineIdentityKeys } from "../testEngineIdentityKeys";
+import { testEngineIdentityKeys } from "../engine/testEngineIdentityKeys";
+import { createSharedMemoryLocalKeyringFactory } from "../identity/sharedMemoryLocalKeyring";
 import {
   createMemoryKeyValueStorage,
   type MemoryKeyValueStorage,

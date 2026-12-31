@@ -4,7 +4,7 @@ import {
   type VaultEvent,
   type VaultLifecycle,
   vaultOpenRefusal,
-} from "../../../test/helpers/nativeTestEngineVaultMachine";
+} from "../../../test/helpers/engine/nativeTestEngineVaultMachine";
 
 type Host = "first" | "second";
 type State = VaultLifecycle<Host>;

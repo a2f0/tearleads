@@ -21,9 +21,9 @@ import {
   spies,
   stubEnvironment,
   wrapper,
-} from "../../../../test/helpers/billingPanelTestKit";
-import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
-import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
+} from "../../../../test/helpers/billing/billingPanelTestKit";
+import { billingFixture } from "../../../../test/helpers/billing/organizationBillingTestFixtures";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";

@@ -26,19 +26,19 @@ import {
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
 import { openOrgManager } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import {
-  requestPath,
-  summarizeProxiedApiRequests,
-  truncateText,
-} from "../../../../test/helpers/dualPaneRequestSummary";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import {
+  requestPath,
+  summarizeProxiedApiRequests,
+  truncateText,
+} from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const CUSTOM_CONTACT_NICKNAME = "Recovery Friend";
 const NESTED_CONTAINER_NAME = "Recovery Nested Folder";

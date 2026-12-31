@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { cleanup, renderHook } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import * as readyClient from "../engine/resolveReadyEngineClientForIdentity";
 import { useCryptoAuthActions } from "./useCryptoAuthActions";
 

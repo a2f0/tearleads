@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, test } from "bun:test";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
+import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/identity/sharedMemoryLocalKeyring";
 import { localIdentityScope } from "../local-keyring/localKeyringScopes";
 import {
   type AccountNamingPersistence,

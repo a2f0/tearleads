@@ -21,7 +21,7 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import { withOrgManagerRoute } from "../../../../test/helpers/org-manager/orgManagerRoute";
 import { DATA_USAGE_LABELS } from "../../shared/dataUsageLabels";
 import { OrgManagerUsageView } from "./OrgManagerUsageView";

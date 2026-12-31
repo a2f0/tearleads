@@ -8,6 +8,10 @@ import { fireEvent, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../test/helpers/dual-pane/dualPaneCore";
 import { openMiniApp } from "../../../test/helpers/dual-pane/dualPaneMiniAppKit";
 import {
+  signedIn,
+  TIMEOUT,
+} from "../../../test/helpers/identity/removedInstallKit";
+import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -15,16 +19,15 @@ import {
 import {
   renderLifecyclePane,
   waitForLifecycleQuiet,
-} from "../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   generateIdentityAndWaitForDb,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
-} from "../../../test/helpers/paneTestUtils";
-import { signedIn, TIMEOUT } from "../../../test/helpers/removedInstallKit";
-import { forceTabletRoutedTier } from "../../../test/helpers/routedPaneTestUtils";
+} from "../../../test/helpers/pane/paneTestUtils";
+import { forceTabletRoutedTier } from "../../../test/helpers/pane/routedPaneTestUtils";
 import {
   beforeOpening,
   engineOf,

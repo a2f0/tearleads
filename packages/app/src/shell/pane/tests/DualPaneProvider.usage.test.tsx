@@ -22,8 +22,8 @@ import {
 import {
   createTestHostConfig,
   flattenPaneStatusText,
-} from "../../../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../../test/helpers/paneWindowingTestProvider";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../../test/helpers/pane/paneWindowingTestProvider";
 import { renderEmptyDesktop } from "../../../../test/helpers/renderEmptyDesktop";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 import { useRegisterCurrentIdentity } from "../../../identity/useRegisterCurrentIdentity";

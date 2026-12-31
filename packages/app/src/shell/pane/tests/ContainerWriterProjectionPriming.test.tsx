@@ -15,15 +15,15 @@ import {
   openExplorerContainerInfo,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
 import {
-  requestPath,
-  summarizeProxiedApiRequests,
-} from "../../../../test/helpers/dualPaneRequestSummary";
-import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import {
+  requestPath,
+  summarizeProxiedApiRequests,
+} from "../../../../test/helpers/pane/dualPaneRequestSummary";
 
 afterEach(async () => {
   cleanup();

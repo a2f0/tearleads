@@ -21,8 +21,8 @@ import {
   createOrganizationGroup,
   openOrgManager,
 } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
-import { createPeerIdentityLink } from "../../../../test/helpers/identityLinkFixtures";
+import { createPeerIdentityLink } from "../../../../test/helpers/identity/identityLinkFixtures";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   listProxiedApiRequests,
@@ -31,8 +31,8 @@ import {
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { organizationSwitcherOptions } from "../../../../test/helpers/organizationSwitcherOptions";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import type { PaneSide } from "../dual-pane";
 
 interface AuthenticatedSessionResponse {

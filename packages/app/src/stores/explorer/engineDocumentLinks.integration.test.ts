@@ -6,8 +6,8 @@ import {
   localAttachmentStorageKey,
 } from "@tearleads/client-sdk/engine-workflows";
 import { sha256Hex } from "@tearleads/crypto";
+import { upsertEngineTestContainer } from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import { openEngineClientForTest } from "../../../test/helpers/engineIntegrationHarness";
-import { upsertEngineTestContainer } from "../../../test/helpers/rustEngineStoreTestHarness";
 
 describe("createEngineDocumentLinks (real engine)", () => {
   test("openDocument returns EngineDocumentStore, copy duplicates attachments/skips missing blobs, and purge deletes local docs only", async () => {

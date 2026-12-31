@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { act, fireEvent } from "@testing-library/react";
-import { createTestHostConfig } from "../../../../test/helpers/paneTestUtils";
+import { createTestHostConfig } from "../../../../test/helpers/pane/paneTestUtils";
 import {
   forceMobileRoutedTier,
   forceTabletRoutedTier,
   renderRoutedPane,
-} from "../../../../test/helpers/routedPaneTestUtils";
+} from "../../../../test/helpers/pane/routedPaneTestUtils";
 import { ROUTED_MINI_APP_NAV_ITEMS } from "../../../mini-apps/catalog";
 import { MINI_APPS } from "../../../mini-apps/registry";
 import { filterVisibleMiniAppItems } from "../../../mini-apps/shared/launcher/miniAppVisibility";

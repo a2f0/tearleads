@@ -13,7 +13,7 @@ import {
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
