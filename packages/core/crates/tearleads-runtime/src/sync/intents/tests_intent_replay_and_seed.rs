@@ -80,18 +80,14 @@ fn remote_delete_container_records_tombstone_and_404_maximal_fence() {
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_root(&host, &mut state);
     let synced_child = "20000000-0000-4000-8000-000000000010";
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": synced_child,
-            "organizationId": ORG_ID,
-            "parentId": ROOT_ID,
-            "displayName": "RemoteFolder",
-            "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:01.000Z"
-        }),
+        synced_child,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("RemoteFolder"),
+        Some("2026-04-07T00:00:01.000Z"),
     );
 
     let start = crate::test_host::start_purge_rpc_proto(
@@ -237,22 +233,18 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
     let dst_id = "20000000-0000-4000-8000-000000000020";
     let child_id = "20000000-0000-4000-8000-000000000021";
     for (id, parent, name) in [
-        (src_id, Value::Null, "Root"),
-        (dst_id, json!(src_id), "Dest"),
-        (child_id, json!(src_id), "Movable"),
+        (src_id, None, "Root"),
+        (dst_id, Some(src_id), "Dest"),
+        (child_id, Some(src_id), "Movable"),
     ] {
-        let _ = call_ok(
+        crate::test_host::upsert_synced_container_proto(
             &host,
             &mut state,
-            "upsertContainer",
-            &json!({
-                "id": id,
-                "organizationId": ORG_ID,
-                "parentId": parent,
-                "displayName": name,
-                "effectiveAccessLevel": "admin",
-                "serverCreatedAt": "2026-04-07T00:00:00.000Z"
-            }),
+            id,
+            ORG_ID,
+            parent,
+            Some(name),
+            Some("2026-04-07T00:00:00.000Z"),
         );
     }
     let _ = crate::test_host::move_container_proto(&host, &mut state, child_id, dst_id).unwrap();

@@ -13,7 +13,7 @@ use tearleads_client::repos::principal_history::read_organization_policy_directo
 
 use super::policy_history_catch_up::{contains_head, false_group_policy};
 use super::policy_history_directory::{founder_of, held_directory, is_false_policy};
-use super::policy_history_page::PageWindow;
+use super::policy_history_page::{PageWindow, VerifiedPageEntry};
 use super::policy_history_page_cache::{
     load_local_resumed_summary, load_local_verified_summary, resolve_local_page_groups,
     truncate_summary_to_hash,
@@ -21,7 +21,6 @@ use super::policy_history_page_cache::{
 use super::policy_history_page_held::{
     bind_cached_directory_row, held_history, load_cached_directory_prefix,
 };
-use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::OrganizationAuthorityDescriptor;
 use crate::sync::SyncError;
 
@@ -202,13 +201,10 @@ fn load_local_org_directory_and_founder<S: StoragePort + ?Sized>(
     else {
         return Ok(None);
     };
-    let Some(head_entry) = org_summary.entries.last() else {
+    let Some(head_entry) = VerifiedPageEntry::from_summary_head(&org_summary) else {
         return Ok(None);
     };
-    let Some(state) = head_entry.get("state") else {
-        return Ok(None);
-    };
-    let Ok(reference) = parse_head_from_state(state) else {
+    let Ok(reference) = head_entry.head() else {
         return Ok(None);
     };
     let rows = match read_organization_policy_directories_range(
@@ -228,7 +224,7 @@ fn load_local_org_directory_and_founder<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     let Some(verified) =
-        bind_cached_directory_row(organization_id, reference, &row.ciphertext, head_entry)
+        bind_cached_directory_row(organization_id, reference, &row.ciphertext, &head_entry)
     else {
         return Ok(None);
     };

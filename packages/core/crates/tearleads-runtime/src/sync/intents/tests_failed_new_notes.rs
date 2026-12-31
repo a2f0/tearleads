@@ -276,12 +276,13 @@ fn what_is_in_a_folder_waits_for_it_however_often_it_failed() {
     let inner = create_child_id(&device.host, &mut device.state, &folder, "Inner");
     assert_ne!(folder, inner);
     device.write_note(FIRST);
-    let moved = json!({
-        "localId": FIRST, "sourceContainerId": ROOT_ID, "targetContainerId": folder,
-        "replaceLinkedContainers": true,
-    });
-    let moved = call_ok(&device.host, &mut device.state, "relinkDocument", &moved);
-    assert_eq!(moved["changed"], true);
+    let moved = crate::test_host::relink_document_proto(
+        &device.host,
+        &mut device.state,
+        &crate::test_host::relink_replace_req(FIRST, Some(ROOT_ID), &folder),
+    )
+    .unwrap();
+    assert!(moved.changed);
     for _ in 0..4 {
         let sent = device.next_try();
         assert_eq!(sent.object_id, folder);

@@ -19,7 +19,9 @@ use super::step_attach_refused::{AttachWriteCheck, DetachAfterPrune};
 use super::step_attach_repair::{RepairAttachmentTask, is_retryable_repair_error};
 use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutcome};
 use crate::sync::SyncError;
-use crate::sync::crawl::signed_places::cached_doc_place_needs_refresh;
+use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
+use crate::sync::crawl::signed_places::CachedDocPlaceCheck;
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
 use crate::sync::steps::doc::step_doc_refused::has_refused_pending_attachments;
@@ -205,24 +207,26 @@ impl AttachmentSyncStepMachine {
         // Refused notes with waiting uploads always fetch a fresh verified
         // projection so restored access is never masked by a cached read-only copy.
         let app_kind = deps.exec.default_app_kind().to_owned();
-        let use_cache = self.outgoing == OutgoingWrites::ReadOnly
-            || !has_refused_pending_attachments(deps.storage, &app_kind, &self.local_id)?;
-        if use_cache
+        if (self.outgoing == OutgoingWrites::ReadOnly
+            || !has_refused_pending_attachments(deps.storage, &app_kind, &self.local_id)?)
             && let Some(proj) = deps
                 .exec
                 .cached_document_projection(deps.storage, &self.document_id)?
         {
-            let needs_fresh = cached_doc_place_needs_refresh(
-                self.outgoing,
-                false,
-                deps.exec,
-                deps.storage,
-                &app_kind,
-                &self.local_id,
-                &self.document_id,
-                &proj,
-            )?;
-            if !needs_fresh {
+            let check = CachedDocPlaceCheck {
+                outgoing: self.outgoing,
+                has_queued_edits: false,
+                app_kind: &app_kind,
+                local_id: &self.local_id,
+                document_id: DocumentId::new(&self.document_id),
+            };
+            if !check.has_unsent_work(deps.storage)?
+                || !check.cached_place_needs_refresh(
+                    deps.exec,
+                    deps.storage,
+                    &parse_signed_projection_places(&proj, None)?,
+                )?
+            {
                 self.enter_with_projection(deps, proj, true)?;
                 return Ok(None);
             }

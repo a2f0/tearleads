@@ -11,11 +11,10 @@ use tearleads_client::ports::{HttpHeader, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
-use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
-use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history::{VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary};
 use super::policy_history_bundle::try_load_cached_principal_history;
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource};
 use super::policy_types::{
@@ -205,8 +204,11 @@ impl CaughtUpHistoryRead {
         &self,
         storage: &mut S,
     ) -> Result<bool, SyncError> {
-        let admins = self.read.external_authority.as_ref();
-        let admins = admins.and_then(|it| PrincipalHeadRef::from_json(it.get("currentHead")?).ok());
+        let admins = self
+            .read
+            .external_authority
+            .as_ref()
+            .and_then(VerifiedPolicyAuthority::current_head);
         match admins {
             Some(head) => {
                 Ok(newer_checkpoint(storage, "group", &head.principal_id, head.version)?.is_some())
@@ -300,15 +302,11 @@ impl CaughtUpHistoryRead {
 fn check_citations(
     organization_id: &str,
     summary: &VerifiedPrincipalHistorySummary,
-    authority: Option<&Value>,
+    authority: Option<&VerifiedPolicyAuthority>,
 ) -> Result<(), SyncError> {
-    let hashes = |entries: Option<&Value>, path: &str| -> StringSet {
-        let entries = entries.and_then(Value::as_array).into_iter().flatten();
-        entries
-            .filter_map(|entry| entry.pointer(path)?.as_str().map(str::to_owned))
-            .collect()
-    };
-    let vouching = hashes(authority.and_then(|it| it.get("states")), "/head/stateHash");
+    let vouching = authority
+        .map(VerifiedPolicyAuthority::state_hashes)
+        .unwrap_or_default();
     let vouched = citations(summary).all(|cited| {
         let hash = cited.get("stateHash").and_then(Value::as_str);
         hash.is_some_and(|hash| vouching.contains(hash))

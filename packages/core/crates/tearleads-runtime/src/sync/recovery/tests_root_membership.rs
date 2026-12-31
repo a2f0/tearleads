@@ -25,23 +25,14 @@ pub(crate) fn seed_synced_ctr(
     root_member: bool,
     system_slot: Option<&str>,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "upsertContainer",
-        &json!({
-            "id": id,
-            "organizationId": "org-1",
-            "parentId": parent_id,
-            "metadataDocumentId": format!("meta-{id}"),
-            "systemSlot": system_slot,
-            "displayName": id,
-            "effectiveAccessLevel": level,
-            "rootLaneMember": root_member,
-            "serverCreatedAt": T0,
-            "serverUpdatedAt": T0,
-        }),
-    );
+    let mut req =
+        crate::test_host::upsert_synced_ctr_req(id, "org-1", parent_id, Some(id), Some(T0));
+    req.metadata_document_id = Some(format!("meta-{id}"));
+    req.system_slot = system_slot.map(str::to_owned);
+    req.effective_access_level = Some(level.to_owned());
+    req.root_lane_member = Some(root_member);
+    req.server_updated_at = Some(T0.to_owned());
+    crate::test_host::upsert_container_req_proto(host, state, &req);
 }
 
 pub(crate) fn seed_synced_doc(

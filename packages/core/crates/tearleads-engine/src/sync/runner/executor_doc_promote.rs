@@ -31,7 +31,7 @@ use super::executor_doc_ops::{SignedDocumentCreatePlan, build_document_create_pl
 use crate::auth::derive_stable_document_id;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
-use crate::sync::crawl::signed_places::folder_for_new_note;
+use crate::sync::crawl::signed_places::{NewNoteFolderTarget, folder_for_new_note};
 use crate::sync::documents::document_push::{
     InitialSeedUpdateInput, build_initial_seed_update_for_local_doc,
     settle_committed_initial_seed_update,
@@ -41,6 +41,7 @@ use crate::sync::documents::document_write::{
     DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server, random_uuid_v4,
 };
 use crate::sync::folders::folder_key_currency::new_document::FolderForNewDocument;
+use crate::sync::ids::ContainerId;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::provenance::access_records::record_verified_bundle_event;
 use crate::sync::transport::http::SyncHttpClient;
@@ -179,17 +180,15 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Some((folder, used_primed)) = folder_for_new_note(
-        exec,
-        storage,
-        client,
-        rng,
-        held_citations,
-        (doc_spec.app_kind, doc_spec.local_id),
-        doc_spec.container_id,
-        allow_cached_projection,
-        doc_spec.now_iso,
-    )?
+    let target = NewNoteFolderTarget {
+        app_kind: doc_spec.app_kind,
+        local_id: doc_spec.local_id,
+        container_id: ContainerId::new(doc_spec.container_id),
+        may_use_cache: allow_cached_projection,
+        now_iso: doc_spec.now_iso,
+    };
+    let Some((folder, used_primed)) =
+        folder_for_new_note(exec, storage, client, rng, held_citations, &target)?
     else {
         return Ok(None);
     };

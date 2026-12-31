@@ -28,9 +28,10 @@ use crate::editing::{
     DocumentSessionManager, OpenDocumentSessionOptions, rename_container,
 };
 use crate::sync::containers_wire::ContainerDocumentSummaryWire;
-use crate::sync::crawl::containers_docs::apply_document_lane_page;
+use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::executor_trust::NoopRng;
+use crate::sync::ids::ContainerId;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
 const NOTE: &str = "d-note";
@@ -57,17 +58,20 @@ fn list_note(conn: &mut NativeSqliteConnection, random: u8) {
         created_at: NOW.to_owned(),
         updated_at: NOW.to_owned(),
     };
+    let lane = ContainerSyncLane::Documents("folder".to_owned());
     let applied = apply_document_lane_page(
         conn,
         &mut TestRng(random),
-        "folder",
-        &ContainerSyncLane::Documents("folder".to_owned()),
-        "documents",
-        &[item],
-        &[],
-        None,
-        None,
-        NOW,
+        &DocumentLanePageApplyInput {
+            container_id: ContainerId::new("folder"),
+            lane_key: &lane,
+            app_kind: "documents",
+            items: &[item],
+            tombstones: &[],
+            next_watermark: None,
+            settle_revision: None,
+            now_iso: NOW,
+        },
         &mut DocumentLaneCrawlOutcome::default(),
     )
     .unwrap();

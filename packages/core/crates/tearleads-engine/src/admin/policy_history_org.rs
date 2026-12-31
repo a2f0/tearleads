@@ -10,8 +10,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 #[cfg(test)]
 use super::http::AdminHttpClient;
-#[cfg(test)]
-use super::policy_history_proof::load_verified_principal_history_entry;
+use super::policy_history_page::VerifiedPageEntry;
 use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalProjectionEntry,
@@ -194,7 +193,7 @@ pub(crate) fn verify_organization_directory_payload<S: StoragePort + ?Sized>(
                 .to_owned(),
         ));
     }
-    let entry = load_verified_principal_history_entry(
+    let entry = VerifiedPageEntry::load_verified(
         storage,
         &payload.reference,
         expected_root_hash,
@@ -207,10 +206,10 @@ pub(crate) fn verify_organization_directory_payload<S: StoragePort + ?Sized>(
 /// entry, signs.
 pub(super) fn bind_organization_directory_payload(
     payload: &OrganizationDirectoryPayloadEvidence,
-    entry: &Value,
+    entry: &VerifiedPageEntry,
 ) -> Result<VerifiedOrganizationDirectoryPayload, SyncError> {
     let state = entry
-        .get("state")
+        .state()
         .ok_or_else(|| SyncError::protocol("verified history entry missing state"))?;
     if parse_head_from_state(state)? != payload.reference {
         return Err(SyncError::protocol(

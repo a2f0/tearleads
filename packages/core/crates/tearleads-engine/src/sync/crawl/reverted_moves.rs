@@ -13,6 +13,7 @@ use tearleads_client::repos::intents::{
 
 use crate::sync::SyncError;
 use crate::sync::crawl::cancelled_moves::abandon_or_park_for_verified_parent;
+use crate::sync::crawl::places::places_parse::parse_verified_parent_path_summary;
 use crate::sync::crawl::refused_moves::{is_woken, set_status};
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::mutations::move_intent_replay::ContainerMoveReplayOutcome;
@@ -115,10 +116,11 @@ where
     ports.exec.clear_prefetched_doc_caches();
     let refusal = structural_move_refusal_message(CODE_CONTAINER_CYCLE);
     let notice = reverted_move_notice(ports.rng, organization_id, intent, refusal, now_iso)?;
+    let summary = parse_verified_parent_path_summary(&projection)?;
     abandon_or_park_for_verified_parent(
         ports.storage,
         intent,
-        &projection,
+        &summary,
         ContainerMoveReplayOutcome::Reverted,
         Some(&notice),
         now_iso,

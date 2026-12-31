@@ -18,7 +18,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, StoragePort};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
-use super::policy_history::VerifiedPrincipalHistorySummary;
+use super::policy_history::{VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary};
 use super::policy_history_catch_up::{CaughtUpHistoryRead, Reach};
 use super::policy_history_directory::GroupHistoryReadStep;
 use super::policy_history_org::{
@@ -61,8 +61,8 @@ pub(super) struct GroupRead {
 pub(super) struct GroupReads {
     pub(super) window: PageWindow,
     pub(super) groups: PageGroups,
-    /// Admins history that the other groups' states cite.
-    pub(super) authority: Option<Value>,
+    /// Verified Admins history that the other groups' states cite.
+    pub(super) authority: Option<VerifiedPolicyAuthority>,
     /// Histories still to fetch, with Admins first.
     pub(super) queue: VecDeque<GroupRead>,
 }

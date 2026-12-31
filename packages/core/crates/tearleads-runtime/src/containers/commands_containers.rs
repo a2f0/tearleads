@@ -1,8 +1,5 @@
-//! Container upsert for `tearleads-engine-wasm`, and the test-only upsert
-//! command that remaining legacy tests share.
+//! Container upsert and visible-container queries for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::persistence::projections::normalize_document_search_text;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers, upsert_container};
@@ -13,10 +10,6 @@ use tearleads_client::repos::search::{
 };
 use tearleads_core::canonical::StringSet;
 
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_str, req_str};
-#[cfg(test)]
-use crate::host_bridge::format_epoch_ms_iso;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 
 pub(crate) fn upsert_container_core<H: EngineHostCallbacks>(
@@ -35,42 +28,6 @@ pub(crate) fn upsert_container_core<H: EngineHostCallbacks>(
         Ok(())
     })
     .map_err(crate::cmd_errors::repo_err)
-}
-
-#[cfg(test)]
-pub(crate) fn cmd_upsert_container<H: EngineHostCallbacks>(
-    host: &H,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let now_iso = format_epoch_ms_iso(host.now_ms());
-    let id = req_str(params, "id")?.to_owned();
-    let organization_id = req_str(params, "organizationId")?.to_owned();
-    let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
-    let root_lane_member = opt_bool(params, "rootLaneMember", parent_id.is_none())?;
-    let display_name = opt_str(params, "displayName")?.map(str::to_owned);
-    let record = ContainerRecord {
-        id: id.clone(),
-        organization_id,
-        parent_id,
-        metadata_document_id: opt_str(params, "metadataDocumentId")?.map(str::to_owned),
-        system_slot: opt_str(params, "systemSlot")?.map(str::to_owned),
-        display_name,
-        icon: opt_str(params, "icon")?.map(str::to_owned),
-        effective_access_level: opt_str(params, "effectiveAccessLevel")?
-            .unwrap_or("admin")
-            .to_owned(),
-        root_lane_member,
-        local_created_at: opt_str(params, "localCreatedAt")?
-            .unwrap_or(&now_iso)
-            .to_owned(),
-        local_updated_at: opt_str(params, "localUpdatedAt")?
-            .unwrap_or(&now_iso)
-            .to_owned(),
-        server_created_at: opt_str(params, "serverCreatedAt")?.map(str::to_owned),
-        server_updated_at: opt_str(params, "serverUpdatedAt")?.map(str::to_owned),
-    };
-    upsert_container_core(host, &record)?;
-    Ok(json!({ "id": id }))
 }
 
 /// The folders that the page may show, see [`without_refused_roots`].

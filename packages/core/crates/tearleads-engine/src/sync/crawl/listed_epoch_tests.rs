@@ -11,10 +11,11 @@ use tearleads_client::repos::watermarks::ContainerSyncLane;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::sync::crawl::containers_docs::apply_document_lane_page;
+use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::crawl::containers_wire::ContainerDocumentSummaryWire;
 use crate::sync::documents::document_link_set_helpers::persist_link_set_local_ack;
+use crate::sync::ids::ContainerId;
 use crate::sync::placements::held_placements::settle_document_by_verified_head;
 use crate::sync::runner::executor_doc_adopt_tests::{
     NOW, apply_single_listed_doc_with_wm, seed_projection,
@@ -106,14 +107,16 @@ fn list_note(
         apply_document_lane_page(
             db,
             &mut TestRng(7),
-            folder,
-            &lane,
-            "documents",
-            &[item],
-            &[],
-            None,
-            None,
-            NOW,
+            &DocumentLanePageApplyInput {
+                container_id: ContainerId::new(folder),
+                lane_key: &lane,
+                app_kind: "documents",
+                items: &[item],
+                tombstones: &[],
+                next_watermark: None,
+                settle_revision: None,
+                now_iso: NOW,
+            },
             &mut outcome,
         )
         .unwrap()

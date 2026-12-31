@@ -7,6 +7,7 @@ use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
+use crate::sync::crawl::places::places_parse::parse_folder_direct_group_grants;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::runner::executor_principal_signers::collect_projection_group_refs;
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
@@ -43,43 +44,24 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
     {
         return err;
     }
-    for group_id in direct_group_grants(folder).filter_map(|grant| grant.get("subjectId")?.as_str())
-    {
-        let Ok(known) = get_principal_policy_checkpoint(storage, "group", group_id) else {
+    let group_grants = parse_folder_direct_group_grants(folder);
+    for grant in &group_grants {
+        let Ok(known) = get_principal_policy_checkpoint(storage, "group", grant.subject_id) else {
             return err;
         };
         if known.is_some_and(|known| known.organization_id != organization_id) {
             return err;
         }
     }
-    let unread = named_groups(folder).find(|group_id| unread_groups.contains(group_id));
+    let unread = group_grants
+        .iter()
+        .filter(|grant| matches!(grant.access_level, Some("write" | "admin")))
+        .map(|grant| grant.subject_id)
+        .find(|group_id| unread_groups.contains(group_id));
     match unread {
         Some(group_id) => SyncError::Protocol(format!(
             "a folder cannot be checked without the group {group_id}, which could not be read: {err}"
         )),
         None => err,
     }
-}
-
-/// Every group grant on `folder` or on a folder above it.
-fn direct_group_grants(folder: &Value) -> impl Iterator<Item = &Value> {
-    let path = folder.get("path").and_then(Value::as_array);
-    path.into_iter()
-        .flatten()
-        .filter_map(|above| above.pointer("/state/directGrants")?.as_array())
-        .flatten()
-        .filter(|grant| grant.get("subjectType").and_then(Value::as_str) == Some("group"))
-}
-
-/// The groups that have write or admin access to `folder` or to a folder above
-/// it. A path or grants that cannot be read name none.
-fn named_groups(folder: &Value) -> impl Iterator<Item = &str> {
-    direct_group_grants(folder)
-        .filter(|grant| {
-            matches!(
-                grant.get("accessLevel").and_then(Value::as_str),
-                Some("write" | "admin")
-            )
-        })
-        .filter_map(|grant| grant.get("subjectId")?.as_str())
 }

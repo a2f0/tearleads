@@ -327,7 +327,7 @@ pub(super) fn move_note_to_archive(
 ) {
     bind_note(host, state, LOCAL_ID, doc_id);
     let moved = move_to_archive(host, state, since);
-    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+    assert!(moved.intent_enqueued, "{moved:?}");
 }
 
 /// Moves the note as it is.
@@ -335,17 +335,22 @@ pub(super) fn move_to_archive(
     host: &NativeCallbackHost,
     state: &mut WasmEngineState,
     since: &Value,
-) -> Value {
-    let folder = json!({
-        "id": ARCHIVE_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
-        "displayName": "Archive", "effectiveAccessLevel": "admin", "serverCreatedAt": since,
-    });
-    let _ = call_ok(host, state, "upsertContainer", &folder);
-    let to_archive = json!({
-        "localId": LOCAL_ID, "targetContainerId": ARCHIVE_ID,
-        "addContainerIds": [ARCHIVE_ID], "removeContainerIds": [ROOT_ID],
-    });
-    call_ok(host, state, "relinkDocument", &to_archive)
+) -> tearleads_proto::engine::v1::RelinkDocumentResponse {
+    crate::test_host::upsert_synced_container_proto(
+        host,
+        state,
+        ARCHIVE_ID,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Archive"),
+        since.as_str(),
+    );
+    crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, ARCHIVE_ID),
+    )
+    .unwrap()
 }
 
 #[test]

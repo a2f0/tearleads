@@ -1,6 +1,5 @@
 //! When a completed sync pays the read that a listing owes, and when it must not.
 
-use serde_json::json;
 use tearleads_client::repos::container_reconcile::{
     ContainerMetadataRevalidation, find_container_metadata_revalidation,
     forget_unheld_container_metadata_revalidations, request_container_metadata_revalidation,
@@ -34,8 +33,7 @@ fn complete_sync(db: &mut NativeSqliteConnection, app_kind: &str, epoch: i64) {
     "v1".clone_into(&mut record.snapshot_end_version);
     let _ = upsert_document(db, &record).unwrap();
     record_committed_seed_progress(db, app_kind, "loc-1", "doc-1", "upd-1", "v1", "judge").unwrap();
-    let head = json!({ "documentManifest": { "state": { "epoch": epoch } } });
-    settle_listed_document_read(db, app_kind, "loc-1", "doc-1", &head).unwrap();
+    settle_listed_document_read(db, app_kind, "loc-1", "doc-1", Some(epoch)).unwrap();
 }
 
 fn owe_name(db: &mut NativeSqliteConnection, document_id: &str, count: i64) {

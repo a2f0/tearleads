@@ -300,10 +300,11 @@ fn a_note_gets_a_second_folder_while_the_first_one_waits() {
     device.refusal = 403;
     device.move_folder();
     assert_eq!(device.sync(), ["move"]);
-    let added = json!({ "localId": NOTE, "addContainerIds": [INNER] });
-    assert_eq!(
-        device.call("relinkDocument", &added)["intentEnqueued"],
-        true
+    let added = crate::test_host::relink_links_req(NOTE, &[INNER], &[]);
+    assert!(
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &added)
+            .unwrap()
+            .intent_enqueued
     );
 
     let (lane, subject, _) = device.next_change().unwrap();

@@ -26,12 +26,6 @@ use crate::sync::sync_stored_device::{
     resolve_active_peer_claim_signer, resolve_record_writer_for_signer,
 };
 
-#[cfg(test)]
-#[path = "commands_container_mutations_json.rs"]
-mod json_dispatch;
-#[cfg(test)]
-pub(crate) use json_dispatch::dispatch_mutation_method;
-
 /// Auto-enqueues a `container-metadata` document sync lane whenever the sync
 /// runtime is active and the container already has a server `metadata_document_id`.
 #[inline(never)]

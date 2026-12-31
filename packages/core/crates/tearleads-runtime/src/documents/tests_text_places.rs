@@ -357,29 +357,23 @@ fn attach_a_file(host: &NativeCallbackHost, state: &mut WasmEngineState) {
 
 fn move_a_plain_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     type_in_a_known_note(host, state, ROOT_ID);
-    let moved = call_ok(
+    let moved = crate::test_host::relink_document_proto(
         host,
         state,
-        "relinkDocument",
-        &json!({
-            "localId": LOCAL_ID, "targetContainerId": PLANS_ID,
-            "addContainerIds": [PLANS_ID], "removeContainerIds": [ROOT_ID],
-        }),
-    );
-    assert_eq!(moved["intentEnqueued"], json!(true), "{moved}");
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, PLANS_ID),
+    )
+    .unwrap();
+    assert!(moved.intent_enqueued, "{moved:?}");
 }
 
 fn move_a_note(host: &NativeCallbackHost, state: &mut WasmEngineState) {
     bind_note(host, state, LOCAL_ID, &derive_stable_document_id(LOCAL_ID));
-    let _ = call_ok(
+    let _ = crate::test_host::relink_document_proto(
         host,
         state,
-        "relinkDocument",
-        &json!({
-            "localId": LOCAL_ID, "targetContainerId": PLANS_ID,
-            "addContainerIds": [PLANS_ID], "removeContainerIds": [ROOT_ID],
-        }),
-    );
+        &crate::test_host::relink_move_req(LOCAL_ID, ROOT_ID, PLANS_ID),
+    )
+    .unwrap();
 }
 
 type Act = fn(&NativeCallbackHost, &mut WasmEngineState);

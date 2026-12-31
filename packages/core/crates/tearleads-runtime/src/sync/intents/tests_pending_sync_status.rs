@@ -50,10 +50,7 @@ impl Harness {
     }
 
     pub(crate) fn seed(&mut self, local_id: &str, document_id: &str) {
-        let _ = self.call(
-            "upsertContainer",
-            &json!({ "id": CTR_ID, "organizationId": ORG_ID }),
-        );
+        crate::test_host::upsert_container_proto(&self.host, &mut self.state, CTR_ID, ORG_ID, None);
         let _ = self.call(
             "saveDocument",
             &json!({

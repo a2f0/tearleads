@@ -13,6 +13,8 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
+use super::policy_history::VerifiedPolicyAuthority;
+use super::policy_history_walk::{HistoryWalkState, VerifiedPageSlice};
 use super::roster_vouching::assert_identity_commitment;
 use super::roster_vouching_cache::StagedAdmissionCache;
 use super::roster_vouching_history::{
@@ -78,14 +80,11 @@ pub(super) fn add_device_signers(
     }
 }
 
-pub(super) fn device_signed_users(
-    prior_entries: &[(String, Value)],
-    entries: &[Value],
-) -> StringSet {
-    prior_entries
+pub(super) fn device_signed_users(walk: &HistoryWalkState, page: &VerifiedPageSlice) -> StringSet {
+    walk.leaf_entries
         .iter()
         .map(|(_, entry)| entry)
-        .chain(entries.iter())
+        .chain(page.entries.iter())
         .filter_map(|entry| entry.get("state"))
         .filter_map(|state| {
             let uid = state.get("signerUserId").and_then(Value::as_str)?;
@@ -96,69 +95,101 @@ pub(super) fn device_signed_users(
         .collect()
 }
 
-/// Projection entry for `user_id` inside `projection`.
-pub(super) fn projection_member<'a>(projection: &'a Value, user_id: &str) -> Option<&'a Value> {
-    projection
-        .as_array()?
-        .iter()
-        .find(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
+/// Borrowed view of a policy projection array (unverified during warmup or
+/// verified once walked).
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct ProjectionView<'a>(pub(super) &'a Value);
+
+/// Borrowed member entry inside a [`ProjectionView`].
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct ProjectionMemberView<'a>(&'a Value);
+
+impl<'a> ProjectionMemberView<'a> {
+    pub(super) fn identity_bundle_fingerprint(self) -> Option<&'a str> {
+        self.0
+            .get("identityBundleFingerprint")
+            .and_then(Value::as_str)
+    }
 }
 
-/// Projections of all states inside a verified `externalAuthority` object.
+impl<'a> ProjectionView<'a> {
+    pub(super) fn has_member(self, user_id: &str) -> bool {
+        self.find_member(user_id).is_some()
+    }
+
+    pub(super) fn find_member(self, user_id: &str) -> Option<ProjectionMemberView<'a>> {
+        self.0
+            .as_array()?
+            .iter()
+            .find(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
+            .map(ProjectionMemberView)
+    }
+}
+
+/// Projections of all states inside a verified `externalAuthority`.
 pub(super) fn external_authority_projections(
-    external_authority: Option<&Value>,
-) -> impl Iterator<Item = &Value> {
+    external_authority: Option<&VerifiedPolicyAuthority>,
+) -> impl Iterator<Item = ProjectionView<'_>> {
     external_authority
-        .and_then(|ea| ea.get("states"))
-        .and_then(Value::as_array)
         .into_iter()
-        .flatten()
-        .filter_map(|state| state.get("projection"))
+        .flat_map(VerifiedPolicyAuthority::projections)
+        .map(ProjectionView)
 }
 
 /// Authorizing projection for `entry`: the cited `externalAuthority` state's
 /// projection when `externalAuthority` is set, otherwise `prev_entry`'s projection.
 /// Never returns `entry` itself, so genesis states cannot self-vouch.
 fn entry_authorizing_projection<'a>(
-    entry: &'a Value,
-    prev_entry: Option<&'a Value>,
-    external_authority: Option<&'a Value>,
-) -> Option<&'a Value> {
-    let state = entry.get("state")?;
+    state: &'a serde_json::Map<String, Value>,
+    prev_projection: Option<ProjectionView<'a>>,
+    external_authority: Option<&'a VerifiedPolicyAuthority>,
+) -> Option<ProjectionView<'a>> {
     if let Some(ea) = state.get("externalAuthority").filter(|v| v.is_object()) {
         let ea_hash = ea.get("stateHash").and_then(Value::as_str)?;
         let ea_ver = ea.get("version").and_then(Value::as_u64)?;
         return external_authority?
-            .get("states")?
-            .as_array()?
-            .iter()
-            .find(|candidate| {
-                candidate.pointer("/head/stateHash").and_then(Value::as_str) == Some(ea_hash)
-                    && candidate.pointer("/head/version").and_then(Value::as_u64) == Some(ea_ver)
-            })
-            .and_then(|candidate| candidate.get("projection"));
+            .projection_for_head(ea_hash, ea_ver)
+            .map(ProjectionView);
     }
-    prev_entry?.get("projection")
+    prev_projection
 }
 
-/// Authorizing projection for `entries[idx]` across `prior_entries` + `entries`.
+/// Authorizing projection for `page.entries[idx]` across `walk.leaf_entries` + `page.entries`.
 pub(super) fn authorizing_projection<'a>(
-    prior_entries: &'a [(String, Value)],
-    entries: &'a [Value],
+    walk: &'a HistoryWalkState,
+    page: &'a VerifiedPageSlice,
     idx: usize,
-    external_authority: Option<&'a Value>,
-) -> Option<&'a Value> {
-    let entry = entries.get(idx)?;
-    let prev_entry = if idx > 0 {
-        entries.get(idx - 1)
+    external_authority: Option<&'a VerifiedPolicyAuthority>,
+) -> Option<ProjectionView<'a>> {
+    let state = page.entries.get(idx)?.get("state")?.as_object()?;
+    let prev_projection = if idx > 0 {
+        page.entries.get(idx - 1)
     } else {
-        prior_entries.last().map(|(_, prev)| prev)
-    };
-    entry_authorizing_projection(entry, prev_entry, external_authority)
+        walk.leaf_entries.last().map(|(_, prev)| prev)
+    }
+    .and_then(|prev| prev.get("projection"))
+    .map(ProjectionView);
+    entry_authorizing_projection(state, prev_projection, external_authority)
+}
+
+/// Projections of all entries in `walk.leaf_entries` plus `page.entries[..=idx]`.
+pub(super) fn walk_and_page_projections<'a>(
+    walk: &'a HistoryWalkState,
+    page: &'a VerifiedPageSlice,
+    inclusive_end_idx: usize,
+) -> impl Iterator<Item = ProjectionView<'a>> {
+    walk.leaf_entries
+        .iter()
+        .map(|(_, entry)| entry)
+        .chain(page.entries.iter().take(inclusive_end_idx + 1))
+        .filter_map(|entry| entry.get("projection"))
+        .map(ProjectionView)
 }
 
 /// Verifies every held (unpinned) signer against its authorizing projection, its
-/// root/device signing key citation, and every verified projection in `leaf_entries`
+/// root/device signing key citation, and every verified projection in `walk`
 /// or `external_authority` naming that signer.
 ///
 /// Genesis entries (`idx == 0`, no `externalAuthority`) are exempt from requiring a
@@ -167,13 +198,14 @@ pub(super) fn authorizing_projection<'a>(
 /// projection commitments are still verified below.
 pub(super) fn check_held_signer_identities(
     held: &[UnstoredIdentity],
-    leaf_entries: &[(String, Value)],
+    walk: &HistoryWalkState,
     seed_signers: &[PrincipalPolicySignerKey],
-    external_authority: Option<&Value>,
+    external_authority: Option<&VerifiedPolicyAuthority>,
 ) -> Result<(), SyncError> {
     if held.is_empty() {
         return Ok(());
     }
+    let leaf_entries = &walk.leaf_entries;
     let mismatch = |uid: &str, detail: &str| {
         SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::HashMismatch,
@@ -181,7 +213,7 @@ pub(super) fn check_held_signer_identities(
         ))
     };
     for (idx, (_, entry)) in leaf_entries.iter().enumerate() {
-        let Some(state) = entry.get("state") else {
+        let Some(state) = entry.get("state").and_then(Value::as_object) else {
             continue;
         };
         let (Some(uid), Some(dev_id), Some(fp)) = (
@@ -202,14 +234,15 @@ pub(super) fn check_held_signer_identities(
             && (knows_signer(seed_signers, uid, fp)
                 || knows_signer(seed_signers, uid, person.root_signing_key_fingerprint()));
         if !seeded_genesis {
-            let prev_entry = idx
+            let prev_projection = idx
                 .checked_sub(1)
                 .and_then(|prev_idx| leaf_entries.get(prev_idx))
-                .map(|(_, prev)| prev);
-            let expected_fp = entry_authorizing_projection(entry, prev_entry, external_authority)
-                .and_then(|proj| projection_member(proj, uid))
-                .and_then(|m| m.get("identityBundleFingerprint"))
-                .and_then(Value::as_str);
+                .and_then(|(_, prev)| prev.get("projection"))
+                .map(ProjectionView);
+            let expected_fp =
+                entry_authorizing_projection(state, prev_projection, external_authority)
+                    .and_then(|proj| proj.find_member(uid))
+                    .and_then(ProjectionMemberView::identity_bundle_fingerprint);
             if !expected_fp.is_some_and(|expected| person.matches_identity(expected)) {
                 return Err(mismatch(uid, "does not match the authorizing policy"));
             }
@@ -233,27 +266,25 @@ pub(super) fn check_held_signer_identities(
         for proj in leaf_entries
             .iter()
             .filter_map(|(_, e)| e.get("projection"))
+            .map(ProjectionView)
             .chain(external_authority_projections(external_authority))
         {
-            if let Some(member) = projection_member(proj, uid) {
-                let committed = member
-                    .get("identityBundleFingerprint")
-                    .and_then(Value::as_str);
-                if !committed.is_some_and(|fp| person.matches_identity(fp)) {
-                    return Err(mismatch(uid, "disagrees with a verified policy projection"));
-                }
+            if let Some(member) = proj.find_member(uid)
+                && !member
+                    .identity_bundle_fingerprint()
+                    .is_some_and(|fp| person.matches_identity(fp))
+            {
+                return Err(mismatch(uid, "disagrees with a verified policy projection"));
             }
         }
     }
     Ok(())
 }
 
-/// Retains only held signers who actually signed at least one entry in `leaf_entries`.
-pub(super) fn retain_used_held_signers(
-    held: &mut Vec<UnstoredIdentity>,
-    leaf_entries: &[(String, Value)],
-) {
-    let used: StringSet = leaf_entries
+/// Retains only held signers who actually signed at least one entry in `walk`.
+pub(super) fn retain_used_held_signers(held: &mut Vec<UnstoredIdentity>, walk: &HistoryWalkState) {
+    let used: StringSet = walk
+        .leaf_entries
         .iter()
         .filter_map(|(_, entry)| entry.pointer("/state/signerUserId")?.as_str())
         .map(str::to_owned)
@@ -261,19 +292,19 @@ pub(super) fn retain_used_held_signers(
     held.retain(|person| used.contains(person.user_id()));
 }
 
-/// Whether nobody who signed one of `entries` with a key that `signers` lacks is
+/// Whether nobody who signed one of `page.entries` with a key that `signers` lacks is
 /// pinned here or held from a vouched read. This install cannot check their
 /// signatures then, which is no evidence against the server.
 pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
     organization_id: &str,
-    entries: &[Value],
+    page: &VerifiedPageSlice,
     signers: &[PrincipalPolicySignerKey],
     held: &[UnstoredIdentity],
 ) -> bool {
     let mut unknown = StringSet::new();
-    for state in entries.iter().filter_map(|entry| entry.get("state")) {
+    for state in page.entries.iter().filter_map(|entry| entry.get("state")) {
         let (Some(uid), Some(fp)) = (
             state.get("signerUserId").and_then(Value::as_str),
             state

@@ -8,7 +8,7 @@ use tearleads_client::repos::principal_history::{
     get_principal_history_prefix, read_principal_history_entries,
     read_principal_history_proof_nodes,
 };
-use tearleads_core::canonical::{StringMap, StringSet};
+use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::principal::history::HistoryIndex;
 use tearleads_core::keying::principal::history_index_leaf;
 use tearleads_core::keying::principal::policy::{
@@ -17,7 +17,7 @@ use tearleads_core::keying::principal::policy::{
 use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::{Digest, digest_from_hex, node_hash};
 
-use super::policy_history::principal_history_scope_id;
+use super::policy_history::{VerifiedPolicyAuthority, principal_history_scope_id};
 pub(crate) use super::policy_history_progress::{
     encode_history_prefix_progress_v2, parse_history_prefix_progress_v2,
 };
@@ -36,7 +36,7 @@ const MAX_RESUMABLE_HISTORY_VERSIONS: u64 = 100_000;
 pub(crate) struct ResumedVerifiedHistory {
     pub(crate) head: PrincipalHeadRef,
     pub(crate) frontier: Vec<Option<Digest>>,
-    pub(crate) latest_authority: Option<Value>,
+    pub(crate) latest_authority: Option<PrincipalHeadRef>,
     pub(crate) leaf_entries: Vec<(String, Value)>,
 }
 
@@ -61,7 +61,7 @@ pub(crate) struct ResumeHistoryRequest<'a> {
     pub(crate) principal_type: &'a str,
     pub(crate) principal_id: &'a str,
     pub(crate) checkpoint: &'a PrincipalPolicyPin,
-    pub(crate) external_authority: Option<&'a Value>,
+    pub(crate) external_authority: Option<&'a VerifiedPolicyAuthority>,
     pub(crate) check_external_authority: bool,
     pub(crate) expected_references: &'a [PrincipalHeadRef],
 }
@@ -224,7 +224,11 @@ fn expand_frontier_to_leaves<S: StoragePort + ?Sized>(
     Ok(Some(leaves))
 }
 
-type LoadedResumedEntries = (Vec<(String, Value)>, PrincipalHeadRef, Option<Value>);
+type LoadedResumedEntries = (
+    Vec<(String, Value)>,
+    PrincipalHeadRef,
+    Option<PrincipalHeadRef>,
+);
 
 fn load_and_verify_resumed_entries<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -239,7 +243,7 @@ fn load_and_verify_resumed_entries<S: StoragePort + ?Sized>(
     let mut leaf_entries = Vec::with_capacity(leaves.len());
     let mut prev_state_hash: Option<String> = None;
     let mut last_head: Option<PrincipalHeadRef> = None;
-    let mut latest_authority: Option<Value> = None;
+    let mut latest_authority: Option<PrincipalHeadRef> = None;
 
     for (idx, (leaf_digest, leaf_hex)) in leaves.iter().zip(leaf_hexes).enumerate() {
         let Some(row) = entry_map.get(&leaf_hex) else {
@@ -266,7 +270,10 @@ fn load_and_verify_resumed_entries<S: StoragePort + ?Sized>(
             .pointer("/state/externalAuthority")
             .filter(|v| v.is_object())
         {
-            latest_authority = Some(ea.clone());
+            let Ok(parsed_ea) = PrincipalHeadRef::from_json(ea) else {
+                return Ok(None);
+            };
+            latest_authority = Some(parsed_ea);
         }
         prev_state_hash = Some(head.state_hash.clone());
         last_head = Some(head);
@@ -346,7 +353,7 @@ pub(crate) fn checkpoint_allows_resume(
 
 pub(crate) fn citations_allowed_by_authority(
     leaf_entries: &[(String, Value)],
-    external_authority: Option<&Value>,
+    external_authority: Option<&VerifiedPolicyAuthority>,
 ) -> bool {
     let Some(ext) = external_authority else {
         return leaf_entries.iter().all(|(_, entry)| {
@@ -355,20 +362,8 @@ pub(crate) fn citations_allowed_by_authority(
                 .is_none_or(Value::is_null)
         });
     };
-    let expected_auth_id = ext
-        .pointer("/currentHead/principalId")
-        .and_then(Value::as_str);
-    let mut allowed: StringMap<String> = StringMap::new();
-    if let Some(states) = ext.get("states").and_then(Value::as_array) {
-        for item in states {
-            if let (Some(ver), Some(hash)) = (
-                item.pointer("/head/version").and_then(Value::as_u64),
-                item.pointer("/head/stateHash").and_then(Value::as_str),
-            ) {
-                let _ = allowed.insert(format!("{ver}:{hash}"), hash.to_owned());
-            }
-        }
-    }
+    let expected_auth_id = ext.principal_id();
+    let allowed = ext.states_by_version_and_hash();
     for (_, entry) in leaf_entries {
         let Some(ea) = entry
             .pointer("/state/externalAuthority")
@@ -435,7 +430,7 @@ impl ResumedVerifiedHistory {
                 .pointer("/state/externalAuthority")
                 .filter(|v| v.is_object())
             {
-                latest_authority = Some(ea.clone());
+                latest_authority = Some(PrincipalHeadRef::from_json(ea).ok()?);
             }
         }
         let (_, last_entry) = self.leaf_entries.last()?;

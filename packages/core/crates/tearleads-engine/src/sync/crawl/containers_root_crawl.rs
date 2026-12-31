@@ -219,16 +219,19 @@ pub fn step_root_membership_lane_page<S: StoragePort + ?Sized>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RootCrawlRoundState {
+    combined: ParentLaneCrawlOutcome,
+    sweep: RootMembershipSweep,
+    sweep_error: Option<SyncError>,
+}
+
 fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     storage: &mut S,
     entries: Vec<ParentLaneBatchEntry>,
     steps: Vec<Result<ContainerLanePageStep, SyncError>>,
     paired_ids_only: bool,
     step_ctx: &RootMembershipStepCtx<'_>,
-    combined: &mut ParentLaneCrawlOutcome,
-    sweep: &mut RootMembershipSweep,
-    sweep_error: &mut Option<SyncError>,
+    state: &mut RootCrawlRoundState,
 ) -> Result<(Vec<ParentLaneBatchEntry>, bool), SyncError> {
     let mut next_entries = Vec::new();
     let mut abort_sweep = false;
@@ -238,7 +241,12 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     for (mut entry, step_res) in entries.into_iter().zip(steps) {
         if entry.lane_id != "root" {
             match step_root_membership_lane_page(
-                storage, entry, step_res, step_ctx, combined, sweep,
+                storage,
+                entry,
+                step_res,
+                step_ctx,
+                &mut state.combined,
+                &mut state.sweep,
             ) {
                 MembershipLanePageAction::Continue(next) => next_entries.push(*next),
                 MembershipLanePageAction::Failed(Some(err @ SyncError::Repo(_))) => {
@@ -247,7 +255,7 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
                 MembershipLanePageAction::Failed(Some(err)) => {
                     // Defer returning protocol/pagination sweep errors until the
                     // round's `"root"` delta commits and fenced generations update.
-                    let _ = sweep_error.get_or_insert(err);
+                    let _ = state.sweep_error.get_or_insert(err);
                 }
                 MembershipLanePageAction::Completed | MembershipLanePageAction::Failed(None) => {}
             }
@@ -258,10 +266,10 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
         let entry_tombstoned = std::mem::take(&mut entry.last_page_tombstoned_ids);
         let lane_failed = entry.outcome.lane_failure.is_some() || !step.applied;
         let entry_outcome = std::mem::take(&mut entry.outcome);
-        merge_parent_lane_crawl_outcome(combined, entry_outcome);
+        merge_parent_lane_crawl_outcome(&mut state.combined, entry_outcome);
 
         if lane_failed {
-            sweep.mark_failed();
+            state.sweep.mark_failed();
             abort_sweep = true;
             continue;
         }
@@ -269,9 +277,9 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
             delta_round_tombstoned.extend(entry_tombstoned);
             delta_round_items.extend(page_items);
         } else {
-            sweep.record_full_page_items(&page_items);
+            state.sweep.record_full_page_items(&page_items);
             if !step.has_more {
-                sweep.mark_complete();
+                state.sweep.mark_complete();
             }
         }
         if step.has_more {
@@ -282,12 +290,12 @@ fn advance_root_crawl_round<S: StoragePort + ?Sized>(
     // Apply paired `"root"` delta observations after any `start_fallback()` in
     // this round so grants observed on the delta lane are never cleared by fallback.
     if paired_ids_only && !abort_sweep {
-        sweep.remove_observed_roots(&delta_round_tombstoned);
-        sweep.merge_delta_root_items(&delta_round_items);
+        state.sweep.remove_observed_roots(&delta_round_tombstoned);
+        state.sweep.merge_delta_root_items(&delta_round_items);
         for next in &mut next_entries {
             if next.lane_id == "root" {
                 next.preserved_root_ids
-                    .extend(sweep.preserved_live_root_ids().map(str::to_owned));
+                    .extend(state.sweep.preserved_live_root_ids().map(str::to_owned));
             }
         }
     }
@@ -375,9 +383,11 @@ where
         attempted_fenced_generations,
         revalidation_revision,
     };
-    let mut combined = ParentLaneCrawlOutcome::default();
-    let mut sweep = RootMembershipSweep::new();
-    let mut sweep_error: Option<SyncError> = None;
+    let mut state = RootCrawlRoundState {
+        combined: ParentLaneCrawlOutcome::default(),
+        sweep: RootMembershipSweep::new(),
+        sweep_error: None,
+    };
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
         let steps =
@@ -388,27 +398,27 @@ where
             steps,
             paired_ids_only,
             &step_ctx,
-            &mut combined,
-            &mut sweep,
-            &mut sweep_error,
+            &mut state,
         )?;
         if abort_sweep || next_entries.is_empty() {
             if !abort_sweep
                 && let Some(reconciled) =
-                    sweep.finish_and_reconcile(storage, paused_org_ids, now_iso)?
+                    state
+                        .sweep
+                        .finish_and_reconcile(storage, paused_org_ids, now_iso)?
             {
-                apply_reconcile_outcome_to_crawl(&mut combined, reconciled);
+                apply_reconcile_outcome_to_crawl(&mut state.combined, reconciled);
             }
             record_fenced_root_fallback_results(
                 storage,
                 attempted_fenced_generations,
-                &combined.hydrated_container_ids,
-                &combined.fenced_container_ids,
+                &state.combined.hydrated_container_ids,
+                &state.combined.fenced_container_ids,
             )?;
-            if !abort_sweep && let Some(err) = sweep_error {
+            if !abort_sweep && let Some(err) = state.sweep_error {
                 return Err(err);
             }
-            return Ok(combined);
+            return Ok(state.combined);
         }
         active_entries = next_entries;
     }

@@ -81,7 +81,7 @@ Dangling non-null projections — where a document still points at a container i
 whose local container row is missing, such as a cold-cache sign-in whose session
 root points at a deleted pre-auth device-first root — do not belong to orphan
 priming. They are handled by stale-session-root recovery
-([`reconcile_local_root_container`](../../packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile_fold.rs)),
+([`reconcile_local_container`](../../packages/core/crates/tearleads-engine/src/sync/crawl/local_root_reconcile_fold.rs)),
 which verifies the session-acknowledged remote root in the default organization,
 durably reassigns documents from the stale root id to that remote root, and
 adopts it in live session state.

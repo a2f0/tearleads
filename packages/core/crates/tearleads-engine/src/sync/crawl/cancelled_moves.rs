@@ -17,9 +17,11 @@ use tearleads_client::repos::run_in_savepoint;
 
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::SyncError;
+use crate::sync::crawl::places::places_parse::{
+    VerifiedParentPathSummary, parse_verified_parent_path_summary,
+};
 use crate::sync::documents::document_link_set_helpers::settle_or_propagate_placement_error;
 use crate::sync::mutations::move_intent_replay::ContainerMoveReplayOutcome;
-use crate::sync::mutations::plan_helpers::read_projection_leaf;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_purge::show_where_head_names;
@@ -139,22 +141,14 @@ fn classify_reparent_block_code<S: StoragePort + ?Sized>(
 
 fn collect_local_crawl_ancestors<S: StoragePort + ?Sized>(
     storage: &mut S,
-    projection: &Value,
+    path_container_ids: &[&str],
     subject_id: &str,
 ) -> Result<Vec<String>, SyncError> {
     let mut ancestors = Vec::new();
-    let Some(path) = projection.get("path").and_then(Value::as_array) else {
-        return Ok(ancestors);
-    };
-    for bundle in path {
-        let Some(cid) = bundle
-            .get("state")
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty() && *id != subject_id)
-        else {
+    for &cid in path_container_ids {
+        if cid.is_empty() || cid == subject_id {
             continue;
-        };
+        }
         if get_container(storage, cid)?.is_some() {
             ancestors.push(cid.to_owned());
         }
@@ -163,20 +157,20 @@ fn collect_local_crawl_ancestors<S: StoragePort + ?Sized>(
 }
 
 /// Abandons `intent` and reparents its folder under the verified parent in
-/// `projection`. When the local tree cannot accept that parent yet (missing
+/// `summary`. When the local tree cannot accept that parent yet (missing
 /// parent or local hierarchy conflict), parks `intent` under `CANCELLED_HOLD_KIND`
 /// so writes stay held and returns `ParentCrawlNeeded` for the locally held
-/// ancestors in `projection["path"]` (or root when none are held). `notice`
+/// ancestors in `summary.path_container_ids` (or root when none are held). `notice`
 /// tells the user why, unless the intent has changed meanwhile.
 pub(in crate::sync) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
-    projection: &Value,
+    summary: &VerifiedParentPathSummary<'_>,
     settled_outcome: ContainerMoveReplayOutcome,
     notice: Option<&LocalSyncNoticeRecord>,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
-    if let Some(parent_id) = read_projection_leaf(projection)?.parent_id {
+    if let Some(parent_id) = summary.parent_id {
         let shown = AbandonContainerMoveInput {
             container_id: &intent.subject_id,
             expected_id: Some(&intent.id),
@@ -207,8 +201,11 @@ pub(in crate::sync) fn abandon_or_park_for_verified_parent<S: StoragePort + ?Siz
                     }
                     Ok::<_, RepoError>(())
                 })?;
-                let parent_container_ids =
-                    collect_local_crawl_ancestors(storage, projection, &intent.subject_id)?;
+                let parent_container_ids = collect_local_crawl_ancestors(
+                    storage,
+                    &summary.path_container_ids,
+                    &intent.subject_id,
+                )?;
                 return Ok(ContainerMoveReplayOutcome::ParentCrawlNeeded {
                     parent_container_ids,
                 });
@@ -231,12 +228,12 @@ pub(in crate::sync) fn drop_superseded_move<S: StoragePort + ?Sized>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     intent: &LocalIntentRecord,
-    projection: &Value,
+    summary: &VerifiedParentPathSummary<'_>,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
     exec.clear_prefetched_doc_caches();
     let outcome = ContainerMoveReplayOutcome::Superseded;
-    abandon_or_park_for_verified_parent(storage, intent, projection, outcome, None, now_iso)
+    abandon_or_park_for_verified_parent(storage, intent, summary, outcome, None, now_iso)
 }
 
 /// Reads the signed path of a folder whose move was cancelled, and shows the
@@ -267,10 +264,11 @@ where
         now_iso,
     )?;
     ports.exec.clear_prefetched_doc_caches();
+    let summary = parse_verified_parent_path_summary(&projection)?;
     abandon_or_park_for_verified_parent(
         ports.storage,
         intent,
-        &projection,
+        &summary,
         ContainerMoveReplayOutcome::Settled,
         None,
         now_iso,

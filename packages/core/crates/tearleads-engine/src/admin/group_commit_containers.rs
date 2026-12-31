@@ -15,6 +15,7 @@ use super::policy_snapshot::{
     CachedPolicy, NextGroupPolicy, build_group_policy_ref, file_group_keys,
     parse_projection_entries,
 };
+use super::wire::req_obj;
 use crate::sync::SyncError;
 use crate::sync::mutations::{CallerUnwrapKeys, GroupPrincipalPolicyRef};
 use crate::sync::projections::deletion::GroupsNow;
@@ -100,7 +101,10 @@ impl GroupSuccessor {
     }
 
     pub(super) fn next_projection(&self) -> Result<Vec<PrincipalProjectionEntry>, SyncError> {
-        parse_projection_entries(self.next.request_json.get("projection"))
+        parse_projection_entries(
+            req_obj(&self.next.request_json, "next_policy")?,
+            "projection",
+        )
     }
 
     fn next_policy_ref(&self) -> Result<GroupPrincipalPolicyRef, SyncError> {

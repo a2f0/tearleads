@@ -255,15 +255,14 @@ fn setup_shared_root_and_target(
     use crate::host_bridge::HostRng;
     use crate::remote::tests_mutations::ROOT_ID;
 
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         host,
         state,
-        "upsertContainer",
-        &json!({
-            "id": target_id, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "SharedTarget", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+        target_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("SharedTarget"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     // ROOT_ID grants Bob; SharedTarget child grants Carol (a reader not on ROOT_ID).
     let mut server = SeedSyncServer::new();
@@ -457,13 +456,13 @@ fn cancelling_unsynced_folder_link_narrows_document_typed_places() {
     );
 
     // Pure-cancel the unsynced placement intent (`relinkDocument` with empty targets).
-    let cancelled = call_ok(
+    let cancelled = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({ "localId": note_local }),
-    );
-    assert_eq!(cancelled["changed"], true, "{cancelled}");
+        &crate::test_host::relink_req(&note_local),
+    )
+    .unwrap();
+    assert!(cancelled.changed, "{cancelled:?}");
     assert_eq!(
         read_typed_places(&host, &note_local),
         vec![ROOT_ID.to_owned()],

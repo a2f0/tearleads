@@ -298,7 +298,7 @@ fn build_policy_bundle_artifacts(
         cur_grants: artifact_from_json(resp.get("currentGrants").unwrap_or(&Value::Null))?,
         cur_envs: artifact_from_json(resp.get("currentMemberEnvelopes").unwrap_or(&Value::Null))?,
         signers: artifact_from_json(&signers_json)?,
-        ext_auth: artifact_from_json(admins.map_or(&Value::Null, OrganizationAdmins::history))?,
+        ext_auth: artifact_from_json(admins.map_or(&Value::Null, |a| a.history().as_value()))?,
         exp_ref: artifact_from_json(&exp_ref_json)?,
         local_cp: artifact_from_json(&cp_json)?,
     })

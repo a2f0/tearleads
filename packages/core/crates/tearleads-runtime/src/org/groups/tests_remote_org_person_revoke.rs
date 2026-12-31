@@ -139,12 +139,16 @@ fn a_revoke_is_not_signed_for_an_older_folder() {
 fn a_refused_folder_makes_the_page_read_its_folders_again() {
     let mut shared = Shared::new();
     let folder = served(&shared.shared_with_bob());
-    let known = json!({
-        "id": CONTAINER_ID, "organizationId": BOB_ID, "displayName": "Team",
-        "serverCreatedAt": "2026-04-01T00:00:00.000Z",
-    });
     let Groups { host, state, .. } = &mut shared.groups;
-    let _ = call_ok(host, state, "upsertContainer", &known);
+    crate::test_host::upsert_synced_container_proto(
+        host,
+        state,
+        CONTAINER_ID,
+        BOB_ID,
+        None,
+        Some("Team"),
+        Some("2026-04-01T00:00:00.000Z"),
+    );
     let asked = shared.ask_revoke();
     let done = shared.serve(&folder, &asked);
     let _ = refused(&done);
