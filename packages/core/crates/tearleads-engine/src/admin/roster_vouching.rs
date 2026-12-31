@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, get_effective_user_identity_pin,
@@ -16,14 +15,13 @@ use super::policy_signer_identities::corroborate_vouched_signers;
 use super::policy_types::PrincipalHeadRef;
 pub use super::roster_vouching_cache::pin_bundle_fingerprint;
 use super::roster_vouching_history::{
-    StagedAdmissionCache, VerifiedMembersHistory, load_verified_members_history, membership_start,
-    req_state_field,
+    MembersHistoryTarget, RosterAdmissionEnv, VerifiedMemberEnvelopes, VerifiedMembersHistory,
+    VerifiedPolicyProjectionRef, VerifiedPolicyState, VerifiedProjectionMember,
+    load_verified_members_history,
 };
 use super::roster_vouching_session::RosterVouching;
 use crate::sync::SyncError;
-use crate::sync::principal_sync::{
-    PrincipalPolicySignerKey, verify_principal_member_envelopes_response,
-};
+use crate::sync::principal_sync::PrincipalPolicySignerKey;
 
 const MAX_ADMISSION_DEPTH: usize = 64;
 
@@ -95,9 +93,7 @@ where
 /// Verifies a recipient without a verified pin. `known_members` keeps the list
 /// for the next recipient of the same operation.
 pub(super) fn verify_roster_vouched_inner<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     known_members: &mut Option<Arc<VerifiedMembersHistory>>,
     input: &VerifyRosterRecipientInput<'_>,
 ) -> Result<RosterRecipientAdmission, SyncError>
@@ -106,59 +102,60 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let api_origin = cache.api_origin().to_owned();
-    let Some(recipient_pin) = cache.load_pin(storage, client, input.user_id)? else {
+    let api_origin = env.cache.api_origin().to_owned();
+    let Some(recipient_pin) = env.cache.load_pin(env.storage, env.client, input.user_id)? else {
         return Ok(RosterRecipientAdmission::Unvouched);
     };
     let members = match known_members {
         Some(members) => members,
         None => known_members.insert(Arc::new(load_verified_members_history(
-            storage,
-            client,
-            cache,
-            input.organization_id,
-            input.members_group_id,
-            input.members_state_hash,
-            input.signers,
+            env,
+            &MembersHistoryTarget {
+                organization_id: input.organization_id,
+                explicit_members_group_id: input.members_group_id,
+                explicit_members_state_hash: input.members_state_hash,
+                seed_signers: input.signers,
+            },
         )?)),
     };
-    let Some(current_member) = find_projection_member(&members.current_projection, input.user_id)
+    let Some(current_member) = members
+        .current_projection
+        .as_ref()
+        .find_member(input.user_id)
     else {
         return Ok(RosterRecipientAdmission::Unvouched);
     };
     assert_identity_commitment(&api_origin, current_member, &recipient_pin)?;
-    let current_envs = extract_envelopes_slice(&members.current_member_envelopes)?;
     assert_member_envelope_matches_device_chain(
-        storage,
-        client,
-        cache,
-        current_envs,
+        env,
+        &members.current_member_envelopes,
         input.user_id,
         &recipient_pin,
         "Members envelope differs from pinned identity",
     )?;
 
-    let mut visited = StringSet::new();
-    let mut vouched_pins = Vec::new();
+    let mut walk = RosterVouchWalk {
+        visited: StringSet::new(),
+        vouched_pins: Vec::new(),
+    };
     let vouched = authenticate(
-        storage,
-        client,
-        cache,
+        env,
         members,
-        input.user_id,
-        &recipient_pin,
-        members.head.version,
-        true,
-        &mut visited,
-        &mut vouched_pins,
+        &VouchTarget {
+            user_id: input.user_id,
+            pin: &recipient_pin,
+            at_version: members.head.version,
+            current: true,
+        },
+        &mut walk,
     )?;
     if !vouched {
         return Ok(RosterRecipientAdmission::Unvouched);
     }
-    corroborate_vouched_signers(storage, cache, members, &vouched_pins)?;
-    cache.commit_staged_pins(storage)?;
+    corroborate_vouched_signers(env.storage, env.cache, members, &walk.vouched_pins)?;
+    env.cache.commit_staged_pins(env.storage)?;
     let final_pin = get_effective_user_identity_pin(
-        storage,
+        env.storage,
         &api_origin,
         Some(input.organization_id),
         input.user_id,
@@ -170,122 +167,106 @@ where
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn authenticate<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    members: &VerifiedMembersHistory,
-    id: &str,
-    pin: &TrustedUserIdentityPin,
+struct VouchTarget<'a> {
+    user_id: &'a str,
+    pin: &'a TrustedUserIdentityPin,
     at_version: u64,
     current: bool,
-    visited: &mut StringSet,
-    vouched_pins: &mut Vec<TrustedUserIdentityPin>,
+}
+
+struct RosterVouchWalk {
+    visited: StringSet,
+    vouched_pins: Vec<TrustedUserIdentityPin>,
+}
+
+fn authenticate<S, H, K>(
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    members: &VerifiedMembersHistory,
+    target: &VouchTarget<'_>,
+    walk: &mut RosterVouchWalk,
 ) -> Result<bool, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if !current && pin.provenance >= IdentityPinProvenance::Link {
+    if !target.current && target.pin.provenance >= IdentityPinProvenance::Link {
         return Ok(true);
     }
-    if visited.contains(id) || visited.len() >= MAX_ADMISSION_DEPTH {
+    if walk.visited.contains(target.user_id) || walk.visited.len() >= MAX_ADMISSION_DEPTH {
         return Ok(false);
     }
-    let _ = visited.insert(id.to_owned());
-    let Some(start) = membership_start(&members.entries, id, at_version, current) else {
+    let _ = walk.visited.insert(target.user_id.to_owned());
+    let Some(start) = members.membership_start(target.user_id, target.at_version, target.current)
+    else {
         return Ok(false);
     };
-    let state = start
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("verified Members entry missing state"))?;
-    let signer_user_id = req_state_field(state, "signerUserId")?;
-    if signer_user_id == id {
+    let state = start.state()?;
+    let signer_user_id = state.signer_user_id()?;
+    if signer_user_id == target.user_id {
         return Ok(false);
     }
-    let projection = start
-        .get("projection")
-        .ok_or_else(|| SyncError::protocol("verified Members entry missing projection"))?;
-    let Some(member) = find_projection_member(projection, id) else {
+    let projection = start.projection()?;
+    let Some(member) = projection.find_member(target.user_id) else {
         return Ok(false);
     };
-    assert_identity_commitment(cache.api_origin(), member, pin)?;
+    assert_identity_commitment(env.cache.api_origin(), member, target.pin)?;
 
-    let Some(signer_pin) = cache.load_pin(storage, client, signer_user_id)? else {
+    let Some(signer_pin) = env
+        .cache
+        .load_pin(env.storage, env.client, signer_user_id)?
+    else {
         return Ok(false);
     };
-    assert_admission_signer_matches(storage, client, cache, state, &signer_pin)?;
-    if let Some(signer_member) = find_projection_member(projection, signer_user_id) {
-        assert_identity_commitment(cache.api_origin(), signer_member, &signer_pin)?;
+    assert_admission_signer_matches(env, state, &signer_pin)?;
+    if let Some(signer_member) = projection.find_member(signer_user_id) {
+        assert_identity_commitment(env.cache.api_origin(), signer_member, &signer_pin)?;
     }
 
-    let Some(envelopes_resp) = load_state_envelopes(storage, client, members, state)? else {
+    let Some(envelopes) = load_verified_state_envelopes(env, members, state, projection)? else {
         return Ok(false);
     };
-    assert_state_envelopes(&members.member_group_id, state, projection, &envelopes_resp)?;
-    let envs = extract_envelopes_slice(&envelopes_resp)?;
     assert_member_envelope_matches_device_chain(
-        storage,
-        client,
-        cache,
-        envs,
-        id,
-        pin,
+        env,
+        &envelopes,
+        target.user_id,
+        target.pin,
         "Historical Members envelope differs from pinned identity",
     )?;
 
-    let start_version = state
-        .get("version")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("verified Members entry missing version"))?;
+    let start_version = state.version()?;
     let signer_ok = if start_version <= 1 {
         signer_pin.provenance >= IdentityPinProvenance::Link
     } else {
         authenticate(
-            storage,
-            client,
-            cache,
+            env,
             members,
-            signer_user_id,
-            &signer_pin,
-            start_version - 1,
-            false,
-            visited,
-            vouched_pins,
+            &VouchTarget {
+                user_id: signer_user_id,
+                pin: &signer_pin,
+                at_version: start_version - 1,
+                current: false,
+            },
+            walk,
         )?
     };
     if signer_ok {
-        vouched_pins.push(pin.clone());
+        walk.vouched_pins.push(target.pin.clone());
     }
     Ok(signer_ok)
 }
 
-pub(super) fn find_projection_member<'a>(
-    projection: &'a Value,
-    user_id: &str,
-) -> Option<&'a Value> {
-    projection
-        .as_array()?
-        .iter()
-        .find(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
-}
-
-pub(super) fn assert_identity_commitment(
+pub(super) fn assert_member_fingerprint_matches(
     api_origin: &str,
-    member: &Value,
+    committed_fingerprint: Option<&str>,
     pin: &TrustedUserIdentityPin,
 ) -> Result<(), SyncError> {
-    let committed = member
-        .get("identityBundleFingerprint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                "Members projection entry missing identityBundleFingerprint",
-            ))
-        })?;
+    let committed = committed_fingerprint.ok_or_else(|| {
+        SyncError::Keying(KeyingRefusal::verification(
+            KeyingVerificationCode::InvalidShape,
+            "Members projection entry missing identityBundleFingerprint",
+        ))
+    })?;
     let expected = pin_bundle_fingerprint(api_origin, pin)?;
     if committed != expected {
         return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -296,11 +277,17 @@ pub(super) fn assert_identity_commitment(
     Ok(())
 }
 
+pub(super) fn assert_identity_commitment(
+    api_origin: &str,
+    member: VerifiedProjectionMember<'_>,
+    pin: &TrustedUserIdentityPin,
+) -> Result<(), SyncError> {
+    assert_member_fingerprint_matches(api_origin, member.identity_bundle_fingerprint(), pin)
+}
+
 pub(super) fn assert_admission_signer_matches<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    state: &Value,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    state: VerifiedPolicyState<'_>,
     signer_pin: &TrustedUserIdentityPin,
 ) -> Result<(), SyncError>
 where
@@ -308,8 +295,8 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let signer_device_id = req_state_field(state, "signerDeviceId")?;
-    let signer_fp = req_state_field(state, "signerUserKeyFingerprint")?;
+    let signer_device_id = state.signer_device_id()?;
+    let signer_fp = state.signer_user_key_fingerprint()?;
     match parse_artifact_signer(signer_device_id) {
         ArtifactSigner::Root => {
             if signer_pin.signing_key_fingerprint != signer_fp {
@@ -324,7 +311,9 @@ where
             device_id,
             state_hash,
         } => {
-            let Some(sc) = cache.load_chain(storage, client, &signer_pin.user_id, signer_pin)?
+            let Some(sc) =
+                env.cache
+                    .load_chain(env.storage, env.client, &signer_pin.user_id, signer_pin)?
             else {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,
@@ -344,18 +333,18 @@ where
     }
 }
 
-fn load_state_envelopes<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
+fn load_verified_state_envelopes<S, H, K>(
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     members: &VerifiedMembersHistory,
-    state: &Value,
-) -> Result<Option<Value>, SyncError>
+    state: VerifiedPolicyState<'_>,
+    projection: VerifiedPolicyProjectionRef<'_>,
+) -> Result<Option<VerifiedMemberEnvelopes>, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let state_hash = req_state_field(state, "stateHash")?;
+    let state_hash = state.state_hash()?;
     if state_hash == members.head.state_hash {
         return Ok(Some(members.current_member_envelopes.clone()));
     }
@@ -363,75 +352,17 @@ where
         "/principals/group/{}/policy/member-envelopes?stateHash={state_hash}",
         members.member_group_id
     );
-    match client.get_json_verified(storage, &path, true) {
-        Ok(val) => Ok(Some(val)),
-        Err(SyncError::HttpStatus(http)) if http.status == 404 => Ok(None),
-        Err(err) => Err(err),
-    }
+    let raw = match env.client.get_json_verified(env.storage, &path, true) {
+        Ok(val) => val,
+        Err(SyncError::HttpStatus(http)) if http.status == 404 => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    VerifiedMemberEnvelopes::verify(&members.member_group_id, state, projection, raw).map(Some)
 }
 
-fn assert_state_envelopes(
-    member_group_id: &str,
-    state: &Value,
-    projection: &Value,
-    envelopes_resp: &Value,
-) -> Result<(), SyncError> {
-    let key_epoch = state
-        .get("keyEpoch")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("Members state missing keyEpoch"))?;
-    let state_hash = req_state_field(state, "stateHash")?;
-    let expected_root = req_state_field(state, "memberEnvelopesRoot")?;
-    verify_principal_member_envelopes_response(
-        envelopes_resp,
-        "group",
-        member_group_id,
-        key_epoch,
-        state_hash,
-        expected_root,
-    )?;
-    let envs = extract_envelopes_slice(envelopes_resp)?;
-    let proj_arr = projection
-        .as_array()
-        .ok_or_else(|| SyncError::protocol("Members projection is not an array"))?;
-    let env_users: tearleads_core::canonical::StringSet = envs
-        .iter()
-        .filter_map(|e| e.get("userId").and_then(Value::as_str))
-        .collect();
-    let exact_members = env_users.len() == proj_arr.len()
-        && proj_arr.iter().all(|m| {
-            m.get("userId")
-                .and_then(Value::as_str)
-                .is_some_and(|uid| env_users.contains(uid))
-        });
-    if !exact_members {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::HashMismatch,
-            "Members state envelopes do not match the signed state",
-        )));
-    }
-    Ok(())
-}
-
-fn extract_envelopes_slice(envelopes_resp: &Value) -> Result<&[Value], SyncError> {
-    envelopes_resp
-        .get("envelopes")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .ok_or_else(|| {
-            SyncError::Keying(KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                "Members memberEnvelopes response missing envelopes array",
-            ))
-        })
-}
-
-#[allow(clippy::too_many_arguments)]
 fn assert_member_envelope_matches_device_chain<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    envelopes: &[Value],
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    envelopes: &VerifiedMemberEnvelopes,
     user_id: &str,
     pin: &TrustedUserIdentityPin,
     mismatch_message: &str,
@@ -441,41 +372,28 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let Some(env) = envelopes
-        .iter()
-        .find(|e| e.get("userId").and_then(Value::as_str) == Some(user_id))
+    let member_ref = envelopes.find_member_ref(user_id, mismatch_message)?;
+    let Some(sc) = env
+        .cache
+        .load_chain(env.storage, env.client, user_id, pin)?
     else {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::HashMismatch,
             mismatch_message,
         )));
     };
-    let (Some(state_hash), Some(key_epoch), Some(member_fp)) = (
-        env.get("userDeviceStateHash").and_then(Value::as_str),
-        env.get("userKeyEpoch").and_then(Value::as_u64),
-        env.get("memberKeyFingerprint").and_then(Value::as_str),
-    ) else {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            mismatch_message,
-        )));
-    };
-    let Some(sc) = cache.load_chain(storage, client, user_id, pin)? else {
-        return Err(SyncError::Keying(KeyingRefusal::verification(
-            KeyingVerificationCode::HashMismatch,
-            mismatch_message,
-        )));
-    };
-    let key_epoch_u32 = u32::try_from(key_epoch).map_err(|_| {
+    let key_epoch_u32 = u32::try_from(member_ref.user_key_epoch).map_err(|_| {
         SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
             mismatch_message,
         ))
     })?;
-    if !sc
-        .history
-        .matches_reference(user_id, state_hash, f64::from(key_epoch_u32), member_fp)
-    {
+    if !sc.history.matches_reference(
+        user_id,
+        member_ref.user_device_state_hash,
+        f64::from(key_epoch_u32),
+        member_ref.member_key_fingerprint,
+    ) {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::HashMismatch,
             mismatch_message,

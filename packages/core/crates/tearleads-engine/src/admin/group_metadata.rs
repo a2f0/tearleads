@@ -11,6 +11,7 @@ use tearleads_core::hash::hkdf_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
 
+use super::metadata_container::VerifiedMetadataContainer;
 use super::policy_history::VerifiedPrincipalHistorySummary;
 use super::policy_history_directory::GroupRole;
 use super::policy_snapshot::parse_snapshot_from_summary;
@@ -224,10 +225,14 @@ fn read_non_empty_field<'a>(
         .ok_or_else(invalid)
 }
 
-fn decode_payload(payload: &str) -> Result<Value, SyncError> {
-    decode_canonical_base64(payload)
+fn decode_payload(payload: &str) -> Result<Map<String, Value>, SyncError> {
+    let value = decode_canonical_base64(payload)
         .and_then(|bytes| crate::json_build::parse_json_slice(&bytes).ok())
-        .ok_or_else(invalid)
+        .ok_or_else(invalid)?;
+    match value {
+        Value::Object(obj) => Ok(obj),
+        _ => Err(invalid()),
+    }
 }
 
 fn builtin_role(obj: &Map<String, Value>) -> Option<(GroupRole, &'static str)> {
@@ -243,14 +248,13 @@ fn builtin_role(obj: &Map<String, Value>) -> Option<(GroupRole, &'static str)> {
 
 /// Reads what `payload` says about the name of `group_id`.
 fn read_group_metadata<'a>(
-    payload: &'a Value,
+    obj: &'a Map<String, Value>,
     organization_id: &str,
     group_id: &str,
 ) -> Result<GroupMetadata<'a>, SyncError> {
-    let obj = payload
-        .as_object()
-        .filter(|obj| obj.get("format").and_then(Value::as_str) == Some(GROUP_METADATA_FORMAT))
-        .ok_or_else(invalid)?;
+    if obj.get("format").and_then(Value::as_str) != Some(GROUP_METADATA_FORMAT) {
+        return Err(invalid());
+    }
     if let Some((role, name)) = builtin_role(obj) {
         return Ok(GroupMetadata::Builtin(role, name));
     }
@@ -326,14 +330,15 @@ where
     }
 }
 
-/// The current key of the container that `projection` ends at, from the `keks`
+/// The current key of the container that `container` ends at, from the `keks`
 /// it opened.
 pub(crate) fn current_group_metadata_key<'a>(
     organization_id: &'a str,
-    projection: &'a Value,
+    container: &'a VerifiedMetadataContainer,
     keks: &'a StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<GroupMetadataKey<'a>, SyncError> {
-    projection
+    container
+        .as_value()
         .get("containerKeks")
         .and_then(Value::as_array)
         .and_then(|entries| entries.last()?.as_object())
@@ -349,9 +354,8 @@ pub(crate) fn current_group_metadata_key<'a>(
         .ok_or_else(|| SyncError::protocol("Group metadata container key is unavailable"))
 }
 
-/// Seals a new group's name under the current key of the container that
-/// `projection` ends at and `caller_keys` open. The caller has it from
-/// [`current_metadata_container`](super::metadata_container::current_metadata_container).
+/// Seals a new group's name under the current key of the verified metadata
+/// `container` that `caller_keys` open.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the keys do not open the container, or the name is
@@ -362,16 +366,20 @@ pub fn seal_group_name<C, R>(
     organization_id: &str,
     group_id: &str,
     name: &str,
-    projection: &Value,
+    container: &VerifiedMetadataContainer,
     caller_keys: &CallerUnwrapKeys,
 ) -> Result<String, SyncError>
 where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let keks =
-        unwrap_container_kek_path_for_mutation(crypto, projection, caller_keys, &StringMap::new())?;
-    let key = current_group_metadata_key(organization_id, projection, &keks)?;
+    let keks = unwrap_container_kek_path_for_mutation(
+        crypto,
+        container.as_value(),
+        caller_keys,
+        &StringMap::new(),
+    )?;
+    let key = current_group_metadata_key(organization_id, container, &keks)?;
     encrypt_group_metadata(crypto, rng, &key, group_id, name)
 }
 

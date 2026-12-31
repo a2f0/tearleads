@@ -7,7 +7,9 @@ use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::StringSet;
 
-use super::granted_folders::{FoldersRead, query_folders_to_rewrite, renew_returned_ancestor};
+use super::granted_folders::{
+    FoldersRead, RenewAncestorPorts, query_folders_to_rewrite, renew_returned_ancestor,
+};
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, RotationPorts};
 pub(super) use super::personal_org_rotation_acks::{
@@ -111,12 +113,14 @@ where
             continue;
         };
         if !renew_returned_ancestor(
-            ports.storage,
-            ports.client.as_sync_client_mut(),
-            ports.crypto,
-            ports.rng,
-            ports.held,
-            folder.as_value(),
+            &mut RenewAncestorPorts {
+                storage: ports.storage,
+                client: ports.client.as_sync_client_mut(),
+                crypto: ports.crypto,
+                rng: ports.rng,
+                held: ports.held,
+            },
+            folder,
             index,
             &before_ctx,
             state.known_keks,

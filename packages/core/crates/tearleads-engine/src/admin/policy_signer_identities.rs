@@ -13,9 +13,11 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
-use super::roster_vouching::{assert_identity_commitment, find_projection_member};
+use super::roster_vouching::assert_identity_commitment;
 use super::roster_vouching_cache::StagedAdmissionCache;
-use super::roster_vouching_history::VerifiedMembersHistory;
+use super::roster_vouching_history::{
+    VerifiedExternalAuthority, VerifiedMembersHistory, VerifiedPolicyEntry,
+};
 use crate::sync::SyncError;
 use crate::sync::device_chain::SyncedUserDeviceChain;
 use crate::sync::device_chain_step::DeviceChainTarget;
@@ -306,19 +308,19 @@ pub(super) fn lacks_only_unpinned_signers<S: StoragePort + ?Sized>(
 fn corroborate_history_signers<S: StoragePort + ?Sized>(
     storage: &mut S,
     cache: &mut StagedAdmissionCache,
-    entries: &[Value],
-    external_authority: Option<&Value>,
+    entries: &[VerifiedPolicyEntry],
+    external_authority: Option<&VerifiedExternalAuthority>,
     anchored_users: &mut StringSet,
     anchored_external_hashes: Option<&StringSet>,
 ) -> Result<StringSet, SyncError> {
     let mut anchored_hashes = StringSet::new();
     let mut prev_anchored = false;
     for (idx, entry) in entries.iter().enumerate() {
-        let Some(state) = entry.get("state") else {
+        let Some(state) = entry.state_opt() else {
             prev_anchored = false;
             continue;
         };
-        let Some(uid) = state.get("signerUserId").and_then(Value::as_str) else {
+        let Some(uid) = state.signer_user_id_opt() else {
             prev_anchored = false;
             continue;
         };
@@ -327,14 +329,17 @@ fn corroborate_history_signers<S: StoragePort + ?Sized>(
         {
             let _ = anchored_users.insert(uid.to_owned());
             true
-        } else if let Some(ea) = state.get("externalAuthority").filter(|v| v.is_object()) {
-            let ea_hash = ea.get("stateHash").and_then(Value::as_str);
+        } else if let Some((ea_hash, ea_ver)) = state.external_authority_ref() {
             let ea_anchored = ea_hash
                 .is_some_and(|h| anchored_external_hashes.is_some_and(|hashes| hashes.contains(h)));
             if ea_anchored
                 && let Some(pin) = cache.known_pin(storage, uid)?
-                && let Some(member) = authorizing_projection(&[], entries, idx, external_authority)
-                    .and_then(|proj| find_projection_member(proj, uid))
+                && let Some(member) = ea_hash
+                    .zip(ea_ver)
+                    .and_then(|(hash, ver)| {
+                        external_authority.and_then(|ea| ea.projection_for_head(hash, ver))
+                    })
+                    .and_then(|proj| proj.find_member(uid))
             {
                 assert_identity_commitment(cache.api_origin(), member, &pin)?;
                 cache.mark_corroborated(uid);
@@ -348,8 +353,8 @@ fn corroborate_history_signers<S: StoragePort + ?Sized>(
             && let Some(pin) = cache.known_pin(storage, uid)?
             && let Some(member) = entries
                 .get(idx - 1)
-                .and_then(|prev| prev.get("projection"))
-                .and_then(|proj| find_projection_member(proj, uid))
+                .and_then(VerifiedPolicyEntry::projection_opt)
+                .and_then(|proj| proj.find_member(uid))
         {
             assert_identity_commitment(cache.api_origin(), member, &pin)?;
             cache.mark_corroborated(uid);
@@ -358,7 +363,7 @@ fn corroborate_history_signers<S: StoragePort + ?Sized>(
         } else {
             false
         };
-        if entry_anchored && let Some(hash) = state.get("stateHash").and_then(Value::as_str) {
+        if entry_anchored && let Some(hash) = state.state_hash_opt() {
             let _ = anchored_hashes.insert(hash.to_owned());
         }
         prev_anchored = entry_anchored;
@@ -408,12 +413,15 @@ pub(super) fn corroborate_vouched_signers<S: StoragePort + ?Sized>(
         for proj in members
             .entries
             .iter()
-            .filter_map(|e| e.get("projection"))
-            .chain(external_authority_projections(
-                members.external_authority.as_ref(),
-            ))
+            .filter_map(VerifiedPolicyEntry::projection_opt)
+            .chain(
+                members
+                    .external_authority
+                    .iter()
+                    .flat_map(VerifiedExternalAuthority::projections),
+            )
         {
-            if let Some(member) = find_projection_member(proj, &uid) {
+            if let Some(member) = proj.find_member(&uid) {
                 assert_identity_commitment(cache.api_origin(), member, &pin)?;
             }
         }

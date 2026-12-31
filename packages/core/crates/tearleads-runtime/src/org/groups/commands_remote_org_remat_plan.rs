@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
-use tearleads_engine::admin::granted_folders::{FoldersRead, query_folders_to_rewrite};
+use tearleads_engine::admin::granted_folders::{
+    FoldersRead, VerifiedWriterProjection, query_folders_to_rewrite,
+};
 use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -93,46 +95,81 @@ pub(crate) struct RematClientPorts<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) warmed_chains: &'a mut Vec<(Option<String>, Vec<u8>, SyncedUserDeviceChain)>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn verify_projections_batch<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
+fn warm_batch_signers<H: EngineHostCallbacks>(
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
     ids: &[String],
     raw: &BTreeMap<String, Value>,
-    signers: &mut WriterKeyMap,
-    warmed_chains: &mut Vec<(Option<String>, Vec<u8>, SyncedUserDeviceChain)>,
-    author: &ContainerMutationAuthor,
-    group_policies: &StringMap<GroupPrincipalPolicyRef>,
-    signed_access_sink: &std::cell::RefCell<
-        tearleads_engine::sync::executor::SignedAccessSideEffects,
-    >,
-    now_iso: &str,
 ) -> Result<(), SyncError> {
     let proj_refs: Vec<&Value> = ids.iter().filter_map(|id| raw.get(id)).collect();
     warm_missing_projection_device_signers_for_org(
-        storage,
-        client.as_sync_client_mut(),
-        Some(author.organization_id.as_str()),
+        ports.storage,
+        ports.client.as_sync_client_mut(),
+        Some(inputs.author.organization_id.as_str()),
         &proj_refs,
         None,
-        signers,
-        Some(warmed_chains),
-        now_iso,
-    )?;
+        ports.signers,
+        Some(ports.warmed_chains),
+        inputs.now_iso,
+    )
+}
+
+fn verify_projections_batch_owned<H: EngineHostCallbacks>(
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
+    ids: &[String],
+    mut raw: BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, VerifiedWriterProjection>, SyncError> {
+    warm_batch_signers(ports, inputs, ids, &raw)?;
+    let mut unread_signers = Vec::new();
+    let mut verified = BTreeMap::new();
+    for id in ids {
+        let Some(projection) = raw.remove(id) else {
+            continue;
+        };
+        match VerifiedWriterProjection::accept_with_side_effects(
+            ports.storage,
+            projection,
+            inputs.author,
+            ports.signers,
+            inputs.group_policies,
+            inputs.now_iso,
+        ) {
+            Ok((accepted, sa)) => {
+                inputs.signed_access_sink.borrow_mut().merge(sa);
+                let _ = verified.insert(id.clone(), accepted);
+            }
+            Err(err) if is_missing_projection_signer(&err) => unread_signers.push(id.clone()),
+            Err(err) => return Err(err),
+        }
+    }
+    if !unread_signers.is_empty() {
+        return Err(SyncError::SignersUnread(unread_signers));
+    }
+    Ok(verified)
+}
+
+pub(crate) fn verify_projections_batch_for_stage<H: EngineHostCallbacks>(
+    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
+    inputs: &RematMutationInputs<'_>,
+    ids: &[String],
+    raw: &BTreeMap<String, Value>,
+) -> Result<(), SyncError> {
+    warm_batch_signers(ports, inputs, ids, raw)?;
     let mut unread_signers = Vec::new();
     for id in ids {
         let Some(projection) = raw.get(id) else {
             continue;
         };
         match accept_container_projection(
-            storage,
+            ports.storage,
             projection,
-            author,
-            signers,
-            group_policies,
-            now_iso,
+            inputs.author,
+            ports.signers,
+            inputs.group_policies,
+            inputs.now_iso,
         ) {
-            Ok(sa) => signed_access_sink.borrow_mut().merge(sa),
+            Ok(sa) => inputs.signed_access_sink.borrow_mut().merge(sa),
             Err(err) if is_missing_projection_signer(&err) => unread_signers.push(id.clone()),
             Err(err) => return Err(err),
         }
@@ -154,24 +191,13 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     may_be_deleted: &StringSet,
     groups_now: Option<GroupsNow<'_>>,
     proven: &mut ProvenDeletions,
-) -> Result<BTreeMap<String, Value>, SyncError> {
+) -> Result<BTreeMap<String, VerifiedWriterProjection>, SyncError> {
     let client = ports.client.as_sync_client_mut();
     let FoldersRead { served, deletions } =
         query_folders_to_rewrite(ports.storage, client, ports.held, ids, may_be_deleted)?;
     let raw = collect_btree_map(served);
     // First, as a proof can make this device read a newer state of a folder above.
-    verify_projections_batch(
-        ports.storage,
-        ports.client,
-        ids,
-        &raw,
-        ports.signers,
-        ports.warmed_chains,
-        inputs.author,
-        inputs.group_policies,
-        inputs.signed_access_sink,
-        inputs.now_iso,
-    )?;
+    let verified = verify_projections_batch_owned(ports, inputs, ids, raw)?;
     deletions.prove(
         ports.storage,
         ports.client.as_sync_client_mut(),
@@ -182,7 +208,7 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
         groups_now,
         proven,
     )?;
-    Ok(raw)
+    Ok(verified)
 }
 
 pub(crate) fn speculative_share_projection(
@@ -367,26 +393,6 @@ pub(crate) fn plan_member_policy_batch<H: EngineHostCallbacks>(
     )
 }
 
-pub(crate) fn verify_projections_batch_for_stage<H: EngineHostCallbacks>(
-    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
-    inputs: &RematMutationInputs<'_>,
-    ids: &[String],
-    raw: &BTreeMap<String, Value>,
-) -> Result<(), SyncError> {
-    verify_projections_batch(
-        ports.storage,
-        ports.client,
-        ids,
-        raw,
-        ports.signers,
-        ports.warmed_chains,
-        inputs.author,
-        inputs.group_policies,
-        inputs.signed_access_sink,
-        inputs.now_iso,
-    )
-}
-
 #[inline(never)]
 pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
@@ -443,18 +449,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         )?;
         served_list.push((cid, served));
     }
-    verify_projections_batch(
-        ports.storage,
-        ports.client,
-        &to_fetch,
-        &fetched,
-        ports.signers,
-        ports.warmed_chains,
-        inputs.author,
-        inputs.group_policies,
-        inputs.signed_access_sink,
-        inputs.now_iso,
-    )?;
+    verify_projections_batch_for_stage(ports, inputs, &to_fetch, &fetched)?;
     let crypto = &PureRustBulkCrypto;
     let checkpoints = inputs
         .as_ctx(ports.signers)

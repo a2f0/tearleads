@@ -1,59 +1,94 @@
-//! Unpinned-safe `Members` policy history loader and membership spell scan for
-//! [`super::roster_vouching`].
+//! Unpinned-safe `Members` policy history loader, membership spell scan, and
+//! operation-scoped vouching session for [`super::roster_vouching`].
+
+use std::sync::Arc;
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, get_trusted_user_identity_pin,
+};
+use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
 use tearleads_client::repos::org_anchors::{OrganizationFounderPin, get_organization_founder};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
-use super::policy_history::authority_states_of;
-use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_directory::{directory_in, held_directory};
-use super::policy_history_persist::assert_no_checkpoint_rollback;
-use super::policy_history_walk::{
-    HistoryWalkState, WalkPageContext, checkpoint_to_json, extract_state_hash,
-    parse_head_from_state, parse_policy_page, walk_and_verify_page,
-};
 use super::policy_types::{OrganizationAuthorityDescriptor, PrincipalHeadRef};
-pub(super) use super::roster_vouching_cache::{
-    StagedAdmissionCache, populate_staged_signers_for_entries, verify_org_genesis_founder,
+use super::roster_vouching::{
+    RosterRecipientAdmission, VerifyRosterRecipientInput, verify_roster_vouched_inner,
 };
-use super::wire::push_query_param;
+use super::roster_vouching_cache::{StagedAdmissionCache, verify_org_genesis_founder};
+pub(super) use super::roster_vouching_session::{
+    RosterAdmissionEnv, StagedPolicyQuery, VerifiedExternalAuthority, VerifiedMemberEnvelopes,
+    VerifiedPolicyEntry, VerifiedPolicyProjection, VerifiedPolicyProjectionRef,
+    VerifiedPolicyState, VerifiedProjectionMember, VerifiedStagedPolicy,
+    fetch_and_verify_staged_policy,
+};
+use crate::sync::device_chain::SyncedUserDeviceChain;
+use crate::sync::device_chain_history::{StagedVerifiedDeviceChain, chain_history_from_genesis};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
-use crate::sync::verified_read::is_rollback_refusal;
-use crate::sync::{SyncError, is_sha256_hex, validate_path_segment};
+use crate::sync::verified_read::{ask_again_if_older, is_rollback_refusal};
+use crate::sync::{SyncError, validate_path_segment};
 
-const MAX_ROSTER_HISTORY_PAGES: usize = 512;
+/// Target parameters for loading a verified `Members` history in memory.
+pub(super) struct MembersHistoryTarget<'a> {
+    pub(super) organization_id: &'a str,
+    pub(super) explicit_members_group_id: Option<&'a str>,
+    pub(super) explicit_members_state_hash: Option<&'a str>,
+    pub(super) seed_signers: &'a [PrincipalPolicySignerKey],
+}
 
 /// Verified full `Members` policy history loaded strictly in memory.
 #[derive(Debug)]
 pub(super) struct VerifiedMembersHistory {
     pub(super) member_group_id: String,
     pub(super) head: PrincipalHeadRef,
-    pub(super) entries: Vec<Value>,
-    pub(super) admins_entries: Option<Vec<Value>>,
-    pub(super) external_authority: Option<Value>,
-    pub(super) current_projection: Value,
-    pub(super) current_member_envelopes: Value,
+    pub(super) entries: Vec<VerifiedPolicyEntry>,
+    pub(super) admins_entries: Option<Vec<VerifiedPolicyEntry>>,
+    pub(super) external_authority: Option<VerifiedExternalAuthority>,
+    pub(super) current_projection: VerifiedPolicyProjection,
+    pub(super) current_member_envelopes: VerifiedMemberEnvelopes,
     /// Verified `(user_id, root_signing_key_fingerprint)` when `organization_founders`
     /// was checked against the organization genesis policy during this load.
     pub(super) verified_founder: Option<(String, String)>,
 }
 
-struct VerifiedStagedPolicy {
-    head: PrincipalHeadRef,
-    entries: Vec<Value>,
-    current_projection: Value,
-    current_payload: Option<Value>,
-    current_member_envelopes: Option<Value>,
+impl VerifiedMembersHistory {
+    /// Scans ascending `entries` backwards from `at_version` for the earliest state
+    /// of `user_id`'s contiguous membership spell.
+    pub(super) fn membership_start(
+        &self,
+        user_id: &str,
+        at_version: u64,
+        current: bool,
+    ) -> Option<&VerifiedPolicyEntry> {
+        let mut start: Option<&VerifiedPolicyEntry> = None;
+        for entry in self.entries.iter().rev() {
+            let ver = entry.state_opt()?.version_opt()?;
+            if ver > at_version {
+                continue;
+            }
+            let is_member = entry
+                .projection_opt()
+                .is_some_and(|proj| proj.find_member(user_id).is_some());
+            if !is_member {
+                if start.is_some() || current {
+                    return start;
+                }
+                continue;
+            }
+            start = Some(entry);
+            if ver == 1 {
+                return start;
+            }
+        }
+        start
+    }
 }
 
 fn fetch_staged_org_authority_descriptor<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
 ) -> Result<(OrganizationAuthorityDescriptor, Option<(String, String)>), SyncError>
@@ -63,20 +98,18 @@ where
     K: ClockPort + ?Sized,
 {
     let org_policy = fetch_and_verify_staged_policy(
-        storage,
-        client,
-        cache,
+        env,
         signers,
-        "organization",
-        organization_id,
-        None,
-        None,
+        &StagedPolicyQuery {
+            principal_type: "organization",
+            principal_id: organization_id,
+            pinned_state_hash: None,
+            external_authority: None,
+        },
     )?;
-    let verified_founder = match get_organization_founder(storage, organization_id)? {
+    let verified_founder = match get_organization_founder(env.storage, organization_id)? {
         Some(founder) => Some(verify_org_genesis_founder(
-            storage,
-            client,
-            cache,
+            env,
             org_policy.entries.first(),
             &founder,
         )?),
@@ -94,9 +127,7 @@ where
 /// Resolves the founder's verified `(user_id, root_signing_key_fingerprint)` by
 /// checking the organization genesis policy against `founder`.
 pub(super) fn resolve_verified_founder_root<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     organization_id: &str,
     founder: &OrganizationFounderPin,
 ) -> Result<(String, String), SyncError>
@@ -107,16 +138,16 @@ where
 {
     let mut signers = Vec::new();
     let org_policy = fetch_and_verify_staged_policy(
-        storage,
-        client,
-        cache,
+        env,
         &mut signers,
-        "organization",
-        organization_id,
-        None,
-        None,
+        &StagedPolicyQuery {
+            principal_type: "organization",
+            principal_id: organization_id,
+            pinned_state_hash: None,
+            external_authority: None,
+        },
     )?;
-    verify_org_genesis_founder(storage, client, cache, org_policy.entries.first(), founder)
+    verify_org_genesis_founder(env, org_policy.entries.first(), founder)
 }
 
 /// The state that `directory` names for a group.
@@ -126,8 +157,10 @@ fn named_state<'a>(directory: &'a OrganizationAuthorityDescriptor, id: &str) -> 
 }
 
 fn has_state(policy: &VerifiedStagedPolicy, hash: Option<&str>) -> bool {
-    let states = policy.entries.iter();
-    let mut hashes = states.map(|it| it.pointer("/state/stateHash").and_then(Value::as_str));
+    let mut hashes = policy
+        .entries
+        .iter()
+        .map(|it| it.state_opt().and_then(VerifiedPolicyState::state_hash_opt));
     hash.is_some() && hashes.any(|it| it == hash)
 }
 
@@ -135,15 +168,12 @@ fn has_state(policy: &VerifiedStagedPolicy, hash: Option<&str>) -> bool {
 /// history has to contain the state that the policy names and may go further.
 /// `asked_for` only says what to fetch: whoever runs the server chose it, and
 /// every state of another history can be signed as well.
-#[allow(clippy::too_many_arguments)]
 fn read_members<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     signers: &mut Vec<PrincipalPolicySignerKey>,
     directory: &OrganizationAuthorityDescriptor,
     asked_for: Option<&str>,
-    external_authority: Option<&Value>,
+    external_authority: Option<&VerifiedExternalAuthority>,
 ) -> Result<VerifiedStagedPolicy, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -152,14 +182,14 @@ where
 {
     let id = &directory.member_group_id;
     let members = fetch_and_verify_staged_policy(
-        storage,
-        client,
-        cache,
+        env,
         signers,
-        "group",
-        id,
-        asked_for,
-        external_authority,
+        &StagedPolicyQuery {
+            principal_type: "group",
+            principal_id: id,
+            pinned_state_hash: asked_for,
+            external_authority,
+        },
     )?;
     if !has_state(&members, named_state(directory, id)) {
         return Err(SyncError::Keying(KeyingRefusal::verification(
@@ -183,16 +213,14 @@ fn check_members_group_id(explicit: Option<&str>, member_group_id: &str) -> Resu
 struct MembersRetryOutput {
     members: VerifiedStagedPolicy,
     verified_founder: Option<(String, String)>,
-    admins_entries: Vec<Value>,
-    external_authority: Value,
+    admins_entries: Vec<VerifiedPolicyEntry>,
+    external_authority: VerifiedExternalAuthority,
 }
 
 /// Reads `Members` again at the state that the organization's newest policy names,
 /// with the `Admins` that its states may cite.
 fn read_members_again<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     signers: &mut Vec<PrincipalPolicySignerKey>,
     organization_id: &str,
     explicit: Option<&str>,
@@ -203,23 +231,21 @@ where
     K: ClockPort + ?Sized,
 {
     let (directory, verified_founder) =
-        fetch_staged_org_authority_descriptor(storage, client, cache, signers, organization_id)?;
+        fetch_staged_org_authority_descriptor(env, signers, organization_id)?;
     check_members_group_id(explicit, &directory.member_group_id)?;
     let admins = fetch_and_verify_staged_policy(
-        storage,
-        client,
-        cache,
+        env,
         signers,
-        "group",
-        &directory.admin_group_id,
-        named_state(&directory, &directory.admin_group_id),
-        None,
+        &StagedPolicyQuery {
+            principal_type: "group",
+            principal_id: &directory.admin_group_id,
+            pinned_state_hash: named_state(&directory, &directory.admin_group_id),
+            external_authority: None,
+        },
     )?;
-    let authority = build_external_authority_from_entries(&admins.head, &admins.entries)?;
+    let authority = admins.build_external_authority()?;
     let members = read_members(
-        storage,
-        client,
-        cache,
+        env,
         signers,
         &directory,
         named_state(&directory, &directory.member_group_id),
@@ -236,64 +262,53 @@ where
 /// Resolves and cryptographically verifies the organization's `Members` group
 /// history (including `Admins` external authority when needed) using staged
 /// signers without writing checkpoints or pins to SQLite.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn load_verified_members_history<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    organization_id: &str,
-    explicit_members_group_id: Option<&str>,
-    explicit_members_state_hash: Option<&str>,
-    seed_signers: &[PrincipalPolicySignerKey],
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    target: &MembersHistoryTarget<'_>,
 ) -> Result<VerifiedMembersHistory, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    validate_path_segment(organization_id, "organizationId")?;
-    let mut signers = seed_signers.to_vec();
-    let (directory, mut verified_founder) = match held_directory(storage, organization_id)? {
-        Some(held) => (held, None),
-        None => fetch_staged_org_authority_descriptor(
-            storage,
-            client,
-            cache,
-            &mut signers,
-            organization_id,
-        )?,
-    };
-    check_members_group_id(explicit_members_group_id, &directory.member_group_id)?;
+    validate_path_segment(target.organization_id, "organizationId")?;
+    let mut signers = target.seed_signers.to_vec();
+    let (directory, mut verified_founder) =
+        match held_directory(env.storage, target.organization_id)? {
+            Some(held) => (held, None),
+            None => {
+                fetch_staged_org_authority_descriptor(env, &mut signers, target.organization_id)?
+            }
+        };
+    check_members_group_id(target.explicit_members_group_id, &directory.member_group_id)?;
     let mut admins_entries = None;
     let mut external_authority = None;
     let members = match read_members(
-        storage,
-        client,
-        cache,
+        env,
         &mut signers,
         &directory,
-        explicit_members_state_hash,
+        target.explicit_members_state_hash,
         None,
     ) {
         // Another authority can vouch for an entry, and a newer policy can name
         // the state, but neither helps against the checkpoint. A list that is only
         // older than the checkpoint has a state of the history that it belongs to.
         Err(err @ SyncError::Keying(_)) => {
-            let listed = explicit_members_state_hash.filter(|_| is_rollback_refusal(&err));
+            let listed = target
+                .explicit_members_state_hash
+                .filter(|_| is_rollback_refusal(&err));
             if contradicts_checkpoint(&err) && listed.is_none() {
                 return Err(err);
             }
             // Discard any signers staged during the failed first read so they
             // cannot leak into the retry's commit set.
-            cache.forget_staged();
-            signers = seed_signers.to_vec();
+            env.cache.forget_staged();
+            signers = target.seed_signers.to_vec();
             let retried = read_members_again(
-                storage,
-                client,
-                cache,
+                env,
                 &mut signers,
-                organization_id,
-                explicit_members_group_id,
+                target.organization_id,
+                target.explicit_members_group_id,
             )?;
             verified_founder = verified_founder.or(retried.verified_founder);
             admins_entries = Some(retried.admins_entries);
@@ -331,166 +346,116 @@ const fn contradicts_checkpoint(err: &SyncError) -> bool {
         )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn fetch_and_verify_staged_policy<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    signers: &mut Vec<PrincipalPolicySignerKey>,
-    principal_type: &str,
-    principal_id: &str,
-    pinned_state_hash: Option<&str>,
-    external_authority: Option<&Value>,
-) -> Result<VerifiedStagedPolicy, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    if let Some(hash) = pinned_state_hash
-        && !is_sha256_hex(hash)
+/// Reads the signed `Members` history once, however many members it vouches for.
+#[derive(Debug, Clone)]
+pub(super) struct RosterVouching {
+    cache: StagedAdmissionCache,
+    members: Option<Arc<VerifiedMembersHistory>>,
+}
+
+impl RosterVouching {
+    pub(super) fn new(api_origin: &str, organization_id: &str, now_iso: &str) -> Self {
+        Self {
+            cache: StagedAdmissionCache::new(
+                api_origin.to_owned(),
+                organization_id.to_owned(),
+                now_iso.to_owned(),
+            ),
+            members: None,
+        }
+    }
+
+    /// Spares the read of a chain that the caller just read from the first link on.
+    pub(super) fn know_chain(
+        &mut self,
+        user_id: &str,
+        synced: &SyncedUserDeviceChain,
+    ) -> Result<(), SyncError> {
+        let chain = StagedVerifiedDeviceChain {
+            history: chain_history_from_genesis(&synced.chain, &synced.advance)?,
+            chain: synced.chain.clone(),
+            advance: synced.advance.clone(),
+        };
+        self.cache.know_chain(user_id, chain);
+        Ok(())
+    }
+
+    /// See [`super::roster_vouching::verify_roster_vouched_recipient`].
+    pub(super) fn verify<S, H, K>(
+        &mut self,
+        storage: &mut S,
+        client: &mut AdminHttpClient<'_, H, K>,
+        input: &VerifyRosterRecipientInput<'_>,
+    ) -> Result<RosterRecipientAdmission, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
     {
-        return Err(SyncError::protocol("pinned stateHash must be 64-hex"));
+        if let Some(pin) =
+            get_trusted_user_identity_pin(storage, self.cache.api_origin(), input.user_id)?
+            && pin.provenance >= IdentityPinProvenance::Link
+        {
+            return Ok(RosterRecipientAdmission::Verified { pin });
+        }
+        let result = ask_again_if_older(|| {
+            let mut env = RosterAdmissionEnv {
+                storage,
+                client,
+                cache: &mut self.cache,
+            };
+            verify_roster_vouched_inner(&mut env, &mut self.members, input)
+        });
+        if !matches!(result, Ok(RosterRecipientAdmission::RosterVouched { .. })) {
+            self.cache.forget_staged();
+        }
+        if let Err(err) = &result {
+            record_refused_user(
+                storage,
+                self.cache.api_origin(),
+                input.operation,
+                input.organization_id,
+                input.user_id,
+                err,
+                input.now_iso,
+            );
+        }
+        result
     }
-    let checkpoint = get_principal_policy_checkpoint(storage, principal_type, principal_id)?;
-    let cp_json = checkpoint
-        .as_ref()
-        .and_then(|cp| checkpoint_to_json(&cp.pin));
-    let mut walk = HistoryWalkState::new();
-    let mut after_version: u64 = 0;
-    let mut active_pin = pinned_state_hash.map(str::to_owned);
-
-    for _ in 0..MAX_ROSTER_HISTORY_PAGES {
-        let mut path = format!("/principals/{principal_type}/{principal_id}/policy");
-        if let Some(pin) = active_pin.as_deref() {
-            push_query_param(&mut path, "stateHash", pin);
-            push_query_param(&mut path, "afterVersion", &after_version.to_string());
-        }
-        let body = client.get_json_verified(storage, &path, true)?;
-        let slice = parse_policy_page(&body, after_version)?;
-        let page_hash = extract_state_hash(&slice.current_state)?;
-        if let Some(expected) = active_pin.as_deref() {
-            if expected != page_hash {
-                return Err(SyncError::Keying(KeyingRefusal::verification(
-                    KeyingVerificationCode::HashMismatch,
-                    format!(
-                        "principal history stateHash mismatch: expected {expected}, got {page_hash}"
-                    ),
-                )));
-            }
-        } else {
-            active_pin = Some(page_hash);
-        }
-        populate_staged_signers_for_entries(
-            storage,
-            client,
-            cache,
-            signers,
-            &walk.leaf_entries,
-            &slice.entries,
-            external_authority,
-        )?;
-        walk_and_verify_page(
-            &mut walk,
-            &slice.entries,
-            &WalkPageContext {
-                principal_type,
-                principal_id,
-                signers,
-                external_authority,
-                expected_references: &[],
-                checkpoint_json: cp_json.as_ref(),
-                more: slice.next_after_version.is_some(),
-            },
-        )?;
-        match slice.next_after_version {
-            Some(next) if next > after_version => after_version = next,
-            Some(_) => {
-                return Err(SyncError::protocol(
-                    "principal history cursor did not advance",
-                ));
-            }
-            None => {
-                let _ = verify_and_build_current_bundle(
-                    &slice.current_state,
-                    &slice.current_projection,
-                    &slice.current_grants,
-                    slice.current_payload.as_ref(),
-                    slice.current_member_envelopes.as_ref(),
-                )?;
-                let head = parse_head_from_state(&slice.current_state)?;
-                // The walk only compares the checkpoint with a state of the same
-                // version, so a head from before it must be refused here.
-                if let Some(checkpoint) = &checkpoint {
-                    assert_no_checkpoint_rollback(&head, &checkpoint.pin)?;
-                }
-                let entries = walk.leaf_entries.into_iter().map(|(_, e)| e).collect();
-                return Ok(VerifiedStagedPolicy {
-                    head,
-                    entries,
-                    current_projection: slice.current_projection,
-                    current_payload: slice.current_payload,
-                    current_member_envelopes: slice.current_member_envelopes,
-                });
-            }
-        }
-    }
-    Err(SyncError::protocol(
-        "principal policy history exceeded maximum page cap",
-    ))
 }
 
-fn build_external_authority_from_entries(
-    head: &PrincipalHeadRef,
-    entries: &[Value],
-) -> Result<Value, SyncError> {
-    let states = authority_states_of(entries)
-        .ok_or_else(|| SyncError::protocol("authority entry missing state or projection"))?;
-    Ok(crate::json_obj! {
-        "currentHead": head.to_json(),
-        "states": states,
-    })
-}
-
-/// Scans ascending `entries` backwards from `at_version` for the earliest state
-/// of `user_id`'s contiguous membership spell.
-pub(super) fn membership_start<'a>(
-    entries: &'a [Value],
+/// Records keys or signatures that were refused for a user as a security incident.
+pub(super) fn record_refused_user<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    api_origin: &str,
+    operation: &str,
+    organization_id: &str,
     user_id: &str,
-    at_version: u64,
-    current: bool,
-) -> Option<&'a Value> {
-    let mut start: Option<&'a Value> = None;
-    for entry in entries.iter().rev() {
-        let ver = entry.pointer("/state/version").and_then(Value::as_u64)?;
-        if ver > at_version {
-            continue;
-        }
-        let is_member = entry
-            .get("projection")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| {
-                arr.iter()
-                    .any(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
-            });
-        if !is_member {
-            if start.is_some() || current {
-                return start;
-            }
-            continue;
-        }
-        start = Some(entry);
-        if ver == 1 {
-            return start;
-        }
-    }
-    start
-}
-
-pub(super) fn req_state_field<'a>(state: &'a Value, field: &str) -> Result<&'a str, SyncError> {
-    state
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("state missing non-empty string field {field}")))
+    err: &SyncError,
+    now_iso: &str,
+) {
+    let code = match err {
+        SyncError::Keying(refusal) => match refusal.kind {
+            KeyingRefusalKind::Verification(code) => code.as_str(),
+            KeyingRefusalKind::PrincipalPolicyValidation(code) => code.as_str(),
+            KeyingRefusalKind::Error => "keying_error",
+        },
+        SyncError::Crypto(_) => "crypto_verification_failed",
+        _ => return,
+    };
+    let _ = append_security_incident(
+        storage,
+        &SecurityIncidentWrite {
+            trust_domain: Some(api_origin.to_owned()),
+            code: code.to_owned(),
+            operation: operation.to_owned(),
+            object_kind: "user".to_owned(),
+            object_id: Some(user_id.to_owned()),
+            organization_id: Some(organization_id.to_owned()),
+            evidence_hashes: tearleads_core::canonical::StringMap::new(),
+            detected_at: now_iso.to_owned(),
+            last_detected_at: now_iso.to_owned(),
+            occurrence_count: 1,
+        },
+    );
 }

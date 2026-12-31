@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
-use tearleads_engine::admin::granted_folders::{renew_returned_ancestor, report_returned_folders};
+use tearleads_engine::admin::granted_folders::{
+    RenewAncestorPorts, VerifiedWriterProjection, renew_returned_ancestor, report_returned_folders,
+};
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -147,7 +149,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     renewed: &mut StringSet,
     proven: &mut ProvenDeletions,
-) -> Result<BTreeMap<String, Value>, SyncError> {
+) -> Result<BTreeMap<String, VerifiedWriterProjection>, SyncError> {
     let mut read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
         let may_be_deleted = &containers.may_be_deleted;
         fetch_verified_projections_batch(
@@ -173,11 +175,11 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
         // is wrapped for the folder above them. A revocation keeps the heads of any other
         // groups on the folder, so if one of those is newer the folder itself has to be
         // renewed first.
-        let path = path_container_ids(folder);
+        let path = path_container_ids(folder.as_value());
         let keep_leaf = containers.revoked_container_id.as_deref() == Some(id.as_str())
             && StaleLevels::leaf_has_newer_group_key(
                 ports.storage,
-                folder,
+                folder.as_value(),
                 &before,
                 Some(containers.group_before_commit.principal_id.as_str()),
             )?;
@@ -194,11 +196,13 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
             ..inputs.as_ctx(ports.signers)
         };
         if !renew_returned_ancestor(
-            ports.storage,
-            ports.client.as_sync_client_mut(),
-            &PureRustBulkCrypto,
-            ports.rng,
-            ports.held,
+            &mut RenewAncestorPorts {
+                storage: ports.storage,
+                client: ports.client.as_sync_client_mut(),
+                crypto: &PureRustBulkCrypto,
+                rng: ports.rng,
+                held: ports.held,
+            },
             folder,
             index,
             &before_ctx,
@@ -271,7 +275,10 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
     let ctx = inputs.as_ctx(ports.signers);
     let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let mut state = RematBatchState {
-        projections_by_id,
+        projections_by_id: projections_by_id
+            .into_iter()
+            .map(|(k, v)| (k, v.into_value()))
+            .collect(),
         authored_paths: Vec::new(),
         rotated_container_ids: StringSet::new(),
         temp_keks,

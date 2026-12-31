@@ -6,7 +6,7 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::KeyingRefusalKind;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::key_look_schedule::{
-    KeyLookStart, begin_key_look, record_finished_key_look,
+    KeyLookScope, KeyLookStart, begin_key_look, record_finished_key_look,
 };
 use tearleads_engine::admin::personal_org_rotation::{
     OrgRotationContext, PendingPersonalOrgRotationFlushOutcome, PersonalOrgRotationActor,
@@ -354,9 +354,11 @@ fn exec_shared_rotation<H: EngineHostCallbacks>(
     record_finished_key_look(
         storage,
         session,
-        &api_origin,
-        &spec.organization_id,
-        &spec.user_id,
+        &KeyLookScope {
+            api_origin: &api_origin,
+            organization_id: &spec.organization_id,
+            user_id: &spec.user_id,
+        },
         facts,
         &outcome.state,
         now_epoch_ms,

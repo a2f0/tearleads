@@ -128,11 +128,9 @@
     }
   },
   "rustNonWireValueParams": {
-    "packages/core/crates/tearleads-engine/src/admin/granted_folders.rs": 6,
+    "packages/core/crates/tearleads-engine/src/admin/granted_folders.rs": 2,
     "packages/core/crates/tearleads-engine/src/admin/group_choice.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/group_metadata.rs": 3,
     "packages/core/crates/tearleads-engine/src/admin/group_names.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/metadata_container.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/org_create.rs": 4,
     "packages/core/crates/tearleads-engine/src/admin/org_grants.rs": 3,
     "packages/core/crates/tearleads-engine/src/admin/org_leave.rs": 1,
@@ -159,12 +157,9 @@
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_codec.rs": 3,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/policy_mutations.rs": 3,
-    "packages/core/crates/tearleads-engine/src/admin/policy_signer_identities.rs": 12,
+    "packages/core/crates/tearleads-engine/src/admin/policy_signer_identities.rs": 10,
     "packages/core/crates/tearleads-engine/src/admin/policy_snapshot.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/policy_types.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs": 9,
-    "packages/core/crates/tearleads-engine/src/admin/roster_vouching_cache.rs": 3,
-    "packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs": 5,
     "packages/core/crates/tearleads-engine/src/admin/shared_org_rotation_served_folder.rs": 7,
     "packages/core/crates/tearleads-engine/src/sync/attachments/upload_bind.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cancelled_moves.rs": 3,
@@ -428,18 +423,6 @@
     "packages/core/crates/tearleads-client/src/subsystems/loro.rs": {
       "rustTooManyArguments": 1
     },
-    "packages/core/crates/tearleads-engine/src/admin/granted_folders.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/key_look_schedule.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/leave_request_check.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/metadata_container.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/admin/policy_history_index_write.rs": {
       "rustTooManyArguments": 2
     },
@@ -448,15 +431,6 @@
     },
     "packages/core/crates/tearleads-engine/src/admin/policy_history_signers.rs": {
       "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/admin/roster_vouching.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/admin/roster_vouching_cache.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/admin/roster_vouching_history.rs": {
-      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
       "rustTooManyArguments": 1
@@ -985,9 +959,6 @@
     },
     "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_groups.rs": {
       "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_plan.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_staged.rs": {
       "rustTooManyArguments": 1

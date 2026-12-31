@@ -17,9 +17,15 @@ use tearleads_core::keying::device::progress::HeldSigningKey;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
-use super::policy_signer_identities::{authorizing_projection, external_authority_projections};
+use super::policy_history_walk::{HistoryWalkState, VerifiedPageSlice};
+use super::policy_signer_identities::{
+    authorizing_projection, external_authority_projections, projection_member,
+};
 use super::roster_vouching::{
-    assert_admission_signer_matches, assert_identity_commitment, find_projection_member,
+    assert_admission_signer_matches, assert_identity_commitment, assert_member_fingerprint_matches,
+};
+use super::roster_vouching_session::{
+    RosterAdmissionEnv, VerifiedExternalAuthority, VerifiedPolicyEntry,
 };
 use crate::sync::SyncError;
 use crate::sync::auth::ExpectedUserIdentityFingerprints;
@@ -251,25 +257,26 @@ pub fn pin_bundle_fingerprint(
     ))
 }
 
-/// Resolves signer keys for `entries` into `signers`. Whenever an unpinned
+/// Resolves signer keys for `slice.entries` into `signers`. Whenever an unpinned
 /// signer appears in its authorizing projection (including cited `external_authority`)
-/// or any projection across `prior_entries`, `entries[..=idx]`, and `external_authority`,
-/// enforces its committed `identityBundleFingerprint` before trusting its server-served key.
-#[allow(clippy::too_many_arguments)]
+/// or any projection across `walk.leaf_entries`, `slice.entries[..=idx]`, and
+/// `external_authority`, enforces its committed `identityBundleFingerprint` before
+/// trusting its server-served key.
 pub(super) fn populate_staged_signers_for_entries<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     signers: &mut Vec<PrincipalPolicySignerKey>,
-    prior_entries: &[(String, Value)],
-    entries: &[Value],
-    external_authority: Option<&Value>,
+    walk: &HistoryWalkState,
+    slice: &VerifiedPageSlice,
+    external_authority: Option<&VerifiedExternalAuthority>,
 ) -> Result<(), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
+    let prior_entries = &walk.leaf_entries;
+    let entries = &slice.entries;
+    let ext_val = external_authority.map(VerifiedExternalAuthority::as_value);
     let dedup_key = |uid: &str, fp: &str| format!("{}:{uid}:{fp}", uid.len());
     let mut existing: StringSet = signers
         .iter()
@@ -291,36 +298,47 @@ where
         let signer_key = dedup_key(uid, fp);
         let already_known = existing.contains(&signer_key);
         let pin = if already_known {
-            cache.known_pin(storage, uid)?
+            env.cache.known_pin(env.storage, uid)?
         } else {
-            cache.load_pin(storage, client, uid)?
+            env.cache.load_pin(env.storage, env.client, uid)?
         };
         let Some(pin) = pin else {
             continue;
         };
         if pin.provenance < IdentityPinProvenance::Link {
             let cites_ea = state.get("externalAuthority").is_some_and(Value::is_object);
-            if cites_ea && external_authority.is_some() {
-                let auth_member =
-                    authorizing_projection(prior_entries, entries, idx, external_authority)
-                        .and_then(|proj| find_projection_member(proj, uid));
+            if cites_ea && ext_val.is_some() {
+                let auth_member = authorizing_projection(prior_entries, entries, idx, ext_val)
+                    .and_then(|proj| projection_member(proj, uid));
                 let Some(member) = auth_member else {
                     return Err(SyncError::Keying(KeyingRefusal::verification(
                         KeyingVerificationCode::HashMismatch,
                         "Members external authority does not name signer",
                     )));
                 };
-                assert_identity_commitment(cache.api_origin(), member, &pin)?;
+                assert_member_fingerprint_matches(
+                    env.cache.api_origin(),
+                    member
+                        .get("identityBundleFingerprint")
+                        .and_then(Value::as_str),
+                    &pin,
+                )?;
             }
             for proj in prior_entries
                 .iter()
                 .map(|(_, entry)| entry)
                 .chain(entries.iter().take(idx + 1))
                 .filter_map(|e| e.get("projection"))
-                .chain(external_authority_projections(external_authority))
+                .chain(external_authority_projections(ext_val))
             {
-                if let Some(member) = find_projection_member(proj, uid) {
-                    assert_identity_commitment(cache.api_origin(), member, &pin)?;
+                if let Some(member) = projection_member(proj, uid) {
+                    assert_member_fingerprint_matches(
+                        env.cache.api_origin(),
+                        member
+                            .get("identityBundleFingerprint")
+                            .and_then(Value::as_str),
+                        &pin,
+                    )?;
                 }
             }
         }
@@ -334,8 +352,9 @@ where
             ArtifactSigner::Device {
                 device_id,
                 state_hash,
-            } => cache
-                .load_chain(storage, client, uid, &pin)?
+            } => env
+                .cache
+                .load_chain(env.storage, env.client, uid, &pin)?
                 .and_then(|sc| {
                     let resolved = sc.history.resolve_signer(state_hash, device_id, fp).ok()?;
                     match sc.chain.devices.get(resolved.device)?.signing_public_key {
@@ -361,10 +380,8 @@ where
 /// both root-signed and device-signed genesis states, returning the founder's
 /// verified `(user_id, root_signing_key_fingerprint)` anchor.
 pub(super) fn verify_org_genesis_founder<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
-    genesis_entry: Option<&Value>,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
+    genesis_entry: Option<&VerifiedPolicyEntry>,
     founder: &OrganizationFounderPin,
 ) -> Result<(String, String), SyncError>
 where
@@ -381,39 +398,39 @@ where
     let Some(entry) = genesis_entry else {
         return Err(equivocation());
     };
-    let Some(state) = entry.get("state") else {
+    let Some(state) = entry.state_opt() else {
         return Err(equivocation());
     };
-    if state.get("signerUserId").and_then(Value::as_str) != Some(founder.user_id.as_str())
-        || state.get("stateHash").and_then(Value::as_str)
-            != Some(founder.genesis_state_hash.as_str())
+    if state.signer_user_id_opt() != Some(founder.user_id.as_str())
+        || state.state_hash_opt() != Some(founder.genesis_state_hash.as_str())
     {
         return Err(equivocation());
     }
-    let Some(founder_pin) = cache.load_pin(storage, client, &founder.user_id)? else {
+    let Some(founder_pin) = env
+        .cache
+        .load_pin(env.storage, env.client, &founder.user_id)?
+    else {
         return Err(equivocation());
     };
-    if let Err(err) = assert_admission_signer_matches(storage, client, cache, state, &founder_pin) {
+    if let Err(err) = assert_admission_signer_matches(env, state, &founder_pin) {
         return Err(match err {
             SyncError::Keying(_) | SyncError::Crypto(_) => equivocation(),
             other => other,
         });
     }
     let Some(member) = entry
-        .get("projection")
-        .and_then(|proj| find_projection_member(proj, &founder.user_id))
+        .projection_opt()
+        .and_then(|proj| proj.find_member(&founder.user_id))
     else {
         return Err(equivocation());
     };
-    if let Err(err) = assert_identity_commitment(cache.api_origin(), member, &founder_pin) {
+    if let Err(err) = assert_identity_commitment(env.cache.api_origin(), member, &founder_pin) {
         return Err(match err {
             SyncError::Keying(_) | SyncError::Crypto(_) => equivocation(),
             other => other,
         });
     }
-    let signer_fp = state
-        .get("signerUserKeyFingerprint")
-        .and_then(Value::as_str);
+    let signer_fp = state.signer_user_key_fingerprint_opt();
     let matches_pin = founder_pin.signing_key_fingerprint == founder.signing_key_fingerprint
         || signer_fp == Some(founder.signing_key_fingerprint.as_str());
     if !matches_pin {

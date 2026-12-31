@@ -349,7 +349,7 @@ where
         }
         report_returned_folders(
             ports.storage,
-            served.values().map(VerifiedRotationProjection::as_value),
+            served.values(),
             input.group_policies,
             &[input.group_id.as_str()],
             ports.client.as_sync_client().api_origin(),
