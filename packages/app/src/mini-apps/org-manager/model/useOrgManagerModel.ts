@@ -42,20 +42,35 @@ function buildMutationsParams(input: {
 }) {
   const { canDeleteGroup, core, dialogs, profileDisplayNames, refreshers } =
     input;
+  const {
+    activeDirectory,
+    activeGroups,
+    setError,
+    setGrants,
+    setGroupPolicyHistory,
+    setMembers,
+    setMutating,
+    setUserDetail,
+  } = core.dataState;
   return {
     ...core,
-    ...core.dataState,
     ...core.derived,
     ...core.routeState,
     ...dialogs,
     ...refreshers,
     canDeleteGroup,
-    directory: core.dataState.activeDirectory,
-    groups: core.dataState.activeGroups,
+    directory: activeDirectory,
+    groups: activeGroups,
     memberGroupId: core.derived.activeMemberGroupId,
     members: core.derived.activeMembers,
     profileDisplayNamesByUserId:
       profileDisplayNames.profileDisplayNamesByUserId,
+    setError,
+    setGrants,
+    setGroupPolicyHistory,
+    setMembers,
+    setMutating,
+    setUserDetail,
   };
 }
 
