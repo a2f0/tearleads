@@ -8,7 +8,9 @@ use tearleads_core::keying::container::grants::container_access_level_rank;
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use crate::sync::SyncError;
-use crate::sync::crawl::container_path_access::container_path_allows_write;
+use crate::sync::crawl::container_path_access::{
+    VerifiedContainerPathSlice, container_path_allows_write,
+};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::Signatures;
@@ -240,7 +242,11 @@ pub(in crate::sync) fn verified_path_prefix_allows_write(
     )
     .and_then(|above| {
         let above = above.as_array().map_or(&[][..], Vec::as_slice);
-        container_path_allows_write(above, user_id, group_policies)
+        container_path_allows_write(
+            VerifiedContainerPathSlice::from_verified(above),
+            user_id,
+            group_policies,
+        )
     })
     .is_ok_and(|may| may)
 }

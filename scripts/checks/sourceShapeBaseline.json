@@ -127,12 +127,7 @@
       "bytes": 25139
     }
   },
-  "rustNonWireValueParams": {
-    "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths.rs": 18,
-    "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs": 13,
-    "packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs": 10,
-    "packages/core/crates/tearleads-engine/src/sync/crawl/refused_folder.rs": 1
-  },
+  "rustNonWireValueParams": {},
   "suppressions": {
     "packages/app/src/mini-apps/explorer/Explorer.tsx": {
       "biomeIgnore": 1
