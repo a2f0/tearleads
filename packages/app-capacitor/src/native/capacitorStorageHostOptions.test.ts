@@ -21,7 +21,6 @@ function createStubPlugin(): {
     },
     async getCapabilities() {
       return {
-        hasNativeData: false,
         nativeEngine: true,
         nativeKeystore: true,
       };

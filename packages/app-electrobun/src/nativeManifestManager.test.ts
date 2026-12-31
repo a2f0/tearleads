@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createLocalKeyring,
-  createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
   localKeyringManifestScopeHash,
 } from "@tearleads/client-sdk";
@@ -199,7 +198,7 @@ describe("Electrobun native manifest bridge & renderer store", () => {
     await rm(rootDir, { force: true, recursive: true });
   });
 
-  test("enforces auth, HTTP method, payload limits, and integrates with LocalKeyring migration and wipe", async () => {
+  test("enforces auth, HTTP method, payload limits, and integrates with LocalKeyring and wipe", async () => {
     const token = createNativeBridgeToken();
     const manifestManager = new NativeManifestManager({ manifestDir });
     const handler = createNativeBridgeHandler({
@@ -252,30 +251,23 @@ describe("Electrobun native manifest bridge & renderer store", () => {
       expect(unauth?.status).toBe(403);
     }
 
-    // End-to-end LocalKeyring migration from legacy WebView store onto native files.
+    // End-to-end LocalKeyring persistence on native files.
     const bridge = createTestLoopbackBridgeClient(token, handler);
 
-    const legacyStore = createMemoryLocalKeyringManifestStore();
     const keystore = createMemoryWrappingKeyKeystore();
     const scope = { accountId: "u-1", namespace: "tearleads.desktop" };
-    const before = await createLocalKeyring({
+    const nativeStore = createElectrobunNativeLocalKeyringManifestStore(bridge);
+    const created = await createLocalKeyring({
       keystore,
-      manifestStore: legacyStore,
+      manifestStore: nativeStore,
     }).getOrCreateSession(scope);
 
-    const nativeStore = createElectrobunNativeLocalKeyringManifestStore(
-      bridge,
-      {
-        createLegacyManifestStore: () => legacyStore,
-      },
-    );
-    const migrated = await createLocalKeyring({
+    const loaded = await createLocalKeyring({
       keystore,
       manifestStore: nativeStore,
     }).loadSession(scope);
-    expect(migrated?.sqliteKey).toBe(before.sqliteKey);
-    expect(migrated?.blobStoreKey).toEqual(before.blobStoreKey);
-    expect(await legacyStore.loadManifest(scope)).toBeNull();
+    expect(loaded?.sqliteKey).toBe(created.sqliteKey);
+    expect(loaded?.blobStoreKey).toEqual(created.blobStoreKey);
 
     const expectedFile = join(
       manifestDir,
@@ -288,8 +280,8 @@ describe("Electrobun native manifest bridge & renderer store", () => {
     expect(wipeRes?.status).toBe(204);
     expect(existsSync(manifestDir)).toBe(false);
 
-    before.dispose();
-    migrated?.dispose();
+    created.dispose();
+    loaded?.dispose();
     nativeStore.close?.();
   });
 

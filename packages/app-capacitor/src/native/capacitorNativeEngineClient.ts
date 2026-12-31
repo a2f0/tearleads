@@ -23,8 +23,8 @@ import type {
 } from "app/host/AppHostConfig";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
-// Root-absolute worker URL matching CAPACITOR_SQLITE_WORKER_URL so nested
-// routes inside Capacitor WebViews resolve `/engine-worker.js` cleanly.
+// Root-absolute worker URL so nested routes inside Capacitor WebViews resolve
+// `/engine-worker.js` cleanly.
 const CAPACITOR_ENGINE_WORKER_URL = "/engine-worker.js";
 
 function parseEngineRpcResponse(rawJson: string): {
@@ -284,8 +284,8 @@ export async function deleteCapacitorNativeEngineDatabase(
 }
 
 /**
- * Browser / non-native WebView fallback opening `/engine-worker.js` when
- * Capacitor runs in the dev shell or legacy WebView storage mode.
+ * Browser dev shell helper opening `/engine-worker.js` when Capacitor runs in
+ * a non-native browser context.
  */
 export async function createCapacitorWebEngineClient(
   options: CreateEngineClientOptions,

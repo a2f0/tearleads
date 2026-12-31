@@ -3,9 +3,6 @@ import {
   createBrowserLocalKeyringManifestStore,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
-  createPinCodeBrowserLocalKeyring,
-  createPinCodeWrappingKeyKeystore,
-  createWebViewLocalKeyring,
 } from "@tearleads/client-sdk";
 import {
   createElectrobunHeadlessCryptoKeyKeystore,
@@ -153,93 +150,26 @@ function createMultiDbFakeIndexedDb(): {
 }
 
 describe("Electrobun headless Linux keystore & boot wiring", () => {
-  test("upgrades pre-existing headless Linux raw-bytes manifests (plain and PIN-locked) onto non-extractable CryptoKey", async () => {
+  test("headless Linux keystore persists non-extractable CryptoKey in dedicated database", async () => {
     const fakeIdb = createMultiDbFakeIndexedDb();
     const manifestStore = createMemoryLocalKeyringManifestStore();
-    const plainScope = { namespace: "tearleads.headless-plain" };
-    const pinScope = { namespace: "tearleads.headless-pin" };
-
-    // Pre-upgrade headless Linux install wrote raw-bytes into tearleads-local-keyring.
-    const legacyPlain = createWebViewLocalKeyring({
-      indexedDB: fakeIdb.indexedDB,
-      manifestStore,
-    });
-    const beforePlain = await legacyPlain.getOrCreateSession(plainScope);
-    expect(beforePlain.manifest.rootKeyEnvelope.provider).toBe(
-      "browser-indexeddb",
-    );
-    legacyPlain.close?.();
-
-    const legacyPin = createPinCodeBrowserLocalKeyring({
-      indexedDB: fakeIdb.indexedDB,
-      kdfIterations: 1_000,
-      keyMaterialStorage: "raw-bytes",
-      manifestStore,
-      pinCode: "574839",
-    });
-    const beforePin = await legacyPin.getOrCreateSession(pinScope);
-    expect(beforePin.manifest.rootKeyEnvelope.provider).toBe("pin-code");
-    legacyPin.close?.();
-    expect(fakeIdb.recordCountFor("tearleads-local-keyring")).toBe(2);
-
-    // Post-upgrade headless Linux opens plain manifest -> migrates to CryptoKey.
-    const upgradedPlain = createLocalKeyring({
-      keystore: createElectrobunHeadlessCryptoKeyKeystore({
-        indexedDB: fakeIdb.indexedDB,
-      }),
-      manifestStore,
-    });
-    const migratedPlain = await upgradedPlain.loadSession(plainScope);
-    expect(migratedPlain?.sqliteKey).toBe(beforePlain.sqliteKey);
-    expect(migratedPlain?.blobStoreKey).toEqual(beforePlain.blobStoreKey);
-    expect(migratedPlain?.manifest.rootKeyEnvelope.provider).toBe(
-      "electrobun-indexeddb-cryptokey",
-    );
-    upgradedPlain.close?.();
-
-    // Post-upgrade headless Linux unlocks PIN manifest -> migrates inner key to CryptoKey.
-    const upgradedPin = createLocalKeyring({
-      keystore: createPinCodeWrappingKeyKeystore({
-        innerKeystore: createElectrobunHeadlessCryptoKeyKeystore({
-          indexedDB: fakeIdb.indexedDB,
-        }),
-        kdfIterations: 1_000,
-        pinCode: "574839",
-      }),
-      manifestStore,
-    });
-    const migratedPin = await upgradedPin.loadSession(pinScope);
-    expect(migratedPin?.sqliteKey).toBe(beforePin.sqliteKey);
-    expect(migratedPin?.blobStoreKey).toEqual(beforePin.blobStoreKey);
-    upgradedPin.close?.();
-
-    // Legacy raw-bytes records were removed; new CryptoKey records exist.
-    expect(fakeIdb.recordCountFor("tearleads-local-keyring")).toBe(0);
-    expect(fakeIdb.recordCountFor("tearleads-local-keyring-cryptokey")).toBe(2);
-
-    beforePlain.dispose();
-    beforePin.dispose();
-    migratedPlain?.dispose();
-    migratedPin?.dispose();
-  });
-
-  test("fresh headless Linux installs never open the legacy raw-bytes database", async () => {
-    const fakeIdb = createMultiDbFakeIndexedDb();
-    const manifestStore = createMemoryLocalKeyringManifestStore();
+    const scope = { namespace: "tearleads.headless" };
     const keyring = createLocalKeyring({
       keystore: createElectrobunHeadlessCryptoKeyKeystore({
         indexedDB: fakeIdb.indexedDB,
       }),
       manifestStore,
     });
-    const session = await keyring.getOrCreateSession({
-      namespace: "tearleads.fresh-headless",
-    });
+    const session = await keyring.getOrCreateSession(scope);
     expect(session.manifest.rootKeyEnvelope.provider).toBe(
       "electrobun-indexeddb-cryptokey",
     );
+    expect(fakeIdb.recordCountFor("tearleads-local-keyring-cryptokey")).toBe(1);
     expect(fakeIdb.openedDatabases).not.toContain("tearleads-local-keyring");
+    const reopened = await keyring.loadSession(scope);
+    expect(reopened?.sqliteKey).toBe(session.sqliteKey);
     session.dispose();
+    reopened?.dispose();
     keyring.close?.();
   });
 

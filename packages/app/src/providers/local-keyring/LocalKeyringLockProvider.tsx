@@ -53,11 +53,10 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
   const hostCreateLocalKeyringManifestStore =
     hostConfig.createLocalKeyringManifestStore;
   const hostCreateWrappingKeyKeystore = hostConfig.createWrappingKeyKeystore;
-  const keyMaterialStorage = hostConfig.localKeyringKeyMaterialStorage;
   // A host that supplies its own complete keyring owns wrapping entirely, so
   // this provider has nothing to re-wrap and PIN locking cannot apply. A host
-  // that injects a wrapping-key keystore (OS Keychain / Android Keystore) or
-  // key-material mode still lets this provider compose PIN wrapping on top.
+  // that injects a wrapping-key keystore (OS Keychain / Android Keystore) still
+  // lets this provider compose PIN wrapping on top.
   const hostManaged = hostCreateLocalKeyring !== undefined;
   const canManagePinCode =
     !hostManaged &&
@@ -90,7 +89,6 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
       hostCreateLocalKeyring,
       hostCreateLocalKeyringManifestStore,
       hostCreateWrappingKeyKeystore,
-      keyMaterialStorage,
       manifestStore,
       pinCodeConfigNamespace,
       scopes,
@@ -102,7 +100,6 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
       hostCreateLocalKeyring,
       hostCreateLocalKeyringManifestStore,
       hostCreateWrappingKeyKeystore,
-      keyMaterialStorage,
       manifestStore,
       pinCodeConfigNamespace,
       scopes,

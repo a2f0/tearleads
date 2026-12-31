@@ -4,9 +4,7 @@ import {
   assertAesGcmWrappingCryptoKey,
   hasErrorName,
   type IndexedDbWrappingKeyRecord,
-  importRawWrappingKey,
   readIndexedDbWrappingKeyRecord,
-  readWrappingKeyMaterial,
 } from "./indexedDbWrappingKeyRecord";
 import { assertNonEmptyString } from "./primitives";
 import { localWrappingKeyScopeHash, normalizeLocalKeyringScope } from "./scope";
@@ -17,11 +15,8 @@ import type {
   WrappedLocalSecretEnvelope,
   WrappingKeyHandle,
   WrappingKeyKeystore,
-  WrappingKeyMaterialStorage,
 } from "./types";
 
-const DEFAULT_WRAPPING_KEY_MATERIAL_STORAGE: WrappingKeyMaterialStorage =
-  "crypto-key";
 const BROWSER_INDEXED_DB_PROVIDER = "browser-indexeddb";
 const BROWSER_KEYRING_DATABASE_NAME = "tearleads-local-keyring";
 const BROWSER_WRAPPING_KEYS_STORE_NAME = "wrappingKeys";
@@ -29,7 +24,6 @@ const BROWSER_WRAPPING_KEYS_STORE_NAME = "wrappingKeys";
 export interface IndexedDbWrappingKeyKeystoreOptions {
   readonly databaseName?: string | undefined;
   readonly indexedDB?: IDBFactory | undefined;
-  readonly keyMaterialStorage?: WrappingKeyMaterialStorage | undefined;
   readonly objectStoreName?: string | undefined;
   readonly provider?: string | undefined;
 }
@@ -45,12 +39,9 @@ function getDefaultIndexedDbFactory(): IDBFactory {
 class IndexedDbWrappingKeyKeystore implements WrappingKeyKeystore {
   readonly provider: string;
   private readonly connection: IndexedDbStoreConnection;
-  private readonly keyMaterialStorage: WrappingKeyMaterialStorage;
 
   constructor(options: IndexedDbWrappingKeyKeystoreOptions | undefined) {
     const databaseName = options?.databaseName ?? BROWSER_KEYRING_DATABASE_NAME;
-    this.keyMaterialStorage =
-      options?.keyMaterialStorage ?? DEFAULT_WRAPPING_KEY_MATERIAL_STORAGE;
     const objectStoreName =
       options?.objectStoreName ?? BROWSER_WRAPPING_KEYS_STORE_NAME;
     this.provider = options?.provider ?? BROWSER_INDEXED_DB_PROVIDER;
@@ -85,9 +76,9 @@ class IndexedDbWrappingKeyKeystore implements WrappingKeyKeystore {
 
     const record: IndexedDbWrappingKeyRecord = {
       createdAt: new Date().toISOString(),
+      key: await this.createWrappingKey(),
       keyId,
       provider: this.provider,
-      ...(await this.createWrappingKeyMaterial()),
     };
     try {
       await this.addStoredKey(record);
@@ -99,10 +90,6 @@ class IndexedDbWrappingKeyKeystore implements WrappingKeyKeystore {
       if (!racedKey) {
         throw error;
       }
-    } finally {
-      // IndexedDB serializes the value when add() is called, so the freshly
-      // generated raw key bytes can be wiped from memory once the write settles.
-      record.keyMaterial?.fill(0);
     }
 
     return { keyId, provider: this.provider };
@@ -134,32 +121,14 @@ class IndexedDbWrappingKeyKeystore implements WrappingKeyKeystore {
     });
   }
 
-  // Mints fresh wrapping-key material in whichever shape this keystore persists:
-  // a live non-extractable CryptoKey ("crypto-key"), or exported raw AES-256
-  // bytes ("raw-bytes") for WebView shells that cannot structured-clone a
-  // CryptoKey into IndexedDB.
-  private async createWrappingKeyMaterial(): Promise<
-    Pick<IndexedDbWrappingKeyRecord, "key" | "keyMaterial">
-  > {
-    if (this.keyMaterialStorage === "raw-bytes") {
-      const key = await crypto.subtle.generateKey(
-        { length: 256, name: "AES-GCM" },
-        true,
-        ["encrypt", "decrypt"],
-      );
-      const keyMaterial = new Uint8Array(
-        await crypto.subtle.exportKey("raw", key),
-      );
-      return { keyMaterial: readWrappingKeyMaterial(keyMaterial) };
-    }
-
+  private async createWrappingKey(): Promise<CryptoKey> {
     const key = await crypto.subtle.generateKey(
       { length: 256, name: "AES-GCM" },
       false,
       ["encrypt", "decrypt"],
     );
     assertAesGcmWrappingCryptoKey(key);
-    return { key };
+    return key;
   }
 
   private addStoredKey(
@@ -180,21 +149,10 @@ class IndexedDbWrappingKeyKeystore implements WrappingKeyKeystore {
 
     const parsed = readIndexedDbWrappingKeyRecord({
       keyId,
-      keyMaterialStorage: this.keyMaterialStorage,
       provider: this.provider,
       value: record,
     });
-    if (parsed.key) {
-      return parsed.key;
-    }
-
-    // Wipe the raw bytes read out of IndexedDB once they have been imported.
-    const keyMaterial = readWrappingKeyMaterial(parsed.keyMaterial);
-    try {
-      return await importRawWrappingKey(keyMaterial);
-    } finally {
-      keyMaterial.fill(0);
-    }
+    return parsed.key;
   }
 
   private async readStoredKey(keyId: string): Promise<unknown | undefined> {

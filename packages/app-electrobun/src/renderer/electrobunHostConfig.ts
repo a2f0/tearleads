@@ -81,8 +81,7 @@ export function createElectrobunHostConfig(
     // Wrapping keys live in the OS Keychain / Credential Manager / Linux Secret
     // Service inside the Bun main process (never crossing into the WebView),
     // while LocalKeyringLockProvider keeps PIN locking enabled. Headless Linux
-    // without Secret Service uses non-extractable CryptoKey IndexedDB with lazy
-    // upgrade migration from pre-existing raw-bytes manifests.
+    // without Secret Service uses non-extractable CryptoKey IndexedDB.
     ...resolveElectrobunKeyringHostOptions({
       bridgeClient: input.nativeBridgeClient,
       useNativeKeystore: input.useNativeKeystore,
