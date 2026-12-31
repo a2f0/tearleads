@@ -5,7 +5,7 @@ import {
   ArrowsOutIcon,
   DownloadSimpleIcon,
 } from "../../../../components/icons/themedIcons";
-import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
+import { getFilePreviewKind } from "../../../../document-types/shared/file/filePreviewKind";
 import type { BlobPreviewState } from "../../../shared/blob-pick/blob-list/blobPreview";
 import { EXPLORER_LABELS } from "../../labels";
 

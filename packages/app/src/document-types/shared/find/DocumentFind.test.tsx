@@ -10,12 +10,12 @@ import {
 } from "@testing-library/react";
 import { type ReactNode, useRef, useState } from "react";
 import { JsonFileFields } from "../../json-file/JsonFileDocument";
-import type { PdfFindEventBus } from "../pdfFindBridge";
+import type { PdfFindEventBus } from "../file/pdfFindBridge";
+import { usePdfDocumentFind } from "../file/usePdfDocumentFind";
 import {
   StructuredDocument,
   StructuredDocumentReadFields,
-} from "../StructuredDocument";
-import { usePdfDocumentFind } from "../usePdfDocumentFind";
+} from "../structured/StructuredDocument";
 import { DocumentFind } from "./DocumentFind";
 import {
   DocumentFindHeaderSlotProvider,

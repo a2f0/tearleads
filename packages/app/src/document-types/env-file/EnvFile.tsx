@@ -6,12 +6,12 @@ import {
 } from "@tearleads/client-sdk";
 import { useId } from "react";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { StructuredDocument } from "../shared/StructuredDocument";
-import { TrackerDocument } from "../shared/TrackerDocument";
-import { TrackerNameEditFields } from "../shared/TrackerNameEditFields";
-import { readStructuredTrackerField } from "../shared/trackerRows";
-import type { AddTrackerRow } from "../shared/useSavedTrackerRows";
-import { useTrackerDocument } from "../shared/useTrackerDocument";
+import { StructuredDocument } from "../shared/structured/StructuredDocument";
+import { TrackerDocument } from "../shared/tracker/TrackerDocument";
+import { TrackerNameEditFields } from "../shared/tracker/TrackerNameEditFields";
+import { readStructuredTrackerField } from "../shared/tracker/trackerRows";
+import type { AddTrackerRow } from "../shared/tracker/useSavedTrackerRows";
+import { useTrackerDocument } from "../shared/tracker/useTrackerDocument";
 import {
   EnvFileVariableEditRow,
   type UpdateEnvVariable,

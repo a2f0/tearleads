@@ -7,7 +7,7 @@ import {
 import {
   TrackerInputField,
   TrackerRowActions,
-} from "../shared/TrackerFormControls";
+} from "../shared/tracker/TrackerFormControls";
 import { EnvFileValueField } from "./EnvFileValueField";
 import type { EnvVariableRow } from "./envFileVariables";
 

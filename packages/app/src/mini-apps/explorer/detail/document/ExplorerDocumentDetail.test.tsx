@@ -17,7 +17,7 @@ import * as DocumentTypeRegistry from "../../../../document-types/registry";
 import {
   StructuredDocument,
   StructuredDocumentReadFields,
-} from "../../../../document-types/shared/StructuredDocument";
+} from "../../../../document-types/shared/structured/StructuredDocument";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../../stores/explorer/orphanedDocuments";
 import {
   type ExplorerContextMenuState,

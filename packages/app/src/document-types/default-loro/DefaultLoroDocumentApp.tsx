@@ -16,7 +16,7 @@ import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
 import {
   StructuredDocument,
   StructuredDocumentReadFields,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import "./DefaultLoroDocument.css";
 
 interface DefaultLoroDocumentSnapshot {

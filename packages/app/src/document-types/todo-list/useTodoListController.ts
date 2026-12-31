@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import {
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import type { TodoRowContext } from "./TodoItemRow";
 import {
   planClearCompleted,

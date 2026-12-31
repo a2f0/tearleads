@@ -8,8 +8,8 @@ import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
   StructuredDocument,
   useStructuredDocumentEditAction,
-} from "../shared/StructuredDocument";
-import { useTrackerDocument } from "../shared/useTrackerDocument";
+} from "../shared/structured/StructuredDocument";
+import { useTrackerDocument } from "../shared/tracker/useTrackerDocument";
 import { PasscodeEditView } from "./PasscodeEditView";
 import { PasscodeReadView } from "./PasscodeReadView";
 import { toPasscodeAttributes } from "./passcodeAttributes";

@@ -3,7 +3,7 @@ import {
   WEIGHT_UNITS,
   type WeightUnit,
 } from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
-import { TimeSeriesGraph } from "../shared/TimeSeriesGraph";
+import { TimeSeriesGraph } from "../shared/tracker/TimeSeriesGraph";
 import type { WeightEntryRow } from "./weightEntries";
 
 export function WeightGraph({

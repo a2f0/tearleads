@@ -10,7 +10,7 @@ import {
   DocumentRowPlace,
   useDocumentRowPlace,
 } from "./DocumentRowPlace";
-import { useStructuredDocumentEditAction } from "./StructuredDocument";
+import { useStructuredDocumentEditAction } from "./structured/StructuredDocument";
 
 afterEach(cleanup);
 

@@ -4,7 +4,7 @@ import {
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getFilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
+import { getFilePreviewKind } from "../../../../document-types/shared/file/filePreviewKind";
 import { decodeTextPreview } from "../../../../document-types/shared/TextPreview";
 import {
   type CachedThumbnailUrl,

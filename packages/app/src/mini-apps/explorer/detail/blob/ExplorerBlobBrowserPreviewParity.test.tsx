@@ -15,8 +15,8 @@ import { createStubBackgroundAudioPlayer } from "../../../../../test/helpers/bac
 import { RoutedBlobBrowser } from "../../../../../test/helpers/explorer/blobBrowserRenderFixtures";
 import { createHostConfigForTest } from "../../../../../test/helpers/testHostConfig";
 import { NoteEditorFields } from "../../../../document-types/note/NoteEditorFields";
-import { FileDocument } from "../../../../document-types/shared/FileDocument";
-import type { FilePreviewKind } from "../../../../document-types/shared/filePreviewKind";
+import { FileDocument } from "../../../../document-types/shared/file/FileDocument";
+import type { FilePreviewKind } from "../../../../document-types/shared/file/filePreviewKind";
 import { useAttachmentImageUrls } from "../../../../document-types/shared/useAttachmentImageUrls";
 import { AppHostConfigProvider } from "../../../../providers/host/AppHostConfigProvider";
 import { LogProvider } from "../../../../providers/logging/LogProvider";

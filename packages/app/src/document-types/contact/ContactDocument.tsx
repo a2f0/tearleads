@@ -5,7 +5,7 @@ import {
   StructuredDocument,
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import "./ContactDocument.css";
 import { ContactAddresses } from "./ContactAddresses";
 import { ContactFields } from "./ContactFields";
