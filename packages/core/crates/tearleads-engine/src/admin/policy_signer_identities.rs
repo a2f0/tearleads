@@ -126,6 +126,21 @@ impl<'a> ProjectionView<'a> {
             .find(|m| m.get("userId").and_then(Value::as_str) == Some(user_id))
             .map(ProjectionMemberView)
     }
+
+    pub(super) fn member_user_ids(self) -> Vec<String> {
+        self.0
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|item| {
+                        item.get("userId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// Projections of all states inside a verified `externalAuthority`.

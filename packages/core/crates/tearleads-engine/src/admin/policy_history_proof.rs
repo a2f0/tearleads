@@ -19,8 +19,8 @@ use tearleads_core::keying::{
 };
 use tearleads_core::transparency::{Digest, digest_from_hex};
 
+use super::policy_history::parse::parse_head_from_state;
 use super::policy_history::{VerifiedPrincipalHistorySummary, principal_history_scope_id};
-use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::PrincipalHeadRef;
 use super::wire::req_obj;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};

@@ -17,12 +17,14 @@ use tearleads_core::keying::principal::policy::{
 use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::{Digest, digest_from_hex, node_hash};
 
+use super::policy_history::parse::{
+    StoredHistoryEntryWire, WireHistoryEntriesRef, parse_head_from_state,
+};
 use super::policy_history::{VerifiedPolicyAuthority, principal_history_scope_id};
 pub(crate) use super::policy_history_progress::{
     encode_history_prefix_progress_v2, parse_history_prefix_progress_v2,
 };
 use super::policy_history_step_resume::wire_prefix_matches_slice;
-use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::PrincipalHeadRef;
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 
@@ -257,7 +259,7 @@ fn load_and_verify_resumed_entries<S: StoragePort + ?Sized>(
         };
         let expected_version = u64::try_from(idx + 1).ok();
         let Some(head) = verify_single_stored_entry(
-            &entry,
+            StoredHistoryEntryWire::from_storage(&entry),
             leaf_digest,
             principal_type,
             principal_id,
@@ -286,7 +288,7 @@ fn load_and_verify_resumed_entries<S: StoragePort + ?Sized>(
 }
 
 fn verify_single_stored_entry(
-    entry: &Value,
+    entry: StoredHistoryEntryWire<'_>,
     expected_leaf: &Digest,
     principal_type: &str,
     principal_id: &str,
@@ -294,7 +296,7 @@ fn verify_single_stored_entry(
     expected_prev_state_hash: Option<&str>,
 ) -> Option<PrincipalHeadRef> {
     let expected_version = expected_version?;
-    let entry_art = artifact_from_json(entry).ok()?;
+    let entry_art = artifact_from_json(entry.as_value()).ok()?;
     let verified = read_artifact(Some(&entry_art), "entry", |entry_js| {
         let input = PolicyChainEntryInput::of(entry_js)?;
         let normalized = normalize_policy_chain_entry(input)?;
@@ -319,7 +321,7 @@ fn verify_single_stored_entry(
     if !verified {
         return None;
     }
-    let head = parse_head_from_state(entry.get("state")?).ok()?;
+    let head = parse_head_from_state(entry.state()?).ok()?;
     (head.principal_type == principal_type
         && head.principal_id == principal_id
         && head.version == expected_version)
@@ -461,7 +463,11 @@ impl ResumedVerifiedHistory {
     /// matches this already-verified prefix (matching leaf hash + normalized state/
     /// projection/grant roots, tolerating unsigned `createdAt` differences).
     #[must_use]
-    pub(crate) fn wire_prefix_matches(&self, wire_entries: &[Value], check_len: usize) -> bool {
+    pub(crate) fn wire_prefix_matches(
+        &self,
+        wire_entries: WireHistoryEntriesRef<'_>,
+        check_len: usize,
+    ) -> bool {
         wire_prefix_matches_slice(&self.leaf_entries, wire_entries, check_len)
     }
 }

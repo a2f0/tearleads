@@ -13,6 +13,7 @@ use tearleads_core::keying::{
 };
 
 use crate::admin::policy_history::VerifiedPolicyAuthority;
+use crate::admin::policy_history::parse::{CurrentBundlePartsWire, WireHistoryEntriesRef};
 use crate::admin::policy_history_bundle::verify_and_build_current_bundle;
 use crate::admin::policy_history_resume::{
     ResumedVerifiedHistory, checkpoint_allows_resume, citations_allowed_by_authority,
@@ -132,7 +133,10 @@ fn try_verify_bundle_incrementally(
         "grants": cur_grants,
     });
     let k = res.leaf_entries.len();
-    if k == 0 || entries.len() < k || !res.wire_prefix_matches(&entries, k) {
+    if k == 0
+        || entries.len() < k
+        || !res.wire_prefix_matches(WireHistoryEntriesRef::from_wire(&entries), k)
+    {
         return None;
     }
     let ext_auth = admins.map(OrganizationAdmins::history);
@@ -180,13 +184,13 @@ fn try_verify_bundle_incrementally(
     } else {
         cur_envs_raw.clone()
     };
-    if let Err(err) = verify_and_build_current_bundle(
-        cur_state,
-        cur_proj,
-        cur_grants,
-        Some(cur_payload),
-        Some(&normalized_envs),
-    ) {
+    if let Err(err) = verify_and_build_current_bundle(CurrentBundlePartsWire {
+        state: cur_state,
+        projection: cur_proj,
+        grants: cur_grants,
+        payload: Some(cur_payload),
+        member_envelopes: Some(&normalized_envs),
+    }) {
         return Some(Err(err));
     }
     Some(Ok(VerifiedPrincipalPolicyHead {

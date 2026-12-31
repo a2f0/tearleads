@@ -5,6 +5,10 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
+#[path = "history/policy_history_parse.rs"]
+pub(crate) mod parse;
+
+use self::parse::{HistoryEntriesRef, parse_head_from_state};
 use super::http::AdminHttpClient;
 pub use super::policy_history_bundle::prune_superseded_policy_bundles_for_org;
 pub use super::policy_history_index_write::{
@@ -14,7 +18,6 @@ pub use super::policy_history_proof::load_verified_principal_history_entry;
 pub use super::policy_history_step::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource,
 };
-use super::policy_history_walk::parse_head_from_state;
 use super::policy_signer_identities::ProjectionView;
 use super::policy_types::PrincipalHeadRef;
 use super::roster_vouching_session::VerifiedPolicyEntry;
@@ -214,8 +217,9 @@ pub(super) fn authority_state_of_entry(entry: &Map<String, Value>) -> Option<Val
 }
 
 /// `{ head, projection }` of each history entry, or `None` if one is malformed.
-pub(super) fn authority_states_of(entries: &[Value]) -> Option<Vec<Value>> {
+pub(super) fn authority_states_of(entries: HistoryEntriesRef<'_>) -> Option<Vec<Value>> {
     entries
+        .as_slice()
         .iter()
         .map(|entry| authority_state_of_entry(entry.as_object()?))
         .collect()

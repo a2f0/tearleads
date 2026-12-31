@@ -9,6 +9,7 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, StoragePort};
 use tearleads_client::repos::checkpoints::PrincipalPolicyCheckpoint;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 
+use crate::admin::policy_history::parse::WireHistoryEntriesRef;
 use crate::admin::policy_history::principal_history_scope_id;
 use crate::admin::policy_history_bundle::whole_history_of;
 use crate::admin::policy_history_resume::{
@@ -130,7 +131,12 @@ impl PolicyRead {
             ResumeHistoryOutcome::Valid(resumed) => {
                 let page_entries = page.resumed_page_entries(has_more);
                 let overlap = page_entries.len().min(resumed.leaf_entries.len());
-                if overlap > 0 && resumed.wire_prefix_matches(&page_entries, overlap) {
+                if overlap > 0
+                    && resumed.wire_prefix_matches(
+                        WireHistoryEntriesRef::from_wire(&page_entries),
+                        overlap,
+                    )
+                {
                     self.local_prefix = LocalPrefix::Valid(resumed);
                 }
             }
