@@ -52,10 +52,13 @@ mod convergence_tests;
 #[cfg(test)]
 mod request_log_tests;
 #[cfg(test)]
+#[path = "server/server_lane_tests.rs"]
 mod server_lane_tests;
 #[cfg(test)]
+#[path = "server/server_lsn_hints_tests.rs"]
 mod server_lsn_hints_tests;
 #[cfg(test)]
+#[path = "server/server_parity_tests.rs"]
 mod server_parity_tests;
 
 pub mod app_device;
@@ -82,28 +85,49 @@ pub mod error;
 pub mod invariants;
 pub mod request_log;
 pub mod rng;
+#[path = "server/server_account.rs"]
 pub mod server_account;
+#[path = "server/server_http.rs"]
 pub mod server_http;
+#[path = "server/server_http_bindings.rs"]
 pub mod server_http_bindings;
+#[path = "server/server_http_blobs.rs"]
 pub mod server_http_blobs;
+#[path = "server/server_http_docs.rs"]
 pub mod server_http_docs;
+#[path = "server/server_http_docs_pull.rs"]
 mod server_http_docs_pull;
+#[path = "server/server_org_read_model.rs"]
 pub mod server_org_read_model;
+#[path = "server/server_projections.rs"]
 pub mod server_projections;
+#[path = "server/server_types.rs"]
 pub mod server_types;
+#[path = "server/server_ws.rs"]
 pub mod server_ws;
 pub mod transparency;
 
+#[path = "server/server_access.rs"]
 mod server_access;
+#[path = "server/server_discovery.rs"]
 mod server_discovery;
+#[path = "server/server_mutations.rs"]
 mod server_mutations;
+#[path = "server/server_mutations_containers.rs"]
 mod server_mutations_containers;
+#[path = "server/server_mutations_doc_create.rs"]
 mod server_mutations_doc_create;
+#[path = "server/server_mutations_docs.rs"]
 mod server_mutations_docs;
+#[path = "server/server_mutations_proj.rs"]
 mod server_mutations_proj;
+#[path = "server/server_org_policy_routes.rs"]
 mod server_org_policy_routes;
+#[path = "server/server_org_read_model_wire.rs"]
 mod server_org_read_model_wire;
+#[path = "server/server_verify.rs"]
 mod server_verify;
+#[path = "server/server_ws_hints.rs"]
 mod server_ws_hints;
 
 pub use app_device::AppDevice;

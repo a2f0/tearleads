@@ -14,7 +14,7 @@ use tearleads_client::subsystems::identity::{
     transition_organization_creation,
 };
 
-#[path = "org/org_parse.rs"]
+#[path = "org_parse.rs"]
 pub(crate) mod parse;
 
 use self::parse::{CreateOrgResponseWire, ProvisioningAttemptBodyWire};
