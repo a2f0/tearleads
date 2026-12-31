@@ -135,21 +135,19 @@ fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPo
     mut run: ProjectionStepRun<'_>,
 ) -> Result<Value, SyncError> {
     let mut rng = NoopRng;
-    run_step_machine_blocking(
-        exec,
+    let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
         storage,
         client,
         &PureRustBulkCrypto,
         &mut rng,
         held,
-        run.now_iso,
-        |deps, incoming| {
-            if let (Some(slot), Some(Ok(answer))) = (run.answer_status.as_deref_mut(), &incoming) {
-                *slot = answer.status;
-            }
-            run.step.step(deps, incoming, run.warmed_users)
-        },
-    )
+    );
+    run_step_machine_blocking(exec, &mut ports, run.now_iso, |deps, incoming| {
+        if let (Some(slot), Some(Ok(answer))) = (run.answer_status.as_deref_mut(), &incoming) {
+            *slot = answer.status;
+        }
+        run.step.step(deps, incoming, run.warmed_users)
+    })
 }
 
 /// Sets `answer_status` to the HTTP status of the last answer.

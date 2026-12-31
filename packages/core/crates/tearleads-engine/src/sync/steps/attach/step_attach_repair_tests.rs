@@ -16,19 +16,15 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_core::hash::sha256_bytes;
 
-use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::sync::tests::sync_container_query_helpers::encode_document_query_response;
-use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, authed_mock_client, status_resp,
-};
+use crate::sync::tests::sync_container_test_helpers::{DynamicMockHttp, status_resp};
 use crate::test_support::make_bind_ack_from_request;
 
-use super::{CLOCK, replace_loro_slots, seed_unfailed_pending_attachment};
+use super::{replace_loro_slots, run_attach_machine, seed_unfailed_pending_attachment};
 use crate::sync::keys::content_key_signer_fixture::{DOC, SIGNED_AT};
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::attach::step_attach::AttachmentSyncStepMachine;
 use crate::sync::steps::doc::step_doc_refused_fixtures::Note;
-use crate::sync::steps::step_http::run_step_machine_blocking_with_blobs;
 use crate::sync::steps::step_machine_repair_tests::seed_typed_places_from_projection;
 use crate::sync::{SyncError, hex_lower};
 
@@ -178,21 +174,16 @@ pub(super) fn run_repair_pass(
         }
         status_resp(404, &json!({ "error": format!("unexpected {}", req.url) }))
     });
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(0x5245);
-    let mut held = HeldProjectionCitations::default();
     let mut machine =
         AttachmentSyncStepMachine::new(note.device.local_id, DOC).with_check_repair(true);
-    let result = run_step_machine_blocking_with_blobs(
+    let result = run_attach_machine(
         &mut note.device.exec,
         &mut note.device.storage,
         blobs,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut http,
+        &mut machine,
+        0x5245,
         SIGNED_AT,
-        |deps, incoming| machine.step(deps, incoming),
     );
     let needs_retry = machine.needs_repair_retry();
     drop(http);

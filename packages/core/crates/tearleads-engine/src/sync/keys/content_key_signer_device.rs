@@ -246,16 +246,19 @@ impl Device {
         let answer = |_: &HttpRequest| encode_document_query_response(projection);
         let mut http = DynamicMockHttp::new(answer);
         let mut machine = AttachmentSyncStepMachine::new(self.local_id, DOC);
-        let result = run_step_machine_blocking(
-            &mut self.exec,
+        let clock = FixedClock(NOW_MS);
+        let mut client = authed_mock_client(&mut http, &clock);
+        let mut rng = SplitMixRng(0xA77);
+        let mut ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
             &mut self.storage,
-            &mut authed_mock_client(&mut http, &FixedClock(NOW_MS)),
+            &mut client,
             &PureRustBulkCrypto,
-            &mut SplitMixRng(0xA77),
+            &mut rng,
             &mut self.held,
-            SIGNED_AT,
-            |deps, incoming| machine.step(deps, incoming),
         );
+        let result = run_step_machine_blocking(&mut self.exec, &mut ports, SIGNED_AT, |d, i| {
+            machine.step(d, i)
+        });
         Pass {
             result,
             pushed: Vec::new(),

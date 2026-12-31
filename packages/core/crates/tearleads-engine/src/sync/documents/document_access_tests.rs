@@ -89,11 +89,13 @@ pub(super) fn run_read(
     let mut machine = ReadDocumentAccessStepMachine::new(document_id.to_owned());
     run_step_machine_blocking(
         exec,
-        &mut world.db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut world.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
         NOW,
         |deps, incoming| machine.step(deps, incoming),
     )

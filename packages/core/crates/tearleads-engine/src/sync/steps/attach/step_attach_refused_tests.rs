@@ -4,7 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpRequest, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{HttpPort, HttpRequest, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, list_pending_attachments, upsert_pending_attachment,
 };
@@ -48,9 +48,34 @@ use crate::sync::steps::doc::step_doc_refused_group_tests::{
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::steps::step_http::run_step_machine_blocking_with_blobs;
 use crate::sync::steps::step_machine_repair_tests::seed_typed_places_from_projection;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::trust::served_organization_tests::DOCUMENT;
 
 pub(in crate::sync) const CLOCK: FixedClock = FixedClock(1_775_044_800_000);
+
+fn run_attach_machine<H: HttpPort>(
+    exec: &mut crate::sync::runner::executor::DefaultSyncLaneExecutor,
+    storage: &mut NativeSqliteConnection,
+    blobs: &mut MemoryBlobStore,
+    http: &mut H,
+    machine: &mut AttachmentSyncStepMachine,
+    rng_seed: u64,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    let mut client = authed_mock_client(http, &CLOCK);
+    let mut rng = SplitMixRng(rng_seed);
+    let mut held = HeldProjectionCitations::default();
+    let mut ports = SyncLanePorts::new(
+        storage,
+        &mut client,
+        &PureRustBulkCrypto,
+        &mut rng,
+        &mut held,
+    );
+    run_step_machine_blocking_with_blobs(exec, &mut ports, blobs, now_iso, |d, i| {
+        machine.step(d, i)
+    })
+}
 
 pub(in crate::sync) fn replace_loro_slots(
     storage: &mut NativeSqliteConnection,
@@ -159,20 +184,15 @@ fn run_note_attach(
         }
         status_resp(404, &json!({ "error": "not found" }))
     });
-    let mut client = authed_mock_client(&mut http, &CLOCK);
-    let mut rng = SplitMixRng(0xA77A);
-    let mut held = HeldProjectionCitations::default();
     let mut machine = AttachmentSyncStepMachine::new(note.device.local_id, DOC);
-    let result = run_step_machine_blocking_with_blobs(
+    let result = run_attach_machine(
         &mut note.device.exec,
         &mut note.device.storage,
         blobs,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut http,
+        &mut machine,
+        0xA77A,
         SIGNED_AT,
-        |deps, incoming| machine.step(deps, incoming),
     );
     drop(http);
     AttachOutcome {

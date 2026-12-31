@@ -162,11 +162,13 @@ fn read_ahead(device: &mut Device, first: &Note, note: &Note) {
     let mut warmed_users = StringSet::new();
     let _ = run_step_machine_blocking(
         &mut device.lane,
-        &mut device.world.db,
-        &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xB0B),
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut device.world.db,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xB0B),
+            &mut HeldProjectionCitations::default(),
+        ),
         &after(0),
         |deps, incoming| read.step(deps, incoming, &mut warmed_users),
     )
@@ -399,11 +401,13 @@ fn a_page_does_not_show_a_note_where_it_is_hidden() {
         let mut step = DocumentSyncStepMachine::new("documents", &*note.local_id, &*note.id);
         let synced = run_step_machine_blocking(
             &mut device.lane,
-            &mut device.world.db,
-            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xB0B),
-            &mut HeldProjectionCitations::default(),
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut device.world.db,
+                &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xB0B),
+                &mut HeldProjectionCitations::default(),
+            ),
             &after(0),
             |deps, incoming| {
                 list(deps.storage);

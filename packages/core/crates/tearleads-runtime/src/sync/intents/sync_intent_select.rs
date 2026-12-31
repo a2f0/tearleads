@@ -76,19 +76,19 @@ fn encode_move_replay_outcome(out: ContainerMoveReplayOutcome) -> Value {
     }
 }
 
-struct IntentReplayCtx<'a, 'c, S, H, K, R>
+pub(crate) struct IntentReplayCtx<'a, 'c, S, H, K, R>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    exec: &'a mut DefaultSyncLaneExecutor,
-    tx: &'a mut S,
-    client: &'a mut SyncHttpClient<'c, H, K>,
-    rng: &'a mut R,
-    held: &'a mut HeldProjectionCitations,
-    now_iso: &'a str,
+    pub(crate) exec: &'a mut DefaultSyncLaneExecutor,
+    pub(crate) tx: &'a mut S,
+    pub(crate) client: &'a mut SyncHttpClient<'c, H, K>,
+    pub(crate) rng: &'a mut R,
+    pub(crate) held: &'a mut HeldProjectionCitations,
+    pub(crate) now_iso: &'a str,
 }
 
 impl<S, H, K, R> IntentReplayCtx<'_, '_, S, H, K, R>
@@ -278,17 +278,11 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_intent_replay_lane<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    tx: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ctx: &mut IntentReplayCtx<'_, '_, S, H, K, R>,
     app_kind: &str,
     work: &ReplayWorkItem,
     adopt_hydrated: bool,
-    now_iso: &str,
 ) -> Result<Value, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -296,14 +290,6 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut ctx = IntentReplayCtx {
-        exec,
-        tx,
-        client,
-        rng,
-        held,
-        now_iso,
-    };
     match work {
         ReplayWorkItem::VerifyOrganizationRoot {
             root_id,

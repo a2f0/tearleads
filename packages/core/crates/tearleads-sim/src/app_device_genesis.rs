@@ -16,10 +16,10 @@ use crate::server_org_read_model::{FoundingOrgSeed, SimOrgReadModel};
 /// device's self-pin, checkpoint, `Enrolled` row, founding principal policies,
 /// and v6 organization read-model snapshot in `db`, mirroring production
 /// `POST /auth/register`.
-pub(crate) fn register_genesis_device<S, H, K, R>(
+pub(crate) fn register_genesis_device<S, H, K>(
     db: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     user: &AppUser,
     device_name: &str,
     now_iso: &str,
@@ -28,7 +28,6 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let genesis = author_genesis_device_state(
         &PureRustBulkCrypto,

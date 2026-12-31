@@ -104,16 +104,16 @@ where
     };
     let mut step = FetchVerifiedProjectionStep::container(later.as_str());
     let mut warmed_users = StringSet::new();
-    let read = run_step_machine_blocking(
-        ports.exec,
+    let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
         ports.storage,
         ports.client,
         ports.crypto,
         ports.rng,
         ports.held,
-        target.now_iso,
-        |deps, incoming| step.step(deps, incoming, &mut warmed_users),
     );
+    let read = run_step_machine_blocking(ports.exec, &mut lane_ports, target.now_iso, |d, i| {
+        step.step(d, i, &mut warmed_users)
+    });
     let current = match read {
         Ok(current) => VerifiedCurrentFolder::from_verified_projection(&current, None)?,
         Err(err) if is_forbidden_error(&err) => return Ok(false),

@@ -149,11 +149,13 @@ impl Edited {
         let mut machine = DocumentSyncStepMachine::new("documents", LOCAL, &id);
         run_step_machine_blocking(
             &mut device.lane,
-            &mut device.db,
-            &mut authed_mock_client(&mut http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xED18),
-            &mut HeldProjectionCitations::default(),
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut device.db,
+                &mut authed_mock_client(&mut http, &CLOCK),
+                &PureRustBulkCrypto,
+                &mut SplitMixRng(0xED18),
+                &mut HeldProjectionCitations::default(),
+            ),
             SIGNED_AT,
             |deps, incoming| machine.step(deps, incoming),
         )

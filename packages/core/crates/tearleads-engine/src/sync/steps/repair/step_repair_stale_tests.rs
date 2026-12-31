@@ -126,11 +126,13 @@ fn repair(learned: Learned, served: &[usize]) -> CarriedRekey {
     let mut announced = false;
     let result = run_step_machine_blocking(
         &mut exec,
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut world.db,
+            &mut authed_mock_client(&mut http, &clock),
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut HeldProjectionCitations::default(),
+        ),
         NOW,
         |deps, incoming| {
             if !has_learned && (learned == Learned::Before || queries.get() == 1) {

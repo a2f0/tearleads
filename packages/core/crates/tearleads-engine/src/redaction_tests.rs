@@ -161,6 +161,16 @@ fn env_file_and_passcode_protected_row_secrets_are_redacted_in_search_and_fts5()
     assert_passcode_redaction(&mut conn, &attr);
 }
 
+fn assert_debug_redacts(out: &str, forbidden: &[&str], expected_marker: &str) {
+    for secret in forbidden {
+        assert!(
+            !out.contains(secret),
+            "secret `{secret}` leaked into Debug output: {out}"
+        );
+    }
+    assert!(out.contains(expected_marker));
+}
+
 #[test]
 fn sync_secret_and_credential_types_redact_debug_output() {
     use zeroize::Zeroizing;
@@ -228,25 +238,23 @@ fn sync_secret_and_credential_types_redact_debug_output() {
     let all_debug = format!(
         "{kem:?}\n{kem:#?}\n{user_kr:?}\n{kek:?}\n{dek:?}\n{recovered:?}\n{ws_ticket:?}\n{session:?}\n{totp:?}\n{rec:?}\n{opts:?}\n{authed:?}"
     );
-    for forbidden in [
-        "171, 205, 239", // [0xab, 0xcd, 0xef]
-        "222, 222",      // [0xde; 32]
-        "173, 173",      // [0xad; 32]
-        "190, 190",      // [0xbe; 32]
-        "239, 239",      // [0xef; 32]
-        "SECRET_WS_TICKET_XYZ",
-        "SECRET_BEARER_TOKEN_999",
-        "SECRET_TOTP_654321",
-        "SECRET_RECOVERY_ABCD",
-        "SECRET_DEV_TOK_777",
-        "SECRET_NEW_DEV_TOK_888",
-    ] {
-        assert!(
-            !all_debug.contains(forbidden),
-            "secret `{forbidden}` leaked into Debug output: {all_debug}"
-        );
-    }
-    assert!(all_debug.contains("[REDACTED]"));
+    assert_debug_redacts(
+        &all_debug,
+        &[
+            "171, 205, 239", // [0xab, 0xcd, 0xef]
+            "222, 222",      // [0xde; 32]
+            "173, 173",      // [0xad; 32]
+            "190, 190",      // [0xbe; 32]
+            "239, 239",      // [0xef; 32]
+            "SECRET_WS_TICKET_XYZ",
+            "SECRET_BEARER_TOKEN_999",
+            "SECRET_TOTP_654321",
+            "SECRET_RECOVERY_ABCD",
+            "SECRET_DEV_TOK_777",
+            "SECRET_NEW_DEV_TOK_888",
+        ],
+        "[REDACTED]",
+    );
 }
 
 #[test]
@@ -296,13 +304,11 @@ fn sync_recovery_and_push_types_redact_debug_output() {
     };
 
     let debug_out = format!("{container_keks:?}\n{doc_deks:?}\n{push_req:?}\n{push_req:#?}");
-    for forbidden in ["90, 90", "107, 107", "124, 124", "141, 141"] {
-        assert!(
-            !debug_out.contains(forbidden),
-            "secret `{forbidden}` leaked into Debug output: {debug_out}"
-        );
-    }
-    assert!(debug_out.contains("[REDACTED]"));
+    assert_debug_redacts(
+        &debug_out,
+        &["90, 90", "107, 107", "124, 124", "141, 141"],
+        "[REDACTED]",
+    );
 }
 
 #[test]
@@ -419,18 +425,144 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         "{plan:?}\n{:?}\n{upload_in:?}\n{hydrate_in:?}\n{engine:?}\n{grant:?}\n{grant:#?}\n{dl_desc:?}\n{dl_desc:#?}",
         upload_in.signer
     );
-    for forbidden in [
-        "75, 75",
-        "158, 158",
-        "127, 127",
-        "SECRET_COORDINATOR_TOKEN_4242",
-        "SECRET_UPLOAD_SIG_111",
-        "SECRET_DOWNLOAD_SIG_222",
-    ] {
-        assert!(
-            !out.contains(forbidden),
-            "secret `{forbidden}` leaked: {out}"
-        );
-    }
-    assert!(out.contains("[REDACTED]"));
+    assert_debug_redacts(
+        &out,
+        &[
+            "75, 75",
+            "158, 158",
+            "127, 127",
+            "SECRET_COORDINATOR_TOKEN_4242",
+            "SECRET_UPLOAD_SIG_111",
+            "SECRET_DOWNLOAD_SIG_222",
+        ],
+        "[REDACTED]",
+    );
+}
+
+#[test]
+fn auth_device_input_types_redact_debug_output() {
+    use crate::auth::{
+        device_enrollment::{EnrollUserDeviceInput, RootKeyMaterial},
+        device_management::{
+            DeviceFieldUpdate, DeviceMutationActor, ListUserDevicesInput, RemoveUserDeviceInput,
+            RotateUserDeviceKeyEpochInput, UpdateUserDeviceFieldInput,
+        },
+        device_pairing::{ApproveDevicePairingInput, DevicePairingCandidate},
+    };
+    use zeroize::Zeroizing;
+
+    let root = RootKeyMaterial {
+        signing_public_key: vec![0x11_u8; 4],
+        signing_secret_key: Zeroizing::new(vec![0x7a_u8; 16]),
+        recovery_public_key: vec![0x22_u8; 4],
+        recovery_secret_key: Zeroizing::new(vec![0x8b_u8; 16]),
+    };
+    let actor = DeviceMutationActor::Device {
+        device_id: "dev-actor",
+        signing_secret_key: &[0x9c_u8; 16],
+        encapsulation_secret_key: &[0xad_u8; 16],
+        root_key: Some(&root),
+    };
+    let (u, d, spk, rpk, now) = (
+        "u-auth",
+        "dev-2",
+        root.signing_public_key.as_slice(),
+        root.recovery_public_key.as_slice(),
+        "2026-04-01T00:00:00Z",
+    );
+    let list_in = ListUserDevicesInput {
+        user_id: u,
+        current_device_id: Some("dev-1"),
+        root_signing_public_key: spk,
+        root_recovery_public_key: rpk,
+        unwrap_secret_key: &[0xbe_u8; 16],
+        now_iso: now,
+    };
+    let enroll_in = EnrollUserDeviceInput {
+        user_id: u,
+        label: Some("Laptop"),
+        descriptor: None,
+        root_keys: &root,
+        now_iso: now,
+    };
+    let remove_in = RemoveUserDeviceInput {
+        user_id: u,
+        target_device_id: d,
+        root_signing_public_key: spk,
+        root_recovery_public_key: rpk,
+        actor,
+        now_iso: now,
+    };
+    let update = DeviceFieldUpdate::Label(Some("Renamed".to_owned()));
+    let update_in = UpdateUserDeviceFieldInput {
+        user_id: u,
+        target_device_id: d,
+        update: &update,
+        root_signing_public_key: spk,
+        root_recovery_public_key: rpk,
+        actor,
+        now_iso: now,
+    };
+    let rotate_in = RotateUserDeviceKeyEpochInput {
+        user_id: u,
+        root_signing_public_key: spk,
+        root_recovery_public_key: rpk,
+        actor,
+        now_iso: now,
+    };
+    let candidate = DevicePairingCandidate {
+        pairing_id: "pair-1".to_owned(),
+        pairing_nonce_hex: Zeroizing::new("SECRET_PAIRING_NONCE_999".to_owned()),
+        commitment_hex: "a".repeat(64),
+        sas_code: "123-456".to_owned(),
+        device_id: "dev-new".to_owned(),
+        signing_public_key: vec![0x33_u8; 4],
+        encapsulation_public_key: vec![0x44_u8; 4],
+        descriptor: None,
+        expires_at: "2026-04-01T01:00:00Z".to_owned(),
+    };
+    let approve_in = ApproveDevicePairingInput {
+        user_id: u,
+        candidate: &candidate,
+        label: Some("Phone"),
+        root_signing_public_key: spk,
+        root_recovery_public_key: rpk,
+        actor,
+        now_iso: now,
+    };
+    let out = [
+        format!("{list_in:?}\n{list_in:#?}\n{enroll_in:?}\n{enroll_in:#?}"),
+        format!("{remove_in:?}\n{update_in:?}\n{rotate_in:?}\n{approve_in:?}\n{approve_in:#?}"),
+    ]
+    .join("\n");
+    let secrets = ["122, 122", "139, 139", "156, 156", "173, 173", "190, 190"];
+    assert_debug_redacts(&out, &secrets, "ListUserDevicesInput {\n");
+    assert_debug_redacts(
+        &out,
+        &["SECRET_PAIRING_NONCE_999"],
+        "ApproveDevicePairingInput {\n",
+    );
+}
+
+#[test]
+fn built_principal_policy_redacts_debug_output() {
+    use crate::auth::register_policies::BuiltPrincipalPolicy;
+    use zeroize::Zeroizing;
+
+    let policy = BuiltPrincipalPolicy {
+        principal_type: "group".to_owned(),
+        principal_id: "grp-1".to_owned(),
+        state_hash: "a".repeat(64),
+        key_fingerprint: "b".repeat(64),
+        encapsulation_public_key_b64: "AAAA".to_owned(),
+        secret_key: Zeroizing::new(vec![0xcf_u8; 16]),
+        state_json: serde_json::json!({}),
+        payload_json: serde_json::json!({}),
+        projection_json: serde_json::json!([]),
+        grants_json: serde_json::json!([]),
+        member_envelopes_json: serde_json::json!([]),
+        request_json: serde_json::json!({}),
+    };
+    let out = format!("{policy:?}\n{policy:#?}");
+    assert_debug_redacts(&out, &["207, 207"], "BuiltPrincipalPolicy {\n");
 }

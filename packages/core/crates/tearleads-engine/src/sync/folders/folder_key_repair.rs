@@ -89,13 +89,16 @@ where
             let tape_used = MAX_WORKFLOW_HTTP_STEPS.saturating_sub(remaining);
             step.spent = step.spent.with_at_least_requests(tape_used);
         }
-        let repaired = run_step_machine_blocking_with_recite_tape(
-            self.exec,
+        let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
             self.storage,
             self.client,
             self.crypto,
             self.rng,
             self.held,
+        );
+        let repaired = run_step_machine_blocking_with_recite_tape(
+            self.exec,
+            &mut lane_ports,
             now_iso,
             |deps, incoming, recite_tape| {
                 step.step_with_recite_tape(deps, incoming, &mut warmed_users, Some(recite_tape))

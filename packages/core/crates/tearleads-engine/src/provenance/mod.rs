@@ -77,15 +77,15 @@ impl DefaultSyncLaneExecutor {
             document_id: params.document_id.to_owned(),
             trust_manifest_json: params.trust_manifest_json.map(ToOwned::to_owned),
         });
-        run_step_machine_blocking(
-            self,
+        let mut ports = crate::sync::mutations::SyncLanePorts::new(
             storage,
             client,
             crypto,
             rng,
             held_citations,
-            params.now_iso,
-            |deps, incoming| machine.step(deps, incoming),
-        )
+        );
+        run_step_machine_blocking(self, &mut ports, params.now_iso, |deps, incoming| {
+            machine.step(deps, incoming)
+        })
     }
 }

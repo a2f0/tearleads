@@ -26,22 +26,6 @@ pub use super::{
     BackupByteSink, VecBackupSink, create_backup_file_name, create_backup_file_name_from_parts,
 };
 
-pub(super) enum BlobSourceRef<'a> {
-    #[cfg(test)]
-    Borrowed(&'a dyn BlobByteSource),
-    Owned(Box<dyn BlobByteSource + 'a>),
-}
-
-impl BlobSourceRef<'_> {
-    fn as_source(&self) -> &dyn BlobByteSource {
-        match self {
-            #[cfg(test)]
-            Self::Borrowed(src) => *src,
-            Self::Owned(src) => &**src,
-        }
-    }
-}
-
 /// Metadata, tables, indexes, and encryption options for encoding a `.tbu` v19 backup.
 #[derive(Clone, Copy)]
 pub(crate) struct BackupEncodeInput<'a> {
@@ -101,11 +85,10 @@ pub(crate) fn encode_backup_to_sink<
     encode_backup_to_sink_with_blobs(crypto, rng, input, &descriptors, sink, |idx, _| {
         blobs
             .get(idx)
-            .map(|b| b.source)
+            .map(|b| Box::new(b.source) as Box<dyn BlobByteSource + '_>)
             .ok_or_else(|| {
                 EngineBackupError::InvalidArchive("Backup blob index out of range.".to_owned())
             })
-            .map(BlobSourceRef::Borrowed)
     })
 }
 
@@ -124,7 +107,7 @@ pub(super) fn encode_backup_to_sink_with_blobs<
     mut open_blob: F,
 ) -> Result<(BackupManifest, u64), EngineBackupError>
 where
-    F: FnMut(usize, &str) -> Result<BlobSourceRef<'a>, EngineBackupError>,
+    F: FnMut(usize, &str) -> Result<Box<dyn BlobByteSource + 'a>, EngineBackupError>,
 {
     let mut total_blob_bytes = 0_u64;
     for &(_, byte_len) in blob_descriptors {
@@ -191,9 +174,9 @@ where
     write_manifest_and_schema(&mut enc, &manifest, input.tables, input.indexes)?;
     write_table_row_chunks(&mut enc, input.tables)?;
     for (idx, &(storage_key, expected_len)) in blob_descriptors.iter().enumerate() {
-        let blob_ref = open_blob(idx, storage_key)?;
-        write_single_blob_part_chunks(&mut enc, storage_key, expected_len, blob_ref.as_source())?;
-        drop(blob_ref);
+        let blob_src = open_blob(idx, storage_key)?;
+        write_single_blob_part_chunks(&mut enc, storage_key, expected_len, &*blob_src)?;
+        drop(blob_src);
     }
 
     let end_json = crate::json_obj! {
