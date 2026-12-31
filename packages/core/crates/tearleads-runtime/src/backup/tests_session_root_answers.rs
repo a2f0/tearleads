@@ -18,7 +18,7 @@ use tearleads_proto::engine::v1::{
 
 use crate::WasmEngineState;
 use crate::auth::commands_session_root::get_organization_root_core;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{call_ok, setup_sync};
 use crate::auth::tests_remote_pairing_fixtures::RootKeys;
 use crate::auth::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
@@ -47,30 +47,24 @@ const NOW: &str = "2026-04-02T12:00:00.000Z";
 fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: &str) -> Value {
     const CLAIM_TOKEN: &str = "claim-session-root-0123456789abcdef";
     let keys = RootKeys::new();
-    let started = call_ok(
+    let fp = keys.open_identity(host, state);
+    let mut req =
+        test_host::auth_op_req(tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Login);
+    req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    req.install_session = Some(true);
+    req.sign_in_only = true;
+    req.use_open_root_identity = true;
+    req.root_signing_key_fingerprint = Some(fp);
+    let started = test_host::remote_auth_proto(host, state, &req);
+    let verifying = test_host::deliver_http_json_proto(
         host,
         state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": CLAIM_TOKEN,
-            "installSession": true,
-            "signInOnly": true,
-            "signingPublicKeyBase64": keys.verify,
-            "signingSecretKeyBase64": keys.sign,
-            "recoveryPublicKeyBase64": keys.encap,
-            "recoverySecretKeyBase64": keys.decap,
-        }),
-    );
-    let verifying = deliver_json(
-        host,
-        state,
-        first_http(&started).0,
+        test_host::find_proto_http(&started).unwrap().0,
         200,
         &json!({ "challenge": "a".repeat(64) }),
     );
-    let (verify, _, _, _) = first_http(&verifying);
-    let done = deliver_json(
+    let (verify, _, _, _) = test_host::find_proto_http(&verifying).unwrap();
+    let done = test_host::deliver_http_json_proto(
         host,
         state,
         verify,
@@ -80,8 +74,10 @@ fn sign_in(host: &NativeCallbackHost, state: &mut WasmEngineState, served_root: 
             "organizationId": ORG, "rootContainerId": served_root, "isRoot": false
         }),
     );
-    let wf_id = done["lastWorkflowResult"]["requestId"].as_u64().unwrap();
-    crate::test_host::take_remote_data_proto(host, state, wf_id, CLAIM_TOKEN)
+    let wf_id = test_host::last_remote_workflow_result(&done)
+        .request_id
+        .unwrap();
+    test_host::take_remote_data_proto(host, state, wf_id, CLAIM_TOKEN)
 }
 
 fn bound_root(state: &WasmEngineState) -> Option<&str> {

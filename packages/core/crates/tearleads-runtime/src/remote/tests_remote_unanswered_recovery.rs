@@ -10,7 +10,7 @@ use tearleads_core::identity::{derive_identity_key_pairs, read_seed_phrase};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::auth::tests_remote_auth_edge::VALID_TEST_PHRASE;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root,
     serve_request, setup_host, start_sync,
@@ -56,18 +56,15 @@ pub(crate) fn start_recovery(
     state: &mut WasmEngineState,
     remove_other_devices: bool,
 ) -> Value {
-    call_ok(
-        host,
-        state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "recoverWithSeedPhrase",
-            "seedPhrase": VALID_TEST_PHRASE,
-            "label": "Recovered Laptop",
-            "removeOtherDevices": remove_other_devices,
-            "claimToken": CLAIM_TOKEN,
-        }),
-    )
+    let mut req = crate::test_host::auth_op_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RecoverWithSeedPhrase,
+    );
+    req.seed_phrase = Some(VALID_TEST_PHRASE.to_owned());
+    req.label = Some("Recovered Laptop".to_owned());
+    req.remove_other_devices = remove_other_devices;
+    req.claim_token = Some(CLAIM_TOKEN.to_owned());
+    let status = crate::test_host::remote_auth_proto(host, state, &req);
+    crate::test_host::proto_status_to_test_json(&status)
 }
 
 fn deliver_err(
@@ -291,6 +288,21 @@ fn a_recovery_retries_cleanly_after_pre_arrival_drop_503_and_409_conflict() {
     assert_eq!(enrolled.device_id, pending_id);
 }
 
+fn finish_err_and_expect_row(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+    server: &mut MockAuthServer,
+    req_id: u64,
+    status: u16,
+    msg: &str,
+    expected: tearleads_client::repos::device_enrollments::UserDeviceEnrollment,
+) {
+    let refused = deliver_err(host, state, req_id, status, msg);
+    let ended = drive_workflow(host, state, server, refused);
+    assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
+    assert_eq!(read_enrollment(host), Some(expected));
+}
+
 #[test]
 fn a_refused_remove_others_on_an_already_active_pending_device_reverts_rejected_epoch_secret() {
     let (mut server, host, mut state) = recovery_env(15_000_000);
@@ -315,10 +327,15 @@ fn a_refused_remove_others_on_an_already_active_pending_device_reverts_rejected_
     );
     assert_eq!(read_rotation_marker(&host), Some(2));
 
-    let refused = deliver_err(&host, &mut state, put_req2.id, 403, "forbidden");
-    let ended = drive_workflow(&host, &mut state, &mut server, refused);
-    assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
-    assert_eq!(read_enrollment(&host), Some(prior_pending));
+    finish_err_and_expect_row(
+        &host,
+        &mut state,
+        &mut server,
+        put_req2.id,
+        403,
+        "forbidden",
+        prior_pending,
+    );
     assert_eq!(read_rotation_marker(&host), None);
 }
 
@@ -349,10 +366,15 @@ fn a_reused_pending_row_survives_409_followed_by_non_put_failure() {
         }
         cur = answer_request(&host, &mut state, &mut server, &cur, req.id);
     };
-    let failed = deliver_err(&host, &mut state, verify_req.id, 401, "unauthorized");
-    let ended = drive_workflow(&host, &mut state, &mut server, failed);
-    assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
-    assert_eq!(read_enrollment(&host), Some(prior_pending));
+    finish_err_and_expect_row(
+        &host,
+        &mut state,
+        &mut server,
+        verify_req.id,
+        401,
+        "unauthorized",
+        prior_pending,
+    );
 }
 
 #[test]
@@ -377,10 +399,15 @@ fn a_reused_pending_row_survives_409_then_refused_remove_others_put() {
     // Attempt 2 sees D1 already active and sends PUT to remove _phone (adds_pending_device=false).
     let (_at_put3, put_req3) =
         advance_to_device_state_put(&host, &mut state, &mut server, conflict, false);
-    let refused = deliver_err(&host, &mut state, put_req3.id, 403, "forbidden");
-    let ended = drive_workflow(&host, &mut state, &mut server, refused);
-    assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
-    assert_eq!(read_enrollment(&host), Some(prior_pending));
+    finish_err_and_expect_row(
+        &host,
+        &mut state,
+        &mut server,
+        put_req3.id,
+        403,
+        "forbidden",
+        prior_pending,
+    );
     assert_eq!(read_rotation_marker(&host), None);
 }
 

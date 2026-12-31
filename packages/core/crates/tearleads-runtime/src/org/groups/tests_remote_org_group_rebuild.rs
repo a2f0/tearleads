@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use crate::sync::intents::tests_intent_replay_and_seed::rebuild_policy_caches::{
     authed_harness, count_rows, exec_sql, try_proto_refresh,
 };
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::tests_proto_dispatch::ProtoHarness;
 
 use super::{Groups, ORG_ID, create};
@@ -124,13 +123,12 @@ fn deferred_rebuild_policy_clear_survives_offline_and_flushes_on_reconnect() {
 }
 
 fn start_concurrent_read(harness: &mut ProtoHarness) -> u64 {
-    let read = call_ok(
+    let read = crate::test_host::auth_op_proto(
         &harness.host,
         &mut harness.state,
-        "remoteAuthWorkflow",
-        &json!({ "operation": "listSessions" }),
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
     );
-    crate::sync::tests_live_sync_fixtures::find_http_effect(&read)
+    crate::test_host::find_proto_http(&read)
         .expect("listSessions request")
         .0
 }

@@ -60,16 +60,13 @@ fn is_note_sent(
     root: &ContainerFixture,
     id: &str,
 ) -> bool {
-    let mut note = crate::test_host::save_doc_proto_req(
+    crate::test_host::save_user_note_proto(
+        host,
+        state,
         id,
-        RUNTIME_SEED,
-        Some(ROOT_ID),
-        Some(ORG_ID),
-        Some("note"),
-        Some("note"),
+        (Some(ROOT_ID), Some(ORG_ID)),
+        (RUNTIME_SEED, USER_ID, "note"),
     );
-    note.user_id = Some(USER_ID.to_owned());
-    let _ = crate::test_host::save_document_proto(host, state, &note);
     for _ in 0..4 {
         let mut step = replay_step(host, state);
         for _ in 0..12 {

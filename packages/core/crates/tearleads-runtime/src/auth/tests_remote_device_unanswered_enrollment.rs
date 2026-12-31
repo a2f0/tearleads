@@ -9,21 +9,22 @@ use crate::sync::tests_sync_credentials_device::install_root_key;
 impl Install {
     /// The devices that the list shows as the one in use.
     fn listed_as_this_one(&mut self, server: &mut MockAuthServer, keys: &RootKeys) -> Vec<Value> {
-        let started = call_ok(
+        let fp = keys.open_identity(&self.host, &mut self.state);
+        let req = keys.list_devices_req(Some(&fp));
+        let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
             &self.host,
             &mut self.state,
-            "remoteAuthWorkflow",
-            &json!({
-                "operation": "listDevices",
-                "userId": TEST_USER_ID,
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "unwrapSecretKeyBase64": keys.decap,
-            }),
+            server,
+            started,
         );
-        let done = drive_workflow(&self.host, &mut self.state, server, started);
-        let devices = done["lastWorkflowResult"]["data"]["devices"].clone();
-        let shown = devices.as_array().expect("a list of devices").iter();
+        let data = crate::test_host::parse_workflow_data_json(
+            crate::test_host::last_remote_workflow_result(&done),
+        );
+        let shown = data["devices"]
+            .as_array()
+            .expect("a list of devices")
+            .iter();
         shown
             .filter(|device| device["isCurrentDevice"] == true)
             .map(|device| device["deviceId"].clone())

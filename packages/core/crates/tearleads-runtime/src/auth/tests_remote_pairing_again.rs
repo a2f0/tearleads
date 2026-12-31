@@ -17,10 +17,9 @@ fn unknown_key() -> (u16, Value) {
 
 fn approval(keys: &RootKeys) -> PairingApprovalSpec<'_> {
     PairingApprovalSpec {
-        root_verify_b64: &keys.verify,
-        root_encap_b64: &keys.encap,
+        keys,
         label: "Laptop",
-        actor: no_root_key(keys),
+        use_root_actor: false,
     }
 }
 
@@ -33,16 +32,21 @@ fn laptop_and_phone(server: &mut MockAuthServer, keys: &RootKeys) -> (Install, I
 impl Install {
     /// Asks to be paired, as the page of the user's account.
     fn start_pairing(&mut self, server: &mut MockAuthServer, any_account: bool) -> Value {
-        let mut params = json!({
-            "operation": "startDevicePairing",
-            "claimToken": CLAIM_TOKEN,
-        });
+        let mut req = crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::StartDevicePairing,
+        );
+        req.claim_token = Some(CLAIM_TOKEN.to_owned());
         if !any_account {
-            params["userId"] = json!(TEST_USER_ID);
+            req.user_id = Some(TEST_USER_ID.to_owned());
         }
-        let started = call_ok(&self.host, &mut self.state, "remoteAuthWorkflow", &params);
-        let done = drive_workflow(&self.host, &mut self.state, server, started);
-        done["lastWorkflowResult"].clone()
+        let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+            &self.host,
+            &mut self.state,
+            server,
+            started,
+        );
+        crate::test_host::proto_status_to_test_json(&done)["lastWorkflowResult"].clone()
     }
 }
 
@@ -118,28 +122,37 @@ fn a_pairing_that_is_finished_twice_keeps_its_device() {
         &mut server,
         &spec,
     );
-    let params = json!({
-        "operation": "exportPairingSession",
-        "pairingId": pairing_id,
-        "claimToken": CLAIM_TOKEN,
-    });
-    let exported = call_ok(host, state, "remoteAuthWorkflow", &params);
-    let workflow_id = exported["lastWorkflowResult"]["requestId"]
-        .as_u64()
+    let export_req = crate::test_host::auth_pairing_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ExportPairingSession,
+        &pairing_id,
+        Some(CLAIM_TOKEN),
+    );
+    let exported = crate::test_host::remote_auth_proto(host, state, &export_req);
+    let workflow_id = crate::test_host::last_remote_workflow_result(&exported)
+        .request_id
         .unwrap();
     let claimed_data =
         crate::test_host::take_remote_data_proto(host, state, workflow_id, CLAIM_TOKEN);
-    let params = json!({
-        "operation": "finishDevicePairing",
-        "pairingId": pairing_id,
-        "claimToken": CLAIM_TOKEN,
-        "pairingSessionHandoff": claimed_data["pairingSessionHandoff"],
-    });
+    let mut fin_req = crate::test_host::auth_pairing_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::FinishDevicePairing,
+        &pairing_id,
+        Some(CLAIM_TOKEN),
+    );
+    fin_req.pairing_session_handoff_json =
+        Some(serde_json::to_string(&claimed_data["pairingSessionHandoff"]).unwrap());
     let mut devices = Vec::new();
     for _ in 0..2 {
-        let started = call_ok(host, state, "remoteAuthWorkflow", &params);
-        let done = drive_workflow(host, state, &mut server, started);
-        assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
+        let started = crate::test_host::remote_auth_proto(host, state, &fin_req);
+        let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+            host,
+            state,
+            &mut server,
+            started,
+        );
+        assert!(
+            crate::test_host::last_remote_workflow_result(&done).ok,
+            "{done:?}"
+        );
         devices.push(enrollment(host));
     }
     assert_eq!(devices[0].status, DeviceEnrollmentStatus::Enrolled);
@@ -168,12 +181,14 @@ fn finish_with_a_device_in_use(
         3,
         "it is on the list"
     );
-    let params = json!({
-        "operation": "finishDevicePairing",
-        "pairingId": pairing_id,
-        "claimToken": CLAIM_TOKEN,
-    });
-    let started = call_ok(host, state, "remoteAuthWorkflow", &params);
+    let fin_req = crate::test_host::auth_pairing_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::FinishDevicePairing,
+        &pairing_id,
+        Some(CLAIM_TOKEN),
+    );
+    let started = crate::test_host::proto_status_to_test_json(
+        &crate::test_host::remote_auth_proto(host, state, &fin_req),
+    );
     (laptop, started, before)
 }
 
