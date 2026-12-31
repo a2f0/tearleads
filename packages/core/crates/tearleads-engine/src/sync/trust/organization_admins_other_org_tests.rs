@@ -311,7 +311,12 @@ fn a_folder_that_names_two_organizations_is_refused() {
     );
     let verify = |folder: &Value| {
         let (signers, groups) = (ctx.signer_public_keys, ctx.group_policies);
-        verify_container_writer_projection(folder, &[], signers, groups)
+        verify_container_writer_projection(
+            crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire(folder),
+            crate::sync::mutations::projection_verify::parse::ManifestBundleSliceWire::empty(),
+            signers,
+            groups,
+        )
     };
     verify(folder).unwrap();
     for parts in [

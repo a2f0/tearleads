@@ -29,6 +29,9 @@ use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::documents::document_sync_types::{
     DocumentWriteAuthorizationEvidence, serialize_authorization_json,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
+use crate::sync::mutations::projection_signers::collect_document_cited_folder_hashes;
+use crate::sync::mutations::projection_verify::parse::doc_parse::BorrowedVerifiedDocMap;
 
 const MAX_CONTAINER_PATH_LENGTH: usize = 100;
 
@@ -306,13 +309,12 @@ fn index_projection_manifests(
         },
     );
     if everything {
+        let head = VerifiedDocumentHeadRef::from_verified(doc_projection);
+        let docs_ref = BorrowedVerifiedDocMap::for_verified_head(head, &docs);
         roots.extend(
-            crate::sync::mutations::projection_signers::collect_document_cited_folder_hashes(
-                doc_projection,
-                &docs,
-            )
-            .into_iter()
-            .map(str::to_owned),
+            collect_document_cited_folder_hashes(head, docs_ref)
+                .into_iter()
+                .map(str::to_owned),
         );
     }
 

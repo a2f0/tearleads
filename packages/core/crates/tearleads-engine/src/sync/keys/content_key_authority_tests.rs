@@ -12,6 +12,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 };
 use crate::test_support::TestRng;
 
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::keys::content_key_signer_fixture::{
     BundleSpec, DOC, ORG, SIGNED_AT, carried_key_bundle, content_key_bundle_citing,
     document_projection, link_document, unlink_document,
@@ -19,12 +20,15 @@ use crate::sync::keys::content_key_signer_fixture::{
 use crate::sync::keys::content_key_signer_folder::{FIRST_KEY, Folder, twin};
 use crate::sync::mutations::author::{GroupPrincipalPolicyRef, HistoricalGroupPrincipalHead};
 use crate::sync::mutations::projection_signers::Signatures;
-use crate::sync::mutations::projection_verify::verify_document_writer_projection;
+use crate::sync::mutations::projection_verify::{
+    DocumentProjectionWire, verify_document_writer_projection,
+};
 use crate::sync::mutations::projection_verify_doc::verify_content_key_bundle;
 use crate::sync::mutations::projection_verify_doc_key::KeyBundleEvidence;
 use crate::sync::mutations::{ContainerShareRecipient, rebase_container_writer_projection};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_chain_tests::build_chain_fixture;
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
 use crate::sync::{SyncError, WriterKeyMap};
 
@@ -41,10 +45,24 @@ fn judge_with(
     keys: &WriterKeyMap,
     policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    let current = verify_document_writer_projection(projection, keys, policies);
-    let evidence = KeyBundleEvidence::of_verified_projection(projection, ORG).unwrap();
+    let current = verify_document_writer_projection(
+        DocumentProjectionWire::from_wire(projection),
+        keys,
+        policies,
+    );
+    let evidence = KeyBundleEvidence::of_verified_projection(
+        VerifiedDocumentHeadRef::from_verified(projection),
+        ORG,
+    )
+    .unwrap();
     let bundle = &projection["contentKeyBundle"];
-    let older = verify_content_key_bundle(bundle, DOC, &evidence, keys, policies);
+    let older = verify_content_key_bundle(
+        ContentKeyBundleWire::from_wire(bundle),
+        DOC,
+        &evidence,
+        keys,
+        policies,
+    );
     let code = |verdict: &Result<(), SyncError>| verdict.as_ref().err().map(keying_incident_code);
     assert_eq!(code(&current), code(&older), "{current:?} {older:?}");
     current
@@ -117,7 +135,12 @@ fn everybody_who_signed_a_document_is_a_signer() {
         };
         let projection = folder.serve(&spec, &[&shared]);
         let keys = signer_keys_for(&[&folder.alice, &folder.bob]);
-        let signed = Signatures::of_document(&projection, &keys, &StringMap::new()).unwrap();
+        let signed = Signatures::of_document(
+            DocumentProjectionWire::from_wire(&projection),
+            &keys,
+            &StringMap::new(),
+        )
+        .unwrap();
         let has_bob = made_by == "bob" || key_by == "bob";
         assert!(signed.signers().contains("alice"), "{made_by} {key_by}");
         assert_eq!(
@@ -471,8 +494,12 @@ fn a_key_stays_good_when_the_device_that_made_it_is_removed() {
         exec.register_synced_user_chain(&chain.root_pub, synced)
             .unwrap();
     }
-    verify_document_writer_projection(&projection, exec.signer_public_keys(), &StringMap::new())
-        .unwrap();
+    verify_document_writer_projection(
+        DocumentProjectionWire::from_wire(&projection),
+        exec.signer_public_keys(),
+        &StringMap::new(),
+    )
+    .unwrap();
 }
 
 /// A key got the private folder with no new signature. Then the folder was taken

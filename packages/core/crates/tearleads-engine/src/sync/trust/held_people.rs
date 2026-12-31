@@ -92,7 +92,7 @@ impl HeldPeople {
                 return false;
             }
             let named = crate::sync::mutations::projection_signers::named_in_verified_document(
-                document.as_projection(),
+                document,
                 organization_id,
                 person.user_id(),
                 groups,

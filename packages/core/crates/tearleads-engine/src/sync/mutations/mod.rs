@@ -149,7 +149,7 @@ pub(crate) use self::projection_verify::missing_projection_signer;
 #[cfg(test)]
 pub(crate) use self::projection_verify::verify_container_writer_projection;
 pub use self::projection_verify::{
-    is_missing_projection_signer, verify_document_writer_projection,
+    DocumentProjectionWire, is_missing_projection_signer, verify_document_writer_projection,
 };
 pub(crate) use self::wire_types::is_forbidden_error;
 pub use self::wire_types::{

@@ -26,11 +26,14 @@ use crate::sync::crypto_dek_wrap::{
     DocumentDekWrapTarget, compute_document_content_key_target_hash,
     wrap_document_dek_for_container,
 };
+use crate::sync::mutations::projection_verify::parse::ManifestBundleSliceWire;
+use crate::sync::mutations::projection_verify::{
+    ContainerProjectionWire, verify_container_writer_projection,
+};
 use crate::sync::mutations::{
     AccessEventSignInput, ContainerCreatePlan, ContainerRotationPlan, ContainerRotationPlanInput,
     MetadataDocumentCreatePlan, build_container_rekey_plan, build_metadata_document_create_plan,
     derive_container_manifest_from_state, rekey_container, sign_access_event,
-    verify_container_writer_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -62,9 +65,16 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     let mut held = HeldProjectionCitations::default();
     let clock = FixedClock(13_000);
 
+    let empty = ManifestBundleSliceWire::empty();
     // Honest rekey (epoch 1 -> 2) passes full genesis-to-leaf replay.
     let honest = rekeyed(&root.writer_projection, &alice);
-    verify_container_writer_projection(&honest, &[], &signer_keys, &group_policies).unwrap();
+    verify_container_writer_projection(
+        ContainerProjectionWire::from_wire(&honest),
+        empty,
+        &signer_keys,
+        &group_policies,
+    )
+    .unwrap();
 
     // Attack 1: inject direct grant for Bob into rekey leaf state.
     let mut injected = honest.clone();
@@ -82,7 +92,12 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     injected["path"][0]["manifest"] = forged_derived.manifest;
     injected["path"][0]["manifestHash"] = json!(forged_derived.manifest_hash);
     assert!(matches!(
-        verify_container_writer_projection(&injected, &[], &signer_keys, &group_policies),
+        verify_container_writer_projection(
+            ContainerProjectionWire::from_wire(&injected),
+            empty,
+            &signer_keys,
+            &group_policies,
+        ),
         Err(SyncError::Keying(_))
     ));
     let mut http_unused = DynamicMockHttp::new(|req| panic!("unexpected HTTP {}", req.url));
@@ -107,7 +122,12 @@ fn forged_direct_grants_on_rekey_leaf_and_mismatched_parent_kek_refused() {
     forged_parent["containerKeks"][0]["parentContainerKeyEpochId"] =
         json!("tearleads.container-kek.v2.sha256:forged");
     assert!(matches!(
-        verify_container_writer_projection(&forged_parent, &[], &signer_keys, &group_policies),
+        verify_container_writer_projection(
+            ContainerProjectionWire::from_wire(&forged_parent),
+            empty,
+            &signer_keys,
+            &group_policies,
+        ),
         Err(SyncError::Crypto(_))
     ));
 }
@@ -248,9 +268,13 @@ fn trusted_non_admin_self_grant_refused() {
         "manifestHash": grant_derived.manifest_hash,
         "state": grant_derived.state,
     });
-    let grant_err =
-        verify_container_writer_projection(&forged_grant_proj, &[], &signer_keys, &group_policies)
-            .unwrap_err();
+    let grant_err = verify_container_writer_projection(
+        ContainerProjectionWire::from_wire(&forged_grant_proj),
+        ManifestBundleSliceWire::empty(),
+        &signer_keys,
+        &group_policies,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             &grant_err,
@@ -320,9 +344,13 @@ fn trusted_non_admin_rekey_refused() {
         "manifestHash": rekey_derived.manifest_hash,
         "state": rekey_derived.state,
     });
-    let rekey_err =
-        verify_container_writer_projection(&forged_rekey_proj, &[], &signer_keys, &group_policies)
-            .unwrap_err();
+    let rekey_err = verify_container_writer_projection(
+        ContainerProjectionWire::from_wire(&forged_rekey_proj),
+        ManifestBundleSliceWire::empty(),
+        &signer_keys,
+        &group_policies,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             &rekey_err,

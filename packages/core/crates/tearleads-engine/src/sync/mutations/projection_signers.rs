@@ -8,13 +8,22 @@ use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::{SyncError, WriterKeyMap};
-use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
+use super::projection_verify::parse::doc_parse::{
+    BorrowedVerifiedDocMap, VerifiedContainerStateRef, document_state_folder_deps_and_prev,
+    document_state_signer_and_folder_deps, index_verified_projection_manifests, list_in,
+    signed_bundle_or_null, verified_doc_head_parts,
+};
+use super::projection_verify::parse::{
+    ContainerProjectionWire, DeletionProjectionWire, DocumentProjectionWire,
+    ManifestBundleSliceWire, ManifestBundleWire, ProjectionVerifyTrust,
+};
 use super::projection_verify::verify_container_writer_projection_with_memo;
 use super::projection_verify_deletion::verify_container_deletion;
 use super::projection_verify_doc::verify_document_writer_projection_with_memo;
 use super::projection_verify_doc_key::cited_folder_hashes;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 
 /// The signatures that a folder or document rests on.
 pub(in crate::sync) struct Signatures {
@@ -47,16 +56,19 @@ impl Signatures {
     /// # Errors
     /// Returns [`SyncError`] if it is not valid.
     pub(in crate::sync) fn of_container(
-        projection: &Value,
+        projection: ContainerProjectionWire<'_>,
         signer_public_keys: &WriterKeyMap,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let mut folders = VerificationMemo::new();
-        verify_container_writer_projection_with_memo(
-            projection,
-            &[],
+        let trust = ProjectionVerifyTrust {
             signer_public_keys,
             group_policies,
+        };
+        verify_container_writer_projection_with_memo(
+            projection,
+            ManifestBundleSliceWire::empty(),
+            trust,
             &mut folders,
         )?;
         Ok(Self {
@@ -71,17 +83,16 @@ impl Signatures {
     /// # Errors
     /// Returns [`SyncError`] if it is not valid.
     pub(in crate::sync) fn of_deletion(
-        projection: &Value,
+        projection: DeletionProjectionWire<'_>,
         signer_public_keys: &WriterKeyMap,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
         let mut folders = VerificationMemo::new();
-        let signer = verify_container_deletion(
-            projection,
+        let trust = ProjectionVerifyTrust {
             signer_public_keys,
             group_policies,
-            &mut folders,
-        )?;
+        };
+        let signer = verify_container_deletion(projection, trust, &mut folders)?;
         Ok(Self {
             folders,
             writers: StringSet::from([signer]),
@@ -95,44 +106,31 @@ impl Signatures {
     /// # Errors
     /// Returns [`SyncError`] if it is not valid.
     pub(in crate::sync) fn of_document(
-        projection: &Value,
+        projection: DocumentProjectionWire<'_>,
         signer_public_keys: &WriterKeyMap,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
     ) -> Result<Self, SyncError> {
-        let (verified, mut memo) = verify_document_writer_projection_with_memo(
-            projection,
+        let trust = ProjectionVerifyTrust {
             signer_public_keys,
             group_policies,
-        )?;
-        let field = |name: &str| {
-            projection
-                .get(name)
-                .ok_or_else(|| SyncError::Protocol(format!("document projection missing {name}")))
         };
-        let (manifest, bundle) = (field("documentManifest")?, field("contentKeyBundle")?);
-        let history = list_in(projection, "documentManifestHistory");
+        let (verified, mut memo) = verify_document_writer_projection_with_memo(projection, trust)?;
+        let manifest = projection.require_document_manifest()?;
+        let bundle = projection.require_content_key_bundle()?;
+        let history = projection.document_manifest_history();
         let mut used = StringSet::new();
         for hash in cited_folder_hashes(bundle)? {
             mark_reachable(hash, &memo, &mut used);
         }
-        let signed = bundle.get("signedBundle").unwrap_or(&Value::Null);
-        let mut writers =
-            StringSet::from([req_str(signed, "signerUserId", "signedBundle")?.into()]);
-        for state in std::iter::once(manifest).chain(history) {
-            if verified.contains(req_str(state, "manifestHash", "document state")?) {
-                let event = state.pointer("/event/event").unwrap_or(&Value::Null);
-                let _ = writers.insert(req_str(event, "signerUserId", "document event")?.into());
-                for dep in list_in(event, "dependencyManifestHashes") {
-                    if let Some(hash) = dep.as_str().filter(|s| !s.is_empty()) {
-                        mark_reachable(hash, &memo, &mut used);
-                    }
-                }
-                if let Some(target) = state
-                    .pointer("/event/body/containerManifestHash")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
-                    mark_reachable(target, &memo, &mut used);
+        let signed = signed_bundle_or_null(bundle);
+        let mut writers = StringSet::from([signed.signer_user_id("signedBundle")?.into()]);
+        for raw_state in std::iter::once(manifest.as_raw()).chain(history.as_slice()) {
+            let state = ManifestBundleWire::from_wire(raw_state);
+            if verified.contains(state.req_manifest_hash("document state")?) {
+                let (writer_id, deps) = document_state_signer_and_folder_deps(state)?;
+                let _ = writers.insert(writer_id.into());
+                for dep in deps {
+                    mark_reachable(dep, &memo, &mut used);
                 }
             }
         }
@@ -176,7 +174,7 @@ impl Signatures {
     }
 
     /// The IDs of everybody who signed.
-    pub(in crate::sync) fn signers(&self) -> tearleads_core::canonical::StringSet {
+    pub(in crate::sync) fn signers(&self) -> StringSet {
         let folders = self.folders.iter();
         let of_folders = folders.map(|(_, state)| state.signer_user_id.as_str());
         of_folders
@@ -203,7 +201,12 @@ impl Signatures {
         let folders = self.folders.iter().map(|(_, folder)| folder);
         let mut named = Vec::new();
         for folder in folders.filter(|folder| allow_signer(&folder.signer_user_id)) {
-            collect_named_from_state(&folder.state, user_id, groups, &mut named);
+            collect_named_from_state(
+                VerifiedContainerStateRef::from_verified(&folder.state),
+                user_id,
+                groups,
+                &mut named,
+            );
         }
         named
     }
@@ -220,61 +223,41 @@ impl Signatures {
 }
 
 fn collect_named_from_state<'s>(
-    state: &'s Value,
+    state: VerifiedContainerStateRef<'s>,
     user_id: &str,
     groups: &'s StringMap<GroupPrincipalPolicyRef>,
     named: &mut Vec<Named<'s>>,
 ) {
-    let text = |value: &'s Value, field: &str| value.get(field).and_then(Value::as_str);
-    for head in list_in(state, "referencedUserDeviceHeads") {
-        if text(head, "userId") == Some(user_id) {
-            let device_state = text(head, "userDeviceStateHash").unwrap_or_default();
-            named.push(Named::Devices(device_state));
-        }
+    for device_state in state.device_state_hashes_for(user_id) {
+        named.push(Named::Devices(device_state));
     }
-    for head in list_in(state, "referencedPrincipalHeads") {
-        let group = text(head, "principalId").and_then(|id| groups.get(id));
-        let identity = group.and_then(|it| it.identity_at_referenced_head(head, user_id));
-        named.extend(identity.map(Named::Identity));
+    for identity in state.group_identities_for(user_id, groups) {
+        named.push(Named::Identity(identity));
     }
 }
 
 /// Folder manifest hashes cited directly by an already-verified document's
 /// `contentKeyBundle` and committed `documentManifest` -> `previousManifestHash` chain.
 pub(in crate::sync) fn collect_document_cited_folder_hashes<'s>(
-    document: &'s Value,
-    docs: &StringMap<&'s Value>,
+    document: VerifiedDocumentHeadRef<'s>,
+    docs: BorrowedVerifiedDocMap<'_, 's>,
 ) -> Vec<&'s str> {
+    let (head_hash, bundle) = verified_doc_head_parts(document);
     let mut hashes = Vec::new();
-    if let Some(bundle) = document.get("contentKeyBundle")
+    if let Some(bundle) = bundle
         && let Ok(cited) = cited_folder_hashes(bundle)
     {
         hashes.extend(cited);
     }
-    let mut doc_seen = tearleads_core::canonical::StringSet::new();
-    let mut next_doc = document.get("documentManifest").and_then(hash_of);
+    let mut doc_seen = StringSet::new();
+    let mut next_doc = head_hash;
     while let Some(mh) = next_doc.filter(|mh| doc_seen.insert_str(mh)) {
-        let Some(&doc_state) = docs.get(mh) else {
+        let Some(doc_state) = docs.get(mh) else {
             break;
         };
-        if let Some(event) = doc_state.pointer("/event/event") {
-            for dep in list_in(event, "dependencyManifestHashes") {
-                if let Some(dep_mh) = dep.as_str().filter(|s| !s.is_empty()) {
-                    hashes.push(dep_mh);
-                }
-            }
-        }
-        if let Some(target_mh) = doc_state
-            .pointer("/event/body/containerManifestHash")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        {
-            hashes.push(target_mh);
-        }
-        next_doc = doc_state
-            .pointer("/state/previousManifestHash")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty());
+        let (deps, prev) = document_state_folder_deps_and_prev(doc_state);
+        hashes.extend(deps);
+        next_doc = prev;
     }
     hashes
 }
@@ -283,84 +266,42 @@ pub(in crate::sync) fn collect_document_cited_folder_hashes<'s>(
 /// rests on (within `organization_id`, signed by somebody other than `user_id`)
 /// say of `user_id`.
 pub(in crate::sync) fn named_in_verified_document<'s>(
-    document: &'s Value,
+    document: VerifiedDocumentHeadRef<'s>,
     organization_id: &str,
     user_id: &str,
     groups: &'s StringMap<GroupPrincipalPolicyRef>,
 ) -> Vec<Named<'s>> {
-    let (docs, ctrs) = super::super::cited_paths::index_all_verified_projection_manifests(document);
-    let mut stack: Vec<&'s str> = PRESENT_FOLDERS
-        .into_iter()
-        .flat_map(|field| on_paths(document, field))
-        .filter_map(hash_of)
-        .collect();
-    stack.extend(collect_document_cited_folder_hashes(document, &docs));
-    let mut visited = tearleads_core::canonical::StringSet::new();
+    let (docs, ctrs) = index_verified_projection_manifests(document);
+    let mut stack =
+        DocumentProjectionWire::from_wire(document.as_projection()).present_folder_hashes();
+    stack.extend(collect_document_cited_folder_hashes(
+        document,
+        docs.as_ref(),
+    ));
+    let mut visited = StringSet::new();
     let mut named = Vec::new();
     while let Some(mh) = stack.pop() {
         if !visited.insert_str(mh) {
             continue;
         }
-        let Some(&bundle) = ctrs.get(mh) else {
+        let Some(bundle) = ctrs.get(mh) else {
             continue;
         };
-        if bundle
-            .pointer("/state/organizationId")
-            .and_then(Value::as_str)
-            != Some(organization_id)
-        {
+        if bundle.organization_id() != Some(organization_id) {
             continue;
         }
-        let signer = bundle
-            .pointer("/event/event/signerUserId")
-            .and_then(Value::as_str);
-        if signer.is_some_and(|s| s != user_id)
-            && let Some(state) = bundle.get("state")
+        if bundle.signer_user_id().is_some_and(|s| s != user_id)
+            && let Some(state) = bundle.state()
         {
             collect_named_from_state(state, user_id, groups, &mut named);
         }
-        for edge in [
-            bundle.pointer("/event/event/previousManifestHash"),
-            bundle.pointer("/state/previousManifestHash"),
-            bundle.pointer("/event/body/parentManifestHash"),
-            bundle.pointer("/state/parentManifestHash"),
-        ] {
-            if let Some(dep) = edge.and_then(Value::as_str).filter(|s| !s.is_empty())
-                && !visited.contains(dep)
-            {
+        for dep in bundle.commitment_and_dependency_edges() {
+            if !visited.contains(dep) {
                 stack.push(dep);
-            }
-        }
-        if let Some(event) = bundle.pointer("/event/event") {
-            for dep in list_in(event, "dependencyManifestHashes") {
-                if let Some(dep_mh) = dep.as_str().filter(|s| !s.is_empty())
-                    && !visited.contains(dep_mh)
-                {
-                    stack.push(dep_mh);
-                }
             }
         }
     }
     named
-}
-
-/// Where a document names the present states of its folders.
-const PRESENT_FOLDERS: [&str; 2] = ["authorizingContainerPaths", "linkedContainerPublicPaths"];
-
-/// The list in `field` of `value`, which is empty if there is none.
-fn list_in<'v>(value: &'v Value, field: &str) -> &'v [Value] {
-    let list = value.get(field).and_then(Value::as_array);
-    list.map_or(&[][..], Vec::as_slice)
-}
-
-/// The states on the paths in `field`, root first.
-fn on_paths<'v>(projection: &'v Value, field: &str) -> impl Iterator<Item = &'v Value> {
-    let folders = list_in(projection, field).iter();
-    folders.flat_map(|folder| list_in(folder, "path"))
-}
-
-fn hash_of(state: &Value) -> Option<&str> {
-    state.get("manifestHash")?.as_str()
 }
 
 fn mark_reachable(start: &str, memo: &VerificationMemo, used: &mut StringSet) {
@@ -384,13 +325,15 @@ fn mark_reachable(start: &str, memo: &VerificationMemo, used: &mut StringSet) {
     }
 }
 
-fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut StringSet) {
+fn mark_later_folders(
+    projection: DocumentProjectionWire<'_>,
+    memo: &VerificationMemo,
+    used: &mut StringSet,
+) {
+    let present = projection.present_folder_hashes();
     let mut has_added = true;
     while std::mem::take(&mut has_added) {
-        let present = PRESENT_FOLDERS
-            .iter()
-            .flat_map(|field| on_paths(projection, field));
-        for hash in present.filter_map(hash_of) {
+        for &hash in &present {
             if !used.contains(hash) && came_after(hash, memo, used) {
                 mark_reachable(hash, memo, used);
                 has_added = true;
@@ -401,7 +344,7 @@ fn mark_later_folders(projection: &Value, memo: &VerificationMemo, used: &mut St
 
 /// Whether `hash` is in `used`, or came after a state in `used`.
 fn came_after(hash: &str, memo: &VerificationMemo, used: &StringSet) -> bool {
-    let (mut at, mut seen) = (Some(hash), tearleads_core::canonical::StringSet::new());
+    let (mut at, mut seen) = (Some(hash), StringSet::new());
     while let Some(hash) = at.filter(|hash| seen.insert_str(hash)) {
         if used.contains(hash) {
             return true;

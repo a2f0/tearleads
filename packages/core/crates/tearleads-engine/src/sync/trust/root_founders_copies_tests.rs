@@ -83,7 +83,12 @@ fn a_path_with_another_copy_than_the_verified_one_is_refused() {
     let mut folder = device.root_by(&device.carol, ORG_ID, WORK);
     let signers = signer_keys_for(&[&device.alice, &device.carol]);
     let verify = |folder: &Value| {
-        verify_container_writer_projection(folder, &[], &signers, &StringMap::new())
+        verify_container_writer_projection(
+            crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire(folder),
+            crate::sync::mutations::projection_verify::parse::ManifestBundleSliceWire::empty(),
+            &signers,
+            &StringMap::new(),
+        )
     };
     let current = folder["path"][0].clone();
     folder["containerKeks"][0]["containerManifestHistory"]

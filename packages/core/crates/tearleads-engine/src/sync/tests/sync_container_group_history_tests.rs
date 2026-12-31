@@ -248,14 +248,21 @@ fn group_authored_history_honors_referenced_membership_across_changes() {
     let now = "2026-04-01T00:00:00.000Z";
     let fx = build_group_history_fixture(&mut key_rng, &mut rng, now);
 
+    let empty = crate::sync::mutations::projection_verify::parse::ManifestBundleSliceWire::empty();
+    let wire = crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire;
     // 1. Bob's past rekey (citing grp-1 v1) STILL VERIFIES under policies_v2.
-    verify_container_writer_projection(&fx.bob_rekey_proj, &[], &fx.signer_keys, &fx.policies_v2)
-        .unwrap();
+    verify_container_writer_projection(
+        wire(&fx.bob_rekey_proj),
+        empty,
+        &fx.signer_keys,
+        &fx.policies_v2,
+    )
+    .unwrap();
 
     // 2. Missing group policy refuses Bob's group-authored history.
     assert_unauthorized(verify_container_writer_projection(
-        &fx.bob_rekey_proj,
-        &[],
+        wire(&fx.bob_rekey_proj),
+        empty,
         &fx.signer_keys,
         &StringMap::new(),
     ));
@@ -270,8 +277,8 @@ fn group_authored_history_honors_referenced_membership_across_changes() {
         now,
     );
     assert_unauthorized(verify_container_writer_projection(
-        &carol_forged_v1,
-        &[],
+        wire(&carol_forged_v1),
+        empty,
         &fx.signer_keys,
         &fx.policies_v2,
     ));
@@ -302,8 +309,8 @@ fn group_authored_history_honors_referenced_membership_across_changes() {
         now,
     );
     assert_unauthorized(verify_container_writer_projection(
-        &bob_forged_v2,
-        &[],
+        wire(&bob_forged_v2),
+        empty,
         &fx.signer_keys,
         &fx.policies_v2,
     ));
