@@ -138,6 +138,17 @@ fn handle_external_share_http(
         p.insert(cid, next);
         return status_resp(200, &ack);
     }
+    if req.method == HttpMethod::Post && req.url.ends_with("/rekey") {
+        let body: Value = serde_json::from_slice(&req.body).unwrap();
+        let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
+        let mut p = projs.borrow_mut();
+        let prev_proj = p.get(&cid).unwrap().clone();
+        let prev_leaf = prev_proj["path"].as_array().unwrap().last().unwrap();
+        let ack = ack_from_mutation_request(&body, Some(&prev_leaf["state"]), None, None, None);
+        let next = updated_projection_from_mutation(&prev_proj, None, &body, &ack, false);
+        p.insert(cid, next);
+        return status_resp(200, &ack);
+    }
     if req.method == HttpMethod::Post && req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         return status_resp(201, &doc_create_ack(&body));
@@ -168,102 +179,132 @@ fn sample_external_share(access: SeedFolderAccess) -> SeedExternalShare {
     }
 }
 
-#[test]
-fn online_external_shares_seed_rerun_and_upgrade_access_level() {
-    let dir = TempTestDir::new("seed-v9-ext-shares");
-    let mut db = open_chacha_db(&dir, "ext-shares.db", 84);
-    let mut blobs = MemoryBlobStore::new();
-    let crypto = PureRustBulkCrypto;
-    let mut rng = TestRng(85);
-    let clock = FixedClock(1_775_001_600_000);
-    let peer = UserActor::new(&mut rng, "org-peer", "devon", "dev-devon");
-    let owner = UserActor::new(&mut rng, "org-owner", "maya", "dev-maya");
-    let root = make_root_plan(&mut rng, "org-peer", "ctr-peer-root", &peer);
-    seed_container(&mut db, "ctr-peer-root", "org-peer", None, true);
+struct ExternalShareTestEnv {
+    _dir: TempTestDir,
+    db: tearleads_sqlite::NativeSqliteConnection,
+    blobs: MemoryBlobStore,
+    rng: TestRng,
+    peer: UserActor,
+    owner: UserActor,
+    root_proj: Value,
+    caller_keys: crate::sync::mutations::CallerUnwrapKeys,
+    user_targets: StringMap<UserEncryptionTarget>,
+    group_policies: StringMap<crate::sync::mutations::GroupPrincipalPolicyRef>,
+    signer_keys: crate::sync::WriterKeyMap,
+    peer_key: [u8; 32],
+}
 
-    let caller_keys = peer.caller_keys();
-    let user_targets = StringMap::from([
-        ("devon".to_owned(), peer.target.clone()),
-        ("maya".to_owned(), owner.target.clone()),
-    ]);
-    let group_policies = StringMap::new();
-    let signer_keys = signer_keys_for(&[&peer, &owner]);
-    let mutation_ctx = make_ctx(
-        &peer,
-        &caller_keys,
-        &user_targets,
-        &group_policies,
-        &signer_keys,
-    );
-    let projs: RefCell<BTreeMap<String, Value>> = RefCell::new(BTreeMap::from([(
-        "ctr-peer-root".to_owned(),
-        root.writer_projection.clone(),
-    )]));
-    let granted_levels: RefCell<Vec<String>> = RefCell::new(Vec::new());
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
-        handle_external_share_http(req, &projs, &granted_levels)
-    });
-    let mut sync_client = authed_mock_client(&mut http, &clock);
-    let mut source = minimal_owner_and_todo_source();
-    let assets = load_continuity_assets(&mut source).unwrap();
-    let mut held = HeldProjectionCitations::default();
-    let peer_key = [44_u8; 32];
-    let mut input = SeedContinuityOnlineInput {
-        organization_id: "org-peer",
-        root_id: "ctr-peer-root",
-        root_projection: root.writer_projection,
-        signing_private_key: &peer_key,
-        epoch1_user_encryption_secret_key: &peer.kem_sk,
-        mutation_ctx,
-        container_projections: projs.borrow().clone(),
-        known_keks: StringMap::new(),
-        existing_grants: Vec::new(),
-        reference_date: Some("2026-04-01"),
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-    };
-    let recipient = UserEncryptionTarget {
-        user_id: "maya".to_owned(),
-        user_device_state_hash: owner.target.user_device_state_hash,
-        user_key_epoch: 1,
-        public_key: owner.target.public_key,
-        key_fingerprint: owner.target.key_fingerprint,
-    };
+impl ExternalShareTestEnv {
+    fn new(name: &str, db_name: &str, db_seed: u8, rng_seed: u8, peer_key: [u8; 32]) -> Self {
+        let dir = TempTestDir::new(name);
+        let mut db = open_chacha_db(&dir, db_name, db_seed);
+        let mut rng = TestRng(rng_seed);
+        let peer = UserActor::new(&mut rng, "org-peer", "devon", "dev-devon");
+        let owner = UserActor::new(&mut rng, "org-owner", "maya", "dev-maya");
+        let root = make_root_plan(&mut rng, "org-peer", "ctr-peer-root", &peer);
+        seed_container(&mut db, "ctr-peer-root", "org-peer", None, true);
+        let caller_keys = peer.caller_keys();
+        let user_targets = StringMap::from([
+            ("devon".to_owned(), peer.target.clone()),
+            ("maya".to_owned(), owner.target.clone()),
+        ]);
+        let signer_keys = signer_keys_for(&[&peer, &owner]);
+        Self {
+            _dir: dir,
+            db,
+            blobs: MemoryBlobStore::new(),
+            rng,
+            peer,
+            owner,
+            root_proj: root.writer_projection,
+            caller_keys,
+            user_targets,
+            group_policies: StringMap::new(),
+            signer_keys,
+            peer_key,
+        }
+    }
 
-    let share_read = sample_external_share(SeedFolderAccess::Read);
-    let share_write = sample_external_share(SeedFolderAccess::Write);
-    let mut run = |share: &SeedExternalShare| {
-        input.container_projections = projs.borrow().clone();
+    fn seed_once<F: FnMut(&HttpRequest) -> HttpResponse>(
+        &mut self,
+        http: &mut DynamicMockHttp<F>,
+        projs: &RefCell<BTreeMap<String, Value>>,
+        access: SeedFolderAccess,
+        recipient: &UserEncryptionTarget,
+    ) -> super::external_shares::ExternalShareSeedReport {
+        let clock = FixedClock(1_775_001_600_000);
+        let crypto = PureRustBulkCrypto;
+        let mut sync_client = authed_mock_client(http, &clock);
+        let mut source = minimal_owner_and_todo_source();
+        let assets = load_continuity_assets(&mut source).unwrap();
+        let mut held = HeldProjectionCitations::default();
+        let mutation_ctx = make_ctx(
+            &self.peer,
+            &self.caller_keys,
+            &self.user_targets,
+            &self.group_policies,
+            &self.signer_keys,
+        );
+        let mut input = SeedContinuityOnlineInput {
+            organization_id: "org-peer",
+            root_id: "ctr-peer-root",
+            root_projection: self.root_proj.clone(),
+            signing_private_key: &self.peer_key,
+            epoch1_user_encryption_secret_key: &self.peer.kem_sk,
+            mutation_ctx,
+            container_projections: projs.borrow().clone(),
+            known_keks: StringMap::new(),
+            existing_grants: Vec::new(),
+            reference_date: Some("2026-04-01"),
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
+        };
         seed_external_share_folders_online(
-            &mut db,
-            &mut blobs,
+            &mut self.db,
+            &mut self.blobs,
             &mut sync_client,
             &crypto,
-            &mut rng,
+            &mut self.rng,
             &mut source,
             &mut held,
             &assets,
-            share,
+            &sample_external_share(access),
             0,
-            &recipient,
+            recipient,
             "2026-04-01",
             &mut input,
         )
         .unwrap()
-    };
-    let r1 = run(&share_read);
+    }
+}
+
+#[test]
+fn online_external_shares_seed_rerun_and_upgrade_access_level() {
+    let mut env =
+        ExternalShareTestEnv::new("seed-v9-ext-shares", "ext-shares.db", 84, 85, [44; 32]);
+    let projs = RefCell::new(BTreeMap::from([(
+        "ctr-peer-root".to_owned(),
+        env.root_proj.clone(),
+    )]));
+    let granted_levels = RefCell::new(Vec::new());
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        handle_external_share_http(req, &projs, &granted_levels)
+    });
+    let recipient = env.owner.target.clone();
+
+    let r1 = env.seed_once(&mut http, &projs, SeedFolderAccess::Read, &recipient);
     assert_eq!(r1.folders_seeded, 1);
     assert_eq!(
         (r1.folders_created, r1.documents_seeded, r1.grants_created),
         (1, 1, 1)
     );
-    let r2 = run(&share_read);
+    let r2 = env.seed_once(&mut http, &projs, SeedFolderAccess::Read, &recipient);
     assert_eq!((r2.folders_created, r2.grants_created), (0, 0));
-    let r3 = run(&share_write);
+    let r3 = env.seed_once(&mut http, &projs, SeedFolderAccess::Write, &recipient);
     assert_eq!(r3.grants_created, 1);
     // Reseeding a lower access level (`read`) when recipient already has `write`
     // must NOT request a downgrade grant.
-    let r4 = run(&share_read);
+    let r4 = env.seed_once(&mut http, &projs, SeedFolderAccess::Read, &recipient);
     assert_eq!((r4.folders_created, r4.grants_created), (0, 0));
     assert_eq!(
         *granted_levels.borrow(),
@@ -310,5 +351,68 @@ fn validate_rejects_todo_assignee_inside_external_shares() {
     assert!(
         parse_seed_spec_json(&invalid.to_string()).is_err(),
         "externalShares todo_list rows must not accept assigneeContact"
+    );
+}
+
+#[test]
+fn external_share_recovers_from_409_state_stale_and_recipient_key_epoch_rotation() {
+    let mut env = ExternalShareTestEnv::new(
+        "seed-v9-ext-shares-recovery",
+        "ext-rec.db",
+        94,
+        95,
+        [45; 32],
+    );
+    let owner_ep1 = env.owner.target.clone();
+    let ep2_base = UserActor::new(&mut env.rng, "org-owner", "maya-v2", "dev-maya-2");
+    let owner_ep2 = UserEncryptionTarget {
+        user_id: "maya".to_owned(),
+        user_device_state_hash: ep2_base.target.user_device_state_hash,
+        user_key_epoch: 2,
+        public_key: ep2_base.target.public_key,
+        key_fingerprint: ep2_base.target.key_fingerprint,
+    };
+    let projs = RefCell::new(BTreeMap::from([(
+        "ctr-peer-root".to_owned(),
+        env.root_proj.clone(),
+    )]));
+    let granted_levels = RefCell::new(Vec::new());
+    let fail_first_share_409 = RefCell::new(true);
+    let rekey_posts = RefCell::new(0_usize);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
+        if req.method == HttpMethod::Post && req.url.ends_with("/share") {
+            let mut fail = fail_first_share_409.borrow_mut();
+            if *fail {
+                *fail = false;
+                return status_resp(
+                    409,
+                    &json!({
+                        "code": "container_mutation_state_stale",
+                        "error": "folder changed concurrently"
+                    }),
+                );
+            }
+        }
+        if req.method == HttpMethod::Post && req.url.ends_with("/rekey") {
+            *rekey_posts.borrow_mut() += 1;
+        }
+        handle_external_share_http(req, &projs, &granted_levels)
+    });
+
+    assert_eq!(
+        env.seed_once(&mut http, &projs, SeedFolderAccess::Read, &owner_ep1)
+            .grants_created,
+        1
+    );
+    assert_eq!(*rekey_posts.borrow(), 0);
+    assert_eq!(
+        env.seed_once(&mut http, &projs, SeedFolderAccess::Write, &owner_ep2)
+            .grants_created,
+        1
+    );
+    assert_eq!(*rekey_posts.borrow(), 1);
+    assert_eq!(
+        *granted_levels.borrow(),
+        vec!["read".to_owned(), "write".to_owned()]
     );
 }

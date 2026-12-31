@@ -7,9 +7,8 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::containers::get_container;
 
 use crate::blobs::BlobStorePort;
-use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerShareRecipient, UserEncryptionTarget, share_container};
+use crate::sync::mutations::{SyncLanePorts, UserEncryptionTarget};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
@@ -21,6 +20,7 @@ use super::container_metadata::{
 use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local_id};
 use super::documents::{resolve_seed_document_for_account, seed_file_document, seed_note_document};
 use super::held_containers::current_container_projection;
+use super::roster_commit::share_container_user_with_recovery;
 use super::runner_online::{
     OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineInput, SeedContinuityOnlineReport,
 };
@@ -44,37 +44,6 @@ pub struct ExternalShareSeedReport {
     pub documents_seeded: usize,
     /// New direct user grants created via `share_container`.
     pub grants_created: usize,
-}
-
-fn access_level_rank(level: &str) -> u8 {
-    match level {
-        "read" => 1,
-        "write" => 2,
-        "admin" => 3,
-        _ => 0,
-    }
-}
-
-fn projection_already_grants_user(projection: &Value, user_id: &str, access_level: &str) -> bool {
-    let required = access_level_rank(access_level);
-    required > 0
-        && projection
-            .get("path")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.last())
-            .and_then(|leaf| leaf.get("state"))
-            .and_then(|state| state.get("directGrants"))
-            .and_then(Value::as_array)
-            .is_some_and(|grants| {
-                grants.iter().any(|grant| {
-                    grant.get("subjectType").and_then(Value::as_str) == Some("user")
-                        && grant.get("subjectId").and_then(Value::as_str) == Some(user_id)
-                        && grant
-                            .get("accessLevel")
-                            .and_then(Value::as_str)
-                            .is_some_and(|lvl| access_level_rank(lvl) >= required)
-                })
-            })
 }
 
 /// Seeds all folders, documents, and direct user grants declared in `share`
@@ -132,7 +101,7 @@ where
             ctx.exec.input.root_id,
             &share_folder.name,
         )?;
-        let Some((created, folder_proj)) = ensure_peer_folder(
+        let Some((created, mut folder_proj)) = ensure_peer_folder(
             &mut ctx.exec.lane,
             &folder_id,
             ContainerDisplayTarget {
@@ -159,23 +128,15 @@ where
             reference_date,
             &mut doc_report,
         )?;
-        if !projection_already_grants_user(
-            &folder_proj,
-            &recipient.user_id,
-            share_folder.access.as_str(),
-        ) {
-            let _ = share_container(
-                &mut ctx.exec.lane,
-                &folder_id,
-                folder_proj,
-                &ContainerShareRecipient::User {
-                    target: recipient,
-                    access_level: share_folder.access.as_str(),
-                },
-                None,
-                &ctx.exec.input.mutation_ctx,
-                &mut ctx.exec.input.known_keks,
-            )?;
+        if share_container_user_with_recovery(
+            &mut ctx.exec.lane,
+            &folder_id,
+            &mut folder_proj,
+            recipient,
+            share_folder.access,
+            &ctx.exec.input.mutation_ctx,
+            &mut ctx.exec.input.known_keks,
+        )? {
             report.grants_created += 1;
         }
     }

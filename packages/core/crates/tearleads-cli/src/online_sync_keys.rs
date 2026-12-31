@@ -79,6 +79,22 @@ impl std::fmt::Debug for CliSyncSession {
     }
 }
 
+const UNTRUSTED_SIGNER_PREFIX: &str = "untrusted or unknown signer key for user ";
+
+/// Extracts the user ID from a [`SyncError::Crypto`] returned by
+/// [`CliSyncSession::resolve_signer_key`].
+#[must_use]
+pub(crate) fn untrusted_signer_user_id(err: &SyncError) -> Option<&str> {
+    let SyncError::Crypto(message) = err else {
+        return None;
+    };
+    message
+        .strip_prefix(UNTRUSTED_SIGNER_PREFIX)?
+        .split(" device ")
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
 impl CliSyncSession {
     /// Empty session with no trusted signers or keys, for unit tests.
     #[cfg(test)]
@@ -206,7 +222,10 @@ impl CliSyncSession {
     }
 
     /// Unconditionally refreshes `user_id`'s verified device chain from the API
-    /// (for example after another device pairs concurrently during a long CLI run).
+    /// (for example after another device pairs concurrently during a long CLI run),
+    /// clearing the automatic signer-refresh gate for `(organization_id, user_id)`
+    /// when the verified chain head advances so later devices in the same run can
+    /// also refresh cleanly.
     pub(crate) fn refresh_user_chain<S, H, K>(
         &mut self,
         storage: &mut S,
@@ -220,7 +239,28 @@ impl CliSyncSession {
         H: HttpPort + ?Sized,
         K: ClockPort + ?Sized,
     {
-        self.sync_and_record_user_chain(storage, client, organization_id, user_id, now_iso)
+        let org_opt = (!organization_id.is_empty()).then_some(organization_id);
+        let before = self
+            .executor
+            .user_target_for_org(org_opt, user_id)
+            .map(|t| t.user_device_state_hash.clone());
+        self.sync_and_record_user_chain(storage, client, organization_id, user_id, now_iso)?;
+        let after = self
+            .executor
+            .user_target_for_org(org_opt, user_id)
+            .map(|t| t.user_device_state_hash.clone());
+        if after != before {
+            self.clear_signer_refresh_gate(organization_id, user_id);
+        }
+        Ok(())
+    }
+
+    /// Clears the automatic signer-chain refresh gate for `(organization_id, user_id)`
+    /// after an explicit verified chain refresh advanced the user's device chain.
+    pub(crate) fn clear_signer_refresh_gate(&mut self, organization_id: &str, user_id: &str) {
+        let _ = self
+            .refreshed_user_chains
+            .remove(&(organization_id.to_owned(), user_id.to_owned()));
     }
 
     /// Fetches and pins `user_id`'s root identity (org-scoped when unverified),
@@ -395,7 +435,7 @@ impl CliSyncSession {
         self.lookup_cached_signer(organization_id, user_id, device_id, key_fp)
             .ok_or_else(|| {
                 CliError::Sync(SyncError::Crypto(format!(
-                    "untrusted or unknown signer key for user {user_id} device {device_id}"
+                    "{UNTRUSTED_SIGNER_PREFIX}{user_id} device {device_id}"
                 )))
             })
     }

@@ -364,12 +364,12 @@ pub fn is_missing_projection_signer(err: &SyncError) -> bool {
 
 /// The user whose key [`is_missing_projection_signer`] misses.
 #[must_use]
-pub(crate) fn missing_projection_signer(err: &SyncError) -> Option<&str> {
+pub fn missing_projection_signer(err: &SyncError) -> Option<&str> {
     let SyncError::Crypto(message) = err else {
         return None;
     };
     let signer = message.strip_prefix(MISSING_TRUSTED_SIGNER_PREFIX)?;
-    signer.split('/').next()
+    signer.split('/').next().filter(|s| !s.is_empty())
 }
 
 pub(in crate::sync) fn resolve_signer_pk<'a>(
