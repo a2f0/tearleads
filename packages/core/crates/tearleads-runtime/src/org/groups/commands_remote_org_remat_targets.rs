@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tearleads_core::canonical::StringSet;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::mutations::ancestor_projection;
+use tearleads_engine::sync::mutations::VerifiedWriterProjection;
 
 use crate::org::groups::commands_remote_org_remat_plan::{GrantBatchTarget, RematBatchState};
 
@@ -31,10 +31,7 @@ pub(crate) fn expand_and_sort_grant_targets<'a>(
                     g.container_id
                 ))
             })?;
-        let depth = proj
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
+        let depth = proj.path_depth();
         if target.key_rotated || target.revoked_container_id == Some(g.container_id.as_str()) {
             let _ = rotating.insert(g.container_id.clone());
         }
@@ -46,12 +43,12 @@ pub(crate) fn expand_and_sort_grant_targets<'a>(
         ));
     }
     if !rotating.is_empty() {
-        let mut to_insert: Vec<(usize, String, Option<Value>)> = Vec::new();
+        let mut to_insert: Vec<(usize, String, Option<VerifiedWriterProjection>)> = Vec::new();
         for g in target.grants {
             let Some(proj) = state.projections_by_id.get(&g.container_id) else {
                 continue;
             };
-            let Some(path) = proj.get("path").and_then(Value::as_array) else {
+            let Some(path) = proj.as_value().get("path").and_then(Value::as_array) else {
                 continue;
             };
             if path.len() < 3 {
@@ -87,7 +84,7 @@ pub(crate) fn expand_and_sort_grant_targets<'a>(
                     let synth = if state.projections_by_id.contains_key(mid_id) {
                         None
                     } else {
-                        ancestor_projection(proj, mid_idx)
+                        proj.ancestor_at(mid_idx)
                     };
                     let _ = rotating.insert(mid_id.to_owned());
                     to_insert.push((mid_idx + 1, mid_id.to_owned(), synth));

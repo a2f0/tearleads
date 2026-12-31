@@ -16,7 +16,6 @@ use tearleads_engine::sync::mutations::{
 
 use super::super::names::{cached_group, metadata_folder};
 use super::super::*;
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::queries::tests_query_ops::exec_sql;
 
 const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
@@ -245,7 +244,7 @@ impl Office {
             &StringMap::new(),
             NOW_ISO,
         );
-        speculative_share_projection(folder, &plan.unwrap().head).unwrap()
+        apply_share_to_fixture(folder, &plan.unwrap().head)
     }
 
     /// Asks for a new group, while the server shows `folder` as the container.

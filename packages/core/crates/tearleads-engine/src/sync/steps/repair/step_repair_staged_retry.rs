@@ -92,19 +92,18 @@ impl StageRetryState {
     ) -> Option<SyncError> {
         let prior = self.prior_stale.take()?;
         let prev_req = |cid: &str| prior.prev_requests.get(cid);
-        if any_stale_manifest_head_changed(&prior.stale_ids, prev_req, served_by_id) {
+        if any_stale_manifest_head_changed(&prior.stale_ids, prev_req, |cid| served_by_id.get(cid))
+        {
             return None;
         }
-        let (principal_heads, user_ids) =
-            extract_stage_stale_citations(prior.prev_requests.values());
-        if principal_heads.is_empty() && user_ids.is_empty() {
+        let citations = extract_stage_stale_citations(prior.prev_requests.values());
+        if citations.is_empty() {
             return None;
         }
         Some(carried_rekey_stage_stale_error_with_citations(
             "carried-rekey stage stale due to updated cited policy or user key",
             &prior.stale_ids,
-            &principal_heads,
-            &user_ids,
+            &citations,
         ))
     }
 }

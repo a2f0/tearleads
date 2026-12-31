@@ -19,7 +19,6 @@ use super::*;
 use crate::documents::tests_child_projection_fixtures::{
     ROOT_CONTAINER_KEK, Reader, build_shared_container_fixture,
 };
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
 
 /// The metadata container of Alice's organization.
 pub(super) const FOLDER_ID: &str = "66666666-6666-4666-8666-666666666666";
@@ -78,7 +77,7 @@ impl Groups {
             NOW_ISO,
         )
         .unwrap();
-        speculative_share_projection(projection, &plan.head).unwrap()
+        apply_share_to_fixture(projection, &plan.head)
     }
 
     /// The container of `projection` with a new key, given to `group` as it is now.

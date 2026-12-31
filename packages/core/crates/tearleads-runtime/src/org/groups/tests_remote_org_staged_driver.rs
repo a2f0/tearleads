@@ -237,6 +237,8 @@ fn make_group_driver_spec(
 }
 
 fn make_group_driver_rewrite() -> ContainerRewrite {
+    use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
+
     ContainerRewrite {
         state: RematBatchState {
             projections_by_id: std::collections::BTreeMap::new(),
@@ -246,10 +248,15 @@ fn make_group_driver_rewrite() -> ContainerRewrite {
         },
         member_heads: Vec::new(),
         group_batch: PlannedGroupBatch {
-            heads: vec![dummy_head("ctr-inline"), dummy_head("ctr-carried")],
-            requests: vec![
-                json!({ "id": "ctr-inline" }),
-                json!({ "id": "ctr-carried" }),
+            mutations: vec![
+                PlannedContainerMutation::new(
+                    dummy_head("ctr-inline"),
+                    json!({ "id": "ctr-inline" }),
+                ),
+                PlannedContainerMutation::new(
+                    dummy_head("ctr-carried"),
+                    json!({ "id": "ctr-carried" }),
+                ),
             ],
             carried_container_ids: StringSet::from_iter(["ctr-carried".to_owned()]),
         },

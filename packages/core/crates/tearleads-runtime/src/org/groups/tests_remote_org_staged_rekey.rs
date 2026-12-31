@@ -5,7 +5,7 @@ use tearleads_core::canonical::StringSet;
 use tearleads_engine::admin::policy_journal::AuthoredPrincipalMutation;
 use tearleads_engine::sync::mutations::ContainerMutationPlanHead;
 use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
-    collect_missing_carried_entries, expand_policy_staged_resign_targets,
+    PlannedContainerMutation, collect_missing_carried_entries, expand_policy_staged_resign_targets,
     should_stage_policy_mutations,
 };
 
@@ -43,18 +43,15 @@ pub(super) fn dummy_head(cid: &str) -> ContainerMutationPlanHead {
 #[test]
 fn partition_group_batch_separates_inline_grants_from_staged_carried_rekeys() {
     let batch = PlannedGroupBatch {
-        heads: vec![
-            dummy_head("ctr-top"),
-            dummy_head("ctr-intermediate"),
-            dummy_head("ctr-grandchild"),
-            dummy_head("ctr-carried"),
-        ],
-        requests: vec![
-            json!({ "id": "ctr-top" }),
-            json!({ "id": "ctr-intermediate" }),
-            json!({ "id": "ctr-grandchild" }),
-            json!({ "id": "ctr-carried" }),
-        ],
+        mutations: [
+            "ctr-top",
+            "ctr-intermediate",
+            "ctr-grandchild",
+            "ctr-carried",
+        ]
+        .into_iter()
+        .map(|id| PlannedContainerMutation::new(dummy_head(id), json!({ "id": id })))
+        .collect(),
         carried_container_ids: StringSet::from_iter([
             "ctr-intermediate".to_owned(),
             "ctr-carried".to_owned(),
@@ -111,33 +108,26 @@ fn carried_rekey_stage_id_sets_and_clears_on_group_policy_mutation() {
 
 #[test]
 fn expand_policy_staged_resign_cascades_and_rejects_inline_child_below_stale_ancestor() {
-    let heads = vec![
-        dummy_head("ctr-root"),
-        dummy_head("ctr-mid"),
-        dummy_head("ctr-leaf"),
+    let mutations = vec![
+        PlannedContainerMutation::new(dummy_head("ctr-root"), json!(1)),
+        PlannedContainerMutation::new(dummy_head("ctr-mid"), json!(2)),
+        PlannedContainerMutation::new(dummy_head("ctr-leaf"), json!(3)),
     ];
     let authored_paths = vec![
-        json!({ "path": [{ "state": { "containerId": "ctr-root" } }] }),
-        json!({
-            "path": [
-                { "state": { "containerId": "ctr-root" } },
-                { "state": { "containerId": "ctr-mid" } }
-            ]
-        }),
-        json!({
-            "path": [
-                { "state": { "containerId": "ctr-root" } },
-                { "state": { "containerId": "ctr-mid" } },
-                { "state": { "containerId": "ctr-leaf" } }
-            ]
-        }),
+        vec!["ctr-root".to_owned()],
+        vec!["ctr-root".to_owned(), "ctr-mid".to_owned()],
+        vec![
+            "ctr-root".to_owned(),
+            "ctr-mid".to_owned(),
+            "ctr-leaf".to_owned(),
+        ],
     ];
 
     // Both mid and leaf staged: stale mid cascades to leaf.
     let both_staged = StringSet::from_iter(["ctr-mid".to_owned(), "ctr-leaf".to_owned()]);
     assert_eq!(
         expand_policy_staged_resign_targets(
-            &heads,
+            &mutations,
             &authored_paths,
             &both_staged,
             &["ctr-mid".to_owned()]
@@ -150,7 +140,7 @@ fn expand_policy_staged_resign_cascades_and_rejects_inline_child_below_stale_anc
     let only_mid_staged = StringSet::from_iter(["ctr-mid".to_owned()]);
     assert_eq!(
         expand_policy_staged_resign_targets(
-            &heads,
+            &mutations,
             &authored_paths,
             &only_mid_staged,
             &["ctr-mid".to_owned()]
@@ -162,7 +152,7 @@ fn expand_policy_staged_resign_cascades_and_rejects_inline_child_below_stale_anc
     // Unexpected stale containerId outside carried set fails with Protocol error.
     assert!(
         expand_policy_staged_resign_targets(
-            &heads,
+            &mutations,
             &authored_paths,
             &both_staged,
             &["ctr-root".to_owned()]
@@ -171,16 +161,15 @@ fn expand_policy_staged_resign_cascades_and_rejects_inline_child_below_stale_anc
     );
 
     // Missing entry lookup rejects inline IDs and returns carried entries only.
-    let reqs = vec![json!(1), json!(2), json!(3)];
     assert!(
-        collect_missing_carried_entries(&heads, &reqs, &both_staged, &["ctr-root".to_owned()])
+        collect_missing_carried_entries(&mutations, &both_staged, &["ctr-root".to_owned()])
             .is_none()
     );
     assert_eq!(
-        collect_missing_carried_entries(&heads, &reqs, &both_staged, &["ctr-leaf".to_owned()]),
+        collect_missing_carried_entries(&mutations, &both_staged, &["ctr-leaf".to_owned()]),
         Some(vec![("ctr-leaf".to_owned(), json!(3))])
     );
-    assert!(!should_stage_policy_mutations(&reqs, &[]));
+    assert!(!should_stage_policy_mutations(&mutations, &[]));
 }
 
 #[test]
@@ -335,25 +324,29 @@ fn group_policy_stage_driver_resigns_stale_parent_and_cascades_to_child() {
     assert_eq!(uploaded_batches.len(), 2);
     assert_eq!(uploaded_batches[0], vec!["ctr-parent", "ctr-child"]);
     assert_eq!(uploaded_batches[1], vec!["ctr-parent", "ctr-child"]);
-    assert_eq!(rewrite.group_batch.heads[1].epoch, 3);
+    assert_eq!(rewrite.group_batch.mutations[1].head.epoch, 3);
     assert_eq!(
-        rewrite.group_batch.requests[1]
+        rewrite.group_batch.mutations[1]
+            .request
             .pointer("/event/previousManifestHash")
             .and_then(|v| v.as_str()),
         Some(parent_v2_hash.as_str())
     );
     assert_eq!(
-        rewrite.group_batch.heads[2]
+        rewrite.group_batch.mutations[2]
+            .head
             .state
             .get("parentManifestHash")
             .and_then(|v| v.as_str()),
-        Some(rewrite.group_batch.heads[1].manifest_hash.as_str())
+        Some(rewrite.group_batch.mutations[1].head.manifest_hash.as_str())
     );
     assert_eq!(
-        rewrite.group_batch.requests[2]
+        rewrite.group_batch.mutations[2]
+            .request
             .pointer("/parentKekRef/containerKeyEpochId")
             .and_then(|v| v.as_str()),
-        rewrite.group_batch.requests[1]
+        rewrite.group_batch.mutations[1]
+            .request
             .pointer("/keyEpoch/id")
             .and_then(|v| v.as_str())
     );
