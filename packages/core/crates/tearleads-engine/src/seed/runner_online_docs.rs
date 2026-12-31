@@ -35,7 +35,7 @@ use super::runner_online::{OnlineDocExec, OnlineSeedCtx, SeedContinuityOnlineRep
 use super::runner_online_attachments::{
     SeedAttachmentDocTarget, resume_existing_doc_vacant_attachments, upload_vacant_seed_attachments,
 };
-use super::runner_online_purge::verify_and_pin_purged_online_document;
+use super::runner_online_purge::{PurgedSeedDocTarget, verify_and_pin_purged_online_document};
 use super::spec::SeedAssetSource;
 
 struct PreparedOnlineDoc<'a> {
@@ -155,6 +155,7 @@ where
         &mut exec.input.container_projections,
         doc.container_id,
         &exec.input.mutation_ctx,
+        &mut exec.warmed_signers,
     )?
     .into_value();
     let target = SeededDocCreateTarget {
@@ -170,15 +171,11 @@ where
         &target,
         &exec.input.mutation_ctx,
         &mut exec.input.known_keks,
+        &mut exec.warmed_signers,
     )?;
     let container_projection = outcome.container_projection().clone();
-    let _ = exec
-        .input
-        .container_projections
-        .insert(doc.container_id.to_owned(), container_projection.clone());
-    if doc.container_id == exec.input.root_id {
-        exec.input.root_projection = container_projection.clone();
-    }
+    exec.input
+        .record_container_projection(doc.container_id, container_projection.clone());
     match outcome {
         SeededDocCreateOutcome::Created { ack, .. } => {
             persist_online_seeded_document(
@@ -216,17 +213,7 @@ where
             handle_409_recovered_doc(exec, document_id, &container_projection, doc, report)
         }
         SeededDocCreateOutcome::Purged { .. } => {
-            verify_and_pin_purged_online_document(
-                exec.lane.storage,
-                exec.lane.client,
-                document_id,
-                exec.input.organization_id,
-                &container_projection,
-                &exec.input.mutation_ctx,
-                exec.timestamp_iso,
-            )?;
-            report.documents_skipped_purged += 1;
-            Ok(())
+            pin_purged_online_document(exec, document_id, &container_projection, report)
         }
     }
 }
@@ -271,17 +258,7 @@ where
     ) {
         Ok(rec) => rec,
         Err(SeedError::Sync(SyncError::HttpStatus(http))) if matches!(http.status, 404 | 410) => {
-            verify_and_pin_purged_online_document(
-                exec.lane.storage,
-                exec.lane.client,
-                document_id,
-                exec.input.organization_id,
-                container_projection,
-                &exec.input.mutation_ctx,
-                exec.timestamp_iso,
-            )?;
-            report.documents_skipped_purged += 1;
-            return Ok(());
+            return pin_purged_online_document(exec, document_id, container_projection, report);
         }
         Err(err) => return Err(err),
     };
@@ -300,6 +277,36 @@ where
             true,
         )?;
     }
+    Ok(())
+}
+
+fn pin_purged_online_document<S, B, H, C, R, K>(
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
+    document_id: &str,
+    container_projection: &Value,
+    report: &mut SeedContinuityOnlineReport,
+) -> Result<(), SeedError>
+where
+    S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    verify_and_pin_purged_online_document(
+        exec.lane.storage,
+        exec.lane.client,
+        &PurgedSeedDocTarget {
+            document_id,
+            organization_id: exec.input.organization_id,
+            folder: container_projection,
+            now_iso: exec.timestamp_iso,
+        },
+        &exec.input.mutation_ctx,
+        &mut exec.warmed_signers,
+    )?;
+    report.documents_skipped_purged += 1;
     Ok(())
 }
 

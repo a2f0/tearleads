@@ -1,9 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -18,14 +20,21 @@ use crate::seed::document_builder::{
     build_seeded_loro_document,
 };
 use crate::seed::documents::SeedDocument;
+use crate::seed::held_containers::current_container_projection;
+use crate::seed::runner_online_purge::{
+    PurgedSeedDocTarget, verify_and_pin_purged_online_document,
+};
 use crate::seed::tests_metadata_guards::build_meta_doc_projection;
-use crate::seed::tests_online_race_harness::build_forged_founding_update;
+use crate::seed::tests_online_race_harness::{
+    build_forged_founding_update, build_valid_purge_proof,
+};
 use crate::seed::tests_online_resume::doc_create_ack;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_sync_wire::parse_document_sync_response;
 use crate::sync::error::HttpStatusError;
 use crate::sync::mutations::{
-    ContainerMutationAuthor, UserEncryptionTarget, is_missing_projection_signer,
+    ContainerMutationAuthor, UserEncryptionTarget, VerifiedWriterProjection,
+    is_missing_projection_signer,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::{
@@ -256,6 +265,7 @@ struct WarmingTestWorld {
     root_plan: crate::sync::mutations::ContainerCreatePlan,
     forged_root_proj: Value,
     doc_proj: Value,
+    purge_proof: Value,
     sync_page_body: Value,
     chain_fetches: RefCell<usize>,
     serve_forged_chain: RefCell<bool>,
@@ -268,6 +278,13 @@ impl WarmingTestWorld {
         let root_plan = make_root_plan(rng, "org-1", "ctr-root", &dev_actor);
         let (doc_proj, dev_update) =
             build_note_doc_and_proj(rng, &dev_actor, &root_plan, "doc-dev2");
+        let purge_proof = build_valid_purge_proof(
+            rng,
+            &dev_actor,
+            &root_plan.writer_projection,
+            "doc-dev2",
+            &doc_proj,
+        );
         let mut forged_actor = actor_for_enrolled_device(&fx, rng);
         let (forged_verify_key, forged_signing_key) = ml_dsa87_keygen(&[0xEE; 32]).unwrap();
         forged_actor.author.signer_public_key = forged_verify_key;
@@ -291,6 +308,7 @@ impl WarmingTestWorld {
             root_plan,
             forged_root_proj: forged_root.writer_projection,
             doc_proj,
+            purge_proof,
             sync_page_body,
             chain_fetches: RefCell::new(0),
             serve_forged_chain: RefCell::new(false),
@@ -329,6 +347,9 @@ impl WarmingTestWorld {
         }
         if req.url.ends_with("/documents/doc-dev2/sync") {
             return status_resp(200, &self.sync_page_body);
+        }
+        if req.url.ends_with("/documents/doc-dev2/purge") {
+            return status_resp(200, &self.purge_proof);
         }
         panic!("unexpected url {}", req.url);
     }
@@ -545,6 +566,7 @@ fn create_seeded_document_retries_stale_409_and_propagates_outer_policy_409() {
         &target,
         &ctx,
         &mut known_keks,
+        &mut None,
     )
     .unwrap();
     assert!(matches!(outcome, SeededDocCreateOutcome::Created { .. }));
@@ -562,6 +584,7 @@ fn create_seeded_document_retries_stale_409_and_propagates_outer_policy_409() {
             &target,
             &ctx,
             &mut known_keks,
+            &mut None,
         )
         .err()
         .expect("coded 409 must propagate as error");
@@ -571,4 +594,133 @@ fn create_seeded_document_retries_stale_409_and_propagates_outer_policy_409() {
                 if h.status == 409 && h.code.as_deref() == Some(code)
         ));
     }
+}
+
+#[test]
+fn purged_doc_warms_enrolled_device_and_fails_closed_when_unpinned() {
+    let mut rng = TestRng(47);
+    let world = WarmingTestWorld::new(&mut rng);
+    let parts = TestCtxParts::new(&world.dev_actor, WriterKeyMap::new());
+    let ctx = parts.ctx(&world.dev_actor);
+    let dev_parts = TestCtxParts::new(&world.dev_actor, signer_keys_for(&[&world.dev_actor]));
+    let dev_ctx = dev_parts.ctx(&world.dev_actor);
+    let clock = FixedClock(100_000);
+    let purge_target = PurgedSeedDocTarget {
+        document_id: "doc-dev2",
+        organization_id: "org-1",
+        folder: &world.root_plan.writer_projection,
+        now_iso: NOW,
+    };
+
+    // 1. Security negative control: unpinned root identity fails closed on Device-2 purge
+    // even when `ctr-root` is already checkpointed locally.
+    let dir_unpinned = TempTestDir::new("seed-resilience-purge-unpinned");
+    let mut db_unpinned = open_chacha_db(&dir_unpinned, "unpinned.db", 21);
+    let _ = VerifiedWriterProjection::accept(
+        &mut db_unpinned,
+        &dev_ctx,
+        world.root_plan.writer_projection.clone(),
+    )
+    .unwrap();
+    let mut http_unpinned = DynamicMockHttp::new(|req: &HttpRequest| world.handle_http(req));
+    let mut client_unpinned = authed_mock_client(&mut http_unpinned, &clock);
+    let err = verify_and_pin_purged_online_document(
+        &mut db_unpinned,
+        &mut client_unpinned,
+        &purge_target,
+        &ctx,
+        &mut None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, SeedError::Sync(SyncError::MissingPurgeProof)),
+        "expected MissingPurgeProof for unpinned purge signer, got {err:?}"
+    );
+    assert!(
+        get_document_purge_checkpoint(&mut db_unpinned, "doc-dev2")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(*world.chain_fetches.borrow(), 0);
+
+    // 2. Pinned root identity warms Device 2 directly inside purge verification.
+    let dir_cold = TempTestDir::new("seed-resilience-purge-cold");
+    let mut db_cold = open_chacha_db(&dir_cold, "cold.db", 23);
+    pin_fixture_root_identity(&mut db_cold, &world.fx);
+    let _ = VerifiedWriterProjection::accept(
+        &mut db_cold,
+        &dev_ctx,
+        world.root_plan.writer_projection.clone(),
+    )
+    .unwrap();
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| world.handle_http(req));
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut warmed_cold = None;
+    verify_and_pin_purged_online_document(
+        &mut db_cold,
+        &mut client,
+        &purge_target,
+        &ctx,
+        &mut warmed_cold,
+    )
+    .unwrap();
+    assert!(
+        get_document_purge_checkpoint(&mut db_cold, "doc-dev2")
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(*world.chain_fetches.borrow(), 1);
+}
+
+#[test]
+fn held_container_and_purge_reuse_cached_warmed_device_chain() {
+    let mut rng = TestRng(48);
+    let world = WarmingTestWorld::new(&mut rng);
+    let parts = TestCtxParts::new(&world.dev_actor, WriterKeyMap::new());
+    let ctx = parts.ctx(&world.dev_actor);
+    let clock = FixedClock(100_000);
+    let dir_ok = TempTestDir::new("seed-resilience-purge-cache");
+    let mut db_ok = open_chacha_db(&dir_ok, "ok.db", 22);
+    pin_fixture_root_identity(&mut db_ok, &world.fx);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| world.handle_http(req));
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut held = HeldProjectionCitations::default();
+    let mut warmed = None;
+    let mut held_map = BTreeMap::from([(
+        "ctr-root".to_owned(),
+        world.root_plan.writer_projection.clone(),
+    )]);
+
+    // Repeated held-folder document reads and a Device-2 purge share ONE chain fetch.
+    for _ in 0..4 {
+        let _ = current_container_projection(
+            &mut db_ok,
+            &mut client,
+            &mut held,
+            &mut held_map,
+            "ctr-root",
+            &ctx,
+            &mut warmed,
+        )
+        .unwrap();
+    }
+    verify_and_pin_purged_online_document(
+        &mut db_ok,
+        &mut client,
+        &PurgedSeedDocTarget {
+            document_id: "doc-dev2",
+            organization_id: "org-1",
+            folder: &world.root_plan.writer_projection,
+            now_iso: NOW,
+        },
+        &ctx,
+        &mut warmed,
+    )
+    .unwrap();
+    assert!(
+        get_document_purge_checkpoint(&mut db_ok, "doc-dev2")
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(*world.chain_fetches.borrow(), 1);
 }

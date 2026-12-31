@@ -81,7 +81,7 @@ pub(crate) use self::crawl::containers::container_roles::{
 };
 #[cfg(test)]
 pub(crate) use self::crawl::refused_folder::explain_refused_folder;
-pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim;
+pub(crate) use self::deletions::purge_claim::fetch_and_commit_claim_warming;
 pub(crate) use self::deletions::purge_types::FetchPurgeClaimContext;
 pub use self::documents::record_writer::{
     RecordWriter, RecordWriterScope, derive_record_peer_id, resolve_record_writer_for_signer,

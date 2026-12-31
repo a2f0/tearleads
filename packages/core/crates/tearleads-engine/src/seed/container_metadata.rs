@@ -293,8 +293,9 @@ where
                             lane,
                             pid,
                             ancestor_rekeys_required,
-                            &eff_ctx,
+                            mutation_ctx,
                             known_keks,
+                            &mut warmed,
                         )?;
                     }
                     Seed409Class::StaleState { .. } | Seed409Class::Propagate => {

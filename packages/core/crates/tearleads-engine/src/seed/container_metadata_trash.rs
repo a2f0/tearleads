@@ -55,6 +55,7 @@ pub(super) fn ensure_system_container_online<
             &mut input.container_projections,
             existing_id,
             &input.mutation_ctx,
+            &mut None,
         )?;
         ensure_container_metadata_committed(
             lane,
@@ -66,12 +67,10 @@ pub(super) fn ensure_system_container_online<
         )?;
         return Ok(existing_id.clone());
     }
-    if let Some(latest_root) = input.container_projections.get(input.root_id) {
-        input.root_projection = latest_root.clone();
-    }
+    let mut root_proj = input.latest_root_projection_mut().clone();
     let outcome = create_or_fetch_named_container(
         lane,
-        &mut input.root_projection,
+        &mut root_proj,
         &NamedContainerTarget {
             container_id: spec.deterministic_id,
             system_slot: Some(spec.system_slot),
@@ -80,9 +79,7 @@ pub(super) fn ensure_system_container_online<
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
-    let _ = input
-        .container_projections
-        .insert(input.root_id.to_owned(), input.root_projection.clone());
+    input.record_container_projection(input.root_id, root_proj);
     let proj = match outcome {
         NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
         NamedContainerOutcome::MovedElsewhere(_) => {

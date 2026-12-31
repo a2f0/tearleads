@@ -88,6 +88,7 @@ where
             scope.parent_id,
             grants.group_policies_by_name,
             ctx.exec.input,
+            &mut ctx.exec.warmed_signers,
             report,
         )?
         else {
@@ -350,6 +351,7 @@ fn ensure_online_folder<S, H, K, C, R>(
     parent_id: &str,
     group_policies_by_name: &StringMap<GroupPrincipalPolicyRef>,
     input: &mut SeedContinuityOnlineInput<'_>,
+    warmed_signers: &mut Option<crate::sync::WriterKeyMap>,
     report: &mut SeedContinuityOnlineReport,
 ) -> Result<Option<(String, Value)>, SeedError>
 where
@@ -385,6 +387,7 @@ where
             &mut input.container_projections,
             &folder_id,
             &effective_ctx,
+            warmed_signers,
         )?;
         let display_name = if let Some(name) = existing.display_name.as_deref() {
             name.to_owned()
@@ -428,12 +431,7 @@ where
         &effective_ctx,
         &mut input.known_keks,
     )?;
-    let _ = input
-        .container_projections
-        .insert(parent_id.to_owned(), parent_proj.clone());
-    if parent_id == input.root_id {
-        input.root_projection = parent_proj;
-    }
+    input.record_container_projection(parent_id, parent_proj);
     let proj = match outcome {
         NamedContainerOutcome::Created(p) => {
             report.folders_created += 1;

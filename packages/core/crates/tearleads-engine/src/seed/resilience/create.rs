@@ -14,16 +14,20 @@ use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_write::{
     DocumentCreateAck, DocumentCreatePlanExpectation, create_document_on_server,
 };
+use crate::sync::error::HttpStatusError;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     ContainerMutationContext, ContainerProjectionWire, projection_for_wrapping,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::{SyncError, confirm_signed_container, parse_signed_container_state};
+use crate::sync::{
+    SyncError, WriterKeyMap, confirm_signed_container, parse_signed_container_state,
+};
 
 use super::{
     MAX_SEED_CREATE_STALE_RETRIES, Seed409Class, classify_seed_create_409,
-    fetch_container_projection_warming, warm_projection_signers, with_warmed_signers,
+    fetch_container_projection_warming, fetch_container_projection_warming_into,
+    warm_projection_signers, with_warmed_signers,
 };
 use crate::seed::SeedError;
 use crate::seed::document_builder::{
@@ -89,21 +93,38 @@ pub(in crate::seed) fn adopt_taken_system_slot<
     system_slot: &str,
     ctx: &ContainerMutationContext<'_>,
 ) -> Result<(String, Value), SeedError> {
-    let _ = crawl_container_parent_lane(
+    let outcome = crawl_container_parent_lane(
         storage,
         client,
         Some(parent_id),
         "seed-system-slot-adopt",
         ctx.now_iso,
     )?;
-    let mut adopted_id = None;
-    for child in list_child_containers(storage, parent_id)? {
-        let confirmed_match = child.system_slot.as_deref() == Some(system_slot);
-        let claimed_match = !confirmed_match
-            && find_container_role_claim(storage, &child.id)?.as_deref() == Some(system_slot);
-        if confirmed_match || claimed_match {
-            adopted_id = Some(child.id);
-            break;
+    if let Some(failure) = outcome.lane_failure {
+        return Err(SeedError::Sync(SyncError::HttpStatus(Box::new(
+            HttpStatusError {
+                status: failure.status,
+                code: failure.code,
+                message: format!(
+                    "failed to crawl child containers of {parent_id} during systemSlotTaken adoption (HTTP {}): {}",
+                    failure.status, failure.error
+                ),
+                retry_after_ms: None,
+                body: None,
+            },
+        ))));
+    }
+    let children = list_child_containers(storage, parent_id)?;
+    let mut adopted_id = children
+        .iter()
+        .find(|child| child.system_slot.as_deref() == Some(system_slot))
+        .map(|child| child.id.clone());
+    if adopted_id.is_none() {
+        for child in &children {
+            if find_container_role_claim(storage, &child.id)?.as_deref() == Some(system_slot) {
+                adopted_id = Some(child.id.clone());
+                break;
+            }
         }
     }
     let adopted_id = adopted_id.ok_or_else(|| {
@@ -156,19 +177,19 @@ pub(in crate::seed) fn refresh_container_projection_after_stale<
     repair_ancestors: bool,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+    warmed_slot: &mut Option<WriterKeyMap>,
 ) -> Result<Value, SeedError> {
-    let mut refreshed = fetch_container_projection_warming(
+    let mut refreshed = fetch_container_projection_warming_into(
         lane.storage,
         lane.client,
         lane.held_citations,
         container_id,
         ctx,
+        warmed_slot,
     )?
     .into_value();
     if repair_ancestors {
-        let mut warmed = None;
-        warm_projection_signers(lane.storage, lane.client, &refreshed, ctx, &mut warmed)?;
-        let warmed_ctx = with_warmed_signers(ctx, warmed.as_ref());
+        let warmed_ctx = with_warmed_signers(ctx, warmed_slot.as_ref());
         if let Some(repaired) = projection_for_wrapping(
             lane,
             ContainerProjectionWire::from_wire(&refreshed),
@@ -181,7 +202,7 @@ pub(in crate::seed) fn refresh_container_projection_after_stale<
     Ok(refreshed)
 }
 
-/// Builds a signed `POST /documents` plan for `built` in `container_proj`,
+/// Builds a signed `POST /documents` plan for `target` in `container_proj`,
 /// repairing stale folder KEKs on the path via [`projection_for_wrapping`] if
 /// [`build_seeded_document_create_plan`] reports [`SyncError::ContainerKekRepairRequired`].
 pub(in crate::seed) fn build_create_plan_with_kek_repair<
@@ -193,26 +214,24 @@ pub(in crate::seed) fn build_create_plan_with_kek_repair<
 >(
     lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     container_proj: &mut Value,
-    document_id: &str,
-    built: &BuiltSeedDocument,
+    target: &SeededDocCreateTarget<'_>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
-    timestamp_iso: &str,
+    warmed_slot: &mut Option<WriterKeyMap>,
 ) -> Result<SeededDocumentCreatePlan, SeedError> {
     match build_seeded_document_create_plan(
         lane.crypto,
         lane.rng,
         container_proj,
-        document_id,
-        built,
+        target.document_id,
+        target.built,
         ctx.author,
-        timestamp_iso,
+        target.timestamp_iso,
     ) {
         Ok(plan) => Ok(plan),
         Err(SeedError::Sync(SyncError::ContainerKekRepairRequired { .. })) => {
-            let mut warmed = None;
-            warm_projection_signers(lane.storage, lane.client, container_proj, ctx, &mut warmed)?;
-            let warmed_ctx = with_warmed_signers(ctx, warmed.as_ref());
+            warm_projection_signers(lane.storage, lane.client, container_proj, ctx, warmed_slot)?;
+            let warmed_ctx = with_warmed_signers(ctx, warmed_slot.as_ref());
             if let Some(repaired) = projection_for_wrapping(
                 lane,
                 ContainerProjectionWire::from_wire(container_proj),
@@ -224,10 +243,10 @@ pub(in crate::seed) fn build_create_plan_with_kek_repair<
                     lane.crypto,
                     lane.rng,
                     container_proj,
-                    document_id,
-                    built,
+                    target.document_id,
+                    target.built,
                     ctx.author,
-                    timestamp_iso,
+                    target.timestamp_iso,
                 );
             }
             let cid = projection_leaf_container_id(container_proj)
@@ -257,16 +276,16 @@ pub(in crate::seed) fn create_seeded_document_with_recovery<
     target: &SeededDocCreateTarget<'_>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+    warmed_slot: &mut Option<WriterKeyMap>,
 ) -> Result<SeededDocCreateOutcome, SeedError> {
     for attempt in 0..=MAX_SEED_CREATE_STALE_RETRIES {
         let plan = build_create_plan_with_kek_repair(
             lane,
             &mut container_proj,
-            target.document_id,
-            target.built,
+            target,
             ctx,
             known_keks,
-            target.timestamp_iso,
+            warmed_slot,
         )?;
         match create_document_on_server(
             lane.storage,
@@ -300,6 +319,7 @@ pub(in crate::seed) fn create_seeded_document_with_recovery<
                             ancestor_rekeys_required,
                             ctx,
                             known_keks,
+                            warmed_slot,
                         )?;
                     }
                     Seed409Class::StaleState { .. } | Seed409Class::Propagate => {
