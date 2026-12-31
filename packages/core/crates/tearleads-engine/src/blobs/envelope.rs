@@ -8,7 +8,8 @@ use tearleads_core::canonical::{CanonicalJson, CanonicalNumber, CanonicalObject}
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 pub use super::stream::{
-    chunk_additional_data, decrypt_blob_range, derive_chunk_iv, encrypt_blob_bytes,
+    BlobDecryptContext, chunk_additional_data, decrypt_blob_range, derive_chunk_iv,
+    encrypt_blob_bytes,
 };
 use super::{BlobByteSource, BlobError};
 

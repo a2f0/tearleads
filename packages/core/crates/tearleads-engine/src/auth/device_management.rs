@@ -16,7 +16,8 @@ use super::device_enrollment::{
     fetch_optional_verified_device_chain,
 };
 pub use super::device_field_update::{
-    DeviceFieldUpdate, UpdateUserDeviceFieldOutcome, update_user_device_field,
+    DeviceFieldUpdate, UpdateUserDeviceFieldInput, UpdateUserDeviceFieldOutcome,
+    update_user_device_field,
 };
 use super::device_keys::{DeviceStateSigner, GeneratedDeviceKeys, UserDeviceDescriptor};
 use super::device_list_read::{DeviceListRead, DeviceListReadStep};

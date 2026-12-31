@@ -11,7 +11,7 @@ use tearleads_client::backup::header::{
 use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, BackupTable};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
-use crate::backup::codec::encode_backup_archive;
+use crate::backup::codec::{BackupEncodeInput, encode_backup_archive};
 use crate::backup::decoder::{decode_backup_archive, inspect_backup_manifest};
 use crate::backup::validation::validate_backup_schema;
 use crate::backup::{
@@ -230,14 +230,16 @@ fn archive_of_every_chunk_type() -> Vec<u8> {
     let (_, archive) = encode_backup_archive(
         &PureRustBulkCrypto,
         &mut TestRng(1),
-        &[notes_table()],
-        &[index],
+        BackupEncodeInput {
+            tables: &[notes_table()],
+            indexes: &[index],
+            missing_blob_storage_keys: &[],
+            source: &source,
+            created_at: "2026-06-15T10:00:00.000Z",
+            password: None,
+            kdf_iterations: None,
+        },
         &[blob],
-        &[],
-        source,
-        "2026-06-15T10:00:00.000Z",
-        None,
-        None,
     )
     .unwrap();
     archive

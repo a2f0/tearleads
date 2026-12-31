@@ -10,7 +10,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
 
-use crate::backup::codec::encode_backup_archive;
+use crate::backup::codec::{BackupEncodeInput, encode_backup_archive};
 use crate::backup::decoder::{
     decode_backup_archive_from_source, inspect_backup_manifest_from_source,
 };
@@ -395,8 +395,19 @@ fn build_rollback_test_archive() -> Vec<u8> {
     let (_, archive) = encode_backup_archive(
         &PureRustBulkCrypto,
         &mut TestRng(13),
-        &[table],
-        &[],
+        BackupEncodeInput {
+            tables: &[table],
+            indexes: &[],
+            missing_blob_storage_keys: &[],
+            source: &BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+            created_at: "2026-06-15T10:00:00.000Z",
+            password: None,
+            kdf_iterations: None,
+        },
         &[
             BackupArchiveBlob {
                 storage_key: "att/existing".to_owned(),
@@ -407,15 +418,6 @@ fn build_rollback_test_archive() -> Vec<u8> {
                 bytes: b"must-be-rolled-back".to_vec(),
             },
         ],
-        &[],
-        BackupSourceMetadata {
-            database_id: None,
-            signing_fingerprint: None,
-            user_agent: None,
-        },
-        "2026-06-15T10:00:00.000Z",
-        None,
-        None,
     )
     .unwrap();
     archive

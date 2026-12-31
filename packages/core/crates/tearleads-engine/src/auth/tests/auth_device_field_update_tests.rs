@@ -14,8 +14,8 @@ use crate::auth::device_enrollment::{
 };
 use crate::auth::device_keys::{DeviceStateSigner, UserDeviceDescriptor, UserDevicePlatform};
 use crate::auth::device_management::{
-    DeviceFieldUpdate, DeviceMutationActor, UserDeviceSummary, list_user_devices,
-    rotate_user_device_key_epoch, update_user_device_field,
+    DeviceFieldUpdate, DeviceMutationActor, UpdateUserDeviceFieldInput, UserDeviceSummary,
+    list_user_devices, rotate_user_device_key_epoch, update_user_device_field,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::{SessionContext, SyncHttpClient};
@@ -136,7 +136,7 @@ fn update(
     root: &RootKeyMaterial,
     install: &Install,
     target: &str,
-    field: DeviceFieldUpdate,
+    field: &DeviceFieldUpdate,
 ) -> Result<(u32, DeviceFieldUpdate), SyncError> {
     let clock = FixedClock(1_765_000_000_000);
     update_user_device_field(
@@ -144,13 +144,15 @@ fn update(
         &mut client(http, &clock),
         &PureRustBulkCrypto,
         rng,
-        USER_ID,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        install.actor(),
-        target,
-        field,
-        NOW,
+        UpdateUserDeviceFieldInput {
+            user_id: USER_ID,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: install.actor(),
+            target_device_id: target,
+            update: field,
+            now_iso: NOW,
+        },
     )
     .map(|outcome| (outcome.version, outcome.update))
 }
@@ -192,7 +194,7 @@ fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
         &root,
         &install,
         &install.device_id,
-        DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
+        &DeviceFieldUpdate::Descriptor(Some(UserDeviceDescriptor {
             platform: UserDevicePlatform::Ios,
             os: Some("  iPadOS 19 ".to_owned()),
         })),
@@ -218,7 +220,7 @@ fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
         &root,
         &install,
         &install.device_id,
-        platform_only,
+        &platform_only,
     )
     .unwrap();
     assert_eq!(
@@ -236,7 +238,7 @@ fn a_descriptor_update_seals_under_the_current_epoch_and_keeps_the_label() {
         &root,
         &install,
         &install.device_id,
-        cleared,
+        &cleared,
     )
     .unwrap();
     assert_eq!(version, 5);
@@ -267,7 +269,7 @@ fn a_descriptor_update_refuses_before_committing() {
             &root,
             &install,
             &install.device_id,
-            unsealable
+            &unsealable
         ),
         Err(SyncError::Protocol(_))
     ));
@@ -279,7 +281,7 @@ fn a_descriptor_update_refuses_before_committing() {
         &root,
         &install,
         "33333333-3333-4333-8333-333333333333",
-        stranger,
+        &stranger,
     )
     .unwrap_err();
     assert!(
@@ -417,13 +419,15 @@ fn the_root_key_does_not_sign_past_a_removal_that_is_stored() {
             &mut client(&mut http, &clock),
             &PureRustBulkCrypto,
             &mut rng,
-            USER_ID,
-            &root.signing_public_key,
-            &root.recovery_public_key,
-            DeviceMutationActor::Root(&root),
-            &install.device_id,
-            DeviceFieldUpdate::Label(Some(label.to_owned())),
-            NOW,
+            UpdateUserDeviceFieldInput {
+                user_id: USER_ID,
+                root_signing_public_key: &root.signing_public_key,
+                root_recovery_public_key: &root.recovery_public_key,
+                actor: DeviceMutationActor::Root(&root),
+                target_device_id: &install.device_id,
+                update: &DeviceFieldUpdate::Label(Some(label.to_owned())),
+                now_iso: NOW,
+            },
         );
         assert_eq!(http.put_count, puts + usize::from(!is_removed));
         if is_removed {

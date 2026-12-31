@@ -232,23 +232,35 @@ pub(crate) struct ShownPlaces {
     pub(crate) folders: Vec<String>,
 }
 
-/// Links a document to `links` until the server has taken the move over, first to
-/// `primary_container_id` if that shows it.
+/// Inputs for [`write_relink_projections`].
+pub(crate) struct RelinkProjectionInput<'a> {
+    pub(crate) local_id: &'a str,
+    pub(crate) server_doc_id: Option<&'a str>,
+    pub(crate) primary_container_id: &'a str,
+    pub(crate) expected_org: Option<&'a str>,
+    pub(crate) links: &'a StringSet,
+    pub(crate) chosen: &'a StringSet,
+}
+
+/// Links a document to `input.links` until the server has taken the move over, first to
+/// `input.primary_container_id` if that shows it.
 ///
-/// What a listing said before does not hide it in the folders of `chosen`, which the user
+/// What a listing said before does not hide it in the folders of `input.chosen`, which the user
 /// has chosen now, but is still to be answered if the server refuses the move. In others
 /// it stays hidden, and the user is not taken to agree with their readers.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
     tx: &mut S,
-    local_id: &str,
-    server_doc_id: Option<&str>,
-    primary_container_id: &str,
-    expected_org: Option<&str>,
-    links: &StringSet,
-    chosen: &StringSet,
+    input: &RelinkProjectionInput<'_>,
     now_iso: &str,
 ) -> Result<ShownPlaces, RepoError> {
+    let RelinkProjectionInput {
+        local_id,
+        server_doc_id,
+        primary_container_id,
+        expected_org,
+        links,
+        chosen,
+    } = *input;
     let holds = match server_doc_id {
         Some(doc_id) => list_tombstone_holds_of_document(tx, doc_id)?,
         None => Vec::new(),
