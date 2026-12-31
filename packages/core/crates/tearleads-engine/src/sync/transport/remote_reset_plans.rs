@@ -16,7 +16,7 @@ use crate::sync::SyncError;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::transport::remote_reset_scope::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, PurgeReplacementIdMaps, RemoteResetInput,
-    RemoteResetReplacement, RemoteSyncStateSnapshot, ResetDocumentRow,
+    RemoteResetReplacement, ResetDocumentRow, ResetExecutionContext,
     SELF_CONTACT_DOCUMENT_ID_PREFIX, col_i64, col_text,
 };
 
@@ -319,17 +319,12 @@ pub(in crate::sync) fn build_purge_replacement_id_maps(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn queue_republish_work<S, R>(
     tx: &mut S,
     rng: &mut R,
     input: &RemoteResetInput,
-    snapshot: &RemoteSyncStateSnapshot,
     plans: &ResetPlans,
-    replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&StringSet>,
-    effective_doc_targets: Option<&StringMap<String>>,
-    now_iso: &str,
+    ctx: &ResetExecutionContext<'_>,
 ) -> Result<usize, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -339,19 +334,11 @@ where
         tx,
         rng,
         plans,
-        replacement_ids,
-        effective_doc_targets,
-        now_iso,
+        ctx.replacement_ids,
+        ctx.doc_targets,
+        ctx.now_iso,
     )?;
-    let queued = queue_container_create_intents(
-        tx,
-        rng,
-        input,
-        snapshot,
-        replacement_ids,
-        existing_container_ids,
-        now_iso,
-    )?;
+    let queued = queue_container_create_intents(tx, rng, input, ctx)?;
     keep_places_of_all_unsent_work(tx)?;
     Ok(queued)
 }
@@ -448,21 +435,22 @@ fn queue_container_create_intents<S, R>(
     tx: &mut S,
     rng: &mut R,
     input: &RemoteResetInput,
-    snapshot: &RemoteSyncStateSnapshot,
-    replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&StringSet>,
-    now_iso: &str,
+    ctx: &ResetExecutionContext<'_>,
 ) -> Result<usize, SyncError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
     let mut queued_creates = 0_usize;
-    for row in &snapshot.container_rows {
-        let id = replacement_ids
+    for row in &ctx.snapshot.container_rows {
+        let id = ctx
+            .replacement_ids
             .and_then(|m| m.container_ids.get(&row.id))
             .map_or(row.id.as_str(), String::as_str);
-        if existing_container_ids.is_some_and(|set| set.contains(id)) {
+        if ctx
+            .existing_container_ids
+            .is_some_and(|set| set.contains(id))
+        {
             continue;
         }
         let parent_id = match row.parent_id.as_deref() {
@@ -471,7 +459,7 @@ where
                 .as_ref()
                 .map(|r| r.root_container_id.as_str()),
             Some(pid) => Some(
-                replacement_ids
+                ctx.replacement_ids
                     .and_then(|m| m.container_ids.get(pid))
                     .map_or(pid, String::as_str),
             ),
@@ -490,8 +478,8 @@ where
                 SqlValue::Text(intent_id),
                 SqlValue::Text(id.to_owned()),
                 SqlValue::Text(target_parent_id.to_owned()),
-                SqlValue::Text(now_iso.to_owned()),
-                SqlValue::Text(now_iso.to_owned()),
+                SqlValue::Text(ctx.now_iso.to_owned()),
+                SqlValue::Text(ctx.now_iso.to_owned()),
             ],
         })?;
         queued_creates += 1;

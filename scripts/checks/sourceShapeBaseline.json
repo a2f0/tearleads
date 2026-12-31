@@ -292,7 +292,7 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/step_key_logs.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/transport/manifest_epoch.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/transport/primitives.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/trust/auth.rs": 3,
+    "packages/core/crates/tearleads-engine/src/sync/trust/auth.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/trust/device_chain.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/trust/device_chain_step.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/trust/device_chain_warmup.rs": 2,
@@ -304,13 +304,13 @@
     "packages/core/crates/tearleads-engine/src/sync/trust/people_with_newer_keys.rs": 12,
     "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_fetch.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_resume.rs": 8,
+    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_resume.rs": 4,
     "packages/core/crates/tearleads-engine/src/sync/trust/recipient_checkpoints.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/trust/root_founders.rs": 11,
     "packages/core/crates/tearleads-engine/src/sync/trust/served_organization.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/trust/session_root_proof.rs": 9,
+    "packages/core/crates/tearleads-engine/src/sync/trust/session_root_proof.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/trust/transparency/transparency_gate.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/trust/user_identity_step.rs": 3,
+    "packages/core/crates/tearleads-engine/src/sync/trust/user_identity_step.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/trust/vouched_users.rs": 5
   },
   "suppressions": {
@@ -792,27 +792,6 @@
       "rustTooManyArguments": 5
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/step_machine_repair_fixture_levels.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/transport/coordinator_types.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/sync/transport/false_deletions.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/transport/remote_reset.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/transport/remote_reset_plans.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/trust/device_chain_warmup.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_resume.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/trust/session_root.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_carried_rekeys_tests.rs": {

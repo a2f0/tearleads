@@ -27,7 +27,6 @@ use tearleads_core::keying::KeyingVerificationCode;
 use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::{DocSyncPhase, DocumentSyncStepMachine};
 use crate::sync::steps::doc::step_doc_purge::RecoverDocumentPurgeStep;
@@ -37,8 +36,9 @@ use crate::sync::steps::step_http::{
 };
 use crate::sync::transport::coordinator::SyncEngine;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
-use crate::sync::transport::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
-use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::transport::coordinator_types::{
+    DocumentSyncTarget, SyncEngineDeps, SyncLaneExecutor, SyncLanePorts,
+};
 use crate::sync::trust::root_founders::{Founder, NEEDS_TWO_FACTORS};
 use crate::sync::trust::served_organization::{
     FALSE_ORGANIZATION_ACCEPTED, ORGANIZATION_UNDECIDED,
@@ -88,11 +88,7 @@ impl DoubtfulDeletionState {
 /// Runs one blocking contradicted-deletion check across `target.organizations`.
 pub(in crate::sync) fn run_doubtful_check<S, H, C, K, R>(
     exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     target: DoubtfulCheckTarget<'_>,
 ) -> Result<(), SyncError>
 where
@@ -107,11 +103,11 @@ where
             .with_doubtful_deletion_orgs(target.organizations);
     run_step_machine_blocking(
         exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held_citations,
+        ports.storage,
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.held_citations,
         target.now_iso,
         |deps, incoming| machine.step(deps, incoming),
     )
@@ -162,16 +158,12 @@ impl SyncEngine {
 
     /// Executes a document or metadata-document lane, filtering contradicted
     /// deletion checks to unblocked organizations so paused orgs are never queried.
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::sync) fn run_document_or_doubtful<S, H, W, B, C, K, R, E>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
         executor: &mut E,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
+        target: DocumentSyncTarget<'_>,
         check_doc_keys_pause: bool,
-        now_iso: &str,
     ) -> Result<bool, SyncError>
     where
         S: StoragePort + ?Sized,
@@ -183,6 +175,12 @@ impl SyncEngine {
         R: RngPort + ?Sized,
         E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
     {
+        let DocumentSyncTarget {
+            app_kind,
+            local_id,
+            document_id,
+            now_iso,
+        } = target;
         if get_document_purge_checkpoint(deps.storage, document_id)?.is_some() {
             let orgs = doubtful_deletion_organizations(deps.storage, document_id)?;
             if !orgs.is_empty() {
@@ -197,11 +195,13 @@ impl SyncEngine {
                 let had_paused = unblocked.len() < orgs.len();
                 let mut client = self.http_client(deps.http, deps.clock)?;
                 executor.check_doubtful_deletions(
-                    deps.storage,
-                    &mut client,
-                    deps.crypto,
-                    deps.rng,
-                    self.held_citations_mut(),
+                    SyncLanePorts {
+                        storage: deps.storage,
+                        client: &mut client,
+                        crypto: deps.crypto,
+                        rng: deps.rng,
+                        held_citations: self.held_citations_mut(),
+                    },
                     DoubtfulCheckTarget {
                         app_kind,
                         local_id,
@@ -235,15 +235,14 @@ impl SyncEngine {
         }
         let mut client = self.http_client(deps.http, deps.clock)?;
         executor.sync_document(
-            deps.storage,
-            &mut client,
-            deps.crypto,
-            deps.rng,
-            self.held_citations_mut(),
-            app_kind,
-            local_id,
-            document_id,
-            now_iso,
+            SyncLanePorts {
+                storage: deps.storage,
+                client: &mut client,
+                crypto: deps.crypto,
+                rng: deps.rng,
+                held_citations: self.held_citations_mut(),
+            },
+            target,
         )?;
         Ok(true)
     }

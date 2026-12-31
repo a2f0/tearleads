@@ -2,7 +2,7 @@
 //! `POST /auth/logout`) and verified immutable user-identity pinning
 //! (`GET /auth/user-identity/{userId}` -> `trusted_user_identity_pins`).
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
 use tearleads_core::hash::sha256_bytes;
@@ -154,15 +154,18 @@ where
     )?;
 
     let verify_body = build_auth_verify_body(fingerprint, signature, options);
-    let resp = client.post_json("/auth/verify", Some(&verify_body), false)?;
+    let resp_val = client.post_json("/auth/verify", Some(&verify_body), false)?;
+    let resp = resp_val
+        .as_object()
+        .ok_or_else(|| SyncError::protocol("POST /auth/verify response must be an object"))?;
     let authenticated = resp.get("authenticated").and_then(Value::as_bool);
     if authenticated != Some(true) {
         return Err(SyncError::protocol(
             "POST /auth/verify did not return authenticated: true",
         ));
     }
-    let token = req_non_empty_str(&resp, "token")?;
-    let user_id = req_non_empty_str(&resp, "userId")?;
+    let token = req_non_empty_str(resp, "token")?;
+    let user_id = req_non_empty_str(resp, "userId")?;
     if let Some(requested_uid) = options.user_id
         && user_id != requested_uid
     {
@@ -172,7 +175,7 @@ where
             user_id,
         ));
     }
-    let ws_ticket = opt_non_empty_str(&resp, "wsTicket");
+    let ws_ticket = opt_non_empty_str(resp, "wsTicket");
     let previous_token = client.session().map(|s| s.token.clone());
     let now = client.now_ms();
     let session = SessionContext {
@@ -206,10 +209,10 @@ where
 
     Ok(AuthenticatedSession {
         session,
-        organization_id: opt_non_empty_str(&resp, "organizationId"),
-        root_container_id: opt_non_empty_str(&resp, "rootContainerId"),
+        organization_id: opt_non_empty_str(resp, "organizationId"),
+        root_container_id: opt_non_empty_str(resp, "rootContainerId"),
         is_root: resp.get("isRoot").and_then(Value::as_bool).unwrap_or(false),
-        two_factor_device_token: opt_non_empty_str(&resp, "twoFactorDeviceToken"),
+        two_factor_device_token: opt_non_empty_str(resp, "twoFactorDeviceToken"),
         user_device_head_version,
         user_device_head_state_hash,
     })
@@ -408,13 +411,13 @@ pub fn verify_expected_identity_fingerprints(
     Ok(())
 }
 
-pub(super) fn req_non_empty_str(val: &Value, key: &str) -> Result<String, SyncError> {
-    opt_non_empty_str(val, key)
+pub(super) fn req_non_empty_str(obj: &Map<String, Value>, key: &str) -> Result<String, SyncError> {
+    opt_non_empty_str(obj, key)
         .ok_or_else(|| SyncError::Protocol(format!("auth response missing string field {key}")))
 }
 
-fn opt_non_empty_str(val: &Value, key: &str) -> Option<String> {
-    val.get(key)
+fn opt_non_empty_str(obj: &Map<String, Value>, key: &str) -> Option<String> {
+    obj.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)

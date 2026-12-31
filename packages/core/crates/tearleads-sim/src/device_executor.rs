@@ -19,7 +19,9 @@ use tearleads_engine::sync::attachments::{
     hydrate_document_attachments, reconcile_removed_attachment_slots,
     upload_and_bind_document_attachment,
 };
-use tearleads_engine::sync::coordinator::SyncLaneExecutor;
+use tearleads_engine::sync::coordinator::{
+    AttachmentSyncTarget, DocumentSyncTarget, SyncLaneExecutor, SyncLanePorts,
+};
 use tearleads_engine::sync::document_pull::{
     ApplyPulledPageInput, judge_and_apply_pulled_document_page, pull_document_page,
     read_sendable_processed_cursor,
@@ -27,10 +29,12 @@ use tearleads_engine::sync::document_pull::{
 use tearleads_engine::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
-use tearleads_engine::sync::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
+use tearleads_engine::sync::document_sync_wire::{
+    DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
+};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::ids::DocumentId;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
+use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
 
@@ -70,7 +74,63 @@ pub struct SimLaneExecutor {
     pub observed_voided_ids: Vec<String>,
 }
 
+struct ResolvedDocSyncMaterial {
+    deks: RecoveredDocumentDeks,
+    current_dek: Zeroizing<[u8; 32]>,
+    manifest_hash: String,
+    target_hash: String,
+    auths: tearleads_core::canonical::StringMap<DocumentWriteAuthorizationEvidence>,
+}
+
 impl SimLaneExecutor {
+    fn resolve_doc_sync_material(
+        &self,
+        document_id: &str,
+    ) -> Result<ResolvedDocSyncMaterial, SyncError> {
+        let deks = self
+            .trust
+            .doc_deks
+            .get(document_id)
+            .cloned()
+            .ok_or_else(|| SyncError::Crypto(format!("missing DEK for {document_id}")))?;
+        let current_dek = deks
+            .by_epoch
+            .get(&1)
+            .cloned()
+            .ok_or_else(|| SyncError::Crypto("missing epoch-1 DEK".to_owned()))?;
+        let manifest_hash = self
+            .trust
+            .doc_manifest_hashes
+            .get(document_id)
+            .cloned()
+            .ok_or_else(|| SyncError::Crypto("missing doc manifest hash".to_owned()))?;
+        let target_hash = self
+            .trust
+            .doc_target_hashes
+            .get(document_id)
+            .cloned()
+            .ok_or_else(|| SyncError::Crypto("missing doc target hash".to_owned()))?;
+        let doc_auth = self
+            .trust
+            .doc_authorization_evidence(document_id)
+            .ok_or_else(|| SyncError::Crypto("missing doc auth evidence".to_owned()))?;
+        let mut auths = tearleads_core::canonical::StringMap::new();
+        auths.insert(
+            tearleads_engine::sync::document_pull::document_authorization_key(
+                &manifest_hash,
+                &target_hash,
+            ),
+            doc_auth,
+        );
+        Ok(ResolvedDocSyncMaterial {
+            deks,
+            current_dek,
+            manifest_hash,
+            target_hash,
+            auths,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn push_or_pull_document<S, H, K, C, R>(
         &mut self,
@@ -171,47 +231,34 @@ where
 {
     fn sync_document(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
+        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        let Some(deks) = self.trust.doc_deks.get(document_id).cloned() else {
-            return Err(SyncError::Crypto(format!("missing DEK for {document_id}")));
-        };
-        let Some(current_dek) = deks.by_epoch.get(&1).cloned() else {
-            return Err(SyncError::Crypto("missing epoch-1 DEK".to_owned()));
-        };
-        let Some(manifest_hash) = self.trust.doc_manifest_hashes.get(document_id).cloned() else {
-            return Err(SyncError::Crypto("missing doc manifest hash".to_owned()));
-        };
-        let Some(target_hash) = self.trust.doc_target_hashes.get(document_id).cloned() else {
-            return Err(SyncError::Crypto("missing doc target hash".to_owned()));
-        };
-        let Some(doc_auth) = self.trust.doc_authorization_evidence(document_id) else {
-            return Err(SyncError::Crypto("missing doc auth evidence".to_owned()));
-        };
-        let mut auths = tearleads_core::canonical::StringMap::new();
-        auths.insert(
-            tearleads_engine::sync::document_pull::document_authorization_key(
-                &manifest_hash,
-                &target_hash,
-            ),
-            doc_auth,
-        );
+        let ResolvedDocSyncMaterial {
+            deks,
+            current_dek,
+            manifest_hash,
+            target_hash,
+            auths,
+        } = self.resolve_doc_sync_material(target.document_id)?;
 
-        let recon_vv = reconstruct_document_from_storage(storage, app_kind, local_id, self.peer_id)
-            .map(|r| encode_version_vector(&r.doc))
-            .unwrap_or_default();
-        let cursor =
-            read_sendable_processed_cursor(storage, app_kind, local_id, document_id, &recon_vv)?;
+        let recon_vv = reconstruct_document_from_storage(
+            ports.storage,
+            target.app_kind,
+            target.local_id,
+            self.peer_id,
+        )
+        .map(|r| encode_version_vector(&r.doc))
+        .unwrap_or_default();
+        let cursor = read_sendable_processed_cursor(
+            ports.storage,
+            target.app_kind,
+            target.local_id,
+            target.document_id,
+            &recon_vv,
+        )?;
         let frontier = DocumentPullFrontier {
-            document_id: document_id.to_owned(),
+            document_id: target.document_id.to_owned(),
             content_key_epoch: 1,
             expected_link_set_manifest_hash: manifest_hash,
             expected_target_hash: target_hash,
@@ -222,15 +269,15 @@ where
             pull_cursor: None,
         };
         let Some(pulled) = (match self.push_or_pull_document(
-            storage,
-            client,
-            crypto,
-            rng,
-            app_kind,
-            local_id,
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            target.app_kind,
+            target.local_id,
             &frontier,
             &current_dek,
-            now_iso,
+            target.now_iso,
         ) {
             Ok(v) => v,
             Err(err) => {
@@ -242,20 +289,20 @@ where
         };
 
         let proj_meta = DocumentMaterializationInput {
-            local_id,
-            document_id: Some(document_id),
+            local_id: target.local_id,
+            document_id: Some(target.document_id),
             container_id: Some(&self.trust.container_id),
             organization_id: Some(&self.trust.organization_id),
             icon: None,
-            updated_at: now_iso,
+            updated_at: target.now_iso,
         };
         let applied = match judge_and_apply_pulled_document_page(
-            storage,
-            crypto,
+            ports.storage,
+            ports.crypto,
             &pulled,
             &ApplyPulledPageInput {
-                app_kind,
-                local_id,
+                app_kind: target.app_kind,
+                local_id: target.local_id,
                 organization_id: &self.trust.organization_id,
                 own_peer_id: self.peer_id,
                 deks: &deks,
@@ -266,7 +313,7 @@ where
                 rebuild_budget_bytes: None,
                 new_row_salt: None,
                 projection_metadata: Some(&proj_meta),
-                now_iso,
+                now_iso: target.now_iso,
             },
         ) {
             Ok(res) => res,
@@ -282,35 +329,35 @@ where
 
     fn sync_attachments(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
+        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         blob_store: &mut B,
-        crypto: &C,
-        rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        local_id: &str,
-        document_id: &str,
-        now_iso: &str,
+        target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        let Some(access) = self.trust.attachment_access_material(document_id) else {
+        let Some(access) = self.trust.attachment_access_material(target.document_id) else {
             return Err(SyncError::Crypto("missing attachment access".to_owned()));
         };
-        let Some(doc_auth) = self.trust.doc_authorization_evidence(document_id) else {
+        let Some(doc_auth) = self.trust.doc_authorization_evidence(target.document_id) else {
             return Err(SyncError::Crypto("missing doc auth".to_owned()));
         };
 
-        let pending_rows = list_pending_attachments(storage, local_id)?;
+        let pending_rows = list_pending_attachments(ports.storage, target.local_id)?;
         for pending in pending_rows {
             let outcome = match upload_and_bind_document_attachment(
-                AttachmentUploadPorts::new(storage, client, blob_store, crypto, rng),
+                AttachmentUploadPorts::new(
+                    ports.storage,
+                    ports.client,
+                    blob_store,
+                    ports.crypto,
+                    ports.rng,
+                ),
                 AttachmentUploadInput {
                     pending,
-                    document_id,
+                    document_id: target.document_id,
                     expected_binding_id: None,
                     initial_access: access.clone(),
                     signer: self.identity.attachment_signer(),
                     carried_document_sync: None,
-                    now_iso,
+                    now_iso: target.now_iso,
                 },
                 |_c| Ok(access.clone()),
                 |_c, _force| {
@@ -334,27 +381,27 @@ where
             }
         }
 
-        if let Some(states) = self.removed_slot_states.get_mut(document_id) {
+        if let Some(states) = self.removed_slot_states.get_mut(target.document_id) {
             let signer = self.identity.attachment_signer();
             let _rep = reconcile_removed_attachment_slots(
-                storage,
-                client,
-                rng,
+                ports.storage,
+                ports.client,
+                ports.rng,
                 DetachReconcileInput {
-                    document_id: DocumentId::new(document_id),
+                    document_id: DocumentId::new(target.document_id),
                     document_version_vector: "vv-sim",
                     processed_through_update_id: None,
                     signer: &signer,
                     initial_access: access.clone(),
-                    now_iso,
+                    now_iso: target.now_iso,
                 },
                 states,
                 |_c| Ok(access.clone()),
             )?;
         }
 
-        if let Some(slots) = self.attachment_intents.get(document_id) {
-            let projections = list_attachment_blob_projections(storage, local_id)?;
+        if let Some(slots) = self.attachment_intents.get(target.document_id) {
+            let projections = list_attachment_blob_projections(ports.storage, target.local_id)?;
             let held: tearleads_core::canonical::StringMap<(String, Option<String>)> = projections
                 .into_iter()
                 .map(|p| (p.slot_id, (p.storage_key, p.blob_id)))
@@ -365,13 +412,13 @@ where
                 self.trust.container_kek.clone(),
             );
             let _hydrated = hydrate_document_attachments(
-                storage,
-                client,
+                ports.storage,
+                ports.client,
                 blob_store,
-                crypto,
+                ports.crypto,
                 HydrateAttachmentsInput {
-                    local_id,
-                    document_id,
+                    local_id: target.local_id,
+                    document_id: target.document_id,
                     organization_id: &self.trust.organization_id,
                     slots,
                     held_slots: &held,
@@ -379,7 +426,7 @@ where
                     signer_public_keys: &self.trust.writer_public_keys,
                     container_keks_by_epoch_id: &keks,
                     rejected_served_bindings: &mut self.rejected_served_bindings,
-                    now_iso,
+                    now_iso: target.now_iso,
                 },
             )?;
         }

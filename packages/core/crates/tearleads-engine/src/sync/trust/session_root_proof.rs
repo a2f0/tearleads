@@ -10,7 +10,7 @@
 //! and non-superseded status against the active user's own root signing public
 //! key.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
@@ -104,7 +104,10 @@ pub fn verify_personal_root_proof(
     }
     let event: Value = serde_json::from_str(&proof.event_json).ok()?;
     let body: Value = serde_json::from_str(&proof.body_json).ok()?;
-    if !matches_personal_root_event(&event, proof, &root_fp) || !matches_personal_root_body(&body) {
+    let (event_obj, body_obj) = (event.as_object()?, body.as_object()?);
+    if !matches_personal_root_event(event_obj, proof, &root_fp)
+        || !matches_personal_root_body(body_obj)
+    {
         return None;
     }
     let ev_art = artifact_from_json(&event).ok()?;
@@ -128,7 +131,11 @@ pub fn verify_personal_root_proof(
     Some(proof.signer_user_id.clone())
 }
 
-fn matches_personal_root_event(event: &Value, proof: &PersonalRootProof, root_fp: &str) -> bool {
+fn matches_personal_root_event(
+    event: &Map<String, Value>,
+    proof: &PersonalRootProof,
+    root_fp: &str,
+) -> bool {
     let is_null_or_absent = |field: &str| event.get(field).is_none_or(Value::is_null);
     let Some(device_id) = event.get("signerDeviceId").and_then(Value::as_str) else {
         return false;
@@ -148,7 +155,7 @@ fn matches_personal_root_event(event: &Value, proof: &PersonalRootProof, root_fp
         && event.get("signerKeyFingerprint").and_then(Value::as_str) == Some(root_fp)
 }
 
-fn matches_personal_root_body(body: &Value) -> bool {
+fn matches_personal_root_body(body: &Map<String, Value>) -> bool {
     let is_null_or_absent = |field: &str| body.get(field).is_none_or(Value::is_null);
     body.get("eventType").and_then(Value::as_str) == Some("container.create")
         && is_null_or_absent("parentContainerId")
@@ -216,8 +223,8 @@ fn build_verified_personal_root_proof(
     organization_id: &str,
     container_id: &str,
     root_signing_public_key: &[u8],
-    event: &Value,
-    body: &Value,
+    event: &Map<String, Value>,
+    body: &Map<String, Value>,
     now_iso: &str,
 ) -> Result<Option<PersonalRootProof>, SyncError> {
     if !is_personal_root(organization_id, container_id)
@@ -257,8 +264,8 @@ pub(crate) fn record_personal_root_proof_from_event_and_body<S: StoragePort + ?S
     organization_id: &str,
     container_id: &str,
     root_signing_public_key: &[u8],
-    event: &Value,
-    body: &Value,
+    event: &Map<String, Value>,
+    body: &Map<String, Value>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
     if let Some(proof) = build_verified_personal_root_proof(
@@ -320,7 +327,10 @@ pub(crate) fn extract_personal_root_proof_from_projection<S: StoragePort + ?Size
     let Some(event_obj) = birth.get("event") else {
         return Ok(None);
     };
-    let (Some(event), Some(body)) = (event_obj.get("event"), event_obj.get("body")) else {
+    let (Some(event), Some(body)) = (
+        event_obj.get("event").and_then(Value::as_object),
+        event_obj.get("body").and_then(Value::as_object),
+    ) else {
         return Ok(None);
     };
     build_verified_personal_root_proof(organization_id, root_id, &pk, event, body, now_iso)
@@ -419,7 +429,10 @@ pub fn backfill_personal_root_proof_from_stored_manifests<S: StoragePort + ?Size
     let Some(event_obj) = birth.get("event") else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
-    let (Some(event), Some(body)) = (event_obj.get("event"), event_obj.get("body")) else {
+    let (Some(event), Some(body)) = (
+        event_obj.get("event").and_then(Value::as_object),
+        event_obj.get("body").and_then(Value::as_object),
+    ) else {
         return Ok(PersonalRootProofBackfill::BirthEventMissing);
     };
     let Some(proof) =

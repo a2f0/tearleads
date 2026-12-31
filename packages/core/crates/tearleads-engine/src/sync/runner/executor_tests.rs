@@ -37,7 +37,9 @@ use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::transport::coordinator::SyncLaneExecutor;
+use crate::sync::transport::coordinator::{
+    AttachmentSyncTarget, DocumentSyncTarget, SyncLaneExecutor, SyncLanePorts,
+};
 use crate::sync::transport::http::SyncHttpClient;
 
 struct UnusedHttp(VecDeque<HttpResponse>);
@@ -181,30 +183,38 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
         TestRng,
     >>::sync_document(
         &mut exec,
-        &mut storage,
-        &mut client,
-        &crypto,
-        &mut rng,
-        &mut held,
-        "note",
-        "local-1",
-        "doc-purged",
-        "2026-04-07T00:00:00.000Z",
+        SyncLanePorts {
+            storage: &mut storage,
+            client: &mut client,
+            crypto: &crypto,
+            rng: &mut rng,
+            held_citations: &mut held,
+        },
+        DocumentSyncTarget {
+            app_kind: "note",
+            local_id: "local-1",
+            document_id: "doc-purged",
+            now_iso: "2026-04-07T00:00:00.000Z",
+        },
     )
     .unwrap_err();
     assert!(doc_err.to_string().contains("terminally purged"));
 
     let att_err = exec
         .sync_attachments(
-            &mut storage,
-            &mut client,
+            SyncLanePorts {
+                storage: &mut storage,
+                client: &mut client,
+                crypto: &crypto,
+                rng: &mut rng,
+                held_citations: &mut held,
+            },
             &mut blobs,
-            &crypto,
-            &mut rng,
-            &mut held,
-            "local-1",
-            "doc-purged",
-            "2026-04-07T00:00:00.000Z",
+            AttachmentSyncTarget {
+                local_id: "local-1",
+                document_id: "doc-purged",
+                now_iso: "2026-04-07T00:00:00.000Z",
+            },
         )
         .unwrap_err();
     assert!(att_err.to_string().contains("terminally purged"));

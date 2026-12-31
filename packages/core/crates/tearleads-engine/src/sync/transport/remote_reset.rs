@@ -20,7 +20,8 @@ use crate::sync::transport::remote_reset_remap::{
 };
 use crate::sync::transport::remote_reset_scope::{
     CONTAINER_METADATA_APP_KIND, DOCUMENTS_APP_KIND, PurgeReplacementIdMaps,
-    RemoteSyncStateSnapshot, ResetContainerRow, load_remote_sync_state_snapshot,
+    RemoteSyncStateSnapshot, ResetContainerRow, ResetExecutionContext,
+    load_remote_sync_state_snapshot,
 };
 pub use crate::sync::transport::remote_reset_scope::{
     ClearRemoteSyncStateResult, RemoteResetInput, RemoteResetReplacement,
@@ -115,16 +116,15 @@ where
             .replacement
             .as_ref()
             .map_or(&input.organization_id, |r| &r.organization_id);
-        let merged_container_meta = reset_document_server_identity(
-            tx,
-            rng,
-            &snapshot,
-            target_org_id,
-            replacement_ids.as_ref(),
-            existing_container_ids.as_ref(),
-            merged_doc_targets.as_ref(),
+        let reset_ctx = ResetExecutionContext {
+            snapshot: &snapshot,
+            replacement_ids: replacement_ids.as_ref(),
+            existing_container_ids: existing_container_ids.as_ref(),
+            doc_targets: merged_doc_targets.as_ref(),
             now_iso,
-        )?;
+        };
+        let merged_container_meta =
+            reset_document_server_identity(tx, rng, target_org_id, &reset_ctx)?;
         reset_container_server_identity(
             tx,
             input,
@@ -148,17 +148,15 @@ where
             merged_doc_targets
         };
 
-        let queued_container_create_count = queue_republish_work(
-            tx,
-            rng,
-            input,
-            &snapshot,
-            &plans,
-            replacement_ids.as_ref(),
-            existing_container_ids.as_ref(),
-            effective_doc_targets.as_ref(),
+        let republish_ctx = ResetExecutionContext {
+            snapshot: &snapshot,
+            replacement_ids: replacement_ids.as_ref(),
+            existing_container_ids: existing_container_ids.as_ref(),
+            doc_targets: effective_doc_targets.as_ref(),
             now_iso,
-        )?;
+        };
+        let queued_container_create_count =
+            queue_republish_work(tx, rng, input, &plans, &republish_ctx)?;
 
         Ok(ClearRemoteSyncStateResult {
             cleared_container_create_intent_count: snapshot.cleared_container_create_intent_count,
@@ -177,25 +175,22 @@ where
 
 pub(in crate::sync) const RESET_DOC_COMMON_COLS: &str = r#""access_epoch" = 1, "access_state_hash" = NULL, "committed_version" = NULL, "content_key_bundle" = NULL, "document_id" = NULL, "document_kek_targets" = NULL, "document_manifest_bundle" = NULL, "last_commit_lsn" = NULL, "pull_continuation" = NULL, "sync_failure_code" = NULL, "sync_failure_message" = NULL, "sync_failure_attempted_at" = NULL, "create_target_container_ids" = NULL, "attachment_repair_requested_at" = NULL"#;
 
-#[allow(clippy::too_many_arguments)]
 fn reset_document_server_identity<S, R>(
     tx: &mut S,
     rng: &mut R,
-    snapshot: &RemoteSyncStateSnapshot,
     target_org_id: &str,
-    replacement_ids: Option<&PurgeReplacementIdMaps>,
-    existing_container_ids: Option<&StringSet>,
-    merged_doc_targets: Option<&StringMap<String>>,
-    now_iso: &str,
+    ctx: &ResetExecutionContext<'_>,
 ) -> Result<StringMap<MergedContainerMetadataProjection>, SyncError>
 where
     S: StoragePort + ?Sized,
     R: RngPort + ?Sized,
 {
     let mut by_kind: StringMap<Vec<String>> = StringMap::new();
-    for row in &snapshot.document_rows {
+    for row in &ctx.snapshot.document_rows {
         if row.app_kind == DOCUMENTS_APP_KIND
-            && merged_doc_targets.is_some_and(|m| m.contains_key(&row.local_id))
+            && ctx
+                .doc_targets
+                .is_some_and(|m| m.contains_key(&row.local_id))
         {
             continue;
         }
@@ -206,28 +201,28 @@ where
     let mut merged_meta = StringMap::new();
     for (app_kind, local_ids) in by_kind.into_sorted_vec() {
         if app_kind == CONTAINER_METADATA_APP_KIND
-            && let Some(rep_ids) = replacement_ids
+            && let Some(rep_ids) = ctx.replacement_ids
         {
             merged_meta = reset_metadata_rows_with_replacement(
                 tx,
                 rng,
-                existing_container_ids,
+                ctx.existing_container_ids,
                 &local_ids,
                 &rep_ids.container_ids,
-                now_iso,
+                ctx.now_iso,
             )?;
             continue;
         }
         for lid in &local_ids {
             let (rec_expr, bindings) = if app_kind == DOCUMENTS_APP_KIND
-                && let Some(rep_ids) = replacement_ids
+                && let Some(rep_ids) = ctx.replacement_ids
             {
                 let next_rec = rep_ids.document_recovery_ids.get(lid).cloned();
                 let next_salt = random_uuid_v4(rng)?;
                 (
                     r#""recovery_document_id" = ?4, "peer_salt" = ?5"#,
                     vec![
-                        SqlValue::Text(now_iso.to_owned()),
+                        SqlValue::Text(ctx.now_iso.to_owned()),
                         SqlValue::Text(app_kind.clone()),
                         SqlValue::Text(lid.clone()),
                         next_rec.map_or(SqlValue::Null, SqlValue::Text),
@@ -238,7 +233,7 @@ where
                 (
                     r#""recovery_document_id" = COALESCE("document_id", "recovery_document_id")"#,
                     vec![
-                        SqlValue::Text(now_iso.to_owned()),
+                        SqlValue::Text(ctx.now_iso.to_owned()),
                         SqlValue::Text(app_kind.clone()),
                         SqlValue::Text(lid.clone()),
                     ],
@@ -252,29 +247,22 @@ where
             })?;
         }
     }
-    reset_document_projection_rows(
-        tx,
-        snapshot,
-        target_org_id,
-        replacement_ids,
-        merged_doc_targets,
-    )?;
+    reset_document_projection_rows(tx, target_org_id, ctx)?;
     Ok(merged_meta)
 }
 
 fn reset_document_projection_rows<S: StoragePort + ?Sized>(
     tx: &mut S,
-    snapshot: &RemoteSyncStateSnapshot,
     target_org_id: &str,
-    replacement_ids: Option<&PurgeReplacementIdMaps>,
-    merged_doc_targets: Option<&StringMap<String>>,
+    ctx: &ResetExecutionContext<'_>,
 ) -> Result<(), SyncError> {
-    for lid in &snapshot.document_local_ids {
-        if merged_doc_targets.is_some_and(|m| m.contains_key(lid)) {
+    for lid in &ctx.snapshot.document_local_ids {
+        if ctx.doc_targets.is_some_and(|m| m.contains_key(lid)) {
             continue;
         }
-        if let Some(rep_ids) = replacement_ids {
-            let old_cid = snapshot
+        if let Some(rep_ids) = ctx.replacement_ids {
+            let old_cid = ctx
+                .snapshot
                 .document_projection_containers
                 .get(lid)
                 .and_then(|opt| opt.as_deref());

@@ -30,14 +30,14 @@ use super::sync_realtime_tests::MockWs;
 use super::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::coordinator::{
-    SyncEngine, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor, SyncLaneKind,
+    AttachmentSyncTarget, DocumentSyncTarget, SyncEngine, SyncEngineConfig, SyncEngineDeps,
+    SyncLaneExecutor, SyncLaneKind, SyncLanePorts,
 };
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::false_deletions::DoubtfulCheckTarget;
-use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
+use crate::sync::http::{LoginWsTicket, SessionContext};
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -209,43 +209,26 @@ where
 {
     fn sync_document(
         &mut self,
-        _storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        _app_kind: &str,
-        _local_id: &str,
-        _document_id: &str,
-        _now_iso: &str,
+        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        _target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         Ok(())
     }
 
     fn check_doubtful_deletions(
         &mut self,
-        storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
+        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         target: DoubtfulCheckTarget<'_>,
     ) -> Result<(), SyncError> {
-        let _ = settle_contradicted_deletions(storage, ACTIVE_ORG, true, target.now_iso)?;
+        let _ = settle_contradicted_deletions(ports.storage, ACTIVE_ORG, true, target.now_iso)?;
         Ok(())
     }
 
     fn sync_attachments(
         &mut self,
-        _storage: &mut S,
-        _client: &mut SyncHttpClient<'_, H, K>,
+        _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         _blob_store: &mut B,
-        _crypto: &C,
-        _rng: &mut R,
-        _held_citations: &mut HeldProjectionCitations,
-        _local_id: &str,
-        _document_id: &str,
-        _now_iso: &str,
+        _target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
         Ok(())
     }

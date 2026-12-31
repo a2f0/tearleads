@@ -308,8 +308,14 @@ fn persist_containers<S: StoragePort + ?Sized>(
         )?;
         if let Some(root_pk) = input.root_signing_public_key
             && let (Some(event), Some(body)) = (
-                root.plan.request_json.get("event"),
-                root.plan.request_json.get("body"),
+                root.plan
+                    .request_json
+                    .get("event")
+                    .and_then(serde_json::Value::as_object),
+                root.plan
+                    .request_json
+                    .get("body")
+                    .and_then(serde_json::Value::as_object),
             )
         {
             record_personal_root_proof_from_event_and_body(

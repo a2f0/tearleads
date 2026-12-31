@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::false_deletions::list_contradicted_deletions;
 use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::coordinator::SyncLaneExecutor;
+use tearleads_engine::sync::coordinator::{SyncLaneExecutor, SyncLanePorts};
 use tearleads_engine::sync::false_deletions::DoubtfulCheckTarget;
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_host::account_store::AccountBlobStore;
@@ -44,11 +44,13 @@ impl CliSyncSession {
         {
             SyncLaneExecutor::<S, H, AccountBlobStore, _, K, R>::check_doubtful_deletions(
                 &mut self.executor,
-                storage,
-                client,
-                &PureRustBulkCrypto,
-                rng,
-                &mut self.held_citations,
+                SyncLanePorts {
+                    storage,
+                    client,
+                    crypto: &PureRustBulkCrypto,
+                    rng,
+                    held_citations: &mut self.held_citations,
+                },
                 DoubtfulCheckTarget {
                     app_kind: DOCUMENTS_APP_KIND,
                     local_id: "",
