@@ -22,15 +22,15 @@ pub(crate) fn upsert_synced_ctr(
     name: &str,
     slot: Option<&str>,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "upsertContainer",
-        &json!({
-            "id": id, "organizationId": ORG_ID, "parentId": parent_id, "displayName": name,
-            "systemSlot": slot, "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z"
-        }),
+    let mut req = crate::test_host::upsert_synced_ctr_req(
+        id,
+        ORG_ID,
+        parent_id,
+        Some(name),
+        Some("2026-04-07T00:00:00.000Z"),
     );
+    req.system_slot = slot.map(str::to_owned);
+    crate::test_host::upsert_container_req_proto(host, state, &req);
 }
 
 fn empty_parent_page(lane: &str) -> Value {
@@ -330,11 +330,14 @@ pub(crate) fn hydrated_child(
 pub(crate) const OTHER_ROOT: &str = "20000000-0000-4000-8000-000000000088";
 
 pub(crate) fn upsert_other_org_root(host: &NativeCallbackHost, state: &mut WasmEngineState) {
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         host,
         state,
-        "upsertContainer",
-        &json!({ "id": OTHER_ROOT, "organizationId": "org-other", "parentId": null, "displayName": "OtherRoot", "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z" }),
+        OTHER_ROOT,
+        "org-other",
+        None,
+        Some("OtherRoot"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
 }
 

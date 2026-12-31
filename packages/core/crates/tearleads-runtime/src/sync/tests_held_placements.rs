@@ -347,8 +347,9 @@ fn a_tombstone_is_asked_about_right_after_a_refused_move() {
     device.status = 403;
     device.take_away();
     assert_eq!(device.head_queries, [1]);
-    let to_root = json!({ "localId": "note-00", "addContainerIds": [ROOT_ID] });
-    let _ = call_ok(&device.host, &mut device.state, "relinkDocument", &to_root);
+    let to_root = crate::test_host::relink_links_req("note-00", &[ROOT_ID], &[]);
+    let _ =
+        crate::test_host::relink_document_proto(&device.host, &mut device.state, &to_root).unwrap();
     device.serve();
     // The move asks for it first, and then the tombstone does.
     assert_eq!(device.head_queries, [1, 1, 1]);

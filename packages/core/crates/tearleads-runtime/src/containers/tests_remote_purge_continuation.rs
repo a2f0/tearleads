@@ -217,9 +217,13 @@ pub(crate) fn move_between(
     [from, to]: [&str; 2],
 ) {
     let saved_sync = state.sync.take();
-    let input = json!({ "localId": local_id, "targetContainerId": to, "addContainerIds": [to], "removeContainerIds": [from] });
-    let moved = call_ok(host, state, "relinkDocument", &input);
-    assert_eq!(moved["changed"], true);
+    let moved = crate::test_host::relink_document_proto(
+        host,
+        state,
+        &crate::test_host::relink_move_req(local_id, from, to),
+    )
+    .unwrap();
+    assert!(moved.changed);
     state.sync = saved_sync;
 }
 

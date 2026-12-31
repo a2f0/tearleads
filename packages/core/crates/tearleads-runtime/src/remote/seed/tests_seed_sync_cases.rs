@@ -128,16 +128,15 @@ pub(super) fn setup_seed_server_with_children(
     let root_fix = build_container_fixture(&mut rng, ORG_ID, ROOT_ID, actor);
     server.register_container_from_batch(&projection_batch(ORG_ID, &[&root_fix]));
     for (cid, name, slot) in children {
-        let _ = call_ok(
-            host,
-            state,
-            "upsertContainer",
-            &json!({
-                "id": cid, "organizationId": ORG_ID, "parentId": ROOT_ID,
-                "displayName": name, "systemSlot": slot,
-                "effectiveAccessLevel": "admin", "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-            }),
+        let mut req = crate::test_host::upsert_synced_ctr_req(
+            cid,
+            ORG_ID,
+            Some(ROOT_ID),
+            Some(name),
+            Some("2026-04-07T00:00:00.000Z"),
         );
+        req.system_slot = slot.map(str::to_owned);
+        crate::test_host::upsert_container_req_proto(host, state, &req);
         let child_fix = build_container_fixture_impl(
             &mut rng,
             ORG_ID,
@@ -223,18 +222,14 @@ fn moving_seeded_linked_doc_to_trash_before_sync_cancels_queued_folder_link() {
     let (note_local, note_doc_id) = seed_linked_note(&host, &mut state, signing_sk);
 
     // Move seeded note to Trash BEFORE its first upload.
-    let moved = call_ok(
+    let moved = crate::test_host::relink_document_proto(
         &host,
         &mut state,
-        "relinkDocument",
-        &json!({
-            "localId": note_local,
-            "targetContainerId": trash_id,
-            "replaceLinkedContainers": true,
-        }),
-    );
-    assert_eq!(moved["changed"], true);
-    assert_eq!(moved["linkedContainerIds"], json!([trash_id]));
+        &crate::test_host::relink_replace_req(&note_local, None, &trash_id),
+    )
+    .unwrap();
+    assert!(moved.changed);
+    assert_eq!(moved.linked_container_ids, vec![trash_id.clone()]);
     assert!(
         get_local_intent(
             &mut HostStoragePort::new(&host),
@@ -403,17 +398,11 @@ fn moving_unsynced_two_link_seeded_doc_between_folders_updates_placement_without
     );
 
     let (note_local, note_doc_id) = seed_linked_note(&host, &mut state, signing_sk);
-    let moved = call_ok(
-        &host,
-        &mut state,
-        "relinkDocument",
-        &json!({
-            "localId": note_local,
-            "sourceContainerId": target_id,
-            "targetContainerId": other_id,
-        }),
-    );
-    assert_eq!(moved["changed"], true);
+    let mut move_req = crate::test_host::relink_req(&note_local);
+    move_req.source_container_id = Some(target_id.clone());
+    move_req.target_container_id = Some(other_id.clone());
+    let moved = crate::test_host::relink_document_proto(&host, &mut state, &move_req).unwrap();
+    assert!(moved.changed);
 
     pump_until_idle(&host, &mut state, &mut server);
     assert!(server.created_docs.contains(&note_doc_id));

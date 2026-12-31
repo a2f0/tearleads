@@ -53,20 +53,15 @@ fn hydrated_container_create_refuses_foreign_listing_instead_of_settling_blindly
 
     // Simulate unsigned discovery hydrating server_created_at & metadata_document_id
     // while the local container.create intent is still pending.
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "upsertContainer",
-        &json!({
-            "id": child_id,
-            "organizationId": ORG_ID,
-            "parentId": ROOT_ID,
-            "metadataDocumentId": "meta-foreign-hydrated",
-            "displayName": "HydratedCollision",
-            "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:05.000Z"
-        }),
+    let mut hydrated = crate::test_host::upsert_synced_ctr_req(
+        &child_id,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("HydratedCollision"),
+        Some("2026-04-07T00:00:05.000Z"),
     );
+    hydrated.metadata_document_id = Some("meta-foreign-hydrated".to_owned());
+    crate::test_host::upsert_container_req_proto(&host, &mut state, &hydrated);
 
     let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (req1, method1, url1, _) =

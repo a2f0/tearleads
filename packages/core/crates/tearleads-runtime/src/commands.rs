@@ -12,8 +12,6 @@ use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
     commands_slices::dirty_slices_for_command,
-    containers::commands_container_mutations::dispatch_mutation_method,
-    containers::commands_containers::cmd_upsert_container,
     documents::commands_documents::cmd_save_document,
     remote::commands_remote::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
@@ -77,41 +75,14 @@ pub(crate) fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
 }
 
 #[cfg(test)]
-fn dispatch_proto_migrated_method<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Option<Result<Value, (&'static str, String)>> {
-    let outcome = match method {
-        "upsertContainer" => cmd_upsert_container(host, params),
-        "saveDocument" => cmd_save_document(host, state, params),
-        _ => return None,
-    };
-    Some(outcome)
-}
-
-#[cfg(test)]
 fn dispatch_method<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     method: &str,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    if let Some(outcome) = dispatch_proto_migrated_method(host, state, method, params) {
-        return outcome;
-    }
-    dispatch_sync_or_remote_method(host, state, method, params)
-}
-
-#[cfg(test)]
-fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    method: &str,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
     match method {
+        "saveDocument" => cmd_save_document(host, state, params),
         "syncInit" => cmd_sync_init(state, params),
         "syncSetSession" => cmd_sync_set_session(host, state, params),
         "syncInstallCredentials" => cmd_sync_install_credentials(host, state, params),
@@ -129,12 +100,10 @@ fn dispatch_sync_or_remote_method<H: EngineHostCallbacks>(
         "syncLogout" => cmd_sync_logout(host, state, params),
         "syncSetOnline" => cmd_sync_set_online(host, state, params),
         "syncStatus" => cmd_sync_status(state),
-        other => dispatch_mutation_method(host, state, other, params).unwrap_or_else(|| {
-            Err((
-                "unknown_method",
-                format!("unknown tearleads-runtime method '{other}'"),
-            ))
-        }),
+        other => Err((
+            "unknown_method",
+            format!("unknown tearleads-runtime method '{other}'"),
+        )),
     }
 }
 
@@ -171,7 +140,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "relinkDocument" | "syncStep" | "syncDeliverHttpResponse" | "syncOnWsFrame"
+        "syncStep" | "syncDeliverHttpResponse" | "syncOnWsFrame"
             if !state.editing_sessions.is_empty() =>
         {
             let before_count = state.editing_sessions.len();

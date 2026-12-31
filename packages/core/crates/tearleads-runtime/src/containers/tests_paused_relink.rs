@@ -61,7 +61,7 @@ fn a_move_is_sent_only_after_its_organization_is_resumed() {
         &[(&from, "From"), (&also, "Also"), (&to, "To")],
         doc_id,
         &from,
-        &json!({ "localId": "doc-pl", "addContainerIds": [also] }),
+        &crate::test_host::relink_links_req("doc-pl", &[&also], &[]),
         &to,
         "30000000-0000-4000-8000-000000000089",
     );

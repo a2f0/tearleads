@@ -70,21 +70,13 @@ impl Device {
         let mut req = crate::test_host::open_session_req(CARD, RUNTIME_SEED, None, false);
         req.user_id = Some(USER_ID.to_owned());
         let _ = crate::test_host::open_session_proto(&self.host, &mut self.state, &req);
-        let mut edit = crate::test_host::apply_session_edit_req(
+        let _ = crate::test_host::apply_session_edit_proto(
+            &self.host,
+            &mut self.state,
             CARD,
             crate::test_host::set_text_edit(text),
             tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
         );
-        if let Some(
-            tearleads_proto::engine::v1::apply_document_session_edit_request::Operation::EditOperation(
-                ref mut op,
-            ),
-        ) = edit.operation
-        {
-            op.user_id = Some(USER_ID.to_owned());
-        }
-        let _ = crate::test_host::apply_session_req_res_proto(&self.host, &mut self.state, &edit)
-            .unwrap();
     }
 
     fn save_card(&mut self, text: &str) {
@@ -101,16 +93,14 @@ impl Device {
 
     /// A folder whose name this database does not have yet.
     fn list_folder(&mut self) {
-        let _ = call_ok(
+        crate::test_host::upsert_synced_container_proto(
             &self.host,
             &mut self.state,
-            "upsertContainer",
-            &json!({
-                "id": FOLDER,
-                "organizationId": ORG_ID,
-                "parentId": ROOT_ID,
-                "effectiveAccessLevel": "admin",
-            }),
+            FOLDER,
+            ORG_ID,
+            Some(ROOT_ID),
+            None,
+            None,
         );
         mark_container_synced(&self.host, FOLDER, "meta-folder-1");
     }

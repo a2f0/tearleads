@@ -179,15 +179,14 @@ fn the_next_edit_after_a_listing_does_not_send_a_private_note_under_another_key(
 
 fn attack(listed_updates: u64, next_edit: bool) {
     let (host, mut state, actor, foreign) = setup_foreign_collision_engine();
-    let _ = call_ok(
+    crate::test_host::upsert_synced_container_proto(
         &host,
         &mut state,
-        "upsertContainer",
-        &json!({
-            "id": SHARED_ID, "organizationId": ORG_ID, "parentId": ROOT_ID,
-            "displayName": "Shared", "effectiveAccessLevel": "admin",
-            "serverCreatedAt": "2026-04-07T00:00:00.000Z",
-        }),
+        SHARED_ID,
+        ORG_ID,
+        Some(ROOT_ID),
+        Some("Shared"),
+        Some("2026-04-07T00:00:00.000Z"),
     );
     seed_local_doc(&host, &mut state, LOCAL_ID, "a private note");
     let doc_id = derive_stable_document_id(LOCAL_ID);

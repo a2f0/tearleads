@@ -1,45 +1,17 @@
-//! Command handlers for durable device-first document relink (`relinkDocument`)
+//! Core handlers for durable device-first document relink (`RelinkDocument`)
 //! and forward-only document content restore (`RestoreDocumentContent`).
 
-#[cfg(test)]
-use serde_json::{Value, json};
 use tearleads_client::repos::documents::get_document;
 use tearleads_engine::editing::{
     DOCUMENTS_APP_KIND, RelinkDocumentInput, RelinkDocumentResult, RestoreDocumentInput,
     RestoreDocumentResult, RestoreDocumentSource, relink_document, restore_document_content,
 };
 
-#[cfg(test)]
-use crate::commands::{opt_bool, opt_str};
 use crate::containers::commands_container_mutations::auto_enqueue_local_intents;
 use crate::documents::commands_documents::auto_enqueue_document_sync;
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
-
-#[cfg(test)]
-fn parse_opt_str_list(params: &Value, field: &str) -> Result<Vec<String>, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(arr)) => {
-            let mut out = Vec::with_capacity(arr.len());
-            for item in arr {
-                let Some(s) = item.as_str().filter(|v| !v.is_empty()) else {
-                    return Err((
-                        "invalid_params",
-                        format!("every entry in '{field}' must be a non-empty string"),
-                    ));
-                };
-                out.push(s.to_owned());
-            }
-            Ok(out)
-        }
-        Some(_) => Err((
-            "invalid_params",
-            format!("optional field '{field}' must be an array of strings"),
-        )),
-    }
-}
 
 pub(crate) struct RelinkDocumentCoreInput<'a> {
     pub(crate) local_id: Option<&'a str>,
@@ -114,38 +86,6 @@ pub(crate) fn relink_document_core<H: EngineHostCallbacks>(
         sync.enqueue_owed_document_lanes(host);
     }
     Ok(res)
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn cmd_relink_document<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let add_container_ids = parse_opt_str_list(params, "addContainerIds")?;
-    let remove_container_ids = parse_opt_str_list(params, "removeContainerIds")?;
-    let res = relink_document_core(
-        host,
-        state,
-        &RelinkDocumentCoreInput {
-            local_id: opt_str(params, "localId")?,
-            document_id: opt_str(params, "documentId")?,
-            target_container_id: opt_str(params, "targetContainerId")?,
-            source_container_id: opt_str(params, "sourceContainerId")?,
-            add_container_ids: &add_container_ids,
-            remove_container_ids: &remove_container_ids,
-            replace_linked_containers: opt_bool(params, "replaceLinkedContainers", false)?,
-        },
-    )?;
-    Ok(json!({
-        "localId": res.local_id,
-        "documentId": res.document_id,
-        "primaryContainerId": res.primary_container_id,
-        "linkedContainerIds": res.linked_container_ids,
-        "changed": res.changed,
-        "intentEnqueued": res.intent_enqueued,
-    }))
 }
 
 #[inline(never)]
