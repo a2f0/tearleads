@@ -4,8 +4,8 @@ import type {
   DocumentIndexSnapshot,
   EngineClient,
 } from "@tearleads/client-sdk";
-import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
-import { subscribeEngineDocumentListChanges } from "./useEngineSlice";
+import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
+import { subscribeEngineDocumentListChanges } from "../useEngineSlice";
 
 const BACKFILL_BATCH_LIMIT = 32;
 const MAX_BACKFILL_BATCHES = 512;

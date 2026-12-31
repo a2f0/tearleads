@@ -4,12 +4,12 @@ import {
   type EngineClient,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import type { CreateEngineClientOptions } from "../../host/AppHostConfig";
-import { AppRuntimeProvider } from "../AppRuntimeProvider";
-import { isWorkerStorageWipePending } from "../device-reset/deviceReset";
-import { useIdentity } from "../identity/IdentityProvider";
+import { createFakeEngineClient } from "../../../../test/helpers/fakeEngineClient";
+import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
+import type { CreateEngineClientOptions } from "../../../host/AppHostConfig";
+import { AppRuntimeProvider } from "../../AppRuntimeProvider";
+import { isWorkerStorageWipePending } from "../../device-reset/deviceReset";
+import { useIdentity } from "../../identity/IdentityProvider";
 import {
   type AppRuntimeLifecycleContextValue,
   useOptionalAppRuntimeLifecycle,

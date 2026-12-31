@@ -10,34 +10,34 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { useCryptoSession } from "../crypto/CryptoSessionProvider";
-import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
-import { useOptionalAppSyncMode } from "../host/AppCapabilitiesProvider";
-import { useAppHostConfig } from "../host/AppHostConfigProvider";
-import { useIdentity } from "../identity/IdentityProvider";
-import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";
-import { useLog } from "../logging/LogProvider";
+import { useCryptoSession } from "../../crypto/CryptoSessionProvider";
+import { sqliteDbNameForSigningFingerprint } from "../../db/sqliteDbName";
+import { useOptionalAppSyncMode } from "../../host/AppCapabilitiesProvider";
+import { useAppHostConfig } from "../../host/AppHostConfigProvider";
+import { useIdentity } from "../../identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../local-keyring/LocalKeyringLockProvider";
+import { useLog } from "../../logging/LogProvider";
 import {
   useOptionalTearleads,
   useOptionalTearleadsRuntime,
-} from "../sdk/TearleadsProvider";
-import { useSystemBootstrap } from "../system-bootstrap/SystemBootstrapProvider";
+} from "../../sdk/TearleadsProvider";
+import { useSystemBootstrap } from "../../system-bootstrap/SystemBootstrapProvider";
+import {
+  type EngineHostContextValue,
+  useOptionalEngineHost,
+} from "../EngineProvider";
+import { useBackgroundSyncBridge } from "../sync/useBackgroundSyncBridge";
+import { useEngineLiveSync } from "../sync/useEngineLiveSync";
+import { useEngineThumbnailRunner } from "../thumbnails/useEngineThumbnailRunner";
+import { useEngineHttpMetricsBridge } from "../useEngineHttpMetricsBridge";
 import {
   bootstrapRustEngineSchema,
   useRustEnginePersistentStorageRequest,
 } from "./appRuntimeLifecycleBootstrap";
 import {
-  type EngineHostContextValue,
-  useOptionalEngineHost,
-} from "./EngineProvider";
-import {
   type AppRuntimeLifecycleContextValue,
   useAppRuntimeEngineBridge,
 } from "./useAppRuntimeEngineBridge";
-import { useBackgroundSyncBridge } from "./useBackgroundSyncBridge";
-import { useEngineHttpMetricsBridge } from "./useEngineHttpMetricsBridge";
-import { useEngineLiveSync } from "./useEngineLiveSync";
-import { useEngineThumbnailRunner } from "./useEngineThumbnailRunner";
 
 export type { AppRuntimeLifecycleContextValue };
 

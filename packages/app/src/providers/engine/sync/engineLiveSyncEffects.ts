@@ -21,8 +21,8 @@ import {
   transitionEngineLiveSyncState,
 } from "@tearleads/client-sdk/engine-workflows";
 import type { MutableRefObject } from "react";
-import type { HostConnectionEvent } from "../../host/AppHostConfig";
-import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
+import type { HostConnectionEvent } from "../../../host/AppHostConfig";
+import type { RuntimeSnapshot } from "../../sdk/TearleadsProvider";
 
 export interface LiveSyncRunnerRefs {
   readonly activeClientRef: MutableRefObject<EngineClient | null>;

@@ -2,8 +2,8 @@ import { isEngineSyncRetrying } from "@tearleads/client-sdk/engine-workflows";
 import { useOptionalTheme } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { useApiVersion } from "../../../providers/api/useApiVersion";
-import { useOptionalAppRuntimeLifecycle } from "../../../providers/engine/AppRuntimeLifecycleProvider";
 import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
+import { useOptionalAppRuntimeLifecycle } from "../../../providers/engine/runtime/AppRuntimeLifecycleProvider";
 import {
   useEngineSyncStatus,
   useOptionalEngineSlice,

@@ -7,7 +7,7 @@ import type {
 import {
   mapEngineCalendarItemFull,
   parseEngineCalendarCategory,
-} from "../../../providers/engine/engineSearchAndCalendar";
+} from "../../../providers/engine/search/engineSearchAndCalendar";
 import { useOptionalEngineSlice } from "../../../providers/engine/useEngineSlice";
 import {
   type CalendarQueryState,

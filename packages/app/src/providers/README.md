@@ -5,7 +5,7 @@ hooks: host configuration and unified capabilities
 ([`host/AppCapabilitiesProvider.tsx`](host/AppCapabilitiesProvider.tsx)),
 identity and the local keyring, database lifecycle, the reactive Rust engine
 lifecycle ([`engine/EngineProvider.tsx`](engine/EngineProvider.tsx),
-[`engine/AppRuntimeLifecycleProvider.tsx`](engine/AppRuntimeLifecycleProvider.tsx),
+[`engine/runtime/AppRuntimeLifecycleProvider.tsx`](engine/runtime/AppRuntimeLifecycleProvider.tsx),
 and [`engine/useEngineSlice.ts`](engine/useEngineSlice.ts)), crypto session
 state, the SDK runtime ([`sdk/TearleadsProvider.tsx`](sdk/TearleadsProvider.tsx)),
 API and server-event state, logging and diagnostics, billing and purchases, file

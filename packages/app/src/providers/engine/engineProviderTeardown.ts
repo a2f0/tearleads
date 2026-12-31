@@ -1,10 +1,10 @@
 import type { EngineClient } from "@tearleads/client-sdk";
 import type { DeleteEngineDatabaseFn } from "../../host/AppHostConfig";
-import type { AppRuntimeState } from "./appRuntimeMachine";
 import type {
   EngineProviderState,
   EngineProviderTarget,
 } from "./engineProviderMachine";
+import type { AppRuntimeState } from "./runtime/appRuntimeMachine";
 
 export interface EngineLifecycleSnapshot {
   readonly activeDbName: string | null;

@@ -33,7 +33,7 @@ import {
   EngineProvider,
   useOptionalEngineHost,
 } from "./EngineProvider";
-import { getOrCreateEngineDocumentIndexes } from "./engineDocumentIndexes";
+import { getOrCreateEngineDocumentIndexes } from "./search/engineDocumentIndexes";
 
 const restorers: Array<() => void> = [];
 

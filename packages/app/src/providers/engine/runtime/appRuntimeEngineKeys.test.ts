@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { LocalKeyring } from "@tearleads/client-sdk";
-import type { LocalKeyringFactory } from "../local-keyring/localKeyringLockSupport";
+import type { LocalKeyringFactory } from "../../local-keyring/localKeyringLockSupport";
 import {
   createAppRuntimeEngineKeyResolver,
   MISSING_LOCAL_KEYRING_SQLITE_ERROR,

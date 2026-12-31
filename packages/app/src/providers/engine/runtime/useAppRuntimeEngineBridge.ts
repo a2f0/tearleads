@@ -7,8 +7,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
-import type { SystemBootstrapStatus } from "../system-bootstrap/systemBootstrapMachine";
+import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
+import type { SystemBootstrapStatus } from "../../system-bootstrap/systemBootstrapMachine";
 import {
   type AsyncRuntimeStep,
   type BridgeDynamicRefs,

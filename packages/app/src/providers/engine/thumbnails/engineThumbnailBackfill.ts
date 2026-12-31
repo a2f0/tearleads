@@ -5,6 +5,7 @@ import type {
   ThumbnailBackfillRunContext,
   Thumbnails,
 } from "@tearleads/client-sdk";
+import { subscribeEngineDocumentListChanges } from "../useEngineSlice";
 import {
   type CandidateRunnerContext,
   processThumbnailCandidate,
@@ -14,7 +15,6 @@ import {
   getOrCreateEngineBlobStore,
   getOrCreateEngineThumbnails,
 } from "./engineThumbnails";
-import { subscribeEngineDocumentListChanges } from "./useEngineSlice";
 
 /**
  * Bumped whenever the app's thumbnail renderer gains support for a format or
