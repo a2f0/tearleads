@@ -14,7 +14,7 @@ use crate::sync::documents::document_push::{
     encrypt_outgoing_batch, handle_push_conflict, settle_push_success,
 };
 use crate::sync::documents::document_stale_heal::{
-    ResolvedStaleHealMaterial, finish_stale_heal_with_prior_entries,
+    ResolvedStaleHealMaterial, StaleHealTarget, finish_stale_heal_with_prior_entries,
 };
 use crate::sync::documents::document_stale_heal_seal::{
     build_authorizing_path_refs, build_refreshed_frontier, collect_authorizing_manifest_hashes,
@@ -23,9 +23,13 @@ use crate::sync::documents::document_stale_heal_seal::{
 use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, req_field, verified_link_set_manifest_hash,
 };
-use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
+use crate::sync::documents::document_sync_wire::{
+    DocumentPullFrontier, DocumentSyncConflictKind, parse_document_sync_conflict,
+    parse_document_sync_response,
+};
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::keys::crypto_dek_seal::DocumentDekKeyringEntryInput;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
@@ -199,10 +203,10 @@ pub(in crate::sync) fn build_stale_heal_push_request<P: StepPorts>(
         deps.crypto,
         deps.rng,
         proj,
-        &crate::sync::documents::document_stale_heal::StaleHealTarget {
-            document_id: crate::sync::ids::DocumentId::new(document_id),
-            organization_id: crate::sync::ids::OrganizationId::new(&state.organization_id),
-            link_set_manifest_hash: &state.link_set_manifest_hash,
+        &StaleHealTarget {
+            document_id: DocumentId::new(document_id),
+            organization_id: OrganizationId::new(&state.organization_id),
+            link_set_manifest_hash: ManifestHash::new(&state.link_set_manifest_hash),
             expected_target_hash: &state.expected_target_hash,
             stale_epoch: state.stale_epoch,
             stale_commitment: &state.stale_commitment,
@@ -389,14 +393,21 @@ pub(in crate::sync) fn settle_push_http_response<P: StepPorts>(
         now_iso: deps.env.now_iso,
     };
     match decode_step_json_response(raw) {
-        Ok(resp_val) => settle_push_success(
-            deps.storage,
-            &settle_req,
-            &resp_val,
-            &meta.sent_meta,
-            meta.total_queued,
-            Some(deps.exec.verified_transparency_coords()),
-        ),
+        Ok(resp_val) => {
+            let response = parse_document_sync_response(
+                &resp_val,
+                &settle_req.frontier.document_id,
+                settle_req.frontier.content_key_epoch,
+            )?;
+            settle_push_success(
+                deps.storage,
+                &settle_req,
+                response,
+                &meta.sent_meta,
+                meta.total_queued,
+                Some(deps.exec.verified_transparency_coords()),
+            )
+        }
         Err(SyncError::HttpStatus(http))
             if http.status == 400
                 && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
@@ -416,15 +427,17 @@ pub(in crate::sync) fn settle_push_http_response<P: StepPorts>(
                 DocumentSyncConflictKind::UpdateIdConflict,
             ))
         }
-        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => handle_push_conflict(
-            deps.storage,
-            deps.rng,
-            &settle_req,
-            &meta.sent_meta,
-            meta.total_queued,
-            http.code.as_deref(),
-            http.body.as_ref(),
-        ),
+        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => {
+            let conflict = parse_document_sync_conflict(http.code.as_deref(), http.body.as_ref())?;
+            handle_push_conflict(
+                deps.storage,
+                deps.rng,
+                &settle_req,
+                &meta.sent_meta,
+                meta.total_queued,
+                conflict,
+            )
+        }
         Err(err) => Err(err),
     }
 }

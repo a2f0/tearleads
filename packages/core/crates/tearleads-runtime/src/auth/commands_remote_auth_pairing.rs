@@ -1,4 +1,4 @@
-//! `remoteAuthWorkflow` handlers & parsers for multi-device pairing initiator
+//! `remoteAuthWorkflow` handlers for multi-device pairing initiator
 //! (`startDevicePairing`, `pollDevicePairingStatus`, `cancelDevicePairing`,
 //! `finishDevicePairing`) and approver (`inspectDevicePairing`,
 //! `approveDevicePairing`).
@@ -14,81 +14,15 @@ use tearleads_engine::auth::device_pairing::{
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::{SyncError, hex_lower};
-#[cfg(test)]
-use zeroize::Zeroizing;
 
 use crate::auth::commands_remote_auth::AuthExecCtx;
-#[cfg(test)]
-use crate::auth::commands_remote_auth_login::parse_optional_two_factor;
 use crate::auth::commands_remote_auth_login::{
     AuthRuntimeScratch, AuthSessionTransition, build_auth_options,
 };
 use crate::auth::commands_remote_auth_pairing_handoff::encode_approved_pairing_handoff;
-#[cfg(test)]
-use crate::auth::commands_remote_auth_pairing_handoff::parse_optional_pairing_handoff;
 use crate::auth::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
-#[cfg(test)]
-use crate::auth::commands_remote_auth_parse::{parse_descriptor, parse_device_actor};
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-#[cfg(test)]
-use crate::remote::remote_tape::{opt_bool_tri, req_b64_bytes};
 use crate::sync::sync_stored_device::DeviceChangeSigner;
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_pairing_spec(
-    op: &str,
-    params: &Value,
-) -> Result<AuthWorkflowSpec, (&'static str, String)> {
-    match op {
-        "startDevicePairing" => Ok(AuthWorkflowSpec::StartDevicePairing {
-            descriptor: parse_descriptor(params, "descriptor")?.map(Box::new),
-            user_id: opt_str(params, "userId")?.map(str::to_owned),
-        }),
-        "pollDevicePairingStatus" => Ok(AuthWorkflowSpec::PollDevicePairingStatus {
-            pairing_id: req_str(params, "pairingId")?.to_owned(),
-        }),
-        "cancelDevicePairing" => Ok(AuthWorkflowSpec::CancelDevicePairing {
-            pairing_id: req_str(params, "pairingId")?.to_owned(),
-        }),
-        "exportPairingSession" => Ok(AuthWorkflowSpec::ExportPairingSession {
-            pairing_id: req_str(params, "pairingId")?.to_owned(),
-        }),
-        "finishDevicePairing" => {
-            let pairing_id = req_str(params, "pairingId")?.to_owned();
-            let handoff = parse_optional_pairing_handoff(params, &pairing_id)?.map(Box::new);
-            Ok(AuthWorkflowSpec::FinishDevicePairing(Box::new(
-                crate::auth::commands_remote_auth_parse::FinishDevicePairingSpec {
-                    pairing_id,
-                    handoff,
-                    two_factor: parse_optional_two_factor(params)?,
-                    two_factor_device_token: opt_str(params, "twoFactorDeviceToken")?
-                        .map(|s| Zeroizing::new(s.to_owned())),
-                    install_session: opt_bool_tri(params, "installSession")?,
-                },
-            )))
-        }
-        "inspectDevicePairing" => Ok(AuthWorkflowSpec::InspectDevicePairing {
-            pairing_token: Zeroizing::new(req_str(params, "pairingToken")?.to_owned()),
-        }),
-        "approveDevicePairing" => Ok(AuthWorkflowSpec::ApproveDevicePairing(Box::new(
-            crate::auth::commands_remote_auth_parse::ApproveDevicePairingSpec {
-                pairing_id: req_str(params, "pairingId")?.to_owned(),
-                user_id: req_str(params, "userId")?.to_owned(),
-                root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-                root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-                actor: parse_device_actor(params)?,
-                label: opt_str(params, "label")?.map(str::to_owned),
-            },
-        ))),
-        other => Err((
-            "invalid_params",
-            format!("unknown device pairing operation '{other}'"),
-        )),
-    }
-}
 
 impl AuthWorkflowSpec {
     /// Gives a workflow that finishes a pairing its own copy of it. An export is

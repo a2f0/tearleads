@@ -233,14 +233,23 @@ fn the_page_hears_that_the_server_has_corrected_the_pauses_of_the_file() {
 fn a_sign_out_from_before_a_restore_ends_the_session() {
     for status in [200, 500] {
         let mut app = signed_in();
-        let logout = json!({ "operation": "logout" });
-        let sent = call_ok(&app.host, &mut app.state, "remoteAuthWorkflow", &logout);
-        let (id, _, url, _) = first_http(&sent);
+        let sent = crate::test_host::auth_op_proto(
+            &app.host,
+            &mut app.state,
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout,
+        );
+        let (id, _, url, _) = crate::test_host::find_proto_http(&sent).unwrap();
         assert!(url.ends_with("/auth/logout"), "{url}");
         restore_own_backup(&mut app);
 
-        let ended = deliver_json(&app.host, &mut app.state, id, status, &json!({}));
-        assert_eq!(ended["authenticated"], false, "{status}: {ended}");
+        let ended = crate::test_host::deliver_http_json_proto(
+            &app.host,
+            &mut app.state,
+            id,
+            status,
+            &json!({}),
+        );
+        assert!(!ended.authenticated, "{status}: {ended:?}");
     }
 }
 

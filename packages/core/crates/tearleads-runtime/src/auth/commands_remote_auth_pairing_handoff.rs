@@ -208,15 +208,3 @@ pub(crate) fn parse_pairing_handoff_value(
         expires_at: req_str(raw, "expiresAt")?.to_owned(),
     })
 }
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_optional_pairing_handoff(
-    params: &Value,
-    expected_pairing_id: &str,
-) -> Result<Option<InitiatorPairingSession>, (&'static str, String)> {
-    let Some(raw) = params.get("pairingSessionHandoff").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    parse_pairing_handoff_value(raw, expected_pairing_id).map(Some)
-}

@@ -12,7 +12,7 @@ use crate::sync::documents::document_link_set_bundle::ParsedDocLinkState;
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::held_placements::{VerifiedDocumentHeadRef, store_own_link_set};
-use crate::sync::ids::{ContainerId, DocumentId};
+use crate::sync::ids::{ContainerId, DocumentId, ManifestHash};
 use crate::sync::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
@@ -45,7 +45,7 @@ pub(in crate::sync) struct UpdatedDocProjectionInput<'a> {
     pub(in crate::sync) document_id: DocumentId<'a>,
     pub(in crate::sync) target_container_id: ContainerId<'a>,
     pub(in crate::sync) op: DocumentLinkSetOp,
-    pub(in crate::sync) next_manifest_hash: &'a str,
+    pub(in crate::sync) next_manifest_hash: ManifestHash<'a>,
     pub(in crate::sync) next_targets: &'a [VerifiedDocWrapTarget],
 }
 

@@ -13,7 +13,7 @@ use tearleads_engine::sync::hex_lower;
 
 use crate::auth::tests_remote_auth_ops::first_http;
 use crate::auth::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root,
+    MockAuthServer, RootKeys, TEST_USER_ID, enroll_root,
 };
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
@@ -445,23 +445,26 @@ fn a_chain_checked_mid_read_counts_as_a_trust_commit() {
     let keys = RootKeys::new();
     let (host, state) = enroll_root(&mut server, &keys);
     let mut sync = Sync { host, state };
-    let started = sync.call(
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "listDevices",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "unwrapSecretKeyBase64": keys.decap,
-        }),
+    let fp = keys.open_identity(&sync.host, &mut sync.state);
+    let started = crate::test_host::remote_auth_proto(
+        &sync.host,
+        &mut sync.state,
+        &keys.list_devices_req(Some(&fp)),
     );
     let epoch = |sync: &Sync| sync.state.sync.as_ref().unwrap().trust_epoch();
     let before = epoch(&sync);
-    let chain = first_http(&started).0;
-    let Sync { host, state } = &mut sync;
-    let asks_keys = answer_request(host, state, &mut server, &started, chain);
+    let (chain, method, url, body) = crate::test_host::find_proto_http(&started).unwrap();
+    let (code, resp) = server.handle(&method, &url, &body);
+    let asks_keys = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        chain,
+        u32::from(code),
+        &resp,
+    );
     assert!(
-        first_http(&asks_keys)
+        crate::test_host::find_proto_http(&asks_keys)
+            .unwrap()
             .2
             .ends_with("/auth/device-state/keys")
     );

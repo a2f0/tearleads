@@ -9,6 +9,7 @@ use tearleads_client::repos::device_enrollments::{
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::BlobError;
 use tearleads_proto::engine::v1 as pb;
+use tearleads_proto::v1::ErrorResponse;
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::commands::dispatch_engine_command_with_state;
@@ -419,4 +420,163 @@ pub(crate) fn save_test_device_enrollment(
         updated_at: "2026-04-01T00:00:03Z".to_owned(),
     };
     let _ = save_user_device_enrollment(storage, &row, false).expect("save test enrollment");
+}
+
+pub(crate) fn remote_auth_res_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::RemoteAuthWorkflowRequest,
+) -> Result<pb::SyncStatus, ErrorResponse> {
+    let resp: pb::RemoteAuthWorkflowResponse = crate::test_host_sync::rpc_res(
+        host,
+        state,
+        crate::test_host_sync::REMOTE_SVC,
+        "RemoteAuthWorkflow",
+        req,
+    )?;
+    Ok(resp.status.expect("remote auth status"))
+}
+
+pub(crate) fn auth_op_req(op: pb::RemoteAuthWorkflowOperation) -> pb::RemoteAuthWorkflowRequest {
+    let mut req = pb::RemoteAuthWorkflowRequest::default();
+    req.operation = op as i32;
+    req
+}
+
+pub(crate) fn auth_op_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    op: pb::RemoteAuthWorkflowOperation,
+) -> pb::SyncStatus {
+    remote_auth_proto(host, state, &auth_op_req(op))
+}
+
+pub(crate) fn auth_pairing_req(
+    op: pb::RemoteAuthWorkflowOperation,
+    pairing_id: &str,
+    claim_token: Option<&str>,
+) -> pb::RemoteAuthWorkflowRequest {
+    let mut req = auth_op_req(op);
+    req.pairing_id = Some(pairing_id.to_owned());
+    req.claim_token = claim_token.map(str::to_owned);
+    req
+}
+
+pub(crate) fn auth_device_req(
+    op: pb::RemoteAuthWorkflowOperation,
+    user_id: &str,
+    root_pks: (&[u8], &[u8]),
+) -> pb::RemoteAuthWorkflowRequest {
+    let mut req = auth_op_req(op);
+    req.user_id = Some(user_id.to_owned());
+    req.signing_public_key = Some(root_pks.0.to_vec());
+    req.recovery_public_key = Some(root_pks.1.to_vec());
+    req
+}
+
+pub(crate) fn enrolled_device_actor() -> pb::RemoteDeviceActor {
+    let mut actor = pb::RemoteDeviceActor::default();
+    actor.kind = pb::RemoteDeviceActorKind::EnrolledDevice as i32;
+    actor
+}
+
+pub(crate) fn root_device_actor(root_fp: &str) -> pb::RemoteDeviceActor {
+    let mut actor = pb::RemoteDeviceActor::default();
+    actor.kind = pb::RemoteDeviceActorKind::Root as i32;
+    actor.root_signing_key_fingerprint = Some(root_fp.to_owned());
+    actor
+}
+
+/// Converts a Protobuf `SyncStatus` into the JSON shape expected by legacy
+/// `deliver_json` / `drive_workflow` test harnesses still migrating to Protobuf.
+pub(crate) fn proto_status_to_test_json(status: &pb::SyncStatus) -> Value {
+    let effects: Vec<Value> = status
+        .effects
+        .iter()
+        .map(|e| match e.effect.as_ref().expect("host effect") {
+            pb::host_effect::Effect::SendHttp(http) => {
+                let method = match http.method() {
+                    pb::SyncHttpMethod::Post => "POST",
+                    pb::SyncHttpMethod::Put => "PUT",
+                    pb::SyncHttpMethod::Patch => "PATCH",
+                    pb::SyncHttpMethod::Delete => "DELETE",
+                    pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
+                };
+                let headers: Vec<Value> = http
+                    .headers
+                    .iter()
+                    .map(|h| json!({ "name": h.name, "value": h.value }))
+                    .collect();
+                let body_b64 = http.body.as_deref().map(encode_canonical_base64);
+                json!({
+                    "type": "sendHttp",
+                    "requestId": http.request_id,
+                    "method": method,
+                    "url": http.url,
+                    "headers": headers,
+                    "bodyBase64": body_b64,
+                })
+            }
+            pb::host_effect::Effect::InvalidateSlices(inv) => json!({
+                "type": "invalidateSlices",
+                "sliceKeys": inv.slice_keys,
+            }),
+            pb::host_effect::Effect::ScheduleTimer(t) => json!({
+                "type": "scheduleTimer",
+                "timerId": t.timer_id,
+                "delayMs": t.delay_ms,
+            }),
+            pb::host_effect::Effect::CancelTimer(t) => json!({
+                "type": "cancelTimer",
+                "timerId": t.timer_id,
+            }),
+            pb::host_effect::Effect::ConnectWebSocket(ws) => json!({
+                "type": "connectWebSocket",
+                "url": ws.url,
+            }),
+            pb::host_effect::Effect::SendWebSocket(ws) => match &ws.frame {
+                Some(pb::send_web_socket_effect::Frame::Text(t)) => {
+                    json!({ "type": "sendWebSocket", "text": t })
+                }
+                _ => json!({ "type": "sendWebSocket" }),
+            },
+            pb::host_effect::Effect::CloseWebSocket(_) => json!({
+                "type": "closeWebSocket",
+            }),
+        })
+        .collect();
+    let last_wf = status
+        .last_workflow_result
+        .as_ref()
+        .and_then(|wf| {
+            let pb::sync_workflow_result::Result::RemoteWorkflow(rw) = wf.result.as_ref()?;
+            let mut obj = json!({
+                "requestId": rw.request_id,
+                "ok": rw.ok,
+                "operation": rw.operation,
+                "error": rw.error,
+                "errorCode": rw.error_code,
+                "status": rw.status,
+                "serverMayHaveCommitted": rw.server_may_have_committed,
+                "sensitiveResultAvailable": rw.sensitive_result_available,
+            });
+            if let Some(raw) = rw.data_json.as_deref() {
+                obj["data"] = serde_json::from_str::<Value>(raw).expect("valid workflow data JSON");
+            }
+            Some(obj)
+        })
+        .unwrap_or(Value::Null);
+    let standing = match status.session_standing() {
+        pb::SessionStanding::Renewing => "renewing",
+        pb::SessionStanding::SignInRequired => "sign_in_required",
+        pb::SessionStanding::Usable | pb::SessionStanding::Unspecified => "usable",
+    };
+    json!({
+        "authenticated": status.authenticated,
+        "sessionStanding": standing,
+        "effects": effects,
+        "activeHttpRequestIds": status.active_http_request_ids,
+        "pendingHttpRequestId": status.pending_http_request_id,
+        "lastWorkflowResult": last_wf,
+    })
 }

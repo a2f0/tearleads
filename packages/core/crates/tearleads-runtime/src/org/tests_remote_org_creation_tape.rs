@@ -15,7 +15,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
 use crate::auth::tests_remote_org_removed_device::{enrollment, remove_from_a_phone};
 use crate::auth::tests_remote_pairing_fixtures::{
-    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, enroll_root, start_sync,
+    MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root, start_sync,
 };
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_unanswered_rotation::pending;
@@ -91,19 +91,14 @@ fn list_devices(
     server: &mut MockAuthServer,
     keys: &RootKeys,
 ) {
-    let started = call_ok(
-        host,
-        state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "listDevices",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-        }),
+    let started = crate::test_host::remote_auth_proto(host, state, &keys.list_devices_req(None));
+    let listed = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+        host, state, server, started,
     );
-    let listed = drive_workflow(host, state, server, started);
-    assert_eq!(listed["lastWorkflowResult"]["ok"], true, "{listed}");
+    assert!(
+        crate::test_host::last_remote_workflow_result(&listed).ok,
+        "{listed:?}"
+    );
 }
 
 fn start_provision(host: &NativeCallbackHost, state: &mut WasmEngineState, name: &str) -> Value {

@@ -314,9 +314,12 @@ fn an_open_document_knows_of_its_release_by_a_root_refresh() {
 fn an_open_document_knows_of_its_release_after_a_failed_request() {
     let (host, mut state, _) = setup();
     open_import(&host, &mut state, "doc-import");
-    let read = json!({ "operation": "listSessions" });
-    let sent = call_ok(&host, &mut state, "remoteAuthWorkflow", &read);
-    let (request_id, ..) = find_http_effect(&sent).expect("a request on its way");
+    let sent = crate::test_host::auth_op_proto(
+        &host,
+        &mut state,
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+    );
+    let (request_id, ..) = crate::test_host::find_proto_http(&sent).expect("a request on its way");
     host.advance_ms(MAX_BIRTH_HOLD_MS);
     let mut engine = ProtoHarness { host, state };
 

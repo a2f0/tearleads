@@ -289,17 +289,3 @@ pub(crate) fn opt_u32(params: &Value, field: &str) -> Result<Option<u32>, (&'sta
             }),
     }
 }
-
-/// Decodes an optional `bool` parameter (`Option<bool>`).
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn opt_bool_tri(
-    params: &Value,
-    field: &str,
-) -> Result<Option<bool>, (&'static str, String)> {
-    match params.get(field) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(("invalid_params", format!("'{field}' must be a boolean"))),
-    }
-}

@@ -27,16 +27,13 @@ use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 const ORIGIN: &str = "https://api.tearleads.test";
 
 fn start_sign_in(install: &mut Install) -> Value {
-    call_ok(
-        &install.host,
-        &mut install.state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "login",
-            "claimToken": "a-token-for-this-sign-in",
-            "userId": TEST_USER_ID,
-        }),
-    )
+    let mut req = crate::test_host::auth_op_req(
+        tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Login,
+    );
+    req.claim_token = Some("a-token-for-this-sign-in".to_owned());
+    req.user_id = Some(TEST_USER_ID.to_owned());
+    let status = crate::test_host::remote_auth_proto(&install.host, &mut install.state, &req);
+    crate::test_host::proto_status_to_test_json(&status)
 }
 
 /// Runs `status` to its end, and returns the paths it asked for and its result.

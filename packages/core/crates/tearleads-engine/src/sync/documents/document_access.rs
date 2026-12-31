@@ -10,6 +10,10 @@ use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use tearleads_core::canonical::StringSet;
 
 use crate::sync::attachments::{BlobAttachmentSummaryWire, parse_document_attachments_list};
+use crate::sync::documents::document_access_parse::{
+    parse_document_access_display, parse_projection_summary_inputs,
+    projection_has_document_manifest,
+};
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::runner::executor_authz::build_attachment_document_authorization;
 use crate::sync::runner::executor_peer_collect::collect_missing_attachment_signer_users;
@@ -31,12 +35,21 @@ mod view;
 
 use view::{
     ProjectionSummaryOutcome, VerifiedProjectionSummary, is_document_unavailable_code,
-    is_keying_incident, map_attachment_verification_incident, projection_has_document_manifest,
-    show_document_access, verify_projection_summary_fields,
+    is_keying_incident, map_attachment_verification_incident, show_document_access,
+    verify_projection_summary_fields,
 };
 
+#[repr(transparent)]
+struct VerifiedDocAccessProjection(Value);
+
+impl VerifiedDocAccessProjection {
+    const fn as_value(&self) -> &Value {
+        &self.0
+    }
+}
+
 struct WarmAttachmentSignersState {
-    doc_projection: Value,
+    doc_projection: VerifiedDocAccessProjection,
     summary: VerifiedProjectionSummary,
     org_id: String,
     bindings: Vec<BlobAttachmentSummaryWire>,
@@ -48,7 +61,7 @@ enum DocumentAccessPhase {
         fetch: FetchVerifiedProjectionStep,
     },
     FetchAttachments {
-        doc_projection: Value,
+        doc_projection: VerifiedDocAccessProjection,
         summary: VerifiedProjectionSummary,
     },
     WarmAttachmentSigners(WarmAttachmentSignersState),
@@ -143,7 +156,10 @@ impl ReadDocumentAccessStepMachine {
                 Ok(SyncStepProgress::NeedHttp(req))
             }
             Ok(SyncStepProgress::Done(doc_projection)) => {
-                let summary = match verify_projection_summary_fields(&doc_projection) {
+                let doc_projection = VerifiedDocAccessProjection(doc_projection);
+                let summary_res = parse_projection_summary_inputs(doc_projection.as_value())
+                    .and_then(|inputs| verify_projection_summary_fields(&inputs));
+                let summary = match summary_res {
                     Ok(ProjectionSummaryOutcome::Verified(summary)) => summary,
                     Ok(ProjectionSummaryOutcome::TornRead(msg)) => {
                         if !self.refetched_for_torn_targets {
@@ -161,7 +177,7 @@ impl ReadDocumentAccessStepMachine {
                             "document.sync",
                             "document",
                             Some(&self.document_id),
-                            projection_org_id(&doc_projection),
+                            projection_org_id(doc_projection.as_value()),
                             &err,
                             deps.env.now_iso,
                         );
@@ -194,7 +210,7 @@ impl ReadDocumentAccessStepMachine {
     fn step_fetch_attachments<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: Value,
+        doc_projection: VerifiedDocAccessProjection,
         summary: VerifiedProjectionSummary,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<SyncStepProgress<Value>, SyncError> {
@@ -215,7 +231,7 @@ impl ReadDocumentAccessStepMachine {
             }
             Err(err) => return Err(err),
         };
-        let org_id = projection_org_id(&doc_projection)
+        let org_id = projection_org_id(doc_projection.as_value())
             .ok_or_else(|| SyncError::protocol("verified document projection missing org id"))?
             .to_owned();
         let bindings = match parse_document_attachments_list(&body) {
@@ -226,15 +242,19 @@ impl ReadDocumentAccessStepMachine {
             }
         };
         if bindings.is_empty() {
+            let display = parse_document_access_display(doc_projection.as_value());
             return Ok(SyncStepProgress::Done(show_document_access(
-                &doc_projection,
+                &display,
                 &summary,
                 &[],
             )));
         }
         if !self.refetched_for_attachments
             && bindings.iter().any(|b| {
-                !projection_has_document_manifest(&doc_projection, &b.document_manifest_hash)
+                !projection_has_document_manifest(
+                    doc_projection.as_value(),
+                    &b.document_manifest_hash,
+                )
             })
         {
             self.refetched_for_attachments = true;
@@ -247,7 +267,7 @@ impl ReadDocumentAccessStepMachine {
     fn begin_signer_warmup_or_verify<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: Value,
+        doc_projection: VerifiedDocAccessProjection,
         summary: VerifiedProjectionSummary,
         org_id: String,
         bindings: Vec<BlobAttachmentSummaryWire>,
@@ -313,7 +333,7 @@ impl ReadDocumentAccessStepMachine {
     fn verify_bindings_and_finish<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: &Value,
+        doc_projection: &VerifiedDocAccessProjection,
         summary: &VerifiedProjectionSummary,
         org_id: &str,
         bindings: &[BlobAttachmentSummaryWire],
@@ -357,11 +377,12 @@ impl ReadDocumentAccessStepMachine {
             Ok(())
         });
         match outcome {
-            Ok(()) => Ok(SyncStepProgress::Done(show_document_access(
-                doc_projection,
-                summary,
-                bindings,
-            ))),
+            Ok(()) => {
+                let display = parse_document_access_display(doc_projection.as_value());
+                Ok(SyncStepProgress::Done(show_document_access(
+                    &display, summary, bindings,
+                )))
+            }
             Err(err) => {
                 self.record_attachment_incident(deps, org_id, &err);
                 Err(err)
@@ -412,16 +433,17 @@ fn collect_missing_for_bindings<P: StepPorts>(
 fn verify_active_bindings<P: StepPorts>(
     deps: &StepRuntimeDeps<'_, P>,
     document_id: &str,
-    doc_projection: &Value,
+    doc_projection: &VerifiedDocAccessProjection,
     org_id: &str,
     bindings: &[BlobAttachmentSummaryWire],
     held: &HeldPeople,
 ) -> Result<Option<VouchedUsers>, SyncError> {
+    let raw = doc_projection.as_value();
     let vouched = if held.is_empty() {
         None
     } else {
         Some(VouchedUsers::compared_for_document(
-            doc_projection,
+            raw,
             org_id,
             held,
             deps.exec.group_policies(),
@@ -430,7 +452,7 @@ fn verify_active_bindings<P: StepPorts>(
     let signers = held.effective_signers_for_org(deps.exec, Some(org_id));
     for binding in bindings {
         let authorization = build_attachment_document_authorization(
-            doc_projection,
+            raw,
             &binding.document_manifest_hash,
             deps.exec.group_policies(),
         )?;

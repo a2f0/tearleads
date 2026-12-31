@@ -25,7 +25,7 @@ pub(in crate::sync) use crate::sync::documents::document_push_settle::{
 use crate::sync::documents::document_sync_wire::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
     DocumentSyncConflictKind, DocumentSyncResponseWire, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
-    MAX_DOCUMENT_SYNC_REQUEST_BYTES,
+    MAX_DOCUMENT_SYNC_REQUEST_BYTES, parse_document_sync_conflict, parse_document_sync_response,
 };
 pub use crate::sync::documents::document_write::{
     DocumentCreateAck, SignedWriteHeader, WriteHeaderSignInput, create_document_on_server,
@@ -182,14 +182,21 @@ where
     let path = format!("/documents/{}/sync", req.frontier.document_id);
 
     match client.post_json_verified(storage, &path, Some(&body_val), true) {
-        Ok(resp_val) => settle_push_success(
-            storage,
-            req,
-            &resp_val,
-            &sent_meta,
-            queued.len(),
-            Some(client.transparency_coords()),
-        ),
+        Ok(resp_val) => {
+            let response = parse_document_sync_response(
+                &resp_val,
+                &req.frontier.document_id,
+                req.frontier.content_key_epoch,
+            )?;
+            settle_push_success(
+                storage,
+                req,
+                response,
+                &sent_meta,
+                queued.len(),
+                Some(client.transparency_coords()),
+            )
+        }
         Err(SyncError::HttpStatus(http))
             if http.status == 400
                 && http.code.as_deref() == Some("document_sync_content_key_epoch_ahead") =>
@@ -201,15 +208,10 @@ where
         {
             Ok(DocumentPushOutcome::AuthoritativeNotFound)
         }
-        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => handle_push_conflict(
-            storage,
-            rng,
-            req,
-            &sent_meta,
-            queued.len(),
-            http.code.as_deref(),
-            http.body.as_ref(),
-        ),
+        Err(SyncError::HttpStatus(ref http)) if http.status == 409 => {
+            let conflict = parse_document_sync_conflict(http.code.as_deref(), http.body.as_ref())?;
+            handle_push_conflict(storage, rng, req, &sent_meta, queued.len(), conflict)
+        }
         Err(err) => Err(err),
     }
 }

@@ -120,16 +120,13 @@ impl Check {
     }
 
     fn save_note(&mut self, container_id: &str, organization_id: &str) {
-        let mut note = crate::test_host::save_doc_proto_req(
+        crate::test_host::save_user_note_proto(
+            &self.host,
+            &mut self.state,
             NOTE,
-            RUNTIME_SEED,
-            Some(container_id),
-            Some(organization_id),
-            Some("note"),
-            Some("note"),
+            (Some(container_id), Some(organization_id)),
+            (RUNTIME_SEED, USER_ID, "note"),
         );
-        note.user_id = Some(USER_ID.to_owned());
-        let _ = crate::test_host::save_document_proto(&self.host, &mut self.state, &note);
     }
 
     /// The server's id of the note, which it has once it is uploaded.

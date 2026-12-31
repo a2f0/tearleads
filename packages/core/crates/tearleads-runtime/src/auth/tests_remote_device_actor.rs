@@ -76,27 +76,60 @@ impl Install {
         operation: &str,
         target: &str,
     ) -> (bool, Value) {
-        let mut params = json!({
-            "operation": operation,
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "actor": offer(keys),
-            "targetDeviceId": target,
-            "newLabel": "Renamed",
-            "descriptor": { "platform": "web", "os": "Linux" },
-        });
-        if operation == "approveDevicePairing" {
+        let pairing_id = (operation == "approveDevicePairing").then(|| {
             let (new, mut new_state) = new_install(server, false);
-            let pairing_id =
-                start_inspected_pairing(&new, &mut new_state, &self.host, &mut self.state, server);
-            params["pairingId"] = json!(pairing_id);
+            start_inspected_pairing(&new, &mut new_state, &self.host, &mut self.state, server)
+        });
+        let (v, e) = keys.pub_bytes();
+        let op = match operation {
+            "renameDevice" => {
+                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RenameDevice
+            }
+            "updateDeviceDescriptor" => {
+                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::UpdateDeviceDescriptor
+            }
+            "approveDevicePairing" => {
+                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ApproveDevicePairing
+            }
+            "removeDevice" => {
+                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RemoveDevice
+            }
+            other => panic!("unexpected device actor operation: {other}"),
+        };
+        let mut req = crate::test_host::auth_device_req(op, TEST_USER_ID, (&v, &e));
+        req.actor = Some(if offer(keys)["kind"] == "root" {
+            let fp = keys.open_identity(&self.host, &mut self.state);
+            crate::test_host::root_device_actor(&fp)
+        } else {
+            crate::test_host::enrolled_device_actor()
+        });
+        match operation {
+            "renameDevice" => {
+                req.target_device_id = Some(target.to_owned());
+                req.label = Some("Renamed".to_owned());
+            }
+            "updateDeviceDescriptor" => {
+                req.target_device_id = Some(target.to_owned());
+                req.descriptor = Some(tearleads_proto::engine::v1::RemoteDeviceDescriptor {
+                    platform: tearleads_proto::engine::v1::RemoteDevicePlatform::Web as i32,
+                    os: Some("Linux".to_owned()),
+                });
+            }
+            "approveDevicePairing" => req.pairing_id = pairing_id,
+            "removeDevice" => req.target_device_id = Some(target.to_owned()),
+            _ => unreachable!(),
         }
-        let started = call_ok(&self.host, &mut self.state, "remoteAuthWorkflow", &params);
-        let is_sent = !started["pendingHttpRequestId"].is_null();
-        let done = drive_workflow(&self.host, &mut self.state, server, started);
-        self.effects = done["effects"].clone();
-        (is_sent, done["lastWorkflowResult"].clone())
+        let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        let is_sent = started.pending_http_request_id.is_some();
+        let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+            &self.host,
+            &mut self.state,
+            server,
+            started,
+        );
+        let done_json = crate::test_host::proto_status_to_test_json(&done);
+        self.effects = done_json["effects"].clone();
+        (is_sent, done_json["lastWorkflowResult"].clone())
     }
 
     /// Asks for every change, and expects each to be signed by `signer`, which is a

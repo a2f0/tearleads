@@ -37,21 +37,22 @@ pub(crate) fn remove_from_a_phone(
     removed: &NativeCallbackHost,
 ) -> UserDeviceEnrollment {
     let (phone, mut phone_state) = enroll_root(server, keys);
-    let started = call_ok(
+    let req = keys.remove_device_req(
+        &enrollment(removed).device_id,
+        None,
+        crate::test_host::enrolled_device_actor(),
+    );
+    let started = crate::test_host::remote_auth_proto(&phone, &mut phone_state, &req);
+    let result = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
         &phone,
         &mut phone_state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "removeDevice",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "targetDeviceId": enrollment(removed).device_id,
-            "actor": { "kind": "enrolledDevice" },
-        }),
+        server,
+        started,
     );
-    let result = drive_workflow(&phone, &mut phone_state, server, started);
-    assert_eq!(result["lastWorkflowResult"]["ok"], true, "{result}");
+    assert!(
+        crate::test_host::last_remote_workflow_result(&result).ok,
+        "{result:?}"
+    );
     enrollment(&phone)
 }
 

@@ -21,9 +21,8 @@ use crate::blobs::BlobStorePort;
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_standing::is_refused_deletion;
 use crate::sync::ids::DocumentId;
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
-use crate::sync::transport::http::SyncHttpClient;
+pub use crate::sync::transport::lane_ports::SyncLanePorts;
 use crate::sync::transport::realtime_interest::InterestContainerNode;
 use crate::sync::transport::signed_reads::{SignedReadOutcome, SignedReadStep};
 
@@ -118,40 +117,6 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncEngineDeps").finish_non_exhaustive()
-    }
-}
-
-/// Borrowed I/O and verification handles passed into each [`SyncLaneExecutor`] call.
-pub struct SyncLanePorts<'a, 'c, S, H, C, K, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    /// Local SQLite persistence port.
-    pub storage: &'a mut S,
-    /// Authenticated sync HTTP client.
-    pub client: &'a mut SyncHttpClient<'c, H, K>,
-    /// Bulk AES-256-GCM / SHA-256 crypto port.
-    pub crypto: &'a C,
-    /// Cryptographic RNG port.
-    pub rng: &'a mut R,
-    /// Shared held projection citations cache.
-    pub held_citations: &'a mut HeldProjectionCitations,
-}
-
-impl<S, H, C, K, R> std::fmt::Debug for SyncLanePorts<'_, '_, S, H, C, K, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SyncLanePorts").finish_non_exhaustive()
     }
 }
 

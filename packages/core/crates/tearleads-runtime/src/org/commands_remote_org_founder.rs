@@ -50,7 +50,9 @@ pub(crate) fn reads_who_founded<H: EngineHostCallbacks>(
     let mut refusal = None;
     for id in list_folders_with_role(ports.storage, organization_id, &slot)? {
         match ports.current_folder(&id, now_iso) {
-            Ok(folder) if is_names_folder(&folder, organization_id, &slot) => return Ok(true),
+            Ok(folder) if is_names_folder(folder.as_value(), organization_id, &slot) => {
+                return Ok(true);
+            }
             // The server only claims that it is the one.
             Ok(_) => {}
             // The run goes on once the server has answered.

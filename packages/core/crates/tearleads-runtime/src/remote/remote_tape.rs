@@ -30,13 +30,13 @@ use crate::org::commands_verified_read::policy_parallel::PolicyHistorySlotOpStat
 use crate::remote::commands_answered_workflow::AnsweredWorkflowOpState;
 use crate::remote::commands_remote_recover_attachments::RecoverDetachedAttachmentsOpState;
 use crate::remote::commands_remote_stepped_read::SteppedReadOpState;
+#[cfg(test)]
+pub(crate) use crate::remote::remote_tape_codec::opt_u32;
 pub(crate) use crate::remote::remote_tape_codec::{
     encode_diverged_result, encode_remote_workflow_result, encode_remote_workflow_result_flagged,
     encode_sync_error_payload, outlives_the_run, push_invalidation_effect, req_b64_bytes,
     req_b64_secret,
 };
-#[cfg(test)]
-pub(crate) use crate::remote::remote_tape_codec::{opt_bool_tri, opt_u32};
 pub(crate) use crate::remote::remote_tape_transparency::run_in_commit_savepoint;
 #[cfg(test)]
 pub(crate) use crate::remote::remote_tape_transparency::run_in_remote_savepoint;
