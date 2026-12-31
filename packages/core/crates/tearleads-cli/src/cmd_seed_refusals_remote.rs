@@ -26,11 +26,10 @@ use crate::cmd_seed_external_shares::{
 };
 use crate::cmd_seed_roster::{
     PrepareRosterParams, load_roster_recipient_checkpoints, prepare_roster_state,
-    with_seed_admin_client,
 };
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
-use crate::online_sync_policy::retry_on_stale_user;
+use crate::online_sync_policy::{retry_on_stale_user, with_seed_admin_client};
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{
     PersonalAccountContext, ResolvePersonalAccountParams, refresh_stale_seed_user,

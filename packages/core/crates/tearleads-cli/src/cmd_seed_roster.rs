@@ -38,7 +38,6 @@ use crate::cmd_seed_delegated_grants::collect_existing_custom_groups;
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::CliSyncSession;
-pub(crate) use crate::online_sync_policy::with_seed_admin_client;
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::CliMemberRegistrar;
 use crate::sync_transfer::PersonalAccountContext;

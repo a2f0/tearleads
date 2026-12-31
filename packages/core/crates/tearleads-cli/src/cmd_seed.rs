@@ -24,7 +24,7 @@ use crate::cmd_seed_delegated_grants::{OwnerDelegatedContext, maybe_apply_delega
 use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
 use crate::cmd_seed_roster::{
     PrepareRosterParams, SeedOnlineEngineClients, SeedOnlineEngineRun, invoke_seed_online_engine,
-    prepare_roster_state, with_seed_admin_client,
+    prepare_roster_state,
 };
 use crate::cmd_seed_v9::{SeedV9Params, V9EnhancementClients, apply_online_v9_enhancements};
 use crate::error::CliError;
@@ -32,7 +32,7 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
 };
 use crate::online_sync_orgs::sync_principal_and_unwrap;
-use crate::online_sync_policy::retry_on_stale_user;
+use crate::online_sync_policy::{retry_on_stale_user, with_seed_admin_client};
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::with_factory_session;
 use crate::sync_transfer::{

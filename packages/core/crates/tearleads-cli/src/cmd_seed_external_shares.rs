@@ -19,13 +19,13 @@ use tearleads_host::clock_rng::NativeClock;
 
 use crate::cmd_seed_roster::{
     PrepareRosterParams, PreparedRosterState, load_roster_recipient_checkpoints,
-    prepare_roster_state, with_seed_admin_client,
+    prepare_roster_state,
 };
 use crate::cmd_seed_v9::{SeedV9Params, SeedV9Report, rename_organization_profile_online};
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::CliSyncSession;
-use crate::online_sync_policy::{pin_self_identity, retry_on_stale_user};
+use crate::online_sync_policy::{pin_self_identity, retry_on_stale_user, with_seed_admin_client};
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
 use crate::sync_transfer::{

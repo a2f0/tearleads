@@ -36,11 +36,12 @@ use crate::cmd_seed_delegated_grants::{
 };
 use crate::cmd_seed_roster::{
     RosterMemberPolicies, load_roster_recipient_checkpoints, require_policy_snapshot,
-    resolve_existing_member_targets, with_seed_admin_client,
+    resolve_existing_member_targets,
 };
 use crate::error::CliError;
 use crate::io_ctx::{DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::{CliSyncSession, mutation_context_for_scope};
+use crate::online_sync_policy::with_seed_admin_client;
 use crate::trace::{Tracer, TracingHttpPort};
 
 struct CoAdminOrgState {
