@@ -253,7 +253,11 @@ fn a_folder_that_is_read_again_names_no_group_of_another_organization() {
     read_together(&mut install, &[&eves], 0).unwrap();
     let newer = install.folder.needs_key.clone();
     let ctx = install.lane.mutation_context(SIGNED_AT);
-    ctx.accept(&mut install.db, &parent_of(&newer)).unwrap();
+    ctx.accept(
+        &mut install.db,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&parent_of(&newer)),
+    )
+    .unwrap();
 
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         if request.url.ends_with("/query") {
@@ -262,13 +266,18 @@ fn a_folder_that_is_read_again_names_no_group_of_another_organization() {
             stop(&newer)
         }
     });
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(9);
+    let mut held = HeldProjectionCitations::default();
     let rekeyed = rekey_container(
-        &mut install.db,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(9),
-        &mut HeldProjectionCitations::default(),
-        &install.folder.current,
+        &mut crate::sync::mutations::SyncLanePorts::new(
+            &mut install.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&install.folder.current),
         None,
         &ctx,
         &mut StringMap::new(),
@@ -293,9 +302,26 @@ fn a_document_or_a_citation_names_no_group_of_another_organization() {
     let mut rng = SplitMixRng(9);
     let held = std::slice::from_ref(folder);
     let results = [
-        ctx.accept_document(db, &document),
-        recite_container(db, &mut client, &mut rng, folder, &ctx).map(drop),
-        recite_held_descendants(db, &mut client, &mut rng, held, &ctx).map(drop),
+        ctx.accept_document(
+            db,
+            crate::sync::mutations::DocumentProjectionWire::from_wire(&document),
+        ),
+        recite_container(
+            db,
+            &mut client,
+            &mut rng,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
+            &ctx,
+        )
+        .map(drop),
+        recite_held_descendants(
+            db,
+            &mut client,
+            &mut rng,
+            crate::sync::mutations::ContainerProjectionSliceWire::from_slice(held),
+            &ctx,
+        )
+        .map(drop),
     ];
     assert!(results.iter().all(refused), "{results:?}");
 }

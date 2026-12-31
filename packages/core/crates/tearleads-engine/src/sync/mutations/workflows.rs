@@ -11,8 +11,6 @@ use zeroize::Zeroizing;
 
 use super::super::crypto_kek_seal::ContainerKekKeyringEntryInput;
 use super::super::executor_trust::cache_verified_container_projection;
-use super::super::http::SyncHttpClient;
-use super::super::projections_wire::HeldProjectionCitations;
 use super::super::ws_codec::percent_encode_query_value;
 use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::{
@@ -24,7 +22,7 @@ use super::ancestor_repair::{
     projection_with_current_ancestors,
 };
 use super::carried_rekeys::{CarriedRekeyPorts, submit_rotation_carrying_descendants};
-use super::plan_helpers::read_projection_leaf;
+use super::plan_helpers::read_projection_leaf_wire;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::plan_revoke::build_container_revoke_plan;
 use super::plan_share::{
@@ -37,7 +35,7 @@ use super::wire_types::{
     ContainerRotationAck, classify_container_mutation_http_error,
 };
 pub use super::workflows_context::ContainerMutationContext;
-pub use super::workflows_create::{CreatedContainerResult, create_container};
+pub use super::workflows_create::{CreateContainerSpec, CreatedContainerResult, create_container};
 use crate::sync::recipient_checkpoints::{Recipient, RecipientCheckpoints};
 use crate::sync::transport::lane_ports::SyncLanePorts;
 
@@ -77,13 +75,8 @@ enum ShareAttempt {
 /// # Errors
 /// Returns [`SyncError::ContainerKekRepairInaccessible`] if a required stale
 /// ancestor cannot be repaired, or [`SyncError`] on HTTP/ack/storage failure.
-#[allow(clippy::too_many_arguments)]
 pub fn share_container<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     container_id: &str,
     initial_projection: Value,
     recipient: &ContainerShareRecipient<'_>,
@@ -109,32 +102,34 @@ where
     let (mut attempt, mut current_projection) = (ShareAttempt::Initial, initial_projection);
     loop {
         let projection = projection_with_current_ancestors(
-            &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+            ports,
             container_id,
             current_projection,
             ctx,
             known_keks,
         )?;
-        let leaf_cid = read_projection_leaf(&projection)?.container_id;
+        let proj_wire = ContainerProjectionWire::from_wire(&projection);
+        let leaf_cid = read_projection_leaf_wire(proj_wire)?.container_id;
         if leaf_cid != container_id {
             return Err(SyncError::Protocol(format!(
                 "share_container target {container_id} disagrees with projection leaf {leaf_cid}"
             )));
         }
-        let checkpoints = RecipientCheckpoints::load(storage)?;
+        let checkpoints = RecipientCheckpoints::load(ports.storage)?;
         let plan = build_container_share_plan(
-            crypto,
-            rng,
+            ports.crypto,
+            ports.rng,
             &ContainerSharePlanInput::from_context(
-                ContainerProjectionWire::from_wire(&projection),
+                proj_wire,
                 recipient,
                 ctx,
                 &checkpoints,
                 known_keks,
             ),
         )?;
-        match client
-            .post_json_verified(storage, &path, Some(&plan.request), true)
+        match ports
+            .client
+            .post_json_verified(ports.storage, &path, Some(&plan.request), true)
             .map_err(classify_container_mutation_http_error)
         {
             Ok(resp) => {
@@ -143,7 +138,7 @@ where
                     ContainerMutationAckWire::from_wire(&resp),
                 )?;
                 persist_acknowledged_container_mutations_atomically(
-                    storage,
+                    ports.storage,
                     &[(&plan.head, &ack)],
                     ctx.now_iso,
                 )?;
@@ -152,7 +147,7 @@ where
                     resp.get("readModel").filter(|v| !v.is_null()),
                 ) {
                     let _applied = crate::admin::org_read_model::apply_committed_read_model_delta(
-                        storage,
+                        ports.storage,
                         &ctx.author.organization_id,
                         &ctx.author.signer_user_id,
                         cursor,
@@ -160,9 +155,9 @@ where
                         ctx.now_iso,
                     )?;
                 }
-                cache_verified_container_projection(held, &projection);
+                cache_verified_container_projection(ports.held_citations, &projection);
                 if let Ok(served) = served_bundle_from_plan_head(&plan.head) {
-                    held.insert_served_bundle(served);
+                    ports.held_citations.insert_served_bundle(served);
                 }
                 return Ok(ack);
             }
@@ -172,8 +167,13 @@ where
                     && attempt == ShareAttempt::Initial =>
             {
                 attempt = ShareAttempt::AfterAncestor409;
-                current_projection =
-                    fetch_single_container_projection(storage, client, held, container_id, ctx)?;
+                current_projection = fetch_single_container_projection(
+                    ports.storage,
+                    ports.client,
+                    ports.held_citations,
+                    container_id,
+                    ctx,
+                )?;
             }
             Err(err) => return Err(err),
         }
@@ -188,14 +188,9 @@ where
 /// # Errors
 /// Returns [`SyncError`] on stale/forged override, `ContainerCarriedRekeyLimit`,
 /// HTTP error, ack mismatch, or SQLite persistence failure.
-#[allow(clippy::too_many_arguments)]
 pub fn rekey_container<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    projection: &Value,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    projection: ContainerProjectionWire<'_>,
     keyring_entries_override: Option<&[ContainerKekKeyringEntryInput]>,
     ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
@@ -207,36 +202,20 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
+    let accepted = ctx.accept_held_on_lane(ports, Cow::Borrowed(projection.as_raw()))?;
     let leaf = RotationLeaf::AncestorsOnly;
-    let projection = &*projection_for_rotation(
-        &mut SyncLanePorts::new(storage, client, crypto, rng, held),
-        accepted,
-        leaf,
-        ctx,
-        known_keks,
-    )?;
-    let checkpoints = ctx.load_checkpoints(storage)?;
+    let projection = projection_for_rotation(ports, accepted, leaf, ctx, known_keks)?;
+    let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let input = ctx.rotation_input(
-        projection,
+        ContainerProjectionWire::from_wire(&projection),
         keyring_entries_override,
         &checkpoints,
         known_keks,
     );
-    let plan = build_container_rekey_plan(crypto, rng, &input)?;
+    let plan = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
-    finish_rotation_workflow(
-        storage, client, crypto, rng, held, &endpoint, plan, ctx, known_keks,
-    )
-}
-
-fn direct_grants(projection: &Value) -> Option<&Value> {
-    projection
-        .get("path")
-        .and_then(Value::as_array)?
-        .last()?
-        .pointer("/state/directGrants")
+    finish_rotation_workflow(ports, &endpoint, plan, ctx, known_keks)
 }
 
 /// Revokes a direct user or group grant via `POST /containers/{id}/revoke`
@@ -251,14 +230,9 @@ fn direct_grants(projection: &Value) -> Option<&Value> {
 /// Returns [`SyncError::RecipientBehind`] if `projection` is stale, and otherwise
 /// [`SyncError`] on access refusal, missing grant, HTTP error, ack mismatch, or SQLite
 /// persistence failure.
-#[allow(clippy::too_many_arguments)]
 pub fn revoke_container<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    projection: &Value,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    projection: ContainerProjectionWire<'_>,
     subject_type: &str,
     subject_id: &str,
     ctx: &ContainerMutationContext<'_>,
@@ -272,15 +246,17 @@ where
     R: RngPort + ?Sized,
 {
     let chosen_for = projection;
-    let container_id = read_projection_leaf(projection)?.container_id.to_owned();
+    let container_id = read_projection_leaf_wire(projection)?
+        .container_id
+        .to_owned();
     let outdated = || SyncError::RecipientBehind(Recipient::Folder(container_id.clone()));
-    let accepted = ctx.accept_held(storage, client, held, Cow::Borrowed(projection))?;
+    let accepted = ctx.accept_held_on_lane(ports, Cow::Borrowed(projection.as_raw()))?;
     if matches!(accepted, Cow::Owned(_)) {
         return Err(outdated());
     }
     let except = (subject_type == "group").then_some(subject_id);
     let leaf = if StaleLevels::leaf_has_newer_group_key(
-        storage,
+        ports.storage,
         ContainerProjectionWire::from_wire(&accepted),
         ctx.group_policies,
         except,
@@ -289,33 +265,22 @@ where
     } else {
         RotationLeaf::ReportIfBehind
     };
-    let projection = &*projection_for_rotation(
-        &mut SyncLanePorts::new(storage, client, crypto, rng, held),
-        accepted,
-        leaf,
-        ctx,
-        known_keks,
-    )?;
-    if direct_grants(projection) != direct_grants(chosen_for) {
+    let projection = projection_for_rotation(ports, accepted, leaf, ctx, known_keks)?;
+    let proj_wire = ContainerProjectionWire::from_wire(&projection);
+    if !proj_wire.same_direct_grants(chosen_for) {
         return Err(outdated());
     }
-    let checkpoints = ctx.load_checkpoints(storage)?;
-    let input = ctx.rotation_input(projection, None, &checkpoints, known_keks);
-    let plan = build_container_revoke_plan(crypto, rng, &input, subject_type, subject_id)?;
+    let checkpoints = ctx.load_checkpoints(ports.storage)?;
+    let input = ctx.rotation_input(proj_wire, None, &checkpoints, known_keks);
+    let plan =
+        build_container_revoke_plan(ports.crypto, ports.rng, &input, subject_type, subject_id)?;
     validate_path_segment(&plan.head.container_id, "containerId")?;
     let endpoint = format!("/containers/{}/revoke", plan.head.container_id);
-    finish_rotation_workflow(
-        storage, client, crypto, rng, held, &endpoint, plan, ctx, known_keks,
-    )
+    finish_rotation_workflow(ports, &endpoint, plan, ctx, known_keks)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn finish_rotation_workflow<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     endpoint_path: &str,
     plan: ContainerRotationPlan,
     ctx: &ContainerMutationContext<'_>,
@@ -328,9 +293,20 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut ports = CarriedRekeyPorts::new(storage, client, crypto, rng, held);
-    let submitted =
-        submit_rotation_carrying_descendants(&mut ports, endpoint_path, &plan, ctx, known_keks)?;
+    let mut rekey_ports = CarriedRekeyPorts::new(
+        ports.storage,
+        ports.client,
+        ports.crypto,
+        ports.rng,
+        ports.held_citations,
+    );
+    let submitted = submit_rotation_carrying_descendants(
+        &mut rekey_ports,
+        endpoint_path,
+        &plan,
+        ctx,
+        known_keks,
+    )?;
     let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         std::iter::once((&plan.head, &submitted.ack.primary))
             .chain(
@@ -341,15 +317,15 @@ where
                     .zip(submitted.ack.carried_rekeys.iter()),
             )
             .collect();
-    persist_acknowledged_container_mutations_atomically(storage, &entries, ctx.now_iso)?;
+    persist_acknowledged_container_mutations_atomically(ports.storage, &entries, ctx.now_iso)?;
     for proj in std::iter::once(&plan.writer_projection)
         .chain(submitted.carried_plans.iter().map(|c| &c.writer_projection))
     {
-        ctx.confirm_signed_access(storage, proj)?;
+        ctx.confirm_signed_access(ports.storage, ContainerProjectionWire::from_wire(proj))?;
     }
     for (head, _) in &entries {
         if let Ok(served) = served_bundle_from_plan_head(head) {
-            held.insert_served_bundle(served);
+            ports.held_citations.insert_served_bundle(served);
         }
     }
     for (ep_id, kek) in std::iter::once((&plan.container_key_epoch_id, &plan.container_kek)).chain(

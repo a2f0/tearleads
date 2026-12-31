@@ -52,12 +52,7 @@ where
     R: RngPort + ?Sized,
 {
     let projection = ctx
-        .accept_held(
-            ports.storage,
-            ports.client,
-            ports.held_citations,
-            Cow::Owned(initial_projection),
-        )?
+        .accept_held_on_lane(ports, Cow::Owned(initial_projection))?
         .into_owned();
     repair_held_projection(
         ports,
@@ -329,12 +324,8 @@ where
                 }
             };
             match rekey_container(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held_citations,
-                &stale_projection,
+                ports,
+                ContainerProjectionWire::from_wire(&stale_projection),
                 None,
                 ctx,
                 known_keks,
@@ -366,10 +357,7 @@ where
         )))
     })();
     finish_repaired_ancestors(
-        ports.storage,
-        ports.client,
-        ports.rng,
-        ports.held_citations,
+        ports,
         container_id,
         loop_res,
         repaired_order,

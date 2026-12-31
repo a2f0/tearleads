@@ -132,15 +132,6 @@
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs": 13,
     "packages/core/crates/tearleads-engine/src/sync/crawl/container_path_access.rs": 10,
     "packages/core/crates/tearleads-engine/src/sync/crawl/refused_folder.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_unlink.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_context.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_create.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_delete.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_caches.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_keys.rs": 4,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_org_trust.rs": 3,
@@ -404,33 +395,6 @@
     },
     "packages/core/crates/tearleads-engine/src/seed/verify_owner.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_remote.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container_unlink.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_create.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_delete.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_move_recite.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/workflows_recite_pinned.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_attach.rs": {
       "rustTooManyArguments": 1

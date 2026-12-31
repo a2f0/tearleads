@@ -194,14 +194,21 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let out = move_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
             &mut alice.rng,
             alice.engine.held_citations_mut(),
-            &sub.writer_projection,
-            &folder_b.writer_projection,
+        );
+        let out = move_container(
+            &mut lane,
+            tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                &sub.writer_projection,
+            ),
+            tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                &folder_b.writer_projection,
+            ),
             false,
             &ctx,
             &mut known,
@@ -231,12 +238,15 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let _ack = share_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
             &mut alice.rng,
             alice.engine.held_citations_mut(),
+        );
+        let _ack = share_container(
+            &mut lane,
             &folder_b_id,
             folder_b.writer_projection,
             &ContainerShareRecipient::User {
@@ -279,12 +289,15 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let _ack = share_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
             &mut alice.rng,
             alice.engine.held_citations_mut(),
+        );
+        let _ack = share_container(
+            &mut lane,
             &grandchild_id,
             grandchild.writer_projection,
             &ContainerShareRecipient::User {
@@ -343,13 +356,18 @@ fn live_api_02_containers_create_share_move_and_rekey() {
             .unwrap();
         let ctx = alice.executor.mutation_context(&NOW_ISO);
         let mut known = alice.executor.known_container_keks().clone();
-        let out = rekey_container(
+        let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
             alice.store.db_mut(),
             &mut client,
             &alice.crypto,
             &mut alice.rng,
             alice.engine.held_citations_mut(),
-            &fresh_b_proj.projection,
+        );
+        let out = rekey_container(
+            &mut lane,
+            tearleads_engine::sync::mutations::ContainerProjectionWire::from_wire(
+                &fresh_b_proj.projection,
+            ),
             None,
             &ctx,
             &mut known,
@@ -450,17 +468,17 @@ fn create_child(
         .unwrap();
     let ctx = alice.executor.mutation_context(&NOW_ISO);
     let mut known = alice.executor.known_container_keks().clone();
-    let res = create_container(
+    let mut lane = tearleads_engine::sync::mutations::SyncLanePorts::new(
         alice.store.db_mut(),
         &mut client,
         &alice.crypto,
         &mut alice.rng,
         alice.engine.held_citations_mut(),
+    );
+    let res = create_container(
+        &mut lane,
         parent_projection,
-        None,
-        None,
-        None,
-        &[],
+        &tearleads_engine::sync::mutations::CreateContainerSpec::default(),
         &ctx,
         &mut known,
     )

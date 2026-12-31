@@ -241,7 +241,10 @@ where
                 document_id: did,
                 projection,
             } if did == document_id => {
-                ctx.accept_document(storage, &projection)?;
+                ctx.accept_document(
+                    storage,
+                    crate::sync::mutations::DocumentProjectionWire::from_wire(&projection),
+                )?;
                 return Ok(projection);
             }
             DecodedDocumentProjectionItem::Failure {

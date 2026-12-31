@@ -94,8 +94,7 @@ fn resign_stale_group_entries<H: EngineHostCallbacks>(
             SyncError::Protocol(format!("missing refreshed projection for stale '{cid}'"))
         })?;
         let rebased = served.rebased_on(&active_paths);
-        let rot_input =
-            ctx.rotation_input(rebased.as_value(), None, &checkpoints, &state.temp_keks);
+        let rot_input = ctx.rotation_input(rebased.as_wire(), None, &checkpoints, &state.temp_keks);
         let plan = build_container_rekey_plan(crypto, ports.rng, &rot_input)?;
         let verified_proj = VerifiedWriterProjection::from_rotation_plan(&plan);
         let _ = state

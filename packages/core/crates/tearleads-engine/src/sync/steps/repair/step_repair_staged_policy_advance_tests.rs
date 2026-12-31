@@ -174,7 +174,12 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
                 .exec
                 .with_org_mutation_context(&author, SIGNED_AT, |ctx, known_keks| {
                     let checkpoints = ctx.load_checkpoints(ports.storage)?;
-                    let input = ctx.rotation_input(&root_proj, None, &checkpoints, known_keks);
+                    let input = ctx.rotation_input(
+                        crate::sync::mutations::ContainerProjectionWire::from_wire(&root_proj),
+                        None,
+                        &checkpoints,
+                        known_keks,
+                    );
                     let primary = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
                     let (carried, verified) = plan_served_descendant_rekeys_verified(
                         ports.storage,

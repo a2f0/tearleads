@@ -39,17 +39,20 @@ fn share(left_out: &mut LeftOut) -> SyncError {
             held: &mut HeldProjectionCitations::default(),
         };
         ports.retry_with_current(SIGNED_AT, |ports| {
+            let ctx = ports.exec.mutation_context(SIGNED_AT);
             share_container(
-                ports.storage,
-                ports.client,
-                ports.crypto,
-                ports.rng,
-                ports.held,
+                &mut crate::sync::mutations::SyncLanePorts::new(
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    ports.rng,
+                    ports.held,
+                ),
                 FOLDER,
                 old.clone(),
                 &recipient,
                 None,
-                &ports.exec.mutation_context(SIGNED_AT),
+                &ctx,
                 &mut StringMap::new(),
             )
         })

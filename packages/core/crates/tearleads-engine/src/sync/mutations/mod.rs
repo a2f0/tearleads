@@ -22,6 +22,8 @@ pub(in crate::sync::mutations) mod codec {
     pub(in crate::sync::mutations) mod plan_parse;
     #[path = "plan_wire.rs"]
     pub(in crate::sync::mutations) mod plan_wire;
+    #[path = "workflows_parse.rs"]
+    pub(in crate::sync::mutations) mod workflows_parse;
     #[path = "wraps_parse.rs"]
     pub(in crate::sync::mutations) mod wraps_parse;
 }
@@ -127,12 +129,13 @@ pub use self::carried_rekeys::{
 pub use self::codec::ack_parse::{
     ContainerMutationAckSliceWire, ContainerMutationAckWire, MetadataDocumentBundleWire,
 };
+pub use self::codec::wraps_parse::ContainerProjectionSliceWire;
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
-    DeleteContainerOutcome, PurgeContainerOutcome, collect_subtree_containers_leaf_first,
-    delete_container_on_server, delete_local_only_container, ensure_container_locally_empty,
-    is_trash_container, purge_container_tree_local, purge_container_tree_remote,
-    purge_local_document_rows, selection_for_remote_purge,
+    DeleteContainerOutcome, DeleteContainerTarget, PurgeContainerOutcome,
+    collect_subtree_containers_leaf_first, delete_container_on_server, delete_local_only_container,
+    ensure_container_locally_empty, is_trash_container, purge_container_tree_local,
+    purge_container_tree_remote, purge_local_document_rows, selection_for_remote_purge,
 };
 pub(super) use self::delete_container_local::is_trash_slot;
 pub(in crate::sync) use self::delete_container_local::local_container_content;
@@ -189,8 +192,8 @@ pub use self::wire_types::{
     parse_descendant_rekeys_required,
 };
 pub use self::workflows::{
-    ContainerMutationContext, CreatedContainerResult, RotatedContainerResult, create_container,
-    rekey_container, revoke_container, share_container,
+    ContainerMutationContext, CreateContainerSpec, CreatedContainerResult, RotatedContainerResult,
+    create_container, rekey_container, revoke_container, share_container,
 };
 pub use self::workflows_move_recite::{
     MovedContainerOutcome, move_container, recite_container, recite_held_descendants,
