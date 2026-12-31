@@ -47,7 +47,13 @@ function lockEnding(localFailure: boolean, released: boolean): LockEnding {
   return released ? "released" : "release-failed";
 }
 
-const RESET_STACKS = ["postgres", "storage", "edge", "website"] as const;
+const RESET_STACKS = [
+  "postgres",
+  "storage",
+  "edge",
+  "website",
+  "witness",
+] as const;
 
 export function refuseOverrides(run: Pick<ResetRun, "root" | "tier">) {
   for (const stack of RESET_STACKS) {

@@ -388,8 +388,10 @@ or
 [`scripts/deploy/deployProductionWitness.sh`](../../scripts/deploy/deployProductionWitness.sh)
 (and automatically before `deployApi.sh` in full tier deploys whenever
 `witness.env` is present). Retiring the transitional witness in favor of
-independent external C2SP witnesses removes `witness.env` and swaps only
-`TRANSPARENCY_WITNESS_CONFIG_JSON`; see
+independent external C2SP witnesses removes `witness.env`, switches
+`TRANSPARENCY_WITNESS_CONFIG_JSON` to the external witness endpoints and vkeys,
+assigns a fresh `TRANSPARENCY_ACTIVE_LOG_ID` and signing config during a reset,
+and re-exports the client trust manifest (no code or cipher-suite changes); see
 [transparency witnessing](../keying-design/witnessing.md#cutting-over-to-independent-external-c2sp-witnesses).
 
 Neither tier deployment applies the downloads stack. After a teardown, apply it

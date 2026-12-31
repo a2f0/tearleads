@@ -61,7 +61,7 @@ export function fixture(tier: "prod" | "staging" = "prod") {
   ]) {
     writeFileSync(join(bin, tool), stub, { mode: 0o755 });
   }
-  for (const stack of ["postgres", "storage", "edge", "website"]) {
+  for (const stack of ["postgres", "storage", "edge", "website", "witness"]) {
     write(`terraform/scripts/run-${stack}-stack.sh`, stub);
     for (const tier of ["prod", "staging"])
       mkdirSync(join(repo, "terraform/stacks", tier, stack), {

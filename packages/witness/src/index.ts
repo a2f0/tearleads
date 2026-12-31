@@ -108,8 +108,11 @@ async function handleAddCheckpoint(
     return textResponse("Invalid log note signature\n", 403);
   }
 
+  // Key the single-writer Durable Object by the witness signing key (not
+  // slotId) + origin so renaming a slot without rotating its seed cannot reset
+  // head state and equivocate under the same Ed25519 key.
   const durableId = env.WITNESS_LOG_STATE.idFromName(
-    `${slot.slotId}:${parsed.origin}`,
+    `${slot.publicKeyHex}:${parsed.origin}`,
   );
   const stub = env.WITNESS_LOG_STATE.get(durableId);
   const result = await stub.cosignCheckpoint({

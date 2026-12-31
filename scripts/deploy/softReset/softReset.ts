@@ -447,6 +447,7 @@ Audit heuristic compatibility hygiene, journaled API/SQLite migrations, and over
 Require a clean merged revision when origin is configured; verify identities/plans.
 Deploy API maintenance in place, enforce its 60-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
+Deploy witness (when .secrets/<tier>/witness.env exists: Worker + witness domain Terraform).
 Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.

@@ -22,10 +22,6 @@ Options:
   --target <all|witness-env|worker-env>  Output section (default: all)
   -h, --help                        Show this help text`;
 
-function parsePositiveInt(raw: string, flag: string): number {
-  return parseCanonicalDecimal(raw, flag);
-}
-
 function nextArg(args: readonly string[], index: number, flag: string): string {
   const value = args[index + 1];
   if (value === undefined || value.startsWith("--")) {
@@ -66,13 +62,13 @@ for (let index = 0; index < args.length; index += 1) {
     logId = nextArg(args, index, arg);
     index += 1;
   } else if (arg === "--slots") {
-    slotCount = parsePositiveInt(nextArg(args, index, arg), arg);
+    slotCount = parseCanonicalDecimal(nextArg(args, index, arg), arg);
     index += 1;
   } else if (arg === "--required-witnesses") {
-    requiredWitnesses = parsePositiveInt(nextArg(args, index, arg), arg);
+    requiredWitnesses = parseCanonicalDecimal(nextArg(args, index, arg), arg);
     index += 1;
   } else if (arg === "--max-colluding-faults") {
-    maxColludingFaults = parsePositiveInt(nextArg(args, index, arg), arg);
+    maxColludingFaults = parseCanonicalDecimal(nextArg(args, index, arg), arg);
     index += 1;
   } else if (arg === "--generate-log-seeds") {
     generateLogSeeds = true;
