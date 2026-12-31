@@ -9,4 +9,7 @@ REPO_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd
 # shellcheck source=./common.sh
 # shellcheck disable=SC1091
 source "$REPO_ROOT/terraform/scripts/common.sh"
-run_tier_cloudflare_domain_stack metrics "$@"
+# shellcheck source=./tierCloudflareDomainStack.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/terraform/scripts/tierCloudflareDomainStack.sh"
+run_tier_cloudflare_domain_stack "$REPO_ROOT" metrics "$@"

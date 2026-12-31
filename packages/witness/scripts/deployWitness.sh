@@ -101,8 +101,16 @@ if ! jq -e 'type == "object" and (to_entries | all(.value | type == "string"))' 
 fi
 
 WORKER_EXISTS=false
-if (cd "$WITNESS_DIR" && bunx --no-install wrangler secret list --env "$TIER" --format json >/dev/null 2>&1); then
+SECRET_LIST_STATUS=0
+SECRET_LIST_OUTPUT="$(cd "$WITNESS_DIR" && bunx --no-install wrangler secret list --env "$TIER" --format json 2>&1)" || SECRET_LIST_STATUS=$?
+if [[ "$SECRET_LIST_STATUS" -eq 0 ]]; then
   WORKER_EXISTS=true
+elif grep -Eq 'code: (10007|10090)\]' <<<"$SECRET_LIST_OUTPUT"; then
+  WORKER_EXISTS=false
+else
+  printf '%s\n' "$SECRET_LIST_OUTPUT" >&2
+  echo "ERROR: Could not query existing $TIER witness Worker secrets; refusing to guess first-publish ordering." >&2
+  exit "$SECRET_LIST_STATUS"
 fi
 
 if [[ "$WORKER_EXISTS" == true ]]; then

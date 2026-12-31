@@ -18,6 +18,7 @@ async function writeExecutable(path: string, source: string): Promise<void> {
 interface DeployWitnessScenario {
   readonly args?: readonly string[];
   readonly existingSecrets?: readonly string[];
+  readonly secretListError?: string;
   readonly tier: "prod" | "staging";
   readonly trace?: boolean;
   readonly workerExists: boolean;
@@ -93,7 +94,12 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
         "#!/bin/sh",
         'printf "bunx|%s\\n" "$*" >> "$WITNESS_TEST_LOG"',
         'if [ "$2" = "wrangler" ] && [ "$3" = "secret" ] && [ "$4" = "list" ]; then',
+        '  if [ -n "$WITNESS_TEST_SECRET_LIST_ERROR" ]; then',
+        '    printf "%s\\n" "$WITNESS_TEST_SECRET_LIST_ERROR" >&2',
+        "    exit 1",
+        "  fi",
         '  if [ "$WITNESS_TEST_EXISTS" = "false" ] && [ ! -f "$WITNESS_TEST_CREATED" ]; then',
+        '    echo "✘ [ERROR] workers.api.error.script_not_found [code: 10007]" >&2',
         "    exit 1",
         "  fi",
         `  printf '%s\\n' '${existingListJson}'`,
@@ -119,6 +125,9 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
         WITNESS_TEST_CREATED: resolve(root, "worker-created"),
         WITNESS_TEST_EXISTS: String(scenario.workerExists),
         WITNESS_TEST_LOG: logPath,
+        ...(scenario.secretListError
+          ? { WITNESS_TEST_SECRET_LIST_ERROR: scenario.secretListError }
+          : {}),
       },
       stderr: "pipe",
       stdout: "pipe",
@@ -195,6 +204,21 @@ describe("deployWitness.sh", () => {
       "bun|scripts/validateWitnessEnv.ts",
       "bunx|--no-install wrangler deploy --env staging --dry-run",
       "terraform|staging plan",
+    ]);
+  });
+
+  test("aborts without publishing when wrangler secret list fails with a non-404 error", async () => {
+    const result = await runDeployWitnessScenario({
+      secretListError: "✘ [ERROR] Authentication error [code: 10000]",
+      tier: "prod",
+      workerExists: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("Authentication error [code: 10000]");
+    expect(result.stderr).toContain("refusing to guess first-publish ordering");
+    expect(result.calls).toEqual([
+      "bun|scripts/validateWitnessEnv.ts",
+      "bunx|--no-install wrangler secret list --env prod --format json",
     ]);
   });
 
