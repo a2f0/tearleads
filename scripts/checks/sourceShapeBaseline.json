@@ -195,45 +195,6 @@
     "packages/core/crates/tearleads-cli/src/sync_transfer_folders.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_enrollment.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_enrollment_helpers.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_management.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_management_ops.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_pairing.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_pairing_approver.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_recovery.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_recovery_enroll.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_state_author.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_enrollment_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_genesis_test_helpers.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_pairing_tests.rs": {
-      "rustTooManyArguments": 3
-    },
     "packages/core/crates/tearleads-engine/src/seed/container_metadata.rs": {
       "rustTooManyArguments": 2
     },
@@ -386,15 +347,6 @@
     },
     "packages/core/crates/tearleads-native/src/engine_abi.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_pairing.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_removal.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-runtime/src/containers/commands_container_delete_purge.rs": {
       "rustTooManyArguments": 1

@@ -407,8 +407,10 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
     };
 
     use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
-    use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
-    use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
+    use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
+    use crate::auth::device_management::{
+        DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
+    };
     use crate::blobs::PureRustBulkCrypto;
     use crate::test_support::{TempTestDir, open_chacha_db};
 
@@ -425,12 +427,14 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
     let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = http.seed_genesis_for_db(
         &mut db,
         origin,
-        uid,
-        &root,
         &mut rng,
-        Some("SelfMac"),
-        None,
-        "2026-06-01T00:00:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id: uid,
+            root_keys: &root,
+            label: Some("SelfMac"),
+            descriptor: None,
+            now_iso: "2026-06-01T00:00:00.000Z",
+        },
     ) else {
         panic!("expected Enrolled");
     };
@@ -443,17 +447,19 @@ fn device_self_removal_scrubs_local_enrollment_and_drops_new_epoch_secret() {
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
-        uid,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        DeviceMutationActor::Device {
-            device_id: &enrollment.device_id,
-            signing_secret_key: &sign_sk,
-            encapsulation_secret_key: &kem_sk,
-            root_key: None,
+        &RemoveUserDeviceInput {
+            user_id: uid,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: DeviceMutationActor::Device {
+                device_id: &enrollment.device_id,
+                signing_secret_key: &sign_sk,
+                encapsulation_secret_key: &kem_sk,
+                root_key: None,
+            },
+            target_device_id: &enrollment.device_id,
+            now_iso: "2026-06-01T00:01:00.000Z",
         },
-        &enrollment.device_id,
-        "2026-06-01T00:01:00.000Z",
     )
     .unwrap();
     assert!(outcome.removed_current_device);

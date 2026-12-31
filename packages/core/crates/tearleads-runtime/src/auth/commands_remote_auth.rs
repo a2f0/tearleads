@@ -35,41 +35,42 @@ pub(crate) struct AuthExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
     pub(crate) now_iso: &'a str,
 }
 
+pub(crate) struct AuthWorkflowExecCtx<'a, 's, 'c, 'r, H: EngineHostCallbacks> {
+    pub(crate) storage: &'a mut HostStoragePort<'s, H>,
+    pub(crate) admin: &'a mut AdminHttpClient<'c, StepHttpPort, FixedClock>,
+    pub(crate) rng: &'a mut HostRng<'r, H>,
+    pub(crate) held: &'a mut HeldProjectionCitations,
+    pub(crate) executor: Option<&'a mut DefaultSyncLaneExecutor>,
+    pub(crate) auth_scratch: &'a mut AuthRuntimeScratch,
+    pub(crate) now_ms: u64,
+    pub(crate) now_iso: &'a str,
+}
+
+impl<'a, 's, 'c, 'r, H: EngineHostCallbacks> AuthWorkflowExecCtx<'a, 's, 'c, 'r, H> {
+    fn into_auth_exec_ctx(self) -> (AuthExecCtx<'a, 's, 'c, 'r, H>, &'a mut AuthRuntimeScratch) {
+        (
+            AuthExecCtx {
+                storage: self.storage,
+                client: self.admin.as_sync_client_mut(),
+                rng: self.rng,
+                executor: self.executor,
+                now_iso: self.now_iso,
+            },
+            self.auth_scratch,
+        )
+    }
+}
+
 /// Executes a tape-driven auth/device/2FA/sessions workflow against concrete ports.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_auth_workflow<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    admin: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    executor: Option<&mut DefaultSyncLaneExecutor>,
-    auth_scratch: &mut AuthRuntimeScratch,
+    exec: AuthWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &AuthWorkflowSpec,
-    now_ms: u64,
-    now_iso: &str,
     removal_committed: &Cell<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     if matches!(spec, AuthWorkflowSpec::RemoveDevice(_)) {
-        return execute_device_removal(
-            storage,
-            admin,
-            rng,
-            held,
-            executor,
-            auth_scratch,
-            spec,
-            now_ms,
-            now_iso,
-            removal_committed,
-        );
+        return execute_device_removal(exec, spec, removal_committed);
     }
-    let mut ctx = AuthExecCtx {
-        storage,
-        client: admin.as_sync_client_mut(),
-        rng,
-        executor,
-        now_iso,
-    };
+    let (mut ctx, auth_scratch) = exec.into_auth_exec_ctx();
     match spec {
         AuthWorkflowSpec::Login(_)
         | AuthWorkflowSpec::Logout

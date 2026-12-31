@@ -19,8 +19,8 @@ use tearleads_core::keying::{KeyingRefusal, read_artifact};
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::auth::device_enrollment::{
-    AuthoredGenesisDevice, DeviceEnrollmentOutcome, RootKeyMaterial, author_genesis_device_state,
-    enroll_user_device, persist_genesis_device_enrollment,
+    AuthoredGenesisDevice, DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial,
+    author_genesis_device_state, enroll_user_device, persist_genesis_device_enrollment,
 };
 use crate::auth::device_keys::UserDeviceDescriptor;
 use crate::auth::device_recovery::{SeedPhraseRecoveryOptions, recover_with_seed_phrase};
@@ -83,21 +83,30 @@ impl StatefulDeviceChainHttp {
 
     /// Seeds genesis (v1) on this mock server AND persists the founding device's
     /// self-pin, checkpoint, and `Enrolled` row in `db`, matching registration.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn seed_genesis_for_db<S: StoragePort + ?Sized, R: RngPort>(
         &mut self,
         db: &mut S,
         origin: &str,
-        user_id: &str,
-        root: &RootKeyMaterial,
         rng: &mut R,
-        label: Option<&str>,
-        descriptor: Option<&UserDeviceDescriptor>,
-        now_iso: &str,
+        input: &EnrollUserDeviceInput<'_>,
     ) -> DeviceEnrollmentOutcome {
-        let genesis = self.seed_genesis(user_id, root, rng, label, descriptor, now_iso);
-        let saved = persist_genesis_device_enrollment(db, origin, user_id, root, &genesis, now_iso)
-            .unwrap();
+        let genesis = self.seed_genesis(
+            input.user_id,
+            input.root_keys,
+            rng,
+            input.label,
+            input.descriptor,
+            input.now_iso,
+        );
+        let saved = persist_genesis_device_enrollment(
+            db,
+            origin,
+            input.user_id,
+            input.root_keys,
+            &genesis,
+            input.now_iso,
+        )
+        .unwrap();
         DeviceEnrollmentOutcome::Enrolled {
             enrollment: saved,
             chain_version: genesis.bundle.version,
@@ -108,44 +117,27 @@ impl StatefulDeviceChainHttp {
 
     /// Registers genesis (v1) when the server's chain is still empty, or runs
     /// [`enroll_user_device`] to append a subsequent device to the chain.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn seed_or_enroll_for_db<S: StoragePort + ?Sized, R: RngPort>(
         &mut self,
         db: &mut S,
         origin: &str,
-        user_id: &str,
-        root: &RootKeyMaterial,
         rng: &mut R,
         clock: &FixedClock,
-        label: Option<&str>,
-        descriptor: Option<&UserDeviceDescriptor>,
-        now_iso: &str,
+        input: &EnrollUserDeviceInput<'_>,
     ) -> DeviceEnrollmentOutcome {
         if self.links.is_empty() {
-            return self
-                .seed_genesis_for_db(db, origin, user_id, root, rng, label, descriptor, now_iso);
+            return self.seed_genesis_for_db(db, origin, rng, input);
         }
         let mut client = SyncHttpClient::new(origin, self, clock).unwrap();
         client
             .set_session(SessionContext {
-                user_id: user_id.to_owned(),
+                user_id: input.user_id.to_owned(),
                 token: "tok".to_owned(),
                 issued_at_ms: clock.0,
                 login_ws_ticket: None,
             })
             .unwrap();
-        enroll_user_device(
-            db,
-            &mut client,
-            &PureRustBulkCrypto,
-            rng,
-            user_id,
-            root,
-            label,
-            descriptor,
-            now_iso,
-        )
-        .unwrap()
+        enroll_user_device(db, &mut client, &PureRustBulkCrypto, rng, input).unwrap()
     }
 }
 
@@ -174,11 +166,13 @@ fn enroll_user_device_refuses_empty_chain_without_creating_pending_or_genesis() 
         &mut client,
         &PureRustBulkCrypto,
         &mut rng,
-        uid,
-        &root,
-        Some("FreshLaptop"),
-        None,
-        "2026-06-01T00:00:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id: uid,
+            root_keys: &root,
+            label: Some("FreshLaptop"),
+            descriptor: None,
+            now_iso: "2026-06-01T00:00:00.000Z",
+        },
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::EmptyDeviceChain));

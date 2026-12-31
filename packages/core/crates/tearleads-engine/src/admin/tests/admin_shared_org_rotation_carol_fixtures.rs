@@ -18,9 +18,11 @@ use super::admin_roster_vouching_fixtures::{
 use super::admin_shared_org_rotation_fixtures::{Member, SharedOrg};
 use super::admin_shared_org_rotation_folder_fixtures::actor;
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, decode_enrollment_keys, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, decode_enrollment_keys, enroll_user_device,
 };
-use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
+use crate::auth::device_management::{
+    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
+};
 use crate::auth::tests::auth_device_enrollment_tests::StatefulDeviceChainHttp;
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::tests::sync_container_test_helpers::UserActor;
@@ -80,11 +82,13 @@ impl CarolWithTwoDevices {
             &mut authed_chain_client(chain, &clock, CAROL),
             &PureRustBulkCrypto,
             rng,
-            CAROL,
-            &carol.root,
-            Some(name),
-            None,
-            NOW_ISO,
+            &EnrollUserDeviceInput {
+                user_id: CAROL,
+                root_keys: &carol.root,
+                label: Some(name),
+                descriptor: None,
+                now_iso: NOW_ISO,
+            },
         )
         .unwrap();
         assert!(matches!(enrolled, DeviceEnrollmentOutcome::Enrolled { .. }));
@@ -138,17 +142,19 @@ impl CarolWithTwoDevices {
             &mut client,
             &PureRustBulkCrypto,
             rng,
-            CAROL,
-            &self.carol.root.signing_public_key,
-            &self.carol.root.recovery_public_key,
-            DeviceMutationActor::Device {
-                device_id: &device_id,
-                signing_secret_key: &signing_key,
-                encapsulation_secret_key: &decryption_key,
-                root_key: None,
+            &RemoveUserDeviceInput {
+                user_id: CAROL,
+                root_signing_public_key: &self.carol.root.signing_public_key,
+                root_recovery_public_key: &self.carol.root.recovery_public_key,
+                actor: DeviceMutationActor::Device {
+                    device_id: &device_id,
+                    signing_secret_key: &signing_key,
+                    encapsulation_secret_key: &decryption_key,
+                    root_key: None,
+                },
+                target_device_id: &phone_id,
+                now_iso: NOW_ISO,
             },
-            &phone_id,
-            NOW_ISO,
         )
         .unwrap();
         assert_eq!(removed.key_epoch, 2);

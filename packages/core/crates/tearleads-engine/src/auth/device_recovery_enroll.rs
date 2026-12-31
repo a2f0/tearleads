@@ -14,7 +14,7 @@ use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, fetch_optional_verified_device_chain_unpersisted,
 };
 use super::device_enrollment::{
-    MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, build_enrollment_row,
+    EnrollmentRowSpec, MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, build_enrollment_row,
     commit_device_state_bundle, decode_enrollment_keys, is_device_state_conflict,
 };
 use super::device_keys::{
@@ -36,16 +36,19 @@ pub(super) struct EnrolledRecoveryState {
     pub(super) removed_device_count: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct RecoveryEnrollInput<'a> {
+    pub(super) user_id: &'a str,
+    pub(super) root_keys: &'a RootKeyMaterial,
+    pub(super) options: &'a SeedPhraseRecoveryOptions<'a>,
+    pub(super) now_iso: &'a str,
+}
+
 pub(super) fn enroll_recovered_device<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    user_id: &str,
-    root_keys: &RootKeyMaterial,
-    options: &SeedPhraseRecoveryOptions<'_>,
-    now_iso: &str,
+    input: &RecoveryEnrollInput<'_>,
 ) -> Result<EnrolledRecoveryState, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -58,7 +61,7 @@ where
     let fresh_device = generate_user_device_keys(rng)?;
     // Each try compares this one with the list. A try stores the next device in its place.
     let installed_id =
-        get_user_device_enrollment(storage, &api_origin, user_id)?.map(|row| row.device_id);
+        get_user_device_enrollment(storage, &api_origin, input.user_id)?.map(|row| row.device_id);
 
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         let can_retry = attempt + 1 < MAX_DEVICE_STATE_CONFLICT_ATTEMPTS;
@@ -67,14 +70,13 @@ where
             client,
             crypto,
             rng,
-            &api_origin,
-            user_id,
-            root_keys,
-            installed_id.as_deref(),
-            &fresh_device,
-            options,
-            now_iso,
-            can_retry,
+            &RecoveryAttemptCtx {
+                api_origin: &api_origin,
+                input,
+                installed_id: installed_id.as_deref(),
+                fresh_device: &fresh_device,
+                can_retry,
+            },
         )? {
             return Ok(state);
         }
@@ -84,20 +86,20 @@ where
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RecoveryAttemptCtx<'a> {
+    api_origin: &'a str,
+    input: &'a RecoveryEnrollInput<'a>,
+    installed_id: Option<&'a str>,
+    fresh_device: &'a GeneratedDeviceKeys,
+    can_retry: bool,
+}
+
 fn try_enroll_recovered_device_once<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    api_origin: &str,
-    user_id: &str,
-    root_keys: &RootKeyMaterial,
-    installed_id: Option<&str>,
-    fresh_device: &GeneratedDeviceKeys,
-    options: &SeedPhraseRecoveryOptions<'_>,
-    now_iso: &str,
-    can_retry: bool,
+    ctx: &RecoveryAttemptCtx<'_>,
 ) -> Result<Option<EnrolledRecoveryState>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -106,35 +108,36 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let (api_origin, input) = (ctx.api_origin, ctx.input);
     let Some(snap) = fetch_optional_verified_device_chain_unpersisted(
         storage,
         client,
-        user_id,
-        &root_keys.signing_public_key,
-        &root_keys.recovery_public_key,
-        now_iso,
+        input.user_id,
+        &input.root_keys.signing_public_key,
+        &input.root_keys.recovery_public_key,
+        input.now_iso,
     )?
     else {
         return Err(SyncError::EmptyDeviceChain);
     };
-    if let Some(device_id) = installed_id.filter(|id| was_removed(&snap, id)) {
+    if let Some(device_id) = ctx.installed_id.filter(|id| was_removed(&snap, id)) {
         // The caller has to know, also if the write fails.
-        if let Some(found) = options.found_removed {
-            found.set(Some(user_id.to_owned()));
+        if let Some(found) = input.options.found_removed {
+            found.set(Some(input.user_id.to_owned()));
         }
-        mark_stored_device_removed(storage, api_origin, user_id, device_id, now_iso)?;
+        mark_stored_device_removed(storage, api_origin, input.user_id, device_id, input.now_iso)?;
     }
-    let stored = get_user_device_enrollment(storage, api_origin, user_id)?;
+    let stored = get_user_device_enrollment(storage, api_origin, input.user_id)?;
     let prior_secrets: Vec<Zeroizing<[u8; 32]>> = match fetch_and_open_user_device_keys(
         storage,
         client,
         crypto,
         &snap.chain,
         &snap.head_state,
-        &root_keys.recovery_secret_key,
+        &input.root_keys.recovery_secret_key,
     ) {
         Ok(rec) => rec.secrets_by_epoch.into_values().collect(),
-        Err(err) if can_retry && is_stale_device_chain_head_key_error(&err) => {
+        Err(err) if ctx.can_retry && is_stale_device_chain_head_key_error(&err) => {
             return Ok(None);
         }
         Err(err) => return Err(err),
@@ -149,18 +152,18 @@ where
         stored.as_ref(),
         &snap,
         &prior_secrets,
-        options.remove_other_devices,
+        input.options.remove_other_devices,
     )? {
         return Ok(Some(adopted));
     }
 
     let (device_keys, pending_already_active) =
-        choose_recovery_device_keys(stored.as_ref(), &snap, fresh_device)?;
+        choose_recovery_device_keys(stored.as_ref(), &snap, ctx.fresh_device)?;
     let remove_device_ids = collect_devices_to_remove(
         &snap,
         &device_keys.device_id,
         pending_already_active,
-        options.remove_other_devices,
+        input.options.remove_other_devices,
     );
     if !pending_already_active {
         check_local_enrollment_replaceable(stored.as_ref(), &remove_device_ids)?;
@@ -175,14 +178,12 @@ where
     let raw_secrets = copy_zeroized_secrets(&next_secrets);
     persist_pending_recovery_row(
         storage,
-        api_origin,
-        user_id,
+        ctx,
         stored.as_ref(),
-        &snap,
+        &snap.checkpoint,
         &device_keys,
         &raw_secrets,
         &remove_device_ids,
-        now_iso,
     )?;
 
     commit_recovery_device_state(
@@ -190,18 +191,17 @@ where
         client,
         crypto,
         rng,
-        api_origin,
-        user_id,
-        root_keys,
-        &snap,
         device_keys,
-        pending_already_active,
-        options,
         next_secrets,
-        &raw_secrets,
-        &remove_device_ids,
-        now_iso,
-        can_retry,
+        &RecoveryCommitInput {
+            api_origin,
+            input,
+            snap: &snap,
+            pending_already_active,
+            raw_secrets: &raw_secrets,
+            remove_device_ids: &remove_device_ids,
+            can_retry: ctx.can_retry,
+        },
     )
 }
 
@@ -245,24 +245,24 @@ fn collect_devices_to_remove(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RecoveryCommitInput<'a> {
+    api_origin: &'a str,
+    input: &'a RecoveryEnrollInput<'a>,
+    snap: &'a VerifiedDeviceChainSnapshot,
+    pending_already_active: bool,
+    raw_secrets: &'a [[u8; 32]],
+    remove_device_ids: &'a [String],
+    can_retry: bool,
+}
+
 fn commit_recovery_device_state<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    api_origin: &str,
-    user_id: &str,
-    root_keys: &RootKeyMaterial,
-    snap: &VerifiedDeviceChainSnapshot,
     device_keys: GeneratedDeviceKeys,
-    pending_already_active: bool,
-    options: &SeedPhraseRecoveryOptions<'_>,
     next_secrets: Vec<Zeroizing<[u8; 32]>>,
-    raw_secrets: &[[u8; 32]],
-    remove_device_ids: &[String],
-    now_iso: &str,
-    can_retry: bool,
+    commit: &RecoveryCommitInput<'_>,
 ) -> Result<Option<EnrolledRecoveryState>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -271,46 +271,51 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let input = commit.input;
     let add_spec = AuthoredDeviceSpec {
         device_id: &device_keys.device_id,
         signing_public_key: &device_keys.signing_public_key,
         encapsulation_public_key: &device_keys.encapsulation_public_key,
-        label: options.label,
-        descriptor: options.descriptor,
+        label: input.options.label,
+        descriptor: input.options.descriptor,
     };
-    let add_slice: &[AuthoredDeviceSpec<'_>] = if pending_already_active {
+    let add_slice: &[AuthoredDeviceSpec<'_>] = if commit.pending_already_active {
         &[]
     } else {
         std::slice::from_ref(&add_spec)
     };
-    let remove_refs: Vec<&str> = remove_device_ids.iter().map(String::as_str).collect();
+    let remove_refs: Vec<&str> = commit
+        .remove_device_ids
+        .iter()
+        .map(String::as_str)
+        .collect();
     let empty_labels = tearleads_core::canonical::StringMap::new();
     let authored = author_user_device_state(
         crypto,
         rng,
         &AuthorDeviceStateInput {
-            user_id,
-            root_signing_public_key: &root_keys.signing_public_key,
-            root_recovery_public_key: &root_keys.recovery_public_key,
-            previous: Some(snap.as_previous_context()),
+            user_id: input.user_id,
+            root_signing_public_key: &input.root_keys.signing_public_key,
+            root_recovery_public_key: &input.root_keys.recovery_public_key,
+            previous: Some(commit.snap.as_previous_context()),
             add_devices: add_slice,
             remove_device_ids: &remove_refs,
             update_device_labels: &empty_labels,
             update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
-            key_epoch_secrets: raw_secrets,
+            key_epoch_secrets: commit.raw_secrets,
             signer: DeviceStateSigner::Root {
-                signing_secret_key: &root_keys.signing_secret_key,
+                signing_secret_key: &input.root_keys.signing_secret_key,
             },
-            signed_at: now_iso,
+            signed_at: input.now_iso,
         },
     )?;
-    if !remove_device_ids.is_empty() {
+    if !commit.remove_device_ids.is_empty() {
         mark_pending_personal_org_rotation(
             storage,
-            api_origin,
-            user_id,
+            commit.api_origin,
+            input.user_id,
             i64::from(authored.key_epoch),
-            now_iso,
+            input.now_iso,
         )?;
     }
     match commit_device_state_bundle(storage, client, &authored) {
@@ -320,9 +325,9 @@ where
             chain_version: authored.version,
             chain_state_hash: authored.state_hash,
             key_epoch: authored.key_epoch,
-            removed_device_count: remove_device_ids.len(),
+            removed_device_count: commit.remove_device_ids.len(),
         })),
-        Err(err) if is_device_state_conflict(&err) && can_retry => Ok(None),
+        Err(err) if is_device_state_conflict(&err) && commit.can_retry => Ok(None),
         Err(err) => Err(err),
     }
 }
@@ -406,17 +411,14 @@ fn check_local_enrollment_replaceable(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
     storage: &mut S,
-    api_origin: &str,
-    user_id: &str,
+    ctx: &RecoveryAttemptCtx<'_>,
     stored: Option<&UserDeviceEnrollment>,
-    snap: &VerifiedDeviceChainSnapshot,
+    checkpoint: &tearleads_client::repos::identity_pins::UserDeviceChainCheckpoint,
     device_keys: &GeneratedDeviceKeys,
     raw_secrets: &[[u8; 32]],
     remove_device_ids: &[String],
-    now_iso: &str,
 ) -> Result<(), SyncError> {
     if let Some(prev) = stored
         && prev.status != DeviceEnrollmentStatus::Removed
@@ -424,19 +426,18 @@ fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
         && remove_device_ids.iter().any(|id| id == &prev.device_id)
     {
         let mut scrubbed = prev.clone();
-        scrubbed.mark_removed(now_iso);
+        scrubbed.mark_removed(ctx.input.now_iso);
         let _ = save_user_device_enrollment(storage, &scrubbed, false)?;
     }
-    let pending = build_enrollment_row(
-        api_origin,
-        user_id,
+    let pending = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
+        ctx.api_origin,
+        ctx.input.user_id,
         DeviceEnrollmentStatus::Pending,
         device_keys,
         raw_secrets,
-        snap.checkpoint.version,
-        &snap.checkpoint.state_hash,
-        now_iso,
-    )?;
+        checkpoint,
+        ctx.input.now_iso,
+    ))?;
     let _ = save_user_device_enrollment(storage, &pending, true)?;
     Ok(())
 }

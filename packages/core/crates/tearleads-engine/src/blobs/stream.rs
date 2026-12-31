@@ -142,9 +142,7 @@ pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + 
     source: &S,
     parsed: &ParsedEncryptedBlobEnvelope,
     crypto: &C,
-    key: &[u8; 32],
-    namespace: &str,
-    storage_key: &str,
+    ctx: &BlobDecryptContext<'_>,
     chunk_index: u32,
 ) -> Result<Vec<u8>, BlobError> {
     let expected_plain_len =
@@ -156,9 +154,14 @@ pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + 
         .ok_or_else(|| BlobError::Integrity("Ciphertext chunk offset overflow.".to_owned()))?;
     let ciphertext = source.read_range(offset, expected_plain_len + AES_GCM_TAG_BYTES)?;
     let iv = derive_chunk_iv(&parsed.iv, chunk_index);
-    let aad = chunk_additional_data(namespace, storage_key, chunk_index, &parsed.header_bytes)?;
+    let aad = chunk_additional_data(
+        ctx.namespace,
+        ctx.storage_key,
+        chunk_index,
+        &parsed.header_bytes,
+    )?;
     let plaintext = crypto
-        .aes_256_gcm_open(key, &iv, &aad, &ciphertext)
+        .aes_256_gcm_open(ctx.key, &iv, &aad, &ciphertext)
         .map_err(|_| {
             BlobError::Integrity("Encrypted blob store payload could not be decrypted.".to_owned())
         })?;
@@ -215,15 +218,7 @@ pub fn decrypt_blob_range<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized
     }
     if len == 0 {
         if parsed.envelope.plaintext_byte_length == 0 {
-            let _ = decrypt_one_chunk(
-                source,
-                parsed,
-                crypto,
-                ctx.key,
-                ctx.namespace,
-                ctx.storage_key,
-                0,
-            )?;
+            let _ = decrypt_one_chunk(source, parsed, crypto, ctx, 0)?;
         }
         return Ok(Vec::new());
     }
@@ -232,15 +227,7 @@ pub fn decrypt_blob_range<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized
     let last_chunk = u32::try_from((end - 1) / chunk_size_u64).unwrap_or(0);
     let mut output = vec![0_u8; len];
     for chunk_index in first_chunk..=last_chunk {
-        let plain = decrypt_one_chunk(
-            source,
-            parsed,
-            crypto,
-            ctx.key,
-            ctx.namespace,
-            ctx.storage_key,
-            chunk_index,
-        )?;
+        let plain = decrypt_one_chunk(source, parsed, crypto, ctx, chunk_index)?;
         let chunk_offset = u64::from(chunk_index) * chunk_size_u64;
         let chunk_end = chunk_offset + u64::try_from(plain.len()).unwrap_or(0);
         let inter_start = offset.max(chunk_offset);

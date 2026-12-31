@@ -8,19 +8,16 @@ use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, PortError};
 use tearleads_client::repos::org_read_model::find_personal_organization_id;
-use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::auth::device_management::remove_user_device;
+use tearleads_engine::auth::device_management::{RemoveUserDeviceInput, remove_user_device};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::executor::DefaultSyncLaneExecutor;
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::step_projection_checkpoints::record_principal_security_incident;
 
+use crate::auth::commands_remote_auth::AuthWorkflowExecCtx;
 use crate::auth::commands_remote_auth_devices::install_zeroized_user_epochs;
 use crate::auth::commands_remote_auth_parse::{AuthWorkflowSpec, OwnedDeviceActor};
-use crate::auth::commands_remote_auth_scratch::AuthRuntimeScratch;
-use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::EngineHostCallbacks;
 use crate::org::commands_remote_org_admission::{
     FlushPersonalOrgRotationSpec, exec_flush_personal_org_rotation,
 };
@@ -31,7 +28,7 @@ use crate::remote::remote_tape::{
     RecordedHttpStep, RemoteStepOutcome, TapeWorkflowOpState, http_request_digest,
     is_mutating_http_request,
 };
-use crate::sync::step_http_port::{StepHttpPort, lacks_an_answer};
+use crate::sync::step_http_port::lacks_an_answer;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_stored_device::DeviceChangeSigner;
 
@@ -111,34 +108,26 @@ fn push_unique_slices(dst: &mut Vec<&'static str>, extra: Vec<&'static str>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    admin: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    mut executor: Option<&mut DefaultSyncLaneExecutor>,
-    auth_scratch: &mut AuthRuntimeScratch,
+    mut exec: AuthWorkflowExecCtx<'_, '_, '_, '_, H>,
     rot_spec: &FlushPersonalOrgRotationSpec,
     api_origin: &str,
     key_epoch_count: usize,
-    now_ms: u64,
-    now_iso: &str,
     slices: &mut Vec<&'static str>,
 ) -> Result<bool, SyncError> {
     match exec_flush_personal_org_rotation(
-        storage,
-        admin,
-        rng,
-        held,
-        executor.as_deref_mut(),
+        exec.storage,
+        exec.admin,
+        exec.rng,
+        exec.held,
+        exec.executor.as_deref_mut(),
         rot_spec,
-        now_ms,
-        now_iso,
+        exec.now_ms,
+        exec.now_iso,
     ) {
         Ok((rot_data, rot_slices)) => {
             push_unique_slices(slices, rot_slices);
-            auth_scratch.personal_org_rotation = RemovalRotationOutcome::Settled {
+            exec.auth_scratch.personal_org_rotation = RemovalRotationOutcome::Settled {
                 user_id: rot_spec.user_id.clone(),
                 organization_id: rot_spec.organization_id.clone(),
                 key_epoch_count,
@@ -150,18 +139,18 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
             // An earlier group (e.g. Admins) may have committed before a later
             // step failed; evict cached projections so the executor never keeps
             // pre-rotation copies alongside newer checkpoints.
-            if let Some(exec) = executor {
-                exec.clear_prefetched_doc_caches();
+            if let Some(executor) = exec.executor {
+                executor.clear_prefetched_doc_caches();
             }
             push_unique_slices(slices, vec!["org-manager", "explorer"]);
             record_principal_security_incident(
-                storage,
+                exec.storage,
                 Some(api_origin),
                 incident_operation("flushPersonalOrgRotation"),
                 &err,
-                now_iso,
+                exec.now_iso,
             );
-            auth_scratch.personal_org_rotation = if is_retryable_rotation_error(&err) {
+            exec.auth_scratch.personal_org_rotation = if is_retryable_rotation_error(&err) {
                 RemovalRotationOutcome::Open {
                     rotation: Box::new(OpenPersonalOrgRotation {
                         user_id: rot_spec.user_id.clone(),
@@ -170,7 +159,7 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
                         root_recovery_public_key: rot_spec.root_recovery_public_key.clone(),
                         actor: rot_spec.actor.clone(),
                     }),
-                    now_ms,
+                    now_ms: exec.now_ms,
                 }
             } else {
                 RemovalRotationOutcome::Refused
@@ -180,17 +169,9 @@ fn run_inline_personal_org_rotation<H: EngineHostCallbacks>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
-    storage: &mut HostStoragePort<'_, H>,
-    admin: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
-    rng: &mut HostRng<'_, H>,
-    held: &mut HeldProjectionCitations,
-    mut executor: Option<&mut DefaultSyncLaneExecutor>,
-    auth_scratch: &mut AuthRuntimeScratch,
+    mut exec: AuthWorkflowExecCtx<'_, '_, '_, '_, H>,
     spec: &AuthWorkflowSpec,
-    now_ms: u64,
-    now_iso: &str,
     removal_committed: &Cell<bool>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
     let AuthWorkflowSpec::RemoveDevice(remove) = spec else {
@@ -207,31 +188,33 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
         organization_id,
     } = remove.as_ref();
     let crypto = &PureRustBulkCrypto;
-    let api_origin = admin.api_origin().to_owned();
-    let signer = DeviceChangeSigner::pick(storage, &api_origin, user_id, actor)?;
+    let api_origin = exec.admin.api_origin().to_owned();
+    let signer = DeviceChangeSigner::pick(exec.storage, &api_origin, user_id, actor)?;
     let res = remove_user_device(
-        storage,
-        admin.as_sync_client_mut(),
+        exec.storage,
+        exec.admin.as_sync_client_mut(),
         crypto,
-        rng,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        signer.actor(),
-        target_device_id,
-        now_iso,
+        exec.rng,
+        &RemoveUserDeviceInput {
+            user_id,
+            root_signing_public_key,
+            root_recovery_public_key,
+            actor: signer.actor(),
+            target_device_id,
+            now_iso: exec.now_iso,
+        },
     )?;
     let mut slices = vec!["runtime", "system-monitor"];
     let mut personal_org_rotated = false;
     if !res.removed_current_device {
         install_zeroized_user_epochs(
-            executor.as_deref_mut(),
+            exec.executor.as_deref_mut(),
             user_id,
             &res.state_hash,
             &res.key_epoch_secrets,
         )?;
         let resolved_org_id = organization_id.clone().or_else(|| {
-            find_personal_organization_id(storage, user_id)
+            find_personal_organization_id(exec.storage, user_id)
                 .ok()
                 .flatten()
         });
@@ -247,21 +230,14 @@ pub(crate) fn execute_device_removal<H: EngineHostCallbacks>(
                 include_all_members: false,
             };
             personal_org_rotated = run_inline_personal_org_rotation(
-                storage,
-                admin,
-                rng,
-                held,
-                executor,
-                auth_scratch,
+                exec,
                 &rot_spec,
                 &api_origin,
                 res.key_epoch_secrets.len(),
-                now_ms,
-                now_iso,
                 &mut slices,
             )?;
         } else {
-            auth_scratch.personal_org_rotation = RemovalRotationOutcome::NeedsLocalCheck;
+            exec.auth_scratch.personal_org_rotation = RemovalRotationOutcome::NeedsLocalCheck;
         }
     }
     Ok((
