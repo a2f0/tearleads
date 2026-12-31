@@ -238,7 +238,7 @@ fn baseline_blocks_pre_ledger_overlap_and_backfills_blank_server_created_at() {
     assert_eq!((rows[0].start_counter, rows[0].end_counter), (5, 8));
     assert_eq!(rows[0].update_id, "u-later");
 
-    // Pre-v36 committed counters in `baseline` are NOT labeled `local_uncommitted`.
+    // Already-committed counters in `baseline` are NOT labeled `local_uncommitted`.
     let author = LocalUncommittedAuthor {
         writer_user_id: "alice".to_owned(),
         writer_device_id: "dev-a".to_owned(),

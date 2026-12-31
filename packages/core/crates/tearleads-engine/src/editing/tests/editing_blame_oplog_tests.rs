@@ -136,7 +136,7 @@ fn span_text_blame_handles_over_100k_multi_writer_prose_without_cap()
     let b_end = doc_b.oplog_vv().get(&202).copied().unwrap_or(0);
 
     let segments = vec![seg("101", 0, a_end, "alice"), seg("202", 0, b_end, "bob")];
-    let report = compute_document_blame_report(&doc_b, &segments, &[], None)?;
+    let report = compute_document_blame_report(&doc_b, &segments, None)?;
     let tb = report.text_blame.ok_or("expected unbounded text blame")?;
     assert_eq!(tb.character_blame.total_character_count, expected_chars);
     assert_eq!(tb.character_blame.unattributed_character_count, 0);
@@ -215,7 +215,7 @@ fn oplog_field_history_and_row_recreate_container_id_isolation()
     let (doc_c, segments) = build_row_recreate_fixture()?;
 
     // Live blame for recreated row-1 MUST credit Carol (not stale Alice/Bob container).
-    let report = compute_document_blame_report(&doc_c, &segments, &[], None)?;
+    let report = compute_document_blame_report(&doc_c, &segments, None)?;
     assert_eq!(report.row_blame.len(), 1);
     assert_eq!(
         report.row_blame[0]

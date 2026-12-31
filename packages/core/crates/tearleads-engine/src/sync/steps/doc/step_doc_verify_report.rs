@@ -21,7 +21,7 @@ use crate::editing::{
 use crate::sync::SyncError;
 use crate::sync::documents::document_attribution::{
     build_verified_incoming_updates_from_credited, persist_queued_local_uncommitted_in_tx,
-    read_committed_and_baseline_spans,
+    read_committed_version_spans,
 };
 use crate::sync::documents::document_pull_judge::AcceptedRemoteUpdate;
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
@@ -195,9 +195,9 @@ fn clamp_incoming_updates_to_vv(
 }
 
 /// Compares the local reconstructed document against the signed scratch doc,
-/// backfills `document_verified_attribution` (clearing any pre-v36 baseline)
-/// inside one savepoint when verification matches without concurrent history
-/// divergence, and encodes the final `verifyDocumentHistory` JSON result.
+/// backfills `document_verified_attribution` inside one savepoint when
+/// verification matches without concurrent history divergence, and encodes the
+/// final `verifyDocumentHistory` JSON result.
 pub(in crate::sync) fn build_verify_history_report<S: StoragePort + ?Sized>(
     storage: &mut S,
     input: &VerifyHistoryReportInput<'_>,
@@ -298,9 +298,8 @@ fn backfill_verified_attribution_in_tx<S: StoragePort + ?Sized>(
     if !doc_matches_id {
         return Ok(());
     }
-    let committed_and_baseline =
-        read_committed_and_baseline_spans(tx, input.app_kind, input.local_id)?;
-    if !signed_doc_covers_spans(input.signed, &committed_and_baseline) {
+    let committed_spans = read_committed_version_spans(tx, input.app_kind, input.local_id)?;
+    if !signed_doc_covers_spans(input.signed, &committed_spans) {
         return Ok(());
     }
     let incoming = clamp_incoming_updates_to_vv(

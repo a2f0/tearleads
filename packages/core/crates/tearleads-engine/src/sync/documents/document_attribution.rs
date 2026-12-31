@@ -8,7 +8,7 @@ use tearleads_client::repos::document_attribution::{
     AttributionAuthorityKind, IncomingAttributionSpan, IncomingAttributionUpdate,
     LocalUncommittedAuthor, TransparencyProofCoords, VerifiedAttributionSpan,
     list_document_verified_attribution, overlay_local_uncommitted_spans_with_baseline,
-    record_document_verified_attribution_with_baseline,
+    record_document_verified_attribution, record_document_verified_attribution_with_baseline,
 };
 use tearleads_client::repos::documents::get_document;
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
@@ -195,58 +195,32 @@ fn decode_vv_spans_from_zero(
     Ok(to_incoming_spans(raw_spans))
 }
 
-/// Decodes any pre-v36 committed attribution coverage baseline stored on
-/// `document_sync_progress.attribution_baseline_version`.
-///
-/// # Errors
-/// Returns [`RepoError`] if the progress row cannot be read or holds an
-/// invalid version vector.
-pub fn read_attribution_baseline_spans<S: StoragePort + ?Sized>(
+/// Decodes already-committed counters for `(app_kind, local_id)` from
+/// `documents.committed_version` so committed operations are never
+/// misclassified as `local_uncommitted`.
+pub(in crate::sync) fn read_committed_version_spans<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
 ) -> Result<Vec<IncomingAttributionSpan>, RepoError> {
-    let baseline = get_document_sync_progress(storage, app_kind, local_id)?
-        .and_then(|p| p.attribution_baseline_version);
+    let Some(doc_row) = get_document(storage, app_kind, local_id)? else {
+        return Ok(Vec::new());
+    };
     decode_vv_spans_from_zero(
-        baseline.as_deref(),
-        "document_sync_progress",
-        "attribution_baseline_version",
+        doc_row.committed_version.as_deref(),
+        "documents",
+        "committed_version",
     )
 }
 
-/// Decodes all already-committed counters for `(app_kind, local_id)` from
-/// `documents.committed_version` and `document_sync_progress.attribution_baseline_version`
-/// so committed operations are never misclassified as `local_uncommitted`.
-pub(in crate::sync) fn read_committed_and_baseline_spans<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-) -> Result<Vec<IncomingAttributionSpan>, RepoError> {
-    let mut spans = read_attribution_baseline_spans(storage, app_kind, local_id)?;
-    if let Some(doc_row) = get_document(storage, app_kind, local_id)? {
-        spans.extend(decode_vv_spans_from_zero(
-            doc_row.committed_version.as_deref(),
-            "documents",
-            "committed_version",
-        )?);
-    }
-    Ok(spans)
-}
-
-/// Records verified incoming attribution updates inside an active transaction,
-/// respecting any pre-v36 `attribution_baseline_version` coverage floor.
+/// Records verified incoming attribution updates inside an active transaction.
 pub(in crate::sync) fn record_document_verified_attribution_in_tx<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,
     local_id: &str,
     incoming: &[IncomingAttributionUpdate],
 ) -> Result<usize, RepoError> {
-    if incoming.is_empty() {
-        return Ok(0);
-    }
-    let baseline = read_attribution_baseline_spans(tx, app_kind, local_id)?;
-    record_document_verified_attribution_with_baseline(tx, app_kind, local_id, &baseline, incoming)
+    record_document_verified_attribution(tx, app_kind, local_id, incoming)
 }
 
 /// Persists provisional `local_uncommitted` spans for any queued local edits
@@ -262,7 +236,7 @@ pub(in crate::sync) fn persist_queued_local_uncommitted_in_tx<S: StoragePort + ?
     if uncommitted.is_empty() {
         return Ok(());
     }
-    let committed = read_committed_and_baseline_spans(tx, app_kind, local_id)?;
+    let committed = read_committed_version_spans(tx, app_kind, local_id)?;
     let _ = record_document_verified_attribution_with_baseline(
         tx,
         app_kind,
@@ -361,7 +335,7 @@ pub fn read_document_attribution_ledger<S: StoragePort + ?Sized>(
     local_author: &LocalUncommittedAuthor,
 ) -> Result<Vec<VerifiedAttributionSpan>, SyncError> {
     let persisted = list_document_verified_attribution(storage, app_kind, local_id)?;
-    let committed = read_committed_and_baseline_spans(storage, app_kind, local_id)?;
+    let committed = read_committed_version_spans(storage, app_kind, local_id)?;
     let own_frontiers = collect_own_peer_frontiers(storage, app_kind, local_id, own_peer_id)?;
     Ok(overlay_local_uncommitted_spans_with_baseline(
         &persisted,

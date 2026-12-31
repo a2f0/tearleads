@@ -121,7 +121,7 @@ fn for_each_peer_claim_op_in_oplog(
 }
 
 /// Collects deduplicated peer IDs touched by any `(partial_start_vv, partial_end_vv)`
-/// update span so `PeerClaim` checks never scan unrelated legacy peers.
+/// update span so `PeerClaim` checks never scan unrelated peers.
 #[inline(never)]
 pub(crate) fn collect_peer_ids_from_vv_ranges(
     ranges: &mut dyn Iterator<Item = (&str, &str)>,

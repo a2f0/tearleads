@@ -361,7 +361,7 @@ fn build_multi_peer_blame_fixture()
 fn blame_covers_text_emoji_fields_rows_reused_peers_and_char_cap()
 -> Result<(), Box<dyn std::error::Error>> {
     let (doc_c, segments) = build_multi_peer_blame_fixture()?;
-    let report = compute_document_blame_report(&doc_c, &segments, &[], None)?;
+    let report = compute_document_blame_report(&doc_c, &segments, None)?;
     assert_eq!(report.document_kind, "todo_list");
 
     let tb = report.text_blame.ok_or("expected text blame")?;
@@ -422,22 +422,21 @@ fn blame_covers_text_emoji_fields_rows_reused_peers_and_char_cap()
     );
 
     // Optional caller character cap still suppresses prose blame cleanly.
-    let capped = compute_document_blame_report(&doc_c, &segments, &[], Some(2))?;
+    let capped = compute_document_blame_report(&doc_c, &segments, Some(2))?;
     assert!(capped.text_blame.is_none());
     Ok(())
 }
 
 #[test]
-fn blame_resolves_counter_exact_fields_and_rows_across_baseline_peer_boundary()
+fn blame_resolves_counter_exact_fields_and_rows_with_uncovered_peer_ops()
 -> Result<(), Box<dyn std::error::Error>> {
     let (doc_c, mut segments) = build_multi_peer_blame_fixture()?;
-    // Drop peer 100's verified interval to simulate unindexed pre-v36 ops on peer 100,
-    // leaving only peer 200 and peer 300 covered.
+    // Drop peer 100's verified interval to exercise unattributed ops on peer 100
+    // while peers 200 and 300 remain covered.
     segments.retain(|s| s.peer_id != "100");
-    let baseline = vec!["100".to_owned()];
-    let report = compute_document_blame_report(&doc_c, &segments, &baseline, None)?;
+    let report = compute_document_blame_report(&doc_c, &segments, None)?;
 
-    // Uncovered pre-v36 ops on peer 100 resolve to None, while covered peers resolve.
+    // Uncovered ops on peer 100 resolve to None, while covered peers resolve.
     let title_fb = report
         .field_blame
         .iter()
