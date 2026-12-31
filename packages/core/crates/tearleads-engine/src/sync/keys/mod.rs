@@ -28,3 +28,7 @@ pub(crate) mod crypto_kek_seal;
 pub mod crypto_kek_wrap;
 /// Document Loro update record AEAD encryption and decryption.
 pub mod crypto_records;
+/// Explicit wire-JSON artifact canonical hashing and signing boundary.
+pub(crate) mod crypto_wire;
+#[cfg(test)]
+mod crypto_wire_tests;

@@ -8,7 +8,7 @@ use crate::blobs::PureRustBulkCrypto;
 use super::FolderPublicKey;
 use crate::sync::SyncError;
 use crate::sync::crawl::container_path_access::resolve_verified_container_write_access_level;
-use crate::sync::documents::document_stale_heal_support::req_field;
+pub(in crate::sync) use crate::sync::folders::folder_key_parse::extract_target_container;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
@@ -84,57 +84,4 @@ where
     .folder_for_wrapping(projection, now_iso)?;
     let effective_access = access_to(&projection, exec)?;
     FolderForNewDocument::of(projection, effective_access)
-}
-
-pub(in crate::sync) fn extract_target_container(
-    ctr_proj: &Value,
-) -> Result<VerifiedTargetContainer, SyncError> {
-    let path = ctr_proj
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
-    let leaf_m = path
-        .last()
-        .ok_or_else(|| SyncError::protocol("container projection empty path"))?;
-    let keks = ctr_proj
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice);
-    let leaf_k = keks
-        .last()
-        .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
-    let leaf_state = leaf_m
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("container leaf missing state"))?;
-    let ctr_ke = u32::try_from(
-        leaf_k
-            .get("containerKeyEpoch")
-            .and_then(Value::as_u64)
-            .filter(|&e| e >= 1)
-            .ok_or_else(|| SyncError::protocol("container leaf KEK missing epoch"))?,
-    )
-    .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
-    let mut dep_hashes = Vec::with_capacity(path.len());
-    let mut target_path_refs = Vec::with_capacity(path.len());
-    for node in path {
-        let mh = req_field(node, "manifestHash", "container path bundle")?;
-        let cid = req_field(
-            node.get("state")
-                .ok_or_else(|| SyncError::protocol("path missing state"))?,
-            "containerId",
-            "container path state",
-        )?;
-        dep_hashes.push(mh.to_owned());
-        target_path_refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
-    }
-    Ok(VerifiedTargetContainer {
-        org_id: req_field(leaf_state, "organizationId", "container leaf state")?.to_owned(),
-        ctr_mh: req_field(leaf_m, "manifestHash", "container leaf manifest")?.to_owned(),
-        ctr_ke_id: req_field(leaf_k, "containerKeyEpochId", "container leaf KEK")?.to_owned(),
-        ctr_ke,
-        public_key: FolderPublicKey::of_path(path, keks)?,
-        dep_hashes,
-        target_path_refs,
-    })
 }

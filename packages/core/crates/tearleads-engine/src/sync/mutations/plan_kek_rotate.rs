@@ -19,9 +19,6 @@ use super::super::crypto_kek_seal::{
     assert_override_matches_signed_lineage, seal_container_kek_keyring,
     seal_container_kek_predecessor_bridge, verify_container_kek_keyring_entries_for_seal,
 };
-use super::super::crypto_kek_wrap::{
-    compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
-};
 use super::ack_verify::req_str;
 use super::author::{GroupPrincipalPolicyRef, UserEncryptionTarget};
 use super::plan_helpers::{
@@ -140,8 +137,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
             successor_kek: &next_kek,
         },
     )?;
-    let bridge_json = bridge.to_json();
-    let bridge_hash = compute_container_kek_predecessor_bridge_hash(&bridge_json)?;
+    let (bridge_json, bridge_hash) = bridge.to_json_with_hash()?;
 
     let keyring = seal_container_kek_keyring(
         crypto,
@@ -152,8 +148,7 @@ pub(super) fn mint_and_seal_rotated_kek<C: BulkCryptoPort + ?Sized, R: RngPort +
         &next_epoch_id,
         &prior_entries,
     )?;
-    let keyring_json = keyring.to_json();
-    let keyring_hash = compute_container_kek_keyring_hash(&keyring_json)?;
+    let (keyring_json, keyring_hash) = keyring.to_json_with_hash()?;
 
     Ok(RotatedKekArtifacts {
         next_key_epoch,
