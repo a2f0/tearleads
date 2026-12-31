@@ -159,7 +159,7 @@ where
                         &ctx.author.organization_id,
                         &ctx.author.signer_user_id,
                         cursor,
-                        rm,
+                        crate::admin::org_read_model::OrgReadModelPageWire::from_wire(rm),
                         ctx.now_iso,
                     )?;
                 }

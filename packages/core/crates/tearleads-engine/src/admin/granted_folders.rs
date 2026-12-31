@@ -13,13 +13,19 @@
 
 use std::borrow::Cow;
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
 use tearleads_client::repos::principal_policy::get_current_principal_policy_bundle;
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
+
+#[path = "org/granted_folders_parse.rs"]
+mod parse;
+
+pub use self::parse::CommittedGroupMutationRequestRef;
+use self::parse::UnverifiedContainerProjectionWire;
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
@@ -131,7 +137,10 @@ where
         return Ok(FoldersRead { served, deletions });
     }
     for (_, projection) in &served {
-        assert_not_inside(projection, &deleted)?;
+        assert_not_inside(
+            UnverifiedContainerProjectionWire::from_wire(projection),
+            &deleted,
+        )?;
     }
     // This device may still list a folder in there that the server has moved, so it
     // asks where they are now. A folder that is not served proves nothing.
@@ -141,7 +150,10 @@ where
         let batch = query_container_writer_projections(storage, client, &below, held)?;
         for item in &batch.results {
             if let DecodedContainerProjectionItem::Projection { projection, .. } = item {
-                assert_not_inside(projection, &deleted)?;
+                assert_not_inside(
+                    UnverifiedContainerProjectionWire::from_wire(projection),
+                    &deleted,
+                )?;
             }
         }
     }
@@ -150,11 +162,12 @@ where
 
 /// Nothing has verified `projection`. That does no harm: all it can do here is stop
 /// the change.
-fn assert_not_inside(projection: &Value, deleted: &StringSet) -> Result<(), SyncError> {
-    let path = projection.get("path").and_then(Value::as_array);
-    for level in path.into_iter().flatten() {
-        let id = level.pointer("/state/containerId").and_then(Value::as_str);
-        if let Some(id) = id.filter(|id| deleted.contains(id)) {
+fn assert_not_inside(
+    projection: UnverifiedContainerProjectionWire<'_>,
+    deleted: &StringSet,
+) -> Result<(), SyncError> {
+    for id in projection.path_container_ids() {
+        if deleted.contains(id) {
             return Err(SyncError::Protocol(format!(
                 "the server says that folder {id} was deleted, but still has a folder in it"
             )));
@@ -197,27 +210,18 @@ pub fn report_returned_folders<'f, S: StoragePort + ?Sized>(
 pub fn record_folders_without_new_key<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
-    request: &Value,
+    request: CommittedGroupMutationRequestRef<'_>,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let policies =
-        ["memberPolicy", "groupPolicy"].map(|name| request.get(name).and_then(Value::as_object));
-    for policy in policies.into_iter().flatten() {
-        let Some(state) = policy.get("state").and_then(Value::as_object) else {
-            continue;
-        };
-        let key_epoch = state.get("keyEpoch").and_then(Value::as_u64);
-        let before = state
-            .get("principalId")
-            .and_then(Value::as_str)
-            .zip(state.get("version").and_then(Value::as_u64))
+    for policy in request.policies() {
+        let key_epoch = policy.key_epoch();
+        let before = policy
+            .principal_id_and_version()
             .and_then(|(group_id, version)| key_epoch_before(storage, group_id, version));
         if before.is_none() || before == key_epoch {
             continue;
         }
-        let rewritten = ids_in(policy, "containerMutations", "/event/objectId");
-        let mut left_out = ids_in(policy, "grants", "/containerId");
-        left_out.retain(|id| !rewritten.contains(id));
+        let left_out = policy.left_out_container_ids();
         record_folders_left_out(storage, organization_id, &left_out, now_iso)?;
     }
     Ok(())
@@ -242,12 +246,6 @@ fn key_epoch_before<S: StoragePort + ?Sized>(
         state = earlier.find(|it| state_version(it) == Some(before))?;
     }
     state.get("keyEpoch")?.as_u64()
-}
-
-fn ids_in<'a>(policy: &'a Map<String, Value>, list: &str, id: &str) -> Vec<&'a str> {
-    let entries = policy.get(list).and_then(Value::as_array);
-    let ids = entries.into_iter().flatten().map(|entry| entry.pointer(id));
-    ids.filter_map(|id| id?.as_str()).collect()
 }
 
 /// Renews the folder at `index` on `folder`'s path (and any outdated ancestors above it)

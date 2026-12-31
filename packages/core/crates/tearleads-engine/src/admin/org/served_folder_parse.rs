@@ -56,31 +56,34 @@ impl<'a> UnverifiedServedFolderWire<'a> {
 /// Verified rekeyed writer projection returned by `rekey_container` (or
 /// borrowed from an already-verified folder projection), suitable for
 /// comparing ancestor manifest hashes after renewal.
+///
+/// Restricted to [`super`] (`shared_org_rotation_served_folder`) so callers
+/// outside the verifier cannot construct one from an unverified `&Value`.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::admin) struct RekeyedFolderProjectionRef<'a>(&'a Value);
+pub(super) struct RekeyedFolderProjectionRef<'a>(&'a Value);
 
 impl<'a> RekeyedFolderProjectionRef<'a> {
     /// Extracts all wrapped direct-share members from the verified leaf state.
-    pub(in crate::admin) fn wrapped_people(self) -> Result<Vec<WrappedMember>, SyncError> {
+    pub(super) fn wrapped_people(self) -> Result<Vec<WrappedMember>, SyncError> {
         wrapped_people_raw(self.0)
     }
 
     /// Extracts user IDs named in this verified folder's direct-share heads.
     #[must_use]
-    pub(in crate::admin) fn named_people(self) -> Vec<String> {
+    pub(super) fn named_people(self) -> Vec<String> {
         named_people_raw(self.0)
     }
 
     /// Container IDs of all ancestor levels above the leaf.
     #[must_use]
-    pub(in crate::admin) fn folders_above(self) -> Vec<String> {
+    pub(super) fn folders_above(self) -> Vec<String> {
         ids_of(levels_above(self.0).iter())
     }
 
     /// Ancestor container IDs whose `manifestHash` in `after` differs from `self`.
     #[must_use]
-    pub(in crate::admin) fn changed_above(self, after: Self) -> Vec<String> {
+    pub(super) fn changed_above(self, after: Self) -> Vec<String> {
         let known = levels_above(self.0);
         let is_known = |level: &Value| {
             let hash = level.get("manifestHash");
@@ -93,9 +96,9 @@ impl<'a> RekeyedFolderProjectionRef<'a> {
         )
     }
 
-    /// Wraps a verified rekeyed writer projection JSON value.
+    /// Wraps a verified writer projection JSON value inside the verifier module.
     #[must_use]
-    pub(in crate::admin) const fn from_rekeyed(projection: &'a Value) -> Self {
+    pub(super) const fn from_verified(projection: &'a Value) -> Self {
         Self(projection)
     }
 }

@@ -21,25 +21,6 @@ use crate::admin::wire::{
 };
 use crate::sync::{SyncError, is_sha256_hex};
 
-/// Unverified `POST /containers/{id}/share` request JSON payload.
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub struct ShareContainerRequestWire<'a>(&'a Value);
-
-impl<'a> ShareContainerRequestWire<'a> {
-    /// Exposes the underlying wire request JSON for HTTP submission.
-    #[must_use]
-    pub const fn as_value(self) -> &'a Value {
-        self.0
-    }
-
-    /// Wraps a raw JSON request body for `POST /containers/{id}/share`.
-    #[must_use]
-    pub const fn from_wire(body: &'a Value) -> Self {
-        Self(body)
-    }
-}
-
 /// Unverified `POST /organizations` HTTP response JSON body.
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
