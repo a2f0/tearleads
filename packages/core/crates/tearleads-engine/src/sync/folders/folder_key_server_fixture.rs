@@ -472,8 +472,14 @@ pub(super) fn sync_the_file(
     blobs: &mut MemoryBlobStore,
 ) -> Result<(), SyncError> {
     let aes = &PureRustBulkCrypto;
+    let mut ports = crate::sync::transport::coordinator_types::SyncLanePorts::new(
+        l.db, l.client, aes, l.rng, l.held,
+    );
     execute_attachment_sync(
-        l.exec, l.db, l.client, blobs, aes, l.rng, l.held, NOTE, DOCUMENT, NOW,
+        l.exec,
+        &mut ports,
+        blobs,
+        crate::sync::transport::coordinator_types::AttachmentSyncTarget::new(NOTE, DOCUMENT, NOW),
     )
     .map(drop)
 }

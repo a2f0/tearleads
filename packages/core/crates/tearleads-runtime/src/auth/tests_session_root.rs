@@ -398,9 +398,7 @@ pub(crate) fn sync_with_root_history(
             &mut client,
             &PureRustBulkCrypto,
             &mut HeldProjectionCitations::default(),
-            root_id,
-            false,
-            NOW,
+            tearleads_engine::sync::ContainerUnwrapRequest::new(root_id, NOW),
         )
         .unwrap();
     upsert_container(&mut storage, &remote_root_row(root_id, organization_id)).unwrap();

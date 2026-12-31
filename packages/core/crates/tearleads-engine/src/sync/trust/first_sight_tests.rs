@@ -109,10 +109,7 @@ impl World {
             &mut authed_mock_client(&mut http, &clock),
             &mut SplitMixRng(0x9401),
             &mut HeldProjectionCitations::default(),
-            "documents",
-            note,
-            folder_id,
-            NOW,
+            crate::sync::PromoteLocalDocumentParams::new("documents", note, folder_id, NOW),
         );
         (http.requests, result.map(drop))
     }

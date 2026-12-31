@@ -41,6 +41,12 @@ pub(crate) struct PurgePlanInputs<'a> {
 
 /// Resolves `(expected_link_set_manifest_hash, expected_target_hash)` for a
 /// read-only pull from a verified document projection.
+///
+/// The stored `contentKeyBundle` pair may lag behind the latest linked
+/// container KEK after a linked container rotates its KEK: the API still
+/// permits read-only pulls bound to that verified historical pair, and
+/// staleness/rekeying is decided on the next write. Only confirms the bundle's
+/// `linkSetManifestHash` appears in the verified document manifest or history.
 #[inline(never)]
 pub(crate) fn pull_frontier_expectations(
     head: VerifiedDocumentHeadRef<'_>,

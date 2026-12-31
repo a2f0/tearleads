@@ -27,21 +27,10 @@ where
 {
     fn sync_document(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        execute_document_sync(
-            self,
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held_citations,
-            target.app_kind,
-            target.local_id,
-            target.document_id.as_str(),
-            target.now_iso,
-        )
+        execute_document_sync(self, &mut ports, target)
     }
 
     fn check_doubtful_deletions(
@@ -76,22 +65,11 @@ where
 
     fn sync_attachments(
         &mut self,
-        ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
+        mut ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        execute_attachment_sync(
-            self,
-            ports.storage,
-            ports.client,
-            blob_store,
-            ports.crypto,
-            ports.rng,
-            ports.held_citations,
-            target.local_id,
-            target.document_id.as_str(),
-            target.now_iso,
-        )
+        execute_attachment_sync(self, &mut ports, blob_store, target)
     }
 
     fn mark_attachment_repair(&mut self, document_id: &str) {

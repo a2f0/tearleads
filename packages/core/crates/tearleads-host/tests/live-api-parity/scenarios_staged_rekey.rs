@@ -107,9 +107,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
                 &mut client,
                 &bob.crypto,
                 bob.engine.held_citations_mut(),
-                &target_id,
-                false,
-                &NOW_ISO,
+                tearleads_engine::sync::ContainerUnwrapRequest::new(&target_id, &NOW_ISO),
             )
             .expect("Bob verifies target before staged rekey")
     };
@@ -167,9 +165,7 @@ pub fn run_staged_carried_rekeys_exceeding_inline_cap_scenario(provision: &Provi
                 &mut client,
                 &bob.crypto,
                 bob.engine.held_citations_mut(),
-                &target_id,
-                true,
-                &NOW_ISO,
+                tearleads_engine::sync::ContainerUnwrapRequest::with_history(&target_id, &NOW_ISO),
             )
             .expect("Bob verifies rotated target + KEK log")
     };
