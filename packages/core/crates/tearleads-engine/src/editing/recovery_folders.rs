@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlRow, SqlValue, StoragePort};
+use tearleads_client::repos::container_hierarchy::cleanup_intents_for_deleted_container;
 use tearleads_client::repos::containers::{TombstoneReason, record_container_tombstone};
 use tearleads_client::repos::documents::delete_document_local_records;
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -311,66 +312,6 @@ pub fn list_recovery_folders<S: StoragePort + ?Sized>(
     Ok(out)
 }
 
-fn cleanup_recovery_folder_intents<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    container_id: &str,
-) -> Result<(), RepoError> {
-    let touched: Vec<String> = tx
-        .exec(&SqlQuery {
-            sql: r#"SELECT DISTINCT intent_id FROM "document_intent_link_targets" WHERE container_id = ?1"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(container_id.to_owned())],
-        })?
-        .rows
-        .into_iter()
-        .filter_map(|row| match row.columns.get("intent_id") {
-            Some(SqlValue::Text(id)) => Some(id.clone()),
-            _ => None,
-        })
-        .collect();
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "document_intent_link_targets"
-                WHERE container_id = ?1
-                   OR intent_id IN (
-                     SELECT id FROM "local_intents"
-                     WHERE lane = ?2 AND target_container_id = ?1
-                   )"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(LocalIntentLane::DocumentPlacement.as_str().to_owned()),
-        ],
-    })?;
-    let _ = tx.exec(&SqlQuery {
-        sql: r#"DELETE FROM "local_intents"
-                WHERE (lane IN (?2, ?3) AND subject_id = ?1)
-                   OR (lane = ?4 AND target_container_id = ?1)"#
-            .to_owned(),
-        bindings: vec![
-            SqlValue::Text(container_id.to_owned()),
-            SqlValue::Text(LocalIntentLane::ContainerCreate.as_str().to_owned()),
-            SqlValue::Text(LocalIntentLane::ContainerMove.as_str().to_owned()),
-            SqlValue::Text(LocalIntentLane::DocumentPlacement.as_str().to_owned()),
-        ],
-    })?;
-    for intent_id in touched {
-        let _ = tx.exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_intents"
-                    WHERE lane = ?1 AND id = ?2
-                      AND NOT EXISTS (
-                        SELECT 1 FROM "document_intent_link_targets"
-                        WHERE intent_id = ?2
-                      )"#
-                .to_owned(),
-            bindings: vec![
-                SqlValue::Text(LocalIntentLane::DocumentPlacement.as_str().to_owned()),
-                SqlValue::Text(intent_id),
-            ],
-        })?;
-    }
-    Ok(())
-}
-
 /// Explicitly discards one retained recovery folder iff its current snapshot
 /// digest matches `expected_revision` (`discardRecoveryFolder`).
 ///
@@ -420,7 +361,7 @@ pub fn discard_recovery_folder<S: StoragePort + ?Sized>(
                 SqlValue::Text(now_iso.to_owned()),
             ],
         })?;
-        cleanup_recovery_folder_intents(tx, container_id)?;
+        cleanup_intents_for_deleted_container(tx, container_id)?;
         let _ = delete_document_local_records(tx, CONTAINER_METADATA_APP_KIND, container_id)?;
         let _ = tx.exec(&SqlQuery {
             sql: r#"DELETE FROM "dormant_container_metadata" WHERE container_id = ?1"#.to_owned(),

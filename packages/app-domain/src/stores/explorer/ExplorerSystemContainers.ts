@@ -229,9 +229,21 @@ export function findUserSystemContainerNode<
   rootContainerId?: string | null | undefined,
 ): T | null {
   if (!systemContainer || !nodes) return null;
-  return findExplorerSystemNode(
+  const current = findExplorerSystemNode(
     nodes,
-    allUserSystemContainerSlots(systemContainer),
+    systemContainer.systemSlot,
+    organizationId,
+    rootContainerId,
+  );
+  if (current) return current;
+  const preEnrollmentSlots = systemContainer.preEnrollmentSystemSlots;
+  if (!preEnrollmentSlots?.length) return null;
+  const localOnlyNodes = nodes.filter(
+    (node) => node.syncState?.status === "local-only",
+  );
+  return findExplorerSystemNode(
+    localOnlyNodes,
+    preEnrollmentSlots,
     organizationId,
     rootContainerId,
   );

@@ -194,6 +194,25 @@ fn assert_memberships_and_leave_requests(
     assert!(withdrawn.leave_requested_at.is_none());
 }
 
+#[test]
+fn list_organization_memberships_rejects_missing_or_empty_revision() {
+    let clock = FixedClock(1_765_000_000_000);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &json!({ "memberships": [] })),
+        json_resp(200, &json!({ "memberships": [], "revision": "" })),
+    ]);
+    let mut client = admin_client(&mut http, &clock);
+
+    assert!(matches!(
+        list_organization_memberships(&mut client),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        list_organization_memberships(&mut client),
+        Err(SyncError::Protocol(_))
+    ));
+}
+
 #[cfg(feature = "billing")]
 fn scripted_billing_responses() -> Vec<tearleads_client::ports::HttpResponse> {
     let active_json = sample_billing_json("active", 5, true);

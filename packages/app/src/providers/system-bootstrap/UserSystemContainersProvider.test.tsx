@@ -159,7 +159,7 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
   expect(seedless.map((item) => item.kind)).toEqual(["contacts", "trash"]);
 
   // Seed-backed enrolled device derives the exact same v2 Contacts slot AND
-  // carries the v1 slot as a legacy fallback for existing accounts.
+  // carries the v1 slot as a pre-enrollment fallback for offline local-only copies.
   const seedBacked = await SystemContainers.deriveUserSystemContainers({
     epoch1UserEncryptionSecretKey: epoch1Secret,
     organizationId: orgId,
@@ -209,11 +209,40 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
     ),
   ).toBe(v1Slot);
 
+  // Synced v1 folders are never adopted by seed-backed or seedless installs
+  // once v2 is active (TLP-03-R14).
+  const v2Slot = seedBackedContacts?.systemSlot ?? null;
+  expect(v2Slot).not.toBeNull();
+  const syncedV1OnlyNodes = [
+    {
+      id: "remote-synced-v1",
+      name: SystemContainers.CONTACTS_CONTAINER_NAME,
+      organizationId: orgId,
+      parentId: "root-1",
+      syncState: { status: "synced" as const },
+      systemSlot: v1Slot,
+    },
+  ];
+  expect(
+    findUserSystemContainerNode(
+      syncedV1OnlyNodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    ),
+  ).toBeNull();
+  expect(
+    resolveActiveUserSystemContainerSlot(
+      syncedV1OnlyNodes,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+    ),
+  ).toBe(v2Slot);
+
   // Current v2 slot always takes precedence over the pre-enrollment v1 slot,
   // and an offline local-only v1 Contacts node never shadows a synced v2
   // Contacts folder from the server.
-  const v2Slot = seedBackedContacts?.systemSlot ?? null;
-  expect(v2Slot).not.toBeNull();
   const bothV1AndV2Nodes = [
     {
       id: "remote-synced-v2",
