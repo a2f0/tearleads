@@ -18,6 +18,7 @@ use crate::sync::SyncError;
 use crate::sync::runner::executor_peer_warmup::record_refusal;
 use crate::sync::transport::verified_read::is_rollback_refusal;
 use crate::sync::trust::{
+    parse::trust_projection_parse::VerifiedPaths,
     people_with_newer_keys::{AskedPeopleEvent, Outcome, OwedFolderKey, PersonToRead, Question},
     recipient_checkpoints::RecipientCheckpoints,
     vouched_users::refused_devices,
@@ -206,11 +207,7 @@ impl RepairDocumentAncestorsStep {
         }
         Ok(deps
             .exec
-            .people_to_read(
-                deps.storage,
-                crate::sync::trust::parse::trust_projection_parse::VerifiedPaths::Folder(target),
-                now_ms,
-            )?
+            .people_to_read(deps.storage, VerifiedPaths::Folder(target), now_ms)?
             .into_iter()
             .next())
     }

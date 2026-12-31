@@ -28,7 +28,6 @@ use crate::materializer::{DocumentMaterializationInput, materialize_pulled_docum
 use crate::seed::deterministic::SeedProvenance;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_attribution::build_verified_incoming_updates_from_credited;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::runner::executor_doc_pull::{
@@ -68,6 +67,16 @@ enum ResolvedAdoptedSeed {
         expected_prev_rev: Option<String>,
         plan: seed_merge::owner::OwnerMergeReplayPlan,
     },
+}
+
+struct AdoptedSeedReconcileInput<'a> {
+    signed: &'a LoroDoc,
+    signed_ops: &'a VersionVector,
+    signed_vv: &'a str,
+    row: &'a DocumentRecord,
+    resolved: &'a ResolvedAdoptedSeed,
+    owner_version_tag: Option<&'a str>,
+    replacement_attribution: &'a [IncomingAttributionUpdate],
 }
 
 struct AdoptedSeedState {
@@ -321,51 +330,28 @@ impl DocumentSyncStepMachine {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
             return Ok(None);
         }
-        let org_id = self
-            .doc_projection
-            .as_ref()
-            .and_then(crate::sync::runner::executor::projection_org_id);
-        let signers = verify.held.effective_signers_for_org(deps.exec, org_id);
-        let verified_claims =
-            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
-                &verify.signed,
-                &self.document_id,
-                &verify.credited,
-                &signers,
-            );
-        let replacement_attribution = build_verified_incoming_updates_from_credited(
-            &verify.credited,
-            Some(&verified_claims),
-        )?;
-        self.apply_adopted_seed_reconcile(
-            deps,
-            &verify.signed,
-            &signed_ops,
-            &signed_vv,
-            &state.row,
-            state.tail,
-            &resolved,
-            owner_tag_mismatch.then_some(expected_seed_tag),
-            &replacement_attribution,
-        )
+        let replacement_attribution = self.build_verified_scratch_attribution(deps, &verify)?;
+        let input = AdoptedSeedReconcileInput {
+            signed: &verify.signed,
+            signed_ops: &signed_ops,
+            signed_vv: &signed_vv,
+            row: &state.row,
+            resolved: &resolved,
+            owner_version_tag: owner_tag_mismatch.then_some(expected_seed_tag),
+            replacement_attribution: &replacement_attribution,
+        };
+        self.apply_adopted_seed_reconcile(deps, &input, state.tail)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_adopted_seed_reconcile<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        signed: &LoroDoc,
-        signed_ops: &VersionVector,
-        signed_vv: &str,
-        row: &DocumentRecord,
+        input: &AdoptedSeedReconcileInput<'_>,
         tail: Vec<DocumentHistoryUpdate>,
-        resolved: &ResolvedAdoptedSeed,
-        owner_version_tag: Option<&str>,
-        replacement_attribution: &[IncomingAttributionUpdate],
     ) -> Result<Option<SyncStepProgress<()>>, SyncError> {
         let local_recon =
             reconstruct_document_from_storage(deps.storage, &self.app_kind, &self.local_id, 1)?;
-        if owner_version_tag.is_some()
+        if input.owner_version_tag.is_some()
             && !seed_merge::owner::is_owner_self_contact(&local_recon.doc)
         {
             self.phase = DocSyncPhase::StartPass(PassEntry::Fresh);
@@ -374,14 +360,14 @@ impl DocumentSyncStepMachine {
         let old_peer =
             deps.exec
                 .peer_id_for_document(deps.storage, &self.app_kind, &self.local_id)?;
-        let (new_salt, write_peer) = if !signed_ops.contains_key(&old_peer)
+        let (new_salt, write_peer) = if !input.signed_ops.contains_key(&old_peer)
             && !local_recon.doc.oplog_vv().contains_key(&old_peer)
         {
             (None, old_peer)
         } else {
             let (salt, peer) = sample_fresh_peer_salt_for_step(
                 deps,
-                signed,
+                input.signed,
                 old_peer,
                 &self.app_kind,
                 &self.local_id,
@@ -390,18 +376,18 @@ impl DocumentSyncStepMachine {
             (Some(salt), peer)
         };
         let working = build_reconciled_working_doc(
-            signed,
+            input.signed,
             write_peer,
-            resolved,
+            input.resolved,
             &tail,
             &local_recon.doc,
-            owner_version_tag,
+            input.owner_version_tag,
         )?;
 
-        let unsent = if working.oplog_vv() == *signed_ops {
+        let unsent = if working.oplog_vv() == *input.signed_ops {
             Zeroizing::new(Vec::new())
         } else {
-            let claim_salt = new_salt.as_deref().or(row.peer_salt.as_deref());
+            let claim_salt = new_salt.as_deref().or(input.row.peer_salt.as_deref());
             crate::sync::documents::peer_claim::ensure_step_peer_claim(
                 deps,
                 &working,
@@ -409,13 +395,13 @@ impl DocumentSyncStepMachine {
                 &self.document_id,
                 claim_salt,
             )?;
-            Zeroizing::new(export_updates_since(&working, Some(signed_vv))?)
+            Zeroizing::new(export_updates_since(&working, Some(input.signed_vv))?)
         };
         let snapshot = Zeroizing::new(export_full_history_snapshot(&working)?);
         let end_vv = encode_version_vector(&working);
         let consumed_row_ids: Vec<String> = tail.into_iter().map(|u| u.id).collect();
         let (new_rev, outbox_uid) = (random_uuid_v4(deps.rng)?, random_uuid_v4(deps.rng)?);
-        let expected_prev_rev = match resolved {
+        let expected_prev_rev = match input.resolved {
             ResolvedAdoptedSeed::PureSeed { cp } => Some(cp.revision.as_str()),
             ResolvedAdoptedSeed::OwnerMerge {
                 expected_prev_rev, ..
@@ -424,7 +410,7 @@ impl DocumentSyncStepMachine {
         let replaced = commit_adopted_seed_replacement_cas(
             deps.storage,
             &self.document_id,
-            &row.snapshot_end_version,
+            &input.row.snapshot_end_version,
             &working,
             &PeerRecoveryCommit {
                 app_kind: &self.app_kind,
@@ -436,11 +422,11 @@ impl DocumentSyncStepMachine {
                 recovery_outbox: None,
                 outbox_uid: &outbox_uid,
                 update_bytes: &unsent,
-                committed_version: signed_vv,
+                committed_version: input.signed_vv,
                 new_salt: new_salt.as_deref(),
                 consumed_row_ids: &consumed_row_ids,
                 now_iso: deps.env.now_iso,
-                replacement_attribution: Some(replacement_attribution),
+                replacement_attribution: Some(input.replacement_attribution),
             },
         )?;
         if !replaced {

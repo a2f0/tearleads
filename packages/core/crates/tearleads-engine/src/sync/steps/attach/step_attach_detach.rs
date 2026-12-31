@@ -19,6 +19,7 @@ use crate::sync::attachments::{
     verify_blob_attachment_detach_ack,
 };
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::held_placements::VerifiedDocumentHeadRef as HeadRef;
 use crate::sync::runner::executor_attach_detach::persist_detach_sighting_writes;
 use crate::sync::runner::executor_keys::build_attachment_access_material;
 use crate::sync::steps::attach::step_attach_stage::{
@@ -230,7 +231,7 @@ impl DetachRemovedSlotsStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
-                if !may_write_with_complete_links(deps.exec, &refreshed)? {
+                if !may_write_with_complete_links(deps.exec, HeadRef::from_verified(&refreshed))? {
                     deps.exec
                         .restore_removed_slot_states(&self.document_id, state.slot_states);
                     self.doc_projection = refreshed;

@@ -456,7 +456,7 @@ impl DocumentSyncStepMachine {
             return Ok(false);
         }
         if self.outgoing != OutgoingWrites::Send
-            || !may_write_with_complete_links(deps.exec, self.current_projection()?)?
+            || !may_write_with_complete_links(deps.exec, self.current_head()?)?
         {
             return Ok(false);
         }

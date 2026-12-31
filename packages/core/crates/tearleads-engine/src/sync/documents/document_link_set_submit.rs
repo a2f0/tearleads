@@ -20,10 +20,11 @@ use crate::sync::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use crate::sync::step_recipient_refresh::MutationPorts;
+use crate::sync::steps::doc::step_doc_parse::ContentKeyBundleWire;
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
-    audit_pinned_content_key_rewind, cached_projection_lags_pin, load_pinned_content_key_bundle,
-    persist_content_key_bundle_if_current_or_newer, persist_healed_content_key_bundle,
-    read_bundle_epoch_u32, record_rewind_evidence,
+    RewindAuditTarget, RewindEvidence, audit_pinned_content_key_rewind, cached_projection_lags_pin,
+    load_pinned_content_key_bundle, persist_content_key_bundle_if_current_or_newer,
+    persist_healed_content_key_bundle, read_bundle_epoch_u32, record_rewind_evidence,
 };
 
 pub(super) struct LinkSetEventInput<'a> {
@@ -140,24 +141,22 @@ pub(super) fn check_link_set_pin_before_submit<S: StoragePort + ?Sized>(
     let Some(doc) = find_document_by_server_id(storage, check.app_kind, document_id)? else {
         return Ok(false);
     };
+    let doc_head = VerifiedDocumentHeadRef::from_verified(doc_projection.as_raw());
     if check.doc_from_cache {
-        return cached_projection_lags_pin(
-            storage,
-            check.app_kind,
-            &doc.local_id,
-            doc_projection.as_raw(),
-        );
+        return cached_projection_lags_pin(storage, check.app_kind, &doc.local_id, doc_head);
     }
     if !*rewind_audited
         && audit_pinned_content_key_rewind(
             storage,
-            check.api_origin,
-            check.app_kind,
-            &doc.local_id,
-            document_id,
-            doc_projection.as_raw(),
+            &RewindAuditTarget {
+                api_origin: check.api_origin,
+                app_kind: check.app_kind,
+                local_id: &doc.local_id,
+                document_id,
+                doc_head,
+                now_iso: check.now_iso,
+            },
             None,
-            check.now_iso,
         )?
         .is_some()
     {
@@ -209,13 +208,15 @@ pub fn record_link_set_rewind_for_document<S: StoragePort + ?Sized>(
     if pinned_epoch > bundle.server_epoch {
         record_rewind_evidence(
             storage,
-            api_origin,
-            document_id,
-            bundle.org_id.map(str::to_owned),
-            pinned_epoch,
-            bundle.server_epoch,
-            bundle.prev_commitment,
-            now_iso,
+            &RewindEvidence {
+                api_origin,
+                document_id,
+                organization_id: bundle.org_id.map(str::to_owned),
+                expected_epoch: pinned_epoch,
+                server_epoch: bundle.server_epoch,
+                server_comm: bundle.prev_commitment,
+                now_iso,
+            },
         )?;
     }
     Ok(())
@@ -233,11 +234,16 @@ pub(super) fn commit_link_set_pin<S: StoragePort + ?Sized>(
     else {
         return Ok(());
     };
+    let bundle_wire = ContentKeyBundleWire::from_wire(bundle);
     if rotated {
-        persist_healed_content_key_bundle(storage, app_kind, &local_id, bundle)
+        persist_healed_content_key_bundle(storage, app_kind, &local_id, bundle_wire)
     } else {
-        let _ =
-            persist_content_key_bundle_if_current_or_newer(storage, app_kind, &local_id, bundle)?;
+        let _ = persist_content_key_bundle_if_current_or_newer(
+            storage,
+            app_kind,
+            &local_id,
+            bundle_wire,
+        )?;
         Ok(())
     }
 }
