@@ -332,8 +332,16 @@ fn seed_held_hint_repair_note(host: &NativeCallbackHost, state: &WasmEngineState
         host,
         &format!(
             r#"INSERT INTO "local_intents"
-                 (id, lane, intent_type, subject_id, target_container_id, sync_status, created_at, updated_at)
-               VALUES ('move-held-1', 'document.placement', 'document.move', '{DOC_ID}', '{CTR_ID}', 'pending', '{NOW}', '{NOW}')"#
+                 (id, lane, intent_type, subject_id, local_id, target_container_id, sync_status, created_at, updated_at)
+               VALUES ('move-held-1', 'document.placement', 'document.move', '{DOC_ID}', '{local_id}', '{CTR_ID}', 'pending', '{NOW}', '{NOW}')"#
+        ),
+        Vec::new(),
+    );
+    exec_sql(
+        host,
+        &format!(
+            r#"INSERT INTO "document_intent_link_targets" (intent_id, container_id, operation)
+               VALUES ('move-held-1', '{CTR_ID}', 'link')"#
         ),
         Vec::new(),
     );

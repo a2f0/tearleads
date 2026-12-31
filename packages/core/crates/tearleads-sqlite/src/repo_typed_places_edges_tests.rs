@@ -117,11 +117,11 @@ fn held_local_folder_create_can_be_discarded_and_moved_out_of_empty_path() {
         )
         .unwrap()
     );
-    assert!(has_held_place(&mut conn, "container-metadata", "sub", "").unwrap());
+    assert!(has_held_place(&mut conn, "container-metadata", "sub").unwrap());
 
     // Major #2: moving `sub` under `root` must clear its stale `held_path` and rebuild `path`.
     choose_folder_place(&mut conn, "sub").unwrap();
-    assert!(!has_held_place(&mut conn, "container-metadata", "sub", "").unwrap());
+    assert!(!has_held_place(&mut conn, "container-metadata", "sub").unwrap());
     let under_root = signed_entry("sub", "sub/root//", &["user:alice", "user:bob"]);
     assert!(
         !waits_for_place(&mut conn, "container-metadata", "sub", &under_root, "alice").unwrap()
@@ -168,7 +168,7 @@ fn held_local_folder_create_can_be_discarded_and_moved_out_of_empty_path() {
         .unwrap()
     );
     assert!(discard_blocked_local_container_create(&mut conn, "new-dir").unwrap());
-    assert!(!has_held_place(&mut conn, "container-metadata", "new-dir", "").unwrap());
+    assert!(!has_held_place(&mut conn, "container-metadata", "new-dir").unwrap());
 }
 
 #[test]

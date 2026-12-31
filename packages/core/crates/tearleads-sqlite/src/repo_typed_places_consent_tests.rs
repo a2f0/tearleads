@@ -117,11 +117,11 @@ fn recovery_edit_records_sentinel_survives_recheck_and_blocks_later_shared_edit(
     let shared = signed_entry("shared", "shared//", &["user:alice", "user:bob"]);
     assert!(!would_wait_for_place(&mut conn, DOCS, "note-rec", &solo, "alice").unwrap());
     assert!(waits_for_place(&mut conn, DOCS, "note-rec", &shared, "alice").unwrap());
-    assert!(has_held_place(&mut conn, DOCS, "note-rec", "").unwrap());
+    assert!(has_held_place(&mut conn, DOCS, "note-rec").unwrap());
 
     // Listing recheck clears the synthetic held row while keeping the `('', '/')` sentinel.
     assert!(recheck_places_in(&mut conn, "shared").unwrap());
-    assert!(!has_held_place(&mut conn, DOCS, "note-rec", "").unwrap());
+    assert!(!has_held_place(&mut conn, DOCS, "note-rec").unwrap());
     assert_eq!(
         typed_paths(&mut conn, "note-rec"),
         vec![(String::new(), "/".to_owned())]
@@ -272,7 +272,7 @@ fn multi_folder_narrowing_and_open_hold_prompt_preservation() {
 
     set_hidden(&mut conn, "n-prompt", "plans", true);
     queue_edit(&mut conn, "n-prompt", "p2");
-    assert!(has_held_place(&mut conn, DOCS, "n-prompt", "").unwrap());
+    assert!(has_held_place(&mut conn, DOCS, "n-prompt").unwrap());
     assert!(recheck_places_in(&mut conn, "shared").unwrap());
     assert_eq!(
         typed_paths(&mut conn, "n-prompt"),

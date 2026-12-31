@@ -45,7 +45,7 @@ use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::vouched_users::VouchedUsers;
 
 /// Maximum retained updates streamed by `verifyHistory` before stopping with
-/// `reason: "too_large"` (lifted past the legacy 64-page ceiling).
+/// `reason: "too_large"`.
 pub const DEFAULT_MAX_VERIFY_HISTORY_UPDATES: usize = 20_000;
 
 /// Maximum consecutive empty pages with `hasMore: true` and distinct cursors

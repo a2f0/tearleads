@@ -243,37 +243,6 @@ fn listing_update_wakes_held_text_edit_and_preserves_hold_or_sends_when_back() {
 }
 
 #[test]
-fn placement_intent_without_local_id_gets_normalized_by_list_pending_writes() {
-    let (host, mut state, mut server) = device_showing_plans(SignedUnder::Shared, ROOT_ID);
-    move_a_plain_note(&host, &mut state);
-    server.serve(&host, &mut state);
-    assert_eq!(server.sent_to("/link"), 0);
-
-    // Clear `local_id` on the persisted placement intent row to verify `name_held_places`
-    // resolves and populates `local_id` so the UI never splits one move into two queue rows.
-    HostStoragePort::new(&host)
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "local_intents" SET local_id = NULL WHERE lane = 'document.placement'"#
-                .to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    let pending = crate::test_host::list_pending_writes_proto(&host, &mut state, None);
-    assert_eq!(pending.items.len(), 1, "{pending:?}");
-    let item = &pending.items[0];
-    assert_eq!(item.local_id, LOCAL_ID, "{pending:?}");
-    assert!(
-        item.operations.iter().any(|op| {
-            op.kind() == tearleads_proto::engine::v1::PendingWriteOperationKind::Move
-                && op.refusal_code.as_deref() == Some("folder_place_changed")
-                && op.updated_at.is_some()
-        }),
-        "{pending:?}"
-    );
-    assert!(item.held_place.is_some(), "{pending:?}");
-}
-
-#[test]
 fn listing_rejects_parent_id_containing_slash_or_quote() {
     let (host, mut state, _) = device_showing_plans(SignedUnder::Private, ROOT_ID);
     let _ = deliver_single_item_crawl(

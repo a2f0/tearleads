@@ -164,7 +164,7 @@ fn wasm_parent_lane_access_change_evicts_citations_and_invalidates_docs() {
             .bundles
             .is_empty()
     );
-    assert!(has_slice(&completed, "documents"));
+    assert!(has_slice(&completed, "explorer"));
     // Contacts show the access of their documents.
     assert!(has_slice(&completed, "contacts"));
     {
@@ -347,7 +347,7 @@ fn wasm_root_page2_failure_still_flushes_committed_fallback_metadata_and_child_c
         200,
         &root_page2_fail_with_fallback_response(),
     );
-    assert!(has_slice(&after_r2, "containers") && has_slice(&after_r2, "explorer"));
+    assert!(has_slice(&after_r2, "explorer"));
     assert!(
         get_container(&mut HostStoragePort::new(&host), "fb-child-root")
             .unwrap()

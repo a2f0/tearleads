@@ -78,21 +78,6 @@ fn take_back_targets<S: StoragePort + ?Sized>(
     let targets = list_intent_link_targets(tx, std::slice::from_ref(&prev.id))?
         .remove(&prev.id)
         .unwrap_or_default();
-    if targets.is_empty() {
-        let mut fallback = Vec::new();
-        if let Some(ref source) = prev.source_container_id
-            && !source.is_empty()
-            && *source != prev.target_container_id
-        {
-            fallback.push((IntentLinkOperation::Keep, source.clone()));
-        }
-        if !prev.target_container_id.is_empty()
-            && prev.source_container_id.as_deref() != Some(prev.target_container_id.as_str())
-        {
-            fallback.push((IntentLinkOperation::Undo, prev.target_container_id.clone()));
-        }
-        return Ok(fallback);
-    }
     let take_back = |op| match op {
         IntentLinkOperation::Link | IntentLinkOperation::Undo => IntentLinkOperation::Undo,
         IntentLinkOperation::Unlink | IntentLinkOperation::Keep => IntentLinkOperation::Keep,

@@ -264,7 +264,7 @@ fn reads_folders_again(step: &tearleads_proto::engine::v1::SyncStatus) -> bool {
         matches!(
             &eff.effect,
             Some(tearleads_proto::engine::v1::host_effect::Effect::InvalidateSlices(s))
-                if s.slice_keys == ["containers"]
+                if s.slice_keys == crate::slice_dirty::CONTAINER_SLICES
         )
     })
 }

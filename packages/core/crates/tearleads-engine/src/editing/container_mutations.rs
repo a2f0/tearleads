@@ -336,8 +336,7 @@ fn backfill_system_container_metadata<S: StoragePort + ?Sized>(
 ) -> Result<bool, EditingError> {
     // A remote folder whose metadata document has not been downloaded yet holds
     // placeholder null name/icon locally. Do not edit its CRDT before remote
-    // metadata arrives, or we race the download and upload a placeholder edit
-    // (mirroring legacy `applySystemContainerIcon` / `isContainerMetadataReady`).
+    // metadata arrives, or we race the download and upload a placeholder edit.
     if found.server_created_at.is_some() && found.metadata_document_id.is_some() {
         let empty_vv = empty_version_vector();
         let meta_ready = get_document(storage, CONTAINER_METADATA_APP_KIND, &found.id)?

@@ -97,8 +97,8 @@ fn is_pure_seed_revision(revision: &str) -> bool {
 /// (`last_commit_lsn` and `committed_version` absent), queued outbound updates
 /// exist, and the document is either a pure Continuity seed (`seed-init:` with
 /// a pure `seed-*` checkpoint) or an unsynced owner self-contact merge
-/// (`seed-owner:`). Legacy owner-merge / org-profile revisions without
-/// `seed-owner:` are excluded so pre-merge edits are never dropped.
+/// (`seed-owner:`). Owner-merge / org-profile revisions without `seed-owner:`
+/// are excluded so pre-merge edits are never dropped.
 fn load_adopted_seed_state<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,

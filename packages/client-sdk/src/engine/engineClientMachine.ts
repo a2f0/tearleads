@@ -295,9 +295,8 @@ export function transitionEngineClientLifecycle(
 }
 
 /**
- * Normalizes both canonical {@link EngineSliceId} keys and legacy coarse
- * invalidation tokens (`"containers"`, `"documents"`, `"blobs"`) into a
- * deduplicated list of canonical slice IDs.
+ * Filters raw invalidation keys down to a deduplicated list of canonical
+ * {@link EngineSliceId} values.
  */
 export function normalizeInvalidatedSlices(
   rawKeys: ReadonlyArray<string>,

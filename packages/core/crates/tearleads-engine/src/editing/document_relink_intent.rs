@@ -309,7 +309,7 @@ pub(crate) fn write_relink_projections<S: StoragePort + ?Sized>(
         let links = Vec::from_iter(links.iter().map(String::as_str));
         replace_document_container_links(tx, local_id, &links, now_iso)?;
     } else {
-        // Clear any legacy local_id-keyed link row written by `saveDocument` so
+        // Clear any pre-sync local_id-keyed link row written by `saveDocument` so
         // the old container does not linger in `document_container_projection`.
         replace_document_container_links(tx, local_id, &[], now_iso)?;
     }
@@ -342,19 +342,6 @@ pub(crate) fn invert_placement_intent_links<S: StoragePort + ?Sized>(
         .remove(&prev.id)
         .unwrap_or_default();
     let mut restored = current_links.clone();
-    if targets.is_empty() {
-        let src = prev
-            .source_container_id
-            .as_deref()
-            .filter(|s| !s.is_empty());
-        if !prev.target_container_id.is_empty() && src != Some(prev.target_container_id.as_str()) {
-            let _ = restored.remove(&prev.target_container_id);
-        }
-        if let Some(src) = src {
-            let _ = restored.insert(src.to_owned());
-        }
-        return Ok(restored);
-    }
     for t in &targets {
         match t.operation {
             IntentLinkOperation::Link => {
@@ -407,12 +394,6 @@ pub(crate) fn request_revalidation_for_unreconciled_parked_move<S: StoragePort +
         .filter(|s| !s.is_empty())
     {
         let _ = lanes.insert(src.to_owned());
-    }
-    if targets.is_empty()
-        && !intent.target_container_id.is_empty()
-        && intent.source_container_id.as_deref() != Some(intent.target_container_id.as_str())
-    {
-        let _ = optimistic_links.insert(intent.target_container_id.clone());
     }
     for t in targets.into_iter().filter(|t| !t.container_id.is_empty()) {
         if t.operation == IntentLinkOperation::Link {
