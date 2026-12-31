@@ -27,12 +27,12 @@ use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::runner::{
     SeedContinuityOnlineInput, SeedContinuityOnlineReport, seed_continuity_online,
 };
-use super::spec::{MemoryAssetSource, load_continuity_assets};
+use super::spec::load_continuity_assets;
 use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
 use super::tests_metadata_guards::{NoRoster, build_meta_doc_projection};
 use super::tests_online_resume::{
-    build_mini_online_source, doc_create_ack, handle_attachment_upload_http,
-    handle_document_sync_ack,
+    OnlineSeedActor, OnlineSeedRun, build_mini_online_source, doc_create_ack,
+    handle_attachment_upload_http, handle_document_sync_ack,
 };
 
 pub(super) struct DocRecoveryServer {
@@ -243,41 +243,39 @@ pub(super) fn handle_doc_recovery_http(
     handle_attachment_upload_http(req)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
     db: &mut dyn StoragePort,
     blobs: &mut MemoryBlobStore,
-    sync_client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
-    rng: &mut TestRng,
-    clock: &FixedClock,
-    source: &mut MemoryAssetSource,
-    held: &mut HeldProjectionCitations,
-    alice: &UserActor,
-    root_proj: &Value,
-    signing_key: &[u8; 32],
+    run: &mut OnlineSeedRun<'_, '_, H>,
 ) -> Result<SeedContinuityOnlineReport, SeedError> {
     let crypto = PureRustBulkCrypto;
-    let caller_keys = alice.caller_keys();
-    let user_targets = StringMap::from([("user-alice".to_owned(), alice.target.clone())]);
+    let caller_keys = run.actor.alice.caller_keys();
+    let user_targets = StringMap::from([("user-alice".to_owned(), run.actor.alice.target.clone())]);
     let empty_groups = StringMap::new();
-    let signers = signer_keys_for(&[alice]);
+    let signers = signer_keys_for(&[run.actor.alice]);
     seed_continuity_online(
         db,
         blobs,
-        sync_client,
+        run.sync_client,
         &crypto,
-        rng,
-        clock,
-        source,
-        held,
+        run.rng,
+        run.actor.clock,
+        run.source,
+        run.held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",
-            root_projection: root_proj.clone(),
-            signing_private_key: signing_key,
-            epoch1_user_encryption_secret_key: &alice.kem_sk,
+            root_projection: run.actor.root_proj.clone(),
+            signing_private_key: run.actor.signing_key,
+            epoch1_user_encryption_secret_key: &run.actor.alice.kem_sk,
             reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
+            mutation_ctx: make_ctx(
+                run.actor.alice,
+                &caller_keys,
+                &user_targets,
+                &empty_groups,
+                &signers,
+            ),
             container_projections: BTreeMap::new(),
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
@@ -361,22 +359,14 @@ fn online_409_recovers_documents_resumes_attachments_and_reruns_cleanly() {
     let file_local =
         seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "file/0").unwrap();
 
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+
     // Device 1 creates Contacts, contact/0, note/0, file/0, then fails staging file/0's attachment.
     let mut db1 = open_chacha_db(&dir, "dev1.db", 153);
     let mut blobs1 = MemoryBlobStore::new();
     seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let err1 = run_recovery_online(
-        &mut db1,
-        &mut blobs1,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    );
+    let err1 = run_recovery_online(&mut db1, &mut blobs1, &mut run);
     assert!(matches!(err1, Err(SeedError::Sync(_))));
     assert_pending_stage_cleaned_up(&mut db1, &mut blobs1, &file_local);
 
@@ -385,19 +375,7 @@ fn online_409_recovers_documents_resumes_attachments_and_reruns_cleanly() {
     let mut db2 = open_chacha_db(&dir, "dev2.db", 155);
     let mut blobs2 = MemoryBlobStore::new();
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(
         (
             r2.documents_skipped_existing,
@@ -415,19 +393,7 @@ fn online_409_recovers_documents_resumes_attachments_and_reruns_cleanly() {
         let s = srv.borrow();
         (s.doc_posts, s.sync_pulls, s.blob_stages)
     };
-    let r3 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r3 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(
         (
             r3.documents_skipped_existing,

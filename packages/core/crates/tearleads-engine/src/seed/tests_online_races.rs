@@ -29,9 +29,10 @@ use super::deterministic::{derive_stable_document_id, seed_local_id};
 use super::spec::load_continuity_assets;
 use super::tests_doc_recovery::run_recovery_online;
 use super::tests_online_race_harness::{
-    RaceMockServer, build_signed_peer_update, count_pending_rows, handle_race_mock_http,
+    PeerUpdateTarget, RaceMockServer, build_signed_peer_update, count_pending_rows,
+    handle_race_mock_http,
 };
-use super::tests_online_resume::build_mini_online_source;
+use super::tests_online_resume::{OnlineSeedActor, OnlineSeedRun, build_mini_online_source};
 
 #[test]
 fn remote_binding_skip_avoids_staging_and_download_on_ephemeral_rerun() {
@@ -47,22 +48,13 @@ fn remote_binding_skip_avoids_staging_and_download_on_ephemeral_rerun() {
     let mut source = build_mini_online_source();
     let mut held = HeldProjectionCitations::default();
 
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
+
     let mut db1 = open_chacha_db(&dir, "d1.db", 202);
     let mut blobs1 = MemoryBlobStore::new();
     seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let r1 = run_recovery_online(
-        &mut db1,
-        &mut blobs1,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r1 = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
     assert_eq!(r1.attachments_uploaded, 1);
 
     // Run 2 on a fresh ephemeral DB hits 409 recovery; server reports the
@@ -74,19 +66,7 @@ fn remote_binding_skip_avoids_staging_and_download_on_ephemeral_rerun() {
     let mut db2 = open_chacha_db(&dir, "d2.db", 203);
     let mut blobs2 = MemoryBlobStore::new();
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r2.documents_skipped_existing, 4);
     assert_eq!(r2.attachments_uploaded, 0);
     assert_eq!(srv.borrow().blob_stages, stages_before);
@@ -112,32 +92,24 @@ fn bind_refusal_pulls_unrelated_peer_edit_and_retries_bind_without_restaging() {
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
     let mut db1 = open_chacha_db(&dir, "d1.db", 212);
     let mut blobs1 = MemoryBlobStore::new();
     seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let _ = run_recovery_online(
-        &mut db1,
-        &mut blobs1,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let _ = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
 
     let peer_upd = {
         let st = srv.borrow();
         build_signed_peer_update(
-            &mut rng,
+            run.rng,
             &alice,
-            &root.container_key_epoch_id,
-            &root.container_kek,
-            &file_doc_id,
-            &st.doc_projections[&file_doc_id],
+            PeerUpdateTarget {
+                root_kek_epoch_id: &root.container_key_epoch_id,
+                root_kek: &root.container_kek,
+                doc_id: &file_doc_id,
+                doc_proj: &st.doc_projections[&file_doc_id],
+            },
             &st.stored_updates[&file_doc_id],
             |doc| {
                 let fields = StringMap::from([(
@@ -160,19 +132,7 @@ fn bind_refusal_pulls_unrelated_peer_edit_and_retries_bind_without_restaging() {
     let mut db2 = open_chacha_db(&dir, "d2.db", 213);
     let mut blobs2 = MemoryBlobStore::new();
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r2.attachments_uploaded, 1);
     assert_eq!(srv.borrow().blob_stages, 1);
     assert_eq!(srv.borrow().bind_posts, 2);
@@ -228,18 +188,13 @@ fn stale_access_retries_the_bind_only_for_the_container_already_verified() {
         });
         let mut db = open_chacha_db(&dir, "d.db", 223);
         seed_container(&mut db, "ctr-root", "org-1", None, true);
-        let seeded = run_recovery_online(
-            &mut db,
-            &mut MemoryBlobStore::new(),
-            &mut authed_mock_client(&mut http, &clock),
-            &mut rng,
-            &clock,
-            &mut build_mini_online_source(),
-            &mut HeldProjectionCitations::default(),
-            &alice,
-            &root.writer_projection,
-            &[73_u8; 32],
-        );
+        let signing_key = [73_u8; 32];
+        let mut client = authed_mock_client(&mut http, &clock);
+        let mut source = build_mini_online_source();
+        let mut held = HeldProjectionCitations::default();
+        let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+        let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
+        let seeded = run_recovery_online(&mut db, &mut MemoryBlobStore::new(), &mut run);
         assert_eq!(srv.borrow().blob_stages, 1);
         if refusals > 1 {
             let exhausted = seeded.unwrap_err().to_string();
@@ -287,33 +242,25 @@ fn run_abandon_race_mode(mode: &str) {
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
     let mut client = authed_mock_client(&mut http, &clock);
     let mut held = HeldProjectionCitations::default();
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
     let mut db1 = open_chacha_db(&dir, "d1.db", 222);
     let mut blobs1 = MemoryBlobStore::new();
     seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let _ = run_recovery_online(
-        &mut db1,
-        &mut blobs1,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let _ = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
 
     let mut slot_id = String::new();
     let peer_upd = {
         let st = srv.borrow();
         build_signed_peer_update(
-            &mut rng,
+            run.rng,
             &alice,
-            &root.container_key_epoch_id,
-            &root.container_kek,
-            &file_doc_id,
-            &st.doc_projections[&file_doc_id],
+            PeerUpdateTarget {
+                root_kek_epoch_id: &root.container_key_epoch_id,
+                root_kek: &root.container_kek,
+                doc_id: &file_doc_id,
+                doc_proj: &st.doc_projections[&file_doc_id],
+            },
             &st.stored_updates[&file_doc_id],
             |doc| {
                 let mut att = list_loro_attachments(doc).remove(0);
@@ -346,19 +293,7 @@ fn run_abandon_race_mode(mode: &str) {
     let mut db2 = open_chacha_db(&dir, "d2.db", 223);
     let mut blobs2 = MemoryBlobStore::new();
     seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r2.attachments_uploaded, 0, "mode={mode}");
     assert_eq!(count_pending_rows(&mut db2), 0, "mode={mode}");
     assert!(
