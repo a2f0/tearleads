@@ -5,7 +5,7 @@ import type {
 } from "@tearleads/crypto";
 import type { ContainerMutationResponse } from "@tearleads/validators/response";
 import { assertOrganizationCanSync } from "../../../billing/organizationSyncEligibility";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readmodel/readModelChanges";
 import { createContainerWriterProjectionContext } from "../../writerProjection";
 import { loadKekCreationCitations } from "../../writerProjection/kekCreationCitations";
 import { ContainerMutationError } from "../errors";

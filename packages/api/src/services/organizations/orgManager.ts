@@ -15,18 +15,18 @@ import type {
   OrganizationReadModelResponse,
 } from "@tearleads/validators/response";
 import { resolveApiIdentityTrustDomain } from "../../apiIdentityTrustDomain";
-import { runCreateOrganizationGroupWorkflow } from "../../workflows/organizations/createGroup";
 import { runGetOrganizationDataUsageWorkflow } from "../../workflows/organizations/dataUsage";
 import {
   OrganizationManagerError,
   OrganizationReadModelCursorError,
 } from "../../workflows/organizations/errors";
-import { runDeleteOrganizationGroupWorkflow } from "../../workflows/organizations/groups";
-import { runUpdateOrganizationProfileWorkflow } from "../../workflows/organizations/profileMutation";
+import { runCreateOrganizationGroupWorkflow } from "../../workflows/organizations/groups/createGroup";
+import { runDeleteOrganizationGroupWorkflow } from "../../workflows/organizations/groups/groups";
+import { runUpdateOrganizationProfileWorkflow } from "../../workflows/organizations/profiles/profileMutation";
 import {
   runGetOrganizationReadModelWorkflow,
   runReadOrganizationReadModelCursorWorkflow,
-} from "../../workflows/organizations/readModelFeed";
+} from "../../workflows/organizations/readmodel/readModelFeed";
 import { runUpdateOrganizationRosterEntryWorkflow } from "../../workflows/organizations/rosterMutation";
 import { runUpdateOrganizationRosterTwoFactorWorkflow } from "../../workflows/organizations/rosterTwoFactor";
 import type { ApiServiceRuntime } from "../runtime";

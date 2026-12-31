@@ -236,7 +236,7 @@ answer a request with 503, find the row still saved, send it again and see the r
 go with the receipt. The API's tests replay [compound
 requests](../../../packages/api/src/routes/principals/policyCommitOutcome.test.ts)
 and [group creation and
-deletion](../../../packages/api/src/routes/organizations/groupOperationOutcome.test.ts)
+deletion](../../../packages/api/src/routes/organizations/groups/groupOperationOutcome.test.ts)
 after later policies have committed. Other engine
 [tests](../../../packages/core/crates/tearleads-runtime/src/org/groups/tests_remote_org_group_unanswered.rs)
 start it again on the stored rows of a change without an answer, and send the

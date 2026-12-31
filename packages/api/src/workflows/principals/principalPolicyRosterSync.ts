@@ -1,5 +1,5 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
-import { appendOrganizationReadModelChangeInTransaction } from "../organizations/readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "../organizations/readmodel/readModelChanges";
 import { syncOrganizationRosterFromMemberReachability } from "../organizations/roster";
 import {
   assertManagedPrincipalRosterMembership,

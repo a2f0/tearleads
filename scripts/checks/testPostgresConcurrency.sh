@@ -121,10 +121,10 @@ exec bun test \
   src/workflows/documents/mutations/purgeDocumentBlobRace.pg.test.ts \
   src/workflows/documents/mutations/syncInlineRekeyCommitConcurrency.pg.test.ts \
   src/routes/organizations/memberKeyEpochHint.pg.test.ts \
-  src/workflows/organizations/organizationProfilePurgeRace.pg.test.ts \
-  src/workflows/organizations/organizationProfileUnlinkRace.pg.test.ts \
-  src/workflows/organizations/rosterProfilePurgeRace.pg.test.ts \
-  src/workflows/organizations/rosterProfileUnlinkRace.pg.test.ts \
+  src/workflows/organizations/profiles/organizationProfilePurgeRace.pg.test.ts \
+  src/workflows/organizations/profiles/organizationProfileUnlinkRace.pg.test.ts \
+  src/workflows/organizations/profiles/rosterProfilePurgeRace.pg.test.ts \
+  src/workflows/organizations/profiles/rosterProfileUnlinkRace.pg.test.ts \
   src/workflows/principals/history/principalHistoryConcurrency.pg.test.ts \
   src/workflows/principals/history/principalHistoryPrefetch.test.ts \
   src/workflows/containers/deleteContainerTimestamp.pg.test.ts

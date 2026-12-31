@@ -15,8 +15,8 @@ import {
   applyContainerRekeys,
   assertOrganizationCarriedRekeyCap,
 } from "../../containers/mutations";
-import { assertOrganizationProfileBindingPreserved } from "../../organizations/organizationProfileBindingInvariant";
-import { assertRosterProfileBindingPreserved } from "../../organizations/rosterProfileBindingInvariant";
+import { assertOrganizationProfileBindingPreserved } from "../../organizations/profiles/organizationProfileBindingInvariant";
+import { assertRosterProfileBindingPreserved } from "../../organizations/profiles/rosterProfileBindingInvariant";
 import {
   enqueueDocumentContentKeyBundleTransparencyLeaf,
   enqueueDocumentManifestTransparencyLeaf,

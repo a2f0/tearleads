@@ -13,7 +13,7 @@ import {
 } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import { expectWebhookEventUnclaimed } from "../../../test/helpers/billingWorkflowFixtures";
 import { seedNativeSubscriptionStore } from "../../../test/helpers/nativeSubscriptionBindingFixture";
-import { runCreateOrganizationWorkflow } from "../../workflows/organizations/createOrganization";
+import { runCreateOrganizationWorkflow } from "../../workflows/organizations/provision/createOrganization";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { claimNativeOrganizationSubscription } from "./organizationBilling";
 import { processRevenueCatWebhook } from "./revenuecatWebhook";

@@ -6,7 +6,7 @@ import { and, eq, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { assertOrganizationCanSync } from "../billing/organizationSyncEligibility";
 import { OrganizationManagerError } from "./errors";
 import { requireSerializedOrganizationMutationAccess } from "./mutationAccess";
-import { appendOrganizationReadModelChangeInTransaction } from "./readModelChanges";
+import { appendOrganizationReadModelChangeInTransaction } from "./readmodel/readModelChanges";
 import {
   isOrganizationRosterProfileDocument,
   isOrganizationRosterProfileDocumentForUser,

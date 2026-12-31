@@ -3,7 +3,7 @@ import { type DatabaseTransaction, db } from "@tearleads/api-shared/postgres";
 import { documents } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import { runPurgeDocumentWorkflow } from "../../src/workflows/documents/mutations/purgeDocument";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../src/workflows/organizations/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../src/workflows/organizations/readmodel/readModelChanges";
 import { buildDocumentPurgeRequest } from "./documentPurge";
 import {
   asVerifiedContainerManifest,

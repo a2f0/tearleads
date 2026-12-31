@@ -1,6 +1,6 @@
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
 import { uniqueSortedStrings } from "../../../../utils/array";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../../organizations/readmodel/readModelChanges";
 import { lockAndFindMissingGroupReferencesInTransaction } from "../../../principals/groupReferenceLock";
 import { ContainerMutationError } from "../errors";
 import type { ContainerMutationContext } from "../types";

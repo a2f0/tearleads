@@ -7,7 +7,7 @@ import {
 } from "../../access/read/principalStateStore";
 import { assertOrganizationTwoFactorStanding } from "../../utils/requestTwoFactorStanding";
 import { requireDirectOrganizationAccess } from "../organizations/access";
-import { wasOrganizationGroupDeleted } from "../organizations/groupTombstone";
+import { wasOrganizationGroupDeleted } from "../organizations/groups/groupTombstone";
 import {
   loadGroupOrganizationDescriptor,
   loadOrganizationDescriptor,
@@ -16,7 +16,7 @@ import { isCurrentOrganizationAdminAuthority } from "../organizations/principalP
 import {
   lockOrganizationReadModelHeadForUpdateInTransaction,
   lockOrganizationReadModelHeadInTransaction,
-} from "../organizations/readModelChanges";
+} from "../organizations/readmodel/readModelChanges";
 import type { OrganizationPolicyTarget } from "./principalPolicyAuthorityConstraints";
 import { PrincipalPolicyError } from "./shared";
 
