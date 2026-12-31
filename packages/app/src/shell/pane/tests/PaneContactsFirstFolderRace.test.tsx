@@ -14,27 +14,27 @@ import {
   downloadPaneRecoveryKey,
   restorePaneRecoveryKey,
 } from "../../../../test/helpers/dual-pane/dualPaneRecoveryKit";
-import { requestPath } from "../../../../test/helpers/dualPaneRequestSummary";
 import { listProxiedApiRequests } from "../../../../test/helpers/msw/proxiedApi";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { requestPath } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import {
   CREATE_WITH_METADATA_PATH,
   contactsNodes,
-} from "../../../../test/helpers/paneContactsFolders";
+} from "../../../../test/helpers/pane/paneContactsFolders";
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
   waitForLifecycleConnection,
   waitForLifecycleQuiet,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   waitForPersistedPaneLocalIdentity,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
 

@@ -1,7 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 
 afterEach(() => mock.restore());
 

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Tearleads } from "@tearleads/client-sdk";
 import { fireEvent, render, waitFor } from "@testing-library/react";
-import { confirmRecoveryKeyBackup } from "../../../../test/helpers/accountNamePrompt";
+import { confirmRecoveryKeyBackup } from "../../../../test/helpers/identity/accountNamePrompt";
 import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
   TestWebSocket,
-} from "../../../../test/helpers/identityManagerTestRuntime";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { IdentityManager } from "../IdentityManager";

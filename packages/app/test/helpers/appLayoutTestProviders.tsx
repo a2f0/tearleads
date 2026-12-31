@@ -10,7 +10,7 @@ import {
 } from "../../src/identity/onboarding/legalTermsAgreement";
 import { DeveloperModeProvider } from "../../src/providers/developer-mode/DeveloperModeProvider";
 import { TRAY_APPS } from "../../src/tray-apps/registry";
-import { createPaneTestWindowingConfig } from "./paneWindowingTestProvider";
+import { createPaneTestWindowingConfig } from "./pane/paneWindowingTestProvider";
 
 /**
  * Mirrors production composition: Layout mounts the app's windowing config

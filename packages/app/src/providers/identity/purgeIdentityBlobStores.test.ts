@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
+import { installIdentityDataTestStorage } from "../../../test/helpers/identity/identityDataTestStorage";
 import { purgeIdentityBlobStores } from "./purgeIdentityBlobStores";
 
 const fingerprint = "a".repeat(64);

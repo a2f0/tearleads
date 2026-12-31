@@ -8,8 +8,8 @@ import {
   getPaneStatusText,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../../test/helpers/paneWindowingTestProvider";
+} from "../../../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../../../test/helpers/pane/paneWindowingTestProvider";
 import {
   DeveloperModeProvider,
   developerModeStorageKey,

@@ -13,7 +13,7 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../../test/helpers/persistedPaneStorage";
 import { useExplorerModel } from "../../../mini-apps/explorer/hooks/useExplorerModel";
 import { MINI_APP_LAUNCHER } from "../../../mini-apps/registry";

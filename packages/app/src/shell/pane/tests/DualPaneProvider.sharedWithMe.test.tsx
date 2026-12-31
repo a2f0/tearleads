@@ -21,13 +21,13 @@ import {
   sharedWithMeShowsFolder,
 } from "../../../../test/helpers/dual-pane/dualPaneSharedWithMeKit";
 import { shareContainerWithPeer } from "../../../../test/helpers/dual-pane/dualPaneSharingKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 import { SHARED_WITH_ME_LABELS } from "../../../mini-apps/shared-with-me/labels";
 
 const SHARED_FOLDER = "Team Folder";

@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 import { runEngineRefreshRootLane } from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, waitFor } from "@testing-library/react";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import {
   createWorkflowTransportHarness,
   makeBaseSyncStatus,
 } from "../../../test/helpers/engineIntegrationHarness";
-import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
 import { getSelfContactLocalId } from "../../stores/contacts/selfContact";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
 import { useSystemBootstrap } from "./SystemBootstrapProvider";

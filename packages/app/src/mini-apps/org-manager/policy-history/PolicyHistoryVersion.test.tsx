@@ -6,7 +6,7 @@ import {
   render,
   within,
 } from "@testing-library/react";
-import { mockClipboardWrites } from "../../../../test/helpers/identityLinkResolverTestKit";
+import { mockClipboardWrites } from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import {
   leavePolicyVersion,
   RoutedPolicyHistorySection,

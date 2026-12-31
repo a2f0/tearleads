@@ -7,7 +7,7 @@ import {
 import * as EngineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { type ReactNode, useLayoutEffect } from "react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import * as CryptoSessionProvider from "../crypto/CryptoSessionProvider";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
 import { LogProvider } from "../logging/LogProvider";

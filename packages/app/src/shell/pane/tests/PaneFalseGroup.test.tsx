@@ -23,9 +23,9 @@ import {
   unmountLifecyclePane,
   waitForLifecycleConnection,
   waitForLifecycleQuiet,
-} from "../../../../test/helpers/paneLifecycleTestUtils";
-import { cleanupPaneTestEnvironment } from "../../../../test/helpers/paneTestUtils";
-import { renderPersistedLifecyclePane } from "../../../../test/helpers/persistedLifecyclePane";
+} from "../../../../test/helpers/pane/paneLifecycleTestUtils";
+import { cleanupPaneTestEnvironment } from "../../../../test/helpers/pane/paneTestUtils";
+import { renderPersistedLifecyclePane } from "../../../../test/helpers/pane/persistedLifecyclePane";
 import type { createWasmPersistedPaneStorage } from "../../../../test/helpers/wasmPersistedPaneStorage";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

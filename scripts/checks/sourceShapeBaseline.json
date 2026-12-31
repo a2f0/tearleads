@@ -42,8 +42,7 @@
     "formal/tla/document-sync": 71,
     "formal/tla/local-trust": 79,
     "packages/api/src/access/shared/internal": 84,
-    "packages/api/test/helpers": 174,
-    "packages/app/test/helpers": 108
+    "packages/api/test/helpers": 174
   },
   "fileSizes": {
     "agent-tool.json": {

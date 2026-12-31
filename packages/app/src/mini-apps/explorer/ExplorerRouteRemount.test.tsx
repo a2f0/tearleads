@@ -7,14 +7,14 @@ import {
   within,
 } from "@testing-library/react";
 import invariant from "invariant";
+import { showExplorerSidebar } from "../../../test/helpers/explorer/showExplorerSidebar";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
   createTestHostConfig,
   flattenPaneStatusText,
-} from "../../../test/helpers/paneTestUtils";
-import { showExplorerSidebar } from "../../../test/helpers/showExplorerSidebar";
+} from "../../../test/helpers/pane/paneTestUtils";
 import { App } from "../../App";
 import {
   saveSystemMonitorMode,

@@ -10,7 +10,7 @@ import {
   LiveSyncHarness,
   makeLiveSyncFixture,
   makeTarget,
-} from "../../../../test/helpers/engineLiveSyncFixtures";
+} from "../../../../test/helpers/engine/engineLiveSyncFixtures";
 import type { HostConnectionEvent } from "../../../host/AppHostConfig";
 import type { UseEngineLiveSyncInput } from "./useEngineLiveSync";
 

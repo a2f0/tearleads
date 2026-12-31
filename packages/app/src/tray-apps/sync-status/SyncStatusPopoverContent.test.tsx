@@ -4,7 +4,7 @@ import {
   createDomainScope,
 } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import * as AppNavigationProvider from "../../navigation/AppNavigationProvider";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";

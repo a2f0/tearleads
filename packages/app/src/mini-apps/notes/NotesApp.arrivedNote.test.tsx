@@ -3,6 +3,12 @@ import { deriveStableDocumentId } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import { interact } from "../../../test/helpers/dual-pane/dualPaneCore";
 import {
+  type Install,
+  pairInstall,
+  signedIn,
+  TIMEOUT,
+} from "../../../test/helpers/identity/removedInstallKit";
+import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
@@ -10,19 +16,13 @@ import {
   listLifecyclePendingWritesCount,
   renderLifecyclePane,
   waitForLifecycleQuiet,
-} from "../../../test/helpers/paneLifecycleTestUtils";
+} from "../../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
-} from "../../../test/helpers/paneTestUtils";
-import {
-  type Install,
-  pairInstall,
-  signedIn,
-  TIMEOUT,
-} from "../../../test/helpers/removedInstallKit";
+} from "../../../test/helpers/pane/paneTestUtils";
 import {
   beforeOpening,
   engineOf,

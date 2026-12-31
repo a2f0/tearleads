@@ -4,7 +4,7 @@ import {
   createAppBuildInfo,
   createAppHostConfig,
 } from "../../src/host/AppHostConfig";
-import { testEngineIdentityKeys } from "./testEngineIdentityKeys";
+import { testEngineIdentityKeys } from "./engine/testEngineIdentityKeys";
 
 /**
  * The build a test host stamps: the web target, with no commit or version,

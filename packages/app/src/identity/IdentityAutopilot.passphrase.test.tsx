@@ -1,11 +1,12 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import { act, fireEvent, waitFor, within } from "@testing-library/react";
+import { testEngineIdentityKeys } from "../../test/helpers/engine/testEngineIdentityKeys";
 import {
   answerAccountNamePrompt,
   chooseNewIdentity,
   confirmRecoveryKeyBackup,
-} from "../../test/helpers/accountNamePrompt";
+} from "../../test/helpers/identity/accountNamePrompt";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -13,13 +14,12 @@ import {
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-} from "../../test/helpers/paneLifecycleTestUtils";
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   createTestHostConfig,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../test/helpers/paneTestUtils";
-import { testEngineIdentityKeys } from "../../test/helpers/testEngineIdentityKeys";
+} from "../../test/helpers/pane/paneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

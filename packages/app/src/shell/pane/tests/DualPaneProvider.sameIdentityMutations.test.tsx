@@ -27,10 +27,7 @@ import {
   selectExplorerNoteByName,
   waitForExplorerNoteVisible,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
-import {
-  requestPath,
-  summarizeProxiedApiRequests,
-} from "../../../../test/helpers/dualPaneRequestSummary";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import { dropNextMswServerEventWhere } from "../../../../test/helpers/msw/eventDropRules";
 import {
   listProxiedApiRequests,
@@ -38,8 +35,11 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import {
+  requestPath,
+  summarizeProxiedApiRequests,
+} from "../../../../test/helpers/pane/dualPaneRequestSummary";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
 
 const ATTACHMENT_NAME = "peer-one.png";
 const LIVE_NOTE_TITLE = "Peer one note with attachment";

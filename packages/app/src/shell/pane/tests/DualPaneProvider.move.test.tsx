@@ -19,13 +19,13 @@ import {
   isDocumentWriterProjectionStaleContentBundleFailure,
   waitForNoPostShareSyncFailures,
 } from "../../../../test/helpers/dual-pane/dualPaneSyncKit";
-import { summarizeProxiedApiRequests } from "../../../../test/helpers/dualPaneRequestSummary";
 import {
   listProxiedApiRequests,
   MOCK_SERVER_RESET_TIMEOUT_MS,
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
+import { summarizeProxiedApiRequests } from "../../../../test/helpers/pane/dualPaneRequestSummary";
 
 const MOVED_NOTE_TITLE = "Moved folder note";
 

@@ -6,8 +6,8 @@ import {
   WindowMenuProvider,
 } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { createMockEngineClient } from "../../../../../test/helpers/engine/mockEngineClient";
 import { renderInfoPage } from "../../../../../test/helpers/explorer/infoPage";
-import { createMockEngineClient } from "../../../../../test/helpers/mockEngineClient";
 import * as UseIdentityEngineClient from "../../../../providers/engine/useIdentityEngineClient";
 import { EXPLORER_LABELS } from "../../labels";
 import { ExplorerSyncLanesPanel } from "./ExplorerSyncLanesPanel";

@@ -16,6 +16,7 @@ import {
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import invariant from "invariant";
 import type { PropsWithChildren } from "react";
+import { createTestSyncNetwork } from "../../../../test/helpers/engine/testSyncNetwork";
 import {
   createTestTearleads,
   openEngineClientForTest,
@@ -28,7 +29,6 @@ import {
   wsUrl,
 } from "../../../../test/helpers/msw/server";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
-import { createTestSyncNetwork } from "../../../../test/helpers/testSyncNetwork";
 import * as UseIdentityEngineClient from "../../../providers/engine/useIdentityEngineClient";
 import { AppHostConfigProvider } from "../../../providers/host/AppHostConfigProvider";
 import * as IdentityProvider from "../../../providers/identity/IdentityProvider";

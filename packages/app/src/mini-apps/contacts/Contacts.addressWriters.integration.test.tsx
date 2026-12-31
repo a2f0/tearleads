@@ -14,12 +14,12 @@ import {
 } from "@testing-library/react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { HostBack } from "../../../test/helpers/documentRowHost";
-import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
-import { writersInAttribution } from "../../../test/helpers/rowWriters";
 import {
   bootRealEngineAppRuntime,
   upsertEngineTestContainer,
-} from "../../../test/helpers/rustEngineStoreTestHarness";
+} from "../../../test/helpers/engine/rustEngineStoreTestHarness";
+import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
+import { writersInAttribution } from "../../../test/helpers/rowWriters";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import { CONTACT_ADDRESS_ROW_TYPE } from "../../document-types/contact/contactAddressModel";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";

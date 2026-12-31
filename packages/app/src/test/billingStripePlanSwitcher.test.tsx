@@ -2,7 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { BILLING_ERROR_CODES } from "@tearleads/validators/billing";
 import type { StripeSyncOptionResponse } from "@tearleads/validators/response";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { billingFixture } from "../../test/helpers/organizationBillingTestFixtures";
+import { billingFixture } from "../../test/helpers/billing/organizationBillingTestFixtures";
 import { BillingStripePlanSwitcher } from "../mini-apps/org-manager/billing/BillingPlanSwitcher";
 import { PLAN_CHANGE_LABELS } from "../mini-apps/org-manager/billing/checkoutCopy";
 import { ORG_MANAGER_LABELS } from "../mini-apps/org-manager/labels";

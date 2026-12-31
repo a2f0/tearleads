@@ -2,12 +2,12 @@ import "../../../../test/helpers/msw/server";
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import type { RootAuditEvent } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
-import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identityManagerTestRuntime";
+import { cleanupIdentityManagerTestEnvironment } from "../../../../test/helpers/identity/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   clickRootToolbarButton,
   renderRootWithSession,
-} from "../../../../test/helpers/renderRootConsole";
+} from "../../../../test/helpers/root/renderRootConsole";
 import * as OperatorNames from "./useOperatorNames";
 
 const OPERATOR_ID = "22222222-2222-4222-8222-222222222222";

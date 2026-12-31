@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
-import { renderPairingAndRecoveryActions } from "../../../test/helpers/renderPairingAndRecoveryActions";
+import { renderPairingAndRecoveryActions } from "../../../test/helpers/identity/renderPairingAndRecoveryActions";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
 const SEED_PHRASE_55 = createIdentitySeedPhraseFromEntropy(

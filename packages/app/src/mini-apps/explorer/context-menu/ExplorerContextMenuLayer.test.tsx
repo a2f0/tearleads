@@ -9,7 +9,7 @@ import {
 import {
   flushIdentityLinkResolution,
   mockClipboardWrites,
-} from "../../../../test/helpers/identityLinkResolverTestKit";
+} from "../../../../test/helpers/identity/identityLinkResolverTestKit";
 import { COPY_IDENTITY_LINK_LABEL } from "../../../components/identity/CopyIdentityLinkMenuItem";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerContextMenuState } from "./ExplorerContextMenu";

@@ -4,13 +4,13 @@ import { act, fireEvent } from "@testing-library/react";
 import {
   createIdentityManagerHostConfig,
   TestWebSocket,
-} from "../../../../test/helpers/identityManagerTestRuntime";
-import { installPrintFrameStub } from "../../../../test/helpers/printFrameTestKit";
+} from "../../../../test/helpers/identity/identityManagerTestRuntime";
+import { installPrintFrameStub } from "../../../../test/helpers/identity/printFrameTestKit";
 import {
   ACKNOWLEDGEMENT_LABEL,
   cleanupRecoveryKeyTestEnvironment,
   renderRecoveryKeyView,
-} from "../../../../test/helpers/recoveryKeyTestKit";
+} from "../../../../test/helpers/identity/recoveryKeyTestKit";
 import "../../../../test/helpers/msw/server";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { RECOVERY_KEY_ACKNOWLEDGEMENT_PHRASE } from "../../../components/identity/recovery-key/recoveryKeyDisclosure";

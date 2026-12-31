@@ -6,7 +6,7 @@ import {
   bootRealEngineAppRuntime,
   listEngineContainerDocumentIds,
   upsertEngineTestContainer,
-} from "../../../test/helpers/rustEngineStoreTestHarness";
+} from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import {
   type AppDocumentContextValue,
   DocumentsProvider,

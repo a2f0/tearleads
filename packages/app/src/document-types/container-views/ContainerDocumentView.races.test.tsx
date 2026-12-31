@@ -7,7 +7,7 @@ import {
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { ContainerDocumentViewHost } from "../../../test/helpers/containerDocumentViewHost";
+import { ContainerDocumentViewHost } from "../../../test/helpers/explorer/containerDocumentViewHost";
 import * as Contact from "../contact/ContactDocumentApp";
 import * as Notes from "../note/NoteDocumentApp";
 import { getDocumentTypeDefinition } from "../registry";

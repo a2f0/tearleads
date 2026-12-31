@@ -8,7 +8,7 @@ import {
 } from "@tearleads/client-sdk";
 import { ORGANIZATION_ENGINE_SLICE_ID } from "@tearleads/core/engine-wasm";
 import { act, cleanup, render } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import { CryptoSessionProvider } from "./CryptoSessionProvider";
 import {
   mockProviderSurroundings,

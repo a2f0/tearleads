@@ -2,25 +2,15 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import * as engineWorkflows from "@tearleads/client-sdk/engine-workflows";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import {
-  answerAccountNamePrompt,
-  chooseNewIdentity,
-  confirmRecoveryKeyBackup,
-} from "../../test/helpers/accountNamePrompt";
-import {
   interact,
   openIdentityManagerForPane,
 } from "../../test/helpers/dual-pane/dualPaneCore";
 import { createPaneCustomContact } from "../../test/helpers/dual-pane/dualPaneRecoveryKit";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
 import {
-  renderLifecyclePane,
-  waitForLifecycleQuiet,
-  waitForLifecycleSettled,
-} from "../../test/helpers/paneLifecycleTestUtils";
-import {
-  cleanupPaneTestEnvironment,
-  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
-} from "../../test/helpers/paneTestUtils";
+  answerAccountNamePrompt,
+  chooseNewIdentity,
+  confirmRecoveryKeyBackup,
+} from "../../test/helpers/identity/accountNamePrompt";
 import {
   enterPhrase,
   expectNotes,
@@ -31,7 +21,7 @@ import {
   storedDevice,
   TIMEOUT,
   writeNote,
-} from "../../test/helpers/removedInstallKit";
+} from "../../test/helpers/identity/removedInstallKit";
 import {
   closeUnfinishedInstall,
   goOffline,
@@ -40,7 +30,17 @@ import {
   serverContents,
   useFaultyApi,
   vaultContacts,
-} from "../../test/helpers/unfinishedInstallKit";
+} from "../../test/helpers/identity/unfinishedInstallKit";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../test/helpers/msw/server";
+import {
+  renderLifecyclePane,
+  waitForLifecycleQuiet,
+  waitForLifecycleSettled,
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
+import {
+  cleanupPaneTestEnvironment,
+  PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
+} from "../../test/helpers/pane/paneTestUtils";
 import * as systemBootstrapRun from "../providers/system-bootstrap/systemBootstrapRun";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

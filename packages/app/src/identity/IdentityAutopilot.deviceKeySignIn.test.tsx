@@ -1,8 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { createDeviceKeyOnlyInstall } from "../../test/helpers/deviceKeyOnlyInstall";
-import { openIdentityManagerFromPane } from "../../test/helpers/identityPaneTestUtils";
+import { createDeviceKeyOnlyInstall } from "../../test/helpers/identity/deviceKeyOnlyInstall";
+import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -10,13 +10,13 @@ import {
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-} from "../../test/helpers/paneLifecycleTestUtils";
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
-} from "../../test/helpers/paneTestUtils";
+} from "../../test/helpers/pane/paneTestUtils";
 import {
   AUTO_SIGN_IN_INCOMPLETE_MESSAGE,
   DEVICE_KEY_RECOVERY_HINT,

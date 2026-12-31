@@ -12,8 +12,8 @@ import {
   createTestAppHostConfig,
   pinWindowedSystemMonitors,
 } from "../test/helpers/appTestHostConfig";
-import { getAllPaneStatusTexts } from "../test/helpers/paneTestUtils";
-import { PaneWindowingTestProvider } from "../test/helpers/paneWindowingTestProvider";
+import { getAllPaneStatusTexts } from "../test/helpers/pane/paneTestUtils";
+import { PaneWindowingTestProvider } from "../test/helpers/pane/paneWindowingTestProvider";
 import { App } from "./App";
 import { DeveloperModeProvider } from "./providers/developer-mode/DeveloperModeProvider";
 import { DualPaneProvider, PaneSideProvider } from "./shell/pane/dual-pane";

@@ -4,8 +4,8 @@ import type {
   EngineClientCommandResult,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import { createWorkflowTransportHarness } from "../../../test/helpers/engineIntegrationHarness";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
 import { useEngineDeviceEnrollment } from "./useEngineDeviceEnrollment";
 
 afterEach(cleanup);

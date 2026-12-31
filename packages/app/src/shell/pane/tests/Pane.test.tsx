@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
-import { registerAndWaitForUserId } from "../../../../test/helpers/identityPaneTestUtils";
-import { mockIdentityLink } from "../../../../test/helpers/mockIdentityLink";
+import { registerAndWaitForUserId } from "../../../../test/helpers/identity/identityPaneTestUtils";
+import { mockIdentityLink } from "../../../../test/helpers/identity/mockIdentityLink";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -21,8 +21,8 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
-import { renderRoutedPane } from "../../../../test/helpers/routedPaneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
+import { renderRoutedPane } from "../../../../test/helpers/pane/routedPaneTestUtils";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

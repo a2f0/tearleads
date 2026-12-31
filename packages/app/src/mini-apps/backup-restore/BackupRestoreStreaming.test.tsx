@@ -5,7 +5,7 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   TestWebSocket,
-} from "../../../test/helpers/identityManagerTestRuntime";
+} from "../../../test/helpers/identity/identityManagerTestRuntime";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../test/helpers/msw/server";
 import { AppRuntimeProvider } from "../../providers/AppRuntimeProvider";
 import { BackupRestoreApp } from "./BackupRestoreApp";

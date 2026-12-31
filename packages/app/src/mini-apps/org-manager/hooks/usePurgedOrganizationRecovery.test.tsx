@@ -12,8 +12,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { type PropsWithChildren, useState } from "react";
-import { createMockEngineClient } from "../../../../test/helpers/mockEngineClient";
-import { billingFixture } from "../../../../test/helpers/organizationBillingTestFixtures";
+import { billingFixture } from "../../../../test/helpers/billing/organizationBillingTestFixtures";
+import { createMockEngineClient } from "../../../../test/helpers/engine/mockEngineClient";
 import { createHostConfigForTest } from "../../../../test/helpers/testHostConfig";
 import type { AppDiagnostics } from "../../../host/AppDiagnostics";
 import * as BillingProvider from "../../../providers/billing/BillingProvider";

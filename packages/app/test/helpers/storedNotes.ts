@@ -1,6 +1,6 @@
 import { fireEvent, within } from "@testing-library/react";
 import { interact } from "./dual-pane/dualPaneCore";
-import { type Install, TIMEOUT } from "./removedInstallKit";
+import { type Install, TIMEOUT } from "./identity/removedInstallKit";
 
 export function engineOf(install: Install) {
   const client = install.engineClient();

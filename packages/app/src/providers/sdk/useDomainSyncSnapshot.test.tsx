@@ -9,7 +9,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   createMockEngineClient,
   createReadyEngineSyncStatus,
-} from "../../../test/helpers/mockEngineClient";
+} from "../../../test/helpers/engine/mockEngineClient";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
 import {
   isEngineStructuralSyncActive,

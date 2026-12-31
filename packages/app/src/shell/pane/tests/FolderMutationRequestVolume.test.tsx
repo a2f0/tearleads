@@ -16,6 +16,7 @@ import {
   moveContainer,
   openExplorer,
 } from "../../../../test/helpers/dual-pane/dualPaneExplorerKit";
+import { waitForPersonalBootstrap } from "../../../../test/helpers/identity/waitForPersonalBootstrap";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -23,8 +24,7 @@ import {
 import {
   cleanupPaneTestEnvironment,
   waitForPaneRuntimeToSettle,
-} from "../../../../test/helpers/paneTestUtils";
-import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { measureWorkflowRequests } from "../../../../test/helpers/workflowRequestBudget";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

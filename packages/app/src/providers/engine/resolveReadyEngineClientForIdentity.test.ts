@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import type { EngineHostSnapshot } from "./EngineProvider";
 import { isEngineOpeningForIdentity } from "./resolveReadyEngineClientForIdentity";

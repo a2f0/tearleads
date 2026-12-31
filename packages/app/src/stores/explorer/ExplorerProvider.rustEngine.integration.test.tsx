@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, waitFor } from "@testing-library/react";
-import { bootRealEngineAppRuntime } from "../../../test/helpers/rustEngineStoreTestHarness";
+import { bootRealEngineAppRuntime } from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import { ExplorerProvider, useExplorer } from "./ExplorerProvider";
 
 afterEach(cleanup);

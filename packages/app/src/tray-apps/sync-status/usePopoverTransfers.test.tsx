@@ -6,7 +6,7 @@ import {
   type PendingDownloadQueueItem,
 } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import { getOrCreateExplorerUploadHistory } from "../../stores/explorer/explorerUploadHistory";
 import type {

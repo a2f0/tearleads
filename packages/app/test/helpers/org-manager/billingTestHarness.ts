@@ -11,7 +11,7 @@ import {
   createPurchases,
   OPTION,
   renderBillingActions,
-} from "../billingActionsTestKit";
+} from "../billing/billingActionsTestKit";
 
 export interface BillingSpyScope {
   readonly restore: () => void;

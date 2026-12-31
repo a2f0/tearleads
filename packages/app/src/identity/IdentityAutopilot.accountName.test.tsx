@@ -7,8 +7,8 @@ import {
   confirmRecoveryKeyBackup,
   RECOVERY_KEY_BACKUP_AGREEMENT_LABEL,
   sealedAccountNamingRecord as sealedAccountNaming,
-} from "../../test/helpers/accountNamePrompt";
-import { openIdentityManagerFromPane } from "../../test/helpers/identityPaneTestUtils";
+} from "../../test/helpers/identity/accountNamePrompt";
+import { openIdentityManagerFromPane } from "../../test/helpers/identity/identityPaneTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
@@ -16,7 +16,7 @@ import {
 import {
   renderLifecyclePane,
   unmountLifecyclePane,
-} from "../../test/helpers/paneLifecycleTestUtils";
+} from "../../test/helpers/pane/paneLifecycleTestUtils";
 import {
   cleanupPaneTestEnvironment,
   clickPaneAppMenuItem,
@@ -28,7 +28,7 @@ import {
   PANE_LONG_ASYNC_TEST_TIMEOUT_MS,
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
-} from "../../test/helpers/paneTestUtils";
+} from "../../test/helpers/pane/paneTestUtils";
 import { createPersistedPaneStorage } from "../../test/helpers/persistedPaneStorage";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

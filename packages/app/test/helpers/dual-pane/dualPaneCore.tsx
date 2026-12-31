@@ -24,8 +24,11 @@ import { PaneProvider } from "../../../src/shell/pane/runtime/PaneProvider";
 import { Pane } from "../../../src/shell/pane/shell/Pane";
 import { AppLayoutTestProviders } from "../appLayoutTestProviders";
 import { AppTestRuntimeScopeProbe } from "../appRuntimeIdle";
-import { truncateText } from "../dualPaneRequestSummary";
-import { createTestHostConfig, flattenPaneStatusText } from "../paneTestUtils";
+import { truncateText } from "../pane/dualPaneRequestSummary";
+import {
+  createTestHostConfig,
+  flattenPaneStatusText,
+} from "../pane/paneTestUtils";
 import { renderEmptyDesktop } from "../renderEmptyDesktop";
 import { waitForCondition } from "../waitForCondition";
 import { restorePaneRecoveryKey } from "./dualPaneRecoveryKeyActions";

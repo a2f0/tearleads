@@ -3,11 +3,11 @@ import type { EngineClient } from "@tearleads/client-sdk";
 import { fireEvent, waitFor, within } from "@testing-library/react";
 import invariant from "invariant";
 import { useEffect } from "react";
-import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   expectOnlyLocalReads,
   storePeerFolder,
-} from "../../../../test/helpers/openExplorerReads";
+} from "../../../../test/helpers/explorer/openExplorerReads";
+import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import {
   cleanupPaneTestEnvironment,
   createExplorerChildContainer,
@@ -17,7 +17,7 @@ import {
   openExplorer,
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
-} from "../../../../test/helpers/paneTestUtils";
+} from "../../../../test/helpers/pane/paneTestUtils";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
 

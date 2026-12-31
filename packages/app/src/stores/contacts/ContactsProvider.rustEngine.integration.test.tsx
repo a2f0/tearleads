@@ -5,7 +5,7 @@ import {
   bootRealEngineAppRuntime,
   listEngineContainerDocumentIds,
   upsertEngineTestContainer,
-} from "../../../test/helpers/rustEngineStoreTestHarness";
+} from "../../../test/helpers/engine/rustEngineStoreTestHarness";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { ContactsProvider, useContacts } from "./ContactsProvider";
 import { getSelfContactLocalId } from "./selfContact";

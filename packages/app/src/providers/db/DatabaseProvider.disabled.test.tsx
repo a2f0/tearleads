@@ -8,8 +8,8 @@ import {
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { act, cleanup, render } from "@testing-library/react";
-import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/sharedMemoryLocalKeyring";
-import { testEngineIdentityKeys } from "../../../test/helpers/testEngineIdentityKeys";
+import { testEngineIdentityKeys } from "../../../test/helpers/engine/testEngineIdentityKeys";
+import { createSharedMemoryLocalKeyringFactory } from "../../../test/helpers/identity/sharedMemoryLocalKeyring";
 import { getFavoritesStorageKey } from "../../stores/favorites/localFavoritesStorage";
 import { LocalIdentityRepository } from "../identity/localIdentityRegistry";
 import { useDestroyKey } from "../identity/useDestroyKey";

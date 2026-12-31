@@ -7,7 +7,7 @@ import {
 } from "@tearleads/client-sdk";
 import * as EngineOrgQueries from "@tearleads/client-sdk/engine-workflows";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
+import { createMockEngineClient } from "../../../test/helpers/engine/mockEngineClient";
 import { isDetachedOrganizationId } from "../../stores/explorer/orphanedDocuments";
 import * as UseIdentityEngineClient from "../engine/useIdentityEngineClient";
 import { recordScopeOrganizationMemberships } from "./scopeOrganizationMemberships";
