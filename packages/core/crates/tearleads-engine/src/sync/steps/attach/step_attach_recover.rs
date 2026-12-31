@@ -95,6 +95,14 @@ pub(in crate::sync) struct RecoveryWorkState {
     pub(in crate::sync) active: Option<ActiveSlotScan>,
 }
 
+pub(in crate::sync) struct ActiveCandidateDownload {
+    pub(in crate::sync) candidate: Box<BlobAttachmentSummaryWire>,
+    pub(in crate::sync) doc_auth: Box<DocumentWriteAuthorizationEvidence>,
+    pub(in crate::sync) slot_intent: DocumentAttachmentSlotIntent,
+    pub(in crate::sync) desc: BlobDownloadDescriptorWire,
+    pub(in crate::sync) mode: BlobDownloadMode,
+}
+
 pub(in crate::sync) enum RecoverPhase {
     Init,
     FetchProjection {
@@ -122,11 +130,7 @@ pub(in crate::sync) enum RecoverPhase {
     },
     AwaitDownloadBytes {
         state: Box<RecoveryWorkState>,
-        candidate: Box<BlobAttachmentSummaryWire>,
-        doc_auth: Box<DocumentWriteAuthorizationEvidence>,
-        slot_intent: DocumentAttachmentSlotIntent,
-        desc: BlobDownloadDescriptorWire,
-        mode: BlobDownloadMode,
+        download: ActiveCandidateDownload,
     },
     Done,
 }
@@ -287,23 +291,9 @@ impl RecoverDetachedAttachmentsStepMachine {
                 slot_intent,
                 incoming,
             ),
-            RecoverPhase::AwaitDownloadBytes {
-                state,
-                candidate,
-                doc_auth,
-                slot_intent,
-                desc,
-                mode,
-            } => self.step_download_bytes(
-                deps,
-                state,
-                candidate,
-                doc_auth,
-                slot_intent,
-                desc,
-                mode,
-                incoming,
-            ),
+            RecoverPhase::AwaitDownloadBytes { state, download } => {
+                self.step_download_bytes(deps, state, download, incoming)
+            }
             RecoverPhase::Done => Ok(Some(SyncStepProgress::Done(self.finish_result()))),
         }
     }

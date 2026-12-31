@@ -19,7 +19,7 @@ use crate::sync::named_identity::root_signers;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::step_projection_checkpoints::record_keying_security_incident;
 use crate::sync::transparency_gate::{
-    RootIdentityTransparencyCheck, TapeCapturedTransparency,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
     enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::vouched_users::of_devices;
@@ -116,7 +116,7 @@ pub(super) fn enforce_peer_identity_transparency<P: StepPorts>(
             captured,
             deps.exec.transparency_tape_mut(),
             &check,
-            response,
+            TransparencyResponseWire::from_response(response),
             |tx| {
                 if defer_pin {
                     Ok(None)

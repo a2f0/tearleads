@@ -20,6 +20,7 @@ use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::signed_places::waits_for_signed_place;
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::steps::attach::step_attach_bind::settle_adopt_bindings_response;
@@ -57,14 +58,14 @@ pub(in crate::sync) fn outgoing_attachments<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     local_id: &str,
     document_id: &str,
-    projection: &Value,
+    projection: VerifiedDocumentHeadRef<'_>,
 ) -> Result<OutgoingWrites, SyncError> {
     let outgoing =
         OutgoingWrites::Send.after_document_moves(deps.storage, local_id, document_id)?;
     if outgoing != OutgoingWrites::Send {
         return Ok(outgoing);
     }
-    let places = parse_signed_projection_places(projection, None)?;
+    let places = parse_signed_projection_places(projection.as_projection(), None)?;
     if waits_for_signed_place(
         deps.exec,
         deps.storage,
@@ -332,7 +333,7 @@ impl UploadPendingAttachmentsStep {
             deps,
             &self.local_id,
             &self.document_id,
-            &self.doc_projection,
+            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
         )?;
         if outgoing != OutgoingWrites::Send {
             return Ok(Some(self.finished(outgoing)));

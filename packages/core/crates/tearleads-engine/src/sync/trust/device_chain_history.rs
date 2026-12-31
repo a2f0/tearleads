@@ -20,7 +20,7 @@ use crate::sync::trust::device_chain::{
     verify_chain_extends_checkpoint, verify_chain_links,
 };
 use crate::sync::trust::transparency_gate::{
-    RootIdentityTransparencyCheck, advance_concurrent_pin_retry,
+    RootIdentityTransparencyCheck, TransparencyResponseWire, advance_concurrent_pin_retry,
     capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::{SyncError, f64_to_u64, hex_lower, validate_path_segment};
@@ -161,7 +161,7 @@ where
             &captured,
             tape.as_mut(),
             &check,
-            &resp,
+            TransparencyResponseWire::from_response(&resp),
             |_tx| Ok(()),
         );
         if let Some(t) = tape {

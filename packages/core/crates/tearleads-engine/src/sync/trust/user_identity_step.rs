@@ -24,8 +24,9 @@ use crate::sync::trust::auth::{
     ExpectedUserIdentityFingerprints, req_non_empty_str, verify_expected_identity_fingerprints,
 };
 use crate::sync::trust::transparency_gate::{
-    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
-    capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
+    advance_concurrent_pin_retry, capture_global_transparency_request_with_tape,
+    enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -346,7 +347,7 @@ impl VerifiedReadStep for UserIdentityReadStep {
                     &captured,
                     tape.as_deref_mut(),
                     &check,
-                    &resp,
+                    TransparencyResponseWire::from_response(&resp),
                     |tx| self.store_pin(tx, &pin),
                 )?;
                 match outcome {

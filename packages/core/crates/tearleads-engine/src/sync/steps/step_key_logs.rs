@@ -8,16 +8,14 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpResponse, PortError};
 use zeroize::Zeroizing;
 
-use crate::sync::documents::document_stale_heal_support::{
-    collect_document_container_keks, req_field,
-};
+use crate::sync::documents::document_stale_heal_support::collect_document_container_keks;
 use crate::sync::ids::ContainerId;
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
 use crate::sync::mutations::wraps::unwrap_container_kek_path_for_mutation;
 use crate::sync::projections::{
     ContainerKekRecoveryInput, KeyLogSpec, MAX_CONTAINER_KEK_WRAPS_PER_EPOCH, MAX_KEY_LOG_PAGES,
-    build_key_log_path, parse_container_kek_log_epochs, parse_key_log_page,
-    parse_optional_container_kek_keyring, recover_container_kek_epochs,
+    build_key_log_path, parse_key_log_page, parse_optional_container_kek_keyring,
+    recover_container_kek_epochs,
 };
 use crate::sync::steps::policy::step_self_keys::SelfKeyEpochRefreshStep;
 use crate::sync::steps::step_http::{
@@ -25,6 +23,10 @@ use crate::sync::steps::step_http::{
     require_incoming_response,
 };
 use crate::sync::{SyncError, validate_path_segment};
+
+#[path = "step_key_logs_parse.rs"]
+mod parse;
+use parse::{RawKekLogEpochs, VerifiedContainerPathRef};
 
 /// Kind of key log fetched by [`KeyLogFetchStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -239,7 +241,8 @@ impl HydrateContainerKeksStep {
                         return Ok(SyncStepProgress::NeedHttp(req));
                     }
                     Ok(SyncStepProgress::Done(log_epochs)) => {
-                        Self::apply_recovered_log(deps, &mut work, &rec, &log_epochs)?;
+                        let raw_epochs = RawKekLogEpochs::from_slice(&log_epochs);
+                        Self::apply_recovered_log(deps, &mut work, &rec, raw_epochs)?;
                         self.phase = HydrateKeksPhase::NextPath(work);
                     }
                     Err(err) => {
@@ -331,7 +334,8 @@ impl HydrateContainerKeksStep {
                 first_err: None,
             },
         );
-        self.phase = match self.process_one_path(deps, &path_proj) {
+        let path_ref = VerifiedContainerPathRef::from_verified(&path_proj);
+        self.phase = match self.process_one_path(deps, path_ref) {
             Ok(Some((rec, fetch))) => HydrateKeksPhase::FetchLog {
                 work: owned,
                 rec: Box::new(rec),
@@ -357,23 +361,25 @@ impl HydrateContainerKeksStep {
         deps: &mut StepRuntimeDeps<'_, P>,
         work: &mut HydrateKeksWork,
         rec: &PendingKekPathRecovery,
-        log_epochs: &[Value],
+        log_epochs: RawKekLogEpochs<'_>,
     ) -> Result<(), SyncError> {
-        let recovered = parse_container_kek_log_epochs(log_epochs).and_then(|parsed_epochs| {
-            let keyring = parse_optional_container_kek_keyring(rec.leaf_keyring.as_ref());
-            recover_container_kek_epochs(
-                deps.crypto,
-                &ContainerKekRecoveryInput {
-                    container_id: ContainerId::new(&rec.container_id),
-                    current_epoch: rec.leaf_ep,
-                    current_epoch_id: &rec.leaf_ep_id,
-                    current_kek: &rec.leaf_kek,
-                    current_keyring: keyring.as_ref(),
-                    log_epochs: &parsed_epochs,
-                    parent_keks_by_epoch_id: &rec.parent_keks,
-                },
-            )
-        });
+        let recovered = log_epochs
+            .parse_container_kek_epochs()
+            .and_then(|parsed_epochs| {
+                let keyring = parse_optional_container_kek_keyring(rec.leaf_keyring.as_ref());
+                recover_container_kek_epochs(
+                    deps.crypto,
+                    &ContainerKekRecoveryInput {
+                        container_id: ContainerId::new(&rec.container_id),
+                        current_epoch: rec.leaf_ep,
+                        current_epoch_id: &rec.leaf_ep_id,
+                        current_kek: &rec.leaf_kek,
+                        current_keyring: keyring.as_ref(),
+                        log_epochs: &parsed_epochs,
+                        parent_keks_by_epoch_id: &rec.parent_keks,
+                    },
+                )
+            });
         match recovered {
             Ok(recovered) => {
                 for (ep, kek) in recovered.by_epoch {
@@ -397,19 +403,9 @@ impl HydrateContainerKeksStep {
     fn process_one_path<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        path_proj: &Value,
+        path_proj: VerifiedContainerPathRef<'_>,
     ) -> Result<Option<(PendingKekPathRecovery, KeyLogFetchStep)>, SyncError> {
-        let leaf = path_proj
-            .get("containerKeks")
-            .and_then(Value::as_array)
-            .and_then(|a| a.last());
-        let cid_opt = leaf
-            .and_then(|k| k.get("containerId"))
-            .and_then(Value::as_str);
-        let ep_opt = leaf
-            .and_then(|k| k.get("containerKeyEpoch"))
-            .and_then(Value::as_u64)
-            .and_then(|v| u32::try_from(v).ok());
+        let (cid_opt, ep_opt) = path_proj.leaf_hint();
         let need_log = match self.mode {
             KekHydrationMode::ForceAllLogs => ep_opt.is_some_and(|e| e > 1),
             KekHydrationMode::CachedHistory => ep_opt.is_some_and(|e| {
@@ -430,34 +426,17 @@ impl HydrateContainerKeksStep {
         let caller = deps.exec.caller_keys().clone();
         let unwrapped = unwrap_container_kek_path_for_mutation(
             deps.crypto,
-            path_proj,
+            path_proj.as_value(),
             &caller,
             deps.exec.known_container_keks(),
         )?;
         for (k, v) in unwrapped {
             let _ = deps.exec.known_container_keks_mut().insert(k, v);
         }
-        let keks_arr = path_proj
-            .get("containerKeks")
-            .and_then(Value::as_array)
-            .filter(|a| !a.is_empty())
-            .ok_or_else(|| SyncError::protocol("container projection missing containerKeks"))?;
-        let leaf_kek_level = keks_arr
-            .last()
-            .ok_or_else(|| SyncError::protocol("container projection missing leaf KEK"))?;
-        let cid = req_field(leaf_kek_level, "containerId", "leaf containerKek")?.to_owned();
-        let leaf_ep_id =
-            req_field(leaf_kek_level, "containerKeyEpochId", "leaf containerKek")?.to_owned();
-        let leaf_ep = u32::try_from(
-            leaf_kek_level
-                .get("containerKeyEpoch")
-                .and_then(Value::as_u64)
-                .filter(|&e| e >= 1)
-                .ok_or_else(|| {
-                    SyncError::protocol("leaf containerKek missing containerKeyEpoch")
-                })?,
-        )
-        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
+        let leaf = path_proj.parse_leaf_kek_meta()?;
+        let cid = leaf.container_id.to_owned();
+        let leaf_ep_id = leaf.epoch_id.to_owned();
+        let leaf_ep = leaf.epoch;
         let leaf_kek = deps
             .exec
             .known_container_keks()
@@ -471,16 +450,12 @@ impl HydrateContainerKeksStep {
         }
         let mut parent_keks: tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)> =
             tearleads_core::canonical::StringMap::new();
-        for anc in keks_arr.iter().take(keks_arr.len().saturating_sub(1)) {
-            if let (Some(anc_cid), Some(anc_ep_id)) = (
-                anc.get("containerId").and_then(Value::as_str),
-                anc.get("containerKeyEpochId").and_then(Value::as_str),
-            ) && let Some(anc_kek) = deps.exec.known_container_keks().get(anc_ep_id)
-            {
+        path_proj.for_each_ancestor_kek(|anc_cid, anc_ep_id| {
+            if let Some(anc_kek) = deps.exec.known_container_keks().get(anc_ep_id) {
                 let _ =
                     parent_keks.insert(anc_ep_id.to_owned(), (anc_cid.to_owned(), anc_kek.clone()));
             }
-        }
+        });
         let fetch =
             KeyLogFetchStep::new(KeyLogKind::ContainerKek, cid.clone(), None, Some(leaf_ep))?;
         Ok(Some((
@@ -489,7 +464,7 @@ impl HydrateContainerKeksStep {
                 leaf_ep,
                 leaf_ep_id,
                 leaf_kek,
-                leaf_keyring: leaf_kek_level.get("keyring").cloned(),
+                leaf_keyring: leaf.keyring.cloned(),
                 parent_keks,
                 record_recovered_epoch: self.mode != KekHydrationMode::ForceAllLogs,
             },

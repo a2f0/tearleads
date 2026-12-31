@@ -1,7 +1,6 @@
 //! Candidate verification, download initiation, and AEAD decryption/persistence
 //! step handlers for [`crate::sync::steps::attach::step_attach_recover::RecoverDetachedAttachmentsStepMachine`].
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::StringMap;
 use tearleads_core::hash::sha256_bytes;
@@ -11,18 +10,19 @@ use crate::sync::attachments::{
     HydrateAttachmentsInput, decrypt_verified_binding_bytes, parse_download_descriptor,
 };
 use crate::sync::documents::document_sync_wire::DocumentWriteAuthorizationEvidence;
-use crate::sync::runner::executor_authz::build_attachment_document_authorization;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_peer_collect::collect_missing_attachment_signer_users;
 use crate::sync::runner::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
 };
 use crate::sync::steps::attach::step_attach_hydrate_download::{
     BlobDownloadMode, BlobDownloadStep, HydrateDownloadLimits, advance_blob_download,
-    start_blob_download_at,
+    start_blob_download_at, verify_attachment_binding_with_held_people,
 };
 use crate::sync::steps::attach::step_attach_recover::{
-    RecoverDetachedAttachmentsResult, RecoverDetachedAttachmentsStepMachine, RecoverDetachedSource,
-    RecoverDetachedTargetSlot, RecoverPhase, RecoveredDetachedAttachment, RecoveryWorkState,
+    ActiveCandidateDownload, RecoverDetachedAttachmentsResult,
+    RecoverDetachedAttachmentsStepMachine, RecoverDetachedSource, RecoverDetachedTargetSlot,
+    RecoverPhase, RecoveredDetachedAttachment, RecoveryWorkState,
 };
 use crate::sync::steps::attach::step_attach_recover_support::{
     MAX_RECOVERY_PAGES_PER_SLOT, build_recoverable_blob_path, build_recoverable_page_path,
@@ -34,7 +34,6 @@ use crate::sync::steps::step_http::{
     decode_step_raw_response, require_incoming_response,
 };
 use crate::sync::trust::held_people::HeldPeople;
-use crate::sync::trust::vouched_users::VouchedUsers;
 use crate::sync::{SyncError, hex_lower};
 
 struct VerifiedCandidateDownload {
@@ -47,32 +46,20 @@ fn verify_candidate_and_build_desc_request<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
     document_id: &str,
     organization_id: &str,
-    doc_projection: &Value,
+    doc_projection: VerifiedDocumentHeadRef<'_>,
     target: &RecoverDetachedTargetSlot,
     candidate: &BlobAttachmentSummaryWire,
-    mut held: HeldPeople,
+    held: HeldPeople,
 ) -> Result<VerifiedCandidateDownload, SyncError> {
-    let vouched = VouchedUsers::compared_for_document(
-        doc_projection,
-        organization_id,
-        &held,
-        deps.exec.group_policies(),
-    )?;
-    let doc_auth = build_attachment_document_authorization(
-        doc_projection,
-        &candidate.document_manifest_hash,
-        deps.exec.group_policies(),
-    )?;
-    let signers = held.effective_signers_for_org(deps.exec, Some(organization_id));
-    let _verified = candidate.verify_binding_and_write_header(
+    let doc_auth = verify_attachment_binding_with_held_people(
+        deps,
         document_id,
         &target.slot_id,
         organization_id,
-        &doc_auth,
-        &signers,
+        doc_projection,
+        candidate,
+        held,
     )?;
-    drop(signers);
-    held.store_vouched(deps, &vouched)?;
     let desc_path = build_recoverable_blob_path(document_id, &candidate.blob_id, "download")?;
     let max_encrypted = expected_max_encrypted_bytes(target.byte_length)?;
     let slot_intent = DocumentAttachmentSlotIntent {
@@ -107,46 +94,50 @@ fn start_candidate_download<P: StepPorts>(
     Ok((desc, req, mode))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct CandidateDecryptInput<'a> {
+    local_id: &'a str,
+    document_id: &'a str,
+    organization_id: &'a str,
+    target: &'a RecoverDetachedTargetSlot,
+    slot_intent: &'a DocumentAttachmentSlotIntent,
+    doc_auth: &'a DocumentWriteAuthorizationEvidence,
+    candidate: &'a BlobAttachmentSummaryWire,
+}
+
 fn decrypt_and_persist_candidate<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
-    local_id: &str,
-    document_id: &str,
-    organization_id: &str,
-    target: &RecoverDetachedTargetSlot,
-    slot_intent: &DocumentAttachmentSlotIntent,
-    doc_auth: &DocumentWriteAuthorizationEvidence,
-    candidate: &BlobAttachmentSummaryWire,
+    input: &CandidateDecryptInput<'_>,
     ciphertext: &[u8],
 ) -> Result<Option<String>, SyncError> {
     let signers = deps
         .exec
-        .signers_for_org(Some(organization_id))
+        .signers_for_org(Some(input.organization_id))
         .into_owned();
     let keks = deps.exec.known_container_keks().clone();
     let held_slots = StringMap::new();
-    let slots_slice = std::slice::from_ref(slot_intent);
+    let slots_slice = std::slice::from_ref(input.slot_intent);
     let plaintext = {
-        let input = HydrateAttachmentsInput {
-            local_id,
-            document_id,
-            organization_id,
+        let hydrate_input = HydrateAttachmentsInput {
+            local_id: input.local_id,
+            document_id: input.document_id,
+            organization_id: input.organization_id,
             slots: slots_slice,
             held_slots: &held_slots,
-            document_authorization: doc_auth,
+            document_authorization: input.doc_auth,
             signer_public_keys: &signers,
             container_keks_by_epoch_id: &keks,
             rejected_served_bindings: deps.exec.rejected_served_bindings_mut(),
             now_iso: deps.env.now_iso,
         };
-        decrypt_verified_binding_bytes(deps.crypto, candidate, &input, ciphertext)?
+        decrypt_verified_binding_bytes(deps.crypto, input.candidate, &hydrate_input, ciphertext)?
     };
-    if u64::try_from(plaintext.len()).ok() != Some(target.byte_length)
-        || hex_lower(&sha256_bytes(&plaintext)) != target.content_sha256
+    if u64::try_from(plaintext.len()).ok() != Some(input.target.byte_length)
+        || hex_lower(&sha256_bytes(&plaintext)) != input.target.content_sha256
     {
         return Ok(None);
     }
-    let storage_key = persist_recovered_attachment_slot(deps, local_id, target, &plaintext)?;
+    let storage_key =
+        persist_recovered_attachment_slot(deps, input.local_id, input.target, &plaintext)?;
     Ok(Some(storage_key))
 }
 
@@ -235,7 +226,7 @@ impl RecoverDetachedAttachmentsStepMachine {
             deps,
             &self.document_id,
             &state.organization_id,
-            &state.doc_projection,
+            VerifiedDocumentHeadRef::from_verified(&state.doc_projection),
             &active.target,
             &candidate,
             held,
@@ -284,11 +275,13 @@ impl RecoverDetachedAttachmentsStepMachine {
             Ok((desc, req, mode)) => {
                 self.phase = RecoverPhase::AwaitDownloadBytes {
                     state,
-                    candidate,
-                    doc_auth,
-                    slot_intent,
-                    desc,
-                    mode,
+                    download: ActiveCandidateDownload {
+                        candidate,
+                        doc_auth,
+                        slot_intent,
+                        desc,
+                        mode,
+                    },
                 };
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
@@ -296,18 +289,20 @@ impl RecoverDetachedAttachmentsStepMachine {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::sync) fn step_download_bytes<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
         mut state: Box<RecoveryWorkState>,
-        candidate: Box<BlobAttachmentSummaryWire>,
-        doc_auth: Box<DocumentWriteAuthorizationEvidence>,
-        slot_intent: DocumentAttachmentSlotIntent,
-        desc: BlobDownloadDescriptorWire,
-        mode: BlobDownloadMode,
+        download: ActiveCandidateDownload,
         incoming: Option<Result<HttpResponse, PortError>>,
     ) -> Result<Option<SyncStepProgress<RecoverDetachedAttachmentsResult>>, SyncError> {
+        let ActiveCandidateDownload {
+            candidate,
+            doc_auth,
+            slot_intent,
+            desc,
+            mode,
+        } = download;
         let raw = require_incoming_response(incoming, "recover_download_bytes")?;
         let step_res = decode_step_raw_response(raw).and_then(|resp| {
             advance_blob_download(
@@ -324,11 +319,13 @@ impl RecoverDetachedAttachmentsStepMachine {
             Ok(BlobDownloadStep::NeedNextChunk { req, mode }) => {
                 self.phase = RecoverPhase::AwaitDownloadBytes {
                     state,
-                    candidate,
-                    doc_auth,
-                    slot_intent,
-                    desc,
-                    mode,
+                    download: ActiveCandidateDownload {
+                        candidate,
+                        doc_auth,
+                        slot_intent,
+                        desc,
+                        mode,
+                    },
                 };
                 Ok(Some(SyncStepProgress::NeedHttp(req)))
             }
@@ -337,17 +334,16 @@ impl RecoverDetachedAttachmentsStepMachine {
                     return Err(SyncError::protocol("missing active slot on decrypt"));
                 };
                 let target = active.target.clone();
-                match decrypt_and_persist_candidate(
-                    deps,
-                    &self.local_id,
-                    &self.document_id,
-                    &state.organization_id,
-                    &target,
-                    &slot_intent,
-                    &doc_auth,
-                    &candidate,
-                    &ciphertext,
-                ) {
+                let decrypt_input = CandidateDecryptInput {
+                    local_id: &self.local_id,
+                    document_id: &self.document_id,
+                    organization_id: &state.organization_id,
+                    target: &target,
+                    slot_intent: &slot_intent,
+                    doc_auth: &doc_auth,
+                    candidate: &candidate,
+                };
+                match decrypt_and_persist_candidate(deps, &decrypt_input, &ciphertext) {
                     Ok(Some(storage_key)) => {
                         self.recovered.push(RecoveredDetachedAttachment {
                             slot_id: target.slot_id,
