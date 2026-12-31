@@ -107,41 +107,46 @@ impl PurgeRpc {
     }
 }
 
-pub(crate) fn delete_container_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    container_id: &str,
-    required_ancestor_id: Option<&str>,
-) -> Result<pb::DeleteContainerResponse, ErrorResponse> {
-    let mut req = pb::DeleteContainerRequest::default();
-    container_id.clone_into(&mut req.container_id);
-    req.required_ancestor_id = required_ancestor_id.map(str::to_owned);
-    call_rpc(host, state, CTR_SVC, "DeleteContainer", &req)
+macro_rules! ctr_opt_rpc {
+    ($fn_name:ident, $rpc:literal, $req:ty, $resp:ty, $id_field:ident, $opt_field:ident) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            id: &str,
+            opt: Option<&str>,
+        ) -> Result<$resp, ErrorResponse> {
+            let mut req = <$req>::default();
+            id.clone_into(&mut req.$id_field);
+            req.$opt_field = opt.map(str::to_owned);
+            call_rpc(host, state, CTR_SVC, $rpc, &req)
+        }
+    };
 }
 
-pub(crate) fn purge_container_res_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    container_id: &str,
-    continuation: Option<&str>,
-) -> Result<pb::PurgeContainerResponse, ErrorResponse> {
-    let mut req = pb::PurgeContainerRequest::default();
-    container_id.clone_into(&mut req.container_id);
-    req.continuation = continuation.map(str::to_owned);
-    call_rpc(host, state, CTR_SVC, "PurgeContainer", &req)
-}
-
-pub(crate) fn empty_trash_proto(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    trash_container_id: &str,
-    continuation: Option<&str>,
-) -> Result<pb::EmptyTrashResponse, ErrorResponse> {
-    let mut req = pb::EmptyTrashRequest::default();
-    trash_container_id.clone_into(&mut req.trash_container_id);
-    req.continuation = continuation.map(str::to_owned);
-    call_rpc(host, state, CTR_SVC, "EmptyTrash", &req)
-}
+ctr_opt_rpc!(
+    delete_container_proto,
+    "DeleteContainer",
+    pb::DeleteContainerRequest,
+    pb::DeleteContainerResponse,
+    container_id,
+    required_ancestor_id
+);
+ctr_opt_rpc!(
+    purge_container_res_proto,
+    "PurgeContainer",
+    pb::PurgeContainerRequest,
+    pb::PurgeContainerResponse,
+    container_id,
+    continuation
+);
+ctr_opt_rpc!(
+    empty_trash_proto,
+    "EmptyTrash",
+    pb::EmptyTrashRequest,
+    pb::EmptyTrashResponse,
+    trash_container_id,
+    continuation
+);
 
 pub(crate) fn purge_document_proto(
     host: &dyn EngineHostCallbacks,
@@ -159,6 +164,15 @@ pub(crate) fn purge_document_proto(
     call_rpc(host, state, DOC_SVC, "PurgeDocument", &req)
 }
 
+macro_rules! expect_outcome {
+    ($expr:expr, $pat:path, $label:literal) => {
+        match $expr {
+            Some($pat(value)) => value,
+            other => panic!(concat!("expected ", $label, ", got {:?}"), other),
+        }
+    };
+}
+
 pub(crate) fn start_purge_rpc_res_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
@@ -168,56 +182,46 @@ pub(crate) fn start_purge_rpc_res_proto(
         PurgeRpc::EmptyTrash {
             trash_container_id,
             continuation,
-        } => {
-            let resp = empty_trash_proto(host, state, trash_container_id, continuation.as_deref())?;
-            match resp.outcome {
-                Some(pb::empty_trash_response::Outcome::RemoteSyncStatus(status)) => Ok(status),
-                other => panic!("expected remote EmptyTrash sync status, got {other:?}"),
-            }
-        }
+        } => Ok(expect_outcome!(
+            empty_trash_proto(host, state, trash_container_id, continuation.as_deref())?.outcome,
+            pb::empty_trash_response::Outcome::RemoteSyncStatus,
+            "remote EmptyTrash sync status"
+        )),
         PurgeRpc::PurgeContainer {
             container_id,
             continuation,
-        } => {
-            let resp =
-                purge_container_res_proto(host, state, container_id, continuation.as_deref())?;
-            match resp.outcome {
-                Some(pb::purge_container_response::Outcome::RemoteSyncStatus(status)) => Ok(status),
-                other => panic!("expected remote PurgeContainer sync status, got {other:?}"),
-            }
-        }
+        } => Ok(expect_outcome!(
+            purge_container_res_proto(host, state, container_id, continuation.as_deref())?.outcome,
+            pb::purge_container_response::Outcome::RemoteSyncStatus,
+            "remote PurgeContainer sync status"
+        )),
         PurgeRpc::DeleteContainer {
             container_id,
             required_ancestor_id,
-        } => {
-            let resp =
-                delete_container_proto(host, state, container_id, required_ancestor_id.as_deref())?;
-            match resp.outcome {
-                Some(pb::delete_container_response::Outcome::RemoteSyncStatus(status)) => {
-                    Ok(status)
-                }
-                other => panic!("expected remote DeleteContainer sync status, got {other:?}"),
-            }
-        }
+        } => Ok(expect_outcome!(
+            delete_container_proto(host, state, container_id, required_ancestor_id.as_deref())?
+                .outcome,
+            pb::delete_container_response::Outcome::RemoteSyncStatus,
+            "remote DeleteContainer sync status"
+        )),
         PurgeRpc::PurgeDocument {
             local_id,
             document_id,
             expected_container_id,
             expected_trash_id,
-        } => {
-            let resp = purge_document_proto(
+        } => Ok(expect_outcome!(
+            purge_document_proto(
                 host,
                 state,
                 local_id,
                 document_id.as_deref(),
                 expected_container_id.as_deref(),
                 expected_trash_id.as_deref(),
-            )?;
-            match resp.outcome {
-                Some(pb::purge_document_response::Outcome::RemoteSyncStatus(status)) => Ok(status),
-                other => panic!("expected remote PurgeDocument sync status, got {other:?}"),
-            }
-        }
+            )?
+            .outcome,
+            pb::purge_document_response::Outcome::RemoteSyncStatus,
+            "remote PurgeDocument sync status"
+        )),
     }
 }
 
@@ -233,26 +237,29 @@ pub(crate) fn start_purge_rpc_proto(
 pub(crate) fn expect_local_purge_doc(
     resp: pb::PurgeDocumentResponse,
 ) -> pb::LocalPurgeDocumentResult {
-    match resp.outcome {
-        Some(pb::purge_document_response::Outcome::Local(local)) => local,
-        other => panic!("expected local PurgeDocument result, got {other:?}"),
-    }
+    expect_outcome!(
+        resp.outcome,
+        pb::purge_document_response::Outcome::Local,
+        "local PurgeDocument result"
+    )
 }
 
 pub(crate) fn expect_local_purge_ctr(
     resp: pb::PurgeContainerResponse,
 ) -> pb::LocalPurgeContainerResult {
-    match resp.outcome {
-        Some(pb::purge_container_response::Outcome::Local(local)) => local,
-        other => panic!("expected local PurgeContainer result, got {other:?}"),
-    }
+    expect_outcome!(
+        resp.outcome,
+        pb::purge_container_response::Outcome::Local,
+        "local PurgeContainer result"
+    )
 }
 
 pub(crate) fn expect_local_empty_trash(
     resp: pb::EmptyTrashResponse,
 ) -> pb::LocalPurgeContainerResult {
-    match resp.outcome {
-        Some(pb::empty_trash_response::Outcome::Local(local)) => local,
-        other => panic!("expected local EmptyTrash result, got {other:?}"),
-    }
+    expect_outcome!(
+        resp.outcome,
+        pb::empty_trash_response::Outcome::Local,
+        "local EmptyTrash result"
+    )
 }
