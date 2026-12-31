@@ -8,22 +8,22 @@ neither starts a renewal nor replays.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Receive401` | [`shouldRetryAfterSessionExpired`](../../../packages/api-client/src/sessionRefresh.ts) recognizes only a recorded renewal when the token has changed |
+| `Receive401` | [`shouldRetryAfterSessionExpired`](../../../../packages/api-client/src/sessionRefresh.ts) recognizes only a recorded renewal when the token has changed |
 | `InstallRenewal` | `setAuthToken` changes the token and `SessionRenewalTracker.tokenChanged` increments its revision; a dishonest server may answer with another user's session |
-| `CheckRenewedUser` | [`EngineShellSession.runRenewal`](../../../packages/client-sdk/src/client/session/engineShellSession.ts) accepts a renewal only when the verified user matches the user whose session expired |
-| `FinishRenewal` | [`SessionRenewalTracker`](../../../packages/api-client/src/sessionRenewal.ts) records a renewal only if exactly one token transition occurred during its callback |
+| `CheckRenewedUser` | [`EngineShellSession.runRenewal`](../../../../packages/client-sdk/src/client/session/engineShellSession.ts) accepts a renewal only when the verified user matches the user whose session expired |
+| `FinishRenewal` | [`SessionRenewalTracker`](../../../../packages/api-client/src/sessionRenewal.ts) records a renewal only if exactly one token transition occurred during its callback |
 | `Dispatch` | `SessionRenewalTracker.currentToken` rechecks the recorded transition after awaiting renewal and host notification; `fetchResponseRequest` receives that captured token |
 | `JoinRenewal` | `shouldRetryAfterSessionExpired` joins the pending promise for its original token, including the interval between token installation and callback completion |
 | `RetryKeepsActor` | `makeResponseRequest` never replays an earlier request under an unrelated identity |
 | `RetireCallers` | a caller's `stillCurrent` turns false; a shared writer-projection read retires when `SharedRequestScope.current` does, after every caller sharing it retired |
-| `RecheckCallerScope` | [`requestRetired`](../../../packages/api-client/src/sessionResponse.ts) before `shouldRetryAfterSessionExpired` renews, and the `stillCurrent` check after renewal |
+| `RecheckCallerScope` | [`requestRetired`](../../../../packages/api-client/src/sessionResponse.ts) before `shouldRetryAfterSessionExpired` renews, and the `stillCurrent` check after renewal |
 | `RetiredCallersNeitherRenewNorReplay` | `fetchResponseRequest` returns a cancellation for a retired caller instead of renewing or replaying |
 
 The Rust engine sends several requests at once
-([HTTP slots](../document-sync/SyncHttpSlotConcurrency.md)), and binds each to
+([HTTP slots](../../document-sync/SyncHttpSlotConcurrency.md)), and binds each to
 the actor and session that sent it. Every foreground operation records its
 `session_user_id`, and its answer is refused if another user is signed in when it
-arrives. [`SessionRenewal`](../../../packages/core/crates/tearleads-runtime/src/auth/session_renewal.rs)
+arrives. [`SessionRenewal`](../../../../packages/core/crates/tearleads-runtime/src/auth/session_renewal.rs)
 keeps `first_request_id`, so a late 401 for a request from an earlier session
 starts no renewal, and several 401s for one session start a single one.
 

@@ -101,9 +101,9 @@ The bounded configuration uses two lanes, at most one crash, at most one
 deferral, and at most one peer write. TLC explores 40,546 generated states,
 8,451 distinct states, and depth 23.
 
-[`DiscoveryPublication.tla`](./DiscoveryPublication.tla) covers what a single
+[`DiscoveryPublication.tla`](./listing/DiscoveryPublication.tla) covers what a single
 listing returns, and
-[`DocumentListingConvergence.tla`](./DocumentListingConvergence.tla) covers
+[`DocumentListingConvergence.tla`](./listing/DocumentListingConvergence.tla) covers
 document content edits for documents the device already holds. Access changes
 and remote resets, which delete a lane's row and so owe it again, are outside
 the model. Head verification, tombstones, tree-crawl failure fallback (where an

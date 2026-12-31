@@ -17,22 +17,22 @@ flushes under its admitted authority, then reconciles the returned ID. A clean
 absence permits another add; a present row reuses the same identity.
 
 The writer and per-draft creation state live in
-[`contactAddressWrites.ts`](../../../packages/app/src/stores/documents/contactAddressWrites.ts)
+[`contactAddressWrites.ts`](../../../../packages/app/src/stores/documents/contactAddressWrites.ts)
 and
-[`contactAddressCreationState.ts`](../../../packages/app/src/stores/documents/contactAddressCreationState.ts).
+[`contactAddressCreationState.ts`](../../../../packages/app/src/stores/documents/contactAddressCreationState.ts).
 The UI recovery state lives in
-[`contactAddressEditorMachine.ts`](../../../packages/app/src/document-types/contact/contactAddressEditorMachine.ts).
+[`contactAddressEditorMachine.ts`](../../../../packages/app/src/document-types/contact/contactAddressEditorMachine.ts).
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Submit`, `Admit`, `Authorized` | `queue`, [`captureWriter`](../../../packages/app/src/stores/documents/contactAddressWrites.ts), `mutationOptions`, and `canWrite` in the address adapter; the guard reaches [`createEngineDocumentWriter`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentWrites.ts) through [`DocumentMutationGuard`](../../../packages/client-sdk/src/stores/documents/types.ts) |
-| `ApplyMutation` | [`createEngineDocumentStoreMethods`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreMutations.ts) (`runEngineAddRow`, `updateRowFields`, and `removeRow`) queuing the operation through `enqueue` before [`upsert_row_no_commit`](../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) and [`delete_row_no_commit`](../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) mutate the live document |
-| `FinishPersistence` | [`writeToSession`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentWrites.ts) awaiting [`persist_dirty_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session.rs) and [`persist_session_delta`](../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs); authority expiry after admission is not rollback |
+| `Submit`, `Admit`, `Authorized` | `queue`, [`captureWriter`](../../../../packages/app/src/stores/documents/contactAddressWrites.ts), `mutationOptions`, and `canWrite` in the address adapter; the guard reaches [`createEngineDocumentWriter`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentWrites.ts) through [`DocumentMutationGuard`](../../../../packages/client-sdk/src/stores/documents/types.ts) |
+| `ApplyMutation` | [`createEngineDocumentStoreMethods`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentStoreMutations.ts) (`runEngineAddRow`, `updateRowFields`, and `removeRow`) queuing the operation through `enqueue` before [`upsert_row_no_commit`](../../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) and [`delete_row_no_commit`](../../../../packages/core/crates/tearleads-engine/src/editing/session_ops.rs) mutate the live document |
+| `FinishPersistence` | [`writeToSession`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentWrites.ts) awaiting [`persist_dirty_delta`](../../../../packages/core/crates/tearleads-engine/src/editing/session.rs) and [`persist_session_delta`](../../../../packages/core/crates/tearleads-engine/src/editing/session_refresh.rs); authority expiry after admission is not rollback |
 | `NoEffectReturn` | `runEngineAddRow` returning `null` when `writeToSession` refuses readiness or admission, while `addContactAddressRow` treats any returned ID without durable confirmation as unconfirmed |
-| `FlushPending`, `Reconcile` | [`flushPending`](../../../packages/app/src/stores/documents/contactAddressWrites.ts), [`reconcileCreation`](../../../packages/app/src/stores/documents/contactAddressWrites.ts), and [`transitionContactAddressCreation`](../../../packages/app/src/stores/documents/contactAddressCreationState.ts) using clean state before deciding whether another add is safe |
+| `FlushPending`, `Reconcile` | [`flushPending`](../../../../packages/app/src/stores/documents/contactAddressWrites.ts), [`reconcileCreation`](../../../../packages/app/src/stores/documents/contactAddressWrites.ts), and [`transitionContactAddressCreation`](../../../../packages/app/src/stores/documents/contactAddressCreationState.ts) using clean state before deciding whether another add is safe |
 | `FinishAttempt` | `saved` and `writable` checking current authority and durable content before the address adapter acknowledges success |
-| `RefuseAttempt`, `Cancel` | [`ContactAddressWriteRefusal`](../../../packages/app/src/document-types/contact/contactAddressWriteRefusal.ts), [`finishOperation`](../../../packages/app/src/document-types/contact/contactAddressEditorMachine.ts), and [`cancelEditor`](../../../packages/app/src/document-types/contact/contactAddressEditorMachine.ts) preserving uncertainty from earlier attempts |
-| `ExpireOriginal` | [`addContactAddressRow`](../../../packages/app/src/stores/documents/contactAddressWrites.ts) retaining the original `CreationAttempt.current` in addition to the retry caller's authority |
+| `RefuseAttempt`, `Cancel` | [`ContactAddressWriteRefusal`](../../../../packages/app/src/document-types/contact/contactAddressWriteRefusal.ts), [`finishOperation`](../../../../packages/app/src/document-types/contact/contactAddressEditorMachine.ts), and [`cancelEditor`](../../../../packages/app/src/document-types/contact/contactAddressEditorMachine.ts) preserving uncertainty from earlier attempts |
+| `ExpireOriginal` | [`addContactAddressRow`](../../../../packages/app/src/stores/documents/contactAddressWrites.ts) retaining the original `CreationAttempt.current` in addition to the retry caller's authority |
 
 `RefuseAttempt` is the typed no-effect refusal available for update/remove
 preflight, not an assumption that every failed SDK call is side-effect-free.

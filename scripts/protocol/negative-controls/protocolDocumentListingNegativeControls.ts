@@ -1,16 +1,16 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 const DOCUMENT_LISTING_MODULE =
-  "formal/tla/document-sync/DocumentListingConvergence.tla";
+  "formal/tla/document-sync/listing/DocumentListingConvergence.tla";
 const DOCUMENT_LISTING_CONFIG =
-  "formal/tla/document-sync/DocumentListingConvergence.cfg";
+  "formal/tla/document-sync/listing/DocumentListingConvergence.cfg";
 const DOCUMENT_LISTING_PROBE_CONFIG =
-  "formal/tla/document-sync/DocumentListingConvergenceProbe.cfg";
+  "formal/tla/document-sync/listing/DocumentListingConvergenceProbe.cfg";
 
 const SHARED_DATABASE_MODULE =
-  "formal/tla/document-sync/SharedDatabaseListing.tla";
+  "formal/tla/document-sync/listing/SharedDatabaseListing.tla";
 const SHARED_DATABASE_CONFIG =
-  "formal/tla/document-sync/SharedDatabaseListing.cfg";
+  "formal/tla/document-sync/listing/SharedDatabaseListing.cfg";
 
 const LANE_POLLING_MODULE = "formal/tla/document-sync/DocumentLanePolling.tla";
 const LANE_POLLING_CONFIG = "formal/tla/document-sync/DocumentLanePolling.cfg";

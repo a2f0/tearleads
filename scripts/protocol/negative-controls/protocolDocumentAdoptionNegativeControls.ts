@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/tla/local-trust/DocumentCreateAdoption.tla";
-const CONFIG = "formal/tla/local-trust/DocumentCreateAdoption.cfg";
+const MODULE = "formal/tla/local-trust/authoring/DocumentCreateAdoption.tla";
+const CONFIG = "formal/tla/local-trust/authoring/DocumentCreateAdoption.cfg";
 
 export const DOCUMENT_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

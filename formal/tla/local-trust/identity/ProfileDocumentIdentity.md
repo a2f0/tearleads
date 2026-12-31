@@ -39,30 +39,30 @@ capture and caller-generation wiring still need implementation regressions.
 ## Production mapping
 
 The app seam is
-[`engineOrgProfileDocuments.ts`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts),
+[`engineOrgProfileDocuments.ts`](../../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts),
 paired with the pure metadata helpers in
-[`profileDocuments.ts`](../../../packages/app-domain/src/stores/org-manager/profileDocuments.ts).
+[`profileDocuments.ts`](../../../../packages/app-domain/src/stores/org-manager/profileDocuments.ts).
 The editors resolve and admit existing targets through
-[`profileDocumentBinding.ts`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts),
+[`profileDocumentBinding.ts`](../../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts),
 with request-tagged completion in
-[`profileDocumentRequestMachine.ts`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts).
+[`profileDocumentRequestMachine.ts`](../../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts).
 Both find the row that owns a profile through
-[`findEngineDocumentOwner`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts).
+[`findEngineDocumentOwner`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts).
 The Rust engine birth transaction is
-[`create_and_persist_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs),
+[`create_and_persist_session`](../../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs),
 and discovered-row reconciliation lives in
-[`resolve_discovered_doc_record`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs).
+[`resolve_discovered_doc_record`](../../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs).
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `FinishPreferredRead`, `ResolvedIdentity` | [`findEngineDocumentOwner`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) choosing a known pointer or persisted engine document identity before [`deriveStableDocumentId`](../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
-| `BeginLookup`, `FinishLookup` | the engine's lookup of one document by its remote ID, in any folder and of any kind, via [`findEngineDocumentOwner`](../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) inside [`resolveEngineProfileBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) and [`resolveExistingProfileOwner`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), checking `stillCurrent` after awaits |
-| `OpenExisting`, `FinishOpen` | [`ensureEngineRosterProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) and [`ensureEngineOrganizationProfileDocument`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) reopening through `getOrCreateEngineDocumentStore` and `ensureInitialized`, without applying creation seeds to an existing row |
-| `ExplicitPointerNeverCreates` | [`RosterProfileEditor`](../../../packages/app/src/mini-apps/org-manager/directory/RosterProfileEditor.tsx) and [`OrganizationProfileEditor`](../../../packages/app/src/mini-apps/org-manager/organization/OrganizationProfileEditor.tsx) use [`useProfileDocumentBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts); [`resolveBinding`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) accepts only an existing identity before mounting [`DocumentsProvider`](../../../packages/app/src/stores/documents/DocumentsProvider.tsx) |
-| `AttemptBirth` | [`resolveExistingProfileOwner`](../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), [`DocumentSessionManager.open_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs), and [`create_and_persist_session`](../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs) refusing duplicate remote-alias births under [`run_in_savepoint`](../../../packages/core/crates/tearleads-client/src/repos/mod.rs); concurrent same-local winner restoration is outside this bound |
-| `BeginLookup`, `OpenExisting`, `AttemptBirth` (CLI seeder) | [`seed_roster_profiles_online`](../../../packages/core/crates/tearleads-engine/src/seed/roster/roster_profiles.rs) finds a held profile with [`find_document_by_server_id`](../../../packages/core/crates/tearleads-client/src/repos/documents.rs) and passes its actual local ID to [`seed_one_document_online`](../../../packages/core/crates/tearleads-engine/src/seed/runner/runner_online_docs.rs), which leaves an existing row alone and otherwise creates the profile at the preferred local ID |
-| `Discover` | [`resolve_discovered_doc_record`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs) and [`apply_document_lane_page`](../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) retaining the existing local row or leaving a matching pending birth to its retry |
-| `ExpireScope`, `AbortStale` | caller generation or runtime expiry observed through `stillCurrent`; [`transitionProfileDocumentRequest`](../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts) rejects obsolete completions and `useProfileDocumentBinding` masks obsolete results during render |
+| `FinishPreferredRead`, `ResolvedIdentity` | [`findEngineDocumentOwner`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) choosing a known pointer or persisted engine document identity before [`deriveStableDocumentId`](../../../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
+| `BeginLookup`, `FinishLookup` | the engine's lookup of one document by its remote ID, in any folder and of any kind, via [`findEngineDocumentOwner`](../../../../packages/client-sdk/src/engine-workflows/documents/engineDocumentQueries.ts) inside [`resolveEngineProfileBinding`](../../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) and [`resolveExistingProfileOwner`](../../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), checking `stillCurrent` after awaits |
+| `OpenExisting`, `FinishOpen` | [`ensureEngineRosterProfileDocument`](../../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) and [`ensureEngineOrganizationProfileDocument`](../../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts) reopening through `getOrCreateEngineDocumentStore` and `ensureInitialized`, without applying creation seeds to an existing row |
+| `ExplicitPointerNeverCreates` | [`RosterProfileEditor`](../../../../packages/app/src/mini-apps/org-manager/directory/RosterProfileEditor.tsx) and [`OrganizationProfileEditor`](../../../../packages/app/src/mini-apps/org-manager/organization/OrganizationProfileEditor.tsx) use [`useProfileDocumentBinding`](../../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts); [`resolveBinding`](../../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) accepts only an existing identity before mounting [`DocumentsProvider`](../../../../packages/app/src/stores/documents/DocumentsProvider.tsx) |
+| `AttemptBirth` | [`resolveExistingProfileOwner`](../../../../packages/app/src/stores/org-manager/engineOrgProfileDocuments.ts), [`DocumentSessionManager.open_session`](../../../../packages/core/crates/tearleads-engine/src/editing/session_manager.rs), and [`create_and_persist_session`](../../../../packages/core/crates/tearleads-engine/src/editing/session_persist.rs) refusing duplicate remote-alias births under [`run_in_savepoint`](../../../../packages/core/crates/tearleads-client/src/repos/mod.rs); concurrent same-local winner restoration is outside this bound |
+| `BeginLookup`, `OpenExisting`, `AttemptBirth` (CLI seeder) | [`seed_roster_profiles_online`](../../../../packages/core/crates/tearleads-engine/src/seed/roster/roster_profiles.rs) finds a held profile with [`find_document_by_server_id`](../../../../packages/core/crates/tearleads-client/src/repos/documents.rs) and passes its actual local ID to [`seed_one_document_online`](../../../../packages/core/crates/tearleads-engine/src/seed/runner/runner_online_docs.rs), which leaves an existing row alone and otherwise creates the profile at the preferred local ID |
+| `Discover` | [`resolve_discovered_doc_record`](../../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs) and [`apply_document_lane_page`](../../../../packages/core/crates/tearleads-engine/src/sync/crawl/containers_docs.rs) retaining the existing local row or leaving a matching pending birth to its retry |
+| `ExpireScope`, `AbortStale` | caller generation or runtime expiry observed through `stillCurrent`; [`transitionProfileDocumentRequest`](../../../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts) rejects obsolete completions and `useProfileDocumentBinding` masks obsolete results during render |
 | Runtime capture (boundary assumption) | `Documents.workflowRuntime` and the `workflowRuntime` option on `Documents.open` pin the database used throughout the request |
 
 The birth transaction only probes current remote bindings, not recovery-only
@@ -85,7 +85,7 @@ only, so it does not find a recovery-only alias.
 Binding the opened profile to the roster entry, in the app and in the seeder,
 comes after `FinishOpen` and is outside the model. Tests cover the seeder's
 reuse and binding in
-[`tests_roster_profiles.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests/tests_roster_profiles.rs).
+[`tests_roster_profiles.rs`](../../../../packages/core/crates/tearleads-engine/src/seed/tests/tests_roster_profiles.rs).
 
 Besides these seams, only the provisioning persist (registration or
 organization creation) writes the organization profile at its preferred local

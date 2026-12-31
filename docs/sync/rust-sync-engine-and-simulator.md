@@ -43,7 +43,7 @@ compose the shared Rust lane admission primitives from
   `knownCitations`, runs the paired unwatermarked `idsOnly: true`
   `RootMembershipSweep` to propagate policy-driven container and document
   effective access below the root
-  ([`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla)),
+  ([`RootAccessPropagation.tla`](../../formal/tla/document-sync/sharing/RootAccessPropagation.tla)),
   and integrates `RealtimeController` for `/events` WebSocket ticket resolution
   and invalidation hints.
 

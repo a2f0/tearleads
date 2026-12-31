@@ -235,7 +235,7 @@ clients (before caching or key use) **MUST** enforce:
   `Members`-chain admission boundaries are documented in
   [first-contact-keys.md](../security-guarantees/first-contact-keys.md).
 - **Executable conformance:** Formalized in
-  [`DurableIdentityBinding.tla`](../../formal/tla/local-trust/DurableIdentityBinding.tla),
+  [`DurableIdentityBinding.tla`](../../formal/tla/local-trust/identity/DurableIdentityBinding.tla),
   [`MemberIdentityCommitment.tla`](../../formal/tla/local-trust/MemberIdentityCommitment.tla),
   [`MemberIdentityChain.tla`](../../formal/tla/local-trust/MemberIdentityChain.tla),
   and
