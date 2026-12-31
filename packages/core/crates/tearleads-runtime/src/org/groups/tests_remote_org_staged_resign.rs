@@ -259,10 +259,7 @@ impl GroupResignSetup {
             group_batch: PlannedGroupBatch {
                 mutations: plans
                     .iter()
-                    .map(|p| PlannedContainerMutation {
-                        head: p.head.clone(),
-                        request: p.request.clone(),
-                    })
+                    .map(|p| PlannedContainerMutation::new(p.head.clone(), p.request.clone()))
                     .collect(),
                 carried_container_ids: carried.iter().map(|s| (*s).to_owned()).collect(),
             },

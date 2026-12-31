@@ -12,7 +12,7 @@ use crate::sync::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use crate::sync::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use crate::sync::mutations::carried_rekey_stages::should_stage_carried_rekeys;
 use crate::sync::mutations::carried_rekeys::{
-    ServedDescendantRekeyInput, VerifiedWriterProjection, place_served_descendant,
+    ServedDescendantRekeyInput, VerifiedWriterProjection, check_served_descendant_placement,
     plan_served_descendant_rekeys, validate_descendant_ids,
 };
 use crate::sync::mutations::projection_signers::Signatures;
@@ -263,7 +263,7 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
     let (stored_policy, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
-            let _ = place_served_descendant(served, id, organization_id, &above)?;
+            check_served_descendant_placement(served, id, organization_id, &above)?;
             let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
             check_group_owners(tx, &staged, served)?;
             check_organization(tx, &founders, served)?;

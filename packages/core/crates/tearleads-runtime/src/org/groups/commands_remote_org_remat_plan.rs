@@ -5,9 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet, collect_btree_map};
-use tearleads_engine::admin::granted_folders::{
-    FoldersRead, VerifiedWriterProjection, query_folders_to_rewrite,
-};
+use tearleads_engine::admin::granted_folders::{FoldersRead, query_folders_to_rewrite};
 use tearleads_engine::admin::group_commit::MemberEnrolment;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
@@ -17,8 +15,9 @@ use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedConta
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerShareRecipient,
     GroupPrincipalPolicyRef, MAX_STAGED_CARRIED_REKEYS, UserEncryptionTarget,
-    build_container_rekey_plan, build_container_revoke_plan, build_container_share_plan,
-    check_unread_people_of_folders, is_missing_projection_signer, place_served_descendant,
+    VerifiedWriterProjection, build_container_rekey_plan, build_container_revoke_plan,
+    build_container_share_plan, check_served_descendant_placement, check_unread_people_of_folders,
+    is_missing_projection_signer,
 };
 use tearleads_engine::sync::projections::deletion::{
     FolderDeletionProvePorts, GroupsNow, ProvenDeletions,
@@ -247,10 +246,7 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             }
             let _ = state.projections_by_id.insert(cid, verified_proj.clone());
             state.authored_paths.push(verified_proj);
-            mutations.push(PlannedContainerMutation {
-                head: plan.head,
-                request: plan.request,
-            });
+            mutations.push(PlannedContainerMutation::new(plan.head, plan.request));
         } else if let GrantTargetOp::Grant(access_level) = op {
             let plan = build_container_share_plan(
                 crypto,
@@ -267,13 +263,10 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 &state.temp_keks,
                 ctx.now_iso,
             )?;
-            let spec_proj = proj.from_speculative_share(&plan.head)?;
+            let spec_proj = proj.with_share_applied(&plan.head)?;
             let _ = state.projections_by_id.insert(cid, spec_proj.clone());
             state.authored_paths.push(spec_proj);
-            mutations.push(PlannedContainerMutation {
-                head: plan.head,
-                request: plan.request,
-            });
+            mutations.push(PlannedContainerMutation::new(plan.head, plan.request));
         }
     }
     Ok(PlannedGroupBatch {
@@ -362,7 +355,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
         })?;
         check_known_organization(ports.storage, served)?;
-        let _ = place_served_descendant(
+        check_served_descendant_placement(
             served,
             cid,
             &inputs.author.organization_id,
@@ -399,10 +392,9 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
         let _ = batch.carried_container_ids.insert(cid.clone());
         state.authored_paths.push(verified_proj);
-        batch.mutations.push(PlannedContainerMutation {
-            head: plan.head,
-            request: plan.request,
-        });
+        batch
+            .mutations
+            .push(PlannedContainerMutation::new(plan.head, plan.request));
     }
     Ok(())
 }

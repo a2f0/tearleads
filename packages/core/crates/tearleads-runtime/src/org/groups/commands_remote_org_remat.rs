@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::granted_folders::{
-    RenewAncestorPorts, VerifiedWriterProjection, renew_returned_ancestor, report_returned_folders,
+    RenewAncestorPorts, renew_returned_ancestor, report_returned_folders,
 };
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
@@ -19,8 +19,9 @@ use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
 use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
-    match_acknowledged_mutations_by_container_id, parse_descendant_rekeys_required,
-    persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
+    VerifiedWriterProjection, match_acknowledged_mutations_by_container_id,
+    parse_descendant_rekeys_required, persist_acknowledged_container_mutations_atomically,
+    recite_pinned_descendants_best_effort,
 };
 use tearleads_engine::sync::projections::deletion::ProvenDeletions;
 use zeroize::Zeroizing;

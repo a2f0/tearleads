@@ -10,9 +10,8 @@ use tearleads_core::canonical::StringSet;
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
-pub(crate) use super::carried_rekey_parse::carried_rekey_stage_stale_error;
-pub use super::carried_rekey_parse::{
-    StageStaleCitations, any_stale_manifest_head_changed,
+pub(crate) use super::carried_rekey_parse::{
+    any_stale_manifest_head_changed, carried_rekey_stage_stale_error,
     carried_rekey_stage_stale_error_with_citations, extract_stage_stale_citations,
     require_stale_manifest_head_changed,
 };

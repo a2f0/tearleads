@@ -337,3 +337,7 @@ pub fn parse_carried_rekey_stage_conflict(
     };
     Ok(Some(conflict))
 }
+
+#[cfg(test)]
+#[path = "carried_rekey_stages_wire_tests.rs"]
+mod tests;

@@ -27,7 +27,7 @@ use crate::sync::mutations::carried_rekey_stages_submit::{
     StagedRotationContext, StagedRotationState, submit_staged_rotation_carrying_descendants,
 };
 use crate::sync::mutations::carried_rekeys::{
-    CarriedRekeyPorts, ServedDescendantRekeyInput, plan_served_descendant_rekeys,
+    CarriedRekeyPorts, ServedDescendantRekeyInput, plan_served_descendant_rekeys_verified,
 };
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
@@ -170,38 +170,37 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
             let author = ports.exec.author_for_organization(ORG);
             let expected_ids = vec!["ctr-leaf".to_owned()];
             let served = BTreeMap::from([("ctr-leaf".to_owned(), child_proj.clone())]);
-            let (primary_plan, carried_plans) =
-                ports
-                    .exec
-                    .with_org_mutation_context(&author, SIGNED_AT, |ctx, known_keks| {
-                        let checkpoints = ctx.load_checkpoints(ports.storage)?;
-                        let input = ctx.rotation_input(&root_proj, None, &checkpoints, known_keks);
-                        let primary = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
-                        let carried = plan_served_descendant_rekeys(
-                            ports.storage,
-                            ports.crypto,
-                            ports.rng,
-                            &ServedDescendantRekeyInput {
-                                primary_plan: &primary,
-                                unique_ids: &expected_ids,
-                                served_by_id: &served,
-                                ctx,
-                                base_known_keks: known_keks,
-                            },
-                        )?;
-                        Ok((primary, carried))
-                    })?;
+            let (primary_plan, carried_plans, verified_served) = ports
+                .exec
+                .with_org_mutation_context(&author, SIGNED_AT, |ctx, known_keks| {
+                    let checkpoints = ctx.load_checkpoints(ports.storage)?;
+                    let input = ctx.rotation_input(&root_proj, None, &checkpoints, known_keks);
+                    let primary = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
+                    let (carried, verified) = plan_served_descendant_rekeys_verified(
+                        ports.storage,
+                        ports.crypto,
+                        ports.rng,
+                        &ServedDescendantRekeyInput {
+                            primary_plan: &primary,
+                            unique_ids: &expected_ids,
+                            served_by_id: &served,
+                            ctx,
+                            base_known_keks: known_keks,
+                        },
+                    )?;
+                    Ok((primary, carried, verified))
+                })?;
             let known_keks = ports.exec.known_container_keks().clone();
             ports
                 .exec
                 .with_org_mutation_context(&author, SIGNED_AT, |ctx, _| {
-                    let mut rekey_ports = CarriedRekeyPorts {
-                        storage: ports.storage,
-                        client: ports.client,
-                        crypto: ports.crypto,
-                        rng: ports.rng,
-                        held: ports.held,
-                    };
+                    let mut rekey_ports = CarriedRekeyPorts::new(
+                        ports.storage,
+                        ports.client,
+                        ports.crypto,
+                        ports.rng,
+                        ports.held,
+                    );
                     submit_staged_rotation_carrying_descendants(
                         &mut rekey_ports,
                         &StagedRotationContext {
@@ -212,7 +211,7 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
                             base_known_keks: &known_keks,
                         },
                         StagedRotationState {
-                            served_by_id: served,
+                            served_by_id: verified_served,
                             carried_plans,
                         },
                     )

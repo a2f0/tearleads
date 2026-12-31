@@ -6,7 +6,6 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-pub(super) use super::granted_folders::VerifiedWriterProjection as VerifiedRotationProjection;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
@@ -17,6 +16,7 @@ use super::policy_mutations::{
 };
 use crate::sync::SyncError;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
+pub(super) use crate::sync::mutations::VerifiedWriterProjection as VerifiedRotationProjection;
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     match_acknowledged_mutations_by_container_id,

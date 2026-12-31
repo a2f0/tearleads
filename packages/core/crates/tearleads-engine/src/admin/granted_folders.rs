@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-pub use crate::sync::mutations::VerifiedWriterProjection;
+use crate::sync::mutations::VerifiedWriterProjection;
 use crate::sync::mutations::ancestor_repair::{RepairPurpose, repair_held_projection};
 use crate::sync::mutations::stale_levels::{StaleLevels, report_older_group_keys};
 use crate::sync::mutations::{

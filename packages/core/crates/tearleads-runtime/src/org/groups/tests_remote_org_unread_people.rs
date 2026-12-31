@@ -259,7 +259,7 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
         NOW_ISO,
     )
     .unwrap();
-    let child_with_carol = speculative_share_projection(&child_base, &to_carol.head).unwrap();
+    let child_with_carol = apply_share_to_fixture(&child_base, &to_carol.head);
     let by_carol = build_container_share_plan(
         &PureRustBulkCrypto,
         &mut HostRng::new(&groups.host),
@@ -276,7 +276,7 @@ fn append_carried_descendants_checks_placement_before_signers_unread() {
         NOW_ISO,
     )
     .unwrap();
-    let carol_child = speculative_share_projection(&child_with_carol, &by_carol.head).unwrap();
+    let carol_child = apply_share_to_fixture(&child_with_carol, &by_carol.head);
 
     // Unrelated folder (not sitting below `parent`) signed by unread Carol.
     let mut unrelated = carol_child.clone();

@@ -15,8 +15,8 @@ use super::super::projections_wire::{DecodedContainerProjectionItem, HeldProject
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::author::UserEncryptionTarget;
 pub use super::carried_rekey_parse::{
-    ancestor_projection, outdated_folder_above, path_container_ids, place_served_descendant,
-    rebase_container_writer_projection, rebase_on_deepest_ancestor, speculative_share_projection,
+    ancestor_projection, check_served_descendant_placement, outdated_folder_above,
+    path_container_ids, rebase_container_writer_projection,
 };
 use super::carried_rekey_stages::should_stage_carried_rekeys;
 use super::carried_rekey_stages_submit::{
@@ -272,6 +272,28 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    plan_served_descendant_rekeys_verified(storage, crypto, rng, input).map(|(plans, _)| plans)
+}
+
+/// Plans carried descendant rekeys and returns the verified served projections
+/// keyed by `container_id` so staged re-sign rounds reuse accepted wrappers.
+pub(in crate::sync) fn plan_served_descendant_rekeys_verified<S, C, R>(
+    storage: &mut S,
+    crypto: &C,
+    rng: &mut R,
+    input: &ServedDescendantRekeyInput<'_>,
+) -> Result<
+    (
+        Vec<ContainerRotationPlan>,
+        BTreeMap<String, VerifiedWriterProjection>,
+    ),
+    SyncError,
+>
+where
+    S: StoragePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
     let primary_plan = input.primary_plan;
     let primary_org_id = &primary_plan.head.organization_id;
     let checkpoints = input.ctx.load_checkpoints(storage)?;
@@ -294,7 +316,12 @@ where
         })?;
         // Refuse a folder already known in another organization before placement or reads.
         let _ = hold_to_known_organization(storage, served)?;
-        let _ = place_served_descendant(served, container_id, primary_org_id, &speculative_paths)?;
+        check_served_descendant_placement(
+            served,
+            container_id,
+            primary_org_id,
+            &speculative_paths,
+        )?;
         placed.push((container_id, served));
     }
 
@@ -322,9 +349,11 @@ where
         &checkpoints,
     )?;
 
+    let mut verified_by_id = BTreeMap::new();
     for (container_id, verified) in verified_placed {
         let rebased =
             verified.place_descendant(container_id, primary_org_id, &speculative_paths)?;
+        let _ = verified_by_id.insert(container_id.clone(), verified);
         let rot_input =
             input
                 .ctx
@@ -338,7 +367,7 @@ where
         planned.push(rekey_plan);
     }
 
-    Ok(planned)
+    Ok((planned, verified_by_id))
 }
 
 /// Output of [`submit_rotation_carrying_descendants`].
@@ -400,7 +429,7 @@ where
                 &unique_ids,
                 ports.held,
             )?;
-            let carried_plans = plan_served_descendant_rekeys(
+            let (carried_plans, verified_by_id) = plan_served_descendant_rekeys_verified(
                 ports.storage,
                 ports.crypto,
                 ports.rng,
@@ -425,7 +454,7 @@ where
                         base_known_keks: known_keks,
                     },
                     StagedRotationState {
-                        served_by_id,
+                        served_by_id: verified_by_id,
                         carried_plans,
                     },
                 );

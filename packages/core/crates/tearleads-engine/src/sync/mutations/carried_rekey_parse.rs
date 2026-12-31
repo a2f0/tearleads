@@ -8,16 +8,10 @@ use super::super::SyncError;
 use super::super::error::HttpStatusError;
 use super::super::folders::folder_key_parse::outdated_levels_in_keks;
 use super::plan_helpers::read_projection_leaf;
-use super::plan_rekey::speculative_projection_from_rotation_plan;
 use super::verified_projection::VerifiedWriterProjection;
-use super::wire_types::{CODE_CARRIED_REKEY_STAGE_STALE, ContainerMutationPlanHead};
+use super::wire_types::CODE_CARRIED_REKEY_STAGE_STALE;
 
-/// Re-roots `descendant` on an unaccepted speculative `rotated` ancestor
-/// projection (`rebaseContainerWriterProjection` in `rekeyProjection.ts`).
-///
-/// Returns `None` when `descendant` does not sit strictly below `rotated`.
-#[must_use]
-pub fn rebase_container_writer_projection(descendant: &Value, rotated: &Value) -> Option<Value> {
+fn descendant_rebase_split_index(descendant: &Value, rotated: &Value) -> Option<usize> {
     let rot_keks = rotated.get("containerKeks")?.as_array()?;
     let rot_path = rotated.get("path")?.as_array()?;
     let desc_keks = descendant.get("containerKeks")?.as_array()?;
@@ -29,9 +23,20 @@ pub fn rebase_container_writer_projection(descendant: &Value, rotated: &Value) -
     let idx = desc_keks
         .iter()
         .position(|k| k.get("containerId").and_then(Value::as_str) == Some(rotated_id))?;
-    if idx + 1 >= desc_keks.len() {
-        return None;
-    }
+    (idx + 1 < desc_keks.len()).then_some(idx)
+}
+
+/// Re-roots `descendant` on an unaccepted speculative `rotated` ancestor
+/// projection (`rebaseContainerWriterProjection` in `rekeyProjection.ts`).
+///
+/// Returns `None` when `descendant` does not sit strictly below `rotated`.
+#[must_use]
+pub fn rebase_container_writer_projection(descendant: &Value, rotated: &Value) -> Option<Value> {
+    let idx = descendant_rebase_split_index(descendant, rotated)?;
+    let rot_keks = rotated.get("containerKeks")?.as_array()?;
+    let rot_path = rotated.get("path")?.as_array()?;
+    let desc_keks = descendant.get("containerKeks")?.as_array()?;
+    let desc_path = descendant.get("path")?.as_array()?;
     let mut next_path = rot_path.clone();
     next_path.extend(desc_path.iter().skip(idx + 1).cloned());
     let mut next_keks = rot_keks.clone();
@@ -42,32 +47,6 @@ pub fn rebase_container_writer_projection(descendant: &Value, rotated: &Value) -
         let _ = obj.insert("containerKeks".to_owned(), Value::Array(next_keks));
     }
     Some(rebased)
-}
-
-/// Rebases a served descendant projection on the deepest already-planned
-/// speculative ancestor in `speculative_paths` (`rebaseOnDeepestAncestor` in
-/// `carriedDescendantRekeys.ts`).
-///
-/// Returns `None` if `served` does not sit below any speculative ancestor.
-#[must_use]
-pub fn rebase_on_deepest_ancestor(served: &Value, speculative_paths: &[Value]) -> Option<Value> {
-    let mut best: Option<(usize, Value)> = None;
-    for candidate in speculative_paths {
-        let depth = candidate
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        if best
-            .as_ref()
-            .is_some_and(|(best_depth, _)| depth <= *best_depth)
-        {
-            continue;
-        }
-        if let Some(rebased) = rebase_container_writer_projection(served, candidate) {
-            best = Some((depth, rebased));
-        }
-    }
-    best.map(|(_, proj)| proj)
 }
 
 /// The folder IDs on `projection`'s path from root to leaf.
@@ -110,17 +89,13 @@ pub fn outdated_folder_above(projection: &Value) -> Option<Value> {
         .flatten()
 }
 
-/// Builds a speculative writer projection after applying a non-rotating share
-/// mutation (`head`) on top of `previous_projection`, preserving the leaf KEK
-/// epoch metadata and previous keyring.
+/// Extracts the leaf `(containerKeyEpoch, containerKeyEpochId)` metadata from a
+/// container writer projection JSON object.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if leaf KEK metadata is missing or invalid.
-pub fn speculative_share_projection(
-    previous_projection: &Value,
-    head: &ContainerMutationPlanHead,
-) -> Result<Value, SyncError> {
-    let prev_kek = previous_projection
+pub(super) fn read_leaf_kek_epoch(projection: &Value) -> Result<(u32, &str), SyncError> {
+    let prev_kek = projection
         .get("containerKeks")
         .and_then(Value::as_array)
         .and_then(|arr| arr.last())
@@ -135,58 +110,18 @@ pub fn speculative_share_projection(
         .get("containerKeyEpochId")
         .and_then(Value::as_str)
         .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpochId"))?;
-    let mut spec = speculative_projection_from_rotation_plan(
-        previous_projection,
-        head,
-        key_epoch,
-        key_epoch_id,
-        None,
-    )?;
-    if let Some(prev_kr) = &head.previous_keyring
-        && let Some(leaf_kek) = spec
-            .get_mut("containerKeks")
-            .and_then(Value::as_array_mut)
-            .and_then(|arr| arr.last_mut())
-            .and_then(Value::as_object_mut)
-    {
-        let _ = leaf_kek.insert("keyring".to_owned(), prev_kr.clone());
-    }
-    Ok(spec)
+    Ok((key_epoch, key_epoch_id))
 }
 
-/// Rebases `served` on the deepest already-planned verified ancestor in
-/// `speculative_paths`, returning `None` if `served` does not sit strictly
-/// below any of them.
-#[must_use]
-pub(super) fn rebase_on_deepest_verified(
-    served: &Value,
-    speculative_paths: &[VerifiedWriterProjection],
-) -> Option<Value> {
-    let mut deepest = 0_usize;
-    let mut winner: Option<Value> = None;
-    for candidate in speculative_paths {
-        let depth = candidate.path_depth();
-        if winner.as_ref().is_none_or(|_| depth > deepest)
-            && let Some(next) = rebase_container_writer_projection(served, candidate.as_value())
-        {
-            deepest = depth;
-            winner = Some(next);
-        }
-    }
-    winner
-}
-
-/// `served` on the new keys of `speculative_paths`, if it is the folder `container_id` of that
-/// organization and sits below one of them.
+/// Verifies that `served` names `container_id` inside `organization_id`.
 ///
 /// # Errors
-/// Returns [`SyncError::Protocol`] if the server sent another folder.
-pub fn place_served_descendant(
+/// Returns [`SyncError::Protocol`] if leaf identity or organization disagrees.
+pub(super) fn check_served_descendant_identity(
     served: &Value,
     container_id: &str,
     organization_id: &str,
-    speculative_paths: &[VerifiedWriterProjection],
-) -> Result<Value, SyncError> {
+) -> Result<(), SyncError> {
     let leaf = read_projection_leaf(served)?;
     if leaf.container_id != container_id {
         return Err(SyncError::Protocol(format!(
@@ -200,28 +135,49 @@ pub fn place_served_descendant(
             leaf.organization_id
         )));
     }
-    rebase_on_deepest_verified(served, speculative_paths).ok_or_else(|| {
-        SyncError::Protocol(format!(
+    Ok(())
+}
+
+/// Pre-verification wire check that `served` names `container_id` inside
+/// `organization_id` and sits strictly below at least one verified ancestor in
+/// `speculative_paths`, without cloning or rebasing projection JSON.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if identity, organization, or strict ancestry disagrees.
+pub fn check_served_descendant_placement(
+    served: &Value,
+    container_id: &str,
+    organization_id: &str,
+    speculative_paths: &[VerifiedWriterProjection],
+) -> Result<(), SyncError> {
+    check_served_descendant_identity(served, container_id, organization_id)?;
+    if speculative_paths
+        .iter()
+        .any(|candidate| descendant_rebase_split_index(served, candidate.as_value()).is_some())
+    {
+        Ok(())
+    } else {
+        Err(SyncError::Protocol(format!(
             "required descendant {container_id} does not sit below the rotated container"
-        ))
-    })
+        )))
+    }
 }
 
 /// Deduplicated cited group policy heads and recipient user IDs extracted from
 /// staged container mutation requests when staleness did not come from a moved
 /// container manifest head.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StageStaleCitations {
+pub(crate) struct StageStaleCitations {
     /// Deduplicated cited `"group"` policy head wire objects (`principalHeads`).
-    pub principal_heads: Vec<Value>,
+    pub(crate) principal_heads: Vec<Value>,
     /// Deduplicated cited recipient user IDs (`userIds`).
-    pub user_ids: Vec<String>,
+    pub(crate) user_ids: Vec<String>,
 }
 
 impl StageStaleCitations {
     /// Returns `true` when neither group heads nor user IDs were cited.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.principal_heads.is_empty() && self.user_ids.is_empty()
     }
 }
@@ -272,7 +228,7 @@ fn extract_stage_stale_citations_slice(requests: &[&Value]) -> StageStaleCitatio
 /// staged container mutation requests so outer refresh loops can refresh
 /// advanced policies or user key epochs when container heads did not move.
 #[must_use]
-pub fn extract_stage_stale_citations<'a>(
+pub(crate) fn extract_stage_stale_citations<'a>(
     requests: impl IntoIterator<Item = &'a Value>,
 ) -> StageStaleCitations {
     let list: Vec<&'a Value> = requests.into_iter().collect();
@@ -285,7 +241,7 @@ pub fn extract_stage_stale_citations<'a>(
 /// container's own manifest head is unchanged, meaning staleness came from an
 /// advanced cited group policy or user key epoch.
 #[must_use]
-pub fn any_stale_manifest_head_changed<'a>(
+pub(crate) fn any_stale_manifest_head_changed<'a>(
     stale_ids: &[String],
     prev_request: impl Fn(&str) -> Option<&'a Value>,
     refreshed: impl Fn(&str) -> Option<&'a Value>,
@@ -315,7 +271,7 @@ pub fn any_stale_manifest_head_changed<'a>(
 /// # Errors
 /// Returns a retryable `409 carried_rekey_stage_stale` [`SyncError::HttpStatus`]
 /// with citations when every stale container's manifest head is unchanged.
-pub fn require_stale_manifest_head_changed<'a>(
+pub(crate) fn require_stale_manifest_head_changed<'a>(
     stale_ids: &[String],
     prev_request: impl Fn(&str) -> Option<&'a Value>,
     refreshed: impl Fn(&str) -> Option<&'a Value>,
@@ -339,7 +295,7 @@ pub fn require_stale_manifest_head_changed<'a>(
 /// optional cited group `principalHeads` and `userIds` so outer refresh loops
 /// can advance stale recipient policies or user key epochs.
 #[must_use]
-pub fn carried_rekey_stage_stale_error_with_citations(
+pub(crate) fn carried_rekey_stage_stale_error_with_citations(
     message: &str,
     stale_container_ids: &[String],
     citations: &StageStaleCitations,

@@ -23,8 +23,8 @@ use super::carried_rekey_stages_policy::{
 };
 use super::carried_rekeys::{
     CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection,
-    check_unread_people_of_folders, fetch_served_descendant_projections, path_container_ids,
-    place_served_descendant,
+    check_served_descendant_placement, check_unread_people_of_folders,
+    fetch_served_descendant_projections, path_container_ids,
 };
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
@@ -43,7 +43,7 @@ pub(crate) struct StagedRotationContext<'a> {
 
 /// Mutable carried-descendant state refined across stale re-sign rounds.
 pub(crate) struct StagedRotationState {
-    pub(crate) served_by_id: BTreeMap<String, Value>,
+    pub(crate) served_by_id: BTreeMap<String, VerifiedWriterProjection>,
     pub(crate) carried_plans: Vec<ContainerRotationPlan>,
 }
 
@@ -87,7 +87,7 @@ where
 {
     let (stale_set, unique_stale) = validate_stale_stage_ids(staged.expected_ids, stale_ids)?;
 
-    let refreshed = fetch_served_descendant_projections(
+    let mut refreshed = fetch_served_descendant_projections(
         ports.storage,
         ports.client,
         &unique_stale,
@@ -106,18 +106,18 @@ where
     let primary_proj = VerifiedWriterProjection::from_rotation_plan(staged.primary_plan);
     let primary_scope = std::slice::from_ref(&primary_proj);
     let mut unread_signers = Vec::new();
-    let mut verified_refreshed: Vec<VerifiedWriterProjection> =
+    let mut verified_refreshed: Vec<(String, VerifiedWriterProjection)> =
         Vec::with_capacity(unique_stale.len());
     for cid in &unique_stale {
-        let served = refreshed.get(cid).ok_or_else(|| {
+        let served = refreshed.remove(cid).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing refreshed writer projection for stale descendant {cid}"
             ))
         })?;
-        let _ = hold_to_known_organization(ports.storage, served)?;
-        let _ = place_served_descendant(served, cid, primary_org_id, primary_scope)?;
-        match VerifiedWriterProjection::accept(ports.storage, staged.ctx, served.clone()) {
-            Ok(verified) => verified_refreshed.push(verified),
+        let _ = hold_to_known_organization(ports.storage, &served)?;
+        check_served_descendant_placement(&served, cid, primary_org_id, primary_scope)?;
+        match VerifiedWriterProjection::accept(ports.storage, staged.ctx, served) {
+            Ok(verified) => verified_refreshed.push((cid.clone(), verified)),
             Err(err) if is_missing_projection_signer(&err) => {
                 unread_signers.push(cid.clone());
             }
@@ -130,13 +130,13 @@ where
 
     let checkpoints = staged.ctx.load_checkpoints(ports.storage)?;
     check_unread_people_of_folders(
-        &verified_refreshed,
+        verified_refreshed.iter().map(|(_, verified)| verified),
         &staged.ctx.author.signer_user_id,
         staged.ctx.user_targets,
         &checkpoints,
     )?;
-    for (cid, served) in refreshed {
-        let _ = state.served_by_id.insert(cid, served);
+    for (cid, verified) in verified_refreshed {
+        let _ = state.served_by_id.insert(cid, verified);
     }
 
     // Re-sign every stale entry plus every later staged descendant whose path
@@ -161,10 +161,11 @@ where
             let served = state.served_by_id.get(cid).ok_or_else(|| {
                 SyncError::Protocol(format!("missing served projection for staged {cid}"))
             })?;
-            let rebased = place_served_descendant(served, cid, primary_org_id, &speculative_paths)?;
-            let input = staged
-                .ctx
-                .rotation_input(&rebased, None, &checkpoints, &known_keks);
+            let rebased = served.place_descendant(cid, primary_org_id, &speculative_paths)?;
+            let input =
+                staged
+                    .ctx
+                    .rotation_input(rebased.as_value(), None, &checkpoints, &known_keks);
             let next_plan = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
             let _ = known_keks.insert(
                 next_plan.container_key_epoch_id.clone(),

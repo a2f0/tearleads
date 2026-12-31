@@ -11,10 +11,10 @@ use super::super::step_projection_checkpoints::accept_container_projection;
 use super::super::{SyncError, WriterKeyMap};
 use super::author::{ContainerMutationAuthor, GroupPrincipalPolicyRef};
 use super::carried_rekey_parse::{
-    ancestor_projection, outdated_folder_above, path_container_ids, place_served_descendant,
-    rebase_on_deepest_verified, speculative_share_projection,
+    ancestor_projection, check_served_descendant_identity, outdated_folder_above,
+    path_container_ids, read_leaf_kek_epoch, rebase_container_writer_projection,
 };
-use super::plan_rekey::ContainerRotationPlan;
+use super::plan_rekey::{ContainerRotationPlan, speculative_projection_from_rotation_plan};
 use super::wire_types::ContainerMutationPlanHead;
 use super::workflows::ContainerMutationContext;
 
@@ -64,23 +64,49 @@ impl VerifiedWriterProjection {
     }
 
     /// Builds the locally authored speculative writer projection after applying a
-    /// non-rotating share mutation (`head`) on top of `self`.
+    /// non-rotating share mutation (`head`) on top of `self`, preserving the leaf
+    /// KEK epoch metadata and previous keyring.
     ///
     /// # Errors
     /// Returns [`SyncError::Protocol`] if `self` lacks leaf KEK metadata or the
     /// speculative projection cannot be constructed.
-    pub fn from_speculative_share(
-        &self,
-        head: &ContainerMutationPlanHead,
-    ) -> Result<Self, SyncError> {
-        speculative_share_projection(&self.0, head).map(Self)
+    pub fn with_share_applied(&self, head: &ContainerMutationPlanHead) -> Result<Self, SyncError> {
+        let (key_epoch, key_epoch_id) = read_leaf_kek_epoch(&self.0)?;
+        let mut spec = speculative_projection_from_rotation_plan(
+            &self.0,
+            head,
+            key_epoch,
+            key_epoch_id,
+            None,
+        )?;
+        if let Some(prev_kr) = &head.previous_keyring
+            && let Some(leaf_kek) = spec
+                .get_mut("containerKeks")
+                .and_then(Value::as_array_mut)
+                .and_then(|arr| arr.last_mut())
+                .and_then(Value::as_object_mut)
+        {
+            let _ = leaf_kek.insert("keyring".to_owned(), prev_kr.clone());
+        }
+        Ok(Self(spec))
     }
 
     /// Rebases `self` strictly below the deepest matching locally authored ancestor in
     /// `authored_paths`, returning `None` if `self` does not sit strictly below any of them.
     #[must_use]
     pub fn try_rebased_on(&self, authored_paths: &[Self]) -> Option<Self> {
-        rebase_on_deepest_verified(&self.0, authored_paths).map(Self)
+        let mut deepest = 0_usize;
+        let mut winner: Option<Value> = None;
+        for path in authored_paths {
+            let depth = path.path_depth();
+            if winner.as_ref().is_none_or(|_| depth > deepest)
+                && let Some(next) = rebase_container_writer_projection(&self.0, path.as_value())
+            {
+                deepest = depth;
+                winner = Some(next);
+            }
+        }
+        winner.map(Self)
     }
 
     /// Rebases `self` on the deepest matching locally authored ancestor in `authored_paths`,
@@ -102,7 +128,12 @@ impl VerifiedWriterProjection {
         organization_id: &str,
         speculative_paths: &[Self],
     ) -> Result<Self, SyncError> {
-        place_served_descendant(&self.0, container_id, organization_id, speculative_paths).map(Self)
+        check_served_descendant_identity(&self.0, container_id, organization_id)?;
+        self.try_rebased_on(speculative_paths).ok_or_else(|| {
+            SyncError::Protocol(format!(
+                "required descendant {container_id} does not sit below the rotated container"
+            ))
+        })
     }
 
     /// Collects the ordered root-to-leaf container ID paths for each projection in `paths`.

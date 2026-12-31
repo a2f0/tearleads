@@ -21,7 +21,8 @@ use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
     CODE_CARRIED_REKEY_STAGE_STALE, CarriedRekeyPorts, ChildContainerCreateInput,
     ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
-    build_child_container_create_plan, build_container_rekey_plan, plan_carried_descendant_rekeys,
+    VerifiedWriterProjection, build_child_container_create_plan, build_container_rekey_plan,
+    plan_carried_descendant_rekeys,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -277,8 +278,14 @@ fn staged_rotation_resigns_cascading_stale_recovers_incomplete_and_abandons_on_a
     let empty_keks = StringMap::new();
     let fix = build_mid_leaf_fixture(&mut rng, &root.writer_projection, &alice, &ctx);
     let initial_served = BTreeMap::from([
-        ("ctr-mid".to_owned(), fix.mid_proj.clone()),
-        ("ctr-leaf".to_owned(), fix.leaf_proj.clone()),
+        (
+            "ctr-mid".to_owned(),
+            VerifiedWriterProjection::from_test_value(fix.mid_proj.clone()),
+        ),
+        (
+            "ctr-leaf".to_owned(),
+            VerifiedWriterProjection::from_test_value(fix.leaf_proj.clone()),
+        ),
     ]);
     let expected_ids = vec!["ctr-mid".to_owned(), "ctr-leaf".to_owned()];
     let mut query_http = DynamicMockHttp::new({
@@ -371,8 +378,14 @@ fn staged_rotation_abandons_stage_after_chunk_500_error() {
     let empty_keks = StringMap::new();
     let fix = build_mid_leaf_fixture(&mut rng, &root.writer_projection, &alice, &ctx);
     let initial_served = BTreeMap::from([
-        ("ctr-mid".to_owned(), fix.mid_proj.clone()),
-        ("ctr-leaf".to_owned(), fix.leaf_proj.clone()),
+        (
+            "ctr-mid".to_owned(),
+            VerifiedWriterProjection::from_test_value(fix.mid_proj.clone()),
+        ),
+        (
+            "ctr-leaf".to_owned(),
+            VerifiedWriterProjection::from_test_value(fix.leaf_proj.clone()),
+        ),
     ]);
     let expected_ids = vec!["ctr-mid".to_owned(), "ctr-leaf".to_owned()];
     let mut query_http = DynamicMockHttp::new({

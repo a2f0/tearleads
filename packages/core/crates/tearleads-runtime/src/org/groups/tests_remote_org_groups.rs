@@ -16,6 +16,9 @@ use tearleads_engine::admin::policy_mutations::{
 };
 use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::mutations::{
+    ContainerMutationPlanHead, speculative_projection_from_rotation_plan,
+};
 use tearleads_engine::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     decode_container_writer_projections_batch,
@@ -460,4 +463,37 @@ fn a_grant_needs_the_server_to_acknowledge_its_container() {
     assert_eq!(result["ok"], false, "{result}");
     let error = result["error"].as_str().unwrap();
     assert!(error.contains("manifest head mismatch"), "{error}");
+}
+
+/// Applies a non-rotating share mutation head onto a raw test fixture projection.
+pub(super) fn apply_share_to_fixture(
+    previous_projection: &Value,
+    head: &ContainerMutationPlanHead,
+) -> Value {
+    let leaf_kek = previous_projection["containerKeks"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    let key_epoch = u32::try_from(leaf_kek["containerKeyEpoch"].as_u64().unwrap()).unwrap();
+    let key_epoch_id = leaf_kek["containerKeyEpochId"].as_str().unwrap();
+    let mut spec = speculative_projection_from_rotation_plan(
+        previous_projection,
+        head,
+        key_epoch,
+        key_epoch_id,
+        None,
+    )
+    .unwrap();
+    if let Some(prev_kr) = &head.previous_keyring {
+        let _ = spec["containerKeks"]
+            .as_array_mut()
+            .unwrap()
+            .last_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert("keyring".to_owned(), prev_kr.clone());
+    }
+    spec
 }

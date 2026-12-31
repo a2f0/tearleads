@@ -224,10 +224,9 @@ where
         let _ = plan_state.carried_container_ids.insert(container_id);
     }
     plan_state.authored_paths.push(verified_projection);
-    plan_state.mutations.push(PlannedContainerMutation {
-        head: plan.head,
-        request: plan.request,
-    });
+    plan_state
+        .mutations
+        .push(PlannedContainerMutation::new(plan.head, plan.request));
     Ok(())
 }
 

@@ -22,7 +22,6 @@ use super::*;
 use crate::auth::tests_remote_auth_ops::start_app;
 use crate::org::tests_remote_org_mutations::API;
 pub(super) use crate::remote::tests_remote_mutations_fixtures::served;
-use tearleads_engine::sync::mutations::speculative_share_projection;
 
 #[path = "tests_remote_org_document_access.rs"]
 mod document_access;
@@ -239,7 +238,7 @@ impl Groups {
             NOW_ISO,
         )
         .unwrap();
-        speculative_share_projection(projection, &plan.head).unwrap()
+        apply_share_to_fixture(projection, &plan.head)
     }
 
     /// Asks for a person to get or lose the container, and answers what the engine reads

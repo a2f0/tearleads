@@ -314,13 +314,7 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut ports = CarriedRekeyPorts {
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-    };
+    let mut ports = CarriedRekeyPorts::new(storage, client, crypto, rng, held);
     let submitted =
         submit_rotation_carrying_descendants(&mut ports, endpoint_path, &plan, ctx, known_keks)?;
     let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =

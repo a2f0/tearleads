@@ -105,9 +105,9 @@ pub use self::carried_rekey_stages::{
 };
 pub use self::carried_rekeys::{
     CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection, ancestor_projection,
-    check_unread_people_of_folders, outdated_folder_above, path_container_ids,
-    place_served_descendant, plan_carried_descendant_rekeys, rebase_container_writer_projection,
-    rebase_on_deepest_ancestor, speculative_share_projection, submit_rotation_carrying_descendants,
+    check_served_descendant_placement, check_unread_people_of_folders, outdated_folder_above,
+    path_container_ids, plan_carried_descendant_rekeys, rebase_container_writer_projection,
+    submit_rotation_carrying_descendants,
 };
 pub use self::create_adoption::{ContainerCreateReplayOutcome, replay_container_create_intent};
 pub use self::delete_container::{
