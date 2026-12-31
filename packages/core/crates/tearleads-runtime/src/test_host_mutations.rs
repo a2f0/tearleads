@@ -8,7 +8,7 @@ use tearleads_proto::v1::ErrorResponse;
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host_sync::{CTR_SVC, DOC_SVC, SYNC_SVC, rpc_res, status_rpc};
+use crate::test_host_sync::{CTR_SVC, DOC_SVC, REMOTE_SVC, SYNC_SVC, rpc_res, status_rpc};
 
 const SYS_SVC: &str = "tearleads.engine.v1.EngineSystemService";
 const SESS_SVC: &str = "tearleads.engine.v1.EngineDocumentSessionService";
@@ -535,14 +535,118 @@ sync_status_rpcs! {
 pub(crate) fn sync_reset_crawl_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
-    retry_item_id: Option<&str>,
 ) -> pb::SyncStatus {
     let req = pb::SyncRequestCrawlRequest {
         reset_backoff: true,
-        retry_item_id: retry_item_id.map(str::to_owned),
         ..Default::default()
     };
     sync_request_crawl_req_proto(host, state, &req)
+}
+
+pub(crate) fn save_doc_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    doc_ctr_org: (Option<&str>, Option<&str>, Option<&str>),
+    seed_text: (&str, &str),
+) {
+    let mut req = crate::test_host_proto::save_doc_proto_req(
+        local_id,
+        seed_text.0,
+        doc_ctr_org.1,
+        doc_ctr_org.2,
+        None,
+        Some(seed_text.1),
+    );
+    req.document_id = doc_ctr_org.0.map(str::to_owned);
+    let _ = crate::test_host_proto::save_document_proto(host, state, &req);
+}
+
+pub(crate) fn save_user_note_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    local_id: &str,
+    ctr_org: (Option<&str>, Option<&str>),
+    seed_user_text: (&str, &str, &str),
+) {
+    let mut req = crate::test_host_proto::save_doc_proto_req(
+        local_id,
+        seed_user_text.0,
+        ctr_org.0,
+        ctr_org.1,
+        Some("note"),
+        Some(seed_user_text.2),
+    );
+    req.user_id = Some(seed_user_text.1.to_owned());
+    let _ = crate::test_host_proto::save_document_proto(host, state, &req);
+}
+
+pub(crate) fn remote_container_mutation_res_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::RemoteContainerMutationRequest,
+) -> Result<pb::SyncStatus, ErrorResponse> {
+    let resp: pb::RemoteContainerMutationResponse =
+        rpc_res(host, state, REMOTE_SVC, "RemoteContainerMutation", req)?;
+    Ok(resp.status.expect("remote container mutation status"))
+}
+
+pub(crate) fn read_access_req(is_document: bool, id: &str) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    if is_document {
+        req.operation = pb::RemoteContainerMutationOperation::ReadDocumentAccess as i32;
+        req.document_id = Some(id.to_owned());
+    } else {
+        req.operation = pb::RemoteContainerMutationOperation::ReadFolderAccess as i32;
+        req.container_id = Some(id.to_owned());
+    }
+    req
+}
+
+pub(crate) fn read_folder_access_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+) -> pb::SyncStatus {
+    let req = read_access_req(false, container_id);
+    crate::test_host_sync::remote_container_mutation_proto(host, state, &req)
+}
+
+pub(crate) fn read_document_access_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    document_id: &str,
+) -> pb::SyncStatus {
+    let req = read_access_req(true, document_id);
+    crate::test_host_sync::remote_container_mutation_proto(host, state, &req)
+}
+
+pub(crate) fn share_container_req(
+    author: pb::SyncAuthorCredentials,
+    container_id: &str,
+    subject_id: &str,
+    access_level: &str,
+) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.operation = pb::RemoteContainerMutationOperation::Share as i32;
+    req.author = Some(author);
+    req.container_id = Some(container_id.to_owned());
+    req.subject_id = Some(subject_id.to_owned());
+    req.access_level = Some(access_level.to_owned());
+    req
+}
+
+pub(crate) fn revoke_container_req(
+    author: pb::SyncAuthorCredentials,
+    container_id: &str,
+    subject_id: &str,
+) -> pb::RemoteContainerMutationRequest {
+    let mut req = pb::RemoteContainerMutationRequest::default();
+    req.operation = pb::RemoteContainerMutationOperation::Revoke as i32;
+    req.author = Some(author);
+    req.container_id = Some(container_id.to_owned());
+    req.subject_id = Some(subject_id.to_owned());
+    req
 }
 
 pub(crate) fn sync_status_res_proto(

@@ -12,10 +12,7 @@ use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
     commands_slices::dirty_slices_for_command,
-    documents::commands_documents::cmd_save_document,
-    remote::commands_remote::{
-        cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
-    },
+    remote::commands_remote::{cmd_remote_auth_workflow, cmd_remote_org_workflow},
     sync::commands_sync::{cmd_sync_http_response, cmd_sync_step},
 };
 
@@ -53,7 +50,7 @@ pub(crate) fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
     match outcome {
         Ok(result) => {
             let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
-            finalize_command_slices(host, method, params, &result, sync_changed, state);
+            finalize_command_slices(host, method, &result, sync_changed, state);
             serde_json::to_vec(&json!({ "ok": true, "result": result }))
                 .unwrap_or_else(|_| err_json("encode_error", "failed to serialize response"))
         }
@@ -69,8 +66,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     match method {
-        "saveDocument" => cmd_save_document(host, state, params),
-        "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
         "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "syncStep" => cmd_sync_step(host, state),
@@ -86,13 +81,12 @@ fn dispatch_method<H: EngineHostCallbacks>(
 fn finalize_command_slices<H: EngineHostCallbacks>(
     host: &H,
     method: &str,
-    params: &Value,
     result: &Value,
     sync_changed: bool,
     state: &mut WasmEngineState,
 ) {
-    let sessions_invalidated = reconcile_editing_sessions(host, method, params, state);
-    let mut dirty = dirty_slices_for_command(method, params, result, sync_changed);
+    let sessions_invalidated = reconcile_editing_sessions(host, method, state);
+    let mut dirty = dirty_slices_for_command(method, result, sync_changed);
     if sessions_invalidated
         && !dirty.contains(&tearleads_viewmodels::slice::SliceId::DocumentSession)
     {
@@ -107,14 +101,9 @@ fn finalize_command_slices<H: EngineHostCallbacks>(
 fn reconcile_editing_sessions<H: EngineHostCallbacks>(
     host: &H,
     method: &str,
-    params: &Value,
     state: &mut WasmEngineState,
 ) -> bool {
     match method {
-        "saveDocument" => params
-            .get("localId")
-            .and_then(Value::as_str)
-            .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
         "syncStep" | "syncDeliverHttpResponse" if !state.editing_sessions.is_empty() => {
             let before_count = state.editing_sessions.len();
             let mut storage = HostStoragePort::new(host);

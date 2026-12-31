@@ -187,8 +187,8 @@ fn a_folder_read_asks_once_more_without_a_citation_that_is_gone() {
     };
     let [cited, other] = ["c", "d"].map(|digit| digit.repeat(64));
     keep(&mut sync, &cited);
-    let read = json!({ "operation": "readFolderAccess", "containerId": "ctr-1" });
-    let (first, _, url, body) = first_http(&sync.call("remoteContainerMutation", &read));
+    let read = crate::test_host::read_folder_access_proto(&sync.host, &mut sync.state, "ctr-1");
+    let (first, _, url, body) = crate::test_host::find_proto_http(&read).unwrap();
     assert!(
         url.ends_with("/containers/writer-projections/query"),
         "{url}"
@@ -205,13 +205,28 @@ fn a_folder_read_asks_once_more_without_a_citation_that_is_gone() {
             "results": [{ "containerId": "ctr-1", "failure": { "status": 403, "error": "no" } }],
         })
     };
-    let asked = sync.deliver(first, 200, &answer(&[&cited]));
-    let (second, _, _, body) = first_http(&asked);
+    let asked = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        first,
+        200,
+        &answer(&[&cited]),
+    );
+    let (second, _, _, body) = crate::test_host::find_proto_http(&asked).unwrap();
     assert!(body.get("knownCitations").is_none(), "{body}");
-    let settled = sync.deliver(second, 200, &answer(&[]));
-    let result = &settled["lastWorkflowResult"];
-    assert_eq!(result["requestId"], json!(first), "{settled}");
-    assert_eq!(result["data"], json!({ "status": "unavailable" }));
+    let settled = crate::test_host::deliver_http_json_proto(
+        &sync.host,
+        &mut sync.state,
+        second,
+        200,
+        &answer(&[]),
+    );
+    let wf = crate::test_host::last_remote_workflow_result(&settled);
+    assert_eq!(wf.request_id, Some(first), "{settled:?}");
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(wf),
+        json!({ "status": "unavailable" })
+    );
     assert_eq!(held(&mut sync).keys().collect::<Vec<_>>(), [&other]);
 }
 

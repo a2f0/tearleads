@@ -77,32 +77,3 @@ pub(crate) fn parse_author(
         signer_secret_key: req_b64_secret(obj, "signerSecretKeyBase64")?,
     })
 }
-
-/// Parses and validates `remoteContainerMutation` command parameters.
-#[cfg(test)]
-pub(crate) fn parse_container_mutation_spec(
-    params: &Value,
-) -> Result<ContainerMutationSpec, (&'static str, String)> {
-    let op = match req_str(params, "operation")? {
-        "share" => ContainerMutationOp::ShareWithPerson {
-            container_id: req_str(params, "containerId")?.to_owned(),
-            user_id: req_str(params, "subjectId")?.to_owned(),
-            access_level: req_str(params, "accessLevel")?.to_owned(),
-            read_model_cursor: None,
-        },
-        "revoke" => ContainerMutationOp::Revoke {
-            container_id: req_str(params, "containerId")?.to_owned(),
-            user_id: req_str(params, "subjectId")?.to_owned(),
-        },
-        other => {
-            return Err((
-                "invalid_params",
-                format!("unknown remoteContainerMutation operation '{other}'"),
-            ));
-        }
-    };
-    Ok(ContainerMutationSpec {
-        author: crate::sync::commands_sync_creds::parse_author_input_json(params)?,
-        op,
-    })
-}

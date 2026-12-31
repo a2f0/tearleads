@@ -10,7 +10,7 @@ use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_rep
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_proto::{engine::v1::RemoteSyncStateReplacement, v1::ErrorCode};
 
-use crate::auth::tests_remote_auth_ops::{call_ok, setup_sync};
+use crate::auth::tests_remote_auth_ops::setup_sync;
 use crate::host_bridge::HostStoragePort;
 use crate::test_host::{
     assert_proto_err_tag, clear_remote_sync_state_proto, get_container_proto,
@@ -120,19 +120,12 @@ fn clear_remote_sync_state_fails_closed_without_enrollment_and_rebinds_when_enro
         OLD_ORG,
         Some("Old Root"),
     );
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "note-1",
-            "documentKind": "note",
-            "containerId": OLD_ROOT,
-            "organizationId": OLD_ORG,
-            "runtimePeerSeed": "seed-1",
-            "title": "Surviving Note",
-            "text": "Preserved across purge",
-        }),
+        "note-1",
+        (None, Some(OLD_ROOT), Some(OLD_ORG)),
+        ("seed-1", "Preserved across purge"),
     );
 
     // 1) Replacement fails closed when the user has no enrolled device key epoch secret.

@@ -144,45 +144,17 @@ impl World {
                 Some((_, Fault::Lost)) => {
                     let _ = serve_request(&mut self.server, &status, request.id);
                     let dropped = deliver_network_drop(host, state, request.id);
-                    if let Some(wf) = dropped.last_workflow_result.as_ref()
-                        && let Some(pb::sync_workflow_result::Result::RemoteWorkflow(rw)) =
-                            wf.result.as_ref()
-                    {
-                        let data = rw
-                            .data_json
-                            .as_deref()
-                            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                            .unwrap_or(Value::Null);
-                        result = json!({
-                            "ok": rw.ok,
-                            "errorCode": rw.error_code,
-                            "serverMayHaveCommitted": rw.server_may_have_committed,
-                            "data": data,
-                        });
+                    if result.is_null() {
+                        result = lost_workflow_json(&dropped);
                     }
-                    if let Some((next_id, method, url, body)) =
-                        crate::test_host::find_proto_http(&dropped)
-                    {
-                        let next_path = url.replace("https://api.tearleads.test", "");
-                        paths.push(next_path.split('?').next().unwrap().to_owned());
-                        let (code, answer) = self.server.handle(&method, &url, &body);
-                        deliver_json(host, state, next_id, code, &answer)
-                    } else {
-                        let standing = match dropped.session_standing() {
-                            pb::SessionStanding::Usable => "usable",
-                            pb::SessionStanding::Renewing => "renewing",
-                            pb::SessionStanding::SignInRequired => "sign_in_required",
-                            pb::SessionStanding::Unspecified => "signed_out",
-                        };
+                    let Some(next) = lost_next_http_json(&dropped) else {
                         return Ended {
                             paths,
                             result,
-                            status: json!({
-                                "authenticated": dropped.authenticated,
-                                "sessionStanding": standing,
-                            }),
+                            status: state.sync.as_ref().unwrap().status_json(&[]),
                         };
-                    }
+                    };
+                    next
                 }
                 Some((_, Fault::UnknownKey)) => {
                     let unknown = json!({ "error": "Unknown fingerprint" });
@@ -286,6 +258,45 @@ impl World {
         let done = drive_workflow(host, state, &mut self.server, started);
         assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
     }
+}
+
+fn lost_workflow_json(dropped: &pb::SyncStatus) -> Value {
+    let Some(wf) = dropped.last_workflow_result.as_ref() else {
+        return Value::Null;
+    };
+    let Some(pb::sync_workflow_result::Result::RemoteWorkflow(rw)) = wf.result.as_ref() else {
+        return Value::Null;
+    };
+    let data = rw
+        .data_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .unwrap_or(Value::Null);
+    json!({
+        "requestId": rw.request_id,
+        "ok": rw.ok,
+        "error": rw.error,
+        "errorCode": rw.error_code,
+        "serverMayHaveCommitted": rw.server_may_have_committed,
+        "data": data,
+    })
+}
+
+fn lost_next_http_json(dropped: &pb::SyncStatus) -> Option<Value> {
+    let (next_id, method, url, body) = crate::test_host::find_proto_http(dropped)?;
+    let body_b64 = (!body.is_null()).then(|| {
+        tearleads_core::keying::base64::encode_canonical_base64(&serde_json::to_vec(&body).unwrap())
+    });
+    Some(json!({
+        "effects": [{
+            "type": "sendHttp",
+            "requestId": next_id,
+            "method": method,
+            "url": url,
+            "bodyBase64": body_b64,
+        }],
+        "lastWorkflowResult": Value::Null,
+    }))
 }
 
 fn sent_body(status: &Value, request_id: u64) -> Value {
@@ -585,11 +596,7 @@ fn the_network_or_a_person_can_end_the_wait() {
                 true,
             )
         } else {
-            crate::test_host::sync_reset_crawl_proto(
-                &world.laptop.host,
-                &mut world.laptop.state,
-                None,
-            )
+            crate::test_host::sync_reset_crawl_proto(&world.laptop.host, &mut world.laptop.state)
         };
         // It also asks for the folders, which this server does not have.
         world.drain_proto(&status, CROWDED);

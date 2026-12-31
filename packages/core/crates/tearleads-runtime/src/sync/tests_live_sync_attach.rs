@@ -45,25 +45,25 @@ pub(crate) fn seed_doc_with_pending_attachment(
     let sha = hex_lower(&sha256_bytes(plaintext));
     crate::test_host::install_blob_key_proto(host, state, &[0x42_u8; 32], "ns-attach-live");
     crate::test_host::write_blob_proto(host, state, storage_key, plaintext);
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents", "localId": local_id, "documentId": DOC_ID,
-            "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
-            "title": "With Attachment", "text": "See attached file",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": [{
-                "slotId": "slot-1", "name": "report.txt", "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            }],
-            "attachmentProjections": [{
-                "slotId": "slot-1", "storageKey": storage_key, "name": "report.txt",
-                "mimeType": "text/plain", "byteLength": plaintext.len(), "contentSha256": sha,
-            }],
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(CTR_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some("See attached file"),
     );
+    req.document_id = Some(DOC_ID.to_owned());
+    req.attachments = vec![crate::test_host::attachment_input_proto(
+        "slot-1",
+        None,
+        None,
+        "report.txt",
+        Some("text/plain"),
+        u64::try_from(plaintext.len()).unwrap(),
+        &sha,
+    )];
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     let mut storage = HostStoragePort::new(host);
     upsert_pending_attachment(
         &mut storage,
@@ -243,39 +243,31 @@ fn seed_removable_attachment_doc(
     let sha = hex_lower(&sha256_bytes(plaintext));
     crate::test_host::install_blob_key_proto(host, state, &[0x42_u8; 32], "ns-attach-rm");
     crate::test_host::write_blob_proto(host, state, "att-rm-1", plaintext);
-    let attachments: Vec<Value> = slot_ids
+    let attachments: Vec<tearleads_proto::engine::v1::DocumentAttachmentInput> = slot_ids
         .iter()
         .map(|slot_id| {
-            json!({
-                "slotId": slot_id, "name": format!("{slot_id}.txt"), "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            })
+            crate::test_host::attachment_input_proto(
+                slot_id,
+                None,
+                None,
+                &format!("{slot_id}.txt"),
+                Some("text/plain"),
+                u64::try_from(plaintext.len()).unwrap(),
+                &sha,
+            )
         })
         .collect();
-    let projections: Vec<Value> = slot_ids
-        .iter()
-        .enumerate()
-        .map(|(idx, slot_id)| {
-            json!({
-                "slotId": slot_id, "storageKey": "att-rm-1", "blobId": format!("blob-rm-{idx}"),
-                "name": format!("{slot_id}.txt"), "mimeType": "text/plain",
-                "byteLength": plaintext.len(), "contentSha256": sha,
-            })
-        })
-        .collect();
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "appKind": "documents", "localId": "local-rm-1", "documentId": DOC_ID,
-            "containerId": CTR_ID, "organizationId": ORG_ID, "documentKind": "note",
-            "title": "Remove Attachment", "text": "Initial",
-            "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": attachments,
-            "attachmentProjections": projections,
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        "local-rm-1",
+        RUNTIME_SEED,
+        Some(CTR_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some("Initial"),
     );
+    req.document_id = Some(DOC_ID.to_owned());
+    req.attachments = attachments;
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     let mut storage = HostStoragePort::new(host);
     let owned_slots: Vec<String> = slot_ids.iter().map(|s| (*s).to_owned()).collect();
     assert!(

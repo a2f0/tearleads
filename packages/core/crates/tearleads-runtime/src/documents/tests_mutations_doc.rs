@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::document_runtime::list_intent_link_targets;
 use tearleads_client::repos::documents::{
@@ -19,7 +18,6 @@ use crate::WasmEngineState;
 use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::{ROOT_ID, set_container_access, setup_local_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::{
     NativeCallbackHost, assert_proto_err_tag, call_proto_ok, get_container_proto,
     relink_document_proto, relink_links_req, relink_req, restore_document_content_proto,
@@ -65,11 +63,12 @@ fn empty_trash_refuses_non_trash_and_purges_org_trash_tree() {
         .unwrap()
         .id;
     let trashed_child = create_deferred_child(&host, &mut state, &trash_id, "OldStuff");
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-trash-1", "containerId": trashed_child, "runtimePeerSeed": RUNTIME_SEED, "text": "Bye" }),
+        "doc-trash-1",
+        (None, Some(&trashed_child), None),
+        (RUNTIME_SEED, "Bye"),
     );
 
     let emptied = crate::test_host::expect_local_empty_trash(
@@ -91,21 +90,21 @@ fn seed_two_revision_doc(
     state: &mut WasmEngineState,
     container_id: &str,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-rr",
-            "documentId": "srv-doc-rr",
-            "containerId": container_id,
-            "organizationId": ORG_ID,
-            "documentKind": "todo_list",
-            "text": "V1 notes",
-            "rows": [{ "id": "row-orig-1", "fields": { "title": "Buy milk", "status": "open" } }],
-            "runtimePeerSeed": RUNTIME_SEED,
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        "doc-rr",
+        RUNTIME_SEED,
+        Some(container_id),
+        Some(ORG_ID),
+        Some("todo_list"),
+        Some("V1 notes"),
     );
+    req.document_id = Some("srv-doc-rr".to_owned());
+    let mut row = pb::DocumentRowInput::default();
+    "row-orig-1".clone_into(&mut row.id);
+    let _ = row.fields.insert("title".to_owned(), "Buy milk".to_owned());
+    let _ = row.fields.insert("status".to_owned(), "open".to_owned());
+    req.rows = vec![row];
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     let _ = crate::test_host::open_session_proto(
         host,
         state,
@@ -229,11 +228,12 @@ fn restore_rejects_invalid_source_and_local_relink_rejects_multi_container() {
     let (host, mut state) = setup_local_root();
     let f1 = create_deferred_child(&host, &mut state, ROOT_ID, "L1");
     let f2 = create_deferred_child(&host, &mut state, ROOT_ID, "L2");
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "local-only-doc", "containerId": f1, "runtimePeerSeed": RUNTIME_SEED, "text": "Keep body" }),
+        "local-only-doc",
+        (None, Some(&f1), None),
+        (RUNTIME_SEED, "Keep body"),
     );
     let mut no_source_req = pb::RestoreDocumentContentRequest::default();
     no_source_req.local_id = "local-only-doc".to_owned();
@@ -305,11 +305,12 @@ fn teardown_container_repoints_and_cleans_document_placement_intents() {
     let c1 = create_deferred_child(&host, &mut state, ROOT_ID, "C1");
     let c2 = create_deferred_child(&host, &mut state, ROOT_ID, "C2");
     let doc_id = "30000000-0000-4000-8000-000000000099";
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": "doc-td", "documentId": doc_id, "containerId": f_keep, "runtimePeerSeed": RUNTIME_SEED, "text": "TD" }),
+        "doc-td",
+        (Some(doc_id), Some(&f_keep), None),
+        (RUNTIME_SEED, "TD"),
     );
     let mut td_req = relink_links_req("doc-td", &[&c1, &c2], &[]);
     td_req.target_container_id = Some(c1.clone());

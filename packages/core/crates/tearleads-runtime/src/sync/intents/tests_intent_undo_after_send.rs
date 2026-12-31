@@ -321,14 +321,12 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
     upsert_synced_ctr(&host, &mut state, MOVE_F1, Some(ROOT_ID), "F1", None);
     upsert_synced_ctr(&host, &mut state, MOVE_F2, Some(ROOT_ID), "F2", None);
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({
-            "localId": "doc-pl", "documentId": MOVE_DOC_ID, "containerId": MOVE_F1,
-            "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": "Note",
-        }),
+        "doc-pl",
+        (Some(MOVE_DOC_ID), Some(MOVE_F1), Some(ORG_ID)),
+        (RUNTIME_SEED, "Note"),
     );
     state.sync = saved_sync;
     let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);

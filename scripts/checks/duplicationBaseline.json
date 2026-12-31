@@ -194,7 +194,7 @@
     "packages/core/crates/tearleads-runtime/src/containers": 645,
     "packages/core/crates/tearleads-runtime/src/documents": 811,
     "packages/core/crates/tearleads-runtime/src/org": 647,
-    "packages/core/crates/tearleads-runtime/src/org/groups": 422,
+    "packages/core/crates/tearleads-runtime/src/org/groups": 398,
     "packages/core/crates/tearleads-runtime/src/queries": 371,
     "packages/core/crates/tearleads-runtime/src/remote": 419,
     "packages/core/crates/tearleads-runtime/src/remote/seed": 329,

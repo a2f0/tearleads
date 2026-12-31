@@ -116,14 +116,15 @@ impl Device {
             reads: 0,
         };
         device.put_archive(archive_since);
-        let note = json!({
-            "localId": NOTE, "documentId": DOC_ID, "containerId": DRAFTS,
-            "organizationId": ORG_ID, "documentKind": "note", "title": "note", "text": "note",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
         // Without its sync, so that nothing is read before the move.
         let sync = device.state.sync.take();
-        let _ = device.call("saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &device.host,
+            &mut device.state,
+            NOTE,
+            (Some(DOC_ID), Some(DRAFTS), Some(ORG_ID)),
+            (RUNTIME_SEED, "note"),
+        );
         device.state.sync = sync;
         let moved = crate::test_host::relink_document_proto(
             &device.host,

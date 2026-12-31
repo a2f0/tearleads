@@ -2,7 +2,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::{Value, json};
+use serde_json::json;
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
@@ -41,44 +41,53 @@ fn raising_a_pin_never_writes_under_an_open_replay() {
 }
 
 /// Asks to recover one attachment whose file is not on this device.
-fn recover_attachment(sync: &mut Sync) -> Value {
+fn recover_attachment(
+    sync: &mut Sync,
+) -> Result<tearleads_proto::engine::v1::SyncStatus, tearleads_proto::v1::ErrorResponse> {
     crate::test_host::install_blob_key_proto(&sync.host, &mut sync.state, &[0x11; 32], "ns");
-    call_raw(
-        &sync.host,
-        &mut sync.state,
-        "remoteContainerMutation",
-        &json!({
-            "operation": "recoverDetachedAttachments",
-            "localId": "l-1",
-            "documentId": "d-1",
-            "attachments": [{
-                "slotId": "slot-1",
-                "name": "a.txt",
-                "mimeType": "text/plain",
-                "byteLength": 3,
-                "contentSha256": "a".repeat(64),
-            }],
-        }),
-    )
+    let mut req = tearleads_proto::engine::v1::RemoteContainerMutationRequest::default();
+    req.operation =
+        tearleads_proto::engine::v1::RemoteContainerMutationOperation::RecoverDetachedAttachments
+            as i32;
+    req.local_id = Some("l-1".to_owned());
+    req.document_id = Some("d-1".to_owned());
+    req.attachments = vec![
+        tearleads_proto::engine::v1::RemoteDetachedAttachmentTarget {
+            slot_id: "slot-1".to_owned(),
+            name: "a.txt".to_owned(),
+            mime_type: Some("text/plain".to_owned()),
+            byte_length: 3,
+            content_sha256: "a".repeat(64),
+        },
+    ];
+    crate::test_host::remote_container_mutation_res_proto(&sync.host, &mut sync.state, &req)
 }
 
 #[test]
 fn recovering_attachments_runs_alone_and_gets_the_next_turn() {
     let (mut sync, replay) = with_open_replay();
     // An invalid call holds nothing back.
-    let invalid = call_raw(
+    let mut bad_req = tearleads_proto::engine::v1::RemoteContainerMutationRequest::default();
+    bad_req.operation =
+        tearleads_proto::engine::v1::RemoteContainerMutationOperation::RecoverDetachedAttachments
+            as i32;
+    bad_req.local_id = Some("l-1".to_owned());
+    let invalid = crate::test_host::remote_container_mutation_res_proto(
         &sync.host,
         &mut sync.state,
-        "remoteContainerMutation",
-        &json!({ "operation": "recoverDetachedAttachments", "localId": "l-1" }),
-    );
-    assert_eq!(invalid["ok"], false);
-    assert_ne!(invalid["code"], "sync_http_busy", "{invalid}");
+        &bad_req,
+    )
+    .unwrap_err();
+    assert!(!invalid.message.contains("sync_http_busy"), "{invalid:?}");
     let status = crate::test_host::sync_status_proto(&sync.host, &mut sync.state);
     assert!(status.can_start_foreground_concurrent);
 
-    let refused = recover_attachment(&mut sync);
-    assert_eq!(refused["code"], "sync_http_busy", "{refused}");
+    let refused = recover_attachment(&mut sync).unwrap_err();
+    crate::test_host::assert_proto_err_tag(
+        &refused,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "sync_http_busy",
+    );
     // Nothing new starts until the work in flight has drained.
     let mut active = vec![json!(replay)];
     while let Some(request) = active.pop() {
@@ -86,9 +95,9 @@ fn recovering_attachments_runs_alone_and_gets_the_next_turn() {
         assert!(!sends_http(&drained), "{drained}");
         active.clone_from(drained["activeHttpRequestIds"].as_array().unwrap());
     }
-    let started = &recover_attachment(&mut sync)["result"];
-    let request = first_http(started).0;
-    assert_eq!(started["activeHttpRequestIds"], json!([request]));
+    let started = recover_attachment(&mut sync).unwrap();
+    let request = crate::test_host::find_proto_http(&started).unwrap().0;
+    assert_eq!(started.active_http_request_ids, vec![request]);
 }
 
 #[test]

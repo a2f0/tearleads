@@ -2,13 +2,20 @@
 //! `remoteContainerMutation` (`operation: "readDocumentAccess"`).
 
 use tearleads_client::repos::documents::replace_document_container_links;
+use tearleads_proto::engine::v1 as pb;
 
 use super::folder_access::{
+    assert_aborts_on_org_pause, assert_aborts_on_session_change,
     assert_preparation_retries_and_renews_token, assert_read_requires_live_sync,
+    assert_unavailable_and_http_refusal,
 };
 use super::*;
 use crate::containers::tests_remote_purge_fixtures::sign_document_in;
 use crate::documents::tests_child_projection_fixtures::build_container_fixture_impl;
+use crate::test_host::{
+    deliver_http_json_proto, find_proto_http, last_remote_workflow_result,
+    parse_workflow_data_json, read_document_access_proto,
+};
 
 const DOC_ID: &str = "99999999-9999-4999-8999-999999999999";
 
@@ -32,20 +39,23 @@ fn seed_doc_link(shared: &Shared) {
 }
 
 impl Shared {
-    fn ask_document(&mut self) -> Value {
-        let read = json!({ "operation": "readDocumentAccess", "documentId": DOC_ID });
+    fn ask_document(&mut self) -> pb::SyncStatus {
         let Groups { host, state, .. } = &mut self.groups;
-        call_ok(host, state, "remoteContainerMutation", &read)
+        read_document_access_proto(host, state, DOC_ID)
     }
 
-    fn read_document(&mut self, doc_response: &Value, attachments_response: &Value) -> Value {
+    fn read_document(
+        &mut self,
+        doc_response: &Value,
+        attachments_response: &Value,
+    ) -> pb::SyncStatus {
         let mut next = self.ask_document();
         for _ in 0..14 {
-            next = self.groups.serve_policies(&self.server, next).0;
-            if next["activeHttpRequestIds"] == json!([]) {
-                return next["lastWorkflowResult"].clone();
+            next = self.groups.serve_policies_proto(&self.server, next).0;
+            if next.active_http_request_ids.is_empty() {
+                return next;
             }
-            let (id, _, url, _) = first_http(&next);
+            let (id, _, url, _) = find_proto_http(&next).unwrap();
             let Groups { host, state, .. } = &mut self.groups;
             let body = if url.ends_with("/documents/writer-projections/query") {
                 doc_response
@@ -54,9 +64,9 @@ impl Shared {
             } else {
                 panic!("unexpected URL during readDocumentAccess: {url}");
             };
-            next = deliver_json(host, state, id, 200, body);
+            next = deliver_http_json_proto(host, state, id, 200, body);
         }
-        panic!("readDocumentAccess did not terminate: {next}");
+        panic!("readDocumentAccess did not terminate: {next:?}");
     }
 }
 
@@ -64,10 +74,11 @@ impl Shared {
 fn verified_document_access_is_shown_through_runtime() {
     let mut shared = Shared::new();
     let doc = signed_document_for(&shared);
-    let read = shared.read_document(&doc, &json!({ "attachments": [] }));
-    assert_eq!(read["ok"], true, "{read}");
-    assert_eq!(read["operation"], "readDocumentAccess");
-    let data = &read["data"];
+    let settled = shared.read_document(&doc, &json!({ "attachments": [] }));
+    let read = last_remote_workflow_result(&settled);
+    assert!(read.ok, "{read:?}");
+    assert_eq!(read.operation, "readDocumentAccess");
+    let data = parse_workflow_data_json(read);
     assert_eq!(data["status"], "read");
     assert_eq!(data["contentKeyEpoch"], 1);
     assert_eq!(data["activeAttachmentBindings"], json!([]));
@@ -87,49 +98,27 @@ fn a_tampered_document_projection_is_refused_and_recorded() {
         .unwrap()
         .to_owned();
     doc["bundles"][&doc_hash]["state"]["linkedContainerIds"] = json!(["ctr-tampered"]);
-    let read = shared.read_document(&doc, &json!({ "attachments": [] }));
-    assert_eq!(read["ok"], false, "{read}");
-    assert!(read.get("data").is_none(), "{read}");
+    let settled = shared.read_document(&doc, &json!({ "attachments": [] }));
+    let read = last_remote_workflow_result(&settled);
+    assert!(!read.ok, "{read:?}");
+    assert_eq!(read.data_json, None, "{read:?}");
     assert_eq!(
         shared.incidents(),
         [("document.sync".to_owned(), Some(DOC_ID.to_owned()))],
-        "{read}"
+        "{read:?}"
     );
 }
 
 #[test]
 fn a_document_that_the_server_does_not_hand_out_is_told_from_a_failure() {
     let mut shared = Shared::new();
-    for status in [403, 404] {
-        let asked = shared.ask_document();
-        let answer = json!({
-            "bundles": {},
-            "omittedBundles": [],
-            "policyEvidenceByOrganization": {},
-            "results": [{
-                "documentId": DOC_ID,
-                "failure": { "status": status, "code": "document_unavailable", "error": "no" },
-            }],
-        });
-        let (id, ..) = first_http(&asked);
-        let Groups { host, state, .. } = &mut shared.groups;
-        let read = &deliver_json(host, state, id, 200, &answer)["lastWorkflowResult"];
-        assert_eq!(read["ok"], true, "{read}");
-        assert_eq!(read["data"], json!({ "status": "unavailable" }));
-
-        let (id, ..) = first_http(&shared.ask_document());
-        let Groups { host, state, .. } = &mut shared.groups;
-        let read = &deliver_json(
-            host,
-            state,
-            id,
-            status,
-            &json!({ "error": "no", "code": "forbidden" }),
-        )["lastWorkflowResult"];
-        assert_eq!(read["ok"], false, "{read}");
-        assert_eq!(read["status"], status);
-    }
-    assert_eq!(shared.incidents(), []);
+    assert_unavailable_and_http_refusal(
+        &mut shared,
+        Shared::ask_document,
+        "documentId",
+        DOC_ID,
+        "document_unavailable",
+    );
 }
 
 #[test]
@@ -144,38 +133,17 @@ fn a_document_read_never_answers_another_users_session_and_stops_on_pause() {
     seed_doc_link(&shared);
     let doc = signed_document_for(&shared);
     let asked = shared.ask_document();
-    let engine = &mut shared.groups.state.sync.as_mut().unwrap().engine;
-    let mut other = engine.session().unwrap().clone();
-    other.user_id = BOB_ID.to_owned();
-    engine.replace_session_snapshot(Some(other));
-    let (id, ..) = first_http(&asked);
-    let Groups { host, state, .. } = &mut shared.groups;
-    let read = &deliver_json(host, state, id, 200, &doc)["lastWorkflowResult"];
-    assert_eq!(read["ok"], false, "{read}");
-    assert!(read["error"].as_str().unwrap().contains("user changed"));
+    assert_aborts_on_session_change(&mut shared, &asked, &doc);
 
     // Verify mid-flight org pause aborts with org_sync_paused.
     let mut shared = Shared::new();
     seed_doc_link(&shared);
     let doc = signed_document_for(&shared);
     let asked = shared.ask_document();
-    crate::test_host::set_org_sync_pause_proto(
-        &shared.groups.host,
-        &mut shared.groups.state,
-        ORG_ID,
-        true,
-    );
-    let (id, ..) = first_http(&asked);
-    let Groups { host, state, .. } = &mut shared.groups;
-    let read = &deliver_json(host, state, id, 200, &doc)["lastWorkflowResult"];
-    assert_eq!(read["ok"], false, "{read}");
-    assert_eq!(read["errorCode"], "org_sync_paused", "{read}");
+    assert_aborts_on_org_pause(&mut shared, &asked, &doc);
 }
 
 #[test]
 fn a_document_read_needs_live_sync() {
-    assert_read_requires_live_sync(&json!({
-        "operation": "readDocumentAccess",
-        "documentId": DOC_ID,
-    }));
+    assert_read_requires_live_sync(&crate::test_host::read_access_req(true, DOC_ID));
 }

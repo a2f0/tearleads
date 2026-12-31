@@ -246,11 +246,12 @@ fn start_pending_doc_crawl_page(
         upsert_synced_ctr(&host, &mut state, cid, Some(ROOT_ID), name, None);
     }
     let saved_sync = state.sync.take();
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         &host,
         &mut state,
-        "saveDocument",
-        &json!({ "localId": local_id, "containerId": save_container, "organizationId": ORG_ID, "runtimePeerSeed": RUNTIME_SEED, "text": text }),
+        local_id,
+        (None, Some(save_container), Some(ORG_ID)),
+        (RUNTIME_SEED, text),
     );
     state.sync = saved_sync;
     {

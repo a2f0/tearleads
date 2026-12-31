@@ -150,17 +150,12 @@ fn seed_local_copy_with_doc(
     }
     let saved_sync = state.sync.take();
     let doc_org = (!local_org.is_empty()).then_some(local_org);
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "localId": doc_local_id,
-            "containerId": LOCAL_CONTACTS_ID,
-            "organizationId": doc_org,
-            "runtimePeerSeed": RUNTIME_SEED,
-            "text": "Alice Example",
-        }),
+        doc_local_id,
+        (None, Some(LOCAL_CONTACTS_ID), doc_org),
+        (RUNTIME_SEED, "Alice Example"),
     );
     state.sync = saved_sync;
 }

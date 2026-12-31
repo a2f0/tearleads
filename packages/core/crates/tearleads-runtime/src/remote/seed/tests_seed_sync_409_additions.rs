@@ -18,7 +18,6 @@ use crate::remote::seed::tests_seed_local::{
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID};
-use crate::sync::tests_live_sync_fixtures::call_ok;
 use crate::test_host::NativeCallbackHost;
 
 use super::cases::pack_seed_assets_with_files;
@@ -72,16 +71,12 @@ fn save_note(
     text: &str,
     runtime_peer_seed: &str,
 ) {
-    let _ = call_ok(
+    crate::test_host::save_doc_proto(
         host,
         state,
-        "saveDocument",
-        &json!({
-            "localId": local_id,
-            "documentKind": "note",
-            "text": text,
-            "runtimePeerSeed": runtime_peer_seed,
-        }),
+        local_id,
+        (None, None, None),
+        (runtime_peer_seed, text),
     );
 }
 

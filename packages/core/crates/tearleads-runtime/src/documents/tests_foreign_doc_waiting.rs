@@ -260,12 +260,16 @@ fn another_device_reads_a_freed_note_whole_and_what_was_typed_afterwards() {
     // The note goes on with its history, and so under the writer number that it has.
     state = start_authed_engine(&host, &actor, false);
     let text = format!("Typed afterwards, before {TEXT}");
-    let typed = json!({
-        "localId": LOCAL_ID, "containerId": ROOT_ID, "organizationId": ORG_ID,
-        "documentKind": "note", "title": TEXT, "text": text, "userId": USER_ID,
-        "runtimePeerSeed": RUNTIME_SEED,
-    });
-    let _ = call_ok(&host, &mut state, "saveDocument", &typed);
+    let mut typed = crate::test_host::save_doc_proto_req(
+        LOCAL_ID,
+        RUNTIME_SEED,
+        Some(ROOT_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some(&text),
+    );
+    typed.user_id = Some(USER_ID.to_owned());
+    let _ = crate::test_host::save_document_proto(&host, &mut state, &typed);
     let sent = waiting_updates(&host);
     // A device that knows the number from the stranger's document drops nothing as known.
     assert_eq!(text_on_a_device(10, &[&sent_before, &sent]), text);

@@ -409,11 +409,13 @@ fn a_save_does_not_move_a_synced_note() {
             delete_document_projection(&mut storage, "note-00").unwrap();
         }
         replace_document_container_links(&mut storage, &id, &[NEXT], SINCE).unwrap();
-        let note = json!({
-            "localId": "note-00", "documentId": id, "containerId": HOME, "text": "later",
-            "organizationId": ORG_ID, "documentKind": "note", "runtimePeerSeed": live::RUNTIME_SEED,
-        });
-        let _ = call_ok(&device.host, &mut device.state, "saveDocument", &note);
+        crate::test_host::save_doc_proto(
+            &device.host,
+            &mut device.state,
+            "note-00",
+            (Some(&id), Some(HOME), Some(ORG_ID)),
+            (live::RUNTIME_SEED, "later"),
+        );
         let mut storage = HostStoragePort::new(&device.host);
         let saved = get_document_projection(&mut storage, "note-00").unwrap();
         let folder = saved.unwrap().container_id;

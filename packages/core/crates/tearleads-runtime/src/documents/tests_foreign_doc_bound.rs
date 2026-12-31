@@ -39,20 +39,26 @@ pub(super) fn bind_note(
     local_id: &str,
     doc_id: &str,
 ) {
-    let _ = call_ok(
-        host,
-        state,
-        "saveDocument",
-        &json!({
-            "localId": local_id, "documentId": doc_id, "containerId": ROOT_ID,
-            "organizationId": ORG_ID, "documentKind": "note", "title": TEXT, "text": TEXT,
-            "userId": USER_ID, "runtimePeerSeed": RUNTIME_SEED,
-            "attachments": [{
-                "slotId": "slot-1", "name": "scan.pdf", "mimeType": "application/pdf",
-                "byteLength": 4, "contentSha256": sha(),
-            }],
-        }),
+    let mut req = crate::test_host::save_doc_proto_req(
+        local_id,
+        RUNTIME_SEED,
+        Some(ROOT_ID),
+        Some(ORG_ID),
+        Some("note"),
+        Some(TEXT),
     );
+    req.document_id = Some(doc_id.to_owned());
+    req.user_id = Some(USER_ID.to_owned());
+    req.attachments = vec![crate::test_host::attachment_input_proto(
+        "slot-1",
+        None,
+        None,
+        "scan.pdf",
+        Some("application/pdf"),
+        4,
+        &sha(),
+    )];
+    let _ = crate::test_host::save_document_proto(host, state, &req);
     stage_attachment(host, local_id);
     ask_for_sync(host, state, local_id, doc_id);
 }
