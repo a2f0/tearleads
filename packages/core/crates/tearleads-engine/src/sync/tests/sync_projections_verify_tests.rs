@@ -20,6 +20,8 @@ use tearleads_core::keying::read_artifact;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign};
 
 use crate::sync::crypto_records::derive_document_content_key_commitment;
+use crate::sync::ids::OrganizationId;
+use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use crate::sync::projections_verify::{
     ContainerBundleVerificationContext, DocumentBundleVerificationContext,
     verify_container_manifest_bundle, verify_document_link_set_bundle,
@@ -443,11 +445,23 @@ fn real_ml_dsa_87_document_content_key_bundle_verification_rejects_bad_signature
         "linkSetManifestHash": doc_hash,
         "signedBundle": unsigned_ckb,
     });
+    let ckb_wire = parse_document_content_key_bundle_wire(&ckb_resp).unwrap();
     assert!(
-        verify_signed_document_content_key_bundle(&ckb_resp, &other_pub, "org-v1", false).is_err()
+        verify_signed_document_content_key_bundle(
+            &ckb_wire,
+            &other_pub,
+            OrganizationId::new("org-v1"),
+            false,
+        )
+        .is_err()
     );
-    let verified_ckb =
-        verify_signed_document_content_key_bundle(&ckb_resp, &admin_pub, "org-v1", false).unwrap();
+    let verified_ckb = verify_signed_document_content_key_bundle(
+        &ckb_wire,
+        &admin_pub,
+        OrganizationId::new("org-v1"),
+        false,
+    )
+    .unwrap();
     assert_eq!(verified_ckb.content_key_epoch, 1);
     assert_eq!(verified_ckb.content_key_commitment, commitment);
 }

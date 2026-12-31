@@ -10,6 +10,7 @@ use tearleads_core::canonical::StringSet;
 use serde_json::{Map, Value};
 
 use crate::sync::placements::held_placements::KNOWN_HOLDS;
+use crate::sync::proj::projections_bundle_parse::{parse_batch_failure, req_non_empty_str};
 pub use crate::sync::proj::projections_citations::{
     DecodedContainerProjectionBatch, DecodedContainerProjectionItem,
     DecodedDocumentProjectionBatch, DecodedDocumentProjectionItem, HeldProjectionCitations,
@@ -18,9 +19,7 @@ pub use crate::sync::proj::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
     compute_container_kek_level_digest, to_served_access_manifest_bundle,
 };
-use crate::sync::proj::projections_citations::{
-    expected_id_set, parse_batch_failure, parse_expected_item_id, req_non_empty_str,
-};
+use crate::sync::proj::projections_citations::{expected_id_set, parse_expected_item_id};
 use crate::sync::projections::deletion::decode_deletion;
 use crate::sync::{SyncError, is_sha256_hex};
 

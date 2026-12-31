@@ -27,7 +27,11 @@ use super::export_leaves::{CollectLeavesInput, queue_required_leaves_for_export}
 use super::export_policy::advance_policy_history_step;
 use super::report::verify_provenance_report_to_json;
 use super::verify::verify_provenance_bundle_offline;
-use crate::sync::projections::recover_document_dek_epochs;
+use crate::sync::ids::DocumentId;
+use crate::sync::projections::{
+    DocumentDekRecoveryInput, parse_document_dek_log_epochs, parse_optional_document_dek_keyring,
+    recover_document_dek_epochs,
+};
 use crate::sync::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
 };
@@ -134,19 +138,23 @@ impl ExportProvenanceBundleStepMachine {
                     .deks
                     .get(&work.current_epoch)
                     .ok_or_else(|| SyncError::crypto("missing current document DEK"))?;
-                let current_keyring = work
-                    .doc_projection
-                    .get("contentKeyBundle")
-                    .and_then(|b| b.get("sealedKeyring"));
+                let current_keyring = parse_optional_document_dek_keyring(
+                    work.doc_projection
+                        .get("contentKeyBundle")
+                        .and_then(|b| b.get("sealedKeyring")),
+                );
+                let parsed_bundles = parse_document_dek_log_epochs(bundles)?;
                 let recovered = recover_document_dek_epochs(
                     deps.crypto,
-                    &self.document_id,
-                    work.current_epoch,
-                    current_dek,
-                    &work.current_commitment,
-                    current_keyring,
-                    bundles,
-                    deps.exec.known_container_keks(),
+                    &DocumentDekRecoveryInput {
+                        document_id: DocumentId::new(&self.document_id),
+                        current_epoch: work.current_epoch,
+                        current_dek,
+                        current_commitment: &work.current_commitment,
+                        current_keyring: current_keyring.as_ref(),
+                        log_epochs: &parsed_bundles,
+                        container_keks_by_epoch_id: deps.exec.known_container_keks(),
+                    },
                 )?;
                 for (&ep, key) in &recovered.by_epoch {
                     let _ = work.deks.entry(ep).or_insert_with(|| key.clone());

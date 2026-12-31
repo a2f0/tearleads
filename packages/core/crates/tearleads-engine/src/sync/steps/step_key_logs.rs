@@ -11,11 +11,13 @@ use zeroize::Zeroizing;
 use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, req_field,
 };
+use crate::sync::ids::ContainerId;
 use crate::sync::keys::crypto_kek::compute_container_kek_material_id;
 use crate::sync::mutations::wraps::unwrap_container_kek_path_for_mutation;
 use crate::sync::projections::{
-    KeyLogSpec, MAX_CONTAINER_KEK_WRAPS_PER_EPOCH, MAX_KEY_LOG_PAGES, build_key_log_path,
-    parse_key_log_page, recover_container_kek_epochs,
+    ContainerKekRecoveryInput, KeyLogSpec, MAX_CONTAINER_KEK_WRAPS_PER_EPOCH, MAX_KEY_LOG_PAGES,
+    build_key_log_path, parse_container_kek_log_epochs, parse_key_log_page,
+    parse_optional_container_kek_keyring, recover_container_kek_epochs,
 };
 use crate::sync::steps::policy::step_self_keys::SelfKeyEpochRefreshStep;
 use crate::sync::steps::step_http::{
@@ -357,16 +359,22 @@ impl HydrateContainerKeksStep {
         rec: &PendingKekPathRecovery,
         log_epochs: &[Value],
     ) -> Result<(), SyncError> {
-        match recover_container_kek_epochs(
-            deps.crypto,
-            &rec.container_id,
-            rec.leaf_ep,
-            &rec.leaf_ep_id,
-            &rec.leaf_kek,
-            rec.leaf_keyring.as_ref(),
-            log_epochs,
-            &rec.parent_keks,
-        ) {
+        let recovered = parse_container_kek_log_epochs(log_epochs).and_then(|parsed_epochs| {
+            let keyring = parse_optional_container_kek_keyring(rec.leaf_keyring.as_ref());
+            recover_container_kek_epochs(
+                deps.crypto,
+                &ContainerKekRecoveryInput {
+                    container_id: ContainerId::new(&rec.container_id),
+                    current_epoch: rec.leaf_ep,
+                    current_epoch_id: &rec.leaf_ep_id,
+                    current_kek: &rec.leaf_kek,
+                    current_keyring: keyring.as_ref(),
+                    log_epochs: &parsed_epochs,
+                    parent_keks_by_epoch_id: &rec.parent_keks,
+                },
+            )
+        });
+        match recovered {
             Ok(recovered) => {
                 for (ep, kek) in recovered.by_epoch {
                     let ep_id = compute_container_kek_material_id(&rec.container_id, ep, &kek)?;

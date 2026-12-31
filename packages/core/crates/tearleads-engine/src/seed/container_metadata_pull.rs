@@ -13,15 +13,14 @@ use crate::sync::document_pull::{
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::ContainerMutationContext;
-use crate::sync::projections_logs::recover_document_dek_epochs;
 use crate::sync::{SyncError, build_document_write_authorizations_for_updates, draw_new_row_salt};
 
 use super::SeedError;
 use super::container_metadata::{CONTAINER_METADATA_APP_KIND, read_display_from_storage};
 pub(super) use super::container_metadata_pull_keys::reconstruct_loro_from_history;
 use super::container_metadata_pull_keys::{
-    UnwrappedDocDek, extract_frontier_hashes, fetch_and_recover_dek_log, unwrap_doc_projection_dek,
-    unwrap_pull_keks,
+    UnwrappedDocDek, extract_frontier_hashes, fetch_and_recover_dek_log,
+    recover_unwrapped_doc_deks, unwrap_doc_projection_dek, unwrap_pull_keks,
 };
 
 const MAX_DOCUMENT_PULL_PAGES: usize = 64;
@@ -70,16 +69,8 @@ where
     )?;
 
     let unwrapped = unwrap_doc_projection_dek(document_id, doc_projection, &unwrapped_keks)?;
-    let mut deks = recover_document_dek_epochs(
-        crypto,
-        document_id,
-        unwrapped.epoch,
-        &unwrapped.current_dek,
-        unwrapped.commitment,
-        unwrapped.sealed_keyring,
-        &[],
-        &unwrapped_keks,
-    )?;
+    let mut deks =
+        recover_unwrapped_doc_deks(crypto, document_id, &unwrapped, &[], &unwrapped_keks)?;
     let (link_set_hash, target_hash) = extract_frontier_hashes(doc_projection)?;
     let normalized_proj = normalize_doc_projection_ids(doc_projection, document_id);
     let own_peer_id = random_peer_id(rng)?;

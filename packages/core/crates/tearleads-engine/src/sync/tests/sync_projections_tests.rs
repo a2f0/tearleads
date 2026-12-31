@@ -17,10 +17,12 @@ use crate::sync::crypto_kek::{
     wrap_container_kek_for_parent,
 };
 use crate::sync::crypto_records::derive_document_content_key_commitment;
+use crate::sync::ids::{ContainerId, DocumentId};
 use crate::sync::projections::{
-    fetch_container_kek_log, fetch_document_dek_log, query_container_writer_projections,
+    ContainerKekRecoveryInput, DocumentDekRecoveryInput, fetch_container_kek_log,
+    fetch_document_dek_log, parse_container_kek_log_epochs, parse_document_dek_log_epochs,
+    query_container_writer_projections, recover_container_kek_epochs, recover_document_dek_epochs,
 };
-use crate::sync::projections_logs::{recover_container_kek_epochs, recover_document_dek_epochs};
 use crate::sync::projections_wire::{
     DecodedContainerProjectionItem, HeldProjectionCitations,
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
@@ -269,7 +271,6 @@ fn assert_projection_batch_id_guards(full_response: &Value, held: &HeldProjectio
 
 #[test]
 fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(7);
     let clock = FixedClock(1_765_000_000_000);
 
@@ -317,42 +318,23 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
         parent_eid,
         ("ctr-parent".to_owned(), Zeroizing::new(parent_kek)),
     );
-    let container_keks = recover_container_kek_epochs(
-        &crypto,
-        "ctr-kat-1",
-        3,
-        &eid3,
-        &k3,
-        None,
-        &kek_epochs,
-        &parent_map,
-    )
-    .unwrap();
+    let parsed_kek_epochs = parse_container_kek_log_epochs(&kek_epochs).unwrap();
+    let container_keks = recover_kek_ep3(&eid3, &k3, &parsed_kek_epochs, &parent_map).unwrap();
     assert_eq!(container_keks.by_epoch.get(&1).unwrap().as_slice(), &k1);
     assert_eq!(container_keks.by_epoch.get(&2).unwrap().as_slice(), &k2);
     assert_eq!(container_keks.by_epoch.get(&3).unwrap().as_slice(), &k3);
 
     // Bridge predecessorContainerKeyEpochId disagreeing with epoch 1 log entry MUST fail!
-    let mut forged_kek_epochs = kek_epochs;
-    forged_kek_epochs[0]["containerKeyEpochId"] = json!("0".repeat(64));
+    let mut forged_kek_epochs = parsed_kek_epochs;
+    forged_kek_epochs[0].container_key_epoch_id = Some("0".repeat(64));
     assert!(matches!(
-        recover_container_kek_epochs(
-            &crypto,
-            "ctr-kat-1",
-            3,
-            &eid3,
-            &k3,
-            None,
-            &forged_kek_epochs,
-            &parent_map,
-        ),
+        recover_kek_ep3(&eid3, &k3, &forged_kek_epochs, &parent_map),
         Err(SyncError::Crypto(_))
     ));
 }
 
 #[test]
 fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(8);
     let clock = FixedClock(1_765_000_000_000);
     let k3 = [0x55_u8; 32];
@@ -416,14 +398,13 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
         fetch_document_dek_log(&mut db2, &mut client2, "doc-1", None, Some(2)).unwrap();
     let mut ctr_keks = StringMap::new();
     ctr_keks.insert(eid3.clone(), Zeroizing::new(k3));
-    let doc_deks =
-        recover_document_dek_epochs(&crypto, "doc-1", 2, &d2, &c2, None, &dek_epochs, &ctr_keks)
-            .unwrap();
+    let parsed_dek_epochs = parse_document_dek_log_epochs(&dek_epochs).unwrap();
+    let doc_deks = recover_dek_ep2(&d2, &c2, &parsed_dek_epochs, &ctr_keks).unwrap();
     assert_eq!(doc_deks.by_epoch.get(&1).unwrap().as_slice(), &d1);
     assert_eq!(doc_deks.by_epoch.get(&2).unwrap().as_slice(), &d2);
 
     // Bridge predecessorCommitment disagreeing with epoch 1 log entry MUST fail!
-    let mismatched_bridge_epochs = vec![
+    let mismatched_bridge_epochs = parse_document_dek_log_epochs(&[
         json!({ "contentKeyEpoch": 1, "contentKeyCommitment": "0".repeat(64) }),
         json!({
             "contentKeyEpoch": 2,
@@ -434,62 +415,75 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
                 "wrappedKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             },
         }),
-    ];
+    ])
+    .unwrap();
     assert!(matches!(
-        recover_document_dek_epochs(
-            &crypto,
-            "doc-1",
-            2,
-            &d2,
-            &c2,
-            None,
-            &mismatched_bridge_epochs,
-            &ctr_keks,
-        ),
+        recover_dek_ep2(&d2, &c2, &mismatched_bridge_epochs, &ctr_keks),
         Err(SyncError::Crypto(_))
     ));
 }
 
+fn recover_kek_ep3(
+    eid3: &str,
+    k3: &[u8; 32],
+    epochs: &[crate::sync::proj::projections_logs_parse::ContainerKekLogEpochWire],
+    parents: &StringMap<(String, Zeroizing<[u8; 32]>)>,
+) -> Result<crate::sync::projections::RecoveredContainerKeks, SyncError> {
+    let input = ContainerKekRecoveryInput {
+        container_id: ContainerId::new("ctr-kat-1"),
+        current_epoch: 3,
+        current_epoch_id: eid3,
+        current_kek: k3,
+        current_keyring: None,
+        log_epochs: epochs,
+        parent_keks_by_epoch_id: parents,
+    };
+    assert!(format!("{input:?}").contains("[REDACTED]"));
+    recover_container_kek_epochs(&PureRustBulkCrypto, &input)
+}
+
+fn recover_dek_ep2(
+    d2: &[u8; 32],
+    c2: &str,
+    epochs: &[crate::sync::proj::projections_logs_parse::DocumentDekLogEpochWire],
+    ctr_keks: &StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<crate::sync::projections::RecoveredDocumentDeks, SyncError> {
+    let input = DocumentDekRecoveryInput {
+        document_id: DocumentId::new("doc-1"),
+        current_epoch: 2,
+        current_dek: d2,
+        current_commitment: c2,
+        current_keyring: None,
+        log_epochs: epochs,
+        container_keks_by_epoch_id: ctr_keks,
+    };
+    assert!(format!("{input:?}").contains("[REDACTED]"));
+    recover_document_dek_epochs(&PureRustBulkCrypto, &input)
+}
+
 #[test]
 fn current_epoch_log_mismatch_refuses_kek_and_dek_recovery() {
-    let crypto = PureRustBulkCrypto;
     let k3 = [0x33_u8; 32];
     let eid3 = compute_container_kek_material_id("ctr-kat-1", 3, &k3).unwrap();
     let d2 = [0x52_u8; 32];
     let c2 = derive_document_content_key_commitment("doc-1", 2, &d2).unwrap();
 
-    let bad_cur_kek_log = vec![json!({
+    let bad_cur_kek_log = parse_container_kek_log_epochs(&[json!({
         "containerKeyEpoch": 3,
         "containerKeyEpochId": "f".repeat(64),
-    })];
+    })])
+    .unwrap();
     assert!(matches!(
-        recover_container_kek_epochs(
-            &crypto,
-            "ctr-kat-1",
-            3,
-            &eid3,
-            &k3,
-            None,
-            &bad_cur_kek_log,
-            &tearleads_core::canonical::StringMap::new(),
-        ),
+        recover_kek_ep3(&eid3, &k3, &bad_cur_kek_log, &StringMap::new()),
         Err(SyncError::Crypto(_))
     ));
-    let bad_doc_log = vec![json!({
+    let bad_doc_log = parse_document_dek_log_epochs(&[json!({
         "contentKeyEpoch": 2,
         "contentKeyCommitment": "f".repeat(64),
-    })];
+    })])
+    .unwrap();
     assert!(matches!(
-        recover_document_dek_epochs(
-            &crypto,
-            "doc-1",
-            2,
-            &d2,
-            &c2,
-            None,
-            &bad_doc_log,
-            &StringMap::new(),
-        ),
+        recover_dek_ep2(&d2, &c2, &bad_doc_log, &StringMap::new()),
         Err(SyncError::Crypto(_))
     ));
 }

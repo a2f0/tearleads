@@ -394,46 +394,6 @@ pub struct DecodedDocumentProjectionBatch {
     pub used_citations: UsedHeldCitations,
 }
 
-pub(in crate::sync) fn parse_batch_failure(
-    val: &Value,
-    label: &str,
-) -> Result<ProjectionBatchFailure, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure must be an object")))?;
-    let status_u64 = obj
-        .get("status")
-        .and_then(Value::as_u64)
-        .filter(|s| matches!(s, 403 | 404 | 409))
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure has invalid status")))?;
-    let status = u16::try_from(status_u64)
-        .map_err(|_| SyncError::Protocol(format!("{label} failure status overflow")))?;
-    let error = obj
-        .get("error")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure missing error")))?
-        .to_owned();
-    let code = obj.get("code").and_then(Value::as_str).map(str::to_owned);
-    Ok(ProjectionBatchFailure {
-        status,
-        code,
-        error,
-    })
-}
-
-#[inline(never)]
-pub(in crate::sync) fn req_non_empty_str<'a>(
-    val: &'a Value,
-    field: &str,
-    label: &str,
-) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
-}
-
 pub(in crate::sync) fn expected_id_set(
     ids: &[String],
     label: &str,

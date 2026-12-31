@@ -25,9 +25,13 @@ use crate::sync::documents::document_stale_heal_support::{
     collect_document_container_keks, req_field,
 };
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
+use crate::sync::ids::DocumentId;
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
-use crate::sync::projections::recover_document_dek_epochs;
+use crate::sync::projections::{
+    DocumentDekRecoveryInput, parse_document_dek_log_epochs, parse_optional_document_dek_keyring,
+    recover_document_dek_epochs,
+};
 use crate::sync::runner::executor_authz::build_document_write_authorizations_for_updates;
 use crate::sync::runner::executor_doc_adopt_move::folder_shown_after_read;
 use crate::sync::runner::executor_doc_pull::draw_new_row_salt;
@@ -241,15 +245,19 @@ pub(in crate::sync) fn finalize_dek_log_recovery<P: StepPorts>(
     let current_dek = current_dek
         .as_ref()
         .ok_or_else(|| SyncError::crypto("missing current document DEK"))?;
+    let keyring = parse_optional_document_dek_keyring(bundle.get("sealedKeyring"));
+    let parsed_epochs = parse_document_dek_log_epochs(log_epochs)?;
     let recovered = recover_document_dek_epochs(
         deps.crypto,
-        document_id,
-        current_epoch,
-        current_dek,
-        &current_comm,
-        bundle.get("sealedKeyring"),
-        log_epochs,
-        deps.exec.known_container_keks(),
+        &DocumentDekRecoveryInput {
+            document_id: DocumentId::new(document_id),
+            current_epoch,
+            current_dek,
+            current_commitment: &current_comm,
+            current_keyring: keyring.as_ref(),
+            log_epochs: &parsed_epochs,
+            container_keks_by_epoch_id: deps.exec.known_container_keks(),
+        },
     )
     .map_err(|dek_err| match kek_log_err {
         Some(kek_err) => SyncError::Crypto(format!(
