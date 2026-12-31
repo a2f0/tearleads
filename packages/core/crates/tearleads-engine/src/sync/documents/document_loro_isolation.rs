@@ -11,8 +11,8 @@ use tearleads_client::repos::document_runtime::{
 use tearleads_client::repos::verdicts::{LoroRuntimeAttemptInput, record_loro_runtime_attempt};
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_client::subsystems::loro::{
-    LoroIsolation, LoroWindowKind as JudgeWindowKind, OrphanVerdict, judge_orphan_window,
-    transition_loro_isolation,
+    LoroIsolation, LoroWindowKind as JudgeWindowKind, OrphanClaimContext, OrphanVerdict,
+    OrphanWindow, judge_orphan_window, transition_loro_isolation,
 };
 
 use crate::sync::SyncError;
@@ -185,15 +185,19 @@ pub(in crate::sync) fn claim_foreign_loro_windows_with_policy<S: StoragePort + ?
         for win in foreign {
             let update_ids = parse_update_id_list(&win.update_ids);
             let verdict = judge_orphan_window(
-                win.counts && allow_count,
-                &win.document_id,
-                &win.judge,
-                to_judge_kind(win.kind),
-                &update_ids,
-                input.document_id,
-                false,
-                false,
-                input.judge,
+                &OrphanWindow {
+                    counts: win.counts && allow_count,
+                    document_id: &win.document_id,
+                    judge: &win.judge,
+                    kind: to_judge_kind(win.kind),
+                    update_ids: &update_ids,
+                },
+                &OrphanClaimContext {
+                    document_id: input.document_id,
+                    ended_failed: false,
+                    ended_hidden: false,
+                    judge: input.judge,
+                },
             );
             match verdict {
                 OrphanVerdict::Count { update_id } => {

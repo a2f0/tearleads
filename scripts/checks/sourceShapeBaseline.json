@@ -231,12 +231,6 @@
     "packages/core/crates/tearleads-cli/src/sync_transfer_folders.rs": {
       "rustTooManyArguments": 2
     },
-    "packages/core/crates/tearleads-client/src/repos/history.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-client/src/subsystems/loro.rs": {
-      "rustTooManyArguments": 1
-    },
     "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
       "rustTooManyArguments": 1
     },
@@ -505,18 +499,6 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-native/src/engine_abi.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-native/src/sync/cold_start_pump.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-native/src/sync/http.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-native/src/sync/http_deliver.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-native/src/sync/worker.rs": {
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth.rs": {
@@ -583,39 +565,6 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/sync/sync_step_setup.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/app_authz_parity_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device_crypto.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device_executor.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/device_rebase.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_containers.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_doc_create.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_docs.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-sim/src/server_mutations_proj.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-sim/src/server_org_read_model.rs": {
       "rustTooManyArguments": 1
     }
   }

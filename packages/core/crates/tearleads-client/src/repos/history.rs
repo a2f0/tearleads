@@ -11,8 +11,8 @@ pub use super::history_queries::{
 };
 use super::history_types::encode_update_state;
 pub use super::history_types::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
-    SettledTailOrigin,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, MergedHistoryUpdate,
+    PartialVersionRange, SettledTailOrigin,
 };
 use super::typed_places::{keep_typed_places, preserve_typed_places};
 use super::{
@@ -330,19 +330,17 @@ pub fn rekey_queued_history_update<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] or [`RepoError::Storage`].
-#[allow(clippy::too_many_arguments)]
 pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
     member_update_ids: &[String],
-    new_update_id: &str,
-    merged_update_data: &str,
-    partial_start_vv: &str,
-    partial_end_vv: &str,
-    rekey_count: i64,
+    merged: &MergedHistoryUpdate<'_>,
 ) -> Result<bool, RepoError> {
-    if member_update_ids.len() < 2 || new_update_id.is_empty() || merged_update_data.is_empty() {
+    if member_update_ids.len() < 2
+        || merged.new_update_id.is_empty()
+        || merged.merged_update_data.is_empty()
+    {
         return Err(RepoError::invalid_input(
             "replace_queued_history_updates requires >= 2 members and non-empty payload",
         ));
@@ -395,11 +393,11 @@ pub fn replace_queued_history_updates<S: StoragePort + ?Sized>(
                 SqlValue::Text(app_kind.to_owned()),
                 SqlValue::Text(local_id.to_owned()),
                 SqlValue::Text(first_id.clone()),
-                SqlValue::Text(new_update_id.to_owned()),
-                SqlValue::Text(merged_update_data.to_owned()),
-                SqlValue::Text(partial_start_vv.to_owned()),
-                SqlValue::Text(partial_end_vv.to_owned()),
-                SqlValue::Integer(rekey_count),
+                SqlValue::Text(merged.new_update_id.to_owned()),
+                SqlValue::Text(merged.merged_update_data.to_owned()),
+                SqlValue::Text(merged.partial_start_vv.to_owned()),
+                SqlValue::Text(merged.partial_end_vv.to_owned()),
+                SqlValue::Integer(merged.rekey_count),
             ],
         )?;
         if updated.rows_affected != 1 {

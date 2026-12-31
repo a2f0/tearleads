@@ -11,7 +11,10 @@ use super::events::{EpochEventSink, HttpMetricOutcome, NativePushEvent};
 use super::http::emit_cancelled_metric;
 use super::proto::{extract_server_timing, organizations_refused_for_payment};
 use super::runtime::{CompletedHttp, DriverShared};
-use super::worker::{CallbackDispatch, dispatch_engine_callback_checked, is_generation_current};
+use super::worker::{
+    CallbackDispatch, DriverCallbackContext, dispatch_engine_callback_checked,
+    is_generation_current,
+};
 use crate::engine_entry::NativeEngineEntry;
 
 fn release_in_flight_http(
@@ -25,6 +28,13 @@ fn release_in_flight_http(
     {
         g.in_flight_http.remove(&request_id);
     }
+}
+
+struct HttpDeliveryMeta {
+    request_id: u64,
+    method: HttpMethod,
+    method_label: &'static str,
+    url: String,
 }
 
 pub(crate) fn handle_completed_http(
@@ -51,46 +61,28 @@ pub(crate) fn handle_completed_http(
         emit_cancelled_metric(events, request_id, method_label, url);
         return;
     }
+    let ctx = DriverCallbackContext {
+        entry,
+        shared,
+        wake,
+        events,
+        expected_generation: generation,
+    };
+    let meta = HttpDeliveryMeta {
+        request_id,
+        method,
+        method_label,
+        url,
+    };
     match result {
-        Ok(resp) => deliver_http_ok(
-            entry,
-            shared,
-            wake,
-            events,
-            generation,
-            request_id,
-            method,
-            method_label,
-            &url,
-            &cancel,
-            resp,
-        ),
-        Err(err) => deliver_http_err(
-            entry,
-            shared,
-            wake,
-            events,
-            generation,
-            request_id,
-            method_label,
-            url,
-            &cancel,
-            &err,
-        ),
+        Ok(resp) => deliver_http_ok(&ctx, meta, &cancel, resp),
+        Err(err) => deliver_http_err(&ctx, meta, &cancel, &err),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn deliver_http_ok(
-    entry: &Arc<NativeEngineEntry>,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    generation: u64,
-    request_id: u64,
-    method: HttpMethod,
-    method_label: &'static str,
-    url: &str,
+    ctx: &DriverCallbackContext<'_>,
+    meta: HttpDeliveryMeta,
     cancel: &Arc<AtomicBool>,
     resp: HttpResponse,
 ) {
@@ -101,9 +93,10 @@ fn deliver_http_ok(
     } else {
         HttpMetricOutcome::Failed
     };
-    let payment_orgs = organizations_refused_for_payment(method, url, status_code, &resp.body);
+    let payment_orgs =
+        organizations_refused_for_payment(meta.method, &meta.url, status_code, &resp.body);
     let deliver_req = pb::SyncDeliverHttpResponseRequest {
-        request_id,
+        request_id: meta.request_id,
         status: u32::from(status_code),
         headers: resp
             .headers
@@ -116,26 +109,22 @@ fn deliver_http_ok(
         body: resp.body,
     };
     let delivered = dispatch_engine_callback_checked(
-        entry,
-        shared,
-        wake,
-        events,
-        generation,
+        ctx,
         Some(cancel.as_ref()),
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpResponse",
         &deliver_req,
     );
-    release_in_flight_http(shared, request_id, cancel);
+    release_in_flight_http(ctx.shared, meta.request_id, cancel);
     match delivered {
         CallbackDispatch::Skipped => {
-            emit_cancelled_metric(events, request_id, method_label, url.to_owned());
+            emit_cancelled_metric(ctx.events, meta.request_id, meta.method_label, meta.url);
             return;
         }
         CallbackDispatch::RpcError => {
-            events.push(NativePushEvent::HttpMetricFinish {
-                request_id,
-                method: method_label.to_owned(),
-                url: url.to_owned(),
+            ctx.events.push(NativePushEvent::HttpMetricFinish {
+                request_id: meta.request_id,
+                method: meta.method_label.to_owned(),
+                url: meta.url,
                 outcome: HttpMetricOutcome::Failed,
                 status: Some(status_code),
                 server_timing,
@@ -145,63 +134,54 @@ fn deliver_http_ok(
         CallbackDispatch::Delivered(_) => {}
     }
     if (200..400).contains(&status_code) {
-        entry.http_completed_count.fetch_add(1, Ordering::AcqRel);
+        ctx.entry
+            .http_completed_count
+            .fetch_add(1, Ordering::AcqRel);
     }
-    events.push(NativePushEvent::HttpMetricFinish {
-        request_id,
-        method: method_label.to_owned(),
-        url: url.to_owned(),
+    ctx.events.push(NativePushEvent::HttpMetricFinish {
+        request_id: meta.request_id,
+        method: meta.method_label.to_owned(),
+        url: meta.url,
         outcome,
         status: Some(status_code),
         server_timing,
     });
-    if is_generation_current(shared, generation) {
+    if is_generation_current(ctx.shared, ctx.expected_generation) {
         for org_id in payment_orgs {
-            events.push(NativePushEvent::PaymentRequired {
+            ctx.events.push(NativePushEvent::PaymentRequired {
                 organization_id: org_id,
             });
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn deliver_http_err(
-    entry: &Arc<NativeEngineEntry>,
-    shared: &Arc<Mutex<DriverShared>>,
-    wake: &Arc<Condvar>,
-    events: &EpochEventSink,
-    generation: u64,
-    request_id: u64,
-    method_label: &'static str,
-    url: String,
+    ctx: &DriverCallbackContext<'_>,
+    meta: HttpDeliveryMeta,
     cancel: &Arc<AtomicBool>,
     err: &PortError,
 ) {
     let response_rejected = matches!(err, PortError::Io(_));
     let deliver_req = pb::SyncDeliverHttpErrorRequest {
-        request_id,
+        request_id: meta.request_id,
         message: err.to_string(),
         response_rejected,
     };
     let delivered = dispatch_engine_callback_checked(
-        entry,
-        shared,
-        wake,
-        events,
-        generation,
+        ctx,
         Some(cancel.as_ref()),
         "tearleads.engine.v1.EngineSyncService/SyncDeliverHttpError",
         &deliver_req,
     );
-    release_in_flight_http(shared, request_id, cancel);
+    release_in_flight_http(ctx.shared, meta.request_id, cancel);
     if matches!(delivered, CallbackDispatch::Skipped) {
-        emit_cancelled_metric(events, request_id, method_label, url);
+        emit_cancelled_metric(ctx.events, meta.request_id, meta.method_label, meta.url);
         return;
     }
-    events.push(NativePushEvent::HttpMetricFinish {
-        request_id,
-        method: method_label.to_owned(),
-        url,
+    ctx.events.push(NativePushEvent::HttpMetricFinish {
+        request_id: meta.request_id,
+        method: meta.method_label.to_owned(),
+        url: meta.url,
         outcome: HttpMetricOutcome::Failed,
         status: None,
         server_timing: None,
