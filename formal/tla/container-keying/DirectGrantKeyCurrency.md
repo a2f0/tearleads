@@ -12,7 +12,7 @@ administrator's device or something else replaces it. Until then the removed
 device can open the keys of documents that are written there afterwards, if it
 gets hold of the ciphertext. The API ends its sessions, so that takes a server
 that gives the data away. The scenario
-[`deviceRemovalDirectShare`](../../../packages/bob-and-alice/src/scenarios/deviceRemovalDirectShare.test.ts)
+[`deviceRemovalDirectShare`](../../../packages/bob-and-alice/src/scenarios/devices/deviceRemovalDirectShare.test.ts)
 shows with real keys that this ends.
 
 The model has a folder `top`, shared directly with the user, and a folder `leaf`

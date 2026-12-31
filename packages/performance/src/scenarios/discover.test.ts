@@ -11,23 +11,32 @@ afterEach(async () => {
   }
 });
 
-test("discovers scenario test files in lexical order and skips helpers", async () => {
+test("discovers scenario test files recursively in lexical order and skips helpers", async () => {
   const root = await mkdtemp(resolve(tmpdir(), "scenarios-discover-"));
   directories.push(root);
   const dir = resolve(root, "src/scenarios");
-  await mkdir(dir, { recursive: true });
+  const orgDir = resolve(dir, "organizations");
+  await mkdir(orgDir, { recursive: true });
   await writeFile(resolve(dir, "rotationHistory.test.ts"), "");
   await writeFile(resolve(dir, "baselineGroup.testUtils.ts"), "");
-  await writeFile(resolve(dir, "adminsGroupRevoke.test.ts"), "");
+  await writeFile(resolve(orgDir, "adminsGroupRevoke.test.ts"), "");
+  await writeFile(resolve(orgDir, "organizationHelper.testUtils.ts"), "");
 
-  expect(await discoverScenarios(root)).toEqual([
+  const scenarios = await discoverScenarios(root);
+  expect(scenarios).toEqual([
     {
       name: "adminsGroupRevoke",
-      file: "src/scenarios/adminsGroupRevoke.test.ts",
+      file: "src/scenarios/organizations/adminsGroupRevoke.test.ts",
     },
     {
       name: "rotationHistory",
       file: "src/scenarios/rotationHistory.test.ts",
+    },
+  ]);
+  expect(selectScenarios(scenarios, ["adminsGroupRevoke"])).toEqual([
+    {
+      name: "adminsGroupRevoke",
+      file: "src/scenarios/organizations/adminsGroupRevoke.test.ts",
     },
   ]);
 });

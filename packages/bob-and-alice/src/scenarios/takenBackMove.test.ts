@@ -11,7 +11,7 @@ import { heldSummary, World } from "../harness/world";
 import {
   committedLinks,
   queueDocumentMove,
-} from "./createRetryAfterPeerChange.testUtils";
+} from "./creates/createRetryAfterPeerChange.testUtils";
 
 let world: World | null = null;
 afterEach(() => {

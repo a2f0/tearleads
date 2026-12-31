@@ -69,10 +69,10 @@ nothing. So the listing stays staged and becomes due when the record takes its
 id.
 
 The scenarios are in
-[`createRetryAfterPeerChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterPeerChange.test.ts),
-[`createRetryAfterFolderChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryAfterFolderChange.test.ts),
+[`createRetryAfterPeerChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/creates/createRetryAfterPeerChange.test.ts),
+[`createRetryAfterFolderChange.test.ts`](../../../packages/bob-and-alice/src/scenarios/creates/createRetryAfterFolderChange.test.ts),
 and
-[`createRetryForeignCollision.test.ts`](../../../packages/bob-and-alice/src/scenarios/createRetryForeignCollision.test.ts);
+[`createRetryForeignCollision.test.ts`](../../../packages/bob-and-alice/src/scenarios/creates/createRetryForeignCollision.test.ts);
 the birth-manifest check and post-adoption move queueing live in
 [`adopt_decisions.rs`](../../../packages/core/crates/tearleads-engine/src/sync/documents/adopt_decisions.rs),
 [`executor_doc_adopt.rs`](../../../packages/core/crates/tearleads-engine/src/sync/runner/executor_doc_adopt.rs),

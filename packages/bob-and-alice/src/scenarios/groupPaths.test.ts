@@ -7,7 +7,7 @@ import { type User, World } from "../harness/world";
 import {
   createTrash,
   moveDocument,
-} from "./createRetryAfterPeerChange.testUtils";
+} from "./creates/createRetryAfterPeerChange.testUtils";
 
 let world: World | null = null;
 afterEach(() => {
