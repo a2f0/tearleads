@@ -33,6 +33,9 @@ use crate::sync::mutations::projection_verify::parse::doc_parse::{
 use crate::sync::mutations::projection_verify_doc_changes::verify_purge_history;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::transport::http::SyncHttpClient;
+use crate::sync::trust::device_chain_warmup::{
+    ProjectionSignerWarmup, warm_pinned_users_device_signers_for_org,
+};
 use crate::sync::{SyncError, WriterKeyMap};
 
 /// A purge proof and what has to be shown about it.
@@ -201,17 +204,11 @@ impl PurgeClaim {
     }
 }
 
-/// Fetches the proof that a document was deleted, and commits it if it follows from
-/// what this device has verified. For a caller who has loaded the people and the
-/// groups, and read the document's folder just now: `ctx.folder` is its projection.
-///
-/// # Errors
-/// As [`PurgeClaim::commit`], or [`SyncError`] if the request fails.
-pub(crate) fn fetch_and_commit_claim<S, H, K>(
+fn read_and_prepare_claim<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     ctx: &FetchPurgeClaimContext<'_>,
-) -> Result<CommittedDocumentPurge, SyncError>
+) -> Result<PurgeClaim, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -233,8 +230,17 @@ where
             Some(later),
         )?);
     }
+    Ok(claim)
+}
+
+fn commit_prepared_claim<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    claim: PurgeClaim,
+    ctx: &FetchPurgeClaimContext<'_>,
+    signers: &WriterKeyMap,
+) -> Result<CommittedDocumentPurge, SyncError> {
     let commit_ctx = PurgeClaimCommitContext {
-        signers: ctx.signers,
+        signers,
         groups: ctx.groups,
         document_id: ctx.document_id,
         app_kind: ctx.app_kind,
@@ -244,6 +250,65 @@ where
     claim
         .commit(storage, &commit_ctx, None)
         .map_err(refused_as_contradiction)
+}
+
+/// Fetches the proof that a document was deleted, and commits it if it follows from
+/// what this device has verified. For a caller who has loaded the people and the
+/// groups, and read the document's folder just now: `ctx.folder` is its projection.
+///
+/// # Errors
+/// As [`PurgeClaim::commit`], or [`SyncError`] if the request fails.
+pub(crate) fn fetch_and_commit_claim<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    ctx: &FetchPurgeClaimContext<'_>,
+) -> Result<CommittedDocumentPurge, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let claim = read_and_prepare_claim(storage, client, ctx)?;
+    commit_prepared_claim(storage, claim, ctx, ctx.signers)
+}
+
+/// Like [`fetch_and_commit_claim`], lazily warming missing pinned-user device
+/// signers named by the purge proof or its history into `warmed_slot` before
+/// committing (failing closed for unpinned or forged signers).
+///
+/// # Errors
+/// As [`fetch_and_commit_claim`], or device-chain sync errors for pinned users.
+pub(crate) fn fetch_and_commit_claim_warming<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    ctx: &FetchPurgeClaimContext<'_>,
+    warmed_slot: &mut Option<WriterKeyMap>,
+) -> Result<CommittedDocumentPurge, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let claim = read_and_prepare_claim(storage, client, ctx)?;
+    let current = warmed_slot.as_ref().unwrap_or(ctx.signers);
+    let missing = claim.missing_signers(current);
+    if !missing.is_empty() {
+        let signers = warmed_slot.get_or_insert_with(|| ctx.signers.clone());
+        warm_pinned_users_device_signers_for_org(
+            storage,
+            client,
+            ProjectionSignerWarmup {
+                organization_id: Some(ctx.organization_id.as_str()),
+                only: None,
+                now_iso: ctx.now_iso,
+            },
+            missing.into_iter().collect(),
+            signers,
+            None,
+        )?;
+    }
+    let effective_signers = warmed_slot.as_ref().unwrap_or(ctx.signers);
+    commit_prepared_claim(storage, claim, ctx, effective_signers)
 }
 
 pub(in crate::sync) fn find_purge_signer_pk<'a>(

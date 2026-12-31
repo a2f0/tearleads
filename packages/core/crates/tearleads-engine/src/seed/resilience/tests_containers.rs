@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpRequest, HttpResponse};
-use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::container_roles::save_container_role_claim;
+use tearleads_client::repos::containers::{get_container, upsert_container};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_core::canonical::StringMap;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
@@ -71,7 +72,9 @@ struct SlotAdoptionServer {
     doc_projections: RefCell<BTreeMap<String, Value>>,
     fail_create_stale_once: RefCell<bool>,
     create_calls: RefCell<usize>,
+    last_create_parent_hash: RefCell<Option<String>>,
     return_spoofed_lane: RefCell<bool>,
+    lane_failure_status: RefCell<Option<u16>>,
 }
 
 impl SlotAdoptionServer {
@@ -123,7 +126,9 @@ impl SlotAdoptionServer {
             doc_projections,
             fail_create_stale_once: RefCell::new(true),
             create_calls: RefCell::new(0),
+            last_create_parent_hash: RefCell::new(None),
             return_spoofed_lane: RefCell::new(false),
+            lane_failure_status: RefCell::new(None),
         }
     }
 
@@ -163,6 +168,21 @@ impl SlotAdoptionServer {
     fn handle_parent_lane_query(&self, req: &HttpRequest) -> HttpResponse {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
         let lane_id = body["lanes"][0]["laneId"].as_str().unwrap();
+        if let Some(status) = *self.lane_failure_status.borrow() {
+            return status_resp(
+                200,
+                &json!({
+                    "results": [{
+                        "laneId": lane_id,
+                        "failure": {
+                            "status": status,
+                            "code": "container_access_denied",
+                            "error": "lane forbidden",
+                        }
+                    }]
+                }),
+            );
+        }
         let listed_id = if *self.return_spoofed_lane.borrow() {
             "ctr-spoofed"
         } else {
@@ -198,6 +218,10 @@ impl SlotAdoptionServer {
     fn handle_container_create(&self, req: &HttpRequest) -> HttpResponse {
         *self.create_calls.borrow_mut() += 1;
         let body: Value = serde_json::from_slice(&req.body).unwrap();
+        *self.last_create_parent_hash.borrow_mut() = body
+            .pointer("/container/body/parentManifestHash")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         if body.get("systemSlot").and_then(Value::as_str) == Some(self.active_slot.as_str()) {
             return status_resp(
                 409,
@@ -269,14 +293,51 @@ fn root_manifest_hash(proj: &Value) -> &str {
     proj["path"][0]["manifestHash"].as_str().unwrap()
 }
 
+impl SlotAdoptionServer {
+    fn open_root_db(
+        &self,
+        prefix: &str,
+        seed: u8,
+        pin: bool,
+    ) -> (TempTestDir, tearleads_sqlite::NativeSqliteConnection) {
+        let dir = TempTestDir::new(prefix);
+        let mut db = open_chacha_db(&dir, "test.db", seed);
+        if pin {
+            pin_fixture_root_identity(&mut db, &self.fx);
+        }
+        seed_container(&mut db, "ctr-root", "org-1", None, true);
+        (dir, db)
+    }
+
+    fn seed_input<'a>(
+        &'a self,
+        root_projection: Value,
+        container_projections: BTreeMap<String, Value>,
+        mutation_ctx: crate::sync::mutations::ContainerMutationContext<'a>,
+        known_keks: StringMap<zeroize::Zeroizing<[u8; 32]>>,
+    ) -> SeedContinuityOnlineInput<'a> {
+        SeedContinuityOnlineInput {
+            organization_id: "org-1",
+            signing_private_key: &self.root_dsa_sk,
+            epoch1_user_encryption_secret_key: &self.ep1_sk,
+            root_id: "ctr-root",
+            root_projection,
+            container_projections,
+            mutation_ctx,
+            known_keks,
+            existing_grants: Vec::new(),
+            reference_date: None,
+            owner_self_contact_local_id: None,
+            owner_encapsulation_public_key_b64: None,
+        }
+    }
+}
+
 #[test]
 fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spoofed_slot() {
     let mut rng = TestRng(61);
     let srv = SlotAdoptionServer::new(&mut rng);
-    let dir = TempTestDir::new("seed-resilience-container-409");
-    let mut db = open_chacha_db(&dir, "ctr409.db", 12);
-    pin_fixture_root_identity(&mut db, &srv.fx);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
+    let (_dir, mut db) = srv.open_root_db("seed-resilience-container-409", 12, true);
 
     let parts = TestCtxParts::new(&srv.dev2, WriterKeyMap::new());
     let ctx = parts.ctx(&srv.dev2);
@@ -323,21 +384,14 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
         assert_eq!(root_manifest_hash(&parent_proj), advanced_root_hash);
     }
 
-    // B. `systemSlotTaken: true` adopts Device-2-created Contacts container and confirms it.
-    let mut input = SeedContinuityOnlineInput {
-        organization_id: "org-1",
-        signing_private_key: &srv.root_dsa_sk,
-        epoch1_user_encryption_secret_key: &srv.ep1_sk,
-        root_id: "ctr-root",
-        root_projection: parent_proj,
-        container_projections: BTreeMap::new(),
-        mutation_ctx: ctx,
+    // B. `systemSlotTaken: true` uses newer `container_projections[root_id]` over stale
+    // `root_projection`, adopts Device-2-created Contacts container, and confirms it.
+    let mut input = srv.seed_input(
+        srv.root_plan.writer_projection.clone(),
+        BTreeMap::from([("ctr-root".to_owned(), parent_proj)]),
+        ctx,
         known_keks,
-        existing_grants: Vec::new(),
-        reference_date: None,
-        owner_self_contact_local_id: None,
-        owner_encapsulation_public_key_b64: None,
-    };
+    );
     let resolved_id = ensure_contacts_container_online(
         &mut db,
         &mut client,
@@ -348,6 +402,10 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
     )
     .unwrap();
     assert_eq!(resolved_id, ADOPTED_CONTACTS_ID);
+    assert_eq!(
+        srv.last_create_parent_hash.borrow().as_deref(),
+        Some(root_manifest_hash(&srv.advanced_root_proj))
+    );
     let saved = get_container(&mut db, ADOPTED_CONTACTS_ID)
         .unwrap()
         .unwrap();
@@ -355,10 +413,7 @@ fn named_container_retries_stale_409_adopts_verified_system_slot_and_rejects_spo
     assert_eq!(saved.display_name.as_deref(), Some(CONTACTS_CONTAINER_NAME));
 
     // C. Security negative control: server lies about `systemSlot` in parent-lane listing.
-    let dir_spoof = TempTestDir::new("seed-resilience-slot-spoof");
-    let mut db_spoof = open_chacha_db(&dir_spoof, "spoof.db", 13);
-    pin_fixture_root_identity(&mut db_spoof, &srv.fx);
-    seed_container(&mut db_spoof, "ctr-root", "org-1", None, true);
+    let (_dir_spoof, mut db_spoof) = srv.open_root_db("seed-resilience-slot-spoof", 13, true);
     *srv.return_spoofed_lane.borrow_mut() = true;
     let spoof_err = adopt_taken_system_slot(
         &mut db_spoof,
@@ -617,6 +672,7 @@ fn create_seeded_document_repairs_stale_folder_kek_before_post_and_after_ancesto
         },
         &ctx,
         &mut known_keks,
+        &mut None,
     )
     .unwrap();
     assert!(matches!(out1, SeededDocCreateOutcome::Created { .. }));
@@ -638,6 +694,7 @@ fn create_seeded_document_repairs_stale_folder_kek_before_post_and_after_ancesto
         },
         &ctx,
         &mut known_keks,
+        &mut None,
     )
     .unwrap();
     assert!(matches!(out2, SeededDocCreateOutcome::Created { .. }));
@@ -652,4 +709,73 @@ fn create_seeded_document_repairs_stale_folder_kek_before_post_and_after_ancesto
             "https://api.tearleads.test/containers/ctr-sub-2/rekey",
         ]
     );
+}
+
+#[test]
+fn adopt_system_slot_propagates_lane_failure_and_prefers_confirmed() {
+    let mut rng = TestRng(91);
+    let srv = SlotAdoptionServer::new(&mut rng);
+    let parts = TestCtxParts::new(&srv.dev2, WriterKeyMap::new());
+    let ctx = parts.ctx(&srv.dev2);
+    let clock = FixedClock(100_000);
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| srv.handle_http(req));
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut held = HeldProjectionCitations::default();
+
+    // 1. Parent-lane failure surfaces HTTP status + code instead of "no matching container".
+    let (_dir_fail, mut db_fail) = srv.open_root_db("seed-slot-lane-fail", 31, false);
+    *srv.lane_failure_status.borrow_mut() = Some(403);
+    let err = adopt_taken_system_slot(
+        &mut db_fail,
+        &mut client,
+        &mut held,
+        "ctr-root",
+        &srv.active_slot,
+        &ctx,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            SeedError::Sync(crate::sync::SyncError::HttpStatus(ref h))
+                if h.status == 403 && h.code.as_deref() == Some("container_access_denied")
+        ),
+        "expected HTTP 403 container_access_denied, got {err:?}"
+    );
+    *srv.lane_failure_status.borrow_mut() = None;
+
+    // 2. Confirmed `system_slot` takes priority over an earlier-sorting unverified role claim.
+    let (_dir_prio, mut db_prio) = srv.open_root_db("seed-slot-confirmed-prio", 32, true);
+    seed_container(
+        &mut db_prio,
+        "ctr-aaa-spoof",
+        "org-1",
+        Some("ctr-root"),
+        false,
+    );
+    save_container_role_claim(&mut db_prio, "ctr-aaa-spoof", Some(&srv.active_slot)).unwrap();
+    seed_container(
+        &mut db_prio,
+        ADOPTED_CONTACTS_ID,
+        "org-1",
+        Some("ctr-root"),
+        false,
+    );
+    let mut confirmed = get_container(&mut db_prio, ADOPTED_CONTACTS_ID)
+        .unwrap()
+        .unwrap();
+    confirmed.system_slot = Some(srv.active_slot.clone());
+    upsert_container(&mut db_prio, &confirmed).unwrap();
+    *srv.return_spoofed_lane.borrow_mut() = true;
+    let adopted = adopt_taken_system_slot(
+        &mut db_prio,
+        &mut client,
+        &mut held,
+        "ctr-root",
+        &srv.active_slot,
+        &ctx,
+    )
+    .unwrap();
+    assert_eq!(adopted.0, ADOPTED_CONTACTS_ID);
+    *srv.return_spoofed_lane.borrow_mut() = false;
 }

@@ -19,12 +19,11 @@ use crate::sync::attachments::{
     stale_access_exhausted, upload_and_bind_document_attachment,
 };
 use crate::sync::http::SyncHttpClient;
-use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::documents::PreparedAttachment;
 use super::held_containers::current_container_projection;
-use super::runner_online::{OnlineDocExec, SeedContinuityOnlineInput};
+use super::runner_online::OnlineDocExec;
 use super::runner_online_attachments_reconcile::{
     BindAttemptState, advance_bind_state_after_refusal, bind_exhausted_err,
     build_attachment_access_material, build_initial_bind_state, cleanup_pending,
@@ -143,13 +142,10 @@ where
     K: ClockPort + ?Sized,
 {
     let (container_projection, access) = current_container_access(
-        exec.lane.storage,
-        exec.lane.client,
-        exec.lane.held_citations,
+        exec,
         target.document_id,
         target.document_manifest_hash,
         target.container_id,
-        exec.input,
     )?;
     let storage_key = format!("pending-{}-{}", target.local_id, att.intent.slot_id);
     exec.blob_store.write_blob(&storage_key, &att.bytes)?;
@@ -201,30 +197,31 @@ where
     }
 }
 
-fn current_container_access<S, H, K>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    held_citations: &mut HeldProjectionCitations,
+fn current_container_access<S, B, H, C, R, K>(
+    exec: &mut OnlineDocExec<'_, '_, '_, S, B, H, C, R, K>,
     document_id: &str,
     document_manifest_hash: &str,
     container_id: &str,
-    input: &mut SeedContinuityOnlineInput<'_>,
 ) -> Result<(Value, AttachmentAccessMaterial), SeedError>
 where
     S: StoragePort + ?Sized,
+    B: BlobStorePort + ?Sized,
     H: HttpPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     let projection = current_container_projection(
-        storage,
-        sync_client,
-        held_citations,
-        &mut input.container_projections,
+        exec.lane.storage,
+        exec.lane.client,
+        exec.lane.held_citations,
+        &mut exec.input.container_projections,
         container_id,
-        &input.mutation_ctx,
+        &exec.input.mutation_ctx,
+        &mut exec.warmed_signers,
     )?;
     let access = build_attachment_access_material(
-        input.organization_id,
+        exec.input.organization_id,
         document_id,
         document_manifest_hash,
         container_id,
@@ -276,13 +273,10 @@ where
                 access_refreshes += 1;
                 let _ = exec.input.container_projections.remove(target.container_id);
                 (container_projection, state.access) = current_container_access(
-                    exec.lane.storage,
-                    exec.lane.client,
-                    exec.lane.held_citations,
+                    exec,
                     target.document_id,
                     &state.doc_mh,
                     target.container_id,
-                    exec.input,
                 )?;
                 continue;
             }

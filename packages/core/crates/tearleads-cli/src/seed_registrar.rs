@@ -1,7 +1,7 @@
 //! Native [`MemberRegistrar`] plugging [`tearleads_engine::auth::register::register_user`]
 //! into `tearleads-engine`'s `seed --roster` and `seed-sync-refusals` workflows.
 
-use tearleads_client::ports::ClockPort;
+use tearleads_client::ports::{ClockPort, StringMap};
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::register::{
@@ -104,7 +104,7 @@ pub(crate) struct CliMemberRegistrar<'a, F: HttpPortFactory, I: CliIo> {
     tracer: &'a Tracer,
     io: &'a mut I,
     deferred_error: Option<CliError>,
-    registered_pins: Vec<(String, Vec<u8>, Vec<u8>)>,
+    registered_members: StringMap<RegisteredSeedMember>,
 }
 
 impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
@@ -126,7 +126,7 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
             tracer,
             io,
             deferred_error: None,
-            registered_pins: Vec::new(),
+            registered_members: StringMap::new(),
         }
     }
 
@@ -138,17 +138,12 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
         storage: &mut S,
         now_iso: &str,
     ) -> Result<(), CliError> {
-        for (uid, sign_pk, enc_pk) in &self.registered_pins {
-            let _ = crate::recovery::pin_known_root_identity(
-                storage,
-                self.api_origin,
-                uid,
-                sign_pk,
-                enc_pk,
-                now_iso,
-            )?;
-        }
-        Ok(())
+        crate::recovery::pin_registered_member_identities(
+            storage,
+            self.api_origin,
+            &self.registered_members,
+            now_iso,
+        )
     }
 
     /// Takes any preserved [`CliError`] captured during `register_member`.
@@ -173,11 +168,9 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
             }
             Err(err) => return Err(err),
         };
-        self.registered_pins.push((
-            member.user_id.clone(),
-            member.signing_public_key.clone(),
-            member.encapsulation_public_key.clone(),
-        ));
+        let _ = self
+            .registered_members
+            .insert(member.user_id.clone(), member.clone());
         Ok(member)
     }
 
