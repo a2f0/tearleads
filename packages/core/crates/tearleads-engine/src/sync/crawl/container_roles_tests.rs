@@ -17,7 +17,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
-use super::{confirm_signed_container, is_listed_role_known};
+use super::{confirm_signed_container, is_listed_role_known, parse_signed_container_state};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::crawl::{
     containers_apply::{PageApplication, ParentLanePageApplyOptions, apply_parent_lane_page},
@@ -142,7 +142,8 @@ pub(super) fn read_name(db: &mut NativeSqliteConnection, document_id: &str) {
 }
 
 fn confirm_root(db: &mut NativeSqliteConnection, slot: Option<&str>) {
-    confirm_signed_container(db, &signed_state("root", slot), NOW).unwrap();
+    let state = signed_state("root", slot);
+    confirm_signed_container(db, &parse_signed_container_state(&state).unwrap(), NOW).unwrap();
 }
 
 #[test]

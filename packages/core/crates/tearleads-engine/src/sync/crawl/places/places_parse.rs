@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use crate::sync::SyncError;
+use crate::sync::ids::ContainerId;
 use crate::sync::mutations::plan_helpers::read_projection_leaf;
 
 /// Borrowed slice for an array field on a wire JSON object, or empty when
@@ -52,6 +53,27 @@ pub(in crate::sync) struct SignedProjectionPlaces<'a> {
     pub(in crate::sync) path_ends: Vec<usize>,
     pub(in crate::sync) levels: Vec<SignedPlaceLevelSpan<'a>>,
     pub(in crate::sync) grants: Vec<SignedGrantRef<'a>>,
+}
+
+/// Parsed signed parent/destination paths for a child container create or move,
+/// binding its validated `child_id` directly to the prefixed place paths so
+/// callers cannot pass a mismatched child ID or unprefixed places.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+pub(in crate::sync) struct ChildProjectionPlaces<'a> {
+    child_id: ContainerId<'a>,
+    places: SignedProjectionPlaces<'a>,
+}
+
+impl<'a> ChildProjectionPlaces<'a> {
+    #[must_use]
+    pub(in crate::sync) const fn child_id(&self) -> ContainerId<'a> {
+        self.child_id
+    }
+
+    #[must_use]
+    pub(in crate::sync) const fn as_places(&self) -> &SignedProjectionPlaces<'a> {
+        &self.places
+    }
 }
 
 /// Parsed verified parent and non-empty path container IDs for cancelled or
@@ -150,6 +172,24 @@ pub(in crate::sync) fn parse_signed_projection_places<'a>(
     }
     push_signed_folder_path(projection, &mut places)?;
     Ok(places)
+}
+
+/// Parses and validates a parent/destination container projection for a child
+/// container create or move, guaranteeing `places.child_prefix == Some(child_id)`.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if `child_id` or any path folder ID is empty
+/// or contains `'/'`.
+#[inline(never)]
+pub(in crate::sync) fn parse_signed_child_projection_places<'a>(
+    projection: &'a Value,
+    child_id: &'a str,
+) -> Result<ChildProjectionPlaces<'a>, SyncError> {
+    let places = parse_signed_projection_places(projection, Some(child_id))?;
+    Ok(ChildProjectionPlaces {
+        child_id: ContainerId::new(child_id),
+        places,
+    })
 }
 
 /// Fail-closed parser for `merged_places::place_that_only_the_user_reads`.

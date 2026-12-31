@@ -7,7 +7,9 @@ use tearleads_client::repos::principal_policy::PrincipalPolicyBundle;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::local_root_reconcile::trace_create_manifest_bundle;
+use crate::sync::crawl::local_root_reconcile::{
+    parse_container_lineage_bundle, parse_lineage_bundle_ref_map, trace_create_manifest_bundle,
+};
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::steps::policy::step_projection_checkpoints::linked_folder_paths;
 
@@ -203,11 +205,16 @@ pub(in crate::sync) fn trace_projection_root_creators<'p>(
     }
     let (opened, closed, history) = split_projection_containers(projection.0);
     let states = verified_states(opened, closed, history)?;
+    let parsed_states = parse_lineage_bundle_ref_map(&states);
     let mut traced = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        let first =
-            trace_create_manifest_bundle(candidate.root_bundle, &states, candidate.root_id)?;
+        let first = trace_create_manifest_bundle(
+            parse_container_lineage_bundle(candidate.root_bundle),
+            &parsed_states,
+            candidate.root_id,
+        )?;
         let event = first
+            .raw()
             .get("event")
             .map_or(&Value::Null, |it| it.get("event").unwrap_or(it));
         let signer_user_id = req_field(event, "signerUserId", "container.create")?;

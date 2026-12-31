@@ -30,7 +30,7 @@ use super::workflows_move_recite::{
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::crawl::cancelled_moves::{drop_superseded_move, settle_cancelled_container_move};
 use crate::sync::crawl::places::places_parse::{
-    parse_signed_projection_places, parse_verified_parent_path_summary,
+    parse_signed_child_projection_places, parse_verified_parent_path_summary,
 };
 use crate::sync::crawl::refuted_roles::ensure_destination_role_unchanged;
 use crate::sync::crawl::reverted_moves::{
@@ -236,15 +236,10 @@ where
         }
         let already_applied = source_parent == Some(intent.target_container_id.as_str());
         if !already_applied && used_primed && attempt == 0 {
-            let places = parse_signed_projection_places(&dest_proj, Some(&intent.subject_id))
+            let places = parse_signed_child_projection_places(&dest_proj, &intent.subject_id)
                 .map_err(|e| Box::new((e, None)))?;
-            if would_wait_for_signed_child_place(
-                ports.exec,
-                ports.storage,
-                &intent.subject_id,
-                &places,
-            )
-            .map_err(|e| Box::new((e, None)))?
+            if would_wait_for_signed_child_place(ports.exec, ports.storage, &places)
+                .map_err(|e| Box::new((e, None)))?
             {
                 forget_move_projections(ports.exec, intent);
                 attempt = 1;

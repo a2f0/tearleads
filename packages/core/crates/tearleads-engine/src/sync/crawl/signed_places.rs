@@ -13,7 +13,8 @@ use tearleads_client::repos::waiting_moves::OutgoingWrites;
 use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::sync::SyncError;
 use crate::sync::crawl::places::places_parse::{
-    SignedGrantRef, SignedPlaceLevelSpan, SignedProjectionPlaces, parse_signed_projection_places,
+    ChildProjectionPlaces, SignedGrantRef, SignedPlaceLevelSpan, SignedProjectionPlaces,
+    parse_signed_child_projection_places, parse_signed_projection_places,
 };
 use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
 use crate::sync::folders::folder_key_currency::new_document::{
@@ -62,9 +63,9 @@ fn push_signed_folder_place(
     child_prefix: Option<&str>,
     levels: &[SignedPlaceLevelSpan<'_>],
     grants: &[SignedGrantRef<'_>],
-) {
+) -> Result<(), SyncError> {
     if levels.is_empty() {
-        return;
+        return Ok(());
     }
     path.clear();
     readers.clear();
@@ -81,7 +82,7 @@ fn push_signed_folder_place(
         path.push('/');
         let level_grants = grants
             .get(level.grant_start..level.grant_end)
-            .unwrap_or(&[]);
+            .ok_or_else(|| SyncError::protocol("signed folder places grant span out of range"))?;
         first_reader = push_readers_json(readers, level_grants, first_reader);
     }
     if let Some(id) = folder_id {
@@ -98,31 +99,36 @@ fn push_signed_folder_place(
         places.push_str(readers);
         places.push_str("]]");
     }
+    Ok(())
 }
 
 #[inline(never)]
-fn encode_signed_places_json(parsed: &SignedProjectionPlaces<'_>) -> String {
+pub(in crate::sync) fn encode_signed_places_json(
+    parsed: &SignedProjectionPlaces<'_>,
+) -> Result<String, SyncError> {
     let mut places = String::from("[");
     let mut path = String::new();
     let mut readers = String::new();
     let mut first_place = true;
     let mut start = 0;
     for &end in &parsed.path_ends {
-        if let Some(levels) = parsed.levels.get(start..end) {
-            push_signed_folder_place(
-                &mut places,
-                &mut path,
-                &mut readers,
-                &mut first_place,
-                parsed.child_prefix,
-                levels,
-                &parsed.grants,
-            );
-        }
+        let levels = parsed
+            .levels
+            .get(start..end)
+            .ok_or_else(|| SyncError::protocol("signed folder places path span out of range"))?;
+        push_signed_folder_place(
+            &mut places,
+            &mut path,
+            &mut readers,
+            &mut first_place,
+            parsed.child_prefix,
+            levels,
+            &parsed.grants,
+        )?;
         start = end;
     }
     places.push(']');
-    places
+    Ok(places)
 }
 
 #[inline(never)]
@@ -134,7 +140,7 @@ fn check_signed_place<S: StoragePort + ?Sized>(
     places: &SignedProjectionPlaces<'_>,
     persist: bool,
 ) -> Result<bool, SyncError> {
-    let encoded = encode_signed_places_json(places);
+    let encoded = encode_signed_places_json(places)?;
     let author = &exec.author().signer_user_id;
     Ok(if persist {
         waits_for_place(storage, app_kind, local_id, &encoded, author)?
@@ -169,37 +175,35 @@ pub(in crate::sync) fn cached_place_needs_refresh<S: StoragePort + ?Sized>(
 }
 
 /// Read-only check of whether a cached parent/destination projection would hold a
-/// `container.create` or `container.move` for `child_id`.
+/// `container.create` or `container.move` for `places.child_id()`.
 pub(in crate::sync) fn would_wait_for_signed_child_place<S: StoragePort + ?Sized>(
     exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
-    child_id: &str,
-    places: &SignedProjectionPlaces<'_>,
+    places: &ChildProjectionPlaces<'_>,
 ) -> Result<bool, SyncError> {
     check_signed_place(
         exec,
         storage,
         CONTAINER_METADATA_APP_KIND,
-        child_id,
-        places,
+        places.child_id().as_str(),
+        places.as_places(),
         false,
     )
 }
 
 /// Checks `places` for a `container.create` or `container.move` of
-/// `child_id`, recording `held_path` and returning [`SyncError::HeldByPlace`] if
+/// `places.child_id()`, recording `held_path` and returning [`SyncError::HeldByPlace`] if
 /// the signed path introduces an unconfirmed reader.
 pub(in crate::sync) fn assert_signed_child_place_is_known<S: StoragePort + ?Sized>(
     storage: &mut S,
     author_user_id: &str,
-    child_id: &str,
-    places: &SignedProjectionPlaces<'_>,
+    places: &ChildProjectionPlaces<'_>,
 ) -> Result<(), SyncError> {
-    let encoded = encode_signed_places_json(places);
+    let encoded = encode_signed_places_json(places.as_places())?;
     if waits_for_place(
         storage,
         CONTAINER_METADATA_APP_KIND,
-        child_id,
+        places.child_id().as_str(),
         &encoded,
         author_user_id,
     )? {
@@ -211,10 +215,9 @@ pub(in crate::sync) fn assert_signed_child_place_is_known<S: StoragePort + ?Size
 fn assert_child_place_is_known<S: StoragePort + ?Sized>(
     exec: &DefaultSyncLaneExecutor,
     storage: &mut S,
-    child_id: &str,
-    places: &SignedProjectionPlaces<'_>,
+    places: &ChildProjectionPlaces<'_>,
 ) -> Result<(), SyncError> {
-    assert_signed_child_place_is_known(storage, &exec.author().signer_user_id, child_id, places)
+    assert_signed_child_place_is_known(storage, &exec.author().signer_user_id, places)
 }
 
 /// Resolves whether outgoing writes for `(app_kind, local_id, document_id)` wait on a move.
@@ -370,11 +373,11 @@ where
         parent_proj: Value,
         now_iso: &str,
     ) -> Result<Value, SyncError> {
-        let before = parse_signed_projection_places(&parent_proj, Some(child_id))?;
-        assert_child_place_is_known(self.exec, self.storage, child_id, &before)?;
+        let before = parse_signed_child_projection_places(&parent_proj, child_id)?;
+        assert_child_place_is_known(self.exec, self.storage, &before)?;
         let folder = self.folder_for_wrapping(parent_proj, now_iso)?;
-        let after = parse_signed_projection_places(&folder, Some(child_id))?;
-        assert_child_place_is_known(self.exec, self.storage, child_id, &after)?;
+        let after = parse_signed_child_projection_places(&folder, child_id)?;
+        assert_child_place_is_known(self.exec, self.storage, &after)?;
         Ok(folder)
     }
 
@@ -410,46 +413,5 @@ where
             return Err(SyncError::HeldByPlace);
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn encodes_parsed_signed_places_from_leaf_to_root() {
-        let parsed = SignedProjectionPlaces {
-            child_prefix: Some("sub"),
-            path_ends: vec![2],
-            levels: vec![
-                SignedPlaceLevelSpan {
-                    container_id: "root",
-                    grant_start: 0,
-                    grant_end: 1,
-                },
-                SignedPlaceLevelSpan {
-                    container_id: "plans",
-                    grant_start: 1,
-                    grant_end: 2,
-                },
-            ],
-            grants: vec![
-                SignedGrantRef {
-                    subject_type: "user",
-                    subject_id: "alice",
-                    access_level: Some("admin"),
-                },
-                SignedGrantRef {
-                    subject_type: "group",
-                    subject_id: "team",
-                    access_level: Some("write"),
-                },
-            ],
-        };
-        assert_eq!(
-            encode_signed_places_json(&parsed),
-            r#"[["sub","sub/plans/root//",["group:team","user:alice"]]]"#
-        );
     }
 }

@@ -6,10 +6,10 @@ use serde_json::json;
 use tearleads_client::repos::container_roles::{list_folders_with_role, save_container_role_claim};
 use tearleads_client::repos::documents::get_document;
 
-use super::confirm_signed_container;
 use super::container_roles_tests::{
     NOW, TRASH, claim, folder, list, list_under, listed, open_db, read_name, signed_state,
 };
+use super::{confirm_signed_container, parse_signed_container_state};
 use crate::editing::{CONTAINER_METADATA_APP_KIND, rename_container};
 use crate::sync::RecordWriter;
 use crate::sync::containers_wire::ContainerSummaryWire;
@@ -31,7 +31,8 @@ fn a_signed_role_counts_only_where_its_head_puts_the_folder() {
     ] {
         let mut db = open_db();
         let _ = list(&mut db, Some(TRASH), "meta-signed");
-        confirm_signed_container(&mut db, &state, NOW).unwrap();
+        confirm_signed_container(&mut db, &parse_signed_container_state(&state).unwrap(), NOW)
+            .unwrap();
         let held = folder(&mut db);
         assert_eq!(held.parent_id.as_deref(), Some(parent_id));
         assert_eq!(held.system_slot.as_deref(), slot);
@@ -47,7 +48,12 @@ fn a_role_listed_in_the_wrong_place_first_counts_in_the_signed_one() {
     let signed = signed_state("root", Some(TRASH));
     let _ = list_under(&mut db, "elsewhere", listed(Some(TRASH), "meta-signed"));
     assert_eq!(folder(&mut db).system_slot, None, "a claim is no proof");
-    confirm_signed_container(&mut db, &signed, NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&signed).unwrap(),
+        NOW,
+    )
+    .unwrap();
     read_name(&mut db, "meta-signed");
     let held = folder(&mut db);
     assert_eq!(held.parent_id.as_deref(), Some("root"));
@@ -82,7 +88,12 @@ fn a_name_given_here_does_not_prove_the_first_listing() {
     assert_eq!(held.metadata_document_id.as_deref(), Some("meta-signed"));
     assert_eq!(claim(&mut db).as_deref(), Some(TRASH));
 
-    confirm_signed_container(&mut db, &signed_state("root", Some(TRASH)), NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&signed_state("root", Some(TRASH))).unwrap(),
+        NOW,
+    )
+    .unwrap();
     let name = get_document(&mut db, CONTAINER_METADATA_APP_KIND, "folder");
     let sent_to = name.unwrap().unwrap().document_id;
     assert_eq!(sent_to.as_deref(), Some("meta-signed"));
@@ -99,16 +110,31 @@ fn a_listing_takes_a_system_folder_to_no_other_organization() {
     let signed = signed_state("root", Some(TRASH));
     let mut db = open_db();
     let _ = list(&mut db, Some(TRASH), "meta-signed");
-    confirm_signed_container(&mut db, &signed, NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&signed).unwrap(),
+        NOW,
+    )
+    .unwrap();
     let _ = list_under(&mut db, "root", elsewhere());
-    confirm_signed_container(&mut db, &signed, NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&signed).unwrap(),
+        NOW,
+    )
+    .unwrap();
     let held = folder(&mut db);
     assert_eq!(held.organization_id, "org-1");
     assert_eq!(held.system_slot.as_deref(), Some(TRASH));
 
     let mut db = open_db();
     let _ = list_under(&mut db, "root", elsewhere());
-    confirm_signed_container(&mut db, &signed, NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&signed).unwrap(),
+        NOW,
+    )
+    .unwrap();
     assert_eq!(folder(&mut db).system_slot, None);
     assert_eq!(claim(&mut db), None);
 }
@@ -122,7 +148,12 @@ fn folders_with_a_stored_role_come_first() {
     }
     let _ = list(&mut db, Some(TRASH), "meta-signed");
     let signed = signed_state("root", Some(TRASH));
-    confirm_signed_container(&mut db, &signed, NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&signed).unwrap(),
+        NOW,
+    )
+    .unwrap();
     let ids = list_folders_with_role(&mut db, "org-1", TRASH);
     assert_eq!(ids.unwrap(), ["folder", "a"]);
 }

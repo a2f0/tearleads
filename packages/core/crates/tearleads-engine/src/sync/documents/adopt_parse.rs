@@ -5,7 +5,8 @@ use serde_json::Value;
 use tearleads_client::repos::containers::ContainerRecord;
 
 use crate::sync::crawl::local_root_reconcile::{
-    collect_projection_bundles_by_hash, trace_create_manifest_bundle,
+    parse_container_lineage_bundle, parse_container_projection_lineage,
+    trace_create_manifest_bundle,
 };
 use crate::sync::documents::adopt_decisions::{
     BirthManifestMatch, REFUSAL_REVALIDATION, check_adoptable_birth_scope,
@@ -180,9 +181,14 @@ fn parse_adoptable_container_birth<'a>(
     container_id: &str,
 ) -> Result<AdoptableContainerBirthView<'a>, (&'static str, String)> {
     let malformed = |msg: &str| (REFUSAL_REVALIDATION, msg.to_owned());
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
-    let birth = trace_create_manifest_bundle(leaf, &bundles_by_hash, container_id)
-        .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
+    let lineage = parse_container_projection_lineage(projection);
+    let birth = trace_create_manifest_bundle(
+        parse_container_lineage_bundle(leaf),
+        &lineage.bundles_by_hash,
+        container_id,
+    )
+    .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
+    let birth = birth.raw();
     let birth_state = birth
         .get("state")
         .ok_or_else(|| malformed("birth bundle missing state"))?;

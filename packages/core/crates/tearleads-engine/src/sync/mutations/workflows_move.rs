@@ -19,7 +19,7 @@ use super::stale_levels::StaleLevels;
 use super::workflows::{
     ContainerMutationContext, RotatedContainerResult, finish_rotation_workflow,
 };
-use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
+use crate::sync::crawl::places::places_parse::parse_signed_child_projection_places;
 use crate::sync::crawl::signed_places::assert_signed_child_place_is_known;
 
 /// Outcome of [`move_container`] or [`replay_move_container`].
@@ -149,8 +149,8 @@ where
             return Ok(());
         }
         let user_id = &ctx.author.signer_user_id;
-        let places = parse_signed_projection_places(dst, Some(leaf.container_id))?;
-        assert_signed_child_place_is_known(storage, user_id, leaf.container_id, &places)
+        let places = parse_signed_child_projection_places(dst, leaf.container_id)?;
+        assert_signed_child_place_is_known(storage, user_id, &places)
     };
     let is_applied = applied_check(&source_projection, &dest_projection)?;
     if !is_applied {

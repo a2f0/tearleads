@@ -25,7 +25,6 @@ pub(in crate::sync) use super::step_projection_signers::record_projection_incide
 use super::step_projection_signers::{
     accept_and_commit_projection, cache_accepted_projections, read_missing_signers,
 };
-use crate::sync::SyncError;
 use crate::sync::placements::held_placements::list_holds_known_to;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
 use crate::sync::projections::{deletion::DeletedFolder, extract_cited_held_citations};
@@ -36,6 +35,7 @@ use crate::sync::runner::{
 use crate::sync::transport::verified_read::RollbackCheck;
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::served_organization::ServedProjectionRef;
+use crate::sync::{SyncError, crawl::places::roles_parse::projection_kind};
 
 /// Target of [`FetchVerifiedProjectionStep`].
 #[derive(Debug, Clone)]
@@ -223,7 +223,9 @@ impl FetchVerifiedProjectionStep {
             .inspect_err(|err| {
                 record_projection_incident(
                     deps.storage,
-                    &self.target.answered_by(projection.as_value()),
+                    &self
+                        .target
+                        .answered_by(projection_kind(projection.as_value())),
                     deps.env.api_origin,
                     err,
                     deps.env.now_iso,
@@ -471,7 +473,7 @@ impl FetchVerifiedProjectionStep {
         held: HeldPeople,
     ) -> Result<(), SyncError> {
         let served = projection.as_served();
-        let target = self.target.answered_by(served.as_value());
+        let target = self.target.answered_by(projection_kind(served.as_value()));
         let mut merged_groups = deps.exec.group_policies().clone();
         merged_groups.extend(staged.policies.clone());
         let verified = verify_and_filter_staged_batch_with_signatures(
