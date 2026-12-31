@@ -301,6 +301,81 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
 /// Maximum ML-KEM target wraps evaluated per document DEK epoch to bound CPU work.
 pub const MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH: usize = 64;
 
+/// Unwraps a document DEK from parsed ML-KEM target envelopes using any held
+/// container KEK matching `containerKeyEpochId`, verifying `contentKeyCommitment`.
+///
+/// # Errors
+/// Returns [`SyncError`] on excessive target count or commitment mismatch.
+pub(crate) fn unwrap_document_dek_from_parsed_targets(
+    document_id: crate::sync::ids::DocumentId<'_>,
+    content_key_epoch: u32,
+    expected_commitment: &str,
+    targets: &[crate::sync::proj::projections_logs_parse::DocumentDekTargetWire],
+    container_keks_by_epoch_id: &tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
+    if targets.len() > MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH {
+        return Err(SyncError::Protocol(format!(
+            "document DEK epoch target count ({}) exceeds {MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH}",
+            targets.len()
+        )));
+    }
+    for target in targets {
+        let (cid, ep_id) = (
+            target.container_id.as_str(),
+            target.container_key_epoch_id.as_str(),
+        );
+        let Some(container_kek) = container_keks_by_epoch_id.get(ep_id) else {
+            continue;
+        };
+        let pair = derive_container_kek_wrapping_key_pair(cid, container_kek)?;
+        let pk_fp = hex_lower(&sha256_bytes(&pair.public_key));
+        let aad = canonical_domain_bytes(
+            CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
+            canonical_obj(vec![
+                ("containerId", CanonicalJson::from(cid)),
+                ("containerKeyEpochId", CanonicalJson::from(ep_id)),
+                (
+                    "containerKeyPublicKeyFingerprint",
+                    CanonicalJson::from(pk_fp.as_str()),
+                ),
+                (
+                    "contentKeyEpoch",
+                    canonical_u64(u64::from(content_key_epoch))?,
+                ),
+                ("objectId", CanonicalJson::from(document_id.as_str())),
+                (
+                    "suite",
+                    CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
+                ),
+                ("version", canonical_u64(1)?),
+            ])?,
+        )?;
+        let (Some(kem_ct), Some(wrapped_key)) = (
+            decode_canonical_base64(&target.kem_ciphertext_b64),
+            decode_canonical_base64(&target.wrapped_key_b64),
+        ) else {
+            continue;
+        };
+        if let Ok(Some(opened)) = unwrap_content_key(&pair.secret_key, &kem_ct, &wrapped_key, &aad)
+            && opened.len() == 32
+        {
+            let mut dek = Zeroizing::new([0_u8; 32]);
+            dek.copy_from_slice(&opened);
+            if derive_document_content_key_commitment(
+                document_id.as_str(),
+                content_key_epoch,
+                &dek,
+            )? == expected_commitment
+            {
+                return Ok(Some(dek));
+            }
+            // Ignore decoy wraps that fail commitment verification and continue
+            // checking remaining targets so one forged wrap cannot block recovery.
+        }
+    }
+    Ok(None)
+}
+
 /// Unwraps a document DEK from a bundle or log epoch's `targets` using any held
 /// container KEK matching `containerKeyEpochId`, verifying `contentKeyCommitment`.
 ///
@@ -317,74 +392,14 @@ pub fn unwrap_document_dek_from_targets(
     let Some(targets) = targets else {
         return Ok(None);
     };
-    if targets.len() > MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH {
-        return Err(SyncError::Protocol(format!(
-            "document DEK epoch target count ({}) exceeds {MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH}",
-            targets.len()
-        )));
-    }
-    for target in targets {
-        let (Some(container_id), Some(epoch_id), Some(wrapped_b64)) = (
-            target.get("containerId").and_then(Value::as_str),
-            target.get("containerKeyEpochId").and_then(Value::as_str),
-            target.get("wrappedKey").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let Some(container_kek) = container_keks_by_epoch_id.get(epoch_id) else {
-            continue;
-        };
-        let Some(kem_ct_b64) = target
-            .get("wrappingMetadata")
-            .and_then(|m| m.get("kemCipherText"))
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        let pair = derive_container_kek_wrapping_key_pair(container_id, container_kek)?;
-        let pk_fp = hex_lower(&sha256_bytes(&pair.public_key));
-        let aad = canonical_domain_bytes(
-            CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
-            canonical_obj(vec![
-                ("containerId", CanonicalJson::from(container_id)),
-                ("containerKeyEpochId", CanonicalJson::from(epoch_id)),
-                (
-                    "containerKeyPublicKeyFingerprint",
-                    CanonicalJson::from(pk_fp.as_str()),
-                ),
-                (
-                    "contentKeyEpoch",
-                    canonical_u64(u64::from(content_key_epoch))?,
-                ),
-                ("objectId", CanonicalJson::from(document_id)),
-                (
-                    "suite",
-                    CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
-                ),
-                ("version", canonical_u64(1)?),
-            ])?,
-        )?;
-        let (Some(kem_ct), Some(wrapped_key)) = (
-            decode_canonical_base64(kem_ct_b64),
-            decode_canonical_base64(wrapped_b64),
-        ) else {
-            continue;
-        };
-        if let Ok(Some(opened)) = unwrap_content_key(&pair.secret_key, &kem_ct, &wrapped_key, &aad)
-            && opened.len() == 32
-        {
-            let mut dek = Zeroizing::new([0_u8; 32]);
-            dek.copy_from_slice(&opened);
-            if derive_document_content_key_commitment(document_id, content_key_epoch, &dek)?
-                == expected_commitment
-            {
-                return Ok(Some(dek));
-            }
-            // Ignore decoy wraps that fail commitment verification and continue
-            // checking remaining targets so one forged wrap cannot block recovery.
-        }
-    }
-    Ok(None)
+    let parsed = crate::sync::proj::projections_logs_parse::parse_document_dek_targets(targets)?;
+    unwrap_document_dek_from_parsed_targets(
+        crate::sync::ids::DocumentId::new(document_id),
+        content_key_epoch,
+        expected_commitment,
+        &parsed,
+        container_keks_by_epoch_id,
+    )
 }
 
 const AES_GCM_TAG_BYTES: usize = 16;

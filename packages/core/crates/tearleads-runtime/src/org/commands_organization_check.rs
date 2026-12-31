@@ -28,6 +28,7 @@ use crate::sync::sync_effects::StepHttpPort;
 use crate::sync::sync_group_names::{NamesPass, WantedGroupNames};
 use crate::sync::sync_org_policy_warm::{ActiveOrgPolicyWarmer, PolicyWarmOutcome};
 use crate::sync::sync_runtime::WasmSyncRuntime;
+use crate::transparency::freshness_state::TransparencyFreshnessTracker;
 
 /// What is checked about an organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +309,9 @@ impl WasmSyncRuntime {
         loop {
             let clock = FixedClock(host.now_ms());
             let mut storage = HostStoragePort::new(host);
+            let prior_expired = TransparencyFreshnessTracker::capture_taped_expired_slots(
+                &run.transparency_snapshots,
+            );
             let mut http = StepHttpPort::answered_with_transparency(
                 std::mem::take(&mut run.answers),
                 std::mem::take(&mut run.transparency_snapshots),
@@ -330,6 +334,8 @@ impl WasmSyncRuntime {
                     ..CheckReport::default()
                 });
             let (answers, transparency_snapshots, wanted) = http.into_answers_with_transparency();
+            self.transparency_freshness
+                .note_new_taped_expirations(&prior_expired, &transparency_snapshots);
             run.answers = answers;
             run.transparency_snapshots = transparency_snapshots;
             if report.settled > 0 {

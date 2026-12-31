@@ -30,10 +30,13 @@ use crate::sync::document_stale_heal::{
     is_content_key_bundle_stale, push_queued_document_updates_with_heal,
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::{
     ContainerRotationPlanInput, build_container_rekey_plan, build_metadata_document_create_plan,
 };
-use crate::sync::projections::verify_signed_document_content_key_bundle;
+use crate::sync::projections::{
+    parse_document_content_key_bundle_wire, verify_signed_document_content_key_bundle,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -193,10 +196,11 @@ fn verify_healed_epoch2_bundle(
 ) -> zeroize::Zeroizing<[u8; 32]> {
     let crypto = &PureRustBulkCrypto;
     let doc_id = &doc_plan.document_id;
+    let bundle_wire = parse_document_content_key_bundle_wire(&healed2.response_bundle).unwrap();
     let _ = verify_signed_document_content_key_bundle(
-        &healed2.response_bundle,
+        &bundle_wire,
         &alice.author.signer_public_key,
-        "org-1",
+        OrganizationId::new("org-1"),
         true,
     )
     .unwrap();

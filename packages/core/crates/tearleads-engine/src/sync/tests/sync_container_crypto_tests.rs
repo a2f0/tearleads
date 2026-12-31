@@ -41,9 +41,13 @@ use crate::sync::crypto_kek_wrap::{
     compute_container_kek_keyring_hash, compute_container_kek_predecessor_bridge_hash,
     unwrap_container_kek_from_wrap, wrap_container_kek_for_recipient,
 };
+use crate::sync::ids::{DocumentId, OrganizationId};
 use crate::sync::mutations::{ChildContainerCreateInput, recite_held_descendants};
+use crate::sync::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
+use crate::sync::proj::projections_logs_parse::parse_optional_document_dek_keyring;
 use crate::sync::projections::{
-    recover_document_dek_epochs, verify_signed_document_content_key_bundle,
+    DocumentDekRecoveryInput, recover_document_dek_epochs,
+    verify_signed_document_content_key_bundle,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
@@ -375,25 +379,29 @@ fn verify_dek_keyring_signed_bundle_and_recovery(
         "sealedKeyring": keyring_json,
         "signedBundle": signed.signed_bundle,
     });
+    let bundle_wire = parse_document_content_key_bundle_wire(&bundle_resp).unwrap();
     let verified = verify_signed_document_content_key_bundle(
-        &bundle_resp,
+        &bundle_wire,
         &alice.author.signer_public_key,
-        "org-1",
+        OrganizationId::new("org-1"),
         true,
     )
     .unwrap();
     assert_eq!(verified.content_key_epoch, 2);
     assert_eq!(verified.bundle_hash, signed.bundle_hash);
 
+    let keyring = parse_optional_document_dek_keyring(Some(&keyring_json));
     let recovered = recover_document_dek_epochs(
         crypto,
-        doc_id,
-        2,
-        dek2,
-        comm2,
-        Some(&keyring_json),
-        &[],
-        keks_map,
+        &DocumentDekRecoveryInput {
+            document_id: DocumentId::new(doc_id),
+            current_epoch: 2,
+            current_dek: dek2,
+            current_commitment: comm2,
+            current_keyring: keyring.as_ref(),
+            log_epochs: &[],
+            container_keks_by_epoch_id: keks_map,
+        },
     )
     .unwrap();
     assert_eq!(**recovered.by_epoch.get(&1).unwrap(), **dek1);

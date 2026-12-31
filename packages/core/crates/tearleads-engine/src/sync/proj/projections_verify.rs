@@ -22,6 +22,10 @@ use tearleads_core::keying::document::{
 };
 use tearleads_core::keying::{Obligations, read_artifacts};
 
+use crate::sync::ids::{ManifestHash, OrganizationId};
+use crate::sync::proj::projections_bundle_parse::{
+    AccessManifestBundleParts, DocumentContentKeyBundleWire, parse_access_manifest_bundle_parts,
+};
 use crate::sync::{
     SyncError, artifact_from_json, artifact_undefined, f64_to_u64, hex_lower, verify_obligations,
 };
@@ -125,31 +129,12 @@ pub struct DocumentBundleVerificationContext<'a> {
     pub now_iso: &'a str,
 }
 
-fn extract_and_verify_bundle_event<'a>(
-    bundle: &'a Value,
-    label: &str,
+fn verify_bundle_event(
+    parts: &AccessManifestBundleParts<'_>,
     signer_public_key: &[u8],
-) -> Result<(&'a Value, &'a Value, &'a Value, &'a str, String), SyncError> {
-    let event_bundle = bundle
-        .get("event")
-        .and_then(Value::as_object)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing event object")))?;
-    let raw_event = event_bundle
-        .get("event")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing event.event")))?;
-    let raw_body = event_bundle
-        .get("body")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing event.body")))?;
-    let raw_manifest = bundle
-        .get("manifest")
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing manifest")))?;
-    let expected_hash = bundle
-        .get("manifestHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing manifestHash")))?;
-
-    let ev_art = artifact_from_json(raw_event)?;
-    let body_art = artifact_from_json(raw_body)?;
+) -> Result<String, SyncError> {
+    let ev_art = artifact_from_json(parts.raw_event)?;
+    let body_art = artifact_from_json(parts.raw_body)?;
     let mut obligations = Obligations::new();
     let event_hash = read_artifacts(
         [(Some(&body_art), "body"), (Some(&ev_art), "event")],
@@ -164,7 +149,7 @@ fn extract_and_verify_bundle_event<'a>(
         },
     )??;
     verify_obligations(&obligations)?;
-    Ok((raw_event, raw_body, raw_manifest, expected_hash, event_hash))
+    Ok(event_hash)
 }
 
 /// Cryptographically verifies a container access-manifest bundle (`event`
@@ -179,13 +164,14 @@ pub fn verify_container_manifest_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &ContainerBundleVerificationContext<'_>,
 ) -> Result<VerifiedContainerManifestSummary, SyncError> {
-    let (raw_event, raw_body, raw_manifest, expected_hash, event_hash) =
-        extract_and_verify_bundle_event(ctx.bundle, "container", ctx.signer_public_key)?;
+    let parts = parse_access_manifest_bundle_parts(ctx.bundle, "container")?;
+    let event_hash = verify_bundle_event(&parts, ctx.signer_public_key)?;
 
-    let body_art = artifact_from_json(raw_body)?;
-    let ev_ev_art =
-        artifact_from_json(&crate::json_obj! { "eventHash": &event_hash, "event": raw_event })?;
-    let manifest_art = artifact_from_json(raw_manifest)?;
+    let body_art = artifact_from_json(parts.raw_body)?;
+    let ev_ev_art = artifact_from_json(
+        &crate::json_obj! { "eventHash": &event_hash, "event": parts.raw_event },
+    )?;
+    let manifest_art = artifact_from_json(parts.raw_manifest)?;
     let prev_art = artifact_from_json(ctx.previous_manifest.unwrap_or(&Value::Null))?;
     let prev_path_art = artifact_from_json(ctx.previous_container_path.unwrap_or(&Value::Null))?;
     let parent_path_art = artifact_from_json(ctx.parent_container_path.unwrap_or(&Value::Null))?;
@@ -224,7 +210,7 @@ pub fn verify_container_manifest_bundle<S: StoragePort + ?Sized>(
                 parent_container_path: parent_p,
                 destination_parent_container_path: dest_p,
                 body_members: &[],
-                expected_manifest_hash: Cited::Text(expected_hash),
+                expected_manifest_hash: Cited::Text(parts.expected_manifest_hash.as_str()),
                 manifest,
                 checkpoint: None,
                 principal_policies: policies,
@@ -285,18 +271,18 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
             "cannot persist head checkpoint when verifying historical document manifest",
         ));
     }
-    let (raw_event, raw_body, raw_manifest, expected_hash, event_hash) =
-        extract_and_verify_bundle_event(ctx.bundle, "document", ctx.signer_public_key)?;
+    let parts = parse_access_manifest_bundle_parts(ctx.bundle, "document")?;
+    let event_hash = verify_bundle_event(&parts, ctx.signer_public_key)?;
 
-    let body_art = artifact_from_json(raw_body)?;
+    let body_art = artifact_from_json(parts.raw_body)?;
     let evi_art = artifact_from_json(&crate::json_obj! {
-        "event": crate::json_obj! { "eventHash": &event_hash, "event": raw_event },
+        "event": crate::json_obj! { "eventHash": &event_hash, "event": parts.raw_event },
         "previousManifest": ctx.previous_manifest.cloned().unwrap_or(Value::Null),
         "targetContainerPath": ctx.target_container_path,
         "principalPolicies": ctx.principal_policies.cloned().unwrap_or(Value::Null),
         "historical": ctx.historical,
     })?;
-    let manifest_art = artifact_from_json(raw_manifest)?;
+    let manifest_art = artifact_from_json(parts.raw_manifest)?;
     let paths_art = match ctx.authorizing_paths {
         Some(paths) => artifact_from_json(paths)?,
         None => artifact_undefined(),
@@ -317,7 +303,7 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
                 evidence: evi,
                 paths,
                 path_hashes,
-                expected_manifest_hash: Cited::Text(expected_hash),
+                expected_manifest_hash: Cited::Text(parts.expected_manifest_hash.as_str()),
                 manifest: ReceivedManifest::Whole(manifest),
                 checkpoint: None,
             })?;
@@ -375,14 +361,14 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] on shape, signature, commitment, bridge, or keyring refusal.
-pub fn verify_signed_document_content_key_bundle(
-    bundle_response: &Value,
+pub(crate) fn verify_signed_document_content_key_bundle(
+    bundle: &DocumentContentKeyBundleWire<'_>,
     signer_public_key: &[u8],
-    expected_organization_id: &str,
+    expected_organization_id: OrganizationId<'_>,
     require_sealed_keyring: bool,
 ) -> Result<VerifiedDocumentKeyBundleSummary, SyncError> {
     verify_content_key_bundle_signature(
-        bundle_response,
+        bundle,
         signer_public_key,
         expected_organization_id,
         None,
@@ -397,50 +383,26 @@ pub fn verify_signed_document_content_key_bundle(
 /// # Errors
 /// Returns [`SyncError`] on shape, signature, commitment, bridge, or keyring refusal.
 pub(in crate::sync) fn verify_content_key_bundle_signature(
-    bundle_response: &Value,
+    bundle: &DocumentContentKeyBundleWire<'_>,
     signer_public_key: &[u8],
-    expected_organization_id: &str,
-    expected_opening_manifest_hash: Option<&str>,
+    expected_organization_id: OrganizationId<'_>,
+    expected_opening_manifest_hash: Option<ManifestHash<'_>>,
     require_sealed_keyring: bool,
 ) -> Result<VerifiedDocumentKeyBundleSummary, SyncError> {
-    let obj = bundle_response
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle response must be a JSON object"))?;
-    let document_id = obj
-        .get("documentId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing documentId"))?;
-    let epoch_u64 = obj
-        .get("contentKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing positive contentKeyEpoch"))?;
-    let epoch =
-        u32::try_from(epoch_u64).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))?;
-    let commitment = obj
-        .get("contentKeyCommitment")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyCommitment"))?;
-    let link_set_hash = obj
-        .get("linkSetManifestHash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing linkSetManifestHash"))?;
-    let signed_bundle = obj
-        .get("signedBundle")
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
-    let expected_signed_hash = expected_opening_manifest_hash.unwrap_or(link_set_hash);
+    let expected_signed_hash = expected_opening_manifest_hash
+        .unwrap_or(bundle.link_set_manifest_hash)
+        .as_str();
 
     let expected = crate::json_obj! {
-        "expectedDocumentId": document_id,
-        "expectedOrganizationId": expected_organization_id,
-        "expectedContentKeyCommitment": commitment,
+        "expectedDocumentId": bundle.document_id.as_str(),
+        "expectedOrganizationId": expected_organization_id.as_str(),
+        "expectedContentKeyCommitment": bundle.content_key_commitment,
         "expectedLinkSetManifestHash": expected_signed_hash,
     };
-    let bundle_art = artifact_from_json(signed_bundle)?;
+    let bundle_art = artifact_from_json(bundle.signed_bundle)?;
     let expected_art = artifact_from_json(&expected)?;
-    let bridge_art = artifact_from_json(obj.get("predecessorBridge").unwrap_or(&Value::Null))?;
-    let keyring_art = artifact_from_json(obj.get("sealedKeyring").unwrap_or(&Value::Null))?;
+    let bridge_art = artifact_from_json(bundle.predecessor_bridge.unwrap_or(&Value::Null))?;
+    let keyring_art = artifact_from_json(bundle.sealed_keyring.unwrap_or(&Value::Null))?;
     let req_kr_art = artifact_from_json(&Value::Bool(require_sealed_keyring))?;
 
     let mut obligations = Obligations::new();
@@ -458,7 +420,7 @@ pub(in crate::sync) fn verify_content_key_bundle_signature(
                     bundle: bundle_v,
                     signer_public_key,
                     expected: exp_v,
-                    expected_content_key_epoch: f64::from(epoch),
+                    expected_content_key_epoch: f64::from(bundle.content_key_epoch),
                     predecessor_bridge: bridge_v,
                     sealed_keyring: kr_v,
                     require_sealed_keyring: req_kr_v,
@@ -474,11 +436,11 @@ pub(in crate::sync) fn verify_content_key_bundle_signature(
     let bundle_hash = res?;
 
     Ok(VerifiedDocumentKeyBundleSummary {
-        document_id: document_id.to_owned(),
-        organization_id: expected_organization_id.to_owned(),
-        content_key_epoch: epoch,
-        content_key_commitment: commitment.to_owned(),
-        link_set_manifest_hash: link_set_hash.to_owned(),
+        document_id: bundle.document_id.as_str().to_owned(),
+        organization_id: expected_organization_id.as_str().to_owned(),
+        content_key_epoch: bundle.content_key_epoch,
+        content_key_commitment: bundle.content_key_commitment.to_owned(),
+        link_set_manifest_hash: bundle.link_set_manifest_hash.as_str().to_owned(),
         bundle_hash,
     })
 }

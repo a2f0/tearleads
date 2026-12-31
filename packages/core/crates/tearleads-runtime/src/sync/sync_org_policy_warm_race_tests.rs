@@ -110,11 +110,31 @@ pub(super) fn founding_org(
     BuiltPrincipalPolicy,
     BuiltPrincipalPolicy,
 ) {
+    founding_org_for_origin(
+        founder,
+        "https://api.tearleads.test",
+        org_id,
+        admins_id,
+        members_id,
+    )
+}
+
+pub(super) fn founding_org_for_origin(
+    founder: &IdentityFixture,
+    api_origin: &str,
+    org_id: &str,
+    admins_id: &str,
+    members_id: &str,
+) -> (
+    BuiltPrincipalPolicy,
+    BuiltPrincipalPolicy,
+    BuiltPrincipalPolicy,
+) {
     let mut rng = TestRng(99);
     let dev_hash = "d".repeat(64);
     let epoch1 = [5_u8; 32];
     let ctx = RegistrationAuthorContext {
-        api_origin: "https://api.tearleads.test",
+        api_origin,
         user_id: &founder.user_id,
         organization_id: org_id,
         root_signing_public_key: &founder.sign_pk,

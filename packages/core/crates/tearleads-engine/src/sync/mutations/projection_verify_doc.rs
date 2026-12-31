@@ -7,6 +7,8 @@ use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::SyncError;
 use super::super::cited_paths::collect_container_event_dependencies;
+use super::super::ids::{ManifestHash, OrganizationId};
+use super::super::proj::projections_bundle_parse::parse_document_content_key_bundle_wire;
 use super::super::projections_verify::verify_content_key_bundle_signature;
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
@@ -381,11 +383,16 @@ fn verify_key_bundle_signature(
         .ok_or_else(|| SyncError::protocol("contentKeyBundle missing signedBundle"))?;
     let _ = current_document(bundle, documents)?;
     let _ = opening_document(signed, documents)?;
+    let bundle_wire = parse_document_content_key_bundle_wire(bundle)?;
     let _ = verify_content_key_bundle_signature(
-        bundle,
+        &bundle_wire,
         resolve_signer_pk(signed, signer_public_keys)?,
-        organization_id,
-        Some(req_str(signed, "linkSetManifestHash", "signedBundle")?),
+        OrganizationId::new(organization_id),
+        Some(ManifestHash::new(req_str(
+            signed,
+            "linkSetManifestHash",
+            "signedBundle",
+        )?)),
         false,
     )?;
     Ok(())

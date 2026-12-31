@@ -20,6 +20,7 @@ use crate::sync::documents::document_stale_heal_seal::{
 use crate::sync::documents::document_stale_heal_support::{
     req_field, resolve_verified_wrap_targets, verified_link_set_manifest_hash,
 };
+use crate::sync::ids::ContainerId;
 use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, open_document_dek_keyring,
 };
@@ -29,7 +30,10 @@ use crate::sync::proj::projections_citations::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
 };
-use crate::sync::projections::{fetch_container_kek_log, recover_container_kek_epochs};
+use crate::sync::projections::{
+    ContainerKekRecoveryInput, fetch_container_kek_log, parse_container_kek_log_epochs,
+    parse_optional_container_kek_keyring, recover_container_kek_epochs,
+};
 use crate::sync::runner::executor::{DefaultSyncLaneExecutor, VerifiedContainerProjection};
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
 use crate::sync::transport::http::SyncHttpClient;
@@ -148,15 +152,19 @@ where
             }
         }
         let log_epochs = fetch_container_kek_log(storage, client, cid, None, Some(leaf_ep))?;
+        let parsed_epochs = parse_container_kek_log_epochs(&log_epochs)?;
+        let keyring = parse_optional_container_kek_keyring(leaf_kek_level.get("keyring"));
         let recovered = recover_container_kek_epochs(
             crypto,
-            cid,
-            leaf_ep,
-            leaf_ep_id,
-            &leaf_kek,
-            leaf_kek_level.get("keyring"),
-            &log_epochs,
-            &parent_keks,
+            &ContainerKekRecoveryInput {
+                container_id: ContainerId::new(cid),
+                current_epoch: leaf_ep,
+                current_epoch_id: leaf_ep_id,
+                current_kek: &leaf_kek,
+                current_keyring: keyring.as_ref(),
+                log_epochs: &parsed_epochs,
+                parent_keks_by_epoch_id: &parent_keks,
+            },
         )?;
         for (ep, kek) in recovered.by_epoch {
             let ep_id = compute_container_kek_material_id(cid, ep, &kek)?;

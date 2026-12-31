@@ -13,9 +13,8 @@ use crate::sync::crawl::containers_types::ParentLaneCrawlOutcome;
 use crate::sync::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
 };
-use crate::sync::proj::projections_citations::{
-    HeldProjectionCitations, ProjectionBatchFailure, parse_batch_failure,
-};
+use crate::sync::proj::projections_bundle_parse::parse_batch_failure;
+use crate::sync::proj::projections_citations::{HeldProjectionCitations, ProjectionBatchFailure};
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 

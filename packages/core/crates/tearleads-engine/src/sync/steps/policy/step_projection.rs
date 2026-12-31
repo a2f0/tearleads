@@ -27,7 +27,7 @@ use super::step_projection_signers::{
 use crate::sync::SyncError;
 use crate::sync::placements::held_placements::list_holds_known_to;
 use crate::sync::proj::projections_citations::UsedHeldCitations;
-use crate::sync::projections::{deletion::DeletedFolder, evict_cited_or_clear};
+use crate::sync::projections::{deletion::DeletedFolder, extract_cited_held_citations};
 use crate::sync::runner::{
     executor_peer_warmup::PeerChainWarmupStep, executor_principals::StagedGroupPolicyWarmup,
     executor_trust::used_citations_non_empty,
@@ -393,7 +393,8 @@ impl FetchVerifiedProjectionStep {
                 Ok(None)
             }
             Err(_) if has_citations && !is_decode_retry => {
-                evict_cited_or_clear(&resp, deps.held_citations);
+                deps.held_citations
+                    .evict_or_clear(&extract_cited_held_citations(&resp));
                 let _ = body.remove("knownCitations");
                 let endpoint = if body.contains_key("documentIds") {
                     "/documents/writer-projections/query"

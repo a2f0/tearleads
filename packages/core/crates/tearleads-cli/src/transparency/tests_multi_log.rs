@@ -69,6 +69,10 @@ fn lagging_witness_checks_consistency_and_witnessed_pin_rollback() {
     assert_eq!(rep["logs"][0]["signedTreeSize"].as_u64(), Some(3));
     assert_eq!(rep["logs"][0]["witnessedTreeSize"].as_u64(), Some(2));
     assert_eq!(rep["logs"][0]["consistencyVerified"].as_bool(), Some(true));
+    assert_eq!(
+        rep["logs"][0]["consistencyStatus"].as_str(),
+        Some("verified")
+    );
     assert_eq!(current_pin_size(&env), Some(3));
 
     // Witnessed checkpoint rollback (witnessed 2 -> 1 while signed stays 3) refuses + records rollback!
