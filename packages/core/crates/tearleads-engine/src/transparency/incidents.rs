@@ -385,7 +385,8 @@ pub struct MonitorSecurityViolation<'a> {
     pub operation: &'a str,
     /// Owning organization ID for org shards (`None` for the global log).
     pub organization_id: Option<&'a str>,
-    /// Classified verification failure code (`rollback`, `equivocation`, `hash_mismatch`).
+    /// Classified verification failure code (`rollback`, `equivocation`,
+    /// `hash_mismatch`, or lineage refusal).
     pub code: KeyingVerificationCode,
     /// Existing durable pin at detection time, if any.
     pub durable_pin: Option<&'a TransparencyLogPin>,
@@ -393,6 +394,12 @@ pub struct MonitorSecurityViolation<'a> {
     pub candidate_seen: Option<&'a SignedTransparencyCheckpoint>,
     /// ML-DSA-87-authenticated candidate witnessed checkpoint, if verified.
     pub candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
+    /// Offending leaf index (`0..signedTreeSize`) for per-leaf hash or lineage
+    /// violations (`None` for checkpoint/tree-level violations). Only this
+    /// checkpoint-bounded index is persisted into `evidence_hashes` before
+    /// Merkle-root verification so an adversarial server cannot churn arbitrary
+    /// incident IDs with unauthenticated hash/key strings.
+    pub leaf_index: Option<u64>,
     /// ISO-8601 UTC timestamp of detection.
     pub now_iso: &'a str,
 }
@@ -412,6 +419,9 @@ pub fn record_monitor_security_violation<S: StoragePort + ?Sized>(
     }
     if let Some(witnessed) = violation.candidate_witnessed {
         insert_signed_checkpoint_evidence(&mut evidence, "candidateWitnessed", witnessed);
+    }
+    if let Some(idx) = violation.leaf_index {
+        let _ = evidence.insert("offendingLeafIndex".to_owned(), idx.to_string());
     }
     match append_security_incident(
         storage,

@@ -189,7 +189,7 @@ impl WasmSyncRuntime {
             PendingHttpOp::Logout { .. } | PendingHttpOp::TransparencyFollowup(_) => None,
         };
         if let (Some(manifest), Some(before_pins)) = (manifest, before_pins) {
-            self.finish_transparency_pin_delta(host, &manifest, &before_pins, result.as_ref());
+            self.finish_transparency_pin_delta(host, &manifest, &before_pins);
         }
         result
     }
@@ -200,7 +200,6 @@ impl WasmSyncRuntime {
         host: &H,
         manifest: &tearleads_core::transparency::TransparencyTrustManifest,
         before_pins: &[tearleads_client::repos::transparency_pins::TransparencyLogPin],
-        result: Option<&Value>,
     ) {
         let after_pins =
             list_transparency_log_pins(&mut HostStoragePort::new(host)).unwrap_or_default();
@@ -209,7 +208,6 @@ impl WasmSyncRuntime {
             before_pins,
             &after_pins,
             host.now_ms() / 1_000,
-            result,
         );
     }
 }

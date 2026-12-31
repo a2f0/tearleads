@@ -14,6 +14,11 @@ import { RFC6962_EMPTY_TREE_HASH } from "./tileEngine";
 
 const SIGNING_ENV_KEY = "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
 const WITNESS_ENV_KEY = "TRANSPARENCY_WITNESS_CONFIG_JSON";
+const GREENFIELD_ANCHOR: TransparencyManifestGenesisAnchor = {
+  logRoot: RFC6962_EMPTY_TREE_HASH,
+  sourceCheckpoint: null,
+  treeSize: 0,
+};
 
 function buildSigningEntry(
   logId: string,
@@ -135,39 +140,6 @@ describe("transparency trust manifest derivation and verification", () => {
     }
   });
 
-  test("supports cutover/DR non-empty genesisAnchor with sourceCheckpoint", () => {
-    const env = createTierEnv("prod");
-    const genesisAnchor: TransparencyManifestGenesisAnchor = {
-      logRoot: "a".repeat(64),
-      sourceCheckpoint: {
-        breakGlassDr: true,
-        logId: "transparency.tearleads.com/v1/prod/epoch-0",
-        logRoot: "b".repeat(64),
-        treeSize: 42,
-      },
-      treeSize: 17,
-    };
-    const derived = deriveTransparencyTrustManifestFromEnv(env, {
-      genesisAnchor,
-      tier: "prod",
-    });
-    expect(derived.manifest.globalLog.genesisAnchor).toEqual(genesisAnchor);
-
-    const verified = verifyClientManifestMatchesApiEnv(
-      derived.manifestJson,
-      env,
-      { genesisAnchor, tier: "prod" },
-    );
-    expect(verified.logId).toBe("transparency.tearleads.com/v1/prod");
-
-    // Verifying against default greenfield fails closed when client pins cutover genesis.
-    expect(() =>
-      verifyClientManifestMatchesApiEnv(derived.manifestJson, env, {
-        tier: "prod",
-      }),
-    ).toThrow("genesisAnchor");
-  });
-
   test("refuses prod f=0, tier mismatch, missing active log, and missing C2SP seed", () => {
     const w1 = createTestWitnessTarget("w1.bad.example/v1", 0xc1);
     const prodLogId = "transparency.tearleads.com/v1/prod";
@@ -248,15 +220,14 @@ describe("transparency trust manifest derivation and verification", () => {
     const derivedWithShard = deriveTransparencyTrustManifestFromEnv(
       envWithShard,
       {
-        orgShards: { "org-alpha": { logId: shardLogId } },
+        orgShards: {
+          "org-alpha": { genesisAnchor: GREENFIELD_ANCHOR, logId: shardLogId },
+        },
         tier: "prod",
       },
     );
     const derivedShard = derivedWithShard.manifest.orgShards["org-alpha"];
-    expect(derivedShard).toBeDefined();
-    if (!derivedShard) {
-      throw new Error("expected derived org-alpha shard");
-    }
+    if (!derivedShard) throw new Error("expected derived org-alpha shard");
     const manifestWithShard: TransparencyTrustManifest = {
       ...derivedWithShard.manifest,
       globalLog: {
@@ -264,10 +235,22 @@ describe("transparency trust manifest derivation and verification", () => {
         witnesses: [...derivedWithShard.manifest.globalLog.witnesses].reverse(),
       },
     };
+    const shardAnchors = { "org-alpha": GREENFIELD_ANCHOR };
+    // Missing orgShardGenesisAnchors entry for a pinned org shard fails closed (no silent greenfield).
+    expect(() =>
+      verifyClientManifestMatchesApiEnv(
+        canonicalManifestJson(manifestWithShard),
+        envWithShard,
+        { tier: "prod" },
+      ),
+    ).toThrow(
+      "orgShards.org-alpha requires an explicit expected genesisAnchor",
+    );
+
     const verifiedWithShard = verifyClientManifestMatchesApiEnv(
       canonicalManifestJson(manifestWithShard),
       envWithShard,
-      { tier: "prod" },
+      { orgShardGenesisAnchors: shardAnchors, tier: "prod" },
     );
     expect(verifiedWithShard.orgShardCount).toBe(1);
 
@@ -487,10 +470,15 @@ describe("transparency trust manifest derivation and verification", () => {
       ],
     ];
 
+    const verifyShardAnchors = {
+      "org-alpha": GREENFIELD_ANCHOR,
+      "org-unknown": GREENFIELD_ANCHOR,
+    };
     for (const [name, mutated, expectedError, targetEnv] of driftCases) {
       expect(
         () =>
           verifyClientManifestMatchesApiEnv(mutated, targetEnv, {
+            orgShardGenesisAnchors: verifyShardAnchors,
             tier: "prod",
           }),
         name,

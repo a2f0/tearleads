@@ -11,7 +11,10 @@ import {
   formatExportedTransparencyManifest,
   parseExportTransparencyManifestArgs,
 } from "./exportManifestCli";
-import type { TransparencyTrustManifest } from "./exportManifestSchema";
+import type {
+  TransparencyManifestGenesisAnchor,
+  TransparencyTrustManifest,
+} from "./exportManifestSchema";
 import { createTestWitnessTarget } from "./sequencerWitness.testFixtures";
 
 function createProdCliEnv(
@@ -207,12 +210,194 @@ describe("exportTransparencyManifest CLI", () => {
       expect(stderrText).toContain("requiredWitnesses mismatch");
       expect(stderrText).not.toContain(mlSeedB64);
       expect(stderrText).not.toContain(c2spSeedB64);
+
+      // Empty env var and empty file report the offending env var name / file path.
+      const emptyEnvRun = runCli(
+        ["--tier", "prod", "--verify-env", "EMPTY_MANIFEST_VAR"],
+        { EMPTY_MANIFEST_VAR: "   " },
+      );
+      expect(emptyEnvRun.exitCode).not.toBe(0);
+      expect(emptyEnvRun.stderr.toString("utf8")).toContain(
+        "Transparency trust manifest env var 'EMPTY_MANIFEST_VAR' is empty or unset",
+      );
+
+      const emptyFile = join(tempDir, "empty.json");
+      writeFileSync(emptyFile, " \n", "utf8");
+      const emptyFileRun = runCli([
+        "--tier",
+        "prod",
+        "--verify-file",
+        emptyFile,
+      ]);
+      expect(emptyFileRun.exitCode).not.toBe(0);
+      expect(emptyFileRun.stderr.toString("utf8")).toContain(
+        `Transparency trust manifest file '${emptyFile}' is empty`,
+      );
+
+      // Spawned CLI cutover/DR round-trip for a non-default logId (`prod/r2`).
+      const cutoverLogId = "transparency.tearleads.com/v1/prod/r2";
+      const cutoverEnv = createProdCliEnv(cutoverLogId);
+      const cutoverArgs = [
+        "--tier",
+        "prod",
+        "--log-id",
+        cutoverLogId,
+        "--genesis-tree-size",
+        "42",
+        "--genesis-log-root",
+        "a".repeat(64),
+        "--source-checkpoint-json",
+        JSON.stringify({
+          breakGlassDr: true,
+          logId: "transparency.tearleads.com/v1/prod",
+          logRoot: "b".repeat(64),
+          treeSize: 99,
+        }),
+      ];
+      const cutoverExport = Bun.spawnSync(
+        [process.execPath, scriptPath, ...cutoverArgs],
+        {
+          env: { ...process.env, ...cutoverEnv },
+          stderr: "pipe",
+          stdout: "pipe",
+        },
+      );
+      expect(cutoverExport.exitCode).toBe(0);
+      const cutoverFile = join(tempDir, "cutover.json");
+      writeFileSync(
+        cutoverFile,
+        cutoverExport.stdout.toString("utf8").trim(),
+        "utf8",
+      );
+      const cutoverVerify = Bun.spawnSync(
+        [
+          process.execPath,
+          scriptPath,
+          ...cutoverArgs,
+          "--verify-file",
+          cutoverFile,
+        ],
+        {
+          env: { ...process.env, ...cutoverEnv },
+          stderr: "pipe",
+          stdout: "pipe",
+        },
+      );
+      expect(cutoverVerify.exitCode).toBe(0);
+      expect(cutoverVerify.stdout.toString("utf8")).toContain(
+        "genesis treeSize=42",
+      );
+
+      // CLI fails closed on manifests pinning orgShards with an explicit global-log-only error.
+      const shardLogId = "transparency.tearleads.com/v1/prod/shards/org-alpha";
+      const shardWitness = createTestWitnessTarget(
+        "w-shard.cli.example/v1",
+        0xd1,
+      );
+      const signingKey = "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
+      const witnessKey = "TRANSPARENCY_WITNESS_CONFIG_JSON";
+      const envWithShard: NodeJS.ProcessEnv = {
+        ...env,
+        [signingKey]: JSON.stringify([
+          ...(JSON.parse(env[signingKey] ?? "[]") as unknown[]),
+          {
+            c2spEd25519SeedBase64: Buffer.alloc(32, 0x33).toString("base64"),
+            logId: shardLogId,
+            mlDsa87SeedBase64: Buffer.alloc(32, 0x44).toString("base64"),
+          },
+        ]),
+        [witnessKey]: JSON.stringify([
+          ...(JSON.parse(env[witnessKey] ?? "[]") as unknown[]),
+          {
+            logId: shardLogId,
+            maxColludingFaults: 0,
+            requiredWitnesses: 1,
+            witnesses: [
+              {
+                submissionUrl: `https://${shardWitness.target.witnessId}`,
+                vkey: shardWitness.vkey,
+              },
+            ],
+          },
+        ]),
+      };
+      const shardDerived = deriveTransparencyTrustManifestFromEnv(
+        envWithShard,
+        {
+          orgShards: {
+            "org-alpha": {
+              genesisAnchor: {
+                logRoot:
+                  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                sourceCheckpoint: null,
+                treeSize: 0,
+              },
+              logId: shardLogId,
+            },
+          },
+          tier: "prod",
+        },
+      );
+      const shardFile = join(tempDir, "shard-manifest.json");
+      writeFileSync(shardFile, shardDerived.manifestJson, "utf8");
+      const shardVerify = Bun.spawnSync(
+        [
+          process.execPath,
+          scriptPath,
+          "--tier",
+          "prod",
+          "--verify-file",
+          shardFile,
+        ],
+        {
+          env: { ...process.env, ...envWithShard },
+          stderr: "pipe",
+          stdout: "pipe",
+        },
+      );
+      expect(shardVerify.exitCode).not.toBe(0);
+      expect(shardVerify.stderr.toString("utf8")).toContain(
+        "global-log-only manifests",
+      );
     } finally {
       rmSync(tempDir, { force: true, recursive: true });
     }
   });
 
-  test("refuses implicit greenfield genesisAnchor for non-default cutover/DR logIds", () => {
+  test("supports cutover/DR non-empty genesisAnchor and refuses implicit greenfield for non-default logIds", () => {
+    const defaultProdEnv = createProdCliEnv();
+    const defaultCutoverAnchor: TransparencyManifestGenesisAnchor = {
+      logRoot: "a".repeat(64),
+      sourceCheckpoint: {
+        breakGlassDr: true,
+        logId: "transparency.tearleads.com/v1/prod/epoch-0",
+        logRoot: "b".repeat(64),
+        treeSize: 42,
+      },
+      treeSize: 17,
+    };
+    const derivedCutoverDefault = deriveTransparencyTrustManifestFromEnv(
+      defaultProdEnv,
+      { genesisAnchor: defaultCutoverAnchor, tier: "prod" },
+    );
+    expect(derivedCutoverDefault.manifest.globalLog.genesisAnchor).toEqual(
+      defaultCutoverAnchor,
+    );
+    expect(
+      verifyClientManifestMatchesApiEnv(
+        derivedCutoverDefault.manifestJson,
+        defaultProdEnv,
+        { genesisAnchor: defaultCutoverAnchor, tier: "prod" },
+      ).logId,
+    ).toBe("transparency.tearleads.com/v1/prod");
+    expect(() =>
+      verifyClientManifestMatchesApiEnv(
+        derivedCutoverDefault.manifestJson,
+        defaultProdEnv,
+        { tier: "prod" },
+      ),
+    ).toThrow("genesisAnchor");
+
     const rotatedLogId = "transparency.tearleads.com/v1/prod/r2";
     const rotatedEnv = createProdCliEnv(rotatedLogId);
     expect(() =>

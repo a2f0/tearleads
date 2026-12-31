@@ -32,8 +32,9 @@ Global flags (`--env production|staging|development`, `--identity <id>`,
 `--api-url <origin>` on online commands; `--offline` on `ls`, `backup`, and
 `attribution`; `--org <id>` on `ls`, `backup`, `attribution`, `history verify`,
 `provenance export`, and restore/export commands; `--json` on `attribution`,
-`history verify`, and `provenance`; `-o` / `--output` on `provenance export`;
-`--trust-manifest` on `provenance export` and `provenance verify`;
+`history verify`, `provenance`, and `transparency`; `-o` / `--output` on
+`provenance export`; `--trust-manifest` on `provenance export`,
+`provenance verify`, `transparency verify-manifest`, and `transparency audit`;
 `--name <folder>` on restore/export commands;
 `--key-file <path>` on `restore-keepass` and `export-keepass`; `--roster` and
 `--dataset-dir <dir>` on `seed`; `--dataset-dir <dir>` on `verify-seed`;
@@ -73,7 +74,7 @@ types in [`args_types.rs`](src/args_types.rs)):
 | `provenance verify <bundle.tlproof> [--trust-manifest <path>] [--json]` | Offline-verify a `.tlproof` v1 provenance bundle (signatures, Loro replay, `PeerClaim`, and witnessed STH inclusion; zero network or keychain required) |
 | `transparency verify-manifest [--trust-manifest <path>] [--json]` | Offline-validate a versioned `TransparencyTrustManifest` JSON file (or `TEARLEADS_TRANSPARENCY_TRUST_MANIFEST_JSON`) with Rust `tearleads-core` and print key fingerprints, quorum, and genesis anchors |
 | `transparency pins [--json]` | Inspect durable per-log anti-rollback checkpoints in `transparency_log_pins` from the encrypted local SQLite store without network calls |
-| `transparency audit [--trust-manifest <path>] [--json]` | Independently audit every log pinned in the trust manifest (`globalLog` and `orgShards`) against live `/transparency/logs/{logId}/{checkpoint,proofs/consistency,entries}` routes (ML-DSA-87 signatures, witness quorum/freshness, RFC 9162 consistency proofs, full `0..signedTreeSize` RFC 6962 Merkle root reconstruction, canonical leaf frames, and `tearleads-core` lineage rules) before atomically advancing `transparency_log_pins` |
+| `transparency audit [--trust-manifest <path>] [--json]` | Independently audit every log pinned in the trust manifest (`globalLog` and `orgShards`) against live `/transparency/logs/{logId}/{checkpoint,proofs/consistency,entries}` routes (ML-DSA-87 signatures, witness quorum/freshness, RFC 9162 consistency proofs, full `0..signedTreeSize` RFC 6962 Merkle root reconstruction, canonical leaf frames, and `tearleads-core` lineage rules) before atomically advancing `transparency_log_pins`. Migrated logs compare `sourceCheckpoint` metadata against the manifest (cross-log verification of imported leaves against the source log is out of scope of single-log audit) |
 
 Passing `--ephemeral`, `--key-stdin`, or `--api-url` runs online commands
 against an ephemeral in-memory store (`NativeAccountStore::open_ephemeral`)

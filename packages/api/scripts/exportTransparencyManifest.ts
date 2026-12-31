@@ -39,6 +39,13 @@ switch (command.kind) {
       command.kind === "verify-env"
         ? process.env[command.envVarName]
         : readFileSync(command.filePath, "utf8");
+    if ((rawManifest ?? "").trim().length === 0) {
+      throw new Error(
+        command.kind === "verify-env"
+          ? `Transparency trust manifest env var '${command.envVarName}' is empty or unset`
+          : `Transparency trust manifest file '${command.filePath}' is empty`,
+      );
+    }
     const verified = verifyClientManifestMatchesApiEnv(
       rawManifest,
       process.env,

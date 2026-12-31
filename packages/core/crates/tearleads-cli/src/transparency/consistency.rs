@@ -29,7 +29,15 @@ pub(super) struct AuditViolationContext<'a> {
     pub(super) durable_pin: Option<&'a TransparencyLogPin>,
     pub(super) candidate_seen: Option<&'a SignedTransparencyCheckpoint>,
     pub(super) candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
+    pub(super) offending_leaf_index: Option<u64>,
     pub(super) now_iso: &'a str,
+}
+
+impl AuditViolationContext<'_> {
+    pub(super) const fn with_offending_leaf_index(mut self, leaf_index: Option<u64>) -> Self {
+        self.offending_leaf_index = leaf_index;
+        self
+    }
 }
 
 struct ConsistencyRange<'a> {
@@ -59,6 +67,7 @@ pub(super) fn record_audit_violation<S: StoragePort + ?Sized>(
             durable_pin: vctx.durable_pin,
             candidate_seen: vctx.candidate_seen,
             candidate_witnessed: vctx.candidate_witnessed,
+            leaf_index: vctx.offending_leaf_index,
             now_iso: vctx.now_iso,
         },
     ) {
@@ -150,6 +159,7 @@ impl<'a> ProbeContext<'a> {
             durable_pin: self.existing_pin,
             candidate_seen,
             candidate_witnessed,
+            offending_leaf_index: None,
             now_iso: self.now_iso,
         }
     }

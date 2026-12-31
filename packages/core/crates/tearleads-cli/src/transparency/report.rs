@@ -172,6 +172,7 @@ pub(super) fn write_audit_report<I: CliIo>(
                     "opaqueEntriesCount": entry.opaque_entries_count,
                     "incompleteShardVisibility": incomplete_shard_visibility,
                     "consistencyVerified": entry.consistency_verified,
+                    "consistencyStatus": entry.consistency_status(),
                     "merkleRootVerified": entry.merkle_root_verified,
                     "twoFactorWithheldOrganizationIds": entry.two_factor_withheld_org_ids,
                 })
@@ -199,7 +200,7 @@ pub(super) fn write_audit_report<I: CliIo>(
             format!("0..{}", entry.entries_audited)
         };
         io.write_stdout_line(&printable(&format!(
-            "  {}  status={}  freshness={} ({}s)  signed={}  witnessed={}  root={short_root}...  entries={range} (visible={}, opaque={})  root_verified={}  consistency_verified={}",
+            "  {}  status={}  freshness={} ({}s)  signed={}  witnessed={}  root={short_root}...  entries={range} (visible={}, opaque={})  root_verified={}  consistency={}",
             entry.log_id,
             entry.log_status,
             entry.freshness,
@@ -209,7 +210,7 @@ pub(super) fn write_audit_report<I: CliIo>(
             entry.visible_entries_verified,
             entry.opaque_entries_count,
             entry.merkle_root_verified,
-            entry.consistency_verified
+            entry.consistency_status()
         )))?;
         if !entry.two_factor_withheld_org_ids.is_empty() {
             io.write_stdout_line(&printable(&format!(
