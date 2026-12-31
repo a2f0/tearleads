@@ -18,6 +18,7 @@ use serde_json::Value;
 use tearleads_client::ports::{HttpHeader, StoragePort};
 use tearleads_core::transparency::TransparencyTrustManifest;
 
+use super::policy_history::parse::OrgHistoryPageWire;
 use super::policy_history::{VerifiedPolicyAuthority, VerifiedPrincipalHistorySummary};
 use super::policy_history_catch_up::{CaughtUpHistoryRead, Reach};
 use super::policy_history_directory::GroupHistoryReadStep;
@@ -259,18 +260,6 @@ impl PolicyHistoryPageReadStep {
         Ok(VerifiedReadProgress::Get(path))
     }
 
-    /// Finds the group versions that `body`'s directories name, locally if they
-    /// are held, merging any cryptographically bound `cached_prefix`.
-    pub(super) fn on_directories<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        window: PageWindow,
-        cached_prefix: &[VerifiedOrganizationDirectoryPayload],
-        after_version: Option<u64>,
-        body: &Value,
-    ) -> Result<GroupReads, SyncError> {
-        plan_directory_group_reads(storage, window, cached_prefix, after_version, body)
-    }
-
     pub(super) fn build_group_step(
         &self,
         reads: &GroupReads,
@@ -457,8 +446,13 @@ impl VerifiedReadStep for PolicyHistoryPageReadStep {
                 after_version,
             } => {
                 let body = take_read_response(call.incoming.take())?;
-                let reads =
-                    Self::on_directories(storage, *window, &cached_prefix, after_version, &body)?;
+                let reads = plan_directory_group_reads(
+                    storage,
+                    *window,
+                    &cached_prefix,
+                    after_version,
+                    OrgHistoryPageWire::from_wire(&body),
+                )?;
                 self.next_group(storage, reads, call)
             }
             // The server keeps a deleted group's own history to itself, so asking

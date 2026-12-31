@@ -1,7 +1,6 @@
 //! Organization display policy history (`GET /organizations/{id}/policy-history`),
 //! directory payload hash verification, and member/group diff computation.
 
-use serde_json::Value;
 #[cfg(test)]
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_core::canonical::StringMap;
@@ -10,13 +9,15 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 #[cfg(test)]
 use super::http::AdminHttpClient;
+#[cfg(test)]
+use super::policy_history::parse::OrgHistoryPageWire;
+use super::policy_history::parse::parse_head_from_state;
 use super::policy_history_page::VerifiedPageEntry;
-use super::policy_history_walk::parse_head_from_state;
 use super::policy_types::{
     OrganizationAuthorityDescriptor, PrincipalHeadRef, PrincipalProjectionEntry,
     parse_organization_authority_descriptor,
 };
-use super::wire::{opt_u64, push_query_param, req_array, req_non_empty_str, req_obj, req_u64};
+use super::wire::{push_query_param, req_non_empty_str, req_obj};
 use crate::sync::{SyncError, hex_lower};
 #[cfg(test)]
 use crate::sync::{is_sha256_hex, validate_path_segment};
@@ -147,7 +148,12 @@ where
     }
     let path = organization_policy_history_path(organization_id, state_hash, before_version, None);
     let resp = client.get_json_verified(storage, &path, true)?;
-    parse_organization_policy_history_page(&resp, organization_id, state_hash, before_version, None)
+    OrgHistoryPageWire::from_wire(&resp).parse_page(
+        organization_id,
+        state_hash,
+        before_version,
+        None,
+    )
 }
 
 /// Path of one page of an organization's policy history.
@@ -293,155 +299,4 @@ pub(crate) fn diff_organization_group_heads(
         }
     }
     diff
-}
-
-pub(super) fn parse_organization_policy_history_page(
-    value: &Value,
-    expected_org_id: &str,
-    expected_state_hash: &str,
-    expected_before: Option<u64>,
-    expected_after: Option<u64>,
-) -> Result<OrganizationPolicyHistoryPage, SyncError> {
-    let ctx = "org_policy_history";
-    let root = req_obj(value, ctx)?;
-    let org_id = req_non_empty_str(root, "organizationId", ctx)?;
-    if org_id != expected_org_id {
-        return Err(SyncError::Protocol(format!(
-            "org_policy_history organizationId '{org_id}' != '{expected_org_id}'"
-        )));
-    }
-    let state_hash = req_non_empty_str(root, "stateHash", ctx)?;
-    if state_hash != expected_state_hash {
-        return Err(SyncError::protocol(
-            "org_policy_history stateHash does not match requested pin",
-        ));
-    }
-    let before_version = req_u64(root, "beforeVersion", ctx)?;
-    if before_version < 2 {
-        return Err(SyncError::protocol(
-            "org_policy_history beforeVersion must be >= 2",
-        ));
-    }
-    if let Some(req_bv) = expected_before
-        && before_version != req_bv
-    {
-        return Err(SyncError::Protocol(format!(
-            "org_policy_history beforeVersion {before_version} != requested {req_bv}"
-        )));
-    }
-    let next_before_version = opt_u64(root, "nextBeforeVersion", ctx)?;
-    if let Some(nbv) = next_before_version
-        && (nbv < 2 || nbv >= before_version)
-    {
-        return Err(SyncError::Protocol(format!(
-            "org_policy_history nextBeforeVersion {nbv} invalid relative to {before_version}"
-        )));
-    }
-
-    let ev_val = root
-        .get("evidence")
-        .ok_or_else(|| SyncError::protocol("org_policy_history missing evidence"))?;
-    let ev = req_obj(ev_val, "org_policy_history.evidence")?;
-    let organization_source = match ev.get("organization") {
-        None | Some(Value::Null) => None,
-        Some(v) => {
-            let src = parse_history_source(v, "organization")?;
-            if src.head.principal_id != expected_org_id
-                || src.head.state_hash != expected_state_hash
-            {
-                return Err(SyncError::protocol(
-                    "org_policy_history organization source mismatches requested pin",
-                ));
-            }
-            Some(src)
-        }
-    };
-    let payloads_arr = req_array(ev, "organizationPayloads", "org_policy_history.evidence")?;
-    let organization_payloads = payloads_arr
-        .iter()
-        .map(|item| {
-            parse_organization_payload_evidence(
-                item,
-                expected_org_id,
-                before_version,
-                expected_after,
-            )
-        })
-        .collect::<Result<Vec<_>, SyncError>>()?;
-    let groups_arr = req_array(ev, "groups", "org_policy_history.evidence")?;
-    let mut group_sources = Vec::with_capacity(groups_arr.len());
-    for item in groups_arr {
-        group_sources.push(parse_history_source(item, "group")?);
-    }
-
-    Ok(OrganizationPolicyHistoryPage {
-        organization_id: org_id,
-        state_hash,
-        before_version,
-        next_before_version,
-        organization_source,
-        organization_payloads,
-        group_sources,
-    })
-}
-
-fn parse_organization_payload_evidence(
-    item: &Value,
-    expected_org_id: &str,
-    before_version: u64,
-    expected_after: Option<u64>,
-) -> Result<OrganizationDirectoryPayloadEvidence, SyncError> {
-    let obj = req_obj(item, "org_policy_history.organizationPayloads.item")?;
-    let ref_val = obj
-        .get("reference")
-        .ok_or_else(|| SyncError::protocol("organizationPayload missing reference"))?;
-    let reference = PrincipalHeadRef::from_json(ref_val)?;
-    if reference.principal_type != "organization"
-        || reference.principal_id != expected_org_id
-        || reference.version >= before_version
-        || expected_after.is_some_and(|after| reference.version <= after)
-    {
-        return Err(SyncError::Protocol(
-            "organizationPayload reference outside target organization or beforeVersion window"
-                .to_owned(),
-        ));
-    }
-    let payload_val = obj
-        .get("payload")
-        .ok_or_else(|| SyncError::protocol("organizationPayload missing payload"))?;
-    let payload_obj = req_obj(payload_val, "org_policy_history.payload")?;
-    let ciphertext = req_non_empty_str(payload_obj, "ciphertext", "payload")?;
-    let ciphertext_hash = hex_lower(&principal_state_payload_ciphertext_hash(&ciphertext));
-    let descriptor = parse_organization_authority_descriptor(&ciphertext)?;
-    if descriptor.organization_id != expected_org_id {
-        return Err(SyncError::protocol(
-            "organizationPayload descriptor organizationId mismatch",
-        ));
-    }
-    Ok(OrganizationDirectoryPayloadEvidence {
-        reference,
-        ciphertext,
-        ciphertext_hash,
-        descriptor,
-    })
-}
-
-fn parse_history_source(
-    value: &Value,
-    expected_principal_type: &str,
-) -> Result<PolicyHistorySource, SyncError> {
-    let ctx = "policy_history_source";
-    let obj = req_obj(value, ctx)?;
-    let head_val = obj
-        .get("head")
-        .ok_or_else(|| SyncError::protocol("policy_history_source missing head"))?;
-    let head = PrincipalHeadRef::from_json(head_val)?;
-    if head.principal_type != expected_principal_type {
-        return Err(SyncError::Protocol(format!(
-            "policy_history_source expected principalType '{expected_principal_type}', got '{}'",
-            head.principal_type
-        )));
-    }
-    let grant = req_non_empty_str(obj, "grant", ctx)?;
-    Ok(PolicyHistorySource { head, grant })
 }
