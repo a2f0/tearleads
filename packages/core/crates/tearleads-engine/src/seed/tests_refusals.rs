@@ -333,7 +333,6 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_collaborator_share_and_db_isolation<H: tearleads_client::ports::HttpPort>(
     dir: &TempTestDir,
     owner_db: &mut impl StoragePort,

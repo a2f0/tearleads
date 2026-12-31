@@ -170,45 +170,66 @@ fn build_stateful_http(state: &RefCell<StatefulOnlineMock>) -> impl HttpPort + '
     DynamicMockHttp::new(move |req: &HttpRequest| handle_stateful_online_http(state, req))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct OnlineSeedActor<'a> {
+    pub(super) clock: &'a FixedClock,
+    pub(super) alice: &'a UserActor,
+    pub(super) root_proj: &'a Value,
+    pub(super) signing_key: &'a [u8; 32],
+}
+
+impl<'a> OnlineSeedActor<'a> {
+    pub(super) fn new(
+        clock: &'a FixedClock,
+        alice: &'a UserActor,
+        root_proj: &'a Value,
+        signing_key: &'a [u8; 32],
+    ) -> Self {
+        Self {
+            clock,
+            alice,
+            root_proj,
+            signing_key,
+        }
+    }
+}
+
 fn run_online_pass<H: HttpPort>(
     db: &mut impl tearleads_client::ports::StoragePort,
     blobs: &mut MemoryBlobStore,
-    sync_client: &mut crate::sync::http::SyncHttpClient<'_, H, FixedClock>,
-    rng: &mut TestRng,
-    clock: &FixedClock,
-    source: &mut super::spec::MemoryAssetSource,
-    held: &mut HeldProjectionCitations,
-    alice: &UserActor,
-    root_proj: &Value,
-    signing_key: &[u8; 32],
-    enc_key: &[u8],
+    run: &mut OnlineSeedRun<'_, '_, H>,
 ) -> Result<super::runner::SeedContinuityOnlineReport, SeedError> {
     let crypto = PureRustBulkCrypto;
-    let caller_keys = alice.caller_keys();
+    let caller_keys = run.actor.alice.caller_keys();
     let mut user_targets = StringMap::new();
-    user_targets.insert("user-alice".to_owned(), alice.target.clone());
+    user_targets.insert("user-alice".to_owned(), run.actor.alice.target.clone());
     let empty_groups = StringMap::new();
-    let signers = signer_keys_for(&[alice]);
+    let signers = signer_keys_for(&[run.actor.alice]);
     let mut initial_projs = BTreeMap::new();
-    initial_projs.insert("ctr-root".to_owned(), root_proj.clone());
+    initial_projs.insert("ctr-root".to_owned(), run.actor.root_proj.clone());
     seed_continuity_online(
         db,
         blobs,
-        sync_client,
+        run.sync_client,
         &crypto,
-        rng,
-        clock,
-        source,
-        held,
+        run.rng,
+        run.actor.clock,
+        run.source,
+        run.held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",
-            root_projection: root_proj.clone(),
-            signing_private_key: signing_key,
-            epoch1_user_encryption_secret_key: enc_key,
+            root_projection: run.actor.root_proj.clone(),
+            signing_private_key: run.actor.signing_key,
+            epoch1_user_encryption_secret_key: &run.actor.alice.kem_sk,
             reference_date: Some("2026-04-01"),
-            mutation_ctx: make_ctx(alice, &caller_keys, &user_targets, &empty_groups, &signers),
+            mutation_ctx: make_ctx(
+                run.actor.alice,
+                &caller_keys,
+                &user_targets,
+                &empty_groups,
+                &signers,
+            ),
             container_projections: initial_projs,
             known_keks: StringMap::new(),
             existing_grants: Vec::new(),
@@ -217,6 +238,32 @@ fn run_online_pass<H: HttpPort>(
         },
         NoRoster::None,
     )
+}
+
+pub(super) struct OnlineSeedRun<'a, 'c, H: HttpPort> {
+    pub(super) sync_client: &'a mut crate::sync::http::SyncHttpClient<'c, H, FixedClock>,
+    pub(super) rng: &'a mut TestRng,
+    pub(super) source: &'a mut super::spec::MemoryAssetSource,
+    pub(super) held: &'a mut HeldProjectionCitations,
+    pub(super) actor: OnlineSeedActor<'a>,
+}
+
+impl<'a, 'c, H: HttpPort> OnlineSeedRun<'a, 'c, H> {
+    pub(super) fn new(
+        sync_client: &'a mut crate::sync::http::SyncHttpClient<'c, H, FixedClock>,
+        rng: &'a mut TestRng,
+        source: &'a mut super::spec::MemoryAssetSource,
+        held: &'a mut HeldProjectionCitations,
+        actor: OnlineSeedActor<'a>,
+    ) -> Self {
+        Self {
+            sync_client,
+            rng,
+            source,
+            held,
+            actor,
+        }
+    }
 }
 
 #[test]
@@ -245,40 +292,18 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
     let mut source = build_mini_online_source();
     let mut held = HeldProjectionCitations::default();
 
+    let signing_key = [33_u8; 32];
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+
     // Run 1 persists contact/0, note/0, and file/0, then fails staging attachment.
-    let err = run_online_pass(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &[33_u8; 32],
-        &alice.kem_sk,
-    )
-    .unwrap_err();
+    let err = run_online_pass(&mut db, &mut blobs, &mut run).unwrap_err();
     assert!(matches!(err, SeedError::Sync(_)));
     assert_eq!(srv.borrow().doc_posts, 3);
 
     // Run 2 (with only ctr-root in container_projections) fetches Contacts projection,
     // retries vacant attachment on file/0, and creates SharedDocs + its note.
-    let run2 = run_online_pass(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &[33_u8; 32],
-        &alice.kem_sk,
-    )
-    .unwrap();
+    let run2 = run_online_pass(&mut db, &mut blobs, &mut run).unwrap();
     assert_eq!(run2.documents_skipped_existing, 3);
     assert_eq!(run2.documents_created, 1);
     assert_eq!(run2.attachments_uploaded, 1);
@@ -289,20 +314,7 @@ fn online_seeding_retries_vacant_attachments_and_reruns_with_empty_projections()
     // SharedDocs projections from the server and performs zero mutations.
     let creates_before = srv.borrow().container_creates;
     let queries_before = srv.borrow().projection_queries;
-    let run3 = run_online_pass(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &[33_u8; 32],
-        &alice.kem_sk,
-    )
-    .unwrap();
+    let run3 = run_online_pass(&mut db, &mut blobs, &mut run).unwrap();
     assert_eq!(run3.folders_existing, 1);
     assert_eq!(run3.folders_created, 0);
     assert_eq!(run3.documents_skipped_existing, 4);
@@ -339,20 +351,10 @@ fn online_seeding_fails_cleanly_when_409_doc_projection_is_unavailable() {
     let mut source = build_mini_online_source();
     let mut held = HeldProjectionCitations::default();
 
-    let err = run_online_pass(
-        &mut db,
-        &mut blobs,
-        &mut sync_client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &[35_u8; 32],
-        &alice.kem_sk,
-    )
-    .unwrap_err();
+    let signing_key = [35_u8; 32];
+    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
+    let mut run = OnlineSeedRun::new(&mut sync_client, &mut rng, &mut source, &mut held, actor);
+    let err = run_online_pass(&mut db, &mut blobs, &mut run).unwrap_err();
     assert!(matches!(
         err,
         SeedError::Sync(SyncError::HttpStatus(http)) if http.status == 404

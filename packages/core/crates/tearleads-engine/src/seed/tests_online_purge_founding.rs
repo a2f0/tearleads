@@ -31,14 +31,11 @@ use super::tests_metadata_guards::NoRoster;
 use super::tests_online_race_harness::{
     RaceMockServer, build_forged_founding_update, build_valid_purge_proof, handle_race_mock_http,
 };
-use super::tests_online_resume::build_mini_online_source;
+use super::tests_online_resume::{OnlineSeedActor, OnlineSeedRun, build_mini_online_source};
 
 struct OnlineTestEnv<'a> {
     dir: &'a TempTestDir,
-    clock: &'a FixedClock,
-    alice: &'a UserActor,
-    root_proj: &'a serde_json::Value,
-    signing_key: &'a [u8; 32],
+    actor: OnlineSeedActor<'a>,
 }
 
 impl OnlineTestEnv<'_> {
@@ -58,18 +55,8 @@ impl OnlineTestEnv<'_> {
         let mut db = open_chacha_db(self.dir, db_name, db_seed);
         let mut blobs = MemoryBlobStore::new();
         seed_container(&mut db, "ctr-root", "org-1", None, true);
-        let res = run_recovery_online(
-            &mut db,
-            &mut blobs,
-            client,
-            rng,
-            self.clock,
-            source,
-            held,
-            self.alice,
-            self.root_proj,
-            self.signing_key,
-        );
+        let mut run = OnlineSeedRun::new(client, rng, source, held, self.actor);
+        let res = run_recovery_online(&mut db, &mut blobs, &mut run);
         (db, blobs, res)
     }
 }
@@ -89,10 +76,7 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
     let note_doc_id = derive_stable_document_id(&note_local);
     let env = OnlineTestEnv {
         dir: &dir,
-        clock: &clock,
-        alice: &alice,
-        root_proj: &root.writer_projection,
-        signing_key: &signing_key,
+        actor: OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key),
     };
 
     let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
@@ -152,19 +136,8 @@ fn verified_purge_proof_pins_and_skips_while_missing_or_forged_proof_fails_close
 
     // 3. Rerun honors local purge pin with zero POST /documents for note_doc_id.
     srv.borrow_mut().doc_post_ids.clear();
-    let r3 = run_recovery_online(
-        &mut db2,
-        &mut blobs2,
-        &mut client,
-        &mut rng,
-        &clock,
-        &mut source,
-        &mut held,
-        &alice,
-        &root.writer_projection,
-        &signing_key,
-    )
-    .unwrap();
+    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, env.actor);
+    let r3 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r3.documents_skipped_purged, 1);
     assert!(!srv.borrow().doc_post_ids.contains(&note_doc_id));
 }
@@ -200,10 +173,7 @@ fn run_founding_refusal_case(case: &str) {
     let note_doc_id = derive_stable_document_id(&note_local);
     let env = OnlineTestEnv {
         dir: &dir,
-        clock: &clock,
-        alice: &alice,
-        root_proj: &shared_root_proj,
-        signing_key: &signing_key,
+        actor: OnlineSeedActor::new(&clock, &alice, &shared_root_proj, &signing_key),
     };
 
     let srv = RefCell::new(RaceMockServer::new(shared_root_proj.clone()));

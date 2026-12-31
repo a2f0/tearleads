@@ -316,6 +316,14 @@ fn handle_idempotent_refusal_http(
     panic!("unexpected scripted URL: {}", req.url);
 }
 
+struct IdemRefusalActors<'a> {
+    owner: &'a UserActor,
+    collab: &'a UserActor,
+    root_proj: &'a Value,
+    trash_proj: &'a Value,
+    collab_root_proj: &'a Value,
+}
+
 struct IdemCollabRegistrar(UserActor);
 
 impl MemberRegistrar for IdemCollabRegistrar {
@@ -334,85 +342,87 @@ impl MemberRegistrar for IdemCollabRegistrar {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_owner_and_collab_pass<H: tearleads_client::ports::HttpPort>(
-    owner_db: &mut impl StoragePort,
-    collab_db: &mut impl StoragePort,
-    client: &mut SyncHttpClient<'_, H, FixedClock>,
-    rng: &mut TestRng,
-    owner: &UserActor,
-    collab: &UserActor,
-    root_proj: &Value,
-    trash_proj: &Value,
-    collab_root_proj: &Value,
-    registrar: &mut IdemCollabRegistrar,
-    owner_held: &mut HeldProjectionCitations,
-    collab_held: &mut HeldProjectionCitations,
-) -> (
-    SeedSyncRefusalsOwnerRemoteResult,
-    SeedReadOnlyCollaboratorResult,
-) {
-    let crypto = PureRustBulkCrypto;
-    let empty_groups = StringMap::new();
-    let owner_keys = owner.caller_keys();
-    let owner_targets = StringMap::from([("user-owner".to_owned(), owner.target.clone())]);
-    let owner_signers = signer_keys_for(&[owner]);
-    let owner_ctx = make_ctx(
-        owner,
-        &owner_keys,
-        &owner_targets,
-        &empty_groups,
-        &owner_signers,
-    );
-    let owner_res = seed_sync_refusals_owner_remote(
-        owner_db,
-        client,
-        &crypto,
-        rng,
-        owner_held,
-        SeedSyncRefusalsRemoteInput {
-            organization_id: "org-owner",
-            root_id: "ctr-root",
-            root_projection: root_proj.clone(),
-            trash_projection: trash_proj.clone(),
-            signing_private_key: &[21_u8; 32],
-            guide_text: None,
-            mutation_ctx: owner_ctx,
-            known_keks: StringMap::new(),
-        },
-    )
-    .unwrap();
-    let collab_keys = collab.caller_keys();
-    let collab_targets = StringMap::from([
-        ("user-collab".to_owned(), collab.target.clone()),
-        ("user-owner".to_owned(), owner.target.clone()),
-    ]);
-    let collab_signers = signer_keys_for(&[collab]);
-    let collab_ctx = make_ctx(
-        collab,
-        &collab_keys,
-        &collab_targets,
-        &empty_groups,
-        &collab_signers,
-    );
-    let mut collaborator_known_keks = StringMap::new();
-    let collab_res = seed_read_only_collaborator_refusal_share(
-        collab_db,
-        client,
-        &crypto,
-        rng,
-        registrar,
-        collab_held,
-        &[21_u8; 32],
-        &owner.target,
-        "ctr-collab-root",
-        collab_root_proj,
-        &[22_u8; 32],
-        &collab_ctx,
-        &mut collaborator_known_keks,
-    )
-    .unwrap();
-    (owner_res, collab_res)
+struct IdemRefusalStores<'a, S> {
+    owner_db: &'a mut S,
+    collab_db: &'a mut S,
+    owner_held: &'a mut HeldProjectionCitations,
+    collab_held: &'a mut HeldProjectionCitations,
+}
+
+impl<S: StoragePort> IdemRefusalStores<'_, S> {
+    fn run_pass<H: tearleads_client::ports::HttpPort>(
+        &mut self,
+        client: &mut SyncHttpClient<'_, H, FixedClock>,
+        rng: &mut TestRng,
+        actors: &IdemRefusalActors<'_>,
+        registrar: &mut IdemCollabRegistrar,
+    ) -> (
+        SeedSyncRefusalsOwnerRemoteResult,
+        SeedReadOnlyCollaboratorResult,
+    ) {
+        let crypto = PureRustBulkCrypto;
+        let empty_groups = StringMap::new();
+        let owner_keys = actors.owner.caller_keys();
+        let owner_targets =
+            StringMap::from([("user-owner".to_owned(), actors.owner.target.clone())]);
+        let owner_signers = signer_keys_for(&[actors.owner]);
+        let owner_ctx = make_ctx(
+            actors.owner,
+            &owner_keys,
+            &owner_targets,
+            &empty_groups,
+            &owner_signers,
+        );
+        let owner_res = seed_sync_refusals_owner_remote(
+            self.owner_db,
+            client,
+            &crypto,
+            rng,
+            self.owner_held,
+            SeedSyncRefusalsRemoteInput {
+                organization_id: "org-owner",
+                root_id: "ctr-root",
+                root_projection: actors.root_proj.clone(),
+                trash_projection: actors.trash_proj.clone(),
+                signing_private_key: &[21_u8; 32],
+                guide_text: None,
+                mutation_ctx: owner_ctx,
+                known_keks: StringMap::new(),
+            },
+        )
+        .unwrap();
+        let collab_keys = actors.collab.caller_keys();
+        let collab_targets = StringMap::from([
+            ("user-collab".to_owned(), actors.collab.target.clone()),
+            ("user-owner".to_owned(), actors.owner.target.clone()),
+        ]);
+        let collab_signers = signer_keys_for(&[actors.collab]);
+        let collab_ctx = make_ctx(
+            actors.collab,
+            &collab_keys,
+            &collab_targets,
+            &empty_groups,
+            &collab_signers,
+        );
+        let mut collaborator_known_keks = StringMap::new();
+        let collab_res = seed_read_only_collaborator_refusal_share(
+            self.collab_db,
+            client,
+            &crypto,
+            rng,
+            registrar,
+            self.collab_held,
+            &[21_u8; 32],
+            &actors.owner.target,
+            "ctr-collab-root",
+            actors.collab_root_proj,
+            &[22_u8; 32],
+            &collab_ctx,
+            &mut collaborator_known_keks,
+        )
+        .unwrap();
+        (owner_res, collab_res)
+    }
 }
 
 #[test]
@@ -455,26 +465,27 @@ fn remote_sync_refusals_owner_and_collaborator_are_idempotent_on_rerun() {
     let mut owner_held = HeldProjectionCitations::default();
     let mut collab_held = HeldProjectionCitations::default();
 
-    let mut run_pass = || {
-        run_owner_and_collab_pass(
-            &mut db,
-            &mut collab_db,
-            &mut client,
-            &mut rng,
-            &owner,
-            &collab,
-            &root.writer_projection,
-            &trash.writer_projection,
-            &collab_root.writer_projection,
-            &mut registrar,
-            &mut owner_held,
-            &mut collab_held,
-        )
+    let actors = IdemRefusalActors {
+        owner: &owner,
+        collab: &collab,
+        root_proj: &root.writer_projection,
+        trash_proj: &trash.writer_projection,
+        collab_root_proj: &collab_root.writer_projection,
     };
-    let (first_owner, first_collab) = run_pass();
-    srv.borrow_mut().calls.clear();
-    let (second_owner, second_collab) = run_pass();
-    drop(run_pass);
+    let (first_owner, first_collab, second_owner, second_collab) = {
+        let mut stores = IdemRefusalStores {
+            owner_db: &mut db,
+            collab_db: &mut collab_db,
+            owner_held: &mut owner_held,
+            collab_held: &mut collab_held,
+        };
+        let (first_owner, first_collab) =
+            stores.run_pass(&mut client, &mut rng, &actors, &mut registrar);
+        srv.borrow_mut().calls.clear();
+        let (second_owner, second_collab) =
+            stores.run_pass(&mut client, &mut rng, &actors, &mut registrar);
+        (first_owner, first_collab, second_owner, second_collab)
+    };
 
     assert_eq!(second_owner, first_owner);
     assert_eq!(second_collab, first_collab);

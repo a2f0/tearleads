@@ -164,7 +164,7 @@
     "packages/core/crates/tearleads-engine/src/editing/tests": 500,
     "packages/core/crates/tearleads-engine/src/keyring": 161,
     "packages/core/crates/tearleads-engine/src/provenance": 627,
-    "packages/core/crates/tearleads-engine/src/seed": 2571,
+    "packages/core/crates/tearleads-engine/src/seed": 2509,
     "packages/core/crates/tearleads-engine/src/sync": 108,
     "packages/core/crates/tearleads-engine/src/sync/attachments": 337,
     "packages/core/crates/tearleads-engine/src/sync/crawl": 349,
