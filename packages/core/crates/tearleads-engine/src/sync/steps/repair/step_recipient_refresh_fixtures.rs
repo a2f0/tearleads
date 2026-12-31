@@ -49,7 +49,9 @@ use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair_stale_tests::lane_of;
 use crate::sync::steps::step_http::run_step_machine_blocking;
 use crate::sync::transport::verified_read::run_verified_read;
-use crate::sync::trust::organization_admins::build_external_authority_json;
+use crate::sync::trust::organization_admins::{
+    VerifiedPolicyBundleRef, build_external_authority_json,
+};
 use crate::sync::trust::principal_sync::PrincipalPolicySignerKey;
 
 #[path = "step_recipient_refresh_repairs_fixture.rs"]
@@ -269,7 +271,11 @@ impl Team {
                 signing_public_key: author.signer_public_key.clone(),
             }],
             external_authority: Some(VerifiedPolicyAuthority::from_test_value(
-                build_external_authority_json(admins, ADMINS).unwrap(),
+                build_external_authority_json(
+                    VerifiedPolicyBundleRef::from_verified_json(admins),
+                    ADMINS,
+                )
+                .unwrap(),
             )),
             expected_references: Vec::new(),
             now_epoch_ms: 2_000,

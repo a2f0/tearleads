@@ -25,8 +25,9 @@ use tearleads_engine::sync::projections::deletion::{
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::{
-    ProjectionSignerWarmup, ProjectionWireSlice, SyncError, TrustedUserChainHistory, WriterKeyMap,
-    check_known_organization, warm_missing_projection_device_signers_for_org,
+    ProjectionSignerWarmup, ProjectionWireSlice, ServedProjectionRef, SyncError,
+    TrustedUserChainHistory, WriterKeyMap, check_known_organization,
+    warm_missing_projection_device_signers_for_org,
 };
 use zeroize::Zeroizing;
 
@@ -356,7 +357,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
         let served = fetched.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
         })?;
-        check_known_organization(ports.storage, served)?;
+        check_known_organization(ports.storage, ServedProjectionRef::from_wire(served))?;
         check_served_descendant_placement(
             served,
             cid,

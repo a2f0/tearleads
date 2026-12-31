@@ -31,7 +31,9 @@ use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
 };
 use crate::sync::trust::organization_admins::{CitedAuthority, unauthorized};
-use crate::sync::trust::principal_sync::verify_principal_member_envelopes_response;
+use crate::sync::trust::principal_sync::{
+    MemberEnvelopesResponseWire, verify_principal_member_envelopes_response,
+};
 use crate::sync::{SyncError, is_sha256_hex};
 
 impl GroupPolicyWarmupStep {
@@ -142,7 +144,7 @@ impl GroupPolicyWarmupStep {
         let group_id = &target.head.principal_id;
         self.checking = Some((target.organization_id.clone(), group_id.clone()));
         let bundle_wire = PolicyBundleWire::from_wire(&bundle);
-        let cited = CitedAuthority::of(group_id, &bundle)?;
+        let cited = CitedAuthority::of(group_id, bundle_wire)?;
         if let Some(cited) = &cited
             && let Some(missing) = self.missing_authority(&target, cited, bundle_wire)?
         {
@@ -277,7 +279,7 @@ impl GroupPolicyWarmupStep {
     ) -> Result<(), SyncError> {
         let resp = decode_step_json_response(raw)?;
         verify_principal_member_envelopes_response(
-            &resp,
+            MemberEnvelopesResponseWire::from_wire(&resp),
             "group",
             &state.target.head.principal_id,
             state.target.head.key_epoch,

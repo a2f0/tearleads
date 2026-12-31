@@ -33,6 +33,7 @@ pub use super::workflows_recite_pinned::{
 };
 use crate::sync::trust::group_owners::check_stored_group_owners;
 use crate::sync::trust::people_with_newer_keys::RESERVED_WORKFLOW_STEPS_AFTER_REPAIR;
+use crate::sync::trust::served_organization::ServedProjectionRef;
 
 /// Submits a single `POST /containers/{id}/recite` and conditionally persists
 /// the verified recitation ack when every pinned path checkpoint still matches.
@@ -60,7 +61,11 @@ where
         ctx.signer_public_keys,
         ctx.group_policies,
     )?;
-    check_stored_group_owners(storage, projection, ctx.group_policies)?;
+    check_stored_group_owners(
+        storage,
+        ServedProjectionRef::from_wire(projection),
+        ctx.group_policies,
+    )?;
     let plan = build_container_recite_plan(
         rng,
         ContainerProjectionWire::from_wire(projection),
@@ -124,7 +129,11 @@ where
             ctx.signer_public_keys,
             ctx.group_policies,
         )?;
-        check_stored_group_owners(storage, proj, ctx.group_policies)?;
+        check_stored_group_owners(
+            storage,
+            ServedProjectionRef::from_wire(proj),
+            ctx.group_policies,
+        )?;
         let depth = proj
             .get("path")
             .and_then(Value::as_array)

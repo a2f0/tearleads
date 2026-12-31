@@ -20,7 +20,6 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::sync::SyncError;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
 use crate::sync::steps::policy::step_projection_checkpoints::{
     enforce_and_advance_projection_checkpoints, record_keying_security_incident,
@@ -30,6 +29,7 @@ use crate::sync::trust::served_organization::{
     settle_false_records,
 };
 use crate::sync::trust::served_organization_tests::fixtures::{document_record, note_row};
+use crate::sync::{ServedProjectionRef, SyncError};
 use crate::test_support::{TempTestDir, open_chacha_db, seed_container};
 
 const HOME: &str = "org-home";
@@ -79,7 +79,7 @@ fn pin(db: &mut NativeSqliteConnection, kind: &str, id: &str, organization_id: &
 
 /// `None` if the projection is accepted, or else the organization is refused.
 fn refused(db: &mut NativeSqliteConnection, projection: &Value) -> bool {
-    match hold_to_known_organization(db, projection) {
+    match hold_to_known_organization(db, ServedProjectionRef::from_wire(projection)) {
         Ok(_) => false,
         Err(SyncError::Keying(refusal)) => {
             assert_eq!(
@@ -94,7 +94,8 @@ fn refused(db: &mut NativeSqliteConnection, projection: &Value) -> bool {
 
 /// Accepts `projection` the way a sync does, and returns the incidents so far.
 fn accept(db: &mut NativeSqliteConnection, projection: &Value) -> Vec<(String, i64)> {
-    let false_records = hold_to_known_organization(db, projection).unwrap();
+    let false_records =
+        hold_to_known_organization(db, ServedProjectionRef::from_wire(projection)).unwrap();
     settle_false_records(db, false_records, AFTER).unwrap();
     incidents(db)
 }
@@ -426,7 +427,9 @@ fn a_folder_that_nothing_tells_the_organization_of_is_refused() {
         assert_eq!(pinned(db, "container", FOLDER), [HOME]);
     }
 
-    let refusal = hold_to_known_organization(&mut db, &folder_in(HOME)).unwrap_err();
+    let refusal =
+        hold_to_known_organization(&mut db, ServedProjectionRef::from_wire(&folder_in(HOME)))
+            .unwrap_err();
     let (operation, id) = ("container.create", Some(FOLDER));
     record_keying_security_incident(
         &mut db,
