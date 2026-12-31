@@ -12,24 +12,15 @@ use crate::error::CliError;
 
 use super::http::{MonitorEntry, VisibleMonitorEntry};
 
-/// Per-leaf identifying evidence attached to durable `security_incidents` rows
-/// so distinct bad leaves under the same checkpoint do not collapse into one ID.
-#[derive(Debug, Clone)]
-pub(super) struct OffendingLeafEvidence {
-    pub(super) leaf_index: u64,
-    pub(super) leaf_hash: String,
-    pub(super) object_key: String,
-}
-
 pub(super) enum VisibleEntryFailure {
     HashMismatch {
         message: String,
-        leaf: Box<OffendingLeafEvidence>,
+        leaf_index: u64,
     },
     Lineage {
         code: KeyingVerificationCode,
         message: String,
-        leaf: Box<OffendingLeafEvidence>,
+        leaf_index: u64,
     },
     Other(CliError),
 }
@@ -64,11 +55,7 @@ pub(super) fn verify_visible_entry(
                 encode_lower_hex(&computed_hash),
                 entry.leaf_hash_hex
             ),
-            leaf: Box::new(OffendingLeafEvidence {
-                leaf_index: entry.leaf_index,
-                leaf_hash: entry.leaf_hash_hex.clone(),
-                object_key: detail.object_key.clone(),
-            }),
+            leaf_index: entry.leaf_index,
         });
     }
     let expected_terminal = matches!(
@@ -105,11 +92,7 @@ pub(super) fn verify_visible_entry(
                 "lineage violation at index {} for '{log_id}': {err}",
                 entry.leaf_index
             ),
-            leaf: Box::new(OffendingLeafEvidence {
-                leaf_index: entry.leaf_index,
-                leaf_hash: entry.leaf_hash_hex.clone(),
-                object_key: leaf.object_key().clone(),
-            }),
+            leaf_index: entry.leaf_index,
         }
     })
 }

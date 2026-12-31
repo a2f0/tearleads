@@ -462,7 +462,7 @@ export function verifyClientManifestMatchesApiEnv(
       const expectedShardAnchor = options.orgShardGenesisAnchors?.[orgId];
       if (expectedShardAnchor === undefined) {
         throw new Error(
-          `orgShards.${orgId} requires an explicit expected genesisAnchor in orgShardGenesisAnchors`,
+          `orgShards.${orgId} requires an explicit expected genesisAnchor in orgShardGenesisAnchors (the CLI verifies global-log-only manifests)`,
         );
       }
       const expectedShard = deriveConfiguredLogFromValidated(

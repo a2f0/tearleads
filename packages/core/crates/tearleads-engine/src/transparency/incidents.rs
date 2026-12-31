@@ -394,12 +394,12 @@ pub struct MonitorSecurityViolation<'a> {
     pub candidate_seen: Option<&'a SignedTransparencyCheckpoint>,
     /// ML-DSA-87-authenticated candidate witnessed checkpoint, if verified.
     pub candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
-    /// Offending leaf index for per-leaf hash or lineage violations.
+    /// Offending leaf index (`0..signedTreeSize`) for per-leaf hash or lineage
+    /// violations (`None` for checkpoint/tree-level violations). Only this
+    /// checkpoint-bounded index is persisted into `evidence_hashes` before
+    /// Merkle-root verification so an adversarial server cannot churn arbitrary
+    /// incident IDs with unauthenticated hash/key strings.
     pub leaf_index: Option<u64>,
-    /// Offending leaf hash hex for per-leaf hash or lineage violations.
-    pub leaf_hash: Option<&'a str>,
-    /// Offending canonical object key for per-leaf violations, if known.
-    pub object_key: Option<&'a str>,
     /// ISO-8601 UTC timestamp of detection.
     pub now_iso: &'a str,
 }
@@ -422,12 +422,6 @@ pub fn record_monitor_security_violation<S: StoragePort + ?Sized>(
     }
     if let Some(idx) = violation.leaf_index {
         let _ = evidence.insert("offendingLeafIndex".to_owned(), idx.to_string());
-    }
-    if let Some(hash) = violation.leaf_hash {
-        let _ = evidence.insert("offendingLeafHash".to_owned(), hash.to_owned());
-    }
-    if let Some(key) = violation.object_key {
-        let _ = evidence.insert("offendingObjectKey".to_owned(), key.to_owned());
     }
     match append_security_incident(
         storage,

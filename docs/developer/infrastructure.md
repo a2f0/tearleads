@@ -355,8 +355,9 @@ and verify zero key/quorum drift before shipping with
 (`--tier <staging|prod> --format dotenv-web|dotenv-capacitor` or
 `--verify-env <VAR>` / `--verify-file <PATH>`; pass `--genesis-tree-size`,
 `--genesis-log-root`, and `--source-checkpoint-json` for both export and verify
-after a cutover to a non-default `logId`, and note the CLI targets the tier
-global log and fails closed if unpinned `/shards/` logs are configured). Keep
+after a cutover to a non-default `logId`, and note the CLI handles
+global-log-only manifests and fails closed if `orgShards` or `/shards/` logs
+are configured). Keep
 an offline backup of those signing seeds: losing or rotating them requires
 retiring the affected log and cutting over to a new `logId` with a genesis
 snapshot. The deploy refuses to drop Worker-held

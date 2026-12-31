@@ -17,7 +17,6 @@ use tearleads_engine::transparency::{MonitorSecurityViolation, record_monitor_se
 use crate::error::CliError;
 
 use super::http::{extract_optional_checkpoint, fetch_consistency_proof};
-use super::lineage::OffendingLeafEvidence;
 
 pub(super) const AUDIT_INCIDENT_OPERATION: &str = "transparency.audit";
 
@@ -30,16 +29,13 @@ pub(super) struct AuditViolationContext<'a> {
     pub(super) durable_pin: Option<&'a TransparencyLogPin>,
     pub(super) candidate_seen: Option<&'a SignedTransparencyCheckpoint>,
     pub(super) candidate_witnessed: Option<&'a SignedTransparencyCheckpoint>,
-    pub(super) offending_leaf: Option<&'a OffendingLeafEvidence>,
+    pub(super) offending_leaf_index: Option<u64>,
     pub(super) now_iso: &'a str,
 }
 
-impl<'a> AuditViolationContext<'a> {
-    pub(super) const fn with_offending_leaf(
-        mut self,
-        leaf: Option<&'a OffendingLeafEvidence>,
-    ) -> Self {
-        self.offending_leaf = leaf;
+impl AuditViolationContext<'_> {
+    pub(super) const fn with_offending_leaf_index(mut self, leaf_index: Option<u64>) -> Self {
+        self.offending_leaf_index = leaf_index;
         self
     }
 }
@@ -71,9 +67,7 @@ pub(super) fn record_audit_violation<S: StoragePort + ?Sized>(
             durable_pin: vctx.durable_pin,
             candidate_seen: vctx.candidate_seen,
             candidate_witnessed: vctx.candidate_witnessed,
-            leaf_index: vctx.offending_leaf.map(|l| l.leaf_index),
-            leaf_hash: vctx.offending_leaf.map(|l| l.leaf_hash.as_str()),
-            object_key: vctx.offending_leaf.map(|l| l.object_key.as_str()),
+            leaf_index: vctx.offending_leaf_index,
             now_iso: vctx.now_iso,
         },
     ) {
@@ -165,7 +159,7 @@ impl<'a> ProbeContext<'a> {
             durable_pin: self.existing_pin,
             candidate_seen,
             candidate_witnessed,
-            offending_leaf: None,
+            offending_leaf_index: None,
             now_iso: self.now_iso,
         }
     }

@@ -287,6 +287,78 @@ describe("exportTransparencyManifest CLI", () => {
       expect(cutoverVerify.stdout.toString("utf8")).toContain(
         "genesis treeSize=42",
       );
+
+      // CLI fails closed on manifests pinning orgShards with an explicit global-log-only error.
+      const shardLogId = "transparency.tearleads.com/v1/prod/shards/org-alpha";
+      const shardWitness = createTestWitnessTarget(
+        "w-shard.cli.example/v1",
+        0xd1,
+      );
+      const signingKey = "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON";
+      const witnessKey = "TRANSPARENCY_WITNESS_CONFIG_JSON";
+      const envWithShard: NodeJS.ProcessEnv = {
+        ...env,
+        [signingKey]: JSON.stringify([
+          ...(JSON.parse(env[signingKey] ?? "[]") as unknown[]),
+          {
+            c2spEd25519SeedBase64: Buffer.alloc(32, 0x33).toString("base64"),
+            logId: shardLogId,
+            mlDsa87SeedBase64: Buffer.alloc(32, 0x44).toString("base64"),
+          },
+        ]),
+        [witnessKey]: JSON.stringify([
+          ...(JSON.parse(env[witnessKey] ?? "[]") as unknown[]),
+          {
+            logId: shardLogId,
+            maxColludingFaults: 0,
+            requiredWitnesses: 1,
+            witnesses: [
+              {
+                submissionUrl: `https://${shardWitness.target.witnessId}`,
+                vkey: shardWitness.vkey,
+              },
+            ],
+          },
+        ]),
+      };
+      const shardDerived = deriveTransparencyTrustManifestFromEnv(
+        envWithShard,
+        {
+          orgShards: {
+            "org-alpha": {
+              genesisAnchor: {
+                logRoot:
+                  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                sourceCheckpoint: null,
+                treeSize: 0,
+              },
+              logId: shardLogId,
+            },
+          },
+          tier: "prod",
+        },
+      );
+      const shardFile = join(tempDir, "shard-manifest.json");
+      writeFileSync(shardFile, shardDerived.manifestJson, "utf8");
+      const shardVerify = Bun.spawnSync(
+        [
+          process.execPath,
+          scriptPath,
+          "--tier",
+          "prod",
+          "--verify-file",
+          shardFile,
+        ],
+        {
+          env: { ...process.env, ...envWithShard },
+          stderr: "pipe",
+          stdout: "pipe",
+        },
+      );
+      expect(shardVerify.exitCode).not.toBe(0);
+      expect(shardVerify.stderr.toString("utf8")).toContain(
+        "global-log-only manifests",
+      );
     } finally {
       rmSync(tempDir, { force: true, recursive: true });
     }

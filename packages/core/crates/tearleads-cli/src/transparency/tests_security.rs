@@ -537,7 +537,8 @@ fn honest_checkpoint_wrong_top_level_log_id_refuses_without_incident_and_bad_lea
     }
 
     // 2. Two distinct bad leaves under the SAME signed checkpoint record distinct
-    //    security_incidents rows carrying offendingLeafIndex, offendingLeafHash, and offendingObjectKey.
+    //    security_incidents rows keyed by checkpoint-bounded offendingLeafIndex without
+    //    persisting unauthenticated server-claimed leafHash/objectKey strings.
     {
         let state = state_with_device_chain(now_secs, 2);
         let (mut env, _tmp, manifest_arg) = setup_saved_env(Arc::clone(&state));
@@ -545,8 +546,6 @@ fn honest_checkpoint_wrong_top_level_log_id_refuses_without_incident_and_bad_lea
         let tampered_0 = canonical_text(device_leaf(1, None, 'f').draft()).unwrap();
         let tampered_1 =
             canonical_text(device_leaf(2, Some(&"a".repeat(64)), 'e').draft()).unwrap();
-        let expected_hash_0 = encode_lower_hex(&state.lock().unwrap().entries[0].leaf_hash);
-        let expected_hash_1 = encode_lower_hex(&state.lock().unwrap().entries[1].leaf_hash);
 
         state.lock().unwrap().entries[0].tamper_json = Some(tampered_0);
         assert_audit_refused(&mut env, &args, "hash mismatch", None);
@@ -574,22 +573,8 @@ fn honest_checkpoint_wrong_top_level_log_id_refuses_without_incident_and_bad_lea
             .collect();
         assert!(indices.contains(&Some("0")), "{incidents:?}");
         assert!(indices.contains(&Some("1")), "{incidents:?}");
-        let hashes: Vec<Option<&str>> = evidences
-            .iter()
-            .map(|ev| ev["offendingLeafHash"].as_str())
-            .collect();
-        assert!(
-            hashes.contains(&Some(expected_hash_0.as_str())),
-            "{incidents:?}"
-        );
-        assert!(
-            hashes.contains(&Some(expected_hash_1.as_str())),
-            "{incidents:?}"
-        );
         assert!(evidences.iter().all(|ev| {
-            ev["offendingObjectKey"]
-                .as_str()
-                .is_some_and(|k| !k.is_empty())
+            ev.get("offendingLeafHash").is_none() && ev.get("offendingObjectKey").is_none()
         }));
     }
 }

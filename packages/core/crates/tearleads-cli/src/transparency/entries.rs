@@ -15,7 +15,7 @@ use tearleads_engine::sync::http::SyncHttpClient;
 use crate::error::CliError;
 
 use super::http::fetch_entries_page;
-use super::lineage::{OffendingLeafEvidence, VisibleEntryFailure, verify_visible_entry};
+use super::lineage::{VisibleEntryFailure, verify_visible_entry};
 
 /// Matches server `MAX_TRANSPARENCY_ENTRIES_LIMIT` (`@tearleads/validators/response`).
 const ENTRIES_PAGE_LIMIT: u64 = 256;
@@ -31,7 +31,7 @@ pub(super) struct EntryAuditOutcome {
 pub(super) enum EntryAuditError {
     SecurityViolation {
         code: KeyingVerificationCode,
-        leaf: Option<Box<OffendingLeafEvidence>>,
+        leaf_index: Option<u64>,
         error: CliError,
     },
     Other(CliError),
@@ -40,7 +40,7 @@ pub(super) enum EntryAuditError {
 enum ScanFailure {
     LineageAfterOpaque {
         code: KeyingVerificationCode,
-        leaf: Box<OffendingLeafEvidence>,
+        leaf_index: u64,
         message: String,
     },
     Audit(EntryAuditError),
@@ -79,7 +79,7 @@ pub(super) fn audit_log_entries<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         if empty_root != signed_root {
             return Err(EntryAuditError::SecurityViolation {
                 code: KeyingVerificationCode::HashMismatch,
-                leaf: None,
+                leaf_index: None,
                 error: CliError::Runtime(format!(
                     "empty RFC 6962 Merkle root {} does not match signed checkpoint root {} for '{}'",
                     encode_lower_hex(&empty_root),
@@ -103,12 +103,12 @@ pub(super) fn audit_log_entries<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             Err(ScanFailure::LineageAfterOpaque { .. }) if attempt == 0 => {}
             Err(ScanFailure::LineageAfterOpaque {
                 code,
-                leaf,
+                leaf_index,
                 message,
             }) => {
                 return Err(EntryAuditError::SecurityViolation {
                     code,
-                    leaf: Some(leaf),
+                    leaf_index: Some(leaf_index),
                     error: CliError::Runtime(format!(
                         "{message} (caller org visibility or 2FA state may have changed mid-scan)"
                     )),
@@ -149,7 +149,7 @@ fn run_full_scan<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     if computed != signed_root {
         return Err(ScanFailure::Audit(EntryAuditError::SecurityViolation {
             code: KeyingVerificationCode::HashMismatch,
-            leaf: None,
+            leaf_index: None,
             error: CliError::Runtime(format!(
                 "reconstructed RFC 6962 Merkle root {} does not match signed checkpoint root {} for '{}'",
                 encode_lower_hex(&computed),
@@ -216,25 +216,28 @@ fn scan_one_entries_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
                 Err(VisibleEntryFailure::Lineage {
                     code,
                     message,
-                    leaf,
+                    leaf_index,
                 }) => {
                     if scan.opaque_count > 0 {
                         return Err(ScanFailure::LineageAfterOpaque {
                             code,
-                            leaf,
+                            leaf_index,
                             message,
                         });
                     }
                     return Err(ScanFailure::Audit(EntryAuditError::SecurityViolation {
                         code,
-                        leaf: Some(leaf),
+                        leaf_index: Some(leaf_index),
                         error: CliError::Runtime(message),
                     }));
                 }
-                Err(VisibleEntryFailure::HashMismatch { message, leaf }) => {
+                Err(VisibleEntryFailure::HashMismatch {
+                    message,
+                    leaf_index,
+                }) => {
                     return Err(ScanFailure::Audit(EntryAuditError::SecurityViolation {
                         code: KeyingVerificationCode::HashMismatch,
-                        leaf: Some(leaf),
+                        leaf_index: Some(leaf_index),
                         error: CliError::Runtime(message),
                     }));
                 }

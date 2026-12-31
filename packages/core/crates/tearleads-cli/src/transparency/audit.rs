@@ -62,6 +62,16 @@ pub(super) struct AuditLogReport {
     pub(super) two_factor_withheld_org_ids: Vec<String>,
 }
 
+impl AuditLogReport {
+    pub(super) const fn consistency_status(&self) -> &'static str {
+        if self.consistency_verified {
+            "verified"
+        } else {
+            "not_applicable"
+        }
+    }
+}
+
 /// Aggregate report emitted by `tearleads transparency audit`.
 #[derive(Debug, Clone)]
 pub(super) struct TransparencyAuditReport {
@@ -278,8 +288,12 @@ fn audit_single_log<H: HttpPort + ?Sized, K: ClockPort + ?Sized, S: StoragePort 
 
     let entry_audit = match audit_log_entries(ctx.client, ctx.manifest, trusted_log, signed_cp) {
         Ok(outcome) => outcome,
-        Err(EntryAuditError::SecurityViolation { code, leaf, error }) => {
-            let leaf_vctx = vctx.with_offending_leaf(leaf.as_deref());
+        Err(EntryAuditError::SecurityViolation {
+            code,
+            leaf_index,
+            error,
+        }) => {
+            let leaf_vctx = vctx.with_offending_leaf_index(leaf_index);
             let note = record_audit_violation(ctx.store, &leaf_vctx, code);
             return Err(CliError::Runtime(format!("{error}{note}")));
         }
