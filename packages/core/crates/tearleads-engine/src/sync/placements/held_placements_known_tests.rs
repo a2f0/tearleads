@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use tearleads_client::repos::tombstone_holds::list_tombstone_holds_of_document;
 
 use super::super::fixtures::{Device, HOME, NONE, OTHER, after, list_into};
-use super::{KNOWN_HOLDS, as_noted, list_holds_known_to, may_answer, note_known_holds};
+use super::{KNOWN_HOLDS, KnownHoldsHead, as_noted, list_holds_known_to, note_known_holds};
 use crate::sync::projections_wire::{
     DecodedDocumentProjectionItem, HeldProjectionCitations,
     decode_document_writer_projections_batch,
@@ -29,10 +29,10 @@ fn a_server_cannot_say_which_tombstones_its_head_answers() {
     let DecodedDocumentProjectionItem::Projection { projection, .. } = &decoded.results[0] else {
         panic!("the server refused the head");
     };
-    assert!(!may_answer(projection, &holds[0]));
+    assert!(!KnownHoldsHead::from_verified(projection).may_answer(&holds[0]));
     let mut asked_for_after = projection.clone();
     note_known_holds(&mut asked_for_after, &holds);
-    assert!(may_answer(&asked_for_after, &holds[0]));
+    assert!(KnownHoldsHead::from_verified(&asked_for_after).may_answer(&holds[0]));
 }
 
 #[test]

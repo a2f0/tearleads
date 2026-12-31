@@ -11,7 +11,7 @@ use crate::sync::document_write::random_uuid_v4;
 use crate::sync::documents::document_link_set_bundle::ParsedDocLinkState;
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::executor::DefaultSyncLaneExecutor;
-use crate::sync::held_placements::store_own_link_set;
+use crate::sync::held_placements::{VerifiedDocumentHeadRef, store_own_link_set};
 use crate::sync::ids::{ContainerId, DocumentId};
 use crate::sync::mutations::author::{
     AccessEventSignInput, derive_document_link_set_manifest_from_state, sign_access_event,
@@ -272,7 +272,7 @@ where
         &app_kind,
         document_id,
         &sub.next_linked_ids,
-        &sub.primed_projection,
+        VerifiedDocumentHeadRef::from_verified(&sub.primed_projection),
         now_iso,
     )?;
     commit_link_set_pin(

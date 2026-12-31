@@ -24,7 +24,9 @@ use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::prepare_blob_encryption;
 use crate::sync::deletions::purge_world::{ALICE_, CAROL_, ROOT, SUB, World as DeletionWorld};
 use crate::sync::proj::projections_citations::UsedHeldCitations;
-use crate::sync::projections::deletion::{FolderDeletions, ProvenDeletions};
+use crate::sync::projections::deletion::{
+    FolderDeletionProvePorts, FolderDeletions, ProvenDeletions,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::remote_reset::{RemoteResetInput, clear_remote_sync_state};
 use crate::sync::step_http::SyncStepProgress;
@@ -191,20 +193,22 @@ fn deletion_proof_persists_verified_delete_and_excludes_uncited_history_bundles(
     let people = &mut world.people;
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| people.send(request).unwrap());
     let mut proven = ProvenDeletions::default();
+    let clock = FixedClock(1_775_200_000_000);
+    let mut client = authed_mock_client(&mut http, &clock);
+    let mut rng = SplitMixRng(0xDE2);
+    let mut held = HeldProjectionCitations::default();
+    let mut del_ports = FolderDeletionProvePorts {
+        storage: &mut world.db,
+        client: &mut client,
+        crypto: &PureRustBulkCrypto,
+        rng: &mut rng,
+        held: &mut held,
+    };
     FolderDeletions::new(
         [(SUB.to_owned(), proof)].into_iter().collect(),
         UsedHeldCitations::default(),
     )
-    .prove(
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &FixedClock(1_775_200_000_000)),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xDE2),
-        &mut HeldProjectionCitations::default(),
-        &ctx,
-        None,
-        &mut proven,
-    )
+    .prove(&mut del_ports, &ctx, None, &mut proven)
     .unwrap();
     assert!(proven.has(SUB));
 

@@ -9,19 +9,17 @@
 //! A claim is different. It is about the head that its row names, and is only stored
 //! if this device has verified that one. Any head that is current answers it.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::tombstone_holds::{
     ContainerDocumentTombstoneHold, list_tombstone_holds_of_document,
 };
 
+use super::parse::VerifiedDocumentHeadRef;
+#[cfg(test)]
+use super::parse::{KNOWN_HOLDS, KnownHoldsHead, as_noted, note_known_holds};
 use crate::sync::crawl::containers_types::iso_timestamp_is_strictly_newer;
 use crate::sync::steps::policy::step_projection::ProjectionTarget;
-
-/// Where a verified head has the holds that it answers. Only this device fills it: the
-/// decoder drops what a server sends under this name.
-pub(in crate::sync) const KNOWN_HOLDS: &str = "knownHolds";
 
 /// The holds of a document that its head answers which is asked for at `now_iso`.
 ///
@@ -63,54 +61,19 @@ pub(in crate::sync) fn list_holds_known_to<S: StoragePort + ?Sized>(
     Ok(known)
 }
 
-/// Notes in a verified `head` which of `known` it answers. The others are about other
-/// documents of the same query.
-pub(crate) fn note_known_holds(head: &mut Value, known: &[ContainerDocumentTombstoneHold]) {
-    let id = head.get("documentId").and_then(Value::as_str);
-    let of_note = known.iter().filter(|hold| Some(&*hold.document_id) == id);
-    let of_note = Vec::from_iter(of_note.map(as_noted));
-    if of_note.is_empty() {
-        return;
-    }
-    if let Some(head) = head.as_object_mut()
-        && let Value::Array(noted) = head
-            .entry(KNOWN_HOLDS)
-            .or_insert_with(|| Value::Array(Vec::new()))
-    {
-        noted.extend(of_note);
-    }
-}
-
-/// Whether the verified `head` of a document answers `hold`. A tombstone that is not
-/// noted, or has changed since, is one that the head knew nothing about.
-pub(super) fn may_answer(head: &Value, hold: &ContainerDocumentTombstoneHold) -> bool {
-    let noted = head.get(KNOWN_HOLDS).and_then(Value::as_array);
-    hold.is_claim() || noted.is_some_and(|noted| noted.contains(&as_noted(hold)))
-}
-
-/// Everything about a hold but its document, which the head names itself.
-fn as_noted(hold: &ContainerDocumentTombstoneHold) -> Value {
-    Value::Array(vec![
-        Value::from(&*hold.container_id),
-        Value::from(&*hold.tombstoned_at),
-        Value::from(hold.attempts),
-        Value::from(hold.hidden),
-        Value::from(&*hold.updated_at),
-    ])
-}
-
 /// Whether a listing has hidden the document since its `head` in memory was asked for.
 /// A sync that goes by that head, for example because the user opens the note, would
 /// leave the hold as it is.
 pub(in crate::sync) fn is_hidden_since<S: StoragePort + ?Sized>(
     storage: &mut S,
     document_id: &str,
-    head: &Value,
+    head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<bool, RepoError> {
     let holds = list_tombstone_holds_of_document(storage, document_id)?;
+    let known = head.known_holds();
     Ok(holds
         .iter()
-        .any(|hold| hold.hidden && !may_answer(head, hold)))
+        .any(|hold| hold.hidden && !known.may_answer(hold)))
 }
 
 #[cfg(test)]

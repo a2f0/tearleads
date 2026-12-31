@@ -21,7 +21,9 @@ use tearleads_engine::sync::mutations::{
     is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
     speculative_projection_from_rotation_plan,
 };
-use tearleads_engine::sync::projections::deletion::{GroupsNow, ProvenDeletions};
+use tearleads_engine::sync::projections::deletion::{
+    FolderDeletionProvePorts, GroupsNow, ProvenDeletions,
+};
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
@@ -200,16 +202,15 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     let raw = collect_btree_map(served);
     // First, as a proof can make this device read a newer state of a folder above.
     let verified = verify_projections_batch_owned(ports, inputs, ids, raw)?;
-    deletions.prove(
-        ports.storage,
-        ports.client.as_sync_client_mut(),
-        &PureRustBulkCrypto,
-        ports.rng,
-        ports.held,
-        &inputs.as_ctx(ports.signers),
-        groups_now,
-        proven,
-    )?;
+    let mut del_ports = FolderDeletionProvePorts {
+        storage: ports.storage,
+        client: ports.client.as_sync_client_mut(),
+        crypto: &PureRustBulkCrypto,
+        rng: ports.rng,
+        held: ports.held,
+    };
+    let ctx = inputs.as_ctx(ports.signers);
+    deletions.prove(&mut del_ports, &ctx, groups_now, proven)?;
     Ok(verified)
 }
 

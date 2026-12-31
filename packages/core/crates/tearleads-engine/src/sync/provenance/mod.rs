@@ -5,16 +5,9 @@
 //! signature, authorization, `VouchedUsers`, and anti-rollback verification
 //! have succeeded.
 
-use serde_json::Value;
-
 pub(crate) mod access_records;
 pub(crate) mod blob_records;
-
-pub(super) fn opt_nonempty<'a>(obj: &'a Value, key: &str) -> Option<&'a str> {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-}
+pub(crate) mod provenance_parse;
 
 #[cfg(test)]
 mod tests;

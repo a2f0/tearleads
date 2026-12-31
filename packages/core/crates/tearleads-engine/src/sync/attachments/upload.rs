@@ -28,7 +28,7 @@ use super::upload_bind::{
 use super::upload_stage::{
     StageAttempt, StagePorts, StageRequest, ensure_persisted_upload_identity, stage_multipart_plan,
 };
-use super::wire_types::BlobAttachmentBindAck;
+use super::wire_types::{BlobAttachmentBindAck, CarriedDocumentSyncRef};
 
 /// Maximum `409 attachment_access_state_stale` refreshes per upload or detach (`bindAtDocumentVersion.ts`).
 pub const MAX_ACCESS_STATE_REFRESHES: u32 = 3;
@@ -333,7 +333,10 @@ where
             },
         )?;
         let carried = if access_refreshes == 0 {
-            input.carried_document_sync.as_ref()
+            input
+                .carried_document_sync
+                .as_ref()
+                .map(CarriedDocumentSyncRef::from_ref)
         } else {
             None
         };

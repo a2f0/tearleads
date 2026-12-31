@@ -26,8 +26,8 @@ use super::upload::{
 };
 use super::wire_http::post_blob_attachment_bind;
 use super::wire_types::{
-    BlobAttachmentBindAck, is_attachment_access_state_stale, is_attachment_document_changed,
-    is_refused_carried_bind,
+    BlobAttachmentBindAck, CarriedDocumentSyncRef, is_attachment_access_state_stale,
+    is_attachment_document_changed, is_refused_carried_bind,
 };
 
 /// I/O ports required by [`super::upload::upload_and_bind_document_attachment`].
@@ -301,7 +301,7 @@ pub(super) fn bind_with_document_version_retries<S, H, K, FVer>(
     client: &mut SyncHttpClient<'_, H, K>,
     blob_id: &str,
     env: &PreparedBindEnvelope,
-    carried_doc_sync: Option<&Value>,
+    carried_doc_sync: Option<CarriedDocumentSyncRef<'_>>,
     resolve_version: &mut FVer,
 ) -> Result<BindLoopOutcome, SyncError>
 where
@@ -328,7 +328,7 @@ where
         }
         let attempt = if let Some(sync_val) = carried {
             let mut carried_map = req_map.clone();
-            carried_map.insert("documentSync".to_owned(), sync_val.clone());
+            carried_map.insert("documentSync".to_owned(), sync_val.to_owned_value());
             match post_blob_attachment_bind(storage, client, blob_id, &Value::Object(carried_map)) {
                 Ok(ack) => Ok(ack),
                 Err(ref err) if is_refused_carried_bind(err) => {
