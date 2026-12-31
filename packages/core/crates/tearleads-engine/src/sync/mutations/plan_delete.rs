@@ -8,11 +8,11 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::super::SyncError;
 use super::super::document_write::random_uuid_v4;
-use super::ack_verify::req_str;
 use super::author::{
     AccessEventSignInput, ContainerMutationAuthor, GroupPrincipalPolicyRef, sign_access_event,
 };
-use super::plan_helpers::{read_projection_leaf, unique_sorted_path_hashes};
+use super::plan_helpers::read_projection_leaf_wire;
+use super::projection_verify::ContainerProjectionWire;
 use super::wraps::assert_author_access_on_projection;
 
 /// Builds the `ContainerDeleteRequest` for the last folder of the verified
@@ -28,40 +28,33 @@ use super::wraps::assert_author_access_on_projection;
 /// or another [`SyncError`] if signing fails.
 pub(super) fn build_container_delete_request<R: RngPort + ?Sized>(
     rng: &mut R,
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     required_ancestor_id: Option<&str>,
     author: &ContainerMutationAuthor,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
     signed_at: &str,
 ) -> Result<Option<Value>, SyncError> {
-    let leaf = read_projection_leaf(projection)?;
+    let leaf = read_projection_leaf_wire(projection)?;
     if leaf.parent_id.is_none() || leaf.system_slot.is_some() {
         return Err(SyncError::Keying(KeyingRefusal::verification(
             KeyingVerificationCode::InvalidDomain,
             "root and system containers cannot be deleted",
         )));
     }
-    if let Some(ancestor) = required_ancestor_id {
-        let is_ancestor = |bundle: &Value| {
-            bundle.pointer("/state/containerId").and_then(Value::as_str) == Some(ancestor)
-        };
-        if !leaf.path.iter().any(is_ancestor) {
-            return Ok(None);
-        }
+    if let Some(ancestor) = required_ancestor_id
+        && !leaf.path_contains_container(ancestor)
+    {
+        return Ok(None);
     }
     let policies: Vec<GroupPrincipalPolicyRef> = group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        projection,
+        projection.as_raw(),
         &author.signer_user_id,
         leaf.organization_id,
         ContainerAccessLevel::Admin,
         &policies,
     )?;
-    let path_hashes = leaf
-        .path
-        .iter()
-        .map(|bundle| req_str(bundle, "manifestHash", "path bundle"))
-        .collect::<Result<Vec<&str>, SyncError>>()?;
+    let path_hashes = leaf.path_manifest_hashes()?;
     let body = crate::json_obj! {
         "authorizingContainerManifestHashes": Value::from(path_hashes),
         "eventType": "container.delete",
@@ -75,7 +68,7 @@ pub(super) fn build_container_delete_request<R: RngPort + ?Sized>(
             organization_id: leaf.organization_id,
             event_type: "container.delete",
             previous_manifest_hash: Some(leaf.manifest_hash),
-            dependency_manifest_hashes: &unique_sorted_path_hashes(&[leaf.path])?,
+            dependency_manifest_hashes: &leaf.unique_sorted_path_hashes(None)?,
             body: &body,
             event_id: &event_id,
             signed_at,

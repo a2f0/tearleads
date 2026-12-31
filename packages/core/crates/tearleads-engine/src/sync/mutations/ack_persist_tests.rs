@@ -131,8 +131,14 @@ fn acknowledged_mutations_and_creates_refresh_container_signed_places() {
             seed_commit_lsn: None,
         },
     };
-    persist_acknowledged_container_create_atomically(&mut db, &created, &meta, &create_ack, now)
-        .unwrap();
+    persist_acknowledged_container_create_atomically(
+        &mut db,
+        &created,
+        MetadataDocumentBundleWire::from_wire(&meta),
+        &create_ack,
+        now,
+    )
+    .unwrap();
     let row = db
         .exec(&SqlQuery {
             sql: "SELECT parent_id, readers FROM container_signed_places WHERE id='ctr-new'"

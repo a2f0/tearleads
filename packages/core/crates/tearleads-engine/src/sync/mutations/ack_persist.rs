@@ -6,9 +6,7 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, advance_access_manifest_checkpoint, get_access_manifest_checkpoint,
 };
-use tearleads_client::repos::container_attribution::{
-    VerifiedAccessObjectKind, record_container_verified_attribution,
-};
+use tearleads_client::repos::container_attribution::record_container_verified_attribution;
 use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::listed_places::{SignedDirectAccess, record_signed_access_level};
 use tearleads_client::repos::local_sync_notices::forget_folder_left_out;
@@ -20,6 +18,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::super::SyncError;
 use super::ack_verify::expected_targets_json;
+pub use super::codec::ack_parse::MetadataDocumentBundleWire;
 use super::plan_helpers::sort_container_wraps_canonically;
 use super::wire_types::{
     ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
@@ -31,9 +30,7 @@ use crate::sync::proj::projections_citations::{
     compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
     to_served_access_manifest_bundle,
 };
-use crate::sync::provenance::access_records::{
-    extract_access_event_from_bundle, extract_access_event_from_plan_head,
-};
+use crate::sync::provenance::access_records::extract_access_event_from_plan_head;
 
 /// Atomically persists a batch of verified container mutation acknowledgements
 /// (primary + carried descendant rekeys) inside one SQLite savepoint:
@@ -127,7 +124,7 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
 pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_plan: &ContainerMutationPlanHead,
-    metadata_bundle: &Value,
+    metadata_bundle: MetadataDocumentBundleWire<'_>,
     ack: &ContainerCreateWithMetadataAck,
     now_iso: &str,
 ) -> Result<(), SyncError> {
@@ -139,17 +136,13 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
     if let Some(kek_row) = build_verified_kek_level_row(container_plan, &ack.container, now_iso)? {
         bundles.push(kek_row);
     }
-    let meta_served = to_served_access_manifest_bundle(metadata_bundle)?;
-    let meta_digest = compute_access_manifest_bundle_digest(&meta_served)?;
+    let (meta_digest, meta_json) = metadata_bundle.to_served_digest_and_json()?;
     if meta_digest != ack.metadata_document.bundle_digest {
         return Err(SyncError::Crypto(
             "Metadata document create response bundleDigest disagreed with authored bundle"
                 .to_owned(),
         ));
     }
-    let meta_json = serde_json::to_string(&meta_served).map_err(|err| {
-        SyncError::Protocol(format!("failed to serialize metadata bundle: {err}"))
-    })?;
     bundles.push(VerifiedAccessManifestBundle {
         manifest_hash: ack.metadata_document.manifest_hash.clone(),
         organization_id: container_plan.organization_id.clone(),
@@ -220,9 +213,7 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
         if let Some(rec) = extract_access_event_from_plan_head(container_plan) {
             attr_records.push(rec);
         }
-        if let Some(rec) =
-            extract_access_event_from_bundle(metadata_bundle, VerifiedAccessObjectKind::Document)
-        {
+        if let Some(rec) = metadata_bundle.extract_access_event() {
             attr_records.push(rec);
         }
         record_container_verified_attribution(tx, &attr_records)?;

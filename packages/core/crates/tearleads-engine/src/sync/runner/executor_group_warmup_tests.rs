@@ -204,20 +204,23 @@ fn build_group_granted_container_projection(
             "recipientTargets": Value::Null,
         }],
     });
+    let share_recipient = ContainerShareRecipient::Group {
+        policy: group,
+        access_level: "write",
+    };
     let share_plan = build_container_share_plan(
         &PureRustBulkCrypto,
         &mut rng,
-        &root_proj,
-        &ContainerShareRecipient::Group {
-            policy: group,
-            access_level: "write",
+        &crate::sync::mutations::ContainerSharePlanInput {
+            projection: crate::sync::mutations::ContainerProjectionWire::from_wire(&root_proj),
+            recipient: &share_recipient,
+            author: &alice.author,
+            caller_keys: &alice.caller_keys(),
+            group_policies: &StringMap::new(),
+            checkpoints: &RecipientCheckpoints::none(),
+            known_keks: &StringMap::new(),
+            signed_at: now_iso,
         },
-        &alice.author,
-        &alice.caller_keys(),
-        &StringMap::new(),
-        &RecipientCheckpoints::none(),
-        &StringMap::new(),
-        now_iso,
     )
     .unwrap();
     let share_ack = ack_from_mutation_request(

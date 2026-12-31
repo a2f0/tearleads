@@ -12,12 +12,12 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 #[path = "verify/projection_verify_parse.rs"]
 pub(in crate::sync) mod parse;
 
-pub(crate) use self::parse::ContainerProjectionWire;
-pub use self::parse::DocumentProjectionWire;
 use self::parse::{
-    AccessEventBodyWire, BundleMapWire, KekLevelWire, ManifestBundleSliceWire, ManifestBundleWire,
-    ManifestStateWire, ProjectionVerifyTrust, RawManifestWire, SignedArtifactWire,
+    AccessEventBodyWire, BundleMapWire, KekLevelWire, KekWrapWire, ManifestBundleSliceWire,
+    ManifestBundleWire, ManifestStateWire, ProjectionVerifyTrust, RawManifestWire,
+    SignedArtifactWire,
 };
+pub use self::parse::{ContainerProjectionWire, DocumentProjectionWire};
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
@@ -206,7 +206,7 @@ fn verify_kek_level_parent_as_signed(
     Ok(())
 }
 
-fn verify_kek_level_against_bundle(
+pub(super) fn verify_kek_level_against_bundle(
     verified: &VerifiedContainerNode,
     level: KekLevelWire<'_>,
 ) -> Result<(), SyncError> {
@@ -236,14 +236,7 @@ fn verify_kek_level_against_bundle(
             "containerKek keyEpoch identity or parentContainerKeyEpochId mismatch for {cid}"
         )));
     }
-    verify_kek_level_wraps_and_targets(
-        verified,
-        level,
-        cid,
-        ep_id,
-        parsed.ke_parent,
-        parsed.claimed_target_hash,
-    )
+    verify_kek_level_wraps_and_targets(verified, level, cid, ep_id, parsed.ke_parent)
 }
 
 fn verify_kek_level_wraps_and_targets(
@@ -252,10 +245,10 @@ fn verify_kek_level_wraps_and_targets(
     cid: &str,
     ep_id: &str,
     ke_parent: Option<&str>,
-    claimed_target_hash: &str,
 ) -> Result<(), SyncError> {
     let mut actual_recipients: StringSet = StringSet::new();
-    for wrap in level.parse_wraps(cid)? {
+    for raw_wrap in level.wraps(cid)?.as_slice() {
+        let wrap = KekWrapWire::from_wire(raw_wrap).parse_entry()?;
         if wrap.container_key_epoch_id != ep_id {
             return Err(SyncError::Crypto(format!(
                 "containerKek wrap for {cid} cites wrong containerKeyEpochId"
@@ -268,6 +261,7 @@ fn verify_kek_level_wraps_and_targets(
         }
         let _ = actual_recipients.insert(format!("{}\0{}", wrap.recipient_kind, wrap.recipient_id));
     }
+    let claimed_target_hash = level.require_target_hash()?;
     if level.compute_wraps_target_hash(cid)? != claimed_target_hash {
         return Err(SyncError::Keying(
             tearleads_core::keying::KeyingRefusal::verification(
@@ -337,7 +331,10 @@ pub(super) fn verify_signed_access_bundle_event<'a>(
         },
     )??;
     verify_obligations(&obligations)?;
-    if parts.claimed_event_hash != event_hash {
+    let claimed_event_hash = parts
+        .claimed_event_hash
+        .ok_or_else(|| SyncError::Protocol(format!("{label} bundle event missing eventHash")))?;
+    if claimed_event_hash != event_hash {
         return Err(SyncError::Crypto(format!(
             "{label} bundle eventHash mismatch"
         )));

@@ -8,7 +8,9 @@ use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
 use crate::sync::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
-use crate::sync::mutations::ack_verify::parse_and_verify_container_rotation_ack;
+use crate::sync::mutations::ack_verify::{
+    ContainerMutationAckWire, parse_and_verify_container_rotation_ack,
+};
 use crate::sync::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use crate::sync::mutations::carried_rekey_stages::should_stage_carried_rekeys;
 use crate::sync::mutations::carried_rekeys::{
@@ -313,6 +315,24 @@ fn named_people<P: StepPorts>(
 }
 
 impl RepairDocumentAncestorsStep {
+    pub(super) fn finish_rekey_ack<P: StepPorts>(
+        &mut self,
+        deps: &mut StepRuntimeDeps<'_, P>,
+        ctx: RekeyContext,
+        carried_plans: &[ContainerRotationPlan],
+        ack: &crate::sync::mutations::ContainerRotationAck,
+    ) -> Result<(), RepairStepError> {
+        commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, ack)?;
+        self.record_repaired_ack(ack);
+        self.phase = RepairPhase::RefreshTarget {
+            sub: Box::new(FetchVerifiedProjectionStep::container(
+                ctx.target.container_id.clone(),
+            )),
+            target: ctx.target,
+        };
+        Ok(())
+    }
+
     pub(in crate::sync) fn handle_rekey_post<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -321,16 +341,12 @@ impl RepairDocumentAncestorsStep {
     ) -> Result<Option<HttpRequest>, RepairStepError> {
         match decode_step_json_response(raw) {
             Ok(resp) => {
-                let ack =
-                    parse_and_verify_container_rotation_ack(&ctx.primary_plan.head, &[], &resp)?;
-                commit_rotation_ack(deps, &ctx.primary_plan, &[], &ack)?;
-                self.record_repaired_ack(&ack);
-                self.phase = RepairPhase::RefreshTarget {
-                    sub: Box::new(FetchVerifiedProjectionStep::container(
-                        ctx.target.container_id.clone(),
-                    )),
-                    target: ctx.target,
-                };
+                let ack = parse_and_verify_container_rotation_ack(
+                    &ctx.primary_plan.head,
+                    &[],
+                    ContainerMutationAckWire::from_wire(&resp),
+                )?;
+                self.finish_rekey_ack(deps, *ctx, &[], &ack)?;
                 Ok(None)
             }
             Err(err) => {

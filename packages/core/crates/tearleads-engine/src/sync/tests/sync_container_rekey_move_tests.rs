@@ -331,7 +331,7 @@ fn verify_move_replay_and_depth_guard(
             signed_at: ctx.now_iso,
             checkpoints: &RecipientCheckpoints::none(),
         },
-        &deep_dest,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&deep_dest),
         false,
     )
     .unwrap_err();

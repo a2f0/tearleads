@@ -322,7 +322,8 @@ pub(super) fn moved_to(case: &Removed, folder: &Value, target: &Value) -> Value 
     };
     let key_epoch = last_kek(folder)["containerKeyEpoch"].as_u64().unwrap();
     let rng = &mut SplitMixRng(0x30 + key_epoch);
-    match build_container_move_plan(&PureRustBulkCrypto, rng, &input, target, false).unwrap() {
+    let dest = crate::sync::mutations::ContainerProjectionWire::from_wire(target);
+    match build_container_move_plan(&PureRustBulkCrypto, rng, &input, dest, false).unwrap() {
         MovePlanOutcome::Plan(plan) => plan.writer_projection,
         MovePlanOutcome::AlreadyApplied(_) => panic!("already there"),
     }
@@ -339,20 +340,23 @@ fn assert_outdated<T: std::fmt::Debug>(label: &str, result: Result<T, SyncError>
 
 fn share_with_carol(case: &Removed, folder: &Value) -> Result<(), SyncError> {
     let (alice, carol) = (&case.world.alice, &case.world.carol);
+    let recipient = ContainerShareRecipient::User {
+        target: &carol.target,
+        access_level: "read",
+    };
     build_container_share_plan(
         &PureRustBulkCrypto,
         &mut SplitMixRng(0x51),
-        folder,
-        &ContainerShareRecipient::User {
-            target: &carol.target,
-            access_level: "read",
+        &crate::sync::mutations::ContainerSharePlanInput {
+            projection: crate::sync::mutations::ContainerProjectionWire::from_wire(folder),
+            recipient: &recipient,
+            author: &alice.author,
+            caller_keys: &alice.caller_keys(),
+            group_policies: &StringMap::new(),
+            checkpoints: &RecipientCheckpoints::none(),
+            known_keks: &StringMap::new(),
+            signed_at: NOW,
         },
-        &alice.author,
-        &alice.caller_keys(),
-        &StringMap::new(),
-        &RecipientCheckpoints::none(),
-        &StringMap::new(),
-        NOW,
     )
     .map(drop)
 }

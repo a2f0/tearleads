@@ -419,20 +419,21 @@ fn assert_forged_carried_and_missing_grant_history_refused(
         Err(SyncError::Protocol(ref msg)) if msg.contains("does not sit below")
     ));
 
+    let share_recipient = ContainerShareRecipient::User {
+        target: &bob.target,
+        access_level: "read",
+    };
+    let checkpoints = RecipientCheckpoints::none();
     let share_plan = build_container_share_plan(
         &crypto,
         rng,
-        &root.writer_projection,
-        &ContainerShareRecipient::User {
-            target: &bob.target,
-            access_level: "read",
-        },
-        &alice.author,
-        ctx.caller_keys,
-        ctx.group_policies,
-        &RecipientCheckpoints::none(),
-        known_keks,
-        ctx.now_iso,
+        &crate::sync::mutations::ContainerSharePlanInput::from_context(
+            crate::sync::mutations::ContainerProjectionWire::from_wire(&root.writer_projection),
+            &share_recipient,
+            ctx,
+            &checkpoints,
+            known_keks,
+        ),
     )
     .unwrap();
     let mut grant_proj = root.writer_projection.clone();

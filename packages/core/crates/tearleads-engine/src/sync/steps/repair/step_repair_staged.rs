@@ -10,7 +10,9 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use crate::sync::MAX_WORKFLOW_HTTP_STEPS;
 use crate::sync::SyncError;
 use crate::sync::mutations::ContainerRotationPlan;
-use crate::sync::mutations::ack_verify::parse_and_verify_container_rotation_ack;
+use crate::sync::mutations::ack_verify::{
+    ContainerMutationAckWire, parse_and_verify_container_rotation_ack,
+};
 use crate::sync::mutations::carried_rekey_stages::{
     CarriedRekeyStageConflict, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
     parse_carried_rekey_stage_conflict, parse_carried_rekey_stage_status,
@@ -18,11 +20,9 @@ use crate::sync::mutations::carried_rekey_stages::{
 };
 use crate::sync::mutations::carried_rekey_stages_policy::carried_rekey_stage_stale_error;
 use crate::sync::mutations::wire_types::ContainerMutationPlanHead;
-use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::repair::step_repair::{
     RekeyContext, RepairDocumentAncestorsStep, RepairPhase,
 };
-use crate::sync::steps::repair::step_repair_carried::commit_rotation_ack;
 use crate::sync::steps::repair::step_repair_parse::{
     StageChunkBodyWire, VerifiedContainerProjectionRef,
 };
@@ -358,16 +358,9 @@ impl RepairDocumentAncestorsStep {
                 let ack = parse_and_verify_container_rotation_ack(
                     &ctx.primary_plan.head,
                     &carried_heads,
-                    &resp,
+                    ContainerMutationAckWire::from_wire(&resp),
                 )?;
-                commit_rotation_ack(deps, &ctx.primary_plan, carried_plans, &ack)?;
-                self.record_repaired_ack(&ack);
-                self.phase = RepairPhase::RefreshTarget {
-                    sub: Box::new(FetchVerifiedProjectionStep::container(
-                        ctx.target.container_id.clone(),
-                    )),
-                    target: ctx.target,
-                };
+                self.finish_rekey_ack(deps, *ctx, carried_plans, &ack)?;
                 Ok(None)
             }
             Err(err) => {

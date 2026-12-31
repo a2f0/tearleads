@@ -9,19 +9,19 @@ use zeroize::Zeroizing;
 use super::super::SyncError;
 use super::super::crypto_dek::derive_document_content_key_commitment;
 use super::super::crypto_dek_wrap::{
-    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget, UnsignedDocumentContentKeyBundle,
+    DocumentContentKeyTargetEnvelopeWire, DocumentDekWrapTarget,
+    SignedDocumentContentKeyBundleResult, UnsignedDocumentContentKeyBundle,
     wrap_document_dek_for_container,
 };
 use super::super::document_write::random_uuid_v4;
 use super::super::ids::{DocumentId, ManifestHash, OrganizationId};
 use super::author::{
-    AccessEventSignInput, ContainerMutationAuthor, derive_document_link_set_manifest_from_state,
-    sign_access_event,
+    AccessEventSignInput, ContainerMutationAuthor, DerivedAccessManifestResult,
+    SignedAccessEventResult, derive_document_link_set_manifest_from_state, sign_access_event,
 };
 use super::plan_create::ContainerCreatePlan;
-use super::plan_helpers::{
-    path_refs_from_bundles, read_projection_leaf, unique_sorted_path_hashes,
-};
+use super::plan_helpers::read_projection_leaf_wire;
+use super::projection_verify::ContainerProjectionWire;
 use crate::sync::proj::projections_citations::{
     compute_access_manifest_bundle_digest, to_served_access_manifest_bundle,
 };
@@ -66,7 +66,9 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
     author: &ContainerMutationAuthor,
     signed_at: &str,
 ) -> Result<MetadataDocumentCreatePlan, SyncError> {
-    let leaf = read_projection_leaf(&container_plan.writer_projection)?;
+    let leaf = read_projection_leaf_wire(ContainerProjectionWire::from_wire(
+        &container_plan.writer_projection,
+    ))?;
     let document_id = container_plan.head.metadata_document_id.clone();
     let mut document_dek = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *document_dek)?;
@@ -86,7 +88,7 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
     )?;
     let target_hash =
         DocumentContentKeyTargetEnvelopeWire::compute_target_hash(std::slice::from_ref(&envelope))?;
-    let dep_hashes = unique_sorted_path_hashes(&[leaf.path])?;
+    let dep_hashes = leaf.unique_sorted_path_hashes(None)?;
     let body = crate::json_obj! {
         "blobRewraps": crate::json_arr![],
         "eventType": "document.link",
@@ -135,71 +137,73 @@ pub(crate) fn build_metadata_document_create_plan<R: RngPort + ?Sized>(
         signed_at,
     }
     .sign(rng, &author.signer_secret_key)?;
-    assemble_metadata_plan(
+    assemble_metadata_plan(MetadataPlanParts {
         document_id,
         document_dek,
-        &commitment,
+        commitment,
         target_hash,
-        &envelope.to_json(),
-        &body,
-        &signed.event,
-        signed.event_hash,
-        &derived.manifest,
-        derived.manifest_hash,
-        &derived.state,
-        &signed_bundle.signed_bundle,
-        &path_refs_from_bundles(leaf.path)?,
-    )
+        envelope,
+        body,
+        signed,
+        derived,
+        signed_bundle,
+        target_path_refs: leaf.path_refs()?,
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn assemble_metadata_plan(
+struct MetadataPlanParts {
     document_id: String,
     document_dek: Zeroizing<[u8; 32]>,
-    commitment: &str,
+    commitment: String,
     target_hash: String,
-    envelope_json: &Value,
-    body: &Value,
-    event: &Value,
-    event_hash: String,
-    manifest: &Value,
-    manifest_hash: String,
-    state: &Value,
-    signed_bundle: &Value,
-    target_path_refs: &[Value],
+    envelope: DocumentContentKeyTargetEnvelopeWire,
+    body: Value,
+    signed: SignedAccessEventResult,
+    derived: DerivedAccessManifestResult,
+    signed_bundle: SignedDocumentContentKeyBundleResult,
+    target_path_refs: Vec<Value>,
+}
+
+fn assemble_metadata_plan(
+    parts: MetadataPlanParts,
 ) -> Result<MetadataDocumentCreatePlan, SyncError> {
     let manifest_bundle = crate::json_obj! {
-        "event": crate::json_obj! { "body": body, "event": event, "eventHash": &event_hash },
-        "manifest": manifest,
-        "manifestHash": &manifest_hash,
-        "state": state,
+        "event": crate::json_obj! {
+            "body": &parts.body,
+            "event": &parts.signed.event,
+            "eventHash": &parts.signed.event_hash,
+        },
+        "manifest": &parts.derived.manifest,
+        "manifestHash": &parts.derived.manifest_hash,
+        "state": &parts.derived.state,
     };
     let bundle_digest = compute_access_manifest_bundle_digest(&to_served_access_manifest_bundle(
         &manifest_bundle,
     )?)?;
+    let envelope_json = parts.envelope.to_json();
     let request = crate::json_obj! {
-        "body": body,
-        "event": event,
-        "expectedManifestHash": &manifest_hash,
-        "targetContainerPathRefs": target_path_refs,
+        "body": parts.body,
+        "event": parts.signed.event,
+        "expectedManifestHash": &parts.derived.manifest_hash,
+        "targetContainerPathRefs": parts.target_path_refs,
         "contentKeyBundle": crate::json_obj! {
-            "contentKeyCommitment": commitment,
+            "contentKeyCommitment": parts.commitment,
             "contentKeyEpoch": 1,
-            "linkSetManifestHash": &manifest_hash,
+            "linkSetManifestHash": &parts.derived.manifest_hash,
             "predecessorBridge": Value::Null,
             "sealedKeyring": Value::Null,
-            "signedBundle": signed_bundle,
-            "targetHash": &target_hash,
+            "signedBundle": parts.signed_bundle.signed_bundle,
+            "targetHash": &parts.target_hash,
             "targets": crate::json_arr![envelope_json],
         },
     };
     Ok(MetadataDocumentCreatePlan {
-        document_id,
-        document_dek,
-        event_hash,
-        manifest_hash,
+        document_id: parts.document_id,
+        document_dek: parts.document_dek,
+        event_hash: parts.signed.event_hash,
+        manifest_hash: parts.derived.manifest_hash,
         bundle_digest,
-        target_hash,
+        target_hash: parts.target_hash,
         manifest_bundle,
         request,
     })
