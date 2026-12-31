@@ -37,69 +37,27 @@ import { useOrgManagerDataState } from "./useOrgManagerDataState";
 import { useOrgManagerDialogs } from "./useOrgManagerDialogs";
 import { useOrgManagerRouteMessages } from "./useOrgManagerRouteMessages";
 
-// biome-ignore lint/complexity/noExcessiveLinesPerFunction: The hook keeps related async refresh and mutation ordering in one place.
-export function useOrgManagerModel() {
+function useOrgManagerBaseState() {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const orgManagerActions = useOrgManagerActions();
   const { openMiniApp } = useMiniAppBusActions();
   const keyCapabilities = useUserKeyCapabilities(appData);
   const organizationId = appData.auth.organizationId;
-  const {
-    activeDirectory,
-    activeGroups,
-    error,
-    grants,
-    groupPolicyHistory,
-    loading,
-    loadingUserDetail,
-    memberGroupId,
-    members,
-    mutating,
-    organizationPolicyHistory,
-    readModelCursor,
-    setDirectory,
-    setError,
-    setGrants,
-    setGroupPolicyHistory,
-    setGroups,
-    setLoading,
-    setLoadingUserDetail,
-    setMemberGroupId,
-    setMembers,
-    setMutating,
-    setOrganizationPolicyHistory,
-    setReadModelCursor,
-    setUserDetail,
-    userDetail,
-  } = useOrgManagerDataState(organizationId, appData.auth.userId);
+  const dataState = useOrgManagerDataState(organizationId, appData.auth.userId);
   const dataUsageScopeKey = getOrgManagerDataUsageScopeKey(appData);
   const orgManagerScopeKey = getOrgManagerStateScopeKey(appData);
-  const {
-    closeDetail,
-    closeOrganizationDetails,
-    hasOpenDetail,
-    openGrantRoute,
-    openPolicyVersion,
-    policyStateHash,
-    route,
-    routeTabs,
-    selectGroup,
-    selectTab,
-    selectUser,
-    selectedGrantRef,
-    selectedGroupId,
-    selectedGroupIdRef,
-    selectedUserId,
-    selectedUserIdRef,
-    setView,
-  } = useOrgManagerRoute({ directory: activeDirectory, groups: activeGroups });
+  const routeState = useOrgManagerRoute({
+    directory: dataState.activeDirectory,
+    groups: dataState.activeGroups,
+  });
   const compactRoutedMode = useCompactRoutedMode();
   const view: OrgManagerView =
-    !compactRoutedMode && route.view === "menu" ? "directory" : route.view;
-  const showCompactMenu = compactRoutedMode && route.view === "menu";
-  const { dataUsage, dataUsageRef, setDataUsage } =
-    useOrgManagerScopedDataUsage(dataUsageScopeKey);
+    !compactRoutedMode && routeState.route.view === "menu"
+      ? "directory"
+      : routeState.route.view;
+  const showCompactMenu = compactRoutedMode && routeState.route.view === "menu";
+  const scopedDataUsage = useOrgManagerScopedDataUsage(dataUsageScopeKey);
   const [addUserId, setAddUserId] = useState("");
   const skippedGroupDetailsEffectRef = useRef<GroupDetailsEffectKey | null>(
     null,
@@ -109,385 +67,379 @@ export function useOrgManagerModel() {
     organizationId && appData.auth.isAuthenticated,
   );
   const databaseReady = appData.infra.dbStatus === "ready";
-  const databaseStarting = appData.infra.dbStatus === "idle";
-  const {
-    dataPending,
-    dataUsagePending,
-    grantsPending,
-    groupDetailsPending,
-    markDataUsageSettled,
-    markDirectorySettled,
-    markGrantsSettled,
-    markGroupDetailsSettled,
-    markOrganizationPolicyHistorySettled,
-    organizationPolicyHistoryPending,
-  } = useOrgManagerPendingState({
-    databaseStarting,
-    loading,
+  const pendingState = useOrgManagerPendingState({
+    databaseStarting: appData.infra.dbStatus === "idle",
+    loading: dataState.loading,
     scopeKey: orgManagerScopeKey,
-    selectedGroupId,
+    selectedGroupId: routeState.selectedGroupId,
   });
-  const {
-    activeDataUsage,
-    activeGrants,
-    activeGroupPolicyHistory,
-    activeMemberGroupId,
-    activeMembers,
-    activeOrganizationPolicyHistory,
-    activeUserDetail,
-    addableUsers,
-    canCreateGroup,
-    canDisableRosterUsers,
-    canImportRosterUser,
-    canMutateSelectedGroup,
-    canRevokeGrants,
-    memberUserIds,
-    selectedGrant,
-    selectedGroup,
-    selectedGroupIsAdminsGroup,
-    selectedGroupIsMembersGroup,
-    selectedRosterUser,
-  } = deriveOrgManagerState({
-    activeDirectory,
-    activeGroups,
+  const derivedState = deriveOrgManagerState({
+    ...dataState,
+    ...routeState,
     canLoadAuthenticatedOrgData,
-    dataUsage,
+    dataUsage: scopedDataUsage.dataUsage,
     databaseReady,
-    grants,
-    groupPolicyHistory,
     keyCapabilities,
-    memberGroupId,
-    members,
     organizationId,
-    organizationPolicyHistory,
-    selectedGrantRef,
-    selectedGroupId,
-    selectedUserId,
-    userDetail,
     userId: appData.auth.userId,
   });
   // A link can name a user the roster has not loaded, or does not have.
-  const openUserId = selectedRosterUser?.userId ?? null;
+  const openUserId = derivedState.selectedRosterUser?.userId ?? null;
   const selectedGroupStateHashRef = useRef<string | null>(null);
   selectedGroupStateHashRef.current =
-    selectedGroup?.currentState?.stateHash ?? null;
-  const { profileDisplayNamesByUserId, setSelectedProfileDisplayName } =
-    useOrgManagerProfileDisplayNames({
-      appData,
-      canLoadAuthenticatedOrgData,
-      directory: activeDirectory,
-      findRosterProfileContainer: orgManagerActions.findRosterProfileContainer,
-      selectedUserIdRef,
-      subscribeToContainers: orgManagerActions.subscribeToContainers,
-      tearleads,
-    });
-  useOrgManagerRouteMessages(selectGroup, openGrantRoute);
+    derivedState.selectedGroup?.currentState?.stateHash ?? null;
+
+  return {
+    addUserId,
+    appData,
+    beginRequest,
+    canLoadAuthenticatedOrgData,
+    dataState,
+    databaseReady,
+    derivedState,
+    keyCapabilities,
+    openMiniApp,
+    openUserId,
+    orgManagerActions,
+    orgManagerScopeKey,
+    organizationId,
+    pendingState,
+    routeState,
+    scopedDataUsage,
+    selectedGroupStateHashRef,
+    setAddUserId,
+    showCompactMenu,
+    skippedGroupDetailsEffectRef,
+    tearleads,
+    view,
+  };
+}
+
+type OrgManagerBaseState = ReturnType<typeof useOrgManagerBaseState>;
+
+function useOrgManagerInteractiveState(base: OrgManagerBaseState) {
+  const { appData, dataState, derivedState, orgManagerActions, routeState } =
+    base;
+  const profileDisplayNames = useOrgManagerProfileDisplayNames({
+    appData,
+    canLoadAuthenticatedOrgData: base.canLoadAuthenticatedOrgData,
+    directory: dataState.activeDirectory,
+    findRosterProfileContainer: orgManagerActions.findRosterProfileContainer,
+    selectedUserIdRef: routeState.selectedUserIdRef,
+    subscribeToContainers: orgManagerActions.subscribeToContainers,
+    tearleads: base.tearleads,
+  });
+  useOrgManagerRouteMessages(routeState.selectGroup, routeState.openGrantRoute);
   const loadMoreOrganizationHistory = useOrgManagerOrganizationHistoryRefresher(
     {
-      beginRequest,
+      beginRequest: base.beginRequest,
       orgManagerActions,
-      history: activeOrganizationPolicyHistory,
-      setError,
-      setOrganizationPolicyHistory,
+      history: derivedState.activeOrganizationPolicyHistory,
+      setError: dataState.setError,
+      setOrganizationPolicyHistory: dataState.setOrganizationPolicyHistory,
     },
   );
   const canDeleteGroup = useCallback(
-    (group: OrganizationGroupSummary) => canCreateGroup && !group.isBuiltin,
-    [canCreateGroup],
+    (group: OrganizationGroupSummary) =>
+      derivedState.canCreateGroup && !group.isBuiltin,
+    [derivedState.canCreateGroup],
   );
-  const {
-    closeCreateGroupDialog,
-    closeImportUserDialog,
-    groupNameDraft,
-    importUserIdDraft,
-    isCreateGroupDialogOpen,
-    isImportUserDialogOpen,
-    openCreateGroupDialog,
-    openImportUserDialog,
-    sendDialogEvent,
-    setGroupNameDraft,
-    setImportUserIdDraft,
-  } = useOrgManagerDialogs({
-    canCreateGroup,
-    canImportRosterUser,
-    mutating,
-    setError,
-    setView,
+  const dialogs = useOrgManagerDialogs({
+    canCreateGroup: derivedState.canCreateGroup,
+    canImportRosterUser: derivedState.canImportRosterUser,
+    mutating: dataState.mutating,
+    setError: dataState.setError,
+    setView: routeState.setView,
   });
   const contextMenuState = useOrgManagerContextMenu();
   const rosterActions = useOrgManagerRosterActions({
     authUserId: appData.auth.userId,
-    canDisableRosterUsers,
+    canDisableRosterUsers: derivedState.canDisableRosterUsers,
     contextMenu: contextMenuState.contextMenu,
-    directory: activeDirectory,
-    openMiniApp,
-    selectUser,
-    selectedRosterUser,
+    directory: dataState.activeDirectory,
+    openMiniApp: base.openMiniApp,
+    selectUser: routeState.selectUser,
+    selectedRosterUser: derivedState.selectedRosterUser,
   });
-  const {
-    invalidateSelectedGroupDetails,
-    organizationPolicyHistoryHydration,
-    paintLocalOrganizationPolicyHistory,
-    refreshDataUsage,
-    refreshDirectoryAndGroups,
-    refreshGrants,
-    refreshOrgManager,
-    refreshOrganizationPolicyHistory,
-    refreshSelectedGroupDetails,
-    refreshSelectedUserDetail,
-    resetDirectoryState,
-  } = useOrgManagerRefreshers({
+  const refreshers = useOrgManagerRefreshers({
+    ...dataState,
+    ...base.pendingState,
+    ...routeState,
     appData,
-    beginRequest,
-    canLoadAuthenticatedOrgData,
+    beginRequest: base.beginRequest,
+    canLoadAuthenticatedOrgData: base.canLoadAuthenticatedOrgData,
     clearRosterProfileEditRequest: rosterActions.clearRosterProfileEditRequest,
-    closeOrganizationDetails,
-    dataUsageRef,
+    dataUsageRef: base.scopedDataUsage.dataUsageRef,
     orgManagerActions,
-    scopeKey: orgManagerScopeKey,
-    selectGroup,
-    selectUser,
-    selectedGroupIdRef,
-    selectedGroupStateHashRef,
-    selectedUserIdRef,
-    skippedGroupDetailsEffectRef,
-    markDataUsageSettled,
-    markDirectorySettled,
-    markGrantsSettled,
-    markGroupDetailsSettled,
-    markOrganizationPolicyHistorySettled,
-    setDataUsage,
-    setDirectory,
-    setError,
-    setGrants,
-    setGroupPolicyHistory,
-    setGroups,
-    setLoading,
-    setLoadingUserDetail,
-    setMemberGroupId,
-    setMembers,
-    setOrganizationPolicyHistory,
-    setReadModelCursor,
-    sendDialogEvent,
-    setUserDetail,
-    view,
+    scopeKey: base.orgManagerScopeKey,
+    selectedGroupStateHashRef: base.selectedGroupStateHashRef,
+    sendDialogEvent: dialogs.sendDialogEvent,
+    setDataUsage: base.scopedDataUsage.setDataUsage,
+    skippedGroupDetailsEffectRef: base.skippedGroupDetailsEffectRef,
+    view: base.view,
   });
+
+  return {
+    canDeleteGroup,
+    contextMenuState,
+    dialogs,
+    loadMoreOrganizationHistory,
+    profileDisplayNames,
+    refreshers,
+    rosterActions,
+  };
+}
+
+type OrgManagerInteractiveState = ReturnType<
+  typeof useOrgManagerInteractiveState
+>;
+
+function useOrgManagerRefreshEffects(
+  base: OrgManagerBaseState,
+  interactive: OrgManagerInteractiveState,
+) {
+  const { appData, dataState, derivedState, routeState } = base;
+  const { contextMenuState, refreshers, rosterActions } = interactive;
+
   // Scope reset must register before refresh effects so stale state clears first.
   useOrgManagerScopeReset({
+    ...dataState,
     closeContextMenu: contextMenuState.closeContextMenu,
-    closeOrganizationDetails,
-    organizationId,
-    resetDirectoryState,
-    scopeKey: orgManagerScopeKey,
-    setError,
-    setGrants,
-    setLoading,
-    setLoadingUserDetail,
-    setMutating,
-    setOrganizationPolicyHistory,
+    closeOrganizationDetails: routeState.closeOrganizationDetails,
+    organizationId: base.organizationId,
+    resetDirectoryState: refreshers.resetDirectoryState,
+    scopeKey: base.orgManagerScopeKey,
   });
   useOrgManagerViewRefreshEffects({
-    enabled: canLoadAuthenticatedOrgData,
+    ...refreshers,
+    enabled: base.canLoadAuthenticatedOrgData,
     online: appData.state.online,
-    paintLocalOrganizationPolicyHistory,
-    readModelCursor,
-    refreshDataUsage,
-    refreshGrants,
-    refreshOrganizationPolicyHistory,
-    scopeKey: orgManagerScopeKey,
-    view,
+    readModelCursor: dataState.readModelCursor,
+    scopeKey: base.orgManagerScopeKey,
+    view: base.view,
   });
   const rosterCatchingUp = useOrgManagerDirectorySync({
-    canLoadAuthenticatedOrgData,
-    mutating,
+    canLoadAuthenticatedOrgData: base.canLoadAuthenticatedOrgData,
+    mutating: dataState.mutating,
     online: appData.state.online,
-    organizationId,
-    refreshDirectoryAndGroups,
-    scopeKey: orgManagerScopeKey,
-    tearleads,
+    organizationId: base.organizationId,
+    refreshDirectoryAndGroups: refreshers.refreshDirectoryAndGroups,
+    scopeKey: base.orgManagerScopeKey,
+    tearleads: base.tearleads,
   });
   useOrgManagerDetailRefreshEffects({
-    directory: activeDirectory,
-    readModelCursor,
-    refreshGrants,
-    refreshSelectedGroupDetails,
-    refreshSelectedUserDetail,
-    selectedGroupAvailable: selectedGroupId === null || selectedGroup !== null,
-    selectedGroupId,
-    selectedGroupStateHash: selectedGroup?.currentState?.stateHash ?? null,
-    selectedUserId: openUserId,
-    skippedGroupDetailsEffectRef,
-    view,
+    ...refreshers,
+    directory: dataState.activeDirectory,
+    readModelCursor: dataState.readModelCursor,
+    selectedGroupAvailable:
+      routeState.selectedGroupId === null ||
+      derivedState.selectedGroup !== null,
+    selectedGroupId: routeState.selectedGroupId,
+    selectedGroupStateHash:
+      derivedState.selectedGroup?.currentState?.stateHash ?? null,
+    selectedUserId: base.openUserId,
+    skippedGroupDetailsEffectRef: base.skippedGroupDetailsEffectRef,
+    view: base.view,
   });
   useEnsureRosterProfileDocument({
+    ...dataState,
     appData,
-    canLoadAuthenticatedOrgData,
+    canLoadAuthenticatedOrgData: base.canLoadAuthenticatedOrgData,
     canUpdateSelectedRosterEntry: rosterActions.canUpdateSelectedRosterEntry,
     domainScope: appData.state.domainScope,
-    orgManagerActions,
-    scopeKey: orgManagerScopeKey,
-    selectedRosterUser,
-    selectedUserIdRef,
-    setDirectory,
-    setError,
-    setMutating,
-    setUserDetail,
+    orgManagerActions: base.orgManagerActions,
+    scopeKey: base.orgManagerScopeKey,
+    selectedRosterUser: derivedState.selectedRosterUser,
+    selectedUserIdRef: routeState.selectedUserIdRef,
   });
-  const {
-    addUser,
-    createGroup,
-    deleteGroup,
-    disableRosterUser,
-    importRosterUser,
-    removeMember,
-    revokeGrant,
-    setRosterTwoFactorRequired,
-  } = useOrgManagerMutations({
-    keyCapabilities,
-    addUserId,
+
+  return rosterCatchingUp;
+}
+
+function useOrgManagerModelControllers(
+  base: OrgManagerBaseState,
+  interactive: OrgManagerInteractiveState,
+) {
+  const { appData, dataState, derivedState, routeState } = base;
+  const mutations = useOrgManagerMutations({
+    ...derivedState,
+    ...interactive.dialogs,
+    ...interactive.refreshers,
+    ...routeState,
+    addUserId: base.addUserId,
     appData,
-    canDeleteGroup,
-    canDisableRosterUsers,
-    canImportRosterUser,
-    directory: activeDirectory,
-    groupNameDraft,
-    groups: activeGroups,
-    importUserIdDraft,
-    invalidateSelectedGroupDetails,
-    memberGroupId: activeMemberGroupId,
-    members: activeMembers,
-    orgManagerActions,
-    profileDisplayNamesByUserId,
-    refreshDirectoryAndGroups,
-    refreshSelectedGroupDetails,
-    refreshSelectedUserDetail,
-    selectGroup,
-    selectUser,
-    selectedGroupId,
-    selectedGroupIdRef,
-    selectedGroupIsAdminsGroup,
-    selectedGroupIsMembersGroup,
-    selectedUserIdRef,
-    sendDialogEvent,
-    setAddUserId,
-    setError,
-    setGrants,
-    setGroupPolicyHistory,
-    setMembers,
-    setMutating,
-    setUserDetail,
+    canDeleteGroup: interactive.canDeleteGroup,
+    directory: dataState.activeDirectory,
+    groups: dataState.activeGroups,
+    keyCapabilities: base.keyCapabilities,
+    memberGroupId: derivedState.activeMemberGroupId,
+    members: derivedState.activeMembers,
+    orgManagerActions: base.orgManagerActions,
+    profileDisplayNamesByUserId:
+      interactive.profileDisplayNames.profileDisplayNamesByUserId,
+    setAddUserId: base.setAddUserId,
+    setError: dataState.setError,
+    setGrants: dataState.setGrants,
+    setGroupPolicyHistory: dataState.setGroupPolicyHistory,
+    setMembers: dataState.setMembers,
+    setMutating: dataState.setMutating,
+    setUserDetail: dataState.setUserDetail,
   });
   const orgSwitcher = useOrgSwitcher({
     activeContainerId: appData.state.containerId,
     activeOrganizationId: appData.auth.organizationId,
-    databaseReady,
+    databaseReady: base.databaseReady,
     enabled: Boolean(appData.auth.isAuthenticated),
-    interactionDisabled: loading || mutating,
-    operationScopeKey: orgManagerScopeKey,
+    interactionDisabled: dataState.loading || dataState.mutating,
+    operationScopeKey: base.orgManagerScopeKey,
     scopeKey: appData.state.domainScope,
   });
   useOrgManagerSidebarPanel({
     enabled: Boolean(
       appData.auth.organizationId && appData.auth.isAuthenticated,
     ),
-    handleContextMenu: contextMenuState.handleSidebarContextMenu,
-    setView,
-    view,
+    handleContextMenu: interactive.contextMenuState.handleSidebarContextMenu,
+    setView: routeState.setView,
+    view: base.view,
   });
+
+  return { mutations, orgSwitcher };
+}
+
+type OrgManagerModelRuntime = ReturnType<
+  typeof useOrgManagerModelControllers
+> & { readonly rosterCatchingUp: boolean };
+
+function buildOrgManagerModelData(
+  base: OrgManagerBaseState,
+  interactive: OrgManagerInteractiveState,
+  runtime: OrgManagerModelRuntime,
+) {
+  const { appData, dataState, derivedState, pendingState, routeState } = base;
+  const { dialogs, rosterActions } = interactive;
+
   return {
-    captureOperationScope: orgManagerActions.captureOperationScope,
-    isOperationScopeActive: orgManagerActions.isOperationScopeActive,
-    addUser,
-    addUserId,
-    addableUsers,
-    canCreateGroup,
-    canDeleteGroup,
+    addUserId: base.addUserId,
+    addableUsers: derivedState.addableUsers,
+    canCreateGroup: derivedState.canCreateGroup,
+    canDeleteGroup: interactive.canDeleteGroup,
     canDisableContextMenuRosterUser:
       rosterActions.canDisableContextMenuRosterUser,
     canEditContextMenuRosterUser: rosterActions.canEditContextMenuRosterUser,
     contextMenuRosterUserAskedToLeave:
       rosterActions.contextMenuRosterUserAskedToLeave,
-    canImportRosterUser,
-    canLoadAuthenticatedOrgData,
-    canMutateSelectedGroup,
-    canRevokeGrants,
+    canImportRosterUser: derivedState.canImportRosterUser,
+    canLoadAuthenticatedOrgData: base.canLoadAuthenticatedOrgData,
+    canMutateSelectedGroup: derivedState.canMutateSelectedGroup,
+    canRevokeGrants: derivedState.canRevokeGrants,
     canUpdateSelectedRosterEntry: rosterActions.canUpdateSelectedRosterEntry,
-    closeCreateGroupDialog,
-    closeDetail,
-    closeImportUserDialog,
-    contextMenuState,
-    createGroup,
-    dataUsage: activeDataUsage,
-    deleteGroup,
+    contextMenuState: interactive.contextMenuState,
+    dataUsage: derivedState.activeDataUsage,
     defaultOrganizationId: appData.auth.defaultOrganizationId,
-    disableRosterUser,
-    directory: activeDirectory,
+    directory: dataState.activeDirectory,
+    error: dataState.error,
+    grants: derivedState.activeGrants,
+    groupNameDraft: dialogs.groupNameDraft,
+    groupPolicyHistory: derivedState.activeGroupPolicyHistory,
+    groups: dataState.activeGroups,
+    hasOpenDetail: routeState.hasOpenDetail,
+    importUserIdDraft: dialogs.importUserIdDraft,
+    isCreateGroupDialogOpen: dialogs.isCreateGroupDialogOpen,
+    isImportUserDialogOpen: dialogs.isImportUserDialogOpen,
+    isAuthenticated: appData.auth.isAuthenticated,
+    isOrgAdmin: dataState.activeDirectory?.currentUser.isOrgAdmin ?? false,
+    // An empty roster is not an answer while its first catch-up is in flight.
+    dataPending: pendingState.dataPending || runtime.rosterCatchingUp,
+    dataUsagePending: pendingState.dataUsagePending,
+    grantsPending: pendingState.grantsPending,
+    groupDetailsPending: pendingState.groupDetailsPending,
+    organizationPolicyHistoryHydration:
+      interactive.refreshers.organizationPolicyHistoryHydration,
+    organizationPolicyHistoryPending:
+      pendingState.organizationPolicyHistoryPending,
+    loading: dataState.loading,
+    loadingUserDetail: dataState.loadingUserDetail,
+    memberGroupId: derivedState.activeMemberGroupId,
+    members: derivedState.activeMembers,
+    memberUserIds: derivedState.memberUserIds,
+    mutating: dataState.mutating,
+    organizationId: base.organizationId,
+    organizationPolicyHistory: derivedState.activeOrganizationPolicyHistory,
+    policyStateHash: routeState.policyStateHash,
+    profileDisplayNamesByUserId:
+      interactive.profileDisplayNames.profileDisplayNamesByUserId,
+    rosterProfileEditRequest: rosterActions.rosterProfileEditRequest,
+    routeTabs: routeState.routeTabs,
+    selectedGrant: derivedState.selectedGrant,
+    selectedGrantRef: routeState.selectedGrantRef,
+    selectedGroup: derivedState.selectedGroup,
+    selectedGroupId: routeState.selectedGroupId,
+    selectedUserId: base.openUserId,
+    showCompactMenu: base.showCompactMenu,
+    userDetail: derivedState.activeUserDetail,
+    userId: appData.auth.userId,
+    view: base.view,
+  };
+}
+
+function buildOrgManagerModelActions(
+  base: OrgManagerBaseState,
+  interactive: OrgManagerInteractiveState,
+  runtime: OrgManagerModelRuntime,
+) {
+  const { derivedState, orgManagerActions, routeState, setAddUserId } = base;
+  const {
+    dialogs,
+    loadMoreOrganizationHistory,
+    profileDisplayNames,
+    refreshers,
+    rosterActions,
+  } = interactive;
+
+  return {
+    ...runtime.mutations,
+    captureOperationScope: orgManagerActions.captureOperationScope,
+    isOperationScopeActive: orgManagerActions.isOperationScopeActive,
     clearRosterProfileEditRequest: rosterActions.clearRosterProfileEditRequest,
-    error,
-    grants: activeGrants,
-    groupNameDraft,
-    groupPolicyHistory: activeGroupPolicyHistory,
+    closeCreateGroupDialog: dialogs.closeCreateGroupDialog,
+    closeDetail: routeState.closeDetail,
+    closeImportUserDialog: dialogs.closeImportUserDialog,
+    importRosterUserIntoContacts: rosterActions.importRosterUserIntoContacts,
     loadMoreOrganizationHistory,
     loadMoreGroupHistory: () =>
       loadOlderGroupPolicyHistory(
-        activeGroupPolicyHistory,
-        refreshSelectedGroupDetails,
+        derivedState.activeGroupPolicyHistory,
+        refreshers.refreshSelectedGroupDetails,
       ),
-    groups: activeGroups,
-    hasOpenDetail,
-    importRosterUserIntoContacts: rosterActions.importRosterUserIntoContacts,
-    importRosterUser,
-    importUserIdDraft,
-    isCreateGroupDialogOpen,
-    isImportUserDialogOpen,
-    isAuthenticated: appData.auth.isAuthenticated,
-    isOrgAdmin: activeDirectory?.currentUser.isOrgAdmin ?? false,
-    // An empty roster is not an answer while its first catch-up is in flight.
-    dataPending: dataPending || rosterCatchingUp,
-    dataUsagePending,
-    grantsPending,
-    groupDetailsPending,
-    organizationPolicyHistoryHydration,
-    organizationPolicyHistoryPending,
-    loading,
-    loadingUserDetail,
-    memberGroupId: activeMemberGroupId,
-    members: activeMembers,
-    memberUserIds,
-    mutating,
-    openGrantRoute,
-    openPolicyVersion,
-    openCreateGroupDialog,
-    openImportUserDialog,
-    openSection: setView,
+    openCreateGroupDialog: dialogs.openCreateGroupDialog,
+    openGrantRoute: routeState.openGrantRoute,
+    openImportUserDialog: dialogs.openImportUserDialog,
+    openPolicyVersion: routeState.openPolicyVersion,
     openRosterUserForEditing: rosterActions.openRosterUserForEditing,
-    orgSwitcher,
-    organizationId,
-    organizationPolicyHistory: activeOrganizationPolicyHistory,
-    policyStateHash,
-    profileDisplayNamesByUserId,
-    refreshOrgManager,
-    removeMember,
-    revokeGrant,
-    rosterProfileEditRequest: rosterActions.rosterProfileEditRequest,
-    routeTabs,
-    selectedGrant,
-    selectedGrantRef,
-    selectedGroup,
-    selectedGroupId,
-    selectedUserId: openUserId,
-    selectGroup,
-    selectTab,
-    selectUser,
+    openSection: routeState.setView,
+    orgSwitcher: runtime.orgSwitcher,
+    refreshOrgManager: refreshers.refreshOrgManager,
+    selectGroup: routeState.selectGroup,
+    selectTab: routeState.selectTab,
+    selectUser: routeState.selectUser,
     setAddUserId,
-    showCompactMenu,
-    setGroupNameDraft,
-    setImportUserIdDraft,
-    setRosterTwoFactorRequired,
-    setSelectedProfileDisplayName,
-    userDetail: activeUserDetail,
-    userId: appData.auth.userId,
-    view,
+    setGroupNameDraft: dialogs.setGroupNameDraft,
+    setImportUserIdDraft: dialogs.setImportUserIdDraft,
+    setSelectedProfileDisplayName:
+      profileDisplayNames.setSelectedProfileDisplayName,
+  };
+}
+
+export function useOrgManagerModel() {
+  const base = useOrgManagerBaseState();
+  const interactive = useOrgManagerInteractiveState(base);
+  const rosterCatchingUp = useOrgManagerRefreshEffects(base, interactive);
+  const controllers = useOrgManagerModelControllers(base, interactive);
+  const runtime: OrgManagerModelRuntime = { ...controllers, rosterCatchingUp };
+
+  return {
+    ...buildOrgManagerModelData(base, interactive, runtime),
+    ...buildOrgManagerModelActions(base, interactive, runtime),
   };
 }
 
