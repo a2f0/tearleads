@@ -19,7 +19,6 @@ function createFakeEnginePlugin(): TearleadsEnginePlugin {
     },
     async getCapabilities() {
       return {
-        hasNativeData: false,
         nativeEngine: true,
         nativeKeystore: true,
       };
@@ -58,15 +57,13 @@ function createFakeEnginePlugin(): TearleadsEnginePlugin {
 test("resolveCapacitorNativeEngineCapabilities validates capability flags", async () => {
   const plugin = createFakeEnginePlugin();
   expect(await resolveCapacitorNativeEngineCapabilities(plugin)).toEqual({
-    hasNativeData: false,
     nativeEngine: true,
     nativeKeystore: true,
   });
 
   const malformedPlugin: TearleadsEnginePlugin = {
     ...plugin,
-    getCapabilities: async () =>
-      JSON.parse('{"hasNativeData":false,"nativeEngine":"yes"}'),
+    getCapabilities: async () => JSON.parse('{"nativeEngine":"yes"}'),
   };
   await expect(
     resolveCapacitorNativeEngineCapabilities(malformedPlugin),

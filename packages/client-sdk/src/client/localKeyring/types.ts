@@ -58,22 +58,9 @@ export interface UnwrapLocalSecretInput {
 
 export interface WrappingKeyKeystore {
   readonly provider: string;
-  /**
-   * Best-effort cleanup of a superseded wrapping key after a migrated manifest
-   * has been durably saved under this keystore's current provider.
-   */
-  cleanupMigratedWrappingKey?(
-    scope: LocalKeyringScope,
-    envelope: WrappedLocalSecretEnvelope,
-  ): Promise<void>;
   close?(): void;
   deleteWrappingKey(scope: LocalKeyringScope): Promise<void>;
   getOrCreateWrappingKey(scope: LocalKeyringScope): Promise<WrappingKeyHandle>;
-  /**
-   * Returns true when `envelope` was unwrapped via a legacy/fallback provider
-   * and should be re-wrapped under this keystore's current wrapping key.
-   */
-  needsRewrap?(envelope: WrappedLocalSecretEnvelope): boolean;
   unwrapSecret(input: UnwrapLocalSecretInput): Promise<Uint8Array<ArrayBuffer>>;
   wrapSecret(input: WrapLocalSecretInput): Promise<WrappedLocalSecretEnvelope>;
 }
@@ -95,10 +82,9 @@ export interface LocalKeyringManifestStore {
    * carrying the already-stored manifest when another concurrent caller won the race.
    * Atomic across tabs on IndexedDB (`IDBObjectStore.add`), and same-thread
    * check-then-write on the `localStorage` fallback (only used where IndexedDB is
-   * unavailable) and memory stores. Optional for backward compatibility with
-   * external custom stores; callers fall back to `saveManifest` when omitted.
+   * unavailable) and memory stores.
    */
-  createManifestIfAbsent?(manifest: LocalKeyringManifest): Promise<{
+  createManifestIfAbsent(manifest: LocalKeyringManifest): Promise<{
     readonly created: boolean;
     readonly manifest: LocalKeyringManifest;
   }>;
@@ -138,20 +124,3 @@ export type LocalKeyringManifestStorage = Pick<
   Storage,
   "getItem" | "removeItem" | "setItem"
 >;
-
-/**
- * How the AES-GCM wrapping key is stored in IndexedDB.
- *
- * - `"crypto-key"` (default): persist the live, non-extractable {@link CryptoKey}
- *   object via structured clone. The key material can never be read back out of
- *   IndexedDB, only used — the strongest option, and what browsers support.
- * - `"raw-bytes"`: persist the exported raw key bytes and re-import them on read.
- *   The key is therefore extractable and readable by anything with IndexedDB
- *   access, so this is strictly weaker. It exists for WKWebView-based shells
- *   (Electrobun/Capacitor) where structured-cloning a CryptoKey requires writing
- *   a "WebCrypto master key" to the macOS keychain — which fails with
- *   `errSecInteractionNotAllowed` (-25308) in an unsigned app and throws
- *   `DataCloneError`, taking down keyring init (and, on some WebKit builds,
- *   crashing the WebContent process).
- */
-export type WrappingKeyMaterialStorage = "crypto-key" | "raw-bytes";

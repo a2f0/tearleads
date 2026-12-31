@@ -50,7 +50,6 @@ export function useVerifyPinCodeAction(
       try {
         const verified = await verifyPinCode({
           createWrappingKeyKeystore: environment.hostCreateWrappingKeyKeystore,
-          keyMaterialStorage: environment.keyMaterialStorage,
           manifestStore: environment.manifestStore,
           pinCode,
           scopes: environment.scopes,
@@ -153,7 +152,6 @@ export function useSetPinCodeAction(input: {
       try {
         protectedAnyManifest = await rewrapExistingManifestsWithPin({
           createWrappingKeyKeystore: environment.hostCreateWrappingKeyKeystore,
-          keyMaterialStorage: environment.keyMaterialStorage,
           manifestStore: environment.manifestStore,
           pinCode,
           scopes: environment.scopes,
@@ -204,7 +202,6 @@ export function useClearPinCodeAction(input: {
       try {
         verified = await verifyPinCode({
           createWrappingKeyKeystore: environment.hostCreateWrappingKeyKeystore,
-          keyMaterialStorage: environment.keyMaterialStorage,
           manifestStore: environment.manifestStore,
           pinCode,
           scopes: environment.scopes,
@@ -219,12 +216,10 @@ export function useClearPinCodeAction(input: {
 
       const targetKeystore = createPlainKeystore({
         createWrappingKeyKeystore: environment.hostCreateWrappingKeyKeystore,
-        keyMaterialStorage: environment.keyMaterialStorage,
       });
       try {
         await rewrapExistingManifests({
           createWrappingKeyKeystore: environment.hostCreateWrappingKeyKeystore,
-          keyMaterialStorage: environment.keyMaterialStorage,
           manifestStore: environment.manifestStore,
           scopes: environment.scopes,
           sourcePinCode: pinCode,

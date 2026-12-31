@@ -64,6 +64,9 @@ test("closing a keyring does not dispose a session from an in-flight operation",
     releaseLoad = resolve;
   });
   const manifestStore: LocalKeyringManifestStore = {
+    async createManifestIfAbsent(manifest) {
+      return { created: true, manifest };
+    },
     async deleteManifest() {},
     async loadManifest() {
       markLoadStarted?.();
