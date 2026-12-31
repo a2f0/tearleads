@@ -37,18 +37,23 @@ pub(crate) struct TransparencyFreshnessTracker {
     degraded_log_ids: Vec<String>,
     expired_by_log_id: Vec<(String, String)>,
     unattributed_expired_error: Option<String>,
-    lane_expired_in_op: bool,
+    op_expired_log_ids: Vec<String>,
+    op_expired_unattributed: bool,
 }
 
 /// Matches `SyncError::TransparencyWitnessFreshnessExpired`'s `Display` prefix
 /// (`packages/core/crates/tearleads-engine/src/sync/transport/error.rs`).
 const EXPIRED_DISPLAY_PREFIX: &str = "transparency witness freshness expired: ";
 
-fn extract_expired_log_id(message: &str) -> Option<&str> {
-    let stripped = message
+fn strip_expired_prefix(message: &str) -> &str {
+    message
         .strip_prefix(EXPIRED_DISPLAY_PREFIX)
         .unwrap_or(message)
-        .trim();
+        .trim()
+}
+
+fn extract_expired_log_id(message: &str) -> Option<&str> {
+    let stripped = strip_expired_prefix(message);
     let (log_id, _) = stripped.split_once(" (")?;
     let log_id = log_id.trim();
     (!log_id.is_empty() && !log_id.bytes().any(|b| b.is_ascii_whitespace())).then_some(log_id)
@@ -131,8 +136,7 @@ impl TransparencyFreshnessTracker {
             TransparencyFreshnessStatus::Fresh { .. } => self.remove_degraded(log_id),
             TransparencyFreshnessStatus::Degraded { .. } => self.insert_degraded(log_id),
             TransparencyFreshnessStatus::Expired { .. } => {
-                let mut msg = String::from(EXPIRED_DISPLAY_PREFIX);
-                msg.push_str(log_id);
+                let mut msg = String::from(log_id);
                 msg.push_str(" (> 24h)");
                 self.upsert_expired(log_id, msg);
             }
@@ -150,20 +154,60 @@ impl TransparencyFreshnessTracker {
         }
     }
 
-    /// Records a fail-closed `>24h` expiry reported by a background sync lane
-    /// (`fail_live_lane`), flagging the current HTTP op so a trailing
-    /// `record_pin_delta` call cannot downgrade it when SQLite retained fresher
-    /// cosignatures at the same `treeSize`.
     #[inline(never)]
+    fn record_expired_inner(&mut self, message: &str, track_op: bool) {
+        let normalized = strip_expired_prefix(message);
+        let stored = if normalized.is_empty() {
+            message
+        } else {
+            normalized
+        };
+        if let Some(log_id) = extract_expired_log_id(stored) {
+            if track_op && !self.op_expired_log_ids.iter().any(|id| id == log_id) {
+                self.op_expired_log_ids.push(log_id.to_owned());
+            }
+            self.upsert_expired(log_id, stored.to_owned());
+        } else {
+            if track_op {
+                self.op_expired_unattributed = true;
+            }
+            self.unattributed_expired_error = Some(stored.to_owned());
+        }
+    }
+
+    /// Records a fail-closed `>24h` expiry reported during the current HTTP op
+    /// (`fail_live_lane` or `deliver_remote_workflow`), flagging ONLY the
+    /// affected `logId` (or unattributed fallback) so a trailing
+    /// `record_pin_delta` call cannot downgrade that log while still applying
+    /// degradation or recovery updates for sibling logs in the same response.
     pub(crate) fn note_expired_lane_error(&mut self, message: &str) {
-        self.lane_expired_in_op = true;
-        self.record_expired(message);
+        self.record_expired_inner(message, true);
+    }
+
+    /// Inspects a completed workflow JSON payload and records any fail-closed
+    /// `transparency_witness_freshness_expired` refusal before trailing pin
+    /// delta inspection runs (covering background workflows such as
+    /// `session_renewal`, `enrollment_retry`, and `personal_org_rotation` whose
+    /// results are not surfaced to the caller).
+    #[inline(never)]
+    pub(crate) fn note_expired_workflow_result(&mut self, result: &Value) {
+        if result.get("ok").and_then(Value::as_bool) == Some(false)
+            && result.get("errorCode").and_then(Value::as_str)
+                == Some("transparency_witness_freshness_expired")
+        {
+            let msg = result
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("witness lag > 24h");
+            self.note_expired_lane_error(msg);
+        }
     }
 
     /// Evaluates witness freshness for any `transparency_log_pins` row that
     /// changed during an engine-gated HTTP response (`transparency_gate`),
-    /// unless this op already failed closed on a lane expiry, then applies any
-    /// explicit `transparency_witness_freshness_expired` workflow refusal.
+    /// skipping only logs that already expired during this op so sibling logs
+    /// still record degradation or recovery, then applies any explicit
+    /// `transparency_witness_freshness_expired` workflow refusal.
     #[inline(never)]
     pub(crate) fn record_pin_delta(
         &mut self,
@@ -173,9 +217,13 @@ impl TransparencyFreshnessTracker {
         now_unix_seconds: u64,
         result: Option<&Value>,
     ) {
-        if !std::mem::take(&mut self.lane_expired_in_op) {
+        let expired_logs = std::mem::take(&mut self.op_expired_log_ids);
+        let unattributed = std::mem::take(&mut self.op_expired_unattributed);
+        if !unattributed {
             for pin in after {
-                if before.iter().any(|prev| prev == pin) {
+                if expired_logs.iter().any(|id| id == &pin.log_id)
+                    || before.iter().any(|prev| prev == pin)
+                {
                     continue;
                 }
                 let Ok(trusted) = manifest.resolve_trusted_log(&pin.log_id) else {
@@ -198,34 +246,23 @@ impl TransparencyFreshnessTracker {
                 self.record_log_freshness(&pin.log_id, status);
             }
         }
-        if let Some(val) = result
-            && val.get("ok").and_then(Value::as_bool) == Some(false)
-            && val.get("errorCode").and_then(Value::as_str)
-                == Some("transparency_witness_freshness_expired")
-        {
-            let msg = val
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("transparency witness freshness expired (> 24h)");
-            self.record_expired(msg);
+        if let Some(val) = result {
+            self.note_expired_workflow_result(val);
+            self.reset_op_lane_expired();
         }
     }
 
     /// Records a fail-closed `>24h` witness freshness expiration refusal,
     /// atomically replacing any prior `Degraded` state for that `logId`.
-    #[inline(never)]
     pub(crate) fn record_expired(&mut self, message: &str) {
-        if let Some(log_id) = extract_expired_log_id(message) {
-            self.upsert_expired(log_id, message.to_owned());
-        } else {
-            self.unattributed_expired_error = Some(message.to_owned());
-        }
+        self.record_expired_inner(message, false);
     }
 
-    /// Resets the per-op lane-expiry flag before dispatching an HTTP completion
-    /// so an expiry from an earlier failed op can never suppress later recovery.
-    pub(crate) const fn reset_op_lane_expired(&mut self) {
-        self.lane_expired_in_op = false;
+    /// Resets per-op expiry markers before dispatching an HTTP completion so an
+    /// expiry from an earlier failed op can never suppress later recovery.
+    pub(crate) fn reset_op_lane_expired(&mut self) {
+        self.op_expired_log_ids.clear();
+        self.op_expired_unattributed = false;
     }
 
     /// Resets tracked freshness on logout or authenticated user switch.
@@ -233,7 +270,8 @@ impl TransparencyFreshnessTracker {
         self.degraded_log_ids.clear();
         self.expired_by_log_id.clear();
         self.unattributed_expired_error = None;
-        self.lane_expired_in_op = false;
+        self.op_expired_log_ids.clear();
+        self.op_expired_unattributed = false;
     }
 
     /// Evaluates the closed aggregate freshness state for `SyncStatus`.

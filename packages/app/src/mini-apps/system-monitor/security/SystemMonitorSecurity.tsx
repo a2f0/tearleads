@@ -155,15 +155,18 @@ function NoIncidentsPanel({
   }
 }
 
-function TransparencyFreshnessBanner() {
-  const syncStatus = useEngineSyncStatus();
+function TransparencyFreshnessBanner({
+  syncStatus,
+}: {
+  readonly syncStatus: ReturnType<typeof useEngineSyncStatus>;
+}) {
   const status = syncStatus?.transparencyFreshnessStatus;
   if (status === "degraded") {
     const logs = syncStatus?.transparencyDegradedLogIds ?? [];
     const scope = logs.length > 0 ? ` (${logs.join(", ")})` : "";
     return (
       <MiniAppNoticeBanner
-        description={`Writes continue and reads proceed, but transparency witness cosignatures are older than 15 minutes${scope}. Online key-seeding reads will pause if witnesses lag past 24 hours.`}
+        description={`Writes continue and reads proceed, but transparency witness coverage is more than 15 minutes behind${scope}. Online key-seeding reads will pause if witnesses lag past 24 hours.`}
         title="Transparency witness freshness degraded"
         tone="warning"
       />
@@ -208,7 +211,7 @@ export function SystemMonitorSecurity() {
     <>
       {hasFreshnessNotice || notices.length > 0 || incidents.length > 0 ? (
         <div className="system-monitor-security">
-          <TransparencyFreshnessBanner />
+          <TransparencyFreshnessBanner syncStatus={syncStatus} />
           {notices.map((notice) => (
             <GroupKeyRefusalBanner
               key={notice.id}

@@ -390,6 +390,9 @@ impl WasmSyncRuntime {
         &mut self,
         manifest: Option<TransparencyTrustManifest>,
     ) {
+        if self.transparency_manifest() != manifest.as_ref() {
+            self.transparency_freshness.clear();
+        }
         self.engine.set_transparency_manifest(manifest.clone());
         if let Some(executor) = self.executor.as_mut() {
             executor.set_transparency_manifest(manifest);

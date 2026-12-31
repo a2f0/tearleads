@@ -236,7 +236,10 @@ test("surfaces degraded and expired transparency witness freshness banners", () 
     requestId: 0,
     status: "ready",
   }));
-  spyOn(EngineSlice, "useEngineSyncStatus").mockImplementation(
+  const syncStatusSpy = spyOn(
+    EngineSlice,
+    "useEngineSyncStatus",
+  ).mockImplementation(
     () =>
       ({
         transparencyDegradedLogIds: degradedLogs,
@@ -246,9 +249,13 @@ test("surfaces degraded and expired transparency witness freshness banners", () 
   );
 
   const view = render(<SystemMonitorSecurity />);
+  expect(syncStatusSpy).toHaveBeenCalledTimes(1);
   expect(
     view.getByText("Transparency witness freshness degraded"),
   ).toBeTruthy();
+  expect(view.container.textContent).toContain(
+    "transparency witness coverage is more than 15 minutes behind",
+  );
   expect(view.container.textContent).toContain(
     "transparency.tearleads.com/v1/prod",
   );

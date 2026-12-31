@@ -145,19 +145,20 @@ fn tracks_per_log_degraded_and_expired_transitions_independently() {
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Degraded);
     assert_eq!(tracker.degraded_log_ids(), vec!["log/global"]);
 
-    // Expiration on global log escalates to Expired and removes it from degraded_log_ids.
+    // Expiration on global log escalates to Expired, strips redundant display prefix,
+    // and removes the log from degraded_log_ids.
     let exp_msg =
         SyncError::TransparencyWitnessFreshnessExpired("log/global (90000s > 24h)".to_owned())
             .to_string();
     tracker.record_expired(&exp_msg);
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
     assert_eq!(tracker.degraded_log_ids(), Vec::<String>::new());
-    assert_eq!(tracker.freshness_error(), Some(exp_msg.as_str()));
+    assert_eq!(tracker.freshness_error(), Some("log/global (90000s > 24h)"));
 
     // Fresh shard-a still does NOT clear expired global log (exact logId attribution!).
     tracker.record_verified(&verified_with(&[("log/shard-a", false)]));
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
-    assert_eq!(tracker.freshness_error(), Some(exp_msg.as_str()));
+    assert_eq!(tracker.freshness_error(), Some("log/global (90000s > 24h)"));
 
     // Fresh global log clears both expired and degraded states.
     tracker.record_verified(&verified_with(&[("log/global", false)]));
@@ -210,9 +211,9 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
     let fresh_before = pin_from_fixture(&mut log, now_unix - 30, &t0, None, false);
     let mut fresh_bumped = fresh_before.clone();
     fresh_bumped.updated_at = t1;
+    let expected_stripped = format!("{LOG_ID} (90000s > 24h)");
     let sync_err_text =
-        SyncError::TransparencyWitnessFreshnessExpired(format!("{LOG_ID} (90000s > 24h)"))
-            .to_string();
+        SyncError::TransparencyWitnessFreshnessExpired(expected_stripped.clone()).to_string();
     let wf_err = serde_json::json!({
         "ok": false,
         "errorCode": "transparency_witness_freshness_expired",
@@ -227,19 +228,84 @@ fn record_pin_delta_handles_edges_sync_error_display_and_stale_replay_overrides(
     );
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
     assert_eq!(tracker.degraded_log_ids(), Vec::<String>::new());
-    assert_eq!(tracker.freshness_error(), Some(sync_err_text.as_str()));
+    assert_eq!(tracker.freshness_error(), Some(expected_stripped.as_str()));
 
     // Fresh unrelated shard must NOT clear the attributed LOG_ID expiration.
     tracker.record_verified(&verified_with(&[("log/other-shard", false)]));
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
 
-    // 4. Background-lane `note_expired_lane_error` also wins over a retained fresher pin delta.
+    // 4. Background workflow result (`deliver_remote_workflow` -> `note_expired_workflow_result`)
+    //    wins over a trailing `record_pin_delta(..., None)` even when SQLite retained fresher
+    //    cosignatures at the same `treeSize` (e.g. `session_renewal`/`enrollment_retry`/
+    //    `personal_org_rotation` returning `None` from `deliver_workflow`).
     tracker.clear();
-    let lane_msg = format!("{LOG_ID} (> 24h)");
-    tracker.note_expired_lane_error(&lane_msg);
+    tracker.note_expired_workflow_result(&wf_err);
     tracker.record_pin_delta(&manifest, &[fresh_before], &[fresh_bumped], now_unix, None);
     assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
-    assert_eq!(tracker.freshness_error(), Some(lane_msg.as_str()));
+    assert_eq!(tracker.freshness_error(), Some(expected_stripped.as_str()));
+}
+
+#[test]
+fn record_pin_delta_preserves_sibling_shard_updates_when_another_log_expires() {
+    use tearleads_core::transparency::TransparencyTrustManifest;
+
+    let mut global_log = ProtoLogFixture::new([0x21; 32], [0x22; 32]);
+    let shard_id = "transparency.tearleads.com/v1/local/shards/org-s1";
+    let mut shard_log = ProtoLogFixture::new([0x23; 32], [0x24; 32]);
+    let mut manifest: TransparencyTrustManifest = global_log.manifest();
+    let mut shard_trusted = shard_log.manifest().global_log;
+    shard_trusted.log_id = shard_id.to_owned();
+    let _ = manifest
+        .org_shards
+        .insert("org-s1".to_owned(), shard_trusted);
+
+    let now_unix = 1_760_000_000u64;
+    let t0 = format_epoch_ms_iso(now_unix * 1_000);
+    let global_fresh_before = pin_from_fixture(&mut global_log, now_unix - 30, &t0, None, false);
+    let mut global_bumped = global_fresh_before.clone();
+    global_bumped.updated_at = format_epoch_ms_iso((now_unix + 5) * 1_000);
+
+    // Case A: global log expires in this op while org shard becomes degraded in the same response.
+    let shard_degraded =
+        pin_from_fixture(&mut shard_log, now_unix - 3_600, &t0, Some(shard_id), false);
+    let wf_global_expired = serde_json::json!({
+        "ok": false,
+        "errorCode": "transparency_witness_freshness_expired",
+        "error": format!("transparency witness freshness expired: {LOG_ID} (90000s > 24h)"),
+    });
+    let mut tracker = TransparencyFreshnessTracker::default();
+    tracker.note_expired_workflow_result(&wf_global_expired);
+    tracker.record_pin_delta(
+        &manifest,
+        std::slice::from_ref(&global_fresh_before),
+        &[global_bumped.clone(), shard_degraded],
+        now_unix,
+        None,
+    );
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
+    assert_eq!(tracker.degraded_log_ids(), vec![shard_id]);
+    // Once global recovers, status must reflect the degraded shard (not falsely Verified).
+    tracker.record_verified(&verified_with(&[(LOG_ID, false)]));
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Degraded);
+    assert_eq!(tracker.degraded_log_ids(), vec![shard_id]);
+
+    // Case B: previously expired org shard recovers in the same op where global log expires.
+    let shard_fresh = pin_from_fixture(&mut shard_log, now_unix - 30, &t0, Some(shard_id), false);
+    tracker.clear();
+    tracker.record_expired(&format!("{shard_id} (90000s > 24h)"));
+    tracker.note_expired_workflow_result(&wf_global_expired);
+    tracker.record_pin_delta(
+        &manifest,
+        std::slice::from_ref(&global_fresh_before),
+        &[global_bumped, shard_fresh],
+        now_unix,
+        None,
+    );
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Expired);
+    // Once global recovers, shard must already be cleared -> Verified (not stuck Expired).
+    tracker.record_verified(&verified_with(&[(LOG_ID, false)]));
+    assert_eq!(tracker.status(true), RuntimeTransparencyFreshness::Verified);
+    assert_eq!(tracker.freshness_error(), None);
 }
 
 #[test]
@@ -256,6 +322,43 @@ fn sync_status_reports_disabled_without_manifest() -> TestRes<()> {
     Ok(())
 }
 
+fn set_test_session(h: &mut ProtoHarness, token: &str) -> TestRes<u64> {
+    let now_ms = h.host.now_ms();
+    let _: SyncSetSessionResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
+        &SyncSetSessionRequest {
+            user_id: "u-self".to_owned(),
+            token: token.to_owned(),
+            issued_at_ms: now_ms,
+            login_ws_ticket: None,
+        },
+    )?;
+    Ok(now_ms)
+}
+
+fn deliver_peer_identity(
+    h: &mut ProtoHarness,
+    log: &mut ProtoLogFixture,
+    peer: &str,
+    seed: u8,
+    prev_size: usize,
+    witness_ts: u64,
+    now_iso: &str,
+) -> TestRes<(
+    tearleads_proto::engine::v1::SyncStatus,
+    serde_json::Value,
+    String,
+    usize,
+)> {
+    let (mut body, leaf, fp) = build_verified_user_identity(peer, seed, now_iso);
+    let idx = log.append(&leaf);
+    let bundle = log.bundle(idx + 1, prev_size, now_iso, witness_ts, idx);
+    body["transparencyProof"] = bundle_envelope_json(&bundle);
+    let (req, _) = start_import_user(h, peer, &fp)?;
+    let res = deliver_json(h, req, &body)?;
+    Ok((res.status.ok_or("missing status")?, body, fp, idx))
+}
+
 #[test]
 fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> TestRes<()> {
     let mut h = ProtoHarness::open_migrated()?;
@@ -268,42 +371,20 @@ fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> Te
         init_status.transparency_freshness_status,
         i32::from(ProtoTransparencyFreshnessStatus::Verified)
     );
-    let now_ms = h.host.now_ms();
-    let _: SyncSetSessionResponse = h.call(
-        "tearleads.engine.v1.EngineSyncService/SyncSetSession",
-        &SyncSetSessionRequest {
-            user_id: "u-self".to_owned(),
-            token: "tok-freshness".to_owned(),
-            issued_at_ms: now_ms,
-            login_ws_ticket: None,
-        },
-    )?;
-
+    let now_ms = set_test_session(&mut h, "tok-freshness")?;
     let now_unix = now_ms / 1_000;
     let now_iso = format_epoch_ms_iso(now_ms);
-    let deliver_peer = |h: &mut ProtoHarness,
-                        log: &mut ProtoLogFixture,
-                        peer: &str,
-                        seed: u8,
-                        prev_size: usize,
-                        witness_ts: u64|
-     -> TestRes<(
-        tearleads_proto::engine::v1::SyncStatus,
-        serde_json::Value,
-        String,
-        usize,
-    )> {
-        let (mut body, leaf, fp) = build_verified_user_identity(peer, seed, &now_iso);
-        let idx = log.append(&leaf);
-        let bundle = log.bundle(idx + 1, prev_size, &now_iso, witness_ts, idx);
-        body["transparencyProof"] = bundle_envelope_json(&bundle);
-        let (req, _) = start_import_user(h, peer, &fp)?;
-        let res = deliver_json(h, req, &body)?;
-        Ok((res.status.ok_or("missing status")?, body, fp, idx))
-    };
 
     // 1. Degraded witness lag (1 hour in (15m, 24h]): read succeeds, status Degraded.
-    let (s1, _, _, _) = deliver_peer(&mut h, &mut log, "u-peer-1", 0x41, 0, now_unix - 3_600)?;
+    let (s1, _, _, _) = deliver_peer_identity(
+        &mut h,
+        &mut log,
+        "u-peer-1",
+        0x41,
+        0,
+        now_unix - 3_600,
+        &now_iso,
+    )?;
     assert_eq!(
         s1.transparency_freshness_status,
         i32::from(ProtoTransparencyFreshnessStatus::Degraded)
@@ -312,8 +393,15 @@ fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> Te
     assert_eq!(s1.transparency_freshness_error, None);
 
     // 2. Expired witness lag (25 hours > 24h): fails closed, status Expired, degraded list empty.
-    let (s2, mut body2, fp2, idx2) =
-        deliver_peer(&mut h, &mut log, "u-peer-2", 0x51, 1, now_unix - 90_000)?;
+    let (s2, mut body2, fp2, idx2) = deliver_peer_identity(
+        &mut h,
+        &mut log,
+        "u-peer-2",
+        0x51,
+        1,
+        now_unix - 90_000,
+        &now_iso,
+    )?;
     assert_eq!(
         s2.transparency_freshness_status,
         i32::from(ProtoTransparencyFreshnessStatus::Expired)
@@ -340,7 +428,15 @@ fn sync_status_transitions_verified_degraded_expired_recovery_and_logout() -> Te
     assert_eq!(s3.transparency_freshness_error, None);
 
     // 4. Logout clears degraded/expired state.
-    let _ = deliver_peer(&mut h, &mut log, "u-peer-3", 0x61, 2, now_unix - 3_600)?;
+    let _ = deliver_peer_identity(
+        &mut h,
+        &mut log,
+        "u-peer-3",
+        0x61,
+        2,
+        now_unix - 3_600,
+        &now_iso,
+    )?;
     assert_eq!(
         get_sync_status(&mut h)?
             .status
@@ -488,5 +584,190 @@ fn lane_runtime_gate_expiry_does_not_leak_into_later_fresh_response() -> TestRes
         Vec::<String>::new()
     );
     assert_eq!(recovered.transparency_freshness_error, None);
+    Ok(())
+}
+
+#[test]
+fn sync_init_handover_preserves_freshness_for_same_origin_user_and_resets_on_change() -> TestRes<()>
+{
+    let mut h = ProtoHarness::open_migrated()?;
+    let mut log = ProtoLogFixture::new([0x35; 32], [0x36; 32]);
+    let manifest_json = serialize_transparency_trust_manifest(&log.manifest()).unwrap();
+    let _ = init_runtime(&mut h, Some(manifest_json.clone()))?;
+    let now_ms = set_test_session(&mut h, "tok-handover")?;
+    let now_unix = now_ms / 1_000;
+    let now_iso = format_epoch_ms_iso(now_ms);
+    let (degraded, _, _, _) = deliver_peer_identity(
+        &mut h,
+        &mut log,
+        "u-peer-h",
+        0x45,
+        0,
+        now_unix - 3_600,
+        &now_iso,
+    )?;
+    assert_eq!(
+        degraded.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Degraded)
+    );
+
+    // 1. Same origin + same user + omitted manifest preserves Degraded state.
+    let s_same_none = init_runtime(&mut h, None)?.status.ok_or("missing status")?;
+    assert_eq!(
+        s_same_none.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Degraded)
+    );
+    assert_eq!(s_same_none.transparency_degraded_log_ids, vec![LOG_ID]);
+
+    // 2. Same origin + same user + identical manifest preserves Degraded state.
+    let s_same_manifest = init_runtime(&mut h, Some(manifest_json.clone()))?
+        .status
+        .ok_or("missing status")?;
+    assert_eq!(
+        s_same_manifest.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Degraded)
+    );
+
+    // 3. Same origin + same user + DIFFERENT manifest clears stale freshness.
+    let other_log = ProtoLogFixture::new([0x71; 32], [0x72; 32]);
+    let other_manifest_json = serialize_transparency_trust_manifest(&other_log.manifest()).unwrap();
+    let s_new_manifest = init_runtime(&mut h, Some(other_manifest_json))?
+        .status
+        .ok_or("missing status")?;
+    assert_eq!(
+        s_new_manifest.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+
+    // Re-enter Degraded under original manifest, then verify different user clears it.
+    let _ = init_runtime(&mut h, Some(manifest_json.clone()))?;
+    h.state
+        .sync
+        .as_mut()
+        .unwrap()
+        .transparency_freshness
+        .record_verified(&verified_with(&[(LOG_ID, true)]));
+    let s_other_user: SyncInitResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        &SyncInitRequest {
+            api_origin: API_ORIGIN.to_owned(),
+            app_kind: Some("notes".to_owned()),
+            user_id: "u-other".to_owned(),
+            device_id: "d-other".to_owned(),
+            transparency_trust_manifest_json: Some(manifest_json.clone()),
+            loro_lifetime: None,
+        },
+    )?;
+    assert_eq!(
+        s_other_user
+            .status
+            .ok_or("missing status")?
+            .transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+
+    // 4. Same user + same manifest + DIFFERENT api_origin must NOT carry Degraded state.
+    let _ = init_runtime(&mut h, Some(manifest_json.clone()))?;
+    h.state
+        .sync
+        .as_mut()
+        .unwrap()
+        .transparency_freshness
+        .record_verified(&verified_with(&[(LOG_ID, true)]));
+    let s_other_origin: SyncInitResponse = h.call(
+        "tearleads.engine.v1.EngineSyncService/SyncInit",
+        &SyncInitRequest {
+            api_origin: "https://other-api.example".to_owned(),
+            app_kind: Some("notes".to_owned()),
+            user_id: "u-self".to_owned(),
+            device_id: "d-self".to_owned(),
+            transparency_trust_manifest_json: Some(manifest_json),
+            loro_lifetime: None,
+        },
+    )?;
+    assert_eq!(
+        s_other_origin
+            .status
+            .ok_or("missing status")?
+            .transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+    Ok(())
+}
+
+#[test]
+fn background_enrollment_workflow_expiry_updates_sync_status_via_deliver_workflow() -> TestRes<()> {
+    use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
+    use zeroize::Zeroizing;
+
+    use crate::auth::commands_remote_auth_enroll::{OpenEnrollment, SignInEnrollment};
+    use crate::auth::enrollment_retry::EnrollmentRetryEvent;
+
+    let mut h = ProtoHarness::open_migrated()?;
+    let mut log = ProtoLogFixture::new([0x37; 32], [0x38; 32]);
+    let manifest_json = serialize_transparency_trust_manifest(&log.manifest()).unwrap();
+    let _ = init_runtime(&mut h, Some(manifest_json))?;
+    let now_ms = set_test_session(&mut h, "tok-bg-wf")?;
+    let now_unix = now_ms / 1_000;
+    let now_iso = format_epoch_ms_iso(now_ms);
+
+    // Seed a fresh pin at treeSize=1 first, then replay an expired (>24h) bundle at the
+    // SAME treeSize=1 so SQLite retains the fresher cosignature. Only `deliver_remote_workflow`'s
+    // `note_expired_workflow_result` hook can transition status from Verified -> Expired when
+    // the background `enrollment_retry` branch returns `None`.
+    let (s_fresh, mut body_bg1, fp_bg1, idx_bg1) =
+        deliver_peer_identity(&mut h, &mut log, "u-bg-1", 0x47, 0, now_unix - 30, &now_iso)?;
+    assert_eq!(
+        s_fresh.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Verified)
+    );
+
+    // Start a real remote workflow and route its completion through the background
+    // `enrollment_retry` branch of `deliver_workflow` (which discards the result and
+    // returns `None` to `sync_runtime_http`).
+    body_bg1["transparencyProof"] =
+        bundle_envelope_json(&log.bundle(1, 1, &now_iso, now_unix - 90_000, idx_bg1));
+    let (req_id, _) = start_import_user(&mut h, "u-bg-1", &fp_bg1)?;
+    {
+        let rt = h.state.sync.as_mut().unwrap();
+        let wf_id = *rt
+            .driver
+            .active_foreground_workflow_ids()
+            .first()
+            .ok_or("expected active workflow id")?;
+        let empty_keys = RootKeyMaterial {
+            recovery_public_key: vec![0xaa],
+            recovery_secret_key: Zeroizing::new(vec![0xbb]),
+            signing_public_key: vec![0xcc],
+            signing_secret_key: Zeroizing::new(vec![0xdd]),
+        };
+        rt.enrollment_retry
+            .apply(EnrollmentRetryEvent::SignedIn(SignInEnrollment::Open {
+                enrollment: Box::new(OpenEnrollment {
+                    user_id: "u-self".to_owned(),
+                    root_keys: empty_keys,
+                    descriptor: None,
+                }),
+                now_ms,
+            }));
+        rt.enrollment_retry
+            .apply(EnrollmentRetryEvent::Started { workflow_id: wf_id });
+    }
+    let delivered = deliver_json(&mut h, req_id, &body_bg1)?;
+    let status = delivered.status.ok_or("missing bg status")?;
+    assert!(
+        status.last_workflow_result.is_none(),
+        "background enrollment_retry branch must return None to caller"
+    );
+    assert_eq!(
+        status.transparency_freshness_status,
+        i32::from(ProtoTransparencyFreshnessStatus::Expired)
+    );
+    assert!(
+        status
+            .transparency_freshness_error
+            .as_deref()
+            .is_some_and(|msg| msg.contains(LOG_ID))
+    );
     Ok(())
 }
