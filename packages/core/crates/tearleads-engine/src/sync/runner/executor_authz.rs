@@ -16,10 +16,10 @@ use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash
 use crate::sync::mutations::author::{
     GroupPrincipalPolicyRef, build_referenced_principal_policies_json,
 };
+pub(crate) use crate::sync::runner::parse::authz_parse::extract_verified_container_path_json;
 use crate::sync::runner::parse::authz_parse::{
-    HistoricalContentKeyBundlesRef, IndexedContentKeyBundles, VerifiedPathProjectionRef,
-    VerifiedProjectionManifestIndex, canonicalize_target_refs, parse_doc_authz_head,
-    parse_document_id, parse_write_header_deps,
+    HistoricalContentKeyBundlesRef, IndexedContentKeyBundles, VerifiedProjectionManifestIndex,
+    canonicalize_target_refs, parse_doc_authz_head, parse_document_id, parse_write_header_deps,
 };
 
 /// Builds `DocumentWriteAuthorizationEvidence` for the current verified
@@ -203,15 +203,6 @@ fn build_historical_update_authorization(
         floor_manifest_hashes,
         container_event_dependencies,
     })
-}
-
-/// Extracts a verified container path array (`[{ manifestHash, state, principals }]`)
-/// from a verified `ContainerWriterProjection` or `DocumentWriterProjection`
-/// for `verify_and_commit_document_purge_proof`.
-pub(crate) fn extract_verified_container_path_json(
-    projection: VerifiedPathProjectionRef<'_>,
-) -> Result<Value, SyncError> {
-    projection.extract_container_path_json()
 }
 
 pub(crate) fn build_optional_policies(

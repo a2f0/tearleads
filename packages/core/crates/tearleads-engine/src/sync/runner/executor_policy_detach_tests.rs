@@ -169,7 +169,14 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "previousStates": [{ "state": state_json(1, &f.d1_at_h1, &f.d1_fp) }],
         "currentState": state_json(2, &f.d2_at_h2, &f.d2_fp),
     });
-    let resolved = resolve_policy_signers_for_bundle(&valid_bundle, signers, histories).unwrap();
+    let resolve = |b: &serde_json::Value| {
+        resolve_policy_signers_for_bundle(
+            crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire::from_wire(b),
+            signers,
+            histories,
+        )
+    };
+    let resolved = resolve(&valid_bundle).unwrap();
     assert_eq!(resolved.len(), 2);
 
     // Refused: removed d1 signing under post-removal head h3.
@@ -178,7 +185,7 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "currentState": state_json(1, &f.d1_at_h3, &f.d1_fp),
     });
     assert!(
-        resolve_policy_signers_for_bundle(&removed_at_h3, signers, histories)
+        resolve(&removed_at_h3)
             .unwrap_err()
             .to_string()
             .contains("not active at cited chain state")
@@ -191,7 +198,7 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "currentState": state_json(2, &f.d1_at_h1, &f.d1_fp),
     });
     assert!(
-        resolve_policy_signers_for_bundle(&backdated, signers, histories)
+        resolve(&backdated)
             .unwrap_err()
             .to_string()
             .contains("already removed in an earlier policy state")
@@ -203,7 +210,7 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "currentState": state_json(1, &f.d2_at_h1, &f.d2_fp),
     });
     assert!(
-        resolve_policy_signers_for_bundle(&pre_enroll, signers, histories)
+        resolve(&pre_enroll)
             .unwrap_err()
             .to_string()
             .contains("not active at cited chain state")
@@ -215,7 +222,7 @@ fn policy_signer_resolver_enforces_chain_activity_and_monotonicity() {
         "currentState": state_json(1, "root", &f.d2_fp),
     });
     assert!(
-        resolve_policy_signers_for_bundle(&root_spoof, signers, histories)
+        resolve(&root_spoof)
             .unwrap_err()
             .to_string()
             .contains("disagrees with root key")

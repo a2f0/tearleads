@@ -287,9 +287,10 @@ fn ingest_policy_bundle(
     bundle: &Value,
 ) -> Result<(), CliError> {
     if principal_type == "group" {
-        session
-            .executor
-            .ingest_verified_group_policy_bundle(principal_id, bundle)?;
+        session.executor.ingest_verified_group_policy_bundle(
+            principal_id,
+            tearleads_engine::sync::VerifiedPolicyBundleRef::from_verified_json(bundle),
+        )?;
     }
     let _ = session.verified_policy_bundles.insert(
         (principal_type.to_owned(), principal_id.to_owned()),
@@ -445,7 +446,10 @@ where
             .map_err(PolicySyncStepError::ResolveSigner)?;
             session
                 .executor
-                .resolve_policy_signers_for_bundle_in(Some(organization_id), bundle)
+                .resolve_policy_signers_for_bundle_in(
+                    Some(organization_id),
+                    tearleads_engine::sync::PolicyBundleWireRef::from_wire(bundle),
+                )
                 .map_err(|err| PolicySyncStepError::ResolveSigner(CliError::from(err)))
         },
     ) {

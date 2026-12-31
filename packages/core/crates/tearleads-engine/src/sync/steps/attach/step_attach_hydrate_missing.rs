@@ -57,9 +57,11 @@ pub(in crate::sync) fn build_hydrate_bindings_plan<P: StepPorts>(
         local_id,
         deps.exec.rejected_served_bindings_mut(),
     )?;
-    let organization_id = projection_org_id(doc_projection.as_projection())
-        .ok_or_else(|| SyncError::protocol("documentManifest.state missing organizationId"))?
-        .to_owned();
+    let organization_id = projection_org_id(crate::sync::ServedProjectionRef::from_wire(
+        doc_projection.as_projection(),
+    ))
+    .ok_or_else(|| SyncError::protocol("documentManifest.state missing organizationId"))?
+    .to_owned();
     let repair_tasks = if check_repair {
         collect_repairable_missing_blobs(deps, local_id, slots, &bindings, &held, slot_names)?
     } else {

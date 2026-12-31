@@ -154,7 +154,10 @@ impl GroupPolicyWarmupStep {
     ) -> Self {
         let mut targets = Vec::new();
         for projection in projections.as_slice() {
-            collect_projection_group_refs(projection, &mut targets);
+            collect_projection_group_refs(
+                crate::sync::ServedProjectionRef::from_wire(projection),
+                &mut targets,
+            );
         }
         Self::for_targets(deps, targets)
     }

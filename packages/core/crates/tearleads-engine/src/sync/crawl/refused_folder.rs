@@ -37,7 +37,7 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
         return err;
     }
     let mut group_refs = Vec::new();
-    collect_projection_group_refs(folder.as_value(), &mut group_refs);
+    collect_projection_group_refs(folder, &mut group_refs);
     if group_refs
         .iter()
         .any(|target| target.organization_id != organization_id)

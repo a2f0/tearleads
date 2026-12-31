@@ -348,7 +348,7 @@ impl GroupPolicyWarmupStep {
         state: &HistoricalEnvelopeState,
     ) -> Result<bool, SyncError> {
         if let Some(sk) = unwrap_matching_member_envelope(
-            envelopes.0,
+            envelopes,
             author_uid,
             &state.enc_pk_b64,
             &self.working_caller,

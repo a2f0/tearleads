@@ -2,12 +2,18 @@
 //! projections, principal policy bundles, pulled document updates, and
 //! attachment bindings for on-demand peer chain warming.
 
-use serde_json::Value;
 use tearleads_core::canonical::{ArtifactSigner, StringMap, StringSet, parse_artifact_signer};
 
 use crate::sync::attachments::BlobAttachmentSummaryWire;
 use crate::sync::documents::document_sync_types::{DocumentSyncUpdateWire, WriterKeyIdentity};
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
+use crate::sync::runner::parse::HistoricalContentKeyBundlesRef;
+use crate::sync::runner::parse::trust_parse::{
+    SignerTripletRef, for_each_attachment_binding_signer, for_each_policy_bundle_signer,
+    for_each_projection_signer, for_each_update_and_bundle_signer,
+};
+use crate::sync::trust::parse::principal_policy_parse::PolicyBundleWire;
+use crate::sync::trust::parse::served_org_parse::ServedProjectionRef;
 use crate::sync::validate_path_segment;
 
 /// Collects user IDs whose signer identities appear inside a served
@@ -15,119 +21,35 @@ use crate::sync::validate_path_segment;
 /// present in `signers`.
 #[must_use]
 pub(crate) fn collect_missing_projection_signer_users(
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     signers: &crate::sync::WriterKeyMap,
 ) -> Vec<String> {
-    let mut missing = StringSet::new();
-    collect_projection_signer_users_inner(projection, signers, false, &mut missing);
-    missing.into_iter().collect()
+    collect_missing_projection_signer_users_set(projection, signers, false)
+        .into_iter()
+        .collect()
 }
 
 /// Subset of [`collect_missing_projection_signer_users`] whose missing signers
 /// require a non-root enrolled device key (and therefore need `/auth/device-states`).
 #[must_use]
 pub(in crate::sync) fn collect_missing_projection_device_chain_users(
-    projection: &Value,
+    projection: ServedProjectionRef<'_>,
     signers: &crate::sync::WriterKeyMap,
 ) -> StringSet {
+    collect_missing_projection_signer_users_set(projection, signers, true)
+}
+
+#[inline(never)]
+fn collect_missing_projection_signer_users_set(
+    projection: ServedProjectionRef<'_>,
+    signers: &crate::sync::WriterKeyMap,
+    device_only: bool,
+) -> StringSet {
     let mut missing = StringSet::new();
-    collect_projection_signer_users_inner(projection, signers, true, &mut missing);
+    for_each_projection_signer(projection, &mut |triplet| {
+        record_missing_signer_triplet_filtered(triplet, signers, device_only, &mut missing);
+    });
     missing
-}
-
-fn collect_projection_signer_users_inner(
-    projection: &Value,
-    signers: &crate::sync::WriterKeyMap,
-    device_only: bool,
-    out: &mut StringSet,
-) {
-    let mut visit_array = |arr: Option<&Vec<Value>>| {
-        for bundle in arr.into_iter().flatten() {
-            collect_bundle_event_signer(bundle, signers, device_only, out);
-        }
-    };
-    for field in [
-        "path",
-        "documentManifestHistory",
-        "documentContainerManifestHistory",
-    ] {
-        visit_array(projection.get(field).and_then(Value::as_array));
-    }
-    for level in projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        visit_array(
-            level
-                .get("containerManifestHistory")
-                .and_then(Value::as_array),
-        );
-    }
-    for p in projection
-        .get("linkedContainerPublicPaths")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        visit_array(p.get("path").and_then(Value::as_array));
-    }
-    for p in projection
-        .get("documentManifestContainerPaths")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        visit_array(p.as_array());
-    }
-    if let Some(m) = projection.get("documentManifest") {
-        collect_bundle_event_signer(m, signers, device_only, out);
-    }
-    if let Some(deletion) = projection.get("deletion") {
-        collect_bundle_event_signer(deletion, signers, device_only, out);
-    }
-    if let Some(signed_bundle) = projection
-        .get("contentKeyBundle")
-        .and_then(|b| b.get("signedBundle"))
-    {
-        record_missing_signer_triplet_filtered(
-            signed_bundle,
-            "signerUserId",
-            "signerDeviceId",
-            "signerKeyFingerprint",
-            signers,
-            device_only,
-            out,
-        );
-    }
-    for p in projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        collect_projection_signer_users_inner(p, signers, device_only, out);
-    }
-}
-
-fn collect_bundle_event_signer(
-    bundle: &Value,
-    signers: &crate::sync::WriterKeyMap,
-    device_only: bool,
-    out: &mut StringSet,
-) {
-    if let Some(ev) = bundle.get("event").and_then(|e| e.get("event")) {
-        record_missing_signer_triplet_filtered(
-            ev,
-            "signerUserId",
-            "signerDeviceId",
-            "signerKeyFingerprint",
-            signers,
-            device_only,
-            out,
-        );
-    }
 }
 
 /// Collects user IDs referenced as signers inside a principal policy bundle
@@ -135,21 +57,13 @@ fn collect_bundle_event_signer(
 /// / `signers`.
 #[must_use]
 pub(in crate::sync) fn collect_missing_policy_bundle_signer_users(
-    bundle: &Value,
+    bundle: PolicyBundleWire<'_>,
     signers: &crate::sync::WriterKeyMap,
     histories: &StringMap<TrustedUserChainHistory>,
 ) -> Vec<String> {
     let mut missing = StringSet::new();
-    let mut check_state = |state: &Value| {
-        let (Some(uid), Some(did), Some(fp)) = (
-            state.get("signerUserId").and_then(Value::as_str),
-            state.get("signerDeviceId").and_then(Value::as_str),
-            state
-                .get("signerUserKeyFingerprint")
-                .and_then(Value::as_str),
-        ) else {
-            return;
-        };
+    for_each_policy_bundle_signer(bundle, |triplet| {
+        let (uid, did, fp) = (triplet.user_id, triplet.device_id, triplet.key_fingerprint);
         if validate_path_segment(uid, "userId").is_err() {
             return;
         }
@@ -175,17 +89,7 @@ pub(in crate::sync) fn collect_missing_policy_bundle_signer_users(
         if !known {
             let _ = missing.insert(uid.to_owned());
         }
-    };
-    if let Some(prev) = bundle.get("previousStates").and_then(Value::as_array) {
-        for entry in prev {
-            if let Some(st) = entry.get("state") {
-                check_state(st);
-            }
-        }
-    }
-    if let Some(cur) = bundle.get("currentState") {
-        check_state(cur);
-    }
+    });
     missing.into_iter().collect()
 }
 
@@ -194,32 +98,13 @@ pub(in crate::sync) fn collect_missing_policy_bundle_signer_users(
 #[must_use]
 pub(in crate::sync) fn collect_missing_update_signer_users(
     updates: &[DocumentSyncUpdateWire],
-    bundles: &[Value],
+    bundles: HistoricalContentKeyBundlesRef<'_>,
     signers: &crate::sync::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = StringSet::new();
-    for update in updates {
-        record_missing_signer_triplet(
-            &update.write_header,
-            "writerUserId",
-            "writerDeviceId",
-            "writerKeyFingerprint",
-            signers,
-            &mut missing,
-        );
-    }
-    for bundle in bundles {
-        if let Some(sb) = bundle.get("signedBundle") {
-            record_missing_signer_triplet(
-                sb,
-                "signerUserId",
-                "signerDeviceId",
-                "signerKeyFingerprint",
-                signers,
-                &mut missing,
-            );
-        }
-    }
+    for_each_update_and_bundle_signer(updates, bundles, |triplet| {
+        record_missing_signer_triplet_filtered(triplet, signers, false, &mut missing);
+    });
     missing.into_iter().collect()
 }
 
@@ -230,67 +115,20 @@ pub(in crate::sync) fn collect_missing_attachment_signer_users(
     signers: &crate::sync::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = StringSet::new();
-    if let Some(ev) = binding.binding_event.get("event") {
-        record_missing_signer_triplet(
-            ev,
-            "signerUserId",
-            "signerDeviceId",
-            "signerKeyFingerprint",
-            signers,
-            &mut missing,
-        );
-    }
-    record_missing_signer_triplet(
-        &binding.write_header,
-        "writerUserId",
-        "writerDeviceId",
-        "writerKeyFingerprint",
-        signers,
-        &mut missing,
-    );
+    for_each_attachment_binding_signer(binding, |triplet| {
+        record_missing_signer_triplet_filtered(triplet, signers, false, &mut missing);
+    });
     missing.into_iter().collect()
 }
 
-fn record_missing_signer_triplet(
-    obj: &Value,
-    user_field: &str,
-    device_field: &str,
-    fp_field: &str,
-    signers: &crate::sync::WriterKeyMap,
-    out: &mut StringSet,
-) {
-    record_missing_signer_triplet_filtered(
-        obj,
-        user_field,
-        device_field,
-        fp_field,
-        signers,
-        false,
-        out,
-    );
-}
-
 fn record_missing_signer_triplet_filtered(
-    obj: &Value,
-    user_field: &str,
-    device_field: &str,
-    fp_field: &str,
+    triplet: SignerTripletRef<'_>,
     signers: &crate::sync::WriterKeyMap,
     device_only: bool,
     out: &mut StringSet,
 ) {
-    let (Some(uid), Some(did), Some(fp)) = (
-        obj.get(user_field).and_then(Value::as_str),
-        obj.get(device_field).and_then(Value::as_str),
-        obj.get(fp_field).and_then(Value::as_str),
-    ) else {
-        return;
-    };
-    if uid.is_empty()
-        || did.is_empty()
-        || fp.is_empty()
-        || validate_path_segment(uid, "userId").is_err()
-    {
+    let (uid, did, fp) = (triplet.user_id, triplet.device_id, triplet.key_fingerprint);
+    if validate_path_segment(uid, "userId").is_err() {
         return;
     }
     if device_only && matches!(parse_artifact_signer(did), ArtifactSigner::Root) {

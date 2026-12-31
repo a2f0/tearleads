@@ -233,7 +233,12 @@ impl SharedOrg {
         let db = &mut self.bob_device.db;
         seed_container(db, parent_id, ORG_ID, None, true);
         seed_container(db, id, ORG_ID, Some(parent_id), false);
-        persist_verified_container_path_checkpoints(db, &child, NOW_ISO).unwrap();
+        persist_verified_container_path_checkpoints(
+            db,
+            crate::sync::executor::VerifiedContainerProjectionRef::from_verified(&child),
+            NOW_ISO,
+        )
+        .unwrap();
     }
 
     fn share_by_name(&self, owner: &UserActor, folder: &Value, readers: &[&RosterUser]) -> Value {

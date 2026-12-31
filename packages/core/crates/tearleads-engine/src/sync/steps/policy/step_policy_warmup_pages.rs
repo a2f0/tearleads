@@ -413,7 +413,8 @@ pub(in crate::sync) fn verify_group_bundle_core(
     )?;
     let ver_i64 = i64::try_from(head.version)
         .map_err(|_| SyncError::protocol("principal policy version exceeds i64"))?;
-    let policy_ref = parse_verified_group_policy_ref(raw, &head.principal_id)?;
-    unwrap_current_group_kem_key(raw, &policy_ref, ctx.author_uid, working_caller)?;
+    let verified_bundle = crate::sync::VerifiedPolicyBundleRef::from_verified_json(raw);
+    let policy_ref = parse_verified_group_policy_ref(verified_bundle, &head.principal_id)?;
+    unwrap_current_group_kem_key(verified_bundle, &policy_ref, ctx.author_uid, working_caller)?;
     Ok((ver_i64, head.state_hash, policy_ref))
 }

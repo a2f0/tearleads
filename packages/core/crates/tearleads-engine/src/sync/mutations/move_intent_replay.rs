@@ -11,7 +11,7 @@ use tearleads_client::repos::intents::{
 };
 
 use super::super::SyncError;
-use super::super::executor::DefaultSyncLaneExecutor;
+use super::super::executor::{DefaultSyncLaneExecutor, VerifiedContainerProjectionRef as Ctr};
 use super::super::executor_trust::{
     cache_verified_container_projection, fetch_and_verify_container_projections_pair,
 };
@@ -320,7 +320,8 @@ fn settle_move_outcome<S: StoragePort + ?Sized>(
 ) -> Result<ContainerMoveReplayOutcome, SyncError> {
     match outcome {
         MovedContainerOutcome::Moved(rotated) => {
-            cache_verified_container_projection(held, &rotated.writer_projection);
+            let p = Ctr::from_verified(&rotated.writer_projection);
+            cache_verified_container_projection(held, p);
             exec.prime_verified_container_projection(
                 intent.subject_id.clone(),
                 rotated.writer_projection,

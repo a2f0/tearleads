@@ -231,7 +231,7 @@ pub(in crate::sync) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
     let auths = build_document_write_authorizations_for_updates(
-        VerifiedDocumentHeadRef::from_verified(doc_projection),
+        doc.doc_head,
         crate::sync::runner::parse::HistoricalContentKeyBundlesRef::from_slice(
             &page.response.content_key_bundles,
         ),

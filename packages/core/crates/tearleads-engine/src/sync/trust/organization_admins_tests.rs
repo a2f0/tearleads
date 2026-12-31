@@ -339,7 +339,11 @@ pub(in crate::sync) fn opens(
 
 pub(in crate::sync) fn group_ref(server: &MockRosterHttp, group: &str) -> GroupPrincipalPolicyRef {
     let bundle = &server.policies[&format!("/principals/group/{group}/policy")];
-    parse_verified_group_policy_ref(bundle, group).unwrap()
+    parse_verified_group_policy_ref(
+        crate::sync::VerifiedPolicyBundleRef::from_verified_json(bundle),
+        group,
+    )
+    .unwrap()
 }
 
 /// Reads a policy as the page does, which stores it and records its state.
