@@ -11,8 +11,12 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 
 use super::http::AdminHttpClient;
 use super::member_key_look::{UnfinishedKeyLook, WrappedMember};
-use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
-use super::personal_org_rotation_rekey::rotate_one_personal_group;
+use super::personal_org_rotation::{
+    OrgRotationContext, PersonalOrgRotationActor, PersonalOrgRotationEffects, RotationPorts,
+};
+use super::personal_org_rotation_rekey::{
+    GroupRotationTarget, PersonalRotationRun, rotate_one_personal_group,
+};
 use super::personal_org_rotation_remat::is_rotation_pending;
 use super::personal_org_rotation_trust::{ResolvedRotationTrust, trust_own_devices};
 use super::policy_journal_settlement::resend_before_rotation;
@@ -22,6 +26,7 @@ use super::shared_org_rotation_refusals::{
     KeyRefusal, finish_look_outcome, refuse_group, refuse_org_outcome,
 };
 use crate::sync::SyncError;
+use crate::sync::ids::OrganizationId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 /// Names a rotation in the security incidents it causes.
@@ -144,23 +149,31 @@ where
         )?;
         let is_admins = group_id == descriptor.admin_group_id;
         let committed_before = self.effects.committed_requests.len();
+        let mut ports = RotationPorts {
+            storage: self.storage,
+            client: self.client,
+            crypto: self.crypto,
+            rng: self.rng,
+            held: self.held,
+        };
+        let mut rot_run = PersonalRotationRun {
+            actor: self.actor,
+            trust: self.trust,
+            organization_id: OrganizationId::new(run.organization_id),
+            now_iso: run.now_iso,
+            now_epoch_ms: run.now_epoch_ms,
+            effects: self.effects,
+        };
         let rotated = rotate_one_personal_group(
-            self.storage,
-            self.client,
-            self.crypto,
-            self.rng,
-            self.held,
-            self.actor,
-            self.trust,
-            run.organization_id,
-            &organization.summary,
-            descriptor,
-            &organization.admins,
-            &target,
-            (!is_admins).then_some(&organization.admins.head),
-            run.now_iso,
-            run.now_epoch_ms,
-            self.effects,
+            &mut ports,
+            &mut rot_run,
+            &GroupRotationTarget {
+                org_summary: &organization.summary,
+                descriptor,
+                admins_summary: &organization.admins,
+                target_summary: &target,
+                external_authority_head: (!is_admins).then_some(&organization.admins.head),
+            },
         );
         match rotated {
             Ok(()) => {
@@ -253,19 +266,11 @@ where
 /// # Errors
 /// Returns [`SyncError`] if a read failed, so that nobody takes it for a look
 /// that found nothing, or if the rotation failed.
-#[allow(clippy::too_many_arguments)]
 #[inline(never)]
 pub fn rotate_stale_shared_org_groups<S, H, K, R, C>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
     look: &mut UnfinishedKeyLook,
-    actor: &PersonalOrgRotationActor<'_>,
-    organization_id: &str,
-    now_ms: u64,
-    now_iso: &str,
+    params: &OrgRotationContext<'_>,
 ) -> Result<SharedOrgRotationOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -274,52 +279,58 @@ where
     R: RngPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
 {
-    let now_epoch_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+    let org_id = params.organization_id.as_str();
+    let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
     let mut effects = PersonalOrgRotationEffects::default();
-    let mut trust = trust_own_devices(storage, client, actor, now_iso)?;
+    let mut trust = trust_own_devices(ports.storage, ports.client, params.actor, params.now_iso)?;
     trust.is_shared = true;
-    let resent = resend_before_rotation(storage, client, actor, organization_id, &mut effects)?;
-    let mut rotated_group_ids: Vec<String> = resent.group_id.iter().cloned().collect();
+    let resent = resend_before_rotation(
+        ports.storage,
+        ports.client,
+        params.actor,
+        org_id,
+        &mut effects,
+    )?;
+    let rotated_group_ids: Vec<String> = resent.group_id.iter().cloned().collect();
+    let api_origin = ports.client.as_sync_client().api_origin().to_owned();
     let organization = match load_organization(
-        storage,
-        client,
+        ports.storage,
+        ports.client,
         &trust,
-        organization_id,
-        now_iso,
+        org_id,
+        params.now_iso,
         now_epoch_ms,
     ) {
         Ok(organization) => organization,
         Err(err) if err.error.is_temporary() => return Err(err.error),
         Err(err) => {
             *look = UnfinishedKeyLook::default();
-            let api_origin = client.as_sync_client().api_origin().to_owned();
             return Ok(refuse_org_outcome(
-                storage,
+                ports.storage,
                 &api_origin,
-                organization_id,
+                org_id,
                 *err,
-                now_iso,
+                params.now_iso,
                 rotated_group_ids,
                 effects,
             ));
         }
     };
-    let api_origin = client.as_sync_client().api_origin().to_owned();
     effects.settled_change = resent.settle(
-        storage,
+        ports.storage,
         &api_origin,
-        actor,
-        organization_id,
+        params.actor,
+        org_id,
         &organization.summary,
-        now_iso,
+        params.now_iso,
     )?;
     let descriptor = &organization.descriptor;
-    if !organization
+    let is_admin = organization
         .admins
         .member_user_ids
         .iter()
-        .any(|user_id| user_id == actor.user_id)
-    {
+        .any(|id| id == params.actor.user_id);
+    if !is_admin {
         *look = UnfinishedKeyLook::default();
         return Ok(SharedOrgRotationOutcome {
             rotated_group_ids,
@@ -329,44 +340,72 @@ where
             effects,
         });
     }
-
     resume_look_chains(
-        storage,
+        ports.storage,
         &api_origin,
-        organization_id,
+        org_id,
         descriptor,
         &mut trust,
         look,
-        now_ms,
+        params.now_ms,
     )?;
+    run_shared_org_look(
+        ports,
+        &mut trust,
+        look,
+        params,
+        &organization,
+        rotated_group_ids,
+        effects,
+    )
+}
+
+fn run_shared_org_look<S, H, K, R, C>(
+    ports: &mut RotationPorts<'_, '_, S, H, K, R, C>,
+    trust: &mut ResolvedRotationTrust,
+    look: &mut UnfinishedKeyLook,
+    params: &OrgRotationContext<'_>,
+    organization: &LoadedOrganization,
+    mut rotated_group_ids: Vec<String>,
+    mut effects: PersonalOrgRotationEffects,
+) -> Result<SharedOrgRotationOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let now_epoch_ms = i64::try_from(params.now_ms).unwrap_or(i64::MAX);
+    let stop_at = REQUESTS_PER_RUN
+        .max(ports.client.as_sync_client().requests_sent() + REQUESTS_AFTER_HISTORIES)
+        .min(MAX_REQUESTS_PER_RUN);
     let run = RotationRun {
-        organization_id,
-        user_id: actor.user_id,
-        stop_at: REQUESTS_PER_RUN
-            .max(client.as_sync_client().requests_sent() + REQUESTS_AFTER_HISTORIES)
-            .min(MAX_REQUESTS_PER_RUN),
-        now_iso,
+        organization_id: params.organization_id.as_str(),
+        user_id: params.actor.user_id,
+        stop_at,
+        now_iso: params.now_iso,
         now_epoch_ms,
     };
     let mut renewed_folder_ids = Vec::new();
     let more_to_rotate = KeyRenewal {
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-        trust: &mut trust,
+        storage: ports.storage,
+        client: ports.client,
+        crypto: ports.crypto,
+        rng: ports.rng,
+        held: ports.held,
+        trust,
         look: &mut *look,
-        actor,
+        actor: params.actor,
         run: &run,
-        organization: &organization,
+        organization,
         effects: &mut effects,
     }
     .go_on(&mut rotated_group_ids, &mut renewed_folder_ids)?;
     Ok(finish_look_outcome(
         look,
-        &trust,
-        descriptor,
+        trust,
+        &organization.descriptor,
         more_to_rotate,
         rotated_group_ids,
         renewed_folder_ids,

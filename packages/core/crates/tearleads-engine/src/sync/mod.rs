@@ -13,6 +13,7 @@ mod crawl;
 mod deletions;
 mod documents;
 mod folders;
+pub(crate) mod ids;
 mod keys;
 mod placements;
 mod proj;
