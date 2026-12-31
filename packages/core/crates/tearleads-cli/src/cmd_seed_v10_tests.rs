@@ -385,28 +385,19 @@ mod concurrent_pairing_tests {
     use tearleads_client::ports::{
         ClockPort, HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError,
     };
-    use tearleads_core::envelope::dek::{DekRecipient, WrappedDek, wrap_dek};
     use tearleads_core::hash::sha256_bytes;
-    use tearleads_core::identity::derive_identity_key_pairs;
     use tearleads_core::keying::base64::encode_canonical_base64;
-    use tearleads_core::keying::device::envelopes::{
-        normalize_user_key_envelopes, user_key_envelopes_hash,
-    };
-    use tearleads_core::keying::device::state::UserDeviceState;
-    use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
-    use tearleads_core::keying::read_artifact;
-    use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
+    use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
     use tearleads_core::transparency::{UnsignedRootIdentityPop, sign_root_identity_pop};
     use tearleads_engine::blobs::PureRustBulkCrypto;
     use tearleads_engine::seed::SeedError;
     use tearleads_engine::sync::crypto::{
         compute_user_encryption_key_fingerprint, derive_user_encryption_key_pair,
     };
+    use tearleads_engine::sync::hex_lower;
     use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
-    use tearleads_engine::sync::{artifact_from_json, hex_lower};
     use tearleads_host::account_store::NativeAccountStore;
     use tearleads_host::targets::TargetName;
-    use zeroize::Zeroizing;
 
     use crate::cmd_seed_external_shares::{
         ExternalShareOwnerRef, resolve_live_owner_for_external_share,
@@ -416,7 +407,11 @@ mod concurrent_pairing_tests {
     use crate::io_ctx::DerivedIdentity;
     use crate::online_sync_keys::CliSyncSession;
     use crate::online_sync_mock_crypto::{DEVICE_ID, NOW, ORG_PERSONAL, USER_ID};
-    use crate::sync_transfer::{refresh_own_user_chain, stale_recipient_user_id};
+    use crate::recovery::tests::{
+        chain_link_json, device_entry_json, device_state_json, make_test_derived,
+        sign_device_state, wrap_ep1_envelope,
+    };
+    use crate::recovery::{classify_seed_stale_error, refresh_own_user_chain};
 
     const ORIGIN: &str = "http://127.0.0.1:3001";
 
@@ -474,55 +469,6 @@ mod concurrent_pairing_tests {
         envs_v2: Value,
     }
 
-    fn make_derived(seed: [u8; 32]) -> DerivedIdentity {
-        let keys = derive_identity_key_pairs(&seed).unwrap();
-        let signing_fingerprint = hex_lower(&sha256_bytes(&keys.signing_public_key));
-        DerivedIdentity {
-            normalized_phrase: Zeroizing::new(String::new()),
-            signing_fingerprint,
-            keys,
-        }
-    }
-
-    fn sign_state(mut state: Value, root_sk: &[u8]) -> (Value, String) {
-        let art = artifact_from_json(&state).unwrap();
-        let (bytes, hash) = read_artifact(Some(&art), "state", |v| {
-            let st = UserDeviceState::normalize(v)?;
-            Ok::<_, tearleads_core::keying::KeyingRefusal>((
-                st.signing_bytes()?,
-                hex_lower(&st.hash()?),
-            ))
-        })
-        .unwrap()
-        .unwrap();
-        let sig = ml_dsa87_sign(&bytes, root_sk, &[], &[], true).unwrap();
-        state
-            .as_object_mut()
-            .unwrap()
-            .insert("signature".to_owned(), json!(encode_canonical_base64(&sig)));
-        (state, hash)
-    }
-
-    fn hash_envs(envs: &Value) -> String {
-        let art = artifact_from_json(envs).unwrap();
-        read_artifact(Some(&art), "envs", |v| {
-            let norm = normalize_user_key_envelopes(v)?;
-            Ok::<_, tearleads_core::keying::KeyingRefusal>(hex_lower(&user_key_envelopes_hash(
-                &norm,
-            )?))
-        })
-        .unwrap()
-        .unwrap()
-    }
-
-    fn env_entry(kind: &str, dev_id: &Value, fp: &str, wrapped: &WrappedDek) -> Value {
-        json!({
-            "recipientKind": kind, "deviceId": dev_id, "recipientKeyFingerprint": fp,
-            "kemCipherText": encode_canonical_base64(&wrapped.kem_ciphertext),
-            "wrappedKey": encode_canonical_base64(&wrapped.wrapped_key),
-        })
-    }
-
     fn build_identity_payload(owner_derived: &DerivedIdentity, root_rec_fp: &str) -> Value {
         let pop = UnsignedRootIdentityPop::from_root_keys(
             USER_ID,
@@ -546,7 +492,7 @@ mod concurrent_pairing_tests {
     }
 
     fn build_two_version_chain_fixture() -> TwoVersionChainFixture {
-        let owner_derived = make_derived([0x61_u8; 32]);
+        let owner_derived = make_test_derived([0x61_u8; 32]);
         let root_sign_fp = owner_derived.signing_fingerprint.clone();
         let root_rec_fp = hex_lower(&sha256_bytes(&owner_derived.keys.encapsulation_public_key));
         let (dev1_pk, _) = ml_dsa87_keygen(&[0x62; 32]).unwrap();
@@ -557,76 +503,36 @@ mod concurrent_pairing_tests {
         let ep1_secret = [0x66_u8; 32];
         let ep1_pair = derive_user_encryption_key_pair(&ep1_secret).unwrap();
         let user_enc_fp = compute_user_encryption_key_fingerprint(&ep1_secret).unwrap();
-        let wrap = |pk: &[u8], seed: u8| {
-            wrap_dek(
-                &ep1_secret,
-                &[DekRecipient {
-                    public_key: pk,
-                    encapsulation_seed: &[seed; 32],
-                }],
-            )
-            .unwrap()
-            .pop()
-            .unwrap()
-        };
-        let e1 = env_entry(
-            "device",
-            &json!(DEVICE_ID),
-            &hex_lower(&sha256_bytes(&dev1_kem)),
-            &wrap(&dev1_kem, 0x11),
-        );
-        let e2 = env_entry(
-            "device",
-            &json!(dev2_id),
-            &hex_lower(&sha256_bytes(&dev2_kem)),
-            &wrap(&dev2_kem, 0x12),
-        );
-        let er = env_entry(
+        let e1 = wrap_ep1_envelope(&ep1_secret, "device", &json!(DEVICE_ID), &dev1_kem, 0x11);
+        let e2 = wrap_ep1_envelope(&ep1_secret, "device", &json!(dev2_id), &dev2_kem, 0x12);
+        let er = wrap_ep1_envelope(
+            &ep1_secret,
             "recovery",
             &Value::Null,
-            &root_rec_fp,
-            &wrap(&owner_derived.keys.encapsulation_public_key, 0x13),
+            &owner_derived.keys.encapsulation_public_key,
+            0x13,
         );
         let (envs_v1, envs_v2) = (json!([e1.clone(), er.clone()]), json!([e1, e2, er]));
-        let dev_entry = |id: &str, pk: &[u8], kem: &[u8]| {
-            json!({
-                "deviceId": id, "signingKeyFingerprint": hex_lower(&sha256_bytes(pk)),
-                "encapsulationKeyFingerprint": hex_lower(&sha256_bytes(kem)),
-                "addedAt": NOW, "encryptedLabel": Value::Null, "encryptedDescriptor": Value::Null,
-            })
-        };
         let (d1, d2) = (
-            dev_entry(DEVICE_ID, &dev1_pk, &dev1_kem),
-            dev_entry(dev2_id, &dev2_pk, &dev2_kem),
+            device_entry_json(DEVICE_ID, &dev1_pk, &dev1_kem),
+            device_entry_json(dev2_id, &dev2_pk, &dev2_kem),
         );
-        let base = |ver: u32, prev: Value, devs: Value, envs: &Value| {
-            json!({
-                "suite": USER_DEVICE_STATE_SUITE, "userId": USER_ID, "version": ver,
-                "prevStateHash": prev, "keyEpoch": 1, "rootSigningKeyFingerprint": root_sign_fp,
-                "rootRecoveryKeyFingerprint": root_rec_fp, "userEncryptionKeyFingerprint": user_enc_fp,
-                "devices": devs, "keyEnvelopesHash": hash_envs(envs),
-                "sealedUserKeyringHash": Value::Null, "signedAt": NOW,
-                "signerKind": "root", "signerDeviceId": Value::Null, "signerKeyFingerprint": root_sign_fp,
-            })
-        };
-        let (s1, h1) = sign_state(
-            base(1, Value::Null, json!([d1.clone()]), &envs_v1),
+        let fps = (
+            root_sign_fp.as_str(),
+            root_rec_fp.as_str(),
+            user_enc_fp.as_str(),
+        );
+        let (s1, h1) = sign_device_state(
+            device_state_json(1, &Value::Null, &json!([d1.clone()]), &envs_v1, fps),
             &owner_derived.keys.signing_secret_key,
         );
-        let (s2, h2) = sign_state(
-            base(2, json!(h1), json!([d1, d2]), &envs_v2),
+        let (s2, h2) = sign_device_state(
+            device_state_json(2, &json!(h1), &json!([d1, d2]), &envs_v2, fps),
             &owner_derived.keys.signing_secret_key,
         );
-        let link_v1 = json!({
-            "state": s1,
-            "addedDeviceKeys": [{ "deviceId": DEVICE_ID, "signingPublicKey": encode_canonical_base64(&dev1_pk), "encapsulationPublicKey": encode_canonical_base64(&dev1_kem) }],
-            "userEncryptionPublicKey": encode_canonical_base64(&ep1_pair.public_key),
-        });
-        let link_v2 = json!({
-            "state": s2,
-            "addedDeviceKeys": [{ "deviceId": dev2_id, "signingPublicKey": encode_canonical_base64(&dev2_pk), "encapsulationPublicKey": encode_canonical_base64(&dev2_kem) }],
-            "userEncryptionPublicKey": Value::Null,
-        });
+        let ep1_pk = json!(encode_canonical_base64(&ep1_pair.public_key));
+        let link_v1 = chain_link_json(&s1, DEVICE_ID, &dev1_pk, &dev1_kem, &ep1_pk);
+        let link_v2 = chain_link_json(&s2, dev2_id, &dev2_pk, &dev2_kem, &Value::Null);
         let http = DynamicChainHttp {
             chain: RefCell::new(
                 json!({ "head": { "version": 1, "stateHash": h1 }, "links": [link_v1] }),
@@ -670,7 +576,7 @@ mod concurrent_pairing_tests {
         clock: &FixedClock,
         owner_ref: ExternalShareOwnerRef<'_>,
     ) {
-        let forged_derived = make_derived([0x99; 32]);
+        let forged_derived = make_test_derived([0x99; 32]);
         let forged_owner = ExternalShareOwnerRef {
             derived: &forged_derived,
             ..owner_ref
@@ -766,10 +672,9 @@ mod concurrent_pairing_tests {
             stale_err.to_string(),
             format!("the state held for user {USER_ID} is stale")
         );
-        assert_eq!(
-            stale_recipient_user_id(&CliError::Seed(SeedError::Sync(stale_err))),
-            Some(USER_ID.to_owned())
-        );
+        let recovery =
+            classify_seed_stale_error(&CliError::Seed(SeedError::Sync(stale_err))).unwrap();
+        assert_eq!(recovery.user_ids, vec![USER_ID.to_owned()]);
         checkpoints.check_target(&live_target).unwrap();
 
         {

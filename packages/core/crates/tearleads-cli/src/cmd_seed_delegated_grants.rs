@@ -29,6 +29,7 @@ use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
 use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_orgs::sync_principal_and_unwrap;
+use crate::recovery::pin_registered_member_identities;
 use crate::seed_registrar::with_factory_session;
 use crate::sync_transfer::PersonalAccountContext;
 use crate::trace::Tracer;
@@ -341,6 +342,12 @@ pub(crate) fn bootstrap_co_admin_session<H: HttpPort + ?Sized, K: ClockPort + ?S
         admin.user_id,
         org_id,
         derive_peer_id(&peer_seed),
+        now_iso,
+    )?;
+    pin_registered_member_identities(
+        store.db_mut(),
+        client.api_origin(),
+        scope.registered_members,
         now_iso,
     )?;
     let _ = session.resolve_signer_key(

@@ -29,11 +29,9 @@ use crate::cmd_seed_roster::{
 };
 use crate::error::CliError;
 use crate::io_ctx::{CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase};
-use crate::online_sync_policy::retry_on_stale_user;
+use crate::recovery::{AccountStaleRetry, retry_account_on_stale_seed_state};
 use crate::seed_registrar::{CliMemberRegistrar, with_factory_session};
-use crate::sync_transfer::{
-    PersonalAccountContext, refresh_stale_seed_user, resolve_personal_account,
-};
+use crate::sync_transfer::{PersonalAccountContext, resolve_personal_account};
 use crate::trace::Tracer;
 use crate::trace_http::TracingHttpPort;
 
@@ -106,10 +104,19 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
             CliError::Runtime("Missing verified Trash container projection.".to_owned())
         })?;
     let crypto = PureRustBulkCrypto;
-    let mut owner_state = (store, client, account);
-    let owner_res = retry_on_stale_user(
-        &mut owner_state,
-        |(store, client, account)| {
+    let owner_retry_cfg = AccountStaleRetry {
+        derived,
+        resync_org_policy: false,
+        stage: "owner refusal seed",
+        now_iso,
+        tracer,
+    };
+    let owner_res = retry_account_on_stale_seed_state(
+        store,
+        client,
+        account,
+        &owner_retry_cfg,
+        |store, client, account| {
             let known_keks = account.sync.executor.known_container_keks().clone();
             let current_root_proj = account
                 .container_projections
@@ -151,14 +158,7 @@ pub(crate) fn seed_remote_refusal_fixtures<F: HttpPortFactory, I: CliIo>(
                 res
             })
         },
-        |(store, client, account), stale_uid, attempt| {
-            tracer.event(&format!(
-                "refreshing stale device state for user {stale_uid} during owner refusal seed (attempt {attempt})"
-            ));
-            refresh_stale_seed_user(store, client, account, derived, stale_uid, false, now_iso)
-        },
     )?;
-    let (_, _, account) = owner_state;
 
     let owner = ExternalShareOwnerRef {
         user_id: &account.author.signer_user_id,
@@ -279,10 +279,19 @@ where
         &collab_auth.session,
         tracer,
         |admin_client| {
-            let mut state = (collab_store, collab_client, &mut collab_account);
-            retry_on_stale_user(
-                &mut state,
-                |(collab_store, collab_client, collab_account)| {
+            let retry_cfg = AccountStaleRetry {
+                derived: collab_derived,
+                resync_org_policy: true,
+                stage: "refusal share",
+                now_iso,
+                tracer,
+            };
+            retry_account_on_stale_seed_state(
+                collab_store,
+                collab_client,
+                &mut collab_account,
+                &retry_cfg,
+                |collab_store, collab_client, collab_account| {
                     let prepared_roster = prepare_roster_state(
                         collab_store,
                         collab_client,
@@ -320,20 +329,6 @@ where
                         rng,
                         collab_account,
                         &attempt_ctx,
-                    )
-                },
-                |(collab_store, collab_client, collab_account), stale_uid, attempt| {
-                    tracer.event(&format!(
-                        "refreshing stale device state for user {stale_uid} during refusal share (attempt {attempt})"
-                    ));
-                    refresh_stale_seed_user(
-                        collab_store,
-                        collab_client,
-                        collab_account,
-                        collab_derived,
-                        stale_uid,
-                        true,
-                        now_iso,
                     )
                 },
             )
