@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadEngineWorkerLedger } from "./engineWorker";
-import { loadEpochLedger } from "./epochs";
+import { loadEpochLedger } from "./epochs/epochs";
 import {
   buildUnifiedMilestones,
   loadMilestoneRegistry,

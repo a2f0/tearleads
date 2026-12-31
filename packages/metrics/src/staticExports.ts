@@ -9,7 +9,7 @@ import type { UnifiedMilestone } from "./milestones";
 import type {
   NightlyProbesHistory,
   NightlyWasmArtifactSize,
-} from "./nightlyProbesTypes";
+} from "./probes/nightlyProbesTypes";
 import {
   type MetricsDatasets,
   pickAllowed,

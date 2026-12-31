@@ -5,34 +5,37 @@
 
 import { apiSurfaceTabLabel, renderApiSurfaceView } from "./apiSurfaceView";
 import { renderAllBadges } from "./badges";
-import { buildCheckpointComparePayload } from "./checkpointInspector";
+import { buildCheckpointComparePayload } from "./checkpoints/checkpointInspector";
+import { buildClientScript } from "./clientScript";
+import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import {
   ciDeliverySubtitleClause,
   ciDeliveryTabLabel,
   renderCiDeliveryView,
-} from "./ciDeliveryView";
-import { buildClientScript } from "./clientScript";
-import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
-import type { CodeHealthHistory } from "./codeHealthTypes";
-import { codeHealthSummary, renderCodeHealthView } from "./codeHealthView";
-import { renderEpochsView } from "./epochsView";
+} from "./delivery/ciDeliveryView";
+import { renderEpochsView } from "./epochs/epochsView";
 import {
   formalSubtitleClause,
   formalTabLabel,
   renderFormalVerificationView,
-} from "./formalVerificationView";
+} from "./formal/formalVerificationView";
+import type { CodeHealthHistory } from "./health/codeHealthTypes";
+import {
+  codeHealthSummary,
+  renderCodeHealthView,
+} from "./health/codeHealthView";
 import {
   buildUnifiedMilestones,
   type MilestoneRegistry,
   type UnifiedMilestone,
 } from "./milestones";
-import { nightlyProbesSubtitleClause } from "./nightlyProbesView";
+import { nightlyProbesSubtitleClause } from "./probes/nightlyProbesView";
 import { renderPulseOverview } from "./pulseOverview";
 import {
   renderReviewsView,
   reviewsSubtitleClause,
   reviewsTabLabel,
-} from "./reviewsView";
+} from "./reviews/reviewsView";
 import {
   renderRustCoreView,
   rustCoreSummary,

@@ -6,17 +6,20 @@
  */
 
 import type { ApiSurfaceHistory } from "./apiSurface";
-import type { CiTimingsSummary, DeliverySummary } from "./ciDeliveryTypes";
-import { pickPrimaryWorkflow } from "./ciDeliveryView";
 import type { CodebaseLinesHistory } from "./codebaseLines";
-import type { CodeHealthHistory } from "./codeHealthTypes";
+import type {
+  CiTimingsSummary,
+  DeliverySummary,
+} from "./delivery/ciDeliveryTypes";
+import { pickPrimaryWorkflow } from "./delivery/ciDeliveryView";
 import type { EngineWorkerLedger } from "./engineWorker";
 import { latestEngineWasmAsset } from "./engineWorkerView";
-import { METRIC_SPECS } from "./epochDescriptors";
-import { type EpochLedger, summarizeMetricSpan } from "./epochs";
-import type { FormalVerificationHistory } from "./formalVerification";
-import type { ReviewsSummary } from "./reviewsTypes";
-import { formatSpan } from "./reviewsViewParts";
+import { METRIC_SPECS } from "./epochs/epochDescriptors";
+import { type EpochLedger, summarizeMetricSpan } from "./epochs/epochs";
+import type { FormalVerificationHistory } from "./formal/formalVerification";
+import type { CodeHealthHistory } from "./health/codeHealthTypes";
+import type { ReviewsSummary } from "./reviews/reviewsTypes";
+import { formatSpan } from "./reviews/reviewsViewParts";
 import type { RustCoreBenchmarkLedger } from "./rustCore";
 import type { MetricsDatasets } from "./staticExportMappers";
 import { renderSparklineSvg } from "./svgCharts";

@@ -3,9 +3,9 @@
  * metrics.tearleads.com. Pure, accessible, zero external requests.
  */
 
-import { pickPrimaryWorkflow } from "./ciDeliveryView";
+import { pickPrimaryWorkflow } from "./delivery/ciDeliveryView";
 import { latestEngineWasmAsset } from "./engineWorkerView";
-import { formatSpan } from "./reviewsViewParts";
+import { formatSpan } from "./reviews/reviewsViewParts";
 import type { MetricsDatasets } from "./staticExportMappers";
 import { escapeHtml, formatBinaryBytes, formatNumber } from "./web";
 

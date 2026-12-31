@@ -21,7 +21,7 @@ import {
   type FormalSourceFile,
   inspectFormalSurface,
   isFormalSourcePath,
-} from "../src/formalInspect";
+} from "../src/formal/formalInspect";
 import {
   FORMAL_VERIFICATION_SCHEMA_VERSION,
   type FormalVerificationDay,
@@ -29,7 +29,7 @@ import {
   formatFormalVerificationHistory,
   loadFormalVerificationHistory,
   mergeFormalDays,
-} from "../src/formalVerification";
+} from "../src/formal/formalVerification";
 import {
   checkoutRevision,
   listDailyCommitTargets,

@@ -4,8 +4,8 @@
  * and data attributes for synchronized hover/keyboard tooltips.
  */
 
-import type { MetricSpec } from "./epochDescriptors";
-import { computeCheckpointDelta, type EpochCheckpoint } from "./epochs";
+import type { MetricSpec } from "./epochs/epochDescriptors";
+import { computeCheckpointDelta, type EpochCheckpoint } from "./epochs/epochs";
 import { renderMilestoneMarkersSvg, type UnifiedMilestone } from "./milestones";
 import { buildSvgAreaPath, buildSvgLinePath } from "./pageLogic";
 import {

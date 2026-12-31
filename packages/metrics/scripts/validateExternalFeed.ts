@@ -7,9 +7,9 @@
 import {
   loadOptionalCiTimingsSummary,
   loadOptionalDeliverySummary,
-} from "../src/ciDelivery";
-import { loadOptionalNightlyProbes } from "../src/nightlyProbes";
-import { loadOptionalReviewsSummary } from "../src/reviews";
+} from "../src/delivery/ciDelivery";
+import { loadOptionalNightlyProbes } from "../src/probes/nightlyProbes";
+import { loadOptionalReviewsSummary } from "../src/reviews/reviews";
 
 const [feed, feedPath, maxAgeHoursRaw] = process.argv.slice(2);
 if (!feed || !feedPath) {

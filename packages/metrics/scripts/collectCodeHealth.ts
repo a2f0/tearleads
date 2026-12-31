@@ -21,18 +21,19 @@ import { existsSync, rmSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { DayCommitTarget } from "../src/collectLinesLogic";
 import {
   formatCodeHealthHistory,
   loadCodeHealthHistory,
   parseCodeHealthHistory,
-} from "../src/codeHealth";
+} from "../src/health/codeHealth";
 import {
   type CollectCodeHealthOptions,
   parseCollectCodeHealthArgs,
   planCodeHealthDays,
   planCollectionRun,
   selectSampleTargets,
-} from "../src/codeHealthSampled";
+} from "../src/health/codeHealthSampled";
 import {
   BUN_TEST_CASE_PATTERN,
   classifyTestFiles,
@@ -51,7 +52,7 @@ import {
   summarizeSourceShapeBaseline,
   summarizeSqliteReference,
   summarizeTestTimings,
-} from "../src/codeHealthStatic";
+} from "../src/health/codeHealthStatic";
 import {
   type AnalysisSample,
   CODE_HEALTH_SCHEMA_VERSION,
@@ -60,8 +61,7 @@ import {
   type FootprintSample,
   type SampleCadence,
   type SchemaReading,
-} from "../src/codeHealthTypes";
-import type { DayCommitTarget } from "../src/collectLinesLogic";
+} from "../src/health/codeHealthTypes";
 import {
   collectSamples,
   measureAnalysis,

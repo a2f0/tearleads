@@ -4,15 +4,15 @@
  * browser executes the exact pure functions covered by unit tests.
  */
 
-import * as checkpointCompareLogic from "./checkpointCompareLogic";
+import * as checkpointCompareLogic from "./checkpoints/checkpointCompareLogic";
 import {
   checkpointCompareWiring,
   timeSeriesControlsWiring,
   timeSeriesSvgHelperWiring,
 } from "./clientAnalyticsWiring";
 import * as pageLogic from "./pageLogic";
-import * as reviewsExplorer from "./reviewsExplorer";
-import * as reviewsExplorerState from "./reviewsExplorerState";
+import * as reviewsExplorer from "./reviews/reviewsExplorer";
+import * as reviewsExplorerState from "./reviews/reviewsExplorerState";
 import * as timeSeriesLogic from "./timeSeriesLogic";
 
 function embeddedPureFunctions(): string {
