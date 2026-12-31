@@ -110,15 +110,17 @@ Key implementation details:
   - `GET /health` — returns `{ ok, slotCount, slots }` (no secrets).
   - `GET /<slotId>/vkey` — returns the slot's public C2SP `cosignature/v1`
     (`0x04`) verifier key for operator inspection.
-- **Per-`(slotId, origin)` SQLite Durable Object (`WitnessLogState`):** every
-  slot + log pair maps to its own single-writer Durable Object holding a
-  single-row `log_head` table (`origin`, `tree_size`, `root_hash_hex`,
-  `last_cosigned_at`). Concurrent requests serialize atomically, stale
-  `oldSize` values answer `409 Conflict` with `Content-Type: text/x.tlog.size`,
-  unknown origins answer `404 Not Found`, equal-size root conflicts answer
-  `409 Conflict` (`text/plain`), invalid consistency proofs answer `422
-  Unprocessable Entity`, and the monotonic head commits to SQLite **before**
-  signing the cosignature.
+- **Per-`(witness public key, origin)` SQLite Durable Object
+  (`WitnessLogState`):** every witness signing key + log pair maps to its own
+  single-writer Durable Object holding a single-row `log_head` table (`origin`,
+  `tree_size`, `root_hash_hex`, `last_cosigned_at`). Keying by signing key
+  prevents slot renames from resetting head state; rotating a witness seed
+  intentionally starts a fresh head. Concurrent requests serialize atomically,
+  stale `oldSize` values answer `409 Conflict` with
+  `Content-Type: text/x.tlog.size`, unknown origins answer `404 Not Found`,
+  equal-size root conflicts answer `409 Conflict` (`text/plain`), invalid
+  consistency proofs answer `422 Unprocessable Entity`, and the monotonic head
+  commits to SQLite **before** signing the cosignature.
 - **Secret isolation:** witness signing seeds live in
   `.secrets/<tier>/witness.env` (`WITNESS_SLOTS_JSON`,
   `WITNESS_ALLOWED_LOGS_JSON`), separate from `.secrets/<tier>/worker.env`. The

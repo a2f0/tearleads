@@ -218,5 +218,51 @@ describe("generateCloudflareWitnessEnv", () => {
         ]),
       }),
     ).toThrow("does not match WITNESS_SLOTS_JSON");
+
+    // Unmatched target on the self-hosted witness host fails closed; an
+    // independent external witness host is allowed alongside local slots.
+    expect(() =>
+      validateWitnessAgainstApiTransparencyEnv(config, {
+        TRANSPARENCY_ACTIVE_LOG_ID: bundle.activeLogId,
+        TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+          {
+            logId: bundle.activeLogId,
+            maxColludingFaults: 1,
+            requiredWitnesses: 3,
+            witnesses: [
+              {
+                ed25519PublicKeyBase64: Buffer.alloc(32, 0xab).toString(
+                  "base64",
+                ),
+                submissionUrl: "https://witness.tearleads.com/w9",
+                witnessId: "witness.tearleads.com/w9",
+              },
+            ],
+          },
+        ]),
+      }),
+    ).toThrow("missing from WITNESS_SLOTS_JSON");
+
+    expect(() =>
+      validateWitnessAgainstApiTransparencyEnv(config, {
+        TRANSPARENCY_ACTIVE_LOG_ID: bundle.activeLogId,
+        TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+          {
+            logId: bundle.activeLogId,
+            maxColludingFaults: 1,
+            requiredWitnesses: 3,
+            witnesses: [
+              {
+                ed25519PublicKeyBase64: Buffer.alloc(32, 0xac).toString(
+                  "base64",
+                ),
+                submissionUrl: "https://external.witness-network.example/log",
+                witnessId: "external.witness-network.example/w1",
+              },
+            ],
+          },
+        ]),
+      }),
+    ).not.toThrow();
   });
 });

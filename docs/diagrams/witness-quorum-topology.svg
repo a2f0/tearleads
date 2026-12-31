@@ -89,15 +89,15 @@
   <text x="28" y="334" class="meta">GET /health · GET /&lt;slot&gt;/vkey</text>
 
   <path d="M152 344 V382" class="edge" marker-end="url(#witness-quorum-topology-arrow)"/>
-  <text x="162" y="368" class="elabel">DO per (slot, origin)</text>
+  <text x="162" y="368" class="elabel">DO per (pubkey, origin)</text>
 
   <rect x="16" y="386" width="268" height="134" rx="4" class="box"/>
   <text x="28" y="406" class="name">WitnessLogState Durable Object</text>
   <text x="28" y="426" class="mono">SQLite: log_head (id = 1)</text>
-  <text x="28" y="444" class="meta">Single-writer serialization per slot</text>
+  <text x="28" y="444" class="meta">Single-writer per (pubkey, origin)</text>
   <text x="28" y="462" class="meta">409 text/x.tlog.size on stale oldSize</text>
-  <text x="28" y="480" class="meta">422 on fork or invalid RFC 9162 proof</text>
-  <text x="28" y="498" class="meta">Distinct Ed25519 key per slot</text>
+  <text x="28" y="480" class="meta">409 root conflict · 422 bad proof</text>
+  <text x="28" y="498" class="meta">Seed rotation starts a fresh head</text>
   <text x="28" y="514" class="meta">Monotonic timestamp on quiet refresh</text>
 
   <rect x="16" y="538" width="268" height="118" rx="4" class="kbox"/>

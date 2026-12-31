@@ -116,6 +116,7 @@ async function handleAddCheckpoint(
   );
   const stub = env.WITNESS_LOG_STATE.get(durableId);
   const result = await stub.cosignCheckpoint({
+    expectedPublicKeyHex: slot.publicKeyHex,
     noteBody: parsed.noteBody,
     oldSize: parsed.oldSize,
     origin: parsed.origin,

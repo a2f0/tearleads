@@ -6,8 +6,9 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
-  // Each (slotId, origin) pair gets its own SQLite Durable Object instance so
-  // concurrent C2SP /add-checkpoint submissions serialize without races.
+  // Each (witness public key, origin) pair gets its own SQLite Durable Object
+  // instance so concurrent C2SP /add-checkpoint submissions serialize without
+  // races and renaming a slot without rotating its seed cannot equivocate.
   "exports": {
     "WitnessLogState": { "type": "durable-object", "storage": "sqlite" }
   },

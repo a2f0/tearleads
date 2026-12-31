@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { createHash, sign as nodeSign } from "node:crypto";
 import {
   C2SP_ED25519_SIG_TYPE,
@@ -5,6 +6,71 @@ import {
   type deriveEd25519KeyPairFromSeed,
 } from "@tearleads/api-shared/c2sp";
 import { RFC6962_EMPTY_TREE_HASH_HEX } from "./rfc9162Consistency";
+import type { WitnessLogState } from "./witnessStateObject";
+
+export class MockDurableObjectBase {
+  protected readonly ctx: unknown;
+  protected readonly env: unknown;
+
+  constructor(ctx: unknown, env: unknown) {
+    this.ctx = ctx;
+    this.env = env;
+  }
+}
+
+export function createMockDurableNamespace(
+  StateClass: typeof WitnessLogState,
+  env: {
+    readonly WITNESS_ALLOWED_LOGS_JSON?: string | undefined;
+    readonly WITNESS_SLOTS_JSON?: string | undefined;
+  },
+) {
+  const objects = new Map<string, WitnessLogState>();
+
+  function getOrCreate(name: string): WitnessLogState {
+    let instance = objects.get(name);
+    if (instance === undefined) {
+      const sqlite = new Database(":memory:");
+      instance = new StateClass(
+        {
+          blockConcurrencyWhile: <T>(work: () => Promise<T>) => work(),
+          storage: {
+            sql: {
+              exec: <Row>(
+                statement: string,
+                ...params: readonly (string | number | null)[]
+              ) => {
+                const result = sqlite
+                  .prepare(statement)
+                  .all(...params) as Row[];
+                return {
+                  [Symbol.iterator]: () => result[Symbol.iterator](),
+                  toArray: () => result,
+                };
+              },
+            },
+          },
+        },
+        env,
+      );
+      objects.set(name, instance);
+    }
+    return instance;
+  }
+
+  return {
+    get: (id: { toString(): string }) => {
+      const target = getOrCreate(id.toString());
+      return {
+        cosignCheckpoint: async (
+          input: Parameters<WitnessLogState["cosignCheckpoint"]>[0],
+        ) => target.cosignCheckpoint(input),
+        fetch: async () => new Response("Not implemented", { status: 501 }),
+      };
+    },
+    idFromName: (name: string) => ({ toString: () => name }),
+  };
+}
 
 export function rfc6962Leaf(
   index: number,

@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import {
   afterEach,
   beforeEach,
@@ -16,78 +15,18 @@ import {
 import { generateCloudflareWitnessEnv } from "./envGenerator";
 import {
   consistencyProof,
+  createMockDurableNamespace,
+  MockDurableObjectBase,
   makeAddCheckpointBody,
   rfc6962Leaf,
   treeHash,
 } from "./witnessWorker.testFixtures";
-
-class MockDurableObjectBase {
-  protected readonly ctx: unknown;
-  protected readonly env: unknown;
-
-  constructor(ctx: unknown, env: unknown) {
-    this.ctx = ctx;
-    this.env = env;
-  }
-}
 
 mock.module("cloudflare:workers", () => ({
   DurableObject: MockDurableObjectBase,
 }));
 
 const { handleWitnessFetch, WitnessLogState } = await import("./index");
-
-function createSqliteStubContext() {
-  const sqlite = new Database(":memory:");
-  return {
-    blockConcurrencyWhile: <T>(work: () => Promise<T>) => work(),
-    storage: {
-      sql: {
-        exec: <Row>(
-          statement: string,
-          ...params: readonly (string | number | null)[]
-        ) => {
-          const result = sqlite.prepare(statement).all(...params) as Row[];
-          return {
-            [Symbol.iterator]: () => result[Symbol.iterator](),
-            toArray: () => result,
-          };
-        },
-      },
-    },
-  };
-}
-
-function createMockDurableNamespace(env: {
-  readonly WITNESS_ALLOWED_LOGS_JSON?: string | undefined;
-  readonly WITNESS_SLOTS_JSON?: string | undefined;
-}) {
-  const objects = new Map<string, InstanceType<typeof WitnessLogState>>();
-
-  function getOrCreate(name: string) {
-    let instance = objects.get(name);
-    if (instance === undefined) {
-      instance = new WitnessLogState(createSqliteStubContext(), env);
-      objects.set(name, instance);
-    }
-    return instance;
-  }
-
-  return {
-    get: (id: { toString(): string }) => {
-      const target = getOrCreate(id.toString());
-      return {
-        cosignCheckpoint: async (
-          input: Parameters<
-            InstanceType<typeof WitnessLogState>["cosignCheckpoint"]
-          >[0],
-        ) => target.cosignCheckpoint(input),
-        fetch: async () => new Response("Not implemented", { status: 501 }),
-      };
-    },
-    idFromName: (name: string) => ({ toString: () => name }),
-  };
-}
 
 beforeEach(() => {
   setSystemTime(new Date("2026-12-31T12:00:00.000Z"));
@@ -123,7 +62,7 @@ describe("Cloudflare C2SP Witness Worker", () => {
     };
     const env = {
       ...baseEnv,
-      WITNESS_LOG_STATE: createMockDurableNamespace(baseEnv),
+      WITNESS_LOG_STATE: createMockDurableNamespace(WitnessLogState, baseEnv),
     };
     return { bundle, env, logKeys };
   }
@@ -133,7 +72,7 @@ describe("Cloudflare C2SP Witness Worker", () => {
 
     const unconfigured = await handleWitnessFetch(
       new Request("https://witness.tearleads.com/health"),
-      { WITNESS_LOG_STATE: createMockDurableNamespace({}) },
+      { WITNESS_LOG_STATE: createMockDurableNamespace(WitnessLogState, {}) },
     );
     expect(unconfigured.status).toBe(503);
 

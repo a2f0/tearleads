@@ -268,9 +268,29 @@ function resolveApiWitnessTargetKey(
   return null;
 }
 
+function hostFromWitnessId(witnessId: string): string | null {
+  const slashIndex = witnessId.indexOf("/");
+  const host = (slashIndex === -1 ? witnessId : witnessId.slice(0, slashIndex))
+    .trim()
+    .toLowerCase();
+  return host.length > 0 ? host : null;
+}
+
+function hostFromSubmissionUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string") {
+    return null;
+  }
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 function assertWitnessTargetMatchesLocalSlot(
   target: unknown,
   slotByWitnessId: ReadonlyMap<string, WitnessSlotConfig>,
+  localHosts: ReadonlySet<string>,
 ): void {
   if (!isPlainObject(target)) {
     return;
@@ -281,6 +301,16 @@ function assertWitnessTargetMatchesLocalSlot(
   }
   const localSlot = slotByWitnessId.get(resolved.witnessId);
   if (localSlot === undefined) {
+    const idHost = hostFromWitnessId(resolved.witnessId);
+    const urlHost = hostFromSubmissionUrl(readProp(target, "submissionUrl"));
+    const matchedHost =
+      (idHost !== null && localHosts.has(idHost) ? idHost : null) ??
+      (urlHost !== null && localHosts.has(urlHost) ? urlHost : null);
+    if (matchedHost !== null) {
+      throw new Error(
+        `TRANSPARENCY_WITNESS_CONFIG_JSON target '${resolved.witnessId}' points to self-hosted witness host '${matchedHost}' but is missing from WITNESS_SLOTS_JSON`,
+      );
+    }
     return;
   }
   if (resolved.publicKeyHex !== localSlot.publicKeyHex) {
@@ -307,6 +337,13 @@ function verifyApiWitnessKeysMatchSlots(
   const slotByWitnessId = new Map(
     [...config.slotsById.values()].map((slot) => [slot.witnessId, slot]),
   );
+  const localHosts = new Set<string>();
+  for (const slot of config.slotsById.values()) {
+    const host = hostFromWitnessId(slot.witnessId);
+    if (host !== null) {
+      localHosts.add(host);
+    }
+  }
   for (const policy of parsed) {
     if (!isPlainObject(policy) || readProp(policy, "logId") !== activeLogId) {
       continue;
@@ -316,7 +353,7 @@ function verifyApiWitnessKeysMatchSlots(
       continue;
     }
     for (const target of witnesses) {
-      assertWitnessTargetMatchesLocalSlot(target, slotByWitnessId);
+      assertWitnessTargetMatchesLocalSlot(target, slotByWitnessId, localHosts);
     }
   }
 }

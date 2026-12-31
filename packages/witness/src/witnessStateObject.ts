@@ -18,6 +18,7 @@ interface StoredLogHeadRow {
 }
 
 export interface CosignCheckpointRpcInput {
+  readonly expectedPublicKeyHex: string;
   readonly noteBody: string;
   readonly oldSize: number;
   readonly origin: string;
@@ -34,10 +35,11 @@ export interface CosignCheckpointRpcResult {
 }
 
 /**
- * Single-writer SQLite Durable Object tracking one `(slotId, origin)` witness
- * head. Because a Durable Object executes one request at a time, concurrent
- * `/add-checkpoint` calls serialize strictly and can never double-sign a fork
- * or regress a tree size.
+ * Single-writer SQLite Durable Object tracking one `(witness public key, origin)`
+ * witness head. Because a Durable Object executes one request at a time and is
+ * addressed by signing key + origin, concurrent `/add-checkpoint` calls serialize
+ * strictly and renaming a slot without rotating its seed cannot double-sign a
+ * fork or regress a tree size. Rotating a witness seed starts a fresh head.
  */
 export class WitnessLogState extends DurableObject<WitnessEnvRecord> {
   private cachedRawSlots: string | undefined;
@@ -67,6 +69,13 @@ export class WitnessLogState extends DurableObject<WitnessEnvRecord> {
     if (slot === undefined) {
       return {
         body: "Witness slot is not configured\n",
+        contentType: "text/plain; charset=utf-8",
+        status: 500,
+      };
+    }
+    if (slot.publicKeyHex !== input.expectedPublicKeyHex) {
+      return {
+        body: "Witness slot key mismatch\n",
         contentType: "text/plain; charset=utf-8",
         status: 500,
       };
