@@ -20,9 +20,7 @@ use crate::crdt::{
 use crate::sync::SyncError;
 use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_push::{DocumentPushOutcome, random_uuid_v4};
-use crate::sync::document_stale_heal::{
-    StaleHealPushSpec, fetch_single_document_projection, push_queued_document_updates_with_heal,
-};
+use crate::sync::document_stale_heal::{StaleHealPushSpec, push_queued_document_updates_with_heal};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::ids::DocumentId;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -42,6 +40,7 @@ use super::owner_merge::{
     OwnerMergeAuthor, OwnerOnlinePersistMeta, apply_owner_merge_to_loro_doc,
     persist_owner_merge_online,
 };
+use super::resilience::fetch_document_projection_warming;
 use super::runner_online::{SeedContinuityOnlineInput, SeedContinuityOnlineReport};
 use super::runner_online_attachments::resume_existing_doc_vacant_attachments;
 use super::runner_online_docs::seed_one_document_online;
@@ -463,7 +462,7 @@ where
     R: RngPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let doc_projection = fetch_single_document_projection(
+    let doc_projection = fetch_document_projection_warming(
         storage,
         sync_client,
         held_citations,

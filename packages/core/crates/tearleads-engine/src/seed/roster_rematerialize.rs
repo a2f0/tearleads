@@ -19,13 +19,13 @@ use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     VerifiedWriterProjection, build_container_rekey_plan, build_container_share_plan,
-    fetch_single_container_projection, parse_and_verify_container_mutation_ack,
-    persist_acknowledged_container_mutations_atomically,
+    parse_and_verify_container_mutation_ack, persist_acknowledged_container_mutations_atomically,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::held_containers::current_container_projection;
+use super::resilience::fetch_container_projection_warming;
 use super::roster::RosterProvisioningContext;
 use super::roster_admins::merge_user_targets;
 use super::roster_commit::commit_group_policy_with_org_successor;
@@ -438,13 +438,14 @@ where
         if let Some((ep_id, kek)) = &item.minted_kek {
             let _ = remat.known_keks.insert(ep_id.clone(), kek.clone());
         }
-        let refreshed = fetch_single_container_projection(
+        let refreshed = fetch_container_projection_warming(
             remat.storage,
             remat.sync_client,
             remat.held,
             &item.container_id,
             &verify_ctx,
-        )?;
+        )?
+        .into_value();
         let _ = remat
             .container_projections
             .insert(item.container_id.clone(), refreshed);

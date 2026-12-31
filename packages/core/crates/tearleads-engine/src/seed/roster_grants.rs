@@ -20,14 +20,14 @@ use crate::admin::policy_types::{
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    fetch_single_container_projection, share_container,
+    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
+use super::resilience::{fetch_container_projection_warming, normalize_policy_commit_error};
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
 use super::roster_admins::add_member_to_group_policy;
 use super::roster_rematerialize::{
@@ -175,9 +175,10 @@ where
         "organizationPolicy": signed_org.request_json,
     });
     let _ = match storage {
-        Some(storage) => client.post_json_verified(storage, &create_path, Some(&body), true)?,
-        None => client.post_json(&create_path, Some(&body), true)?,
-    };
+        Some(storage) => client.post_json_verified(storage, &create_path, Some(&body), true),
+        None => client.post_json(&create_path, Some(&body), true),
+    }
+    .map_err(normalize_policy_commit_error)?;
     ctx.organization_policy.head = signed_org.head;
     ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.encapsulation_public_key =
@@ -417,7 +418,8 @@ where
             known_keks,
         )?;
         *folder_projection =
-            fetch_single_container_projection(storage, client, held, folder_id, &effective_ctx)?;
+            fetch_container_projection_warming(storage, client, held, folder_id, &effective_ctx)?
+                .into_value();
         granted += 1;
     }
     Ok(granted)

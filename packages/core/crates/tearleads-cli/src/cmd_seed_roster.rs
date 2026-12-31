@@ -462,6 +462,7 @@ pub(crate) fn invoke_seed_online_engine<F: HttpPortFactory, I: CliIo>(
             )
         }
     });
+    registrar.pin_registered_identities(store.db_mut(), params.now_iso)?;
     match seed_result {
         Ok(r) => Ok(r),
         Err(err) => Err(registrar

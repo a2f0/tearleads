@@ -21,13 +21,13 @@ use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
     ContainerMutationContext, ContainerProjectionWire, ContainerShareRecipient,
-    GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget,
-    fetch_single_container_projection, rekey_container, share_container,
+    GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget, rekey_container, share_container,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, validate_path_segment};
 
 use super::SeedError;
+use super::resilience::{fetch_container_projection_warming, normalize_policy_commit_error};
 use super::roster::{
     RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport, admit_member_to_roster,
 };
@@ -90,9 +90,10 @@ where
         "organizationPolicy": signed_org.request_json,
     });
     let resp = match storage {
-        Some(storage) => client.put_json_verified(storage, &path, Some(&body), true)?,
-        None => client.put_json(&path, Some(&body), true)?,
-    };
+        Some(storage) => client.put_json_verified(storage, &path, Some(&body), true),
+        None => client.put_json(&path, Some(&body), true),
+    }
+    .map_err(normalize_policy_commit_error)?;
     ctx.organization_policy.head = signed_org.head;
     ctx.organization_policy.payload_ciphertext = next_org_payload_ct;
     ctx.organization_policy.projection = admin_projection.to_vec();
@@ -387,13 +388,14 @@ where
                 let stale_proj = if stale_cid == folder_id {
                     folder_projection.clone()
                 } else {
-                    fetch_single_container_projection(
+                    fetch_container_projection_warming(
                         lane.storage,
                         lane.client,
                         lane.held_citations,
                         &stale_cid,
                         &effective_ctx,
                     )?
+                    .into_value()
                 };
                 let _ = rekey_container(
                     lane,
@@ -402,13 +404,14 @@ where
                     &effective_ctx,
                     known_keks,
                 )?;
-                *folder_projection = fetch_single_container_projection(
+                *folder_projection = fetch_container_projection_warming(
                     lane.storage,
                     lane.client,
                     lane.held_citations,
                     folder_id,
                     &effective_ctx,
-                )?;
+                )?
+                .into_value();
             }
             Err(SyncError::HttpStatus(http))
                 if http.status == 409
@@ -421,13 +424,14 @@ where
                     )
                     && attempt < MAX_SHARE_STALE_CONFLICTS =>
             {
-                *folder_projection = fetch_single_container_projection(
+                *folder_projection = fetch_container_projection_warming(
                     lane.storage,
                     lane.client,
                     lane.held_citations,
                     folder_id,
                     &effective_ctx,
-                )?;
+                )?
+                .into_value();
             }
             Err(err) => return Err(SeedError::Sync(err)),
         }

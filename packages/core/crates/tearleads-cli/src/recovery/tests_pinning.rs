@@ -8,41 +8,49 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use tearleads_core::canonical::StringMap;
+use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::pqc::ml_kem1024_keygen;
+use tearleads_engine::blobs::PureRustBulkCrypto;
+use tearleads_engine::seed::SeedError;
 use tearleads_engine::seed::roster::RegisteredSeedMember;
+use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::GroupPrincipalPolicyRef;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::NativeRng;
 use tearleads_host::targets::TargetName;
 
-use super::resolve_delegated_user_grant_recipient;
 use super::tests::{FixedClock, ThreeDeviceFixture, build_three_device_fixture, make_test_derived};
+use super::{
+    SessionRefreshContext, UserRefreshGate, classify_seed_stale_error, pin_known_root_identity,
+    refresh_session_chains_and_policies, resolve_delegated_user_grant_recipient,
+};
 use crate::cmd_seed_delegated_grants::{
     CoAdminIdentity, DelegatedGrantsScope, DelegatedOwnerRef, bootstrap_co_admin_session,
 };
+use crate::error::CliError;
+use crate::online_sync_keys::CliSyncSession;
 use crate::online_sync_keys_tests::{
     D1_ID, PEER_UID, ScriptedHttp, TEST_ORIGIN, build_three_step_chain, peer_routes,
 };
 use crate::online_sync_mock_crypto::{NOW, ORG_PERSONAL, USER_ID};
 use crate::online_sync_orgs_tests::sign_policy_bundle_for_org;
 
-fn build_forged_co_admin_routes(admin_fx: &ThreeDeviceFixture) -> BTreeMap<String, Value> {
-    let forged_fx = build_three_step_chain(0x73);
+fn build_co_admin_routes(
+    admin_fx: &ThreeDeviceFixture,
+    peer_fx: &crate::online_sync_keys_tests::ThreeStepChainFixture,
+) -> BTreeMap<String, Value> {
     let (org_kem_pub, _) = ml_kem1024_keygen(&[0x72; 64]).unwrap();
     let (policy_bundle, _, _) = sign_policy_bundle_for_org(
         ORG_PERSONAL,
         1,
         None,
-        (
-            &forged_fx.signer(D1_ID, 0),
-            (&forged_fx.d1_pk, &forged_fx.d1_sk),
-        ),
-        &forged_fx.identity_bundle_fp,
+        (&peer_fx.signer(D1_ID, 0), (&peer_fx.d1_pk, &peer_fx.d1_sk)),
+        &peer_fx.identity_bundle_fp,
         &org_kem_pub,
         None,
     );
-    let mut routes = peer_routes(&forged_fx);
+    let mut routes = peer_routes(peer_fx);
     let _ = routes.insert(
         format!("/auth/device-states/{USER_ID}"),
         json!({ "head": { "version": 1, "stateHash": admin_fx.h1 }, "links": [admin_fx.link1] }),
@@ -106,7 +114,8 @@ fn make_delegated_scope<'a>(
 fn bootstrap_co_admin_session_pins_members_before_policy_sync_blocking_forged_epoch_2_root() {
     let admin_fx = build_three_device_fixture();
     let real_member_derived = make_test_derived([0x71; 32]);
-    let routes = build_forged_co_admin_routes(&admin_fx);
+    let forged_fx = build_three_step_chain(0x73);
+    let routes = build_co_admin_routes(&admin_fx, &forged_fx);
     let real_member = RegisteredSeedMember {
         created: false,
         user_key_epoch: 1,
@@ -190,4 +199,114 @@ fn bootstrap_co_admin_session_pins_members_before_policy_sync_blocking_forged_ep
     .unwrap();
     assert_eq!(forged_target.user_key_epoch, 2);
     unpinned_store.close_now();
+}
+
+fn classify_409_users(code: &str, uid: &str) -> super::SeedStaleRecovery {
+    classify_seed_stale_error(&CliError::Seed(SeedError::Sync(SyncError::http_status(
+        409,
+        Some(code.to_owned()),
+        "conflict".to_owned(),
+        None,
+        Some(json!({ "userIds": [uid] })),
+    ))))
+    .unwrap()
+}
+
+#[test]
+fn carried_rekey_stage_stale_skips_strangers_and_user_key_epoch_stale_recognizes_self_pinned_member()
+ {
+    let admin_fx = build_three_device_fixture();
+    let peer_fx = build_three_step_chain(0x79);
+    let peer_rec_pk = decode_canonical_base64(
+        peer_fx.identity_resp["encapsulationPublicKey"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let routes = build_co_admin_routes(&admin_fx, &peer_fx);
+
+    let clock = FixedClock;
+    let crypto = PureRustBulkCrypto;
+    let mut http = ScriptedHttp::ok_routes(routes);
+    let mut client = open_scripted_co_admin_client(&mut http, &clock);
+    let mut store = NativeAccountStore::open_ephemeral(
+        TargetName::Development,
+        &admin_fx.derived.signing_fingerprint,
+        3,
+    )
+    .unwrap();
+    let mut sync = CliSyncSession::bootstrap(
+        store.db_mut(),
+        &mut client,
+        &crypto,
+        &admin_fx.derived,
+        USER_ID,
+        ORG_PERSONAL,
+        101,
+        NOW,
+    )
+    .unwrap();
+
+    // Pin PEER_UID's authentic root keys (as CliMemberRegistrar does on first seed)
+    // BEFORE PEER_UID is present in `sync.executor`.
+    let _ = pin_known_root_identity(
+        store.db_mut(),
+        TEST_ORIGIN,
+        PEER_UID,
+        &peer_fx.root_pk,
+        &peer_rec_pk,
+        NOW,
+    )
+    .unwrap();
+    let refresh_ctx = SessionRefreshContext {
+        derived: &admin_fx.derived,
+        own_user_id: USER_ID,
+        organization_id: ORG_PERSONAL,
+        resync_org_policy: false,
+        now_iso: NOW,
+    };
+
+    // 1. `user_key_epoch_stale` naming a SelfPin-recorded member (not yet in executor)
+    // recognizes the member as known, verifies their chain against the pin, and succeeds.
+    assert!(
+        sync.executor
+            .user_target_for_org(Some(ORG_PERSONAL), PEER_UID)
+            .is_none()
+    );
+    let epoch_stale = classify_409_users("user_key_epoch_stale", PEER_UID);
+    assert!(
+        refresh_session_chains_and_policies(
+            &mut sync,
+            store.db_mut(),
+            &mut client,
+            &refresh_ctx,
+            &epoch_stale,
+        )
+        .unwrap()
+    );
+    assert_eq!(client.http_mut().identity_gets, 0);
+    assert!(
+        sync.executor
+            .user_target_for_org(Some(ORG_PERSONAL), PEER_UID)
+            .is_some()
+    );
+
+    // 2. `carried_rekey_stage_stale` with an unknown stranger ID drops the stranger
+    // without fetching `/auth/user-identity` while still refreshing org policies.
+    let policy_gets_before = client.http_mut().policy_gets;
+    let carried = classify_409_users("carried_rekey_stage_stale", "stranger-uid");
+    assert_eq!(carried.user_gate, UserRefreshGate::KnownUsersOptional);
+    assert!(
+        refresh_session_chains_and_policies(
+            &mut sync,
+            store.db_mut(),
+            &mut client,
+            &refresh_ctx,
+            &carried,
+        )
+        .unwrap()
+    );
+    assert_eq!(client.http_mut().identity_gets, 0);
+    assert_eq!(client.http_mut().policy_gets, policy_gets_before + 1);
+    store.close_now();
 }

@@ -2,10 +2,9 @@
 //! (`POST /documents/{metadataDocumentId}/sync`), paired with idempotent
 //! retry and `409` remote-metadata recovery in `container_metadata_retry`.
 
-use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
-use tearleads_client::repos::containers::{get_container, list_child_containers};
+use tearleads_client::repos::containers::list_child_containers;
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
@@ -23,22 +22,24 @@ use crate::sync::document_push::{
 };
 use crate::sync::document_sync_wire::DocumentPullFrontier;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerMutationContext, CreatedContainerResult, create_container,
-    fetch_single_container_projection,
-};
+use crate::sync::mutations::{ContainerMutationContext, CreatedContainerResult, create_container};
 use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 pub(super) use super::container_metadata_retry::ensure_container_metadata_committed;
 use super::container_metadata_retry::upsert_committed_container_display;
 pub(super) use super::container_metadata_trash::ensure_trash_container_online;
+use super::container_metadata_trash::{SystemContainerEnsureSpec, ensure_system_container_online};
 use super::deterministic::{
     CONTACTS_CONTAINER_ICON, CONTACTS_CONTAINER_NAME, derive_contacts_system_slot_v1,
     derive_contacts_system_slot_v2, seed_system_container_id, unique_folder_name,
 };
-use super::held_containers::current_container_projection;
-use super::refusals_remote_helpers::projection_leaf_parent_id;
+use super::refusals_remote_helpers::projection_leaf_container_id;
+use super::resilience::{
+    MAX_SEED_CREATE_STALE_RETRIES, Seed409Class, classify_seed_create_409,
+    recover_named_container_conflict, refresh_container_projection_after_stale,
+    warm_projection_signers, with_warmed_signers,
+};
 use super::runner::find_existing_contacts_container;
 use super::runner_online::SeedContinuityOnlineInput;
 
@@ -141,6 +142,7 @@ pub(super) fn push_container_metadata_display_name<S, H, K, C, R>(
     created: &CreatedContainerResult,
     display: ContainerDisplayTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<(), SeedError>
 where
     S: StoragePort + ?Sized,
@@ -173,7 +175,7 @@ where
         pull_cursor: None,
     };
     let auth_path_refs = Value::Array(vec![Value::Array(path_refs)]);
-    let outcome = push_queued_document_updates(
+    let push_res = push_queued_document_updates(
         lane.storage,
         lane.client,
         lane.crypto,
@@ -195,33 +197,51 @@ where
             rekey_only_pass_count: 0,
             now_iso,
         },
-    )?;
-    match outcome {
-        DocumentPushOutcome::Synced { settled_count, .. } if settled_count >= 1 => {
-            upsert_committed_container_display(
+    );
+    match push_res {
+        Ok(DocumentPushOutcome::Synced { settled_count, .. }) if settled_count >= 1 => {
+            return upsert_committed_container_display(
                 lane.storage,
                 container_id,
                 &created.writer_projection,
                 display,
                 mutation_ctx,
-            )
+            );
         }
-        other => Err(SeedError::Sync(SyncError::Protocol(format!(
-            "failed to commit container metadata display name for {container_id}: {}",
-            other.kind_name()
-        )))),
+        Ok(
+            DocumentPushOutcome::StateStale { .. }
+            | DocumentPushOutcome::Conflict(_)
+            | DocumentPushOutcome::RekeyedForRetry { .. }
+            | DocumentPushOutcome::ContentKeyEpochAhead,
+        ) => {}
+        Err(SyncError::HttpStatus(http)) if http.status == 409 => {}
+        Ok(other) => {
+            return Err(SeedError::Sync(SyncError::Protocol(format!(
+                "failed to commit container metadata display name for {container_id}: {}",
+                other.kind_name()
+            ))));
+        }
+        Err(err) => return Err(SeedError::Sync(err)),
     }
+    ensure_container_metadata_committed(
+        lane,
+        container_id,
+        &created.writer_projection,
+        display,
+        mutation_ctx,
+        known_keks,
+    )
 }
 
 /// Creates an online container via `sync::mutations::create_container` and
 /// immediately commits its display name (and optional icon) to its metadata
-/// document via [`push_container_metadata_display_name`]. Falls back to a
-/// cryptographically verified projection fetch and metadata recovery on HTTP `409`.
-///
-/// Returns `(writer_projection, newly_created)`.
+/// document via [`push_container_metadata_display_name`]. Retries bounded `409`
+/// stale-parent conflicts, adopts concurrently claimed `systemSlotTaken`
+/// containers via parent-lane crawl, and falls back to verified recovery on
+/// already-exists `409`.
 pub(super) fn create_or_fetch_named_container<S, H, K, C, R>(
     lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
-    parent_projection: Value,
+    mut parent_projection: Value,
     target: &NamedContainerTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
@@ -233,57 +253,79 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let expected_parent_id = parent_projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .and_then(|leaf| leaf.get("state"))
-        .and_then(|s| s.get("containerId"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let expected_parent_id = projection_leaf_container_id(&parent_projection).map(str::to_owned);
     let spec = crate::sync::mutations::CreateContainerSpec {
         container_id: Some(target.container_id),
         metadata_document_id: None,
         system_slot: target.system_slot,
         initial_group_grants: &[],
     };
-    match create_container(lane, parent_projection, &spec, mutation_ctx, known_keks) {
-        Ok(created) => {
-            push_container_metadata_display_name(lane, &created, target.display, mutation_ctx)?;
-            Ok(NamedContainerOutcome::Created(created.writer_projection))
-        }
-        Err(SyncError::HttpStatus(http)) if http.status == 409 => {
-            let proj = fetch_single_container_projection(
-                lane.storage,
-                lane.client,
-                lane.held_citations,
-                target.container_id,
-                mutation_ctx,
-            )?;
-            let parent_matches = projection_leaf_parent_id(&proj) == expected_parent_id.as_deref();
-            let actual_slot = proj
-                .get("path")
-                .and_then(Value::as_array)
-                .and_then(|arr| arr.last())
-                .and_then(|leaf| leaf.get("state"))
-                .and_then(|s| s.get("systemSlot"))
-                .and_then(Value::as_str);
-            let slot_matches = actual_slot == target.system_slot;
-            if !parent_matches || !slot_matches {
-                return Ok(NamedContainerOutcome::MovedElsewhere(proj));
+    let mut warmed = None;
+    for attempt in 0..=MAX_SEED_CREATE_STALE_RETRIES {
+        warm_projection_signers(
+            lane.storage,
+            lane.client,
+            &parent_projection,
+            mutation_ctx,
+            &mut warmed,
+        )?;
+        let eff_ctx = with_warmed_signers(mutation_ctx, warmed.as_ref());
+        match create_container(lane, parent_projection.clone(), &spec, &eff_ctx, known_keks) {
+            Ok(created) => {
+                push_container_metadata_display_name(
+                    lane,
+                    &created,
+                    target.display,
+                    &eff_ctx,
+                    known_keks,
+                )?;
+                return Ok(NamedContainerOutcome::Created(created.writer_projection));
             }
-            ensure_container_metadata_committed(
-                lane,
-                target.container_id,
-                &proj,
-                target.display,
-                mutation_ctx,
-                known_keks,
-            )?;
-            Ok(NamedContainerOutcome::ExistingInPlace(proj))
+            Err(SyncError::HttpStatus(http)) if http.status == 409 => {
+                match classify_seed_create_409(&http, target.system_slot.is_some()) {
+                    Seed409Class::StaleState {
+                        ancestor_rekeys_required,
+                    } if attempt < MAX_SEED_CREATE_STALE_RETRIES => {
+                        let Some(ref pid) = expected_parent_id else {
+                            return Err(SeedError::Sync(SyncError::HttpStatus(http)));
+                        };
+                        parent_projection = refresh_container_projection_after_stale(
+                            lane,
+                            pid,
+                            ancestor_rekeys_required,
+                            &eff_ctx,
+                            known_keks,
+                        )?;
+                    }
+                    Seed409Class::StaleState { .. } | Seed409Class::OuterPolicyOrUserStale => {
+                        return Err(SeedError::Sync(SyncError::HttpStatus(http)));
+                    }
+                    Seed409Class::SystemSlotTaken => {
+                        return recover_named_container_conflict(
+                            lane,
+                            expected_parent_id.as_deref(),
+                            target,
+                            true,
+                            &eff_ctx,
+                            known_keks,
+                        );
+                    }
+                    Seed409Class::AlreadyExists => {
+                        return recover_named_container_conflict(
+                            lane,
+                            expected_parent_id.as_deref(),
+                            target,
+                            false,
+                            &eff_ctx,
+                            known_keks,
+                        );
+                    }
+                }
+            }
+            Err(err) => return Err(SeedError::Sync(err)),
         }
-        Err(err) => Err(SeedError::Sync(err)),
     }
+    unreachable!("loop always returns on the final attempt")
 }
 
 /// Validates that online Continuity seeding supplies the enrolled epoch-1
@@ -321,63 +363,26 @@ where
     validate_online_epoch1_contacts_key(input.epoch1_user_encryption_secret_key)?;
     let v1_slot = derive_contacts_system_slot_v1(input.signing_private_key)?;
     let active_slot = derive_contacts_system_slot_v2(input.epoch1_user_encryption_secret_key)?;
-    let existing =
+    let existing_id =
         find_existing_contacts_container(storage, input.root_id, &v1_slot, Some(&active_slot))?;
-    let display = ContainerDisplayTarget {
-        display_name: CONTACTS_CONTAINER_NAME,
-        icon: Some(CONTACTS_CONTAINER_ICON),
-    };
-    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
-    if let Some(existing_id) = existing {
-        if get_container(lane.storage, &existing_id)?
-            .is_some_and(|c| c.metadata_document_id.is_none())
-        {
-            return Err(SeedError::InvalidSpec(format!(
-                "local seeded Contacts container {existing_id} has no metadata_document_id; offline demo seeding and online API seeding must use separate databases"
-            )));
-        }
-        let proj = current_container_projection(
-            lane.storage,
-            lane.client,
-            lane.held_citations,
-            &mut input.container_projections,
-            &existing_id,
-            &input.mutation_ctx,
-        )?;
-        ensure_container_metadata_committed(
-            &mut lane,
-            &existing_id,
-            proj.as_value(),
-            display,
-            &input.mutation_ctx,
-            &mut input.known_keks,
-        )?;
-        return Ok(existing_id);
-    }
     let contacts_id =
         seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
-    let proj = match create_or_fetch_named_container(
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
+    ensure_system_container_online(
         &mut lane,
-        input.root_projection.clone(),
-        &NamedContainerTarget {
-            container_id: &contacts_id,
-            system_slot: Some(&active_slot),
-            display,
+        &SystemContainerEnsureSpec {
+            label: CONTACTS_CONTAINER_NAME,
+            existing_id,
+            deterministic_id: &contacts_id,
+            system_slot: &active_slot,
+            display: ContainerDisplayTarget {
+                display_name: CONTACTS_CONTAINER_NAME,
+                icon: Some(CONTACTS_CONTAINER_ICON),
+            },
+            moved_error_detail: "disagrees with expected root parent or v2 system slot (accounts seeded before the epoch-1 v2 Contacts slot fix need a reset)",
         },
-        &input.mutation_ctx,
-        &mut input.known_keks,
-    )? {
-        NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
-        NamedContainerOutcome::MovedElsewhere(_) => {
-            return Err(SeedError::InvalidSpec(format!(
-                "existing Contacts container {contacts_id} disagrees with expected root parent or v2 system slot (accounts seeded before the epoch-1 v2 Contacts slot fix need a reset)"
-            )));
-        }
-    };
-    input
-        .container_projections
-        .insert(contacts_id.clone(), proj);
-    Ok(contacts_id)
+        input,
+    )
 }
 
 pub(super) fn extract_container_path_refs(
@@ -416,28 +421,4 @@ pub(super) fn extract_container_path_refs(
     tearleads_core::canonical::sort_stable(&mut dep_hashes);
     dep_hashes.dedup();
     Ok((path_refs, dep_hashes))
-}
-
-pub(super) fn read_display_from_storage<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-) -> Result<(Option<String>, Option<String>), SeedError> {
-    let recon = crate::sync::tail_settlement::reconstruct_document_from_storage(
-        storage,
-        CONTAINER_METADATA_APP_KIND,
-        container_id,
-        1,
-    )?;
-    Ok(read_container_map_display(&recon.doc))
-}
-
-pub(super) fn read_container_map_display(doc: &LoroDoc) -> (Option<String>, Option<String>) {
-    let map = doc.get_map("container");
-    let read_str = |key: &str| match map.get(key) {
-        Some(ValueOrContainer::Value(LoroValue::String(s))) if !s.trim().is_empty() => {
-            Some((*s).clone())
-        }
-        _ => None,
-    };
-    (read_str("name"), read_str("icon"))
 }

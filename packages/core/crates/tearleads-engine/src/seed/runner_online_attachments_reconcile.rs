@@ -7,6 +7,7 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, delete_pending_attachment, list_pending_attachments,
 };
 
+use super::resilience::{fetch_document_projection_warming_into, with_warmed_signers};
 use crate::blobs::BlobStorePort;
 use crate::crdt::document_shape::{
     DocumentAttachment, list_document_attachments as list_loro_attachments,
@@ -18,7 +19,6 @@ use crate::sync::attachments::{
     list_document_attachments,
 };
 use crate::sync::document_pull::read_sendable_processed_cursor;
-use crate::sync::document_stale_heal::fetch_single_document_projection;
 use crate::sync::folder_key_currency::FolderPublicKey;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -130,13 +130,16 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let doc_proj = fetch_single_document_projection(
+    let mut warmed = None;
+    let doc_proj = fetch_document_projection_warming_into(
         storage,
         sync_client,
         &mut HeldProjectionCitations::default(),
         document_id,
         &input.mutation_ctx,
+        &mut warmed,
     )?;
+    let effective_ctx = with_warmed_signers(&input.mutation_ctx, warmed.as_ref());
     let _ = pull_and_apply_verified_doc_pages(
         storage,
         sync_client,
@@ -149,7 +152,7 @@ where
             extra_container_projection: Some(container_projection),
             doc_projection: &doc_proj,
         },
-        &input.mutation_ctx,
+        &effective_ctx,
         &mut input.known_keks,
     )?;
     let recon = reconstruct_document_from_storage(

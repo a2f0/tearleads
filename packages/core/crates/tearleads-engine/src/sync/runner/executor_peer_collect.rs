@@ -96,7 +96,7 @@ pub(in crate::sync) fn collect_missing_policy_bundle_signer_users(
 /// Collects unknown writer user IDs from pulled document updates and served
 /// historical content-key bundles.
 #[must_use]
-pub(in crate::sync) fn collect_missing_update_signer_users(
+pub(crate) fn collect_missing_update_signer_users(
     updates: &[DocumentSyncUpdateWire],
     bundles: HistoricalContentKeyBundlesRef<'_>,
     signers: &crate::sync::WriterKeyMap,

@@ -30,7 +30,6 @@ use crate::crdt::{
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
 use crate::sync::coordinator::SyncLanePorts;
-use crate::sync::document_stale_heal::fetch_single_document_projection;
 use crate::sync::manifest_epoch::ManifestEpoch;
 use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
 use tearleads_client::projectors::RawFieldValue;
@@ -43,6 +42,7 @@ use super::container_metadata_retry::derive_effective_access_level;
 use super::documents::{PreparedAttachment, SeedDocument};
 use super::documents_prepare::founding_seed_matches;
 use super::refusals_local::run_seed_in_savepoint;
+use super::resilience::{fetch_document_projection_warming_into, with_warmed_signers};
 
 /// Expected founding-content check applied to a `409`-recovered remote document.
 pub(super) enum FoundingContentCheck<'a> {
@@ -106,13 +106,16 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let doc_projection = fetch_single_document_projection(
+    let mut warmed = None;
+    let doc_projection = fetch_document_projection_warming_into(
         lane.storage,
         lane.client,
         lane.held_citations,
         target.document_id,
         mutation_ctx,
+        &mut warmed,
     )?;
+    let effective_ctx = with_warmed_signers(mutation_ctx, warmed.as_ref());
     let (manifest_hash, linked_container_ids) =
         extract_verified_doc_manifest_meta(&doc_projection, target.organization_id)?;
     let manifest_epoch = ManifestEpoch::of_projection(&doc_projection)?;
@@ -135,7 +138,7 @@ where
                 extra_container_projection: target.container_projection,
                 doc_projection: &doc_projection,
             },
-            mutation_ctx,
+            &effective_ctx,
             known_keks,
         )?;
         if pulled.first_accepted_writer_user_id.as_deref()

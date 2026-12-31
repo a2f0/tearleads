@@ -7,11 +7,13 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerMutationContext, VerifiedWriterProjection, query_single_container_projection,
-};
+use crate::sync::mutations::{ContainerMutationContext, VerifiedWriterProjection};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_projection_checkpoints::container_projection_is_current;
+
+use super::resilience::{
+    fetch_container_projection_warming, warm_projection_signers, with_warmed_signers,
+};
 
 /// The copy in `held`, or one that the server sends if there is none or this
 /// device has verified a newer state since, verified against `ctx` on each call.
@@ -34,11 +36,18 @@ where
             crate::sync::ServedProjectionRef::from_wire(copy),
         )?
     {
-        return VerifiedWriterProjection::accept(storage, ctx, copy.clone());
+        let mut warmed = None;
+        warm_projection_signers(storage, sync_client, copy, ctx, &mut warmed)?;
+        let warmed_ctx = with_warmed_signers(ctx, warmed.as_ref());
+        return VerifiedWriterProjection::accept(storage, &warmed_ctx, copy.clone());
     }
-    let fetched =
-        query_single_container_projection(storage, sync_client, held_citations, container_id)?;
-    let verified = VerifiedWriterProjection::accept(storage, ctx, fetched)?;
+    let verified = fetch_container_projection_warming(
+        storage,
+        sync_client,
+        held_citations,
+        container_id,
+        ctx,
+    )?;
     let _ = held.insert(container_id.to_owned(), verified.as_value().clone());
     Ok(verified)
 }

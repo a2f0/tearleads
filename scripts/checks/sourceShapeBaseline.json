@@ -202,7 +202,7 @@
       "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/refusals_remote_helpers.rs": {
-      "rustTooManyArguments": 3
+      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/seed/roster.rs": {
       "rustTooManyArguments": 2
@@ -253,7 +253,7 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/seed/runner_online_docs.rs": {
-      "rustTooManyArguments": 4
+      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/runner_online_folders.rs": {
       "rustTooManyArguments": 4

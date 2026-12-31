@@ -104,6 +104,7 @@ pub(crate) struct CliMemberRegistrar<'a, F: HttpPortFactory, I: CliIo> {
     tracer: &'a Tracer,
     io: &'a mut I,
     deferred_error: Option<CliError>,
+    registered_pins: Vec<(String, Vec<u8>, Vec<u8>)>,
 }
 
 impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
@@ -125,7 +126,29 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
             tracer,
             io,
             deferred_error: None,
+            registered_pins: Vec::new(),
         }
+    }
+
+    /// Pins every member registered during this attempt into `storage` as a
+    /// trusted `SelfPin` so mid-attempt stale retries recognize newly registered
+    /// members without weakening stranger filtering.
+    pub(crate) fn pin_registered_identities<S: tearleads_client::ports::StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        now_iso: &str,
+    ) -> Result<(), CliError> {
+        for (uid, sign_pk, enc_pk) in &self.registered_pins {
+            let _ = crate::recovery::pin_known_root_identity(
+                storage,
+                self.api_origin,
+                uid,
+                sign_pk,
+                enc_pk,
+                now_iso,
+            )?;
+        }
+        Ok(())
     }
 
     /// Takes any preserved [`CliError`] captured during `register_member`.
@@ -141,15 +164,21 @@ impl<'a, F: HttpPortFactory, I: CliIo> CliMemberRegistrar<'a, F, I> {
     ) -> Result<RegisteredSeedMember, CliError> {
         let derived = derive_identity_from_phrase(recovery_key)?;
         self.tracer.event("seed roster: checking member account");
-        match self.probe_existing_member(&derived) {
-            Ok(member) => Ok(member),
+        let member = match self.probe_existing_member(&derived) {
+            Ok(member) => member,
             Err(err) if is_unknown_account_error(&err) => {
                 self.tracer
                     .event("seed roster: registering new member account");
-                self.create_new_member(&derived)
+                self.create_new_member(&derived)?
             }
-            Err(err) => Err(err),
-        }
+            Err(err) => return Err(err),
+        };
+        self.registered_pins.push((
+            member.user_id.clone(),
+            member.signing_public_key.clone(),
+            member.encapsulation_public_key.clone(),
+        ));
+        Ok(member)
     }
 
     fn ensure_terms_agreed(&mut self) -> Result<&'static str, CliError> {
