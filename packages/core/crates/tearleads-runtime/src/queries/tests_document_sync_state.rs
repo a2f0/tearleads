@@ -337,7 +337,7 @@ fn insert_refused_folder_move(h: &ProtoHarness) -> TestRes<()> {
 }
 
 #[test]
-fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestRes<()> {
+fn load_document_sync_state_covers_attachments_and_refused_move() -> TestRes<()> {
     let (mut h, _folder) = seed_folder_and_note("note-1")?;
     set_doc_sync_fields(&h, None, None, None)?;
     clear_queued_updates(&h, "note-1")?;
@@ -378,12 +378,11 @@ fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestR
     );
     assert_eq!(behind_folder.category.as_deref(), Some("waiting"));
 
-    // Placement move intent with NULL local_id still matches via subject_id == document_id
-    // and leads over `folder_move_refused`.
-    insert_move_intent(&h, "mv-null", None, "move_access_denied", None, None)?;
-    let null_local = doc_state(&mut h, "note-1")?;
+    // Refused document placement move leads over `folder_move_refused`.
+    insert_move_intent(&h, "mv-1", Some("note-1"), "move_access_denied", None, None)?;
+    let with_move = doc_state(&mut h, "note-1")?;
     assert_eq!(
-        summary(&null_local),
+        summary(&with_move),
         (
             DocumentSyncStatus::Blocked,
             Some("move_access_denied"),
@@ -391,7 +390,7 @@ fn load_document_sync_state_covers_attachments_and_null_local_id_move() -> TestR
             None
         )
     );
-    assert!(null_local.refused_move.is_some());
+    assert!(with_move.refused_move.is_some());
     Ok(())
 }
 

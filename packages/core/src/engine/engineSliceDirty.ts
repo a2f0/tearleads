@@ -1,10 +1,8 @@
 import { ENGINE_SLICE_IDS } from "./engineSliceTypes";
 
-const ALL_SLICE_AND_LEGACY_KEYS: ReadonlyArray<string> = [
-  ...ENGINE_SLICE_IDS,
-  "containers",
-  "documents",
-  "blobs",
+const BLOB_MUTATION_SLICES: ReadonlyArray<string> = [
+  "document-session",
+  "system-monitor",
 ];
 
 export interface DirtySliceSaveHints {
@@ -57,7 +55,6 @@ function dirtySlicesForSaveDocument(
     "favorites",
     "sync-queues",
     "system-monitor",
-    "documents",
   ];
   if (
     saveHints?.contactChanged ||
@@ -95,7 +92,6 @@ const CONTAINER_MUTATION_SLICES: ReadonlyArray<string> = [
   "org-manager",
   "sync-queues",
   "system-monitor",
-  "containers",
 ];
 
 const CONTAINER_PURGE_SLICES: ReadonlyArray<string> = [
@@ -108,18 +104,16 @@ const CONTAINER_PURGE_SLICES: ReadonlyArray<string> = [
   "org-manager",
   "sync-queues",
   "system-monitor",
-  "containers",
-  "documents",
 ];
 
 const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   Record<string, ReadonlyArray<string>>
 > = {
   cancelContainerMove: CONTAINER_MUTATION_SLICES,
-  clearRemoteSyncState: ALL_SLICE_AND_LEGACY_KEYS,
-  clearSession: ALL_SLICE_AND_LEGACY_KEYS,
+  clearRemoteSyncState: ENGINE_SLICE_IDS,
+  clearSession: ENGINE_SLICE_IDS,
   createChildContainer: CONTAINER_MUTATION_SLICES,
-  deleteBlob: ["blobs"],
+  deleteBlob: BLOB_MUTATION_SLICES,
   deleteBlobThumbnail: ["explorer", "document-session"],
   deleteContainer: CONTAINER_PURGE_SLICES,
   deleteDocument: [
@@ -131,11 +125,10 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "contacts",
     "sync-queues",
     "system-monitor",
-    "documents",
   ],
   emptyTrash: CONTAINER_PURGE_SLICES,
-  finishBackupRestore: ALL_SLICE_AND_LEGACY_KEYS,
-  migrateSchema: ALL_SLICE_AND_LEGACY_KEYS,
+  finishBackupRestore: ENGINE_SLICE_IDS,
+  migrateSchema: ENGINE_SLICE_IDS,
   moveContainer: CONTAINER_MUTATION_SLICES,
   purgeContainer: CONTAINER_PURGE_SLICES,
   purgeDocument: CONTAINER_PURGE_SLICES,
@@ -148,16 +141,15 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
     "contacts",
     "sync-queues",
     "system-monitor",
-    "documents",
   ],
   remoteAuthWorkflow: SYNC_RUNTIME_SLICES,
   remoteContainerMutation: SYNC_RUNTIME_SLICES,
   remoteOrgWorkflow: SYNC_RUNTIME_SLICES,
   remoteRootAdmin: SYNC_RUNTIME_SLICES,
   renameContainer: CONTAINER_MUTATION_SLICES,
-  restoreBackup: ALL_SLICE_AND_LEGACY_KEYS,
-  seedLocalContinuity: ALL_SLICE_AND_LEGACY_KEYS,
-  seedLocalSyncRefusals: ALL_SLICE_AND_LEGACY_KEYS,
+  restoreBackup: ENGINE_SLICE_IDS,
+  seedLocalContinuity: ENGINE_SLICE_IDS,
+  seedLocalSyncRefusals: ENGINE_SLICE_IDS,
   setContainerIcon: CONTAINER_MUTATION_SLICES,
   setContainerPrimaryDocument: [
     "explorer",
@@ -178,14 +170,8 @@ const STATIC_DIRTY_SLICES_BY_METHOD: Readonly<
   syncSetSession: SYNC_CREDENTIALS_SLICES,
   syncStart: SYNC_CREDENTIALS_SLICES,
   syncWantGroupNames: SYNC_RUNTIME_SLICES,
-  upsertContainer: [
-    "explorer",
-    "favorites",
-    "org-manager",
-    "system-monitor",
-    "containers",
-  ],
-  writeBlob: ["blobs"],
+  upsertContainer: ["explorer", "favorites", "org-manager", "system-monitor"],
+  writeBlob: BLOB_MUTATION_SLICES,
 };
 
 function dirtySlicesForEnsureSystemContainer(
@@ -227,13 +213,7 @@ const CONDITIONAL_DIRTY_SLICES: Readonly<
   },
   bootstrapLocalRootContainer: {
     flag: "created",
-    slices: [
-      "explorer",
-      "favorites",
-      "org-manager",
-      "system-monitor",
-      "containers",
-    ],
+    slices: ["explorer", "favorites", "org-manager", "system-monitor"],
   },
   clearBlobThumbnails: {
     flag: "cleared",
@@ -282,9 +262,8 @@ function dirtySlicesForSessionEdit(
 }
 
 /**
- * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
- * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
- * succeeded Rust engine command. Mirrors Rust's per-command slice attribution
+ * Computes canonical {@link EngineSliceId} keys invalidated by a succeeded Rust
+ * engine command. Mirrors Rust's per-command slice attribution
  * (`dirty_slices_for_document_write`, `bump_slices` in `proto_*` handlers, and
  * `finalize_sync_workflow_slices` in `sync/proto_sync_helpers.rs`).
  */

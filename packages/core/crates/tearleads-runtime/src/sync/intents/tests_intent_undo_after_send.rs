@@ -257,59 +257,6 @@ fn one_of_two_links_that_the_server_has_is_taken_back_there() {
 }
 
 #[test]
-fn a_legacy_targetless_move_that_is_moved_back_takes_back_on_the_server() {
-    use tearleads_client::ports::{SqlQuery, StoragePort as _};
-    let (host, mut state) = half_sent_move();
-    // Simulate a legacy pre-targets `document.placement` row with no target table rows.
-    {
-        let mut storage = HostStoragePort::new(&host);
-        let _ = storage
-            .exec(&SqlQuery {
-                sql: r#"DELETE FROM "document_intent_link_targets""#.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
-    }
-    let _ = relink_move(&host, &mut state, MOVE_F2, MOVE_F1);
-    assert_f2_is_taken_back(&host);
-    assert_next_is_a_read(&host, &mut state, HEAD_READ);
-}
-
-#[test]
-fn a_legacy_targetless_link_that_is_cancelled_takes_back_the_link() {
-    use tearleads_client::ports::{SqlQuery, StoragePort as _};
-    let mut link_req = crate::test_host::relink_links_req("doc-pl", &[MOVE_F2], &[]);
-    link_req.target_container_id = Some(MOVE_F2.to_owned());
-    let (host, mut state, _, _) = setup_placement_doc_and_folders(
-        &[(MOVE_F1, "F1"), (MOVE_F2, "F2")],
-        MOVE_DOC_ID,
-        MOVE_F1,
-        &link_req,
-        MOVE_F2,
-        META_DOC_ID,
-    );
-    // Simulate a legacy target-less `document.link` row (`source_container_id IS NULL`).
-    {
-        let mut storage = HostStoragePort::new(&host);
-        let _ = storage
-            .exec(&SqlQuery {
-                sql: r#"DELETE FROM "document_intent_link_targets""#.to_owned(),
-                bindings: Vec::new(),
-            })
-            .unwrap();
-    }
-    cancel_doc_pl(&host, &mut state);
-    assert_eq!(
-        list_document_container_links(&mut HostStoragePort::new(&host), MOVE_DOC_ID).unwrap(),
-        [MOVE_F1]
-    );
-    assert_eq!(
-        placement_intent_targets(&host, MOVE_DOC_ID),
-        [(IntentLinkOperation::Undo, MOVE_F2.to_owned())]
-    );
-}
-
-#[test]
 fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() {
     use crate::remote::tests_mutations::ROOT_ID;
     use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;

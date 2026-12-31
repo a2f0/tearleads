@@ -280,17 +280,6 @@ fn it_does_so_even_if_its_old_folder_waits_for_the_user() {
     assert_eq!(device.next_change().unwrap().1, DOC_ID);
 }
 
-#[test]
-fn a_move_out_of_an_old_backup_has_no_list_of_folders() {
-    let mut device = Device::with_outer_and_inner();
-    device.take_note(NOTE, CTR_ID, INNER);
-    device.move_folder_to(CTR_ID, ARCHIVE);
-    let sql = r#"DELETE FROM "document_intent_link_targets""#;
-    exec_sql(&device.host, sql, Vec::new());
-    let expected = [(DOC_ID, INNER), (CTR_ID, ARCHIVE)];
-    assert_eq!(device.changes_in_order(), pairs(&expected));
-}
-
 /// Two folders exchange a note each and are then moved. One of them has to go first.
 #[test]
 fn an_exchange_of_notes_does_not_get_stuck() {

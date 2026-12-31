@@ -16,7 +16,7 @@ use tearleads_engine::sync::coordinator::{SyncEngineDeps, load_interest_nodes};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
+use crate::slice_dirty::{CONTAINER_SLICES, DOCUMENT_EXTRA_SLICES};
 use crate::sync::recovery::sync_root_membership::{
     ParentBatchRoundInput, ParentLaneAdmittedEntry, ParentLanePageState, ParentLaneSlotKind,
     RootDeltaLaneState, WasmRootMembershipState,
@@ -77,9 +77,9 @@ impl WasmSyncRuntime {
             || !outcome.tombstoned_container_ids.is_empty()
             || has_doc_updates;
         if has_visible_change {
-            let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
+            let mut slice_keys = vec!["explorer".to_owned()];
             if has_doc_updates {
-                slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
+                slice_keys.push("contacts".to_owned());
             }
             if !outcome.tombstoned_container_ids.is_empty() || outcome.woken_create_intents {
                 slice_keys.push("sync-queues".to_owned());
@@ -326,9 +326,10 @@ impl WasmSyncRuntime {
             self.complete_parent_lane(host, &lane, &batch_crawled_parents, now_ms, effects);
         }
         if round.any_partial_progress && !any_completed && !flushed_invalidation {
-            let mut slice_keys = vec!["containers".to_owned()];
+            let mut slice_keys: Vec<String> =
+                CONTAINER_SLICES.into_iter().map(str::to_owned).collect();
             if round.any_partial_doc_updates {
-                slice_keys.push("documents".to_owned());
+                slice_keys.extend(DOCUMENT_EXTRA_SLICES.into_iter().map(str::to_owned));
             }
             effects.push(HostEffect::InvalidateSlices { slice_keys });
         }
@@ -420,9 +421,9 @@ impl WasmSyncRuntime {
             && lane.entry.outcome.lane_failure.is_none()
             && !self.engine.is_tree_ready();
         self.declare_tree_interest(host, now_ms, tree_became_complete, effects);
-        let mut slice_keys = vec!["containers".to_owned(), "explorer".to_owned()];
+        let mut slice_keys = vec!["explorer".to_owned()];
         if lane.entry.outcome.access_changed || lane.entry.outcome.updated_document_count > 0 {
-            slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
+            slice_keys.push("contacts".to_owned());
         }
         if !lane.entry.outcome.tombstoned_container_ids.is_empty()
             || lane.entry.outcome.woken_create_intents

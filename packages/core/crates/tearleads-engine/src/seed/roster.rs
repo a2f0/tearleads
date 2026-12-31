@@ -24,16 +24,19 @@ use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::documents::ContinuityGroup;
-use super::roster_admins::{add_member_to_group_policy, ensure_contact_registered_and_admitted};
+use super::roster_admins::{
+    AddGroupMemberTarget, add_member_to_group_policy, ensure_contact_registered_and_admitted,
+};
 pub use super::roster_admins::{
     folder_user_grant_already_held, grant_folder_user_online,
     member_target_to_user_encryption_target, projection_already_grants_user,
 };
 pub use super::roster_commit::{
-    admit_member_to_roster_online, grant_folder_group_with_policy_commit_online,
+    FolderGroupPolicyCommitRequest, RosterOnlineMutationState, admit_member_to_roster_online,
+    grant_folder_group_with_policy_commit_online,
 };
-use super::roster_grants::ensure_custom_group_with_members;
-pub use super::roster_grants::{folder_grant_already_held, grant_folder_groups};
+pub use super::roster_grants::folder_grant_already_held;
+use super::roster_grants::{CustomGroupTarget, ensure_custom_group_with_members};
 use super::roster_rematerialize::RosterRematContext;
 
 /// Registered member identity returned by [`MemberRegistrar::register_member`].
@@ -278,7 +281,8 @@ pub struct RosterSeedReport {
     pub roster_profiles_bound: usize,
     /// Resolved `contact_id -> RegisteredSeedMember`.
     pub registered_members: StringMap<RegisteredSeedMember>,
-    /// Resolved `group_name -> GroupPrincipalPolicyRef` ready for [`grant_folder_groups`].
+    /// Resolved `group_name -> GroupPrincipalPolicyRef` ready for
+    /// [`grant_folder_group_with_policy_commit_online`].
     pub group_policies_by_name: StringMap<GroupPrincipalPolicyRef>,
 }
 
@@ -309,7 +313,6 @@ where
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn provision_roster_groups_with_remat<S, HS, H, K, C, R, M>(
     client: &mut AdminHttpClient<'_, H, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
@@ -355,8 +358,10 @@ where
             remat_opt.as_deref_mut(),
             crypto,
             rng,
-            &group.name,
-            &group_member_refs,
+            CustomGroupTarget {
+                group_name: &group.name,
+                members: &group_member_refs,
+            },
             ctx,
             &mut report,
         )?;
@@ -368,7 +373,6 @@ where
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn admit_member_to_roster<S, HS, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
     remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
@@ -409,11 +413,13 @@ where
             remat_opt,
             crypto,
             rng,
-            &current_snap,
-            Some(&external_authority),
-            &target_proj,
-            &target_enc,
-            false,
+            &AddGroupMemberTarget {
+                current: &current_snap,
+                external_authority: Some(&external_authority),
+                target_proj: &target_proj,
+                target_enc: &target_enc,
+                mirror_in_org_policy: false,
+            },
             ctx,
         )?;
         let next_state_hash = next_snap.head.state_hash.clone();

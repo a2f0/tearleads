@@ -258,7 +258,7 @@ fn apply_rotation_effects_records_signed_access_and_wakes_refused_move() {
             _ => false,
         })
     };
-    assert!(has_slice("containers"), "missing containers invalidation");
+    assert!(has_slice("explorer"), "missing explorer invalidation");
     assert!(has_slice("sync-queues"), "missing sync-queues invalidation");
     assert!(
         rt.executor

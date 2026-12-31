@@ -114,13 +114,10 @@ fn query_document_sync_ref<H: EngineHostCallbacks>(
 fn find_refused_document_move<'a>(
     intents: &'a [LocalIntentRecord],
     local_id: &str,
-    document_id: Option<&str>,
 ) -> Option<(SyncRefusalCode, &'a LocalIntentRecord)> {
     let intent = intents.iter().find(|intent| {
         intent.lane == LocalIntentLane::DocumentPlacement
-            && (intent.local_id.as_deref() == Some(local_id)
-                || (intent.local_id.is_none()
-                    && document_id.is_some_and(|did| intent.subject_id == did)))
+            && intent.local_id.as_deref() == Some(local_id)
             && intent.sync_status != LocalIntentSyncStatus::Synced
             && intent_operation_kind(&intent.intent_type) == PendingWriteOperationKind::Move
     })?;
@@ -260,7 +257,7 @@ fn load_document_sync_state<H: EngineHostCallbacks>(
         att_count = att_count.saturating_add(1);
         att_bytes = att_bytes.saturating_add(att.byte_length);
     }
-    let refused = find_refused_document_move(&waiting.local_intents, local_id, doc_id);
+    let refused = find_refused_document_move(&waiting.local_intents, local_id);
     let held_place = waiting
         .held_places
         .into_iter()

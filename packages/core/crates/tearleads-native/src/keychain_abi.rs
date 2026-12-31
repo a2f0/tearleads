@@ -203,9 +203,9 @@ mod platform {
                 "text/plain",
             )
             .map_err(|err| map_error(&err))?;
-        // Best-effort cleanup of any older duplicate entry (for example a legacy
-        // `Bun.secrets` libsecret item carrying `xdg:schema`) after the new item
-        // is safely stored; never fail a completed save if cleanup errors.
+        // Best-effort cleanup of any duplicate matching libsecret entry after
+        // the new item is safely stored; never fail a completed save if cleanup
+        // errors.
         if let Ok(matching) = collection.search_items(item_attributes(service_name, account)) {
             for item in &matching {
                 if item.item_path != created.item_path {

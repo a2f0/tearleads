@@ -152,7 +152,10 @@ fn a_refused_folder_makes_the_page_read_its_folders_again() {
     let asked = shared.ask_revoke();
     let done = shared.serve(&folder, &asked);
     let _ = refused(&done);
-    let read_again = json!({ "type": "invalidateSlices", "sliceKeys": ["containers"] });
+    let read_again = json!({
+        "type": "invalidateSlices",
+        "sliceKeys": crate::slice_dirty::CONTAINER_SLICES,
+    });
     let effects = done["effects"].as_array().unwrap();
     assert!(effects.contains(&read_again), "{done}");
 }

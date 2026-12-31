@@ -21,8 +21,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
-    is_personal_root, organization_root, parse_container_projection_lineage,
-    parse_lineage_bundle_map, require_personal_root, root_creator_in_history,
+    is_personal_root, organization_root, parse_container_projection_lineage, require_personal_root,
     verify_root_projection, verify_root_reconciliation_target,
 };
 use crate::sync::ids::{ContainerId, OrganizationId};
@@ -35,8 +34,7 @@ pub(crate) mod proof;
 
 pub use self::proof::verify_personal_root_proof;
 use self::proof::{
-    load_verified_container_manifest_bundles, record_personal_root_proof_from_projection,
-    verified_personal_root_proof_creator,
+    record_personal_root_proof_from_projection, verified_personal_root_proof_creator,
 };
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
@@ -94,8 +92,8 @@ fn is_root_row(container: &ContainerRecord) -> bool {
 /// Where this install knows a verified root from.
 enum KnownRoot {
     Recorded(String),
-    /// Only from the manifests it verified in earlier work. Old ones are dropped.
-    InHistory(VerifiedSessionRoot),
+    /// Verified offline from a restored `personal_root_proofs` row.
+    FromProof(VerifiedSessionRoot),
 }
 
 /// The verified root of `organization_id`, or `None` while this install has not
@@ -112,12 +110,12 @@ pub fn known_organization_root<S: StoragePort + ?Sized>(
     let known = find_known_root(storage, trust_domain, organization_id, authority)?;
     Ok(known.map(|known| match known {
         KnownRoot::Recorded(root_id) => root_id,
-        KnownRoot::InHistory(root) => root.container_id,
+        KnownRoot::FromProof(root) => root.container_id,
     }))
 }
 
-/// Like [`known_organization_root`]. It also records a root that is only known
-/// from the stored history, so that the history may go.
+/// Like [`known_organization_root`]. It also records a root verified from a
+/// restored personal-root proof into `verified_session_roots`.
 ///
 /// # Errors
 /// Returns [`SyncError`] when the local records cannot be read or written.
@@ -130,7 +128,7 @@ pub fn keep_known_organization_root<S: StoragePort + ?Sized>(
     Ok(
         match find_known_root(storage, trust_domain, organization_id, authority)? {
             Some(KnownRoot::Recorded(root_id)) => Some(root_id),
-            Some(KnownRoot::InHistory(root)) => {
+            Some(KnownRoot::FromProof(root)) => {
                 upsert_verified_session_root(storage, &root)?;
                 Some(root.container_id)
             }
@@ -159,28 +157,24 @@ fn find_known_root<S: StoragePort + ?Sized>(
     if let Some(root) = recorded.into_iter().find(|root_id| may_be_it(root_id)) {
         return Ok(Some(KnownRoot::Recorded(root)));
     }
+    let Some(user_id) = owner else {
+        return Ok(None);
+    };
     for container in list_all_containers(storage)? {
         if container.organization_id == organization_id
             && is_root_row(&container)
-            && may_be_it(&container.id)
+            && is_personal_root(organization_id, &container.id)
+            && let Some(creator) = verified_personal_root_proof_creator(
+                storage,
+                trust_domain,
+                organization_id,
+                &container.id,
+                None,
+            )?
+            && creator == user_id
         {
-            let creator = match root_creator_on_record(storage, organization_id, &container.id)? {
-                Some(creator) => Some(creator),
-                None if owner.is_some() => verified_personal_root_proof_creator(
-                    storage,
-                    trust_domain,
-                    organization_id,
-                    &container.id,
-                    None,
-                )?,
-                None => None,
-            };
-            if let Some(creator) = creator
-                && owner.is_none_or(|user_id| user_id == creator)
-            {
-                let root = organization_root(organization_id, &container.id, &creator);
-                return Ok(Some(KnownRoot::InHistory(root)));
-            }
+            let root = organization_root(organization_id, &container.id, &creator);
+            return Ok(Some(KnownRoot::FromProof(root)));
         }
     }
     Ok(None)
@@ -208,15 +202,11 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
         {
             continue;
         }
-        let creator =
+        let verified_from_local =
             match get_verified_root_signer(storage, &container.organization_id, &container.id)? {
-                Some(creator) => Some(creator),
-                None => root_creator_on_record(storage, &container.organization_id, &container.id)?,
+                Some(creator) => own_identity_is_pinned(storage, trust_domain, &creator)?,
+                None => false,
             };
-        let verified_from_local = match creator {
-            Some(creator) => own_identity_is_pinned(storage, trust_domain, &creator)?,
-            None => false,
-        };
         let verified_from_proof = !verified_from_local
             && verified_personal_root_proof_creator(
                 storage,
@@ -232,26 +222,6 @@ pub fn own_root_on_record<S: StoragePort + ?Sized>(
         }
     }
     Ok(own_root)
-}
-
-/// Who created a root that this install verified in earlier work, read from its
-/// pinned manifest back to the first one. An install of an earlier version has
-/// this history, but no verified root.
-fn root_creator_on_record<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    container_id: &str,
-) -> Result<Option<String>, SyncError> {
-    let Some((head_hash, bundles)) =
-        load_verified_container_manifest_bundles(storage, organization_id, container_id)?
-    else {
-        return Ok(None);
-    };
-    // A missing or damaged row only means that the server has to be asked.
-    let parsed_bundles = parse_lineage_bundle_map(&bundles);
-    Ok(parsed_bundles.get(&head_hash).copied().and_then(|head| {
-        root_creator_in_history(head, &parsed_bundles, container_id, organization_id).ok()
-    }))
 }
 
 /// Decides which root the answer to a sign-in may name: the verified one, or

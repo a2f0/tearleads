@@ -51,7 +51,7 @@ pub fn moved_item<S: StoragePort + ?Sized>(
                  FROM "local_intents" i
                  LEFT JOIN "containers" c ON i.lane = 'container.move' AND c.id = i.subject_id
                  LEFT JOIN "document_projection" p ON i.lane = 'document.placement'
-                   AND (p.local_id = i.local_id OR p.document_id = i.subject_id)
+                   AND p.local_id = i.local_id
                  WHERE i.id = ?1 LIMIT 1"#;
     let found = exec_sql(storage, sql, vec![SqlValue::Text(intent_id.to_owned())])?;
     let row = found.rows.first();
@@ -115,10 +115,7 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              FROM "local_intents" WHERE lane = 'container.move' AND sync_status <> 'synced'
            ), notes AS MATERIALIZED (
              SELECT i.id AS intent, i.subject_id AS id, i.local_id,
-                    COALESCE(i.hold_kind, '') = '{CANCELLED_HOLD_KIND}' AS is_cancelled,
-                    i.source_container_id AS source, i.target_container_id AS target,
-                    EXISTS (SELECT 1 FROM "document_intent_link_targets" l
-                            WHERE l.intent_id = i.id) AS has_list
+                    COALESCE(i.hold_kind, '') = '{CANCELLED_HOLD_KIND}' AS is_cancelled
              FROM "local_intents" i
              WHERE i.lane = 'document.placement'
                AND (i.sync_status = 'pending'
@@ -126,9 +123,7 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
                AND (COALESCE(i.hold_kind, '') = '{CANCELLED_HOLD_KIND}' OR NOT EXISTS (
                  SELECT 1 FROM "document_typed_places" t
                  WHERE t.app_kind = ?1 AND t.held_path IS NOT NULL
-                   AND t.local_id = COALESCE(NULLIF(i.local_id, ''), (
-                     SELECT d.local_id FROM "documents" d
-                     WHERE d.app_kind = ?1 AND d.document_id = i.subject_id))))
+                   AND t.local_id = i.local_id))
            ), parents(id, parent) AS (
              SELECT c.id, COALESCE(m.source, c.parent_id)
              FROM "containers" c LEFT JOIN moves m ON m.id = c.id
@@ -151,9 +146,6 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              JOIN "document_intent_link_targets" l ON l.intent_id = n.intent
              WHERE l.operation IN ('unlink', 'undo')
              UNION
-             SELECT intent, CASE WHEN is_cancelled THEN target ELSE source END FROM notes
-             WHERE NOT has_list
-             UNION
              SELECT t.leaver, p.parent FROM there t JOIN parents p ON p.id = t.id
              LEFT JOIN here h ON h.leaver = t.leaver AND h.id = t.id
              WHERE h.id IS NULL OR t.id NOT IN (SELECT id FROM moves)
@@ -161,8 +153,6 @@ pub fn folders_with_leavers<S: StoragePort + ?Sized>(
              SELECT n.intent, l.container_id FROM notes n
              JOIN "document_intent_link_targets" l ON l.intent_id = n.intent
              WHERE l.operation IN ('link', 'keep') AND NOT n.is_cancelled
-             UNION
-             SELECT intent, target FROM notes WHERE NOT has_list AND NOT is_cancelled
            )
            SELECT left_folder, folder, targets, MIN(leaver) AS intent, COUNT(*) AS count FROM (
              SELECT t.id AS left_folder, m.id AS folder, t.leaver,

@@ -59,7 +59,7 @@ describe("createRemoteEngineTransport nativeSyncTransport mode", () => {
       ...pbVarintField(4, 3), // REALTIME_STATE_ACKNOWLEDGED
       ...pbVarintField(21, 1), // SESSION_STANDING_USABLE
     ]);
-    emit({ sliceKeys: ["documents", "sync-queues"], type: "invalidateSlices" });
+    emit({ sliceKeys: ["explorer", "sync-queues"], type: "invalidateSlices" });
     emit({ sliceKeys: [], type: "invalidateSlices" });
     emit({
       statusProtoBase64: bytesToBase64(statusBytes),
@@ -79,7 +79,7 @@ describe("createRemoteEngineTransport nativeSyncTransport mode", () => {
     emit({ message: "native sync error", type: "syncError" });
     emit({ statusProtoBase64: "!!!not-base64!!!", type: "syncStatus" });
 
-    expect(invalidations).toEqual([["documents", "sync-queues"]]);
+    expect(invalidations).toEqual([["explorer", "sync-queues"]]);
     expect(statuses).toEqual(["active"]);
     expect(payments).toEqual(["org-402"]);
     expect(metrics).toEqual([

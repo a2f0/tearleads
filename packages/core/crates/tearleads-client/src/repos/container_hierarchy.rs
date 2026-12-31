@@ -154,7 +154,7 @@ pub fn validate_container_reparent<S: StoragePort + ?Sized>(
 /// `container_id`, removes `container_id` from `document_intent_link_targets`,
 /// repoints surviving multi-target `document.placement` intents away from
 /// `container_id`, and deletes any `document.placement` intent left without
-/// remaining link targets so replay never falls back to a deleted container.
+/// remaining link targets.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] on SQLite failure.

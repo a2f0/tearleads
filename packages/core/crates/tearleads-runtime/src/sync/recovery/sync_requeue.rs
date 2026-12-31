@@ -91,7 +91,7 @@ impl HeldWrites {
             }
         }
         .unwrap_or(true)
-            || has_held_place(storage, app_kind, &self.local_id, "").unwrap_or(true)
+            || has_held_place(storage, app_kind, &self.local_id).unwrap_or(true)
     }
 
     /// The note may have been deleted meanwhile.

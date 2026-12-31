@@ -372,16 +372,25 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.listContainers();
         },
       );
-      // writeBlob/deleteBlob deliberately emit the TS-only legacy "blobs" token
-      // (used by worker cross-tab blob listeners) without bumping SQLite slice revisions.
-      expect(dirtyEngineSlicesForMethod("writeBlob")).toEqual(["blobs"]);
-      expect(dirtyEngineSlicesForMethod("deleteBlob")).toEqual(["blobs"]);
-      // Prototype keys must never be resolved as legacy slice expansions.
+      assertParity("writeBlob", dirtyEngineSlicesForMethod("writeBlob"), () => {
+        engine.writeBlob("parity-blob", new Uint8Array([1, 2, 3]));
+      });
+      assertParity(
+        "deleteBlob",
+        dirtyEngineSlicesForMethod("deleteBlob"),
+        () => {
+          engine.deleteBlob("parity-blob");
+        },
+      );
+      // Unknown and prototype keys are ignored by expandEngineSliceInvalidationKeys.
       expect(
         expandEngineSliceInvalidationKeys([
           "constructor",
           "toString",
           "hasOwnProperty",
+          "containers",
+          "documents",
+          "blobs",
         ]),
       ).toEqual([]);
     } finally {

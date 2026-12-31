@@ -129,21 +129,18 @@ describe("engineClientMachine", () => {
       }),
     ).toBe(canonicalizeSliceKey("explorer", { limit: 10, containerId: "c1" }));
 
-    // When canonical slice IDs are present, legacy coarse tags are not over-expanded.
+    // Only canonical slice IDs are retained and deduplicated.
     expect(
-      normalizeInvalidatedSlices(["explorer", "documents", "unknown-key"]),
+      normalizeInvalidatedSlices([
+        "explorer",
+        "explorer",
+        "documents",
+        "unknown-key",
+      ]),
     ).toEqual(["explorer"]);
-    // Legacy-only invalidation tokens expand to their canonical slices.
-    expect(normalizeInvalidatedSlices(["containers", "unknown-key"])).toEqual([
-      "explorer",
-      "favorites",
-      "org-manager",
-      "system-monitor",
-    ]);
-    expect(normalizeInvalidatedSlices(["blobs"])).toEqual([
-      "document-session",
-      "system-monitor",
-    ]);
+    expect(
+      normalizeInvalidatedSlices(["containers", "blobs", "unknown-key"]),
+    ).toEqual([]);
   });
 });
 

@@ -4,13 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::SqlValue;
 use tearleads_client::repos::document_discovery::{
     DocumentListingRevalidation, request_document_listing_revalidations,
 };
 use tearleads_client::repos::documents::{
-    get_document_projection, list_document_container_links, replace_document_container_links,
-    update_document_projection_container,
+    get_document_projection, list_document_container_links, update_document_projection_container,
 };
 use tearleads_client::repos::intent_ops::{get_local_intent, reset_local_intent_to_pending_cas};
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
@@ -19,7 +17,6 @@ use tearleads_engine::sync::projections_wire::to_served_access_manifest_bundle;
 use crate::WasmEngineState;
 use crate::containers::tests_placement_cache_reconcile::setup_warm_cache_move_f1_to_f2;
 use crate::host_bridge::HostStoragePort;
-use crate::queries::tests_query_ops::exec_sql;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
@@ -133,22 +130,6 @@ impl Device {
         )
         .unwrap();
         assert!(moved.intent_enqueued, "{moved:?}");
-        device
-    }
-
-    /// What an earlier version could store after the move had failed, a read had put the
-    /// note back and the user had moved it back: leave Drafts, to be in Drafts.
-    fn with_wrong_entry() -> Self {
-        let device = Self::with_moved_note(Some(SINCE));
-        let mut storage = HostStoragePort::new(&device.host);
-        update_document_projection_container(&mut storage, NOTE, Some(DRAFTS), SINCE).unwrap();
-        replace_document_container_links(&mut storage, DOC_ID, &[DRAFTS], SINCE).unwrap();
-        let rest = r#"DELETE FROM "document_intent_link_targets" WHERE operation <> 'unlink'"#;
-        exec_sql(&device.host, rest, Vec::new());
-        let swap = r#"UPDATE "local_intents" SET target_container_id = ?1, source_container_id = ?2
-                      WHERE lane = 'document.placement'"#;
-        let places = [DRAFTS, ARCHIVE].map(|id| SqlValue::Text(id.to_owned()));
-        exec_sql(&device.host, swap, places.to_vec());
         device
     }
 
@@ -346,27 +327,6 @@ fn a_note_stays_in_its_moved_folder_while_the_move_is_unavailable() {
     assert!(device.is_moved);
     assert_no_placement_intent(&device.host, DOC_ID);
     assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
-}
-
-#[test]
-fn an_entry_that_takes_a_note_out_of_its_own_folder_is_closed_and_the_text_goes_out() {
-    let mut device = Device::with_wrong_entry();
-    device.read();
-    assert_eq!(device.moves, 0);
-    assert_no_placement_intent(&device.host, DOC_ID);
-    assert!(device.sent_updates > 0);
-    assert_eq!(device.shown_in().as_deref(), Some(DRAFTS));
-}
-
-#[test]
-fn such_an_entry_does_not_pull_back_a_note_that_somebody_else_moved() {
-    let mut device = Device::with_wrong_entry();
-    device.is_moved = true;
-    device.read();
-    assert_eq!(device.moves, 0);
-    assert_no_placement_intent(&device.host, DOC_ID);
-    assert_eq!(device.shown_in().as_deref(), Some(ARCHIVE));
-    assert_eq!(device.linked_to(), [ARCHIVE]);
 }
 
 /// The answer to each request runs a move again from its start. It must then go by the

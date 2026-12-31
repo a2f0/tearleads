@@ -267,7 +267,7 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
       expect(containers.payload.containers.map((c) => c.id)).toEqual([
         "ctr-synced-1",
       ]);
-      expect(invalidated.some((s) => s.includes("containers"))).toBe(true);
+      expect(invalidated.some((s) => s.includes("explorer"))).toBe(true);
       expect(sockets[0]?.sent).toHaveLength(1);
       const decl = JSON.parse(String(sockets[0]?.sent[0]));
       expect(decl.type).toBe("known_containers");
