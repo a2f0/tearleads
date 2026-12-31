@@ -42,6 +42,9 @@ WITNESS_DIR="$REPO_ROOT/packages/witness"
 # shellcheck source=../../../terraform/scripts/common.sh
 # shellcheck disable=SC1091
 source "$REPO_ROOT/terraform/scripts/common.sh"
+# shellcheck source=../../../scripts/lib/verifyHostname.sh
+# shellcheck disable=SC1091
+source "$REPO_ROOT/scripts/lib/verifyHostname.sh"
 
 XTRACE_WAS_ENABLED=0
 if [[ "$-" == *x* ]]; then
@@ -143,4 +146,15 @@ done <<<"$DEPLOYED_SECRETS"
 if [[ "$SKIP_TERRAFORM" == false ]]; then
   "$REPO_ROOT/terraform/scripts/run-witness-stack.sh" "$TIER" "${TERRAFORM_ARGS[@]}"
 fi
+if [[ "$TIER" == staging ]]; then
+  WITNESS_HOSTNAME="witness-staging.${TF_VAR_domain:?}"
+else
+  WITNESS_HOSTNAME="witness.${TF_VAR_domain:?}"
+fi
+verify_public_hostname_ready \
+  "${TF_VAR_domain:?}" \
+  "$WITNESS_HOSTNAME" \
+  "/health" \
+  "Witness" \
+  "apply the $TIER witness stack"
 echo "Witness deployment completed ($TIER)."

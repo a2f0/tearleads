@@ -17,6 +17,8 @@ async function writeExecutable(path: string, source: string): Promise<void> {
 
 interface DeployWitnessScenario {
   readonly args?: readonly string[];
+  readonly curlFail?: boolean;
+  readonly dnsPublished?: boolean;
   readonly existingSecrets?: readonly string[];
   readonly secretListError?: string;
   readonly tier: "prod" | "staging";
@@ -42,12 +44,17 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
     });
 
     await mkdir(resolve(root, "packages/witness/scripts"), { recursive: true });
+    await mkdir(resolve(root, "scripts/lib"), { recursive: true });
     await mkdir(resolve(root, `.secrets/${scenario.tier}`), {
       recursive: true,
     });
     await cp(
       resolve(REPO_ROOT, "packages/witness/scripts/deployWitness.sh"),
       resolve(root, "packages/witness/scripts/deployWitness.sh"),
+    );
+    await cp(
+      resolve(REPO_ROOT, "scripts/lib/verifyHostname.sh"),
+      resolve(root, "scripts/lib/verifyHostname.sh"),
     );
     await chmod(
       resolve(root, "packages/witness/scripts/deployWitness.sh"),
@@ -89,6 +96,37 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
       '#!/bin/sh\nprintf "bun|%s\\n" "$*" >> "$WITNESS_TEST_LOG"\n',
     );
     await writeExecutable(
+      resolve(binDir, "dig"),
+      [
+        "#!/bin/sh",
+        'printf "dig|%s\\n" "$*" >> "$WITNESS_TEST_LOG"',
+        'case "$*" in',
+        "  '+short NS fixture.test +time=2 +tries=1')",
+        "    printf 'ns1.fixture.test.\\n' ;;",
+        "  '+short A witness'*)",
+        '    if [ "$WITNESS_TEST_DNS_PUBLISHED" = "true" ]; then',
+        "      printf '192.0.2.42\\n'",
+        "    fi ;;",
+        "  *) exit 9 ;;",
+        "esac",
+      ].join("\n"),
+    );
+    await writeExecutable(
+      resolve(binDir, "curl"),
+      [
+        "#!/bin/sh",
+        'printf "curl|%s\\n" "$*" >> "$WITNESS_TEST_LOG"',
+        'if [ "$WITNESS_TEST_CURL_FAIL" = "true" ]; then',
+        '  echo "curl: (22) The requested URL returned error: 530" >&2',
+        "  exit 22",
+        "fi",
+      ].join("\n"),
+    );
+    await writeExecutable(
+      resolve(binDir, "sleep"),
+      '#!/bin/sh\nprintf "sleep|%s\\n" "$*" >> "$WITNESS_TEST_LOG"\n',
+    );
+    await writeExecutable(
       resolve(binDir, "bunx"),
       [
         "#!/bin/sh",
@@ -123,6 +161,8 @@ async function runDeployWitnessScenario(scenario: DeployWitnessScenario) {
       env: {
         PATH: `${binDir}:${readEnv(process.env, "PATH") ?? ""}`,
         WITNESS_TEST_CREATED: resolve(root, "worker-created"),
+        WITNESS_TEST_CURL_FAIL: String(scenario.curlFail === true),
+        WITNESS_TEST_DNS_PUBLISHED: String(scenario.dnsPublished !== false),
         WITNESS_TEST_EXISTS: String(scenario.workerExists),
         WITNESS_TEST_LOG: logPath,
         ...(scenario.secretListError
@@ -168,6 +208,9 @@ describe("deployWitness.sh", () => {
       "bunx|--no-install wrangler secret bulk <tmp> --env staging",
       "bunx|--no-install wrangler secret list --env staging --format json",
       "terraform|staging apply -auto-approve",
+      "dig|+short NS fixture.test +time=2 +tries=1",
+      "dig|+short A witness-staging.fixture.test @ns1.fixture.test. +time=2 +tries=1",
+      "curl|--fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 15 --resolve witness-staging.fixture.test:443:192.0.2.42 https://witness-staging.fixture.test/health",
     ]);
   });
 
@@ -190,7 +233,33 @@ describe("deployWitness.sh", () => {
       "bunx|--no-install wrangler secret list --env prod --format json",
       "bunx|--no-install wrangler secret delete STALE_WITNESS_SECRET --env prod",
       "terraform|prod apply -auto-approve",
+      "dig|+short NS fixture.test +time=2 +tries=1",
+      "dig|+short A witness.fixture.test @ns1.fixture.test. +time=2 +tries=1",
+      "curl|--fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 15 --resolve witness.fixture.test:443:192.0.2.42 https://witness.fixture.test/health",
     ]);
+  });
+
+  test("fails when witness hostname never publishes on authoritative nameservers or /health fails", async () => {
+    const unpublished = await runDeployWitnessScenario({
+      dnsPublished: false,
+      tier: "staging",
+      workerExists: true,
+    });
+    expect(unpublished.exitCode).toBe(1);
+    expect(unpublished.stderr).toContain(
+      "The fixture.test nameservers do not publish witness-staging.fixture.test",
+    );
+    expect(unpublished.calls.some((call) => call.startsWith("curl|"))).toBe(
+      false,
+    );
+
+    const unhealthy = await runDeployWitnessScenario({
+      curlFail: true,
+      tier: "prod",
+      workerExists: true,
+    });
+    expect(unhealthy.exitCode).toBe(22);
+    expect(unhealthy.stderr).toContain("returned error: 530");
   });
 
   test("--dry-run makes no live deploys, secret uploads, or Terraform applies", async () => {

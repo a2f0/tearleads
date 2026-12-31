@@ -243,6 +243,38 @@ describe("generateCloudflareWitnessEnv", () => {
       }),
     ).toThrow("missing from WITNESS_SLOTS_JSON");
 
+    // Matching vkey/witnessId paired with a swapped slot submissionUrl fails.
+    const parsedProdApi = JSON.parse(
+      bundle.transparencyWitnessConfigJson,
+    ) as readonly {
+      readonly logId: string;
+      readonly maxColludingFaults: number;
+      readonly requiredWitnesses: number;
+      readonly witnesses: readonly {
+        readonly submissionUrl: string;
+        readonly vkey: string;
+      }[];
+    }[];
+    const w1Vkey = parsedProdApi[0]?.witnesses[0]?.vkey;
+    expect(() =>
+      validateWitnessAgainstApiTransparencyEnv(config, {
+        TRANSPARENCY_ACTIVE_LOG_ID: bundle.activeLogId,
+        TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+          {
+            logId: bundle.activeLogId,
+            maxColludingFaults: 1,
+            requiredWitnesses: 3,
+            witnesses: [
+              {
+                submissionUrl: "https://witness.tearleads.com/w2",
+                vkey: w1Vkey,
+              },
+            ],
+          },
+        ]),
+      }),
+    ).toThrow("must match 'https://witness.tearleads.com/w1'");
+
     expect(() =>
       validateWitnessAgainstApiTransparencyEnv(config, {
         TRANSPARENCY_ACTIVE_LOG_ID: bundle.activeLogId,

@@ -287,6 +287,34 @@ function hostFromSubmissionUrl(rawUrl: unknown): string | null {
   }
 }
 
+function assertSubmissionUrlMatchesSlot(
+  rawSubmissionUrl: unknown,
+  localSlot: WitnessSlotConfig,
+): void {
+  if (typeof rawSubmissionUrl !== "string") {
+    return;
+  }
+  const localHost = hostFromWitnessId(localSlot.witnessId);
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawSubmissionUrl);
+  } catch {
+    throw new Error(
+      `TRANSPARENCY_WITNESS_CONFIG_JSON submissionUrl for '${localSlot.witnessId}' is not a valid URL`,
+    );
+  }
+  const normalizedPath = parsedUrl.pathname.replace(/\/+$/u, "");
+  const expectedPath = `/${localSlot.slotId}`;
+  if (
+    (localHost !== null && parsedUrl.hostname.toLowerCase() !== localHost) ||
+    normalizedPath !== expectedPath
+  ) {
+    throw new Error(
+      `TRANSPARENCY_WITNESS_CONFIG_JSON submissionUrl '${rawSubmissionUrl}' for '${localSlot.witnessId}' must match 'https://${localHost ?? parsedUrl.hostname}${expectedPath}'`,
+    );
+  }
+}
+
 function assertWitnessTargetMatchesLocalSlot(
   target: unknown,
   slotByWitnessId: ReadonlyMap<string, WitnessSlotConfig>,
@@ -318,6 +346,7 @@ function assertWitnessTargetMatchesLocalSlot(
       `TRANSPARENCY_WITNESS_CONFIG_JSON key for '${localSlot.witnessId}' does not match WITNESS_SLOTS_JSON slot '${localSlot.slotId}'`,
     );
   }
+  assertSubmissionUrlMatchesSlot(readProp(target, "submissionUrl"), localSlot);
 }
 
 function verifyApiWitnessKeysMatchSlots(
