@@ -416,11 +416,12 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
             )],
         }],
     };
+    let ledger_tbl = super::baseline_ledger_table();
     let (_, archive_with_default) = crate::backup::codec::encode_backup_archive(
         &PureRustBulkCrypto,
         &mut TestRng(12),
         crate::backup::codec::BackupEncodeInput {
-            tables: &[tbl],
+            tables: &[tbl, ledger_tbl],
             indexes: &[],
             missing_blob_storage_keys: &[],
             source: &BackupSourceMetadata {
@@ -460,4 +461,82 @@ fn restore_applies_not_null_column_default_for_omitted_fields() {
         rows.rows[0].columns.get("name"),
         Some(&SqlValue::Text("fallback".to_owned()))
     );
+}
+
+#[test]
+fn restore_refuses_ledgerless_user_table_archive_before_writing_blobs() {
+    let dir = TempTestDir::new("backup-ledgerless-refusal");
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x64);
+    let mut blobs = MemoryBlobStore::new();
+    seed_source_database(&mut dst, &mut blobs);
+
+    let tbl = tearleads_client::backup::table::BackupTable {
+        name: "container_search_content".to_owned(),
+        sql: r#"CREATE TABLE "container_search_content" ("container_id" TEXT PRIMARY KEY NOT NULL, "name" TEXT NOT NULL)"#.to_owned(),
+        columns: vec!["container_id".to_owned(), "name".to_owned()],
+        rows: Vec::new(),
+    };
+    let (_, archive_without_ledger) = crate::backup::codec::encode_backup_archive(
+        &PureRustBulkCrypto,
+        &mut TestRng(13),
+        crate::backup::codec::BackupEncodeInput {
+            tables: &[tbl],
+            indexes: &[],
+            missing_blob_storage_keys: &[],
+            source: &BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+            created_at: "2026-06-15T10:00:00.000Z",
+            password: None,
+            kdf_iterations: None,
+        },
+        &[
+            crate::backup::BackupArchiveBlob {
+                storage_key: "att/photo-grace".to_owned(),
+                bytes: b"overwritten-by-invalid-archive".to_vec(),
+            },
+            crate::backup::BackupArchiveBlob {
+                storage_key: "att/should-not-exist".to_owned(),
+                bytes: b"never-written".to_vec(),
+            },
+        ],
+    )
+    .unwrap();
+
+    let err = restore_local_backup(
+        &mut dst,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(31),
+        &FixedClock(1_781_518_830_000),
+        &archive_without_ledger,
+        &RestoreLocalBackupOptions {
+            password: None,
+            trust_domain: None,
+            now_iso: "2026-06-15T10:00:00.000Z",
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, crate::backup::EngineBackupError::Validation(_)),
+        "expected Validation error, got {err:?}"
+    );
+    assert!(
+        err.to_string().contains("local_schema_migrations"),
+        "expected ledger error, got {err}"
+    );
+    assert_eq!(
+        blobs.read_blob("att/photo-grace").unwrap().as_deref(),
+        Some(b"grace-portrait-bytes".as_slice())
+    );
+    assert_eq!(blobs.read_blob("att/should-not-exist").unwrap(), None);
+    let docs = dst
+        .exec(&SqlQuery {
+            sql: r#"SELECT COUNT(*) AS c FROM "documents""#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(docs.rows[0].columns.get("c"), Some(&SqlValue::Integer(2)));
 }

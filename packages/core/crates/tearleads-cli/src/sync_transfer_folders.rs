@@ -95,18 +95,22 @@ pub(crate) struct CreatedFolderEntry<T> {
     pub(crate) source: T,
 }
 
+/// Source folder hierarchy and traversal callbacks for [`create_restore_folders`].
+pub(crate) struct RestoreFolderTree<'a, T> {
+    pub(crate) root_name: &'a str,
+    pub(crate) root_source: &'a T,
+    pub(crate) children_of: fn(&T) -> &[T],
+    pub(crate) child_name_of: fn(&T) -> String,
+}
+
 /// Creates a parent-first hierarchy of child folders on the API (with each
 /// folder's display name pushed to its metadata document).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn create_restore_folders<'a, T, H, K, R, ChildrenFn, NameFn>(
+pub(crate) fn create_restore_folders<'a, T, H, K, R>(
     account: &mut PersonalAccountContext,
     store: &mut NativeAccountStore,
     client: &mut SyncHttpClient<'_, H, K>,
     rng: &mut R,
-    root_name: &str,
-    root_source: &'a T,
-    children_of: &ChildrenFn,
-    child_name_of: &NameFn,
+    tree: &RestoreFolderTree<'a, T>,
     now_iso: &str,
     tracer: &Tracer,
 ) -> Result<Vec<CreatedFolderEntry<&'a T>>, CliError>
@@ -114,8 +118,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
-    ChildrenFn: Fn(&'a T) -> &'a [T],
-    NameFn: Fn(&T) -> String,
 {
     let root_projection = account
         .container_projections
@@ -137,10 +139,10 @@ where
                 now_iso,
             },
             root_projection,
-            root_name,
-            root_source,
-            children_of,
-            child_name_of,
+            tree.root_name,
+            tree.root_source,
+            tree.children_of,
+            tree.child_name_of,
             &mut created,
         )
     })?;
@@ -163,21 +165,19 @@ struct CreateFolderEnv<'a, 'c, H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
     now_iso: &'a str,
 }
 
-fn create_folder_recursive<'a, T, H, K, R, ChildrenFn, NameFn>(
+fn create_folder_recursive<'a, T, H, K, R>(
     env: &mut CreateFolderEnv<'_, '_, H, K, R>,
     parent_projection: Value,
     folder_name: &str,
     source: &'a T,
-    children_of: &ChildrenFn,
-    child_name_of: &NameFn,
+    children_of: fn(&T) -> &[T],
+    child_name_of: fn(&T) -> String,
     out: &mut Vec<CreatedFolderEntry<&'a T>>,
 ) -> Result<(), CliError>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
-    ChildrenFn: Fn(&'a T) -> &'a [T],
-    NameFn: Fn(&T) -> String,
 {
     let crypto = PureRustBulkCrypto;
     let created = {
@@ -210,7 +210,6 @@ where
     push_container_display_name(
         env.store.db_mut(),
         env.client,
-        crypto,
         env.rng,
         &env.account.author,
         &created,
@@ -247,11 +246,9 @@ where
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_container_display_name<S, H, K, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    crypto: PureRustBulkCrypto,
     rng: &mut R,
     author: &ContainerMutationAuthor,
     created: &CreatedContainerResult,
@@ -264,6 +261,7 @@ where
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let crypto = PureRustBulkCrypto;
     let mut peer_seed = [0_u8; 32];
     rng.fill_bytes(&mut peer_seed)
         .map_err(|e| CliError::Runtime(e.to_string()))?;

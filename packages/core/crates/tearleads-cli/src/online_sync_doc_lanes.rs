@@ -8,6 +8,9 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::checkpoints::{
     get_document_purge_checkpoint, list_access_manifest_checkpoints_of_object,
 };
+use tearleads_engine::sync::coordinator::{
+    AttachmentSyncTarget, DocumentSyncTarget, SyncLanePorts,
+};
 use tearleads_engine::sync::http::SyncHttpClient;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::{DocumentSyncPassOutcome, DocumentSyncPrefetchOptions, SyncError};
@@ -17,7 +20,7 @@ use crate::error::CliError;
 use crate::online_sync::check_deadline;
 use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
 use crate::online_sync_lanes::{
-    BatchAttachmentMode, DocumentBatchSyncOptions, map_document_projection_err,
+    BatchAttachmentMode, CliSyncPorts, DocumentBatchSyncOptions, map_document_projection_err,
 };
 use crate::online_sync_refusals::{
     DocumentBatchSyncOutcome, RefusedItemKind, RefusedSyncItem, is_item_verification_refusal,
@@ -25,6 +28,55 @@ use crate::online_sync_refusals::{
 use crate::trace::Tracer;
 
 const DOCUMENT_PROJECTION_BATCH_SIZE: usize = 32;
+
+/// Borrowed account store, HTTP client, bulk crypto, and RNG ports for batched document sync.
+pub(crate) struct CliStorePorts<
+    'a,
+    'c,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    pub(crate) store: &'a mut NativeAccountStore,
+    pub(crate) client: &'a mut SyncHttpClient<'c, H, K>,
+    pub(crate) crypto: &'a C,
+    pub(crate) rng: &'a mut R,
+}
+
+impl<
+    'a,
+    'c,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> CliStorePorts<'a, 'c, H, K, C, R>
+{
+    pub(crate) fn new(
+        store: &'a mut NativeAccountStore,
+        client: &'a mut SyncHttpClient<'c, H, K>,
+        crypto: &'a C,
+        rng: &'a mut R,
+    ) -> Self {
+        Self {
+            store,
+            client,
+            crypto,
+            rng,
+        }
+    }
+}
+
+/// Shared execution parameters for [`CliSyncSession::sync_documents_batch`] and
+/// [`CliSyncSession::sync_documents_batch_with_refusals`].
+#[derive(Clone, Copy)]
+pub(crate) struct DocumentBatchRun<'a> {
+    pub(crate) options: DocumentBatchSyncOptions,
+    pub(crate) now_iso: &'a str,
+    pub(crate) deadline: Option<Instant>,
+    pub(crate) tracer: &'a Tracer,
+}
 
 fn held_citations_has_object(held: &HeldProjectionCitations, object_id: &str) -> bool {
     held.bundles.values().any(|bundle| {
@@ -50,18 +102,11 @@ impl CliSyncSession {
     /// and a prefetched sibling batch fails with an item verification refusal
     /// before the primary projection commits, retries the primary item alone so
     /// a poisoned sibling cannot refuse it.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_doc_with_optional_isolation<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        app_kind: &str,
-        local_id: &str,
-        document_id: &str,
+        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
+        target: DocumentSyncTarget<'_>,
         prefetch: DocumentSyncPrefetchOptions,
-        now_iso: &str,
         isolate_on_refusal: bool,
     ) -> Result<DocumentSyncPassOutcome, SyncError>
     where
@@ -76,28 +121,22 @@ impl CliSyncSession {
         let pull_only = prefetch.pull_only;
         let had_primary_before = if is_meta_batch {
             self.executor
-                .cached_verified_container_projection(local_id)
+                .cached_verified_container_projection(target.local_id)
                 .is_some()
         } else if had_extras {
-            held_citations_has_object(&self.held_citations, document_id)
+            held_citations_has_object(&self.held_citations, target.document_id.as_str())
         } else {
             false
         };
         let doc_cp_before = (had_extras && !is_meta_batch)
-            .then(|| doc_checkpoint_fingerprint(storage, document_id))
+            .then(|| doc_checkpoint_fingerprint(ports.storage, target.document_id.as_str()))
             .flatten();
-        let target = tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
-            app_kind,
-            local_id,
-            document_id,
-            now_iso,
-        );
         let res = self.executor.sync_document_with_prefetch(
-            &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
-                storage,
-                client,
-                crypto,
-                rng,
+            &mut SyncLanePorts::new(
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                ports.rng,
                 &mut self.held_citations,
             ),
             target,
@@ -112,13 +151,16 @@ impl CliSyncSession {
                     !had_primary_before
                         && self
                             .executor
-                            .cached_verified_container_projection(local_id)
+                            .cached_verified_container_projection(target.local_id)
                             .is_some()
                 } else {
                     let gained_bundle = !had_primary_before
-                        && held_citations_has_object(&self.held_citations, document_id);
+                        && held_citations_has_object(
+                            &self.held_citations,
+                            target.document_id.as_str(),
+                        );
                     let advanced_cp = doc_cp_before.is_some_and(|before| {
-                        doc_checkpoint_fingerprint(storage, document_id)
+                        doc_checkpoint_fingerprint(ports.storage, target.document_id.as_str())
                             .is_some_and(|after| after != before)
                     });
                     gained_bundle || advanced_cp
@@ -127,11 +169,11 @@ impl CliSyncSession {
                     return Err(err);
                 }
                 self.executor.sync_document_with_prefetch(
-                    &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
-                        storage,
-                        client,
-                        crypto,
-                        rng,
+                    &mut SyncLanePorts::new(
+                        ports.storage,
+                        ports.client,
+                        ports.crypto,
+                        ports.rng,
                         &mut self.held_citations,
                     ),
                     target,
@@ -148,18 +190,11 @@ impl CliSyncSession {
     /// Syncs a batch of `(local_id, document_id)` documents (with batched
     /// projection prefetching) and optionally hydrates attachment blobs in
     /// hydrate-only mode via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_documents_batch<H, K, C, R>(
         &mut self,
-        store: &mut NativeAccountStore,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliStorePorts<'_, '_, H, K, C, R>,
         targets: &[(String, String)],
-        options: DocumentBatchSyncOptions,
-        now_iso: &str,
-        deadline: Option<Instant>,
-        tracer: &Tracer,
+        run: &DocumentBatchRun<'_>,
     ) -> Result<(usize, usize), CliError>
     where
         H: HttpPort + ?Sized,
@@ -167,27 +202,18 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let out = self.sync_documents_batch_with_refusals(
-            store, client, crypto, rng, targets, options, now_iso, deadline, tracer, false,
-        )?;
+        let out = self.sync_documents_batch_with_refusals(ports, targets, run, false)?;
         Ok((out.synced_docs, out.hydrated_blobs))
     }
 
     /// Variant of [`Self::sync_documents_batch`] that can skip documents or
     /// attachments failing cryptographic/integrity verification when
     /// `continue_on_refusal` is set, recording every refusal while syncing the rest.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_documents_batch_with_refusals<H, K, C, R>(
         &mut self,
-        store: &mut NativeAccountStore,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliStorePorts<'_, '_, H, K, C, R>,
         targets: &[(String, String)],
-        options: DocumentBatchSyncOptions,
-        now_iso: &str,
-        deadline: Option<Instant>,
-        tracer: &Tracer,
+        run: &DocumentBatchRun<'_>,
         continue_on_refusal: bool,
     ) -> Result<DocumentBatchSyncOutcome, CliError>
     where
@@ -199,25 +225,23 @@ impl CliSyncSession {
         let mut out = DocumentBatchSyncOutcome::default();
         for chunk in targets.chunks(DOCUMENT_PROJECTION_BATCH_SIZE) {
             for (idx, (local_id, doc_id)) in chunk.iter().enumerate() {
-                check_deadline(deadline, "syncing documents")?;
-                if get_document_purge_checkpoint(store.db_mut(), doc_id)?.is_some() {
+                check_deadline(run.deadline, "syncing documents")?;
+                if get_document_purge_checkpoint(ports.store.db_mut(), doc_id)?.is_some() {
                     continue;
                 }
                 let extra_ids = self.doc_ids_to_prefetch(chunk, idx, doc_id);
+                let target =
+                    DocumentSyncTarget::new(DOCUMENTS_APP_KIND, local_id, doc_id, run.now_iso);
+                let mut sync_ports =
+                    CliSyncPorts::new(ports.store.db_mut(), ports.client, ports.crypto, ports.rng);
                 match self.sync_doc_with_optional_isolation(
-                    store.db_mut(),
-                    client,
-                    crypto,
-                    rng,
-                    DOCUMENTS_APP_KIND,
-                    local_id,
-                    doc_id,
+                    &mut sync_ports,
+                    target,
                     DocumentSyncPrefetchOptions {
                         extra_prefetch_doc_ids: extra_ids,
                         extra_prefetch_meta_containers: Vec::new(),
-                        pull_only: options.pull_only,
+                        pull_only: run.options.pull_only,
                     },
-                    now_iso,
                     continue_on_refusal,
                 ) {
                     Ok(DocumentSyncPassOutcome::Synced) => {}
@@ -225,9 +249,10 @@ impl CliSyncSession {
                         DocumentSyncPassOutcome::TerminallyPurged
                         | DocumentSyncPassOutcome::DeletionChecked(_),
                     ) => continue,
-                    Err(SyncError::MissingPurgeProof) if options.ignore_missing => continue,
+                    Err(SyncError::MissingPurgeProof) if run.options.ignore_missing => continue,
                     Err(SyncError::HttpStatus(http))
-                        if options.ignore_missing && (http.status == 404 || http.status == 410) =>
+                        if run.options.ignore_missing
+                            && (http.status == 404 || http.status == 410) =>
                     {
                         continue;
                     }
@@ -243,28 +268,23 @@ impl CliSyncSession {
                     Err(err) => return Err(map_document_projection_err(doc_id, err)),
                 }
                 out.synced_docs += 1;
-                match options.attachments {
+                match run.options.attachments {
                     BatchAttachmentMode::None => {}
                     BatchAttachmentMode::DownloadBlobs => {
                         self.hydrate_doc_attachments_for_batch(
-                            store,
-                            client,
-                            crypto,
-                            rng,
-                            local_id,
-                            doc_id,
-                            now_iso,
-                            tracer,
+                            ports,
+                            AttachmentSyncTarget::new(local_id, doc_id, run.now_iso),
+                            run.tracer,
                             continue_on_refusal,
                             &mut out,
                         )?;
                     }
                     BatchAttachmentMode::MetadataOnly => {
                         self.verify_doc_attachment_metadata_for_batch(
-                            store,
-                            client,
-                            (crypto, rng),
-                            (doc_id, now_iso, continue_on_refusal),
+                            ports,
+                            doc_id,
+                            run.now_iso,
+                            continue_on_refusal,
                             &mut out,
                         )?;
                     }
@@ -292,16 +312,10 @@ impl CliSyncSession {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn hydrate_doc_attachments_for_batch<H, K, C, R>(
         &mut self,
-        store: &mut NativeAccountStore,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
-        local_id: &str,
-        doc_id: &str,
-        now_iso: &str,
+        ports: &mut CliStorePorts<'_, '_, H, K, C, R>,
+        target: AttachmentSyncTarget<'_>,
         tracer: &Tracer,
         continue_on_refusal: bool,
         out: &mut DocumentBatchSyncOutcome,
@@ -312,21 +326,18 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let (db, blobs) = store.split_mut();
-        let mut ports = tearleads_engine::sync::coordinator::SyncLanePorts::new(
+        let (db, blobs) = ports.store.split_mut();
+        let mut lane_ports = SyncLanePorts::new(
             db,
-            client,
-            crypto,
-            rng,
+            ports.client,
+            ports.crypto,
+            ports.rng,
             &mut self.held_citations,
         );
-        match self.executor.hydrate_attachments_with_downloads(
-            &mut ports,
-            blobs,
-            tearleads_engine::sync::coordinator::AttachmentSyncTarget::new(
-                local_id, doc_id, now_iso,
-            ),
-        ) {
+        match self
+            .executor
+            .hydrate_attachments_with_downloads(&mut lane_ports, blobs, target)
+        {
             Ok(downloads) => {
                 if !downloads.is_empty() {
                     tracer.event(&format!(
@@ -344,7 +355,7 @@ impl CliSyncSession {
                 // the local blob store and are still exported into the `.tbu` archive.
                 out.refused_items.push(RefusedSyncItem {
                     kind: RefusedItemKind::Attachment,
-                    id: doc_id.to_owned(),
+                    id: target.document_id.as_str().to_owned(),
                     reason: err.to_string(),
                 });
                 Ok(())
@@ -355,10 +366,10 @@ impl CliSyncSession {
 
     fn verify_doc_attachment_metadata_for_batch<H, K, C, R>(
         &mut self,
-        store: &mut NativeAccountStore,
-        client: &mut SyncHttpClient<'_, H, K>,
-        (crypto, rng): (&C, &mut R),
-        (doc_id, now_iso, continue_on_refusal): (&str, &str, bool),
+        ports: &mut CliStorePorts<'_, '_, H, K, C, R>,
+        doc_id: &str,
+        now_iso: &str,
+        continue_on_refusal: bool,
         out: &mut DocumentBatchSyncOutcome,
     ) -> Result<(), CliError>
     where
@@ -368,10 +379,10 @@ impl CliSyncSession {
         R: RngPort + ?Sized,
     {
         match self.executor.read_document_access(
-            store.db_mut(),
-            client,
-            crypto,
-            rng,
+            ports.store.db_mut(),
+            ports.client,
+            ports.crypto,
+            ports.rng,
             &mut self.held_citations,
             (doc_id, now_iso),
         ) {

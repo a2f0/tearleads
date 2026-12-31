@@ -44,7 +44,7 @@ use tearleads_host::targets::TargetName;
 use crate::cli_live_keepass_auth_tests::{LiveOriginHttpFactory, TempDir, unique_phrase};
 use crate::io_ctx::{CliEnv, derive_identity_from_phrase, with_authenticated_session};
 use crate::runner::run_cli;
-use crate::sync_transfer::resolve_personal_account;
+use crate::sync_transfer::{ResolvePersonalAccountParams, resolve_personal_account};
 use crate::test_support::{MockIo, argv};
 use crate::trace::Tracer;
 
@@ -264,11 +264,7 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 &mut mv_store,
                 client,
                 rng,
-                auth,
-                &derived2,
-                None,
-                "move-test",
-                &now_iso,
+                ResolvePersonalAccountParams::new(auth, &derived2, None, "move-test", &now_iso),
                 &tracer,
             )?;
             let family_id =
@@ -385,11 +381,13 @@ fn live_api_cli_persistent_seed_roster_rerun_zero_member_signins_and_moved_folde
                 &mut dev_store,
                 client,
                 rng,
-                auth,
-                &derived2,
-                None,
-                "device-folder-test",
-                &now_iso,
+                ResolvePersonalAccountParams::new(
+                    auth,
+                    &derived2,
+                    None,
+                    "device-folder-test",
+                    &now_iso,
+                ),
                 &tracer,
             )?;
             let root_proj = acct

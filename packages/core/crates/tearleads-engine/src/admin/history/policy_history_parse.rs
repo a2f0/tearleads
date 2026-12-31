@@ -44,19 +44,18 @@ impl<'a> PolicyPageWire<'a> {
             .cloned()
             .ok_or_else(|| SyncError::protocol("principal_policy_page missing currentGrants"))?;
         let prev_arr = req_array(root, "previousStates", ctx)?;
-        let next_after_version = match root.get("historyPage") {
-            Some(hp_val) if !hp_val.is_null() => {
-                let hp = req_obj(hp_val, "principal_policy_page.historyPage")?;
-                let after = req_u64(hp, "afterVersion", "historyPage")?;
-                if after != expected_after {
-                    return Err(SyncError::Protocol(format!(
-                        "historyPage.afterVersion {after} != requested {expected_after}"
-                    )));
-                }
-                opt_u64(hp, "nextAfterVersion", "historyPage")?
-            }
-            _ => None,
-        };
+        let hp_val = root
+            .get("historyPage")
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| SyncError::protocol("principal_policy_page missing historyPage"))?;
+        let hp = req_obj(hp_val, "principal_policy_page.historyPage")?;
+        let after = req_u64(hp, "afterVersion", "historyPage")?;
+        if after != expected_after {
+            return Err(SyncError::Protocol(format!(
+                "historyPage.afterVersion {after} != requested {expected_after}"
+            )));
+        }
+        let next_after_version = opt_u64(hp, "nextAfterVersion", "historyPage")?;
         let current_payload = root
             .get("currentPayload")
             .filter(|v| v.is_object())
@@ -82,12 +81,6 @@ impl<'a> PolicyPageWire<'a> {
             current_payload,
             current_member_envelopes,
         })
-    }
-
-    /// Whether the wire response carried a non-null `historyPage` cursor block.
-    #[must_use]
-    pub(in crate::admin) fn has_history_page(self) -> bool {
-        !self.0.get("historyPage").is_none_or(Value::is_null)
     }
 
     /// Wraps an unverified HTTP JSON body for principal policy page parsing.

@@ -47,15 +47,15 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
     expect(web.supportsNativeDirectIo).toBe(false);
     expect(web.warnings).toEqual([]);
 
-    const capacitorWarn = client.evaluateCapabilities({
+    const capacitorOk = client.evaluateCapabilities({
       capabilities: {
         targetPlatform: TargetPlatform.CAPACITOR,
-        keyMaterialStorage: KeyMaterialStorage.NON_EXTRACTABLE_CRYPTO_KEY,
+        keyMaterialStorage: KeyMaterialStorage.NATIVE_KEYCHAIN,
         reuseDatabaseWorker: true,
       },
     });
-    expect(capacitorWarn.valid).toBe(true);
-    expect(capacitorWarn.warnings).toHaveLength(1);
+    expect(capacitorOk.valid).toBe(true);
+    expect(capacitorOk.warnings).toEqual([]);
 
     const native = client.evaluateCapabilities({
       capabilities: {

@@ -2,8 +2,8 @@
 //!
 //! Mirrors the capability contracts in `packages/app/src/host/AppHostConfig.ts`
 //! so target selection (WebCrypto vs native Rust bulk AEAD, OPFS SQLite worker
-//! vs native SQLite3MultipleCiphers, WebView raw-bytes wrapping key storage)
-//! lives in one pure Rust policy module.
+//! vs native SQLite3MultipleCiphers, browser CryptoKey vs native keychain
+//! wrapping key storage) lives in one pure Rust policy module.
 
 use crate::ports::BulkCryptoBackend;
 
@@ -38,8 +38,6 @@ pub enum StorageBackend {
 pub enum KeyMaterialStorage {
     /// Browser `IndexedDB` non-extractable `CryptoKey`.
     NonExtractableCryptoKey,
-    /// Raw key bytes (required for `WKWebView` shells lacking `CryptoKey` clone).
-    RawBytes,
     /// Native OS Keychain / Credential Manager.
     NativeKeychain,
 }
@@ -122,8 +120,10 @@ pub fn evaluate_capabilities(capabilities: &HostCapabilities) -> CapabilityEvalu
 
     let default_key_material = match capabilities.target_platform {
         TargetPlatform::Web => KeyMaterialStorage::NonExtractableCryptoKey,
-        TargetPlatform::Capacitor | TargetPlatform::Electrobun => KeyMaterialStorage::RawBytes,
-        TargetPlatform::Cli | TargetPlatform::Native => KeyMaterialStorage::NativeKeychain,
+        TargetPlatform::Capacitor
+        | TargetPlatform::Electrobun
+        | TargetPlatform::Cli
+        | TargetPlatform::Native => KeyMaterialStorage::NativeKeychain,
     };
     let resolved_key_material = capabilities
         .key_material_storage
@@ -160,16 +160,6 @@ pub fn evaluate_capabilities(capabilities: &HostCapabilities) -> CapabilityEvalu
     {
         valid = false;
         warnings.push("web target cannot use native keychain wrapping storage".to_owned());
-    }
-
-    if matches!(
-        capabilities.target_platform,
-        TargetPlatform::Capacitor | TargetPlatform::Electrobun
-    ) && resolved_key_material == KeyMaterialStorage::NonExtractableCryptoKey
-    {
-        warnings.push(
-            "webview target requested non-extractable CryptoKey wrapping storage; raw-bytes is required for WKWebView structured-clone compatibility".to_owned(),
-        );
     }
 
     if matches!(

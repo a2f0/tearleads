@@ -110,9 +110,19 @@ impl StatefulPersonalOrgHttp {
         principal_id: &str,
         list: &[StoredPolicy],
     ) -> Value {
+        Self::policy_page_after(principal_type, principal_id, list, 0)
+    }
+
+    pub(crate) fn policy_page_after(
+        principal_type: &str,
+        principal_id: &str,
+        list: &[StoredPolicy],
+        after_version: u64,
+    ) -> Value {
         let latest = list.last().unwrap();
         let prev_entries: Vec<Value> = list[..list.len() - 1]
             .iter()
+            .filter(|(st, _, _, _, _)| st["version"].as_u64().unwrap_or(0) > after_version)
             .map(|(st, proj, grants, _, _)| {
                 json!({ "state": st, "projection": proj, "grants": grants })
             })
@@ -132,6 +142,10 @@ impl StatefulPersonalOrgHttp {
                 "envelopes": latest.4,
             },
             "previousStates": prev_entries,
+            "historyPage": {
+                "afterVersion": after_version,
+                "nextAfterVersion": null,
+            },
         })
     }
 
@@ -300,24 +314,44 @@ impl HttpPort for StatefulPersonalOrgHttp {
             self.auth_fetches += 1;
             return self.chain.send(request);
         }
-        let base = path.split('?').next().unwrap_or(path);
+        let (base, query) = path.split_once('?').unwrap_or((path, ""));
+        let after_version = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("afterVersion="))
+            .and_then(|raw| raw.parse::<u64>().ok())
+            .unwrap_or(0);
         if request.method == HttpMethod::Get {
             if base == format!("/principals/organization/{ORG_ID}/policy") {
                 return Ok(json_resp(
                     200,
-                    &Self::policy_page("organization", ORG_ID, &self.org_entries),
+                    &Self::policy_page_after(
+                        "organization",
+                        ORG_ID,
+                        &self.org_entries,
+                        after_version,
+                    ),
                 ));
             }
             if base == format!("/principals/group/{ADMIN_GRP}/policy") {
                 return Ok(json_resp(
                     200,
-                    &Self::policy_page("group", ADMIN_GRP, &self.admins_entries),
+                    &Self::policy_page_after(
+                        "group",
+                        ADMIN_GRP,
+                        &self.admins_entries,
+                        after_version,
+                    ),
                 ));
             }
             if base == format!("/principals/group/{MEMBER_GRP}/policy") {
                 return Ok(json_resp(
                     200,
-                    &Self::policy_page("group", MEMBER_GRP, &self.members_entries),
+                    &Self::policy_page_after(
+                        "group",
+                        MEMBER_GRP,
+                        &self.members_entries,
+                        after_version,
+                    ),
                 ));
             }
         }

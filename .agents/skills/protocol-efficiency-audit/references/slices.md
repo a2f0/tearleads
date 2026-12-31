@@ -35,7 +35,6 @@ SDK `principal_policy_bundles` (current head flag and retained bundles),
 `principal_policy_checkpoints` (owner and pin, #2697),
 `principal_history_prefixes`, `principal_history_entries`,
 `principal_history_nodes` (stored nodes and liveness rows, #2697),
-`principal_key_envelope_archive`,
 `principal_history_stages` (with scope and recency columns, #2539; stages
 and prefixes own their proof roots), `principal_mutation_journal`,
 `principal_grant_retirements`.

@@ -302,11 +302,13 @@ fn run_provenance_export<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                     store.db_mut(),
                     client,
                     &crypto,
-                    &cred.derived,
-                    &auth.session.user_id,
-                    "",
-                    own_peer_id,
-                    &now_iso,
+                    crate::online_sync_keys::BootstrapSessionParams {
+                        derived: &cred.derived,
+                        own_user_id: &auth.session.user_id,
+                        organization_id: "",
+                        own_peer_id,
+                        now_iso: &now_iso,
+                    },
                 )
             })?;
             let selected = tracer.span("read memberships", || {
@@ -319,9 +321,9 @@ fn run_provenance_export<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                         &mut session,
                         store.db_mut(),
                         client,
-                        &membership.organization_id,
-                        "organization",
-                        &membership.organization_id,
+                        crate::online_sync_orgs::PrincipalSyncTarget::organization(
+                            &membership.organization_id,
+                        ),
                         &now_iso,
                         None,
                     )?;

@@ -23,18 +23,20 @@ use crate::cmd_seed_additions::{
 use crate::cmd_seed_delegated_grants::{OwnerDelegatedContext, maybe_apply_delegated_admin_grants};
 use crate::cmd_seed_report::{SeedRunSummary, report_seed_summary};
 use crate::cmd_seed_roster::{
-    invoke_seed_online_engine, prepare_roster_state, with_seed_admin_client,
+    PrepareRosterParams, SeedOnlineEngineClients, SeedOnlineEngineRun, invoke_seed_online_engine,
+    prepare_roster_state,
 };
-use crate::cmd_seed_v9::{SeedV9Params, apply_online_v9_enhancements};
+use crate::cmd_seed_v9::{SeedV9Params, V9EnhancementClients, apply_online_v9_enhancements};
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, open_sync_account_store, resolve_api_origin, resolve_credential,
 };
 use crate::online_sync_orgs::sync_principal_and_unwrap;
+use crate::online_sync_policy::with_seed_admin_client;
 use crate::recovery::{refresh_stale_seed_state, retry_on_stale_seed_state};
 use crate::seed_assets::FsSeedAssetSource;
 use crate::seed_registrar::with_factory_session;
-use crate::sync_transfer::resolve_personal_account;
+use crate::sync_transfer::{ResolvePersonalAccountParams, resolve_personal_account};
 use crate::trace::{Tracer, TracingHttpPort};
 
 /// `tearleads seed [--roster] [--accept-terms] [--dataset-dir <dir>]`.
@@ -98,11 +100,13 @@ pub(crate) fn run_seed<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 &mut store,
                 client,
                 rng,
-                auth,
-                &cred.derived,
-                requested_org,
-                "seed",
-                &now_iso,
+                ResolvePersonalAccountParams::new(
+                    auth,
+                    &cred.derived,
+                    requested_org,
+                    "seed",
+                    &now_iso,
+                ),
                 tracer,
             )?;
             let params = SeedSessionParams {
@@ -180,15 +184,18 @@ fn run_seed_session_steps<F: HttpPortFactory, I: CliIo>(
             rt.params.now_iso,
         )?;
     }
+    let mut v9_clients = V9EnhancementClients {
+        store: rt.store,
+        client: rt.client,
+        rng: rt.rng,
+        account: rt.account,
+        asset_source,
+    };
     let v9 = apply_online_v9_enhancements(
-        rt.store,
-        rt.client,
-        rt.rng,
-        rt.account,
+        &mut v9_clients,
         &online.report,
         rt.http_factory,
         &rt.params.as_v9(),
-        asset_source,
         rt.tracer,
         rt.io,
     )?;
@@ -307,9 +314,11 @@ fn run_online_seed_attempt<F: HttpPortFactory, I: CliIo>(
                 rt.client,
                 admin_client,
                 rt.account,
-                params.derived,
-                params.api_origin,
-                params.now_iso,
+                PrepareRosterParams {
+                    derived: params.derived,
+                    api_origin: params.api_origin,
+                    now_iso: params.now_iso,
+                },
                 rt.tracer,
             )
         })
@@ -337,19 +346,22 @@ fn run_online_seed_attempt<F: HttpPortFactory, I: CliIo>(
         owner_self,
     );
     let seed_res = invoke_seed_online_engine(
-        rt.store,
-        rt.client,
-        admin_client,
-        NativeClock,
-        rt.rng,
-        asset_source,
+        &mut SeedOnlineEngineClients {
+            store: rt.store,
+            client: rt.client,
+            admin_client,
+            rng: rt.rng,
+            asset_source,
+        },
         &mut held_citations,
         online_input,
-        prepared_roster.as_ref(),
-        rt.account,
-        params,
-        rt.http_factory,
-        rt.tracer,
+        &SeedOnlineEngineRun {
+            prepared_roster: prepared_roster.as_ref(),
+            account: rt.account,
+            params,
+            http_factory: rt.http_factory,
+            tracer: rt.tracer,
+        },
         rt.io,
     );
     drop(trust_scope);

@@ -22,6 +22,47 @@ use crate::online_sync_refusals::{
 
 const CONTAINER_PROJECTION_BATCH_SIZE: usize = 24;
 
+/// Borrowed storage, HTTP client, bulk crypto, and RNG ports for [`CliSyncSession`] lanes.
+pub(crate) struct CliSyncPorts<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> {
+    pub(crate) storage: &'a mut S,
+    pub(crate) client: &'a mut SyncHttpClient<'c, H, K>,
+    pub(crate) crypto: &'a C,
+    pub(crate) rng: &'a mut R,
+}
+
+impl<
+    'a,
+    'c,
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+> CliSyncPorts<'a, 'c, S, H, K, C, R>
+{
+    pub(crate) fn new(
+        storage: &'a mut S,
+        client: &'a mut SyncHttpClient<'c, H, K>,
+        crypto: &'a C,
+        rng: &'a mut R,
+    ) -> Self {
+        Self {
+            storage,
+            client,
+            crypto,
+            rng,
+        }
+    }
+}
+
 /// Attachment handling depth for [`CliSyncSession::sync_documents_batch`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum BatchAttachmentMode {
@@ -69,13 +110,9 @@ impl CliSyncSession {
     /// Verifies container projections, unwraps container KEKs, and pulls
     /// container metadata documents (`display_name`, `icon`) via the shared
     /// [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`] step machine.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_containers_and_metadata<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
         containers: &[ContainerRecord],
         now_iso: &str,
         deadline: Option<Instant>,
@@ -88,7 +125,7 @@ impl CliSyncSession {
         R: RngPort + ?Sized,
     {
         let out = self.sync_containers_and_metadata_with_refusals(
-            storage, client, crypto, rng, containers, now_iso, deadline, false,
+            ports, containers, now_iso, deadline, false,
         )?;
         Ok((out.projections, out.metadata_ready))
     }
@@ -96,13 +133,9 @@ impl CliSyncSession {
     /// Variant of [`Self::sync_containers_and_metadata`] that can skip folders
     /// failing cryptographic/integrity verification when `continue_on_refusal`
     /// is set, recording each refusal while continuing to verify the rest.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_containers_and_metadata_with_refusals<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
         containers: &[ContainerRecord],
         now_iso: &str,
         deadline: Option<Instant>,
@@ -120,10 +153,7 @@ impl CliSyncSession {
             for (idx, ctr) in chunk.iter().enumerate() {
                 check_deadline(deadline, "syncing container metadata")?;
                 match self.sync_one_container_in_chunk(
-                    storage,
-                    client,
-                    crypto,
-                    rng,
+                    ports,
                     chunk,
                     idx,
                     ctr,
@@ -151,13 +181,9 @@ impl CliSyncSession {
         Ok(out)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn sync_one_container_in_chunk<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
         chunk: &[ContainerRecord],
         idx: usize,
         ctr: &ContainerRecord,
@@ -173,7 +199,13 @@ impl CliSyncSession {
     {
         let Some(mut meta_doc_id) = ctr.metadata_document_id.clone().filter(|s| !s.is_empty())
         else {
-            let proj = self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
+            let proj = self.verify_container_fallback(
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                &ctr.id,
+                now_iso,
+            )?;
             return Ok((proj, false));
         };
         let mut is_name_read = false;
@@ -181,20 +213,20 @@ impl CliSyncSession {
         // two if the signed head names another metadata document than the listing did.
         for _ in 0..3 {
             let extra_pairs = self.names_to_prefetch(chunk, idx, &meta_doc_id);
-            match self.sync_doc_with_optional_isolation(
-                storage,
-                client,
-                crypto,
-                rng,
+            let target = tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
                 CONTAINER_METADATA_APP_KIND,
                 &ctr.id,
                 &meta_doc_id,
+                now_iso,
+            );
+            match self.sync_doc_with_optional_isolation(
+                ports,
+                target,
                 DocumentSyncPrefetchOptions {
                     extra_prefetch_doc_ids: Vec::new(),
                     extra_prefetch_meta_containers: extra_pairs,
                     pull_only: true,
                 },
-                now_iso,
                 continue_on_refusal,
             ) {
                 Ok(DocumentSyncPassOutcome::Synced) => {}
@@ -208,13 +240,18 @@ impl CliSyncSession {
                     ),
                 ) => break,
                 Err(SyncError::MetadataDocumentMissing { .. }) => {
-                    let proj =
-                        self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?;
+                    let proj = self.verify_container_fallback(
+                        ports.storage,
+                        ports.client,
+                        ports.crypto,
+                        &ctr.id,
+                        now_iso,
+                    )?;
                     return Ok((proj, false));
                 }
                 Err(err) => return Err(map_container_projection_err(&ctr.id, err)),
             }
-            let held = get_container(storage, &ctr.id).map_err(SyncError::from)?;
+            let held = get_container(ports.storage, &ctr.id).map_err(SyncError::from)?;
             let signed_id = held
                 .and_then(|c| c.metadata_document_id)
                 .unwrap_or_default();
@@ -226,10 +263,16 @@ impl CliSyncSession {
         }
         let cached = self
             .executor
-            .cached_container_projection(storage, &ctr.id)?;
+            .cached_container_projection(ports.storage, &ctr.id)?;
         let proj = match cached.cloned() {
             Some(cached) => cached,
-            None => self.verify_container_fallback(storage, client, crypto, &ctr.id, now_iso)?,
+            None => self.verify_container_fallback(
+                ports.storage,
+                ports.client,
+                ports.crypto,
+                &ctr.id,
+                now_iso,
+            )?,
         };
         Ok((proj, is_name_read))
     }
@@ -329,13 +372,9 @@ impl CliSyncSession {
     }
 
     /// Pulls one document in read-only mode (no push of queued local edits).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn pull_single_document<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
         local_id: &str,
         document_id: &str,
         now_iso: &str,
@@ -347,16 +386,16 @@ impl CliSyncSession {
         C: BulkCryptoPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        if get_document_purge_checkpoint(storage, document_id)?.is_some() {
+        if get_document_purge_checkpoint(ports.storage, document_id)?.is_some() {
             return Ok(DocumentSyncPassOutcome::TerminallyPurged);
         }
         self.executor
             .sync_document_with_prefetch(
                 &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
-                    storage,
-                    client,
-                    crypto,
-                    rng,
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    ports.rng,
                     &mut self.held_citations,
                 ),
                 tearleads_engine::sync::coordinator::DocumentSyncTarget::new(
@@ -375,13 +414,9 @@ impl CliSyncSession {
 
     /// Syncs one document (pushing queued local edits and pulling remote updates)
     /// via [`tearleads_engine::sync::executor::DefaultSyncLaneExecutor`].
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_single_document<S, H, K, C, R>(
         &mut self,
-        storage: &mut S,
-        client: &mut SyncHttpClient<'_, H, K>,
-        crypto: &C,
-        rng: &mut R,
+        ports: &mut CliSyncPorts<'_, '_, S, H, K, C, R>,
         local_id: &str,
         document_id: &str,
         now_iso: &str,
@@ -396,10 +431,10 @@ impl CliSyncSession {
         self.executor
             .sync_document_with_prefetch(
                 &mut tearleads_engine::sync::coordinator::SyncLanePorts::new(
-                    storage,
-                    client,
-                    crypto,
-                    rng,
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    ports.rng,
                     &mut self.held_citations,
                 ),
                 tearleads_engine::sync::coordinator::DocumentSyncTarget::new(

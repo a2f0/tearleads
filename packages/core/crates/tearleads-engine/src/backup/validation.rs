@@ -12,15 +12,16 @@ use tearleads_core::canonical::StringSet;
 use super::device_tables::is_device_local_table_name;
 
 /// Validates all backup `CREATE TABLE` / `CREATE [UNIQUE] INDEX` DDL statements,
-/// checks case-insensitive name uniqueness, and verifies any included
-/// `local_schema_migrations` ledger is compatible with this build.
+/// checks case-insensitive name uniqueness, and verifies the
+/// `local_schema_migrations` ledger is present whenever user tables exist and is
+/// compatible with this build.
 ///
 /// It does not look at device-local tables. A restore ignores them, so an old or
 /// damaged one refuses nothing.
 ///
 /// # Errors
 /// Returns [`BackupError::Invalid`] if any DDL statement, duplicate name, or
-/// migration ledger is invalid or ahead/diverged.
+/// migration ledger is invalid, missing for user tables, or ahead/diverged.
 pub fn validate_backup_schema(
     tables: &[BackupTable],
     indexes: &[BackupIndex],
@@ -60,42 +61,49 @@ pub fn validate_backup_schema(
 }
 
 fn validate_backup_migration_ledger(tables: &[BackupTable]) -> Result<(), BackupError> {
-    let Some(ledger_table) = tables
+    let has_user_tables = tables.iter().any(|t| {
+        !is_device_local_table_name(&t.name)
+            && !t.name.eq_ignore_ascii_case(LOCAL_SCHEMA_MIGRATIONS_TABLE)
+    });
+    let mut steps = Vec::new();
+    if let Some(ledger_table) = tables
         .iter()
         .find(|t| t.name.eq_ignore_ascii_case(LOCAL_SCHEMA_MIGRATIONS_TABLE))
-    else {
-        return Ok(());
-    };
-    let mut steps = Vec::with_capacity(ledger_table.rows.len());
-    for row in &ledger_table.rows {
-        let version = match row.get("version") {
-            Some(BackupSqlValue::Number(n))
-                if n.is_finite() && n.fract() == 0.0 && *n >= 1.0 && *n <= f64::from(u32::MAX) =>
-            {
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        steps.reserve(ledger_table.rows.len());
+        for row in &ledger_table.rows {
+            let version = match row.get("version") {
+                Some(BackupSqlValue::Number(n))
+                    if n.is_finite()
+                        && n.fract() == 0.0
+                        && *n >= 1.0
+                        && *n <= f64::from(u32::MAX) =>
                 {
-                    *n as u32
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    {
+                        *n as u32
+                    }
                 }
-            }
-            _ => {
-                return Err(BackupError::Invalid(
-                    "Backup schema ledger contains an invalid version.".to_owned(),
-                ));
-            }
-        };
-        let name = match row.get("name") {
-            Some(BackupSqlValue::String(s)) if !s.is_empty() => s.clone(),
-            _ => {
-                return Err(BackupError::Invalid(
-                    "Backup schema ledger contains an invalid step name.".to_owned(),
-                ));
-            }
-        };
-        steps.push(LocalSchemaStep { version, name });
+                _ => {
+                    return Err(BackupError::Invalid(
+                        "Backup schema ledger contains an invalid version.".to_owned(),
+                    ));
+                }
+            };
+            let name = match row.get("name") {
+                Some(BackupSqlValue::String(s)) if !s.is_empty() => s.clone(),
+                _ => {
+                    return Err(BackupError::Invalid(
+                        "Backup schema ledger contains an invalid step name.".to_owned(),
+                    ));
+                }
+            };
+            steps.push(LocalSchemaStep { version, name });
+        }
+        tearleads_core::canonical::sort_stable_by_key(&mut steps, |s| s.version);
     }
-    tearleads_core::canonical::sort_stable_by_key(&mut steps, |s| s.version);
     let canonical = canonical_local_schema_steps();
-    // `classify_local_schema` expects the post-baseline migrations (`v2..=v25`)
+    // `classify_local_schema` expects the post-baseline migrations (`v2..=latest`)
     // as `declared` because it prepends the v1 `baseline` entry internally.
     let declared_pairs: Vec<(f64, &str)> = canonical
         .iter()
@@ -106,9 +114,6 @@ fn validate_backup_migration_ledger(tables: &[BackupTable]) -> Result<(), Backup
         .iter()
         .map(|s| (f64::from(s.version), s.name.as_str()))
         .collect();
-    let has_user_tables = tables
-        .iter()
-        .any(|t| !t.name.eq_ignore_ascii_case(LOCAL_SCHEMA_MIGRATIONS_TABLE));
     let state = classify_local_schema(Some(&step_pairs), has_user_tables, &declared_pairs);
     if let Some(msg) = local_schema_state_error(&state) {
         return Err(BackupError::Invalid(msg));

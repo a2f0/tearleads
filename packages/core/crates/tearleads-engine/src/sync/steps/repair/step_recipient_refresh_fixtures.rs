@@ -79,6 +79,24 @@ pub(in crate::sync) fn group_of(org: &mut Organization, id: &str) -> GroupPrinci
     group_policy_ref(&summary)
 }
 
+fn paginated_policy_response(policy: &Value, request: &HttpRequest) -> HttpResponse {
+    let query = request.url.split_once('?').map_or("", |(_, q)| q);
+    let after = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("afterVersion="))
+        .and_then(|raw| raw.parse::<u64>().ok())
+        .unwrap_or(0);
+    let mut body = policy.clone();
+    if let Some(prev) = body.get_mut("previousStates").and_then(Value::as_array_mut) {
+        prev.retain(|entry| entry["state"]["version"].as_u64().unwrap_or(0) > after);
+    }
+    body["historyPage"] = serde_json::json!({
+        "afterVersion": after,
+        "nextAfterVersion": null,
+    });
+    json_resp(200, &body)
+}
+
 /// The server's answer if `request` asks for a group or the organization.
 pub(in crate::sync) fn policy_answer(
     policies: &StringMap<Value>,
@@ -87,7 +105,10 @@ pub(in crate::sync) fn policy_answer(
     let (_, path) = request.url.split_once("/principals/")?;
     let (principal, _) = path.split_once("/policy")?;
     let (_, id) = principal.split_once('/')?;
-    Some(json_resp(200, policies.get(id).unwrap()))
+    Some(paginated_policy_response(
+        policies.get(id).unwrap(),
+        request,
+    ))
 }
 
 /// Alice's organization with a group that Bob and Carol are in.
@@ -213,7 +234,7 @@ impl Team {
     /// The page reads the history of the group, which the lane does not hear of.
     pub(in crate::sync) fn read_history_on_the_page(&mut self) {
         let answer = self.served[AFTER].get(TEAM).unwrap().clone();
-        let summary = self.read_page("group", TEAM, |_| json_resp(200, &answer));
+        let summary = self.read_page("group", TEAM, |req| paginated_policy_response(&answer, req));
         assert_eq!(
             summary.unwrap().head.state_hash,
             self.states[AFTER].state_hash
@@ -228,9 +249,9 @@ impl Team {
     ) -> (usize, Result<(), SyncError>) {
         let directories = self.directories.clone();
         let mut asked = 0;
-        let read = self.read_page("organization", ORG, |_| {
+        let read = self.read_page("organization", ORG, |req| {
             asked += 1;
-            json_resp(200, &directories[states[asked - 1]])
+            paginated_policy_response(&directories[states[asked - 1]], req)
         });
         (asked, read.map(drop))
     }

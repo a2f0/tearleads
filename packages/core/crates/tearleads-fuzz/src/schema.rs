@@ -46,7 +46,8 @@ pub(crate) fn check_parse_and_restorable_local_schema_ledger(raw: &[(i64, String
     if parsed.is_none() {
         assert!(matches!(res, Err(SchemaError::Refused(_))));
     } else if let Some(steps) = parsed {
-        let is_valid_prefix = steps.len() <= canonical.len()
+        let is_valid_prefix = !steps.is_empty()
+            && steps.len() <= canonical.len()
             && steps
                 .iter()
                 .enumerate()

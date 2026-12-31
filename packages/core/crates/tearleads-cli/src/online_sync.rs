@@ -20,11 +20,12 @@ use tearleads_host::account_store::NativeAccountStore;
 use crate::error::CliError;
 use crate::io_ctx::DerivedIdentity;
 use crate::online_sync_containers::crawl_target_container_tree_with_refusals;
-use crate::online_sync_keys::{CliSyncSession, DOCUMENTS_APP_KIND};
-use crate::online_sync_lanes::{BatchAttachmentMode, DocumentBatchSyncOptions};
+use crate::online_sync_doc_lanes::{CliStorePorts, DocumentBatchRun};
+use crate::online_sync_keys::{BootstrapSessionParams, CliSyncSession, DOCUMENTS_APP_KIND};
+use crate::online_sync_lanes::{BatchAttachmentMode, CliSyncPorts, DocumentBatchSyncOptions};
 use crate::online_sync_orgs::{
-    OrganizationMembership, fetch_organization_memberships, select_target_organizations,
-    sync_principal_and_unwrap_with_refusals,
+    OrganizationMembership, PrincipalSyncTarget, fetch_organization_memberships,
+    select_target_organizations, sync_principal_and_unwrap_with_refusals,
 };
 use crate::online_sync_refusals::{
     RefusedItemKind, RefusedSyncItem, cli_err_is_item_refusal, is_item_verification_refusal,
@@ -208,20 +209,21 @@ where
         .map(|(doc_id, local_id)| (local_id, doc_id))
         .collect();
     let doc_out = tracer.span("sync documents", || {
-        bootstrap.session.sync_documents_batch_with_refusals(
-            store,
-            client,
-            &crypto,
-            rng,
-            &targets,
-            DocumentBatchSyncOptions {
+        let mut ports = CliStorePorts::new(store, client, &crypto, rng);
+        let run = DocumentBatchRun {
+            options: DocumentBatchSyncOptions {
                 attachments,
                 ignore_missing: false,
                 pull_only: true,
             },
-            params.now_iso,
+            now_iso: params.now_iso,
             deadline,
             tracer,
+        };
+        bootstrap.session.sync_documents_batch_with_refusals(
+            &mut ports,
+            &targets,
+            &run,
             continue_on_refusal,
         )
     })?;
@@ -288,11 +290,13 @@ where
             store.db_mut(),
             client,
             &crypto,
-            input.params.derived,
-            input.params.user_id,
-            "",
-            input.own_peer_id,
-            input.params.now_iso,
+            BootstrapSessionParams {
+                derived: input.params.derived,
+                own_user_id: input.params.user_id,
+                organization_id: "",
+                own_peer_id: input.own_peer_id,
+                now_iso: input.params.now_iso,
+            },
         )
     })?;
     tracer.span("sync principal policies", || {
@@ -302,9 +306,7 @@ where
                 &mut session,
                 store.db_mut(),
                 client,
-                &membership.organization_id,
-                "organization",
-                &membership.organization_id,
+                PrincipalSyncTarget::organization(&membership.organization_id),
                 input.params.now_iso,
                 input.continue_on_refusal.then_some(&mut refused_items),
             );
@@ -345,11 +347,9 @@ where
     })?;
     check_deadline(input.deadline, "syncing container metadata")?;
     let container_out = tracer.span("sync container metadata", || {
+        let mut ports = CliSyncPorts::new(store.db_mut(), client, &crypto, rng);
         session.sync_containers_and_metadata_with_refusals(
-            store.db_mut(),
-            client,
-            &crypto,
-            rng,
+            &mut ports,
             &target_containers,
             input.params.now_iso,
             input.deadline,

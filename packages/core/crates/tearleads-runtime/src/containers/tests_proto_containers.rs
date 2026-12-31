@@ -74,7 +74,8 @@ pub(crate) fn ensure_trash(h: &mut ProtoHarness, parent: &str, org: &str) -> Tes
     let mut req = EnsureSystemContainerRequest::default();
     req.parent_id = parent.to_owned();
     req.organization_id = org.to_owned();
-    req.system_slot = "trash".to_owned();
+    req.system_slot =
+        tearleads_engine::seed::deterministic::derive_organization_trash_system_slot(org);
     req.name = "Trash".to_owned();
     req.defer_remote_sync = true;
     req.runtime_peer_seed = "seed-ctr".to_owned();
