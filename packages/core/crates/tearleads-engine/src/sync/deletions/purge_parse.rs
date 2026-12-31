@@ -13,7 +13,7 @@ use crate::sync::deletions::purge_standing::contradiction;
 use crate::sync::deletions::purge_wire::{
     CanonicalContainerHead, parse_manifest_identity, parse_wire_container_path,
 };
-use crate::sync::documents::document_link_set_bundle::parse_doc_link_state;
+use crate::sync::documents::document_link_set_parse::parse_doc_link_state;
 use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::ids::{ContainerId, OrganizationId};
 use crate::sync::mutations::author::derive_container_manifest_from_state;

@@ -15,6 +15,8 @@ pub(in crate::sync) mod document_link_set_blobs;
 pub(in crate::sync) mod document_link_set_bundle;
 pub(in crate::sync) mod document_link_set_helpers;
 pub(in crate::sync) mod document_link_set_load;
+pub(in crate::sync) mod document_link_set_parse;
+pub(in crate::sync) mod document_link_set_wire;
 /// Durable Loro crash-window tracking and single-update fault isolation.
 pub mod document_loro_isolation;
 #[cfg(test)]

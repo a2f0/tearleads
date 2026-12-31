@@ -4,19 +4,25 @@
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::get_container;
-use tearleads_core::canonical::{StringSet, compare_canonical_strings};
+use tearleads_core::canonical::compare_canonical_strings;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::refuted_roles::{
     ensure_destination_role_unchanged, fetch_and_verify_destination,
 };
-use crate::sync::documents::document_link_set::{DocumentLinkSetOp, DocumentLinkSetOutcome};
-use crate::sync::documents::document_link_set_authority::Evidence;
-use crate::sync::documents::document_link_set_bundle::ParsedDocLinkState;
-use crate::sync::documents::document_link_set_helpers::persist_link_set_local_ack;
-use crate::sync::documents::document_stale_heal_support::{
-    VerifiedDocWrapTarget, req_field, resolve_verified_wrap_targets,
+use crate::sync::documents::document_link_set::{
+    DocumentLinkSetOp, DocumentLinkSetOutcome, submit::SignedLinkSetEvent,
+    submit::UpdatedDocProjectionInput,
 };
+use crate::sync::documents::document_link_set_authority::Evidence;
+use crate::sync::documents::document_link_set_bundle::BuiltLinkSetBundle;
+use crate::sync::documents::document_link_set_helpers::persist_link_set_local_ack;
+use crate::sync::documents::document_link_set_parse::{
+    ParsedDocLinkState, doc_authorizing_paths, doc_public_paths,
+};
+use crate::sync::documents::document_link_set_wire::build_updated_doc_projection_raw;
+use crate::sync::documents::document_stale_heal_parse::VerifiedDocWrapTarget;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
@@ -26,8 +32,143 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 };
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::steps::repair::step_repair::RepairDocumentAncestorsStep;
-use crate::sync::transport::manifest_epoch::ManifestEpoch;
 use crate::sync::trust::recipient_checkpoints::Recipient;
+
+/// Borrowed slice of verified folder projections (zero-cost `#[repr(transparent)]`
+/// view avoiding `dyn Iterator` vtables across link-set authority checks).
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::sync) struct VerifiedFolderSlice<'a>(&'a [Value]);
+
+impl<'a> VerifiedFolderSlice<'a> {
+    /// Returns the `[authorizingContainerPaths, linkedContainerPublicPaths]` slices
+    /// of a verified document head.
+    #[inline]
+    pub(in crate::sync) fn linked_of(head: VerifiedDocumentHeadRef<'a>) -> [Self; 2] {
+        let raw = head.as_projection();
+        [
+            Self(doc_authorizing_paths(raw)),
+            Self(doc_public_paths(raw)),
+        ]
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) fn iter(
+        self,
+    ) -> impl Iterator<Item = VerifiedFolderPathRef<'a>> {
+        self.0.iter().map(VerifiedFolderPathRef)
+    }
+
+    #[cfg(test)]
+    pub(in crate::sync) const fn from_verified_for_test(v: &'a [Value]) -> Self {
+        Self(v)
+    }
+}
+
+/// Borrowed reference to a verified folder projection along a document's
+/// authorizing/linked paths or a verified link-set target container.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::sync) struct VerifiedFolderPathRef<'a>(&'a Value);
+
+impl<'a> VerifiedFolderPathRef<'a> {
+    #[inline]
+    pub(in crate::sync::documents) const fn as_raw(self) -> &'a Value {
+        self.0
+    }
+}
+
+/// Owned document writer projection verified by [`load_current_document`] or
+/// derived from verified projections via [`Self::build_primed`].
+#[repr(transparent)]
+pub(in crate::sync) struct VerifiedLinkSetDocument(Value);
+
+impl VerifiedLinkSetDocument {
+    #[inline]
+    pub(in crate::sync) const fn as_raw(&self) -> &Value {
+        &self.0
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) fn into_value(self) -> Value {
+        self.0
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) fn authorizing_slice(&self) -> VerifiedFolderSlice<'_> {
+        VerifiedFolderSlice(doc_authorizing_paths(&self.0))
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) fn build_primed(
+        spec: &UpdatedDocProjectionInput<'_>,
+        prev: &Self,
+        target: &VerifiedLinkSetContainer,
+        signed: &SignedLinkSetEvent,
+        bundle: &BuiltLinkSetBundle,
+    ) -> Self {
+        Self(build_updated_doc_projection_raw(
+            spec,
+            &prev.0,
+            &target.0,
+            &signed.next_manifest_bundle,
+            &bundle.request_bundle,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(in crate::sync::documents) const fn from_verified_for_test(v: Value) -> Self {
+        Self(v)
+    }
+}
+
+/// Owned container writer projection verified by [`load_target_container_projection`]
+/// or renewed from one via [`Self::renew_for_moved_note`].
+#[repr(transparent)]
+pub(in crate::sync::documents) struct VerifiedLinkSetContainer(Value);
+
+impl VerifiedLinkSetContainer {
+    #[inline]
+    pub(in crate::sync::documents) const fn as_raw(&self) -> &Value {
+        &self.0
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) const fn as_folder_path(&self) -> VerifiedFolderPathRef<'_> {
+        VerifiedFolderPathRef(&self.0)
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) const fn as_folder_slice(&self) -> VerifiedFolderSlice<'_> {
+        VerifiedFolderSlice(std::slice::from_ref(&self.0))
+    }
+
+    #[inline]
+    pub(in crate::sync::documents) fn renew_for_moved_note<S, H, K, C, R>(
+        self,
+        ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<Self, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        Ok(Self(ports.folder_for_moved_note(
+            document_id,
+            self.0,
+            now_iso,
+        )?))
+    }
+
+    #[cfg(test)]
+    pub(in crate::sync::documents) const fn from_verified_for_test(v: Value) -> Self {
+        Self(v)
+    }
+}
 
 pub(in crate::sync) fn read_link_target_role<S: StoragePort + ?Sized>(
     storage: &mut S,
@@ -50,9 +191,9 @@ pub(in crate::sync) fn read_link_target_role<S: StoragePort + ?Sized>(
 /// Returns [`SyncError::RecipientBehind`] with that folder.
 pub(in crate::sync) fn assert_folders_not_overtaken<S: StoragePort + ?Sized>(
     storage: &mut S,
-    document: &Value,
+    document: &VerifiedLinkSetDocument,
 ) -> Result<(), SyncError> {
-    for folder in linked_folder_paths(document) {
+    for folder in linked_folder_paths(document.as_raw()) {
         if let Some(id) = overtaken_level(storage, folder)? {
             return Err(SyncError::RecipientBehind(Recipient::Folder(id)));
         }
@@ -106,71 +247,12 @@ impl<'a> LinkSetAttempts<'a> {
     }
 }
 
-pub(in crate::sync) fn container_path_refs(projection: &Value) -> Result<Vec<Value>, SyncError> {
-    let path = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| SyncError::protocol("container projection missing path"))?;
-    let mut refs = Vec::with_capacity(path.len());
-    for bundle in path {
-        let cid = bundle
-            .get("state")
-            .and_then(|s| s.get("containerId"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
-        let mh = req_field(bundle, "manifestHash", "path bundle")?;
-        refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
-    }
-    Ok(refs)
-}
-
-pub(in crate::sync) fn authorizing_path_refs_for_link_set(
-    doc_projection: &Value,
-    op: DocumentLinkSetOp,
-    target_container_id: &str,
-) -> Result<(Vec<Value>, Vec<String>), SyncError> {
-    let paths = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::protocol("doc projection missing authorizingContainerPaths"))?;
-    let mut all_refs = Vec::new();
-    let mut flat_hashes = StringSet::new();
-    for auth in paths {
-        let refs = container_path_refs(auth)?;
-        let leaf_cid = refs
-            .last()
-            .and_then(|r| r.get("containerId"))
-            .and_then(Value::as_str);
-        if op == DocumentLinkSetOp::Unlink && leaf_cid == Some(target_container_id) {
-            continue;
-        }
-        for r in &refs {
-            if let Some(mh) = r.get("manifestHash").and_then(Value::as_str) {
-                flat_hashes.insert(mh.to_owned());
-            }
-        }
-        all_refs.push(Value::Array(refs));
-    }
-    if all_refs.is_empty() {
-        return Err(SyncError::protocol(
-            "document link-set authorizing paths are missing",
-        ));
-    }
-    Ok((all_refs, flat_hashes.into_iter().collect()))
-}
-
 pub(in crate::sync) fn resolve_next_link_targets(
-    doc_proj: &Value,
-    doc_state: &Value,
+    mut next_targets: Vec<VerifiedDocWrapTarget>,
     op: DocumentLinkSetOp,
     target_container_id: &str,
     target_wrap: &VerifiedDocWrapTarget,
-) -> Result<(Vec<VerifiedDocWrapTarget>, Vec<String>), SyncError> {
-    let kek_targets = doc_proj
-        .get("documentKekTargets")
-        .ok_or_else(|| SyncError::protocol("doc projection missing documentKekTargets"))?;
-    let mut next_targets = resolve_verified_wrap_targets(doc_proj, doc_state, kek_targets)?;
+) -> (Vec<VerifiedDocWrapTarget>, Vec<String>) {
     match op {
         DocumentLinkSetOp::Link => next_targets.push(target_wrap.clone()),
         DocumentLinkSetOp::Unlink => next_targets.retain(|t| t.id != target_container_id),
@@ -179,17 +261,17 @@ pub(in crate::sync) fn resolve_next_link_targets(
         compare_canonical_strings(&a.id, &b.id)
     });
     let next_linked_ids = next_targets.iter().map(|t| t.id.clone()).collect();
-    Ok((next_targets, next_linked_ids))
+    (next_targets, next_linked_ids)
 }
 
-pub(in crate::sync) fn load_target_container_projection<S, H, K, C, R>(
+pub(in crate::sync::documents) fn load_target_container_projection<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target_container_id: &str,
     op: DocumentLinkSetOp,
     chosen_role: Option<&str>,
     use_cache: bool,
     now_iso: &str,
-) -> Result<(Value, bool), SyncError>
+) -> Result<(VerifiedLinkSetContainer, bool), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -226,7 +308,7 @@ where
         (fetched, false)
     };
     ensure_destination_role_unchanged(ports.storage, target_container_id, chosen_role)?;
-    Ok((proj, from_cache))
+    Ok((VerifiedLinkSetContainer(proj), from_cache))
 }
 
 /// The document with the keys of its folders current, rekeying them if needed,
@@ -236,7 +318,7 @@ pub(in crate::sync) fn load_current_document<S, H, K, C, R>(
     document_id: &str,
     use_cached: bool,
     now_iso: &str,
-) -> Result<(Value, bool), SyncError>
+) -> Result<(VerifiedLinkSetDocument, bool), SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -268,7 +350,7 @@ where
     ports
         .exec
         .insert_verified_doc_projection(document_id.to_owned(), doc_proj.clone());
-    Ok((doc_proj, from_cache))
+    Ok((VerifiedLinkSetDocument(doc_proj), from_cache))
 }
 
 pub(in crate::sync) fn unchanged_link_set(
@@ -312,7 +394,7 @@ pub(in crate::sync) fn check_idempotent_link_set<S: StoragePort + ?Sized>(
         document_id,
         &parsed.current_linked,
         parsed.prev_manifest_hash,
-        ManifestEpoch::of_state(parsed.doc_state)?,
+        parsed.prev_manifest_epoch,
         now_iso,
     )?;
     Ok(Some(unchanged_link_set(document_id, parsed)))

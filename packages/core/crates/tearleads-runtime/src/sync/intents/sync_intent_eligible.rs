@@ -381,12 +381,17 @@ pub(crate) fn record_link_set_rewind_if_posting_request<S: StoragePort + ?Sized>
     else {
         return Ok(());
     };
+    let Some(parsed_bundle) =
+        tearleads_engine::sync::document_link_set::parse_link_set_rewind_bundle(bundle)
+    else {
+        return Ok(());
+    };
     tearleads_engine::sync::step_projection_checkpoints::record_link_set_rewind_for_document(
         storage,
         api_origin,
         app_kind,
         document_id,
-        bundle,
+        parsed_bundle,
         now_iso,
     )
 }

@@ -1,17 +1,19 @@
 //! Who may link a document into a folder, or take it out of one.
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::keying::enums::ContainerAccessLevel;
 
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set::DocumentLinkSetOp;
-use crate::sync::documents::document_link_set_bundle::ParsedDocLinkState;
+use crate::sync::documents::document_link_set_load::{
+    VerifiedFolderPathRef, VerifiedFolderSlice, VerifiedLinkSetContainer, VerifiedLinkSetDocument,
+};
+use crate::sync::documents::document_link_set_parse::{
+    ParsedDocLinkState, folder_leaf_id, for_each_folder_write_group,
+};
 use crate::sync::mutations::{GroupPrincipalPolicyRef, assert_author_access_on_projection};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
-use crate::sync::runner::executor_principal_signers::{
-    ReferencedGroupTarget, collect_bundle_group_refs,
-};
+use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 use crate::sync::steps::repair::step_recipient_refresh::{
     MutationPorts, OutdatedRecipients, held_group,
 };
@@ -46,14 +48,15 @@ impl Evidence {
     }
 
     /// Gets what a refused change is checked against next, or `None` if there is
-    /// nothing newer. `projections` are those of the document and the target folder.
+    /// nothing newer.
     ///
     /// # Errors
     /// Returns the error of reading the groups.
-    pub(in crate::sync) fn next<S, H, K, C, R>(
+    pub(in crate::sync::documents) fn next<S, H, K, C, R>(
         self,
         ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
-        [document, target]: [&Value; 2],
+        document: &VerifiedLinkSetDocument,
+        target: &VerifiedLinkSetContainer,
         organization_id: &str,
         now_iso: &str,
     ) -> Result<Option<Self>, SyncError>
@@ -67,8 +70,8 @@ impl Evidence {
         match self {
             Self::Cached => Ok(Some(Self::Served)),
             Self::Served => {
-                let folders = list(document, "authorizingContainerPaths").chain([target]);
-                let groups = groups_without_author(ports.exec, folders, organization_id);
+                let folders = [document.authorizing_slice(), target.as_folder_slice()];
+                let groups = groups_without_author(ports.exec, &folders, organization_id);
                 let read = ports.read_again(groups, now_iso)?;
                 Ok(read.then_some(Self::GroupsReadAgain))
             }
@@ -87,24 +90,28 @@ impl Evidence {
 /// # Errors
 /// Returns [`SyncError::Keying`] (`ObjectMismatch`) for another organization and
 /// [`SyncError::ContainerAuthorAccess`] for missing access.
-pub(in crate::sync) fn assert_link_set_author_access(
+pub(in crate::sync::documents) fn assert_link_set_author_access(
     exec: &DefaultSyncLaneExecutor,
     op: DocumentLinkSetOp,
-    doc_proj: &Value,
-    target_proj: &Value,
+    doc_proj: &VerifiedLinkSetDocument,
+    target_proj: &VerifiedLinkSetContainer,
     parsed: &ParsedDocLinkState<'_>,
 ) -> Result<(), SyncError> {
-    assert_may_write(exec, target_proj, &parsed.org_id)?;
-    let target_id = leaf_id(target_proj);
-    let keeps_document = |folder: &&Value| {
-        leaf_id(folder).is_some_and(|id| {
+    let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
+    assert_may_write_with(exec, target_proj.as_folder_path(), parsed.org_id, &policies)?;
+    let target_id = folder_leaf_id(target_proj.as_raw());
+    for folder in doc_proj.authorizing_slice().iter() {
+        let keeps = folder_leaf_id(folder.as_raw()).is_some_and(|id| {
             parsed.current_linked.iter().any(|linked| linked == id)
                 && (op == DocumentLinkSetOp::Link || Some(id) != target_id)
-        })
-    };
-    let folders = list(doc_proj, "authorizingContainerPaths").filter(keeps_document);
-    if may_write_to_one_of(exec, folders, &parsed.org_id)? {
-        return Ok(());
+        });
+        if !keeps {
+            continue;
+        }
+        match assert_may_write_with(exec, folder, parsed.org_id, &policies) {
+            Err(SyncError::ContainerAuthorAccess(_)) => {}
+            decided => return decided,
+        }
     }
     Err(SyncError::ContainerAuthorAccess(
         "the author may write to no folder that keeps the document".to_owned(),
@@ -113,12 +120,12 @@ pub(in crate::sync) fn assert_link_set_author_access(
 
 fn assert_may_write_with(
     exec: &DefaultSyncLaneExecutor,
-    folder: &Value,
+    folder: VerifiedFolderPathRef<'_>,
     organization_id: &str,
     policies: &[GroupPrincipalPolicyRef],
 ) -> Result<(), SyncError> {
     assert_author_access_on_projection(
-        folder,
+        folder.as_raw(),
         &exec.author().signer_user_id,
         organization_id,
         ContainerAccessLevel::Write,
@@ -126,26 +133,19 @@ fn assert_may_write_with(
     )
 }
 
-fn assert_may_write(
-    exec: &DefaultSyncLaneExecutor,
-    folder: &Value,
-    organization_id: &str,
-) -> Result<(), SyncError> {
-    let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
-    assert_may_write_with(exec, folder, organization_id, &policies)
-}
-
 #[inline(never)]
 fn may_write_with_policies(
     exec: &DefaultSyncLaneExecutor,
-    folders: &mut dyn Iterator<Item = &Value>,
+    folders: &[VerifiedFolderSlice<'_>],
     organization_id: &str,
     policies: &[GroupPrincipalPolicyRef],
 ) -> Result<bool, SyncError> {
-    for folder in folders {
-        match assert_may_write_with(exec, folder, organization_id, policies) {
-            Err(SyncError::ContainerAuthorAccess(_)) => {}
-            decided => return decided.map(|()| true),
+    for &slice in folders {
+        for folder in slice.iter() {
+            match assert_may_write_with(exec, folder, organization_id, policies) {
+                Err(SyncError::ContainerAuthorAccess(_)) => {}
+                decided => return decided.map(|()| true),
+            }
         }
     }
     Ok(false)
@@ -156,13 +156,13 @@ fn may_write_with_policies(
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] for a folder of another organization.
-pub(in crate::sync) fn may_write_to_one_of<'v>(
+pub(in crate::sync) fn may_write_to_one_of(
     exec: &DefaultSyncLaneExecutor,
-    mut folders: impl Iterator<Item = &'v Value>,
+    folders: &[VerifiedFolderSlice<'_>],
     organization_id: &str,
 ) -> Result<bool, SyncError> {
     let policies: Vec<GroupPrincipalPolicyRef> = exec.group_policies().values().cloned().collect();
-    may_write_with_policies(exec, &mut folders, organization_id, &policies)
+    may_write_with_policies(exec, folders, organization_id, &policies)
 }
 
 /// Whether a direct user/owner grant (ignoring group memberships) gives the
@@ -170,46 +170,39 @@ pub(in crate::sync) fn may_write_to_one_of<'v>(
 ///
 /// # Errors
 /// Returns [`SyncError::Keying`] for a folder of another organization.
-pub(in crate::sync) fn may_write_directly_to_one_of<'v>(
+pub(in crate::sync) fn may_write_directly_to_one_of(
     exec: &DefaultSyncLaneExecutor,
-    mut folders: impl Iterator<Item = &'v Value>,
+    folders: &[VerifiedFolderSlice<'_>],
     organization_id: &str,
 ) -> Result<bool, SyncError> {
-    may_write_with_policies(exec, &mut folders, organization_id, &[])
+    may_write_with_policies(exec, folders, organization_id, &[])
 }
 
 #[inline(never)]
 fn collect_write_groups(
     exec: &DefaultSyncLaneExecutor,
-    folders: &mut dyn Iterator<Item = &Value>,
+    folders: &[VerifiedFolderSlice<'_>],
     organization_id: &str,
     skip_with_author: bool,
 ) -> OutdatedRecipients {
     let author = &exec.author().signer_user_id;
     let mut outdated = OutdatedRecipients::default();
-    for bundle in folders.flat_map(|folder| list(folder, "path")) {
-        let Some(state) = bundle.get("state") else {
-            continue;
-        };
-        for grant in list(state, "directGrants") {
-            let field = |name| grant.get(name).and_then(Value::as_str);
-            let Some(id) = field("subjectId").filter(|_| {
-                field("subjectType") == Some("group")
-                    && matches!(field("accessLevel"), Some("write" | "admin"))
-            }) else {
-                continue;
-            };
-            let group = match exec.group_policies().get(id) {
-                Some(held) if skip_with_author && held.member_user_ids.contains(author) => {
-                    continue;
+    for &slice in folders {
+        for folder in slice.iter() {
+            for_each_folder_write_group(folder.as_raw(), |grant| {
+                let id = grant.group_id;
+                let group = match exec.group_policies().get(id) {
+                    Some(held) if skip_with_author && held.member_user_ids.contains(author) => {
+                        return;
+                    }
+                    Some(held) => Some(held_group(held, organization_id)),
+                    None => grant.cited_group(),
+                };
+                let is_named = |group: &ReferencedGroupTarget| group.head.principal_id == id;
+                if !outdated.groups.iter().any(is_named) {
+                    outdated.groups.extend(group);
                 }
-                Some(held) => Some(held_group(held, organization_id)),
-                None => cited_group(bundle, id),
-            };
-            let is_named = |group: &ReferencedGroupTarget| group.head.principal_id == id;
-            if !outdated.groups.iter().any(is_named) {
-                outdated.groups.extend(group);
-            }
+            });
         }
     }
     outdated
@@ -217,40 +210,21 @@ fn collect_write_groups(
 
 /// The groups that may write to these `folders`, but do not have the author as this
 /// device last read them, or were never read. The author may have joined one since.
-pub(in crate::sync) fn groups_without_author<'v>(
+pub(in crate::sync) fn groups_without_author(
     exec: &DefaultSyncLaneExecutor,
-    mut folders: impl Iterator<Item = &'v Value>,
+    folders: &[VerifiedFolderSlice<'_>],
     organization_id: &str,
 ) -> OutdatedRecipients {
-    collect_write_groups(exec, &mut folders, organization_id, true)
+    collect_write_groups(exec, folders, organization_id, true)
 }
 
 /// All groups granting write/admin access on these `folders`, including groups
 /// whose cached policy still lists the author (used to verify a server 403 when
 /// membership may have been revoked before the folder manifest was re-signed).
-pub(in crate::sync) fn write_groups_for_refusal<'v>(
+pub(in crate::sync) fn write_groups_for_refusal(
     exec: &DefaultSyncLaneExecutor,
-    mut folders: impl Iterator<Item = &'v Value>,
+    folders: &[VerifiedFolderSlice<'_>],
     organization_id: &str,
 ) -> OutdatedRecipients {
-    collect_write_groups(exec, &mut folders, organization_id, false)
-}
-
-/// The group `id` as the folder state in `bundle` cites it.
-fn cited_group(bundle: &Value, id: &str) -> Option<ReferencedGroupTarget> {
-    let mut cited = Vec::new();
-    collect_bundle_group_refs(bundle, &mut cited);
-    cited
-        .into_iter()
-        .find(|group| group.head.principal_id == id)
-}
-
-fn list<'v>(value: &'v Value, name: &str) -> impl Iterator<Item = &'v Value> {
-    let items = value.get(name).and_then(Value::as_array);
-    items.into_iter().flatten()
-}
-
-fn leaf_id(container: &Value) -> Option<&str> {
-    let leaf = container.get("path")?.as_array()?.last()?;
-    leaf.get("state")?.get("containerId")?.as_str()
+    collect_write_groups(exec, folders, organization_id, false)
 }

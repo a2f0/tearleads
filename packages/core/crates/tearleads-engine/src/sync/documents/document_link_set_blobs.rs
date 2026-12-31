@@ -12,6 +12,8 @@ use crate::sync::attachments::{
     unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
 };
 use crate::sync::documents::document_link_set::attachments::{BoundAttachment, ProvenKeys};
+use crate::sync::documents::document_link_set_load::VerifiedLinkSetDocument;
+use crate::sync::documents::document_link_set_parse::doc_authorizing_paths;
 use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::ids::{BlobId, DocumentId, OrganizationId};
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
@@ -31,10 +33,10 @@ pub(in crate::sync) struct BlobRewrapState<'a> {
     pub(in crate::sync) hydrated_history: &'a mut bool,
 }
 
-pub(in crate::sync) fn wrap_missing_blob_targets<S, H, K, C, R>(
+pub(in crate::sync::documents) fn wrap_missing_blob_targets<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target: BlobRewrapTarget<'_>,
-    doc_proj: &Value,
+    doc_proj: &VerifiedLinkSetDocument,
     attachment: &BoundAttachment,
     missing_targets: &[&VerifiedDocWrapTarget],
     retained_key: Option<&Zeroizing<[u8; 32]>>,
@@ -65,22 +67,17 @@ where
         Ok(dek) => dek,
         Err(_) if !*state.hydrated_history => {
             *state.hydrated_history = true;
-            if let Some(auth_paths) = doc_proj
-                .get("authorizingContainerPaths")
-                .and_then(Value::as_array)
-            {
-                let caller_keys = ports.exec.caller_keys();
-                for auth_path in auth_paths {
-                    let _ = crate::sync::runner::executor_keys::unwrap_and_cache_container_keks(
-                        ports.storage,
-                        ports.client,
-                        ports.crypto,
-                        auth_path,
-                        caller_keys,
-                        state.collected_keks,
-                        true,
-                    );
-                }
+            let caller_keys = ports.exec.caller_keys();
+            for auth_path in doc_authorizing_paths(doc_proj.as_raw()) {
+                let _ = crate::sync::runner::executor_keys::unwrap_and_cache_container_keks(
+                    ports.storage,
+                    ports.client,
+                    ports.crypto,
+                    auth_path,
+                    caller_keys,
+                    state.collected_keks,
+                    true,
+                );
             }
             unwrap_blob_content_key_from_targets(
                 BlobId::new(&binding.blob_id),

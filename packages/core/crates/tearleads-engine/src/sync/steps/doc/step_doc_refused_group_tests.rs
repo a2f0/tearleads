@@ -15,6 +15,7 @@ use crate::admin::tests::admin_group_commit_fixtures::{ADMINS, ORG, Organization
 use crate::blobs::MemoryBlobStore;
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set_authority::groups_without_author;
+use crate::sync::documents::document_link_set_load::VerifiedFolderSlice;
 use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::steps::doc::step_doc_refused_fixtures::{
     answer_sync, carries_an_edit, seed_refused_pending_attachment,
@@ -299,7 +300,12 @@ fn a_group_that_was_never_read_is_asked_for() {
     let folders = note["authorizingContainerPaths"].as_array().unwrap();
     let lane = lane_of(&org.bob.actor());
     assert!(lane.group_policies().is_empty());
-    let asked = groups_without_author(&lane, folders.iter(), ORG).groups;
+    let asked = groups_without_author(
+        &lane,
+        &[VerifiedFolderSlice::from_verified_for_test(folders)],
+        ORG,
+    )
+    .groups;
     let ids: Vec<&str> = asked
         .iter()
         .map(|group| group.head.principal_id.as_str())

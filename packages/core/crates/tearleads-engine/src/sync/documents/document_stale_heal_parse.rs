@@ -8,7 +8,8 @@ pub(crate) use crate::sync::documents::document_heads_parse::extract_doc_org_id;
 pub(in crate::sync) use crate::sync::documents::document_heads_parse::{
     VerifiedDocWrapTarget, VerifiedHeadMap, VerifiedTargetEntry, build_authorizing_path_refs,
     collect_authorizing_manifest_hashes, collect_verified_container_heads, req_field,
-    resolve_verified_wrap_targets, verified_link_set_manifest_hash, verified_target_entries,
+    req_positive_u32, resolve_verified_wrap_targets, verified_link_set_manifest_hash,
+    verified_target_entries,
 };
 use crate::sync::documents::document_stale_heal::is_content_key_bundle_stale_input;
 use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
@@ -107,13 +108,12 @@ pub(in crate::sync) struct ParsedActiveBundle<'a> {
     pub(in crate::sync) targets: Vec<DocumentDekTargetWire>,
 }
 
-fn req_positive_u32(val: &Value, field: &str) -> Result<u32, SyncError> {
-    let raw = val
-        .get(field)
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| SyncError::protocol("contentKeyBundle missing contentKeyEpoch"))?;
-    u32::try_from(raw).map_err(|_| SyncError::protocol("contentKeyEpoch exceeds u32"))
+fn req_content_key_epoch(val: &Value) -> Result<u32, SyncError> {
+    req_positive_u32(
+        val,
+        "contentKeyEpoch",
+        "contentKeyBundle missing contentKeyEpoch",
+    )
 }
 
 fn req_content_key_bundle(doc_projection: &Value) -> Result<&Value, SyncError> {
@@ -177,6 +177,10 @@ pub(in crate::sync) fn parse_bundle_staleness_input(
 
 /// Whether the document needs a new key before its next edit: its link set
 /// changed, or a linked folder is not at the state that the key is wrapped for.
+///
+/// Decided from the verified manifests. `documentKekTargets` and the bundle's
+/// `targetHash` are only what the server says, and a server that calls an old
+/// key current would have this device go on writing with it.
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if required fields are missing.
@@ -260,14 +264,23 @@ pub(in crate::sync) fn parse_dek_log_recovery(
     })
 }
 
-pub(in crate::sync) fn parse_stale_heal_wrap_plan(
+#[inline]
+fn build_stale_heal_wrap_plan(
     doc_projection: &Value,
+    doc_state: &Value,
+    kek_targets: &Value,
 ) -> Result<StaleHealWrapPlan, SyncError> {
-    let (doc_state, kek_targets) = req_doc_state_and_kek_targets(doc_projection)?;
     Ok(StaleHealWrapPlan {
         verified_targets: resolve_verified_wrap_targets(doc_projection, doc_state, kek_targets)?,
         auth_hashes: collect_authorizing_manifest_hashes(doc_projection)?,
     })
+}
+
+pub(in crate::sync) fn parse_stale_heal_wrap_plan(
+    doc_projection: &Value,
+) -> Result<StaleHealWrapPlan, SyncError> {
+    let (doc_state, kek_targets) = req_doc_state_and_kek_targets(doc_projection)?;
+    build_stale_heal_wrap_plan(doc_projection, doc_state, kek_targets)
 }
 
 pub(in crate::sync) fn parse_stale_heal_input(
@@ -285,7 +298,7 @@ pub(in crate::sync) fn parse_stale_heal_input(
         "documentManifest.state",
     )?);
     let stale_bundle_val = req_content_key_bundle(doc_projection)?;
-    let stale_epoch = req_positive_u32(stale_bundle_val, "contentKeyEpoch")?;
+    let stale_epoch = req_content_key_epoch(stale_bundle_val)?;
     let stale_commitment = req_field(stale_bundle_val, "contentKeyCommitment", "contentKeyBundle")?;
     let link_set_manifest_hash = ManifestHash::new(verified_link_set_manifest_hash(
         doc_projection,
@@ -293,10 +306,7 @@ pub(in crate::sync) fn parse_stale_heal_input(
     )?);
     let expected_target_hash =
         req_field(kek_targets, "documentKeyTargetHash", "documentKekTargets")?;
-    let wrap_plan = StaleHealWrapPlan {
-        verified_targets: resolve_verified_wrap_targets(doc_projection, doc_state, kek_targets)?,
-        auth_hashes: collect_authorizing_manifest_hashes(doc_projection)?,
-    };
+    let wrap_plan = build_stale_heal_wrap_plan(doc_projection, doc_state, kek_targets)?;
     Ok(ParsedStaleHealInput {
         document_id,
         organization_id,
@@ -313,7 +323,7 @@ pub(in crate::sync) fn parse_active_bundle(
     doc_projection: &Value,
 ) -> Result<ParsedActiveBundle<'_>, SyncError> {
     let bundle = req_content_key_bundle(doc_projection)?;
-    let epoch = req_positive_u32(bundle, "contentKeyEpoch")?;
+    let epoch = req_content_key_epoch(bundle)?;
     let commitment = req_field(bundle, "contentKeyCommitment", "contentKeyBundle")?;
     Ok(ParsedActiveBundle {
         epoch,

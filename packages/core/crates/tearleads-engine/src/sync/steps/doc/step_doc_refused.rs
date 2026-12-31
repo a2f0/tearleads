@@ -19,7 +19,9 @@ use crate::sync::documents::document_link_set_authority::{
     groups_without_author, may_write_directly_to_one_of, may_write_to_one_of,
     write_groups_for_refusal,
 };
+use crate::sync::documents::document_link_set_load::VerifiedFolderSlice;
 use crate::sync::documents::document_stale_heal_seal::extract_doc_org_id;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::doc::step_doc::{
@@ -109,13 +111,30 @@ fn all_linked_folders_served(doc_proj: &Value) -> bool {
     })
 }
 
+fn check_doc_write(
+    exec: &DefaultSyncLaneExecutor,
+    head: VerifiedDocumentHeadRef<'_>,
+    direct_only: bool,
+) -> Result<bool, SyncError> {
+    let org = extract_doc_org_id(head.as_projection())?;
+    let slices = VerifiedFolderSlice::linked_of(head);
+    if direct_only {
+        may_write_directly_to_one_of(exec, &slices, &org)
+    } else {
+        may_write_to_one_of(exec, &slices, &org)
+    }
+}
+
 #[inline(never)]
 pub(in crate::sync) fn may_write(
     exec: &DefaultSyncLaneExecutor,
     doc_proj: &Value,
 ) -> Result<bool, SyncError> {
-    let organization_id = extract_doc_org_id(doc_proj)?;
-    may_write_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
+    check_doc_write(
+        exec,
+        VerifiedDocumentHeadRef::from_verified(doc_proj),
+        false,
+    )
 }
 
 /// Whether the author holds verified write access with all linked container
@@ -134,8 +153,7 @@ pub(in crate::sync) fn may_write_with_complete_links(
     if all_linked_folders_served(doc_proj) {
         return Ok(true);
     }
-    let organization_id = extract_doc_org_id(doc_proj)?;
-    may_write_directly_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)
+    check_doc_write(exec, VerifiedDocumentHeadRef::from_verified(doc_proj), true)
 }
 
 /// Returns write-granting groups that must be refreshed before settling write
@@ -149,25 +167,16 @@ pub(in crate::sync) fn write_groups_to_refresh(
     doc_proj: &Value,
     verifying_refusal: bool,
 ) -> Result<OutdatedRecipients, SyncError> {
-    let organization_id = extract_doc_org_id(doc_proj)?;
+    let org = extract_doc_org_id(doc_proj)?;
+    let slices = VerifiedFolderSlice::linked_of(VerifiedDocumentHeadRef::from_verified(doc_proj));
     if may_write(exec, doc_proj)? {
         let suspect_group_revocation = verifying_refusal || !all_linked_folders_served(doc_proj);
-        if !suspect_group_revocation
-            || may_write_directly_to_one_of(exec, linked_folder_paths(doc_proj), &organization_id)?
-        {
+        if !suspect_group_revocation || may_write_directly_to_one_of(exec, &slices, &org)? {
             return Ok(OutdatedRecipients::default());
         }
-        return Ok(write_groups_for_refusal(
-            exec,
-            linked_folder_paths(doc_proj),
-            &organization_id,
-        ));
+        return Ok(write_groups_for_refusal(exec, &slices, &org));
     }
-    Ok(groups_without_author(
-        exec,
-        linked_folder_paths(doc_proj),
-        &organization_id,
-    ))
+    Ok(groups_without_author(exec, &slices, &org))
 }
 
 pub(in crate::sync) const WRITE_ACCESS_DENIED_MESSAGE: &str =

@@ -263,12 +263,14 @@ fn after_409_repair_dedupes_with_link_set_rewind_and_write_error_preserves_pendi
         },
         "signedBundle": { "organizationId": "org-1" },
     });
+    let parsed_rewind =
+        crate::sync::document_link_set::parse_link_set_rewind_bundle(&rotating_bundle).unwrap();
     crate::sync::document_link_set::submit::record_link_set_rewind_for_document(
         &mut db,
         "https://api.tearleads.test",
         "documents",
         "doc-1",
-        &rotating_bundle,
+        parsed_rewind,
         "2026-04-01T00:10:02.000Z",
     )
     .unwrap();

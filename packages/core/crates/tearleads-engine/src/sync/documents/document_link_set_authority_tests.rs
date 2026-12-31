@@ -13,7 +13,10 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
 use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::documents::document_link_set_authority::assert_link_set_author_access;
-use crate::sync::documents::document_link_set_bundle::parse_doc_link_state;
+use crate::sync::documents::document_link_set_load::{
+    VerifiedLinkSetContainer, VerifiedLinkSetDocument,
+};
+use crate::sync::documents::document_link_set_parse::parse_doc_link_state;
 use crate::sync::mutations::ContainerShareRecipient;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
@@ -192,8 +195,11 @@ fn a_document_stays_in_a_folder_if_the_author_may_not_write_to_the_others() {
         }
         document["authorizingContainerPaths"] = Value::Array(paths);
         document["documentManifest"]["state"]["linkedContainerIds"] = json!(linked);
-        let state = parse_doc_link_state(&document).unwrap();
-        let access = assert_link_set_author_access(&exec, op, &document, &bobs, &state);
+        let verified_doc = VerifiedLinkSetDocument::from_verified_for_test(document);
+        let verified_bobs = VerifiedLinkSetContainer::from_verified_for_test(bobs.clone());
+        let state = parse_doc_link_state(verified_doc.as_raw()).unwrap();
+        let access =
+            assert_link_set_author_access(&exec, op, &verified_doc, &verified_bobs, &state);
         assert_eq!(access.is_ok(), allowed, "{op:?} {also_bobs:?}: {access:?}");
     }
 }
