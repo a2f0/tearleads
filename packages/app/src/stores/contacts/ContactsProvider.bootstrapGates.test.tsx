@@ -139,8 +139,8 @@ test("ContactsProvider never creates Contacts on its own and waits for SystemBoo
   const localV1 = [contactsNode("local-v1", V1_SLOT, "local-only")];
   const scenarios = [
     // Fresh sign-in with v2 keys ready before the account's Contacts folder
-    // (which may sit on v1 or v2) has been listed: opening Contacts must not
-    // race SystemBootstrapProvider by queuing a second folder on v2.
+    // has been listed: opening Contacts must not race SystemBootstrapProvider
+    // by queuing a second folder on v2.
     {
       nodes: [],
       systemContainers: [contactsSpec(V2_SLOT, [V1_SLOT])],
@@ -152,7 +152,7 @@ test("ContactsProvider never creates Contacts on its own and waits for SystemBoo
       systemContainers: [contactsSpec(V1_SLOT)],
       userEncryptionSecretKeys: [],
     },
-    // When a local-only legacy v1 node exists alongside v2 keys.
+    // When a local-only pre-enrollment v1 node exists alongside v2 keys.
     {
       nodes: localV1,
       systemContainers: [contactsSpec(V2_SLOT, [V1_SLOT])],

@@ -291,6 +291,45 @@ fn add_note_of_lost_folder(
     Ok(())
 }
 
+fn seed_discard_intent_fixtures(
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "local_intents"
+                (id, lane, intent_type, subject_id, local_id, target_container_id, sync_status, failure_code, created_at, updated_at)
+                VALUES
+                  ('intent-discarded-target', 'document.placement', 'document_link_set', 'doc-a', 'local-a', 'c-live', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-reconciled-other', 'document.placement', 'document_link_set', 'doc-b', 'local-b', 'c-other', 'blocked', 'placement_reconciled', '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z')"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+    let _ = conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "document_intent_link_targets"
+                (intent_id, operation, container_id)
+                VALUES ('intent-discarded-target', 'link', 'c-dormant')"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })?;
+    Ok(())
+}
+
+fn remaining_intent_ids(
+    conn: &mut tearleads_sqlite::NativeSqliteConnection,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    Ok(conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT id FROM "local_intents" ORDER BY id"#.to_owned(),
+            bindings: Vec::new(),
+        })?
+        .rows
+        .into_iter()
+        .filter_map(|row| match row.columns.get("id") {
+            Some(tearleads_client::ports::SqlValue::Text(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .collect())
+}
+
 #[test]
 fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -347,6 +386,7 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
         None,
     )?;
     add_note_of_lost_folder(&mut conn)?;
+    seed_discard_intent_fixtures(&mut conn)?;
     let folders = list_recovery_folders(&mut conn, Some("org-1"), None)?;
     assert_eq!(folders.len(), 1);
     let f = folders.first().ok_or("missing recovery folder")?;
@@ -371,6 +411,7 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
         list_recovery_folders(&mut conn, Some("org-1"), None)?,
         Vec::new()
     );
+    assert_eq!(remaining_intent_ids(&mut conn)?, vec!["intent-reconciled-other"]);
     let folder = get_document_projection(&mut conn, "doc-note")?.and_then(|note| note.container_id);
     assert_eq!(folder.as_deref(), Some("c-live"));
     Ok(())

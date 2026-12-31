@@ -114,8 +114,8 @@ listing ([row 24](../../../sync/edge-cases.md)).
   and the facade keeps one reconciler per scope until `dispose()`, so
   identity/db changes rotate cleanly.
 - The instant document list relies on summaries being persisted on discovery
-  (`upsertDiscoveredDocuments` writes `document_projection`); local-only
-  documents land there via the documents store, so the cache is authoritative.
+  (the Rust engine writes `document_projection`); local-only documents land
+  there via the engine document session commands, so the cache is authoritative.
 - Layer B's reconciler primes remote container and document sync lanes in the
   background through the Rust engine coordinator
   ([`coordinator.rs`](../../../../packages/core/crates/tearleads-engine/src/sync/transport/coordinator.rs))

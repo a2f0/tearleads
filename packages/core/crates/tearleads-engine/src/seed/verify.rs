@@ -342,16 +342,12 @@ fn find_seeded_contacts_container<S: StoragePort + ?Sized>(
         None => None,
     };
     let children = list_child_containers(storage, root_id)?;
-    children
-        .iter()
-        .find(|c| {
-            c.system_slot.as_deref() == Some(v1_slot.as_str())
-                || v2_slot
-                    .as_deref()
-                    .is_some_and(|s2| c.system_slot.as_deref() == Some(s2))
-        })
-        .map(|c| c.id.clone())
-        .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Contacts folder.".to_owned()))
+    crate::sync::adopt_decisions::select_contacts_existing_container(
+        &children,
+        &v1_slot,
+        v2_slot.as_deref(),
+    )
+    .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Contacts folder.".to_owned()))
 }
 
 #[derive(Clone, Copy)]

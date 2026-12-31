@@ -215,32 +215,41 @@ fn online_seeding_writes_contacts_on_v2_slot() {
     );
 }
 
-#[test]
-fn online_seeding_reuses_preexisting_v2_contacts_folder() {
-    let mut fx = ContactsSlotFixture::new("seed-online-existing-v2", 67);
-    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
-
-    let mut db = open_chacha_db(&fx.dir, "existing.db", 63);
-    seed_container(&mut db, "ctr-root", "org-1", None, true);
-    let existing_id = "ctr-contacts-existing-v2";
-    seed_container(&mut db, existing_id, "org-1", Some("ctr-root"), true);
+fn seed_synced_contacts_slot(
+    db: &mut impl tearleads_client::ports::StoragePort,
+    container_id: &str,
+    slot: &str,
+    meta_doc_id: &str,
+) {
+    seed_container(db, "ctr-root", "org-1", None, true);
+    seed_container(db, container_id, "org-1", Some("ctr-root"), true);
     let _ = tearleads_client::ports::StoragePort::exec(
-        &mut db,
+        db,
         &SqlQuery {
             sql: r#"UPDATE "containers"
                     SET system_slot = ?1, metadata_document_id = ?2, display_name = ?3, icon = ?4
                     WHERE id = ?5"#
                 .to_owned(),
             bindings: vec![
-                SqlValue::Text(expected_v2.clone()),
-                SqlValue::Text("meta-existing-contacts".to_owned()),
+                SqlValue::Text(slot.to_owned()),
+                SqlValue::Text(meta_doc_id.to_owned()),
                 SqlValue::Text(CONTACTS_CONTAINER_NAME.to_owned()),
                 SqlValue::Text(CONTACTS_CONTAINER_ICON.to_owned()),
-                SqlValue::Text(existing_id.to_owned()),
+                SqlValue::Text(container_id.to_owned()),
             ],
         },
     )
     .unwrap();
+}
+
+#[test]
+fn online_seeding_reuses_preexisting_v2_contacts_folder() {
+    let mut fx = ContactsSlotFixture::new("seed-online-existing-v2", 67);
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
+
+    let mut db = open_chacha_db(&fx.dir, "existing.db", 63);
+    let existing_id = "ctr-contacts-existing-v2";
+    seed_synced_contacts_slot(&mut db, existing_id, &expected_v2, "meta-existing-contacts");
     let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
         assert!(
@@ -258,4 +267,29 @@ fn online_seeding_reuses_preexisting_v2_contacts_folder() {
         .run_online(&mut db, &mut http, &kem_sk, existing_projs, NoRoster::None)
         .unwrap();
     assert_eq!(report.contacts_container_id, existing_id);
+}
+
+#[test]
+fn online_seeding_ignores_synced_v1_and_writes_v2_contacts_folder() {
+    let mut fx = ContactsSlotFixture::new("seed-online-ignore-v1", 71);
+    let expected_v2 = derive_contacts_system_slot_v2(&fx.alice.kem_sk).unwrap();
+    let expected_v1 = derive_contacts_system_slot_v1(&fx.signing_key).unwrap();
+
+    let mut db = open_chacha_db(&fx.dir, "synced-v1.db", 72);
+    let synced_v1_id = "ctr-contacts-v1";
+    seed_synced_contacts_slot(&mut db, synced_v1_id, &expected_v1, "meta-v1-contacts");
+    let srv = RefCell::new(RaceMockServer::new(fx.root_projection.clone()));
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
+    let kem_sk = fx.alice.kem_sk.clone();
+    let report = fx
+        .run_online(&mut db, &mut http, &kem_sk, BTreeMap::new(), NoRoster::None)
+        .unwrap();
+    assert_ne!(report.contacts_container_id, synced_v1_id);
+    let contacts_row = get_container(&mut db, &report.contacts_container_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        contacts_row.system_slot.as_deref(),
+        Some(expected_v2.as_str())
+    );
 }
