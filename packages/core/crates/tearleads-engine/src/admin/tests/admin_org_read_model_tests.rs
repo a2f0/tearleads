@@ -8,8 +8,8 @@ use tearleads_client::repos::org_read_model::{
 
 use crate::admin::http::AdminHttpClient;
 use crate::admin::org_read_model::{
-    OrgReadModelReconcileOutcome, apply_committed_read_model_delta, load_org_read_model_snapshot,
-    reconcile_organization_read_model,
+    OrgReadModelPageWire, OrgReadModelReconcileOutcome, apply_committed_read_model_delta,
+    load_org_read_model_snapshot, reconcile_organization_read_model,
 };
 use crate::admin::org_usage::{
     OrgDataUsageSyncOutcome, OrganizationDocumentUsageCategory, PendingBlobDeletionStatus,
@@ -261,18 +261,30 @@ fn read_model_v6_reconciles_multipage_and_committed_delta() {
             },
         },
     });
-    let applied =
-        apply_committed_read_model_delta(&mut db, ORG_ID, USER_ID, "cur-2", &delta, NOW_ISO)
-            .unwrap()
-            .expect("committed delta should apply");
+    let applied = apply_committed_read_model_delta(
+        &mut db,
+        ORG_ID,
+        USER_ID,
+        "cur-2",
+        OrgReadModelPageWire::from_wire(&delta),
+        NOW_ISO,
+    )
+    .unwrap()
+    .expect("committed delta should apply");
     assert_eq!(applied.state.cursor, "cur-3");
 
     // Stale held cursor with a newer delta cursor is safely ignored without mutating local state.
     let mut delta_v4 = delta;
     delta_v4["nextCursor"] = json!("cur-4");
-    let ignored =
-        apply_committed_read_model_delta(&mut db, ORG_ID, USER_ID, "cur-old", &delta_v4, NOW_ISO)
-            .unwrap();
+    let ignored = apply_committed_read_model_delta(
+        &mut db,
+        ORG_ID,
+        USER_ID,
+        "cur-old",
+        OrgReadModelPageWire::from_wire(&delta_v4),
+        NOW_ISO,
+    )
+    .unwrap();
     assert!(ignored.is_none());
 }
 

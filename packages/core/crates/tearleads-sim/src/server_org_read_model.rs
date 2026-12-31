@@ -448,7 +448,7 @@ impl SimOrgReadModel {
             db,
             &self.organization_id,
             &self.user_id,
-            &snapshot,
+            tearleads_engine::admin::org_read_model::OrgReadModelPageWire::from_wire(&snapshot),
             &self.now_iso,
         )?;
         Ok(())

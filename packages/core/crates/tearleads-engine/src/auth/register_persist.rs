@@ -26,7 +26,7 @@ use super::device_enrollment::{
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
 use super::register_policies::{BuiltPrincipalPolicy, persist_founding_principal_policies};
-use crate::admin::org_read_model::apply_provisioned_read_model_snapshot;
+use crate::admin::org_read_model::{OrgReadModelPageWire, apply_provisioned_read_model_snapshot};
 use crate::crdt::create_document;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
@@ -178,7 +178,7 @@ fn persist_organization_bootstrap_rows<S: StoragePort + ?Sized>(
                     sp,
                     input.organization_id,
                     input.founder_user_id,
-                    rm,
+                    OrgReadModelPageWire::from_wire(rm),
                     input.now_iso,
                 ) {
                     Ok(_) => Ok(()),

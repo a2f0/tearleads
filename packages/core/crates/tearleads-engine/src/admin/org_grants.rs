@@ -1,19 +1,16 @@
-//! Container sharing, organization profile & roster management, roster 2FA
-//! requirement toggle, and user memberships.
+//! Organization profile & roster management, roster 2FA requirement toggle,
+//! and user memberships.
 
-use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort};
 
 use super::http::AdminHttpClient;
-pub use super::org_create::parse::ShareContainerRequestWire;
 use super::org_create::parse::{parse_membership, parse_roster_user};
 pub use super::org_leave::{
     OrganizationLeaveMembersHead, OrganizationLeaveRequest, file_organization_leave_request,
     sign_organization_leave_request, verify_organization_leave_request,
     withdraw_organization_leave_request,
 };
-use super::org_read_model::apply_committed_read_model_delta;
-use super::wire::{opt_str, push_query_param, req_array, req_non_empty_str, req_obj};
+use super::wire::{opt_str, req_array, req_non_empty_str, req_obj};
 use crate::sync::{SyncError, validate_path_segment};
 
 /// Organization profile binding response (`PUT /organizations/{id}/profile`).
@@ -78,59 +75,6 @@ pub struct OrganizationMembershipsList {
     pub memberships: Vec<OrganizationMembership>,
     /// Optional opaque revision token echoed by realtime acknowledgements.
     pub revision: Option<String>,
-}
-
-/// Optional local read-model context passed to [`share_container`] so a
-/// committed `readModel` delta returned alongside the share response is applied
-/// transactionally.
-#[derive(Debug, Clone, Copy)]
-pub struct ShareReadModelContext<'a> {
-    /// Owning organization UUID.
-    pub organization_id: &'a str,
-    /// Authenticated caller user UUID.
-    pub requester_user_id: &'a str,
-    /// Held read-model cursor before this mutation.
-    pub held_cursor: &'a str,
-    /// Current ISO-8601 timestamp.
-    pub now_iso: &'a str,
-}
-
-/// Shares a container via `POST /containers/{container_id}/share[?readModelCursor=...]`.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid container ID, HTTP error, or delta failure.
-pub fn share_container<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    container_id: &str,
-    request_body: ShareContainerRequestWire<'_>,
-    read_model_ctx: Option<ShareReadModelContext<'_>>,
-) -> Result<Value, SyncError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-{
-    validate_path_segment(container_id, "containerId")?;
-    let mut path = format!("/containers/{container_id}/share");
-    if let Some(rm_ctx) = read_model_ctx {
-        push_query_param(&mut path, "readModelCursor", rm_ctx.held_cursor);
-    }
-    let resp = client.post_json_verified(storage, &path, Some(request_body.as_value()), true)?;
-    if let (Some(rm_ctx), Some(rm)) = (
-        read_model_ctx,
-        resp.get("readModel").filter(|v| !v.is_null()),
-    ) {
-        let _applied = apply_committed_read_model_delta(
-            storage,
-            rm_ctx.organization_id,
-            rm_ctx.requester_user_id,
-            rm_ctx.held_cursor,
-            rm,
-            rm_ctx.now_iso,
-        )?;
-    }
-    Ok(resp)
 }
 
 /// Binds or clears an organization's encrypted profile document via

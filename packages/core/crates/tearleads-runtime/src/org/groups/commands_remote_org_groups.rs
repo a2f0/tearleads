@@ -18,7 +18,7 @@ use tearleads_engine::admin::metadata_container::{
     MetadataContainerVerifyContext, current_metadata_container, find_metadata_container,
 };
 use tearleads_engine::admin::org_read_model::{
-    apply_committed_read_model_delta, reconcile_organization_read_model,
+    OrgReadModelPageWire, apply_committed_read_model_delta, reconcile_organization_read_model,
 };
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalSigningKeypair, JournalSubmitOutcome,
@@ -121,7 +121,7 @@ fn finish_commit<H: EngineHostCallbacks>(
             &scope.organization_id,
             &scope.user_id,
             cursor,
-            delta,
+            OrgReadModelPageWire::from_wire(delta),
             now_iso,
         )?
         .is_some(),

@@ -15,6 +15,11 @@ use tearleads_client::repos::principal_policy::{
     get_principal_mutation_journal,
 };
 
+#[path = "org/policy_settlement_parse.rs"]
+mod parse;
+
+use self::parse::{AuthoredGroupPolicyRef, StoredGroupPolicyBundle};
+
 use super::group_change_reads::by_signed_lists;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
@@ -151,12 +156,12 @@ fn tell_not_made<S: StoragePort + ?Sized>(
             (group_id, (GroupChangeKind::Delete, ""))
         }
         AuthoredPrincipalMutation::Compound { group_id, request } => {
-            let next = request.get("groupPolicy").unwrap_or(&Value::Null);
+            let next = AuthoredGroupPolicyRef::from_compound_request(request);
             before = group_before(storage, group_id, next)?;
             let Some(change) = before
                 .as_ref()
                 .map_or(Some((GroupChangeKind::Other, "")), |before| {
-                    changed_in(before, next)
+                    before.changed_to(next)
                 })
             else {
                 return Ok(());
@@ -183,62 +188,15 @@ fn tell_not_made<S: StoragePort + ?Sized>(
 fn group_before<S: StoragePort + ?Sized>(
     storage: &mut S,
     group_id: &str,
-    next: &Value,
-) -> Result<Option<Value>, SyncError> {
+    next: AuthoredGroupPolicyRef<'_>,
+) -> Result<Option<StoredGroupPolicyBundle>, SyncError> {
     let Some(held) = get_current_principal_policy_bundle(storage, "group", group_id)? else {
         return Ok(None);
     };
-    let parse = |json: &str| serde_json::from_str::<Value>(json).unwrap_or(Value::Null);
-    let current = crate::json_obj! {
-        "state": parse(&held.current_state_json),
-        "projection": parse(&held.current_projection_json),
-        "grants": parse(&held.current_grants_json),
-    };
-    let wanted = next.pointer("/state/prevStateHash");
-    let mut states = match parse(&held.previous_states_json) {
-        Value::Array(states) => states,
-        _ => Vec::new(),
-    };
-    states.push(current);
-    Ok(states
-        .into_iter()
-        .find(|entry| wanted.is_some() && entry.pointer("/state/stateHash") == wanted))
-}
-
-/// What `next` changes about a group, or `None` if it only gives the group a new key.
-fn changed_in<'a>(before: &'a Value, next: &'a Value) -> Option<(GroupChangeKind, &'a str)> {
-    let user: &[&str] = &["userId"];
-    let folder: &[&str] = &["containerId"];
-    let access: &[&str] = &["containerId", "accessLevel"];
-    [
-        (GroupChangeKind::AddPerson, next, before, "projection", user),
-        (
-            GroupChangeKind::RemovePerson,
-            before,
-            next,
-            "projection",
-            user,
-        ),
-        (GroupChangeKind::ShareFolder, next, before, "grants", access),
-        (GroupChangeKind::TakeFolder, before, next, "grants", folder),
-    ]
-    .into_iter()
-    .find_map(|(kind, of, without, list, fields)| Some((kind, only_in(of, without, list, fields)?)))
-}
-
-/// The first of `fields` of the first entry in the `list` of `of` that `without` has no
-/// entry like, by all of `fields`.
-fn only_in<'a>(of: &'a Value, without: &Value, list: &str, fields: &[&str]) -> Option<&'a str> {
-    let others = without.get(list).and_then(Value::as_array);
-    let entries = of.get(list)?.as_array()?;
-    let entry = entries.iter().find(|entry| {
-        !others.into_iter().flatten().any(|other| {
-            fields
-                .iter()
-                .all(|field| other.get(field) == entry.get(field))
-        })
-    })?;
-    entry.get(fields.first()?)?.as_str()
+    Ok(StoredGroupPolicyBundle::find_predecessor(
+        &held,
+        next.prev_state_hash(),
+    ))
 }
 
 /// What became of a change that a rotation found saved, and sent again.

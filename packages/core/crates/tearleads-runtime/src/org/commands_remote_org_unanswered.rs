@@ -3,9 +3,13 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
+use tearleads_engine::admin::granted_folders::{
+    CommittedGroupMutationRequestRef, record_folders_without_new_key,
+};
 use tearleads_engine::admin::http::AdminHttpClient;
-use tearleads_engine::admin::org_read_model::apply_committed_read_model_delta;
+use tearleads_engine::admin::org_read_model::{
+    OrgReadModelPageWire, apply_committed_read_model_delta,
+};
 use tearleads_engine::admin::policy_journal::{
     AuthoredPrincipalMutation, JournalRecoveryOutcome, PrincipalMutationJournalScope,
     recover_journaled_principal_mutation,
@@ -60,7 +64,12 @@ fn send_saved_change<S: StoragePort + ?Sized>(
         JournalRecoveryOutcome::Recovered { mutation, response } => {
             if let AuthoredPrincipalMutation::Compound { request, .. } = &mutation {
                 // The commit stands, with or without the notice.
-                let _ = record_folders_without_new_key(storage, organization_id, request, now_iso);
+                let _ = record_folders_without_new_key(
+                    storage,
+                    organization_id,
+                    CommittedGroupMutationRequestRef::from_request(request),
+                    now_iso,
+                );
             }
             let read_model = response.get("readModel").filter(|v| !v.is_null());
             if let (Some(cursor), Some(delta)) = (read_model_cursor, read_model) {
@@ -69,7 +78,7 @@ fn send_saved_change<S: StoragePort + ?Sized>(
                     organization_id,
                     &scope.user_id,
                     cursor,
-                    delta,
+                    OrgReadModelPageWire::from_wire(delta),
                     now_iso,
                 )?;
             }
