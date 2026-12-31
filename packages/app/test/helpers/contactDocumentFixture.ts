@@ -18,7 +18,6 @@ export function contactSessionSlice(
     revision: 1,
     slice: "document-session",
     state: {
-      attributionBaselinePeers: [],
       attributionSpans: [],
       containerIds: [],
       document: {

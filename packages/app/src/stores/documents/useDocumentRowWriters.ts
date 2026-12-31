@@ -56,14 +56,11 @@ function sameVersionVector(
  * (computed from `document_verified_attribution` + own-peer `local_uncommitted`
  * spans). A peer whose ops span conflicting signing identities is omitted by
  * Rust `writer_by_peer_id` and stays fail-closed (`unproven` when synced,
- * `unknown` while syncing). Peers listed in `baselinePeers` come from a
- * pre-v36 upgraded document baseline and stay `unknown` rather than falsely
- * showing `unproven`.
+ * `unknown` while syncing).
  */
 export function createRowWriterResolver(
   peerWriters: DocumentPeerWriters | null,
   isComplete: boolean,
-  baselinePeers?: ReadonlySet<string> | null,
 ): RowWriterResolver {
   if (peerWriters === null) {
     return () => UNKNOWN_WRITER;
@@ -73,9 +70,6 @@ export function createRowWriterResolver(
     const writer = peer !== null ? peerWriters[peer] : undefined;
     if (writer) {
       return { status: "proven", userId: writer.writerUserId };
-    }
-    if (peer !== null && baselinePeers?.has(peer)) {
-      return UNKNOWN_WRITER;
     }
     return withoutWriter;
   };
@@ -183,22 +177,13 @@ export function useRowWritersForDocument({
   const sliceStaleForComplete = completeVersion !== null && !isComplete;
   const peerWriters =
     sliceReady && !sliceStaleForComplete ? slice.state.peerWriters : null;
-  const baselinePeers = useMemo(
-    () =>
-      sliceReady &&
-      !sliceStaleForComplete &&
-      slice.state.attributionBaselinePeers.length > 0
-        ? new Set(slice.state.attributionBaselinePeers)
-        : null,
-    [slice, sliceReady, sliceStaleForComplete],
-  );
   return useMemo(
     () =>
       !enabled
         ? () => UNKNOWN_WRITER
         : unsent
           ? createUnsentRowWriterResolver(currentAuthorId, peerWriters)
-          : createRowWriterResolver(peerWriters, isComplete, baselinePeers),
-    [baselinePeers, currentAuthorId, enabled, isComplete, peerWriters, unsent],
+          : createRowWriterResolver(peerWriters, isComplete),
+    [currentAuthorId, enabled, isComplete, peerWriters, unsent],
   );
 }

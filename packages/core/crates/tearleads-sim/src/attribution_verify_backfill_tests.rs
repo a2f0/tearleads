@@ -1,6 +1,5 @@
-//! End-to-end simulation tests proving that `VerifyDocumentHistory` backfills
-//! pre-v36 upgraded documents' `document_verified_attribution` ledger, clears
-//! `attribution_baseline_version`, preserves queued local uncommitted edits,
+//! End-to-end simulation tests proving that `VerifyDocumentHistory` rebuilds
+//! `document_verified_attribution`, preserves queued local uncommitted edits,
 //! and invalidates `document-session` and `document-history` slices.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
@@ -10,7 +9,8 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort as _};
 use tearleads_client::repos::document_attribution::{
-    AttributionAuthorityKind, list_document_verified_attribution,
+    AttributionAuthorityKind, delete_document_verified_attribution,
+    list_document_verified_attribution,
 };
 use tearleads_proto::engine::v1 as pb;
 
@@ -34,30 +34,9 @@ fn list_slice_revs(dev: &mut AppDevice) -> Result<BTreeMap<String, u64>, SimErro
         .collect())
 }
 
-fn rewind_device_to_pre_v36_and_migrate(
-    dev: &mut AppDevice,
-    local_id: &str,
-) -> Result<(), SimError> {
-    {
-        let db = dev.database()?;
-        let _ = db.exec(&SqlQuery {
-            sql: r#"UPDATE "document_sync_progress" SET attribution_baseline_version = NULL WHERE app_kind = ?1 AND local_id = ?2"#.to_owned(),
-            bindings: vec![
-                SqlValue::Text(APP_KIND.to_owned()),
-                SqlValue::Text(local_id.to_owned()),
-            ],
-        })?;
-        let _ = db.exec(&SqlQuery {
-            sql: r#"DROP TABLE "document_verified_attribution""#.to_owned(),
-            bindings: Vec::new(),
-        })?;
-        let _ = db.exec(&SqlQuery {
-            sql: r#"DELETE FROM "local_schema_migrations" WHERE version >= 36"#.to_owned(),
-            bindings: Vec::new(),
-        })?;
-    }
-    let _: pb::MigrateSchemaResponse =
-        dev.call(rpc!(System, MigrateSchema), &pb::MigrateSchemaRequest {})?;
+fn clear_verified_attribution(dev: &mut AppDevice, local_id: &str) -> Result<(), SimError> {
+    let db = dev.database()?;
+    let _ = delete_document_verified_attribution(db, APP_KIND, local_id)?;
     Ok(())
 }
 
@@ -97,24 +76,23 @@ fn drive_verify_history_without_background_sync(
 }
 
 #[test]
-fn verify_history_backfills_pre_v36_baseline_and_invalidates_document_slices()
+fn verify_history_rebuilds_attribution_ledger_and_invalidates_document_slices()
 -> Result<(), SimError> {
     let SharedNoteWorld {
         mut world,
         bob_uid,
         doc_id,
         ..
-    } = setup_shared_note_world(0xA771_0003, "PreV36Verify", "Line from Alice")?;
+    } = setup_shared_note_world(0xA771_0003, "VerifyRebuild", "Line from Alice")?;
     let alice_uid = world.device(LAPTOP)?.user_id().to_owned();
 
-    // Bob adds a second synced line so two distinct peers live in pre-v36 history.
+    // Bob adds a second synced line so two distinct peers live in the history.
     world
         .device(BOB_LAPTOP)?
         .write_text(&doc_id, "Line from Alice\nLine from Bob")?;
     world.settle()?;
 
-    // Rewind BOB_LAPTOP to pre-v36 and re-run real MigrateSchema -> baseline populated.
-    rewind_device_to_pre_v36_and_migrate(world.device(BOB_LAPTOP)?, &doc_id)?;
+    clear_verified_attribution(world.device(BOB_LAPTOP)?, &doc_id)?;
 
     let before_slice = world
         .device(BOB_LAPTOP)?
@@ -122,7 +100,6 @@ fn verify_history_backfills_pre_v36_baseline_and_invalidates_document_slices()
             local_id: Some(doc_id.clone()),
         })?
         .state;
-    assert_eq!(before_slice.attribution_baseline_peers.len(), 2);
     assert_eq!(before_slice.peer_writers.len(), 0);
     assert_eq!(before_slice.attribution_spans.len(), 0);
 
@@ -151,7 +128,6 @@ fn verify_history_backfills_pre_v36_baseline_and_invalidates_document_slices()
             local_id: Some(doc_id.clone()),
         })?
         .state;
-    assert_eq!(after_slice.attribution_baseline_peers.len(), 0);
     assert_eq!(after_slice.peer_writers.len(), 2);
     assert!(
         after_slice
@@ -202,7 +178,7 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
         bob_uid,
         doc_id,
         ..
-    } = setup_shared_note_world(0xA771_0004, "PreV36Queued", "Synced Alice line")?;
+    } = setup_shared_note_world(0xA771_0004, "VerifyQueued", "Synced Alice line")?;
     let alice_uid = world.device(LAPTOP)?.user_id().to_owned();
 
     // Pause org sync on BOB_LAPTOP so background push stays paused while
@@ -235,8 +211,7 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
         },
     )?;
 
-    // Rewind BOB_LAPTOP to pre-v36, then stage a local uncommitted edit without pushing.
-    rewind_device_to_pre_v36_and_migrate(world.device(BOB_LAPTOP)?, &doc_id)?;
+    clear_verified_attribution(world.device(BOB_LAPTOP)?, &doc_id)?;
     world
         .device(BOB_LAPTOP)?
         .write_text_without_step(&doc_id, "Synced Alice line\nQueued Bob line")?;
@@ -272,7 +247,6 @@ fn verify_history_backfill_preserves_queued_local_uncommitted_spans() -> Result<
             local_id: Some(doc_id.clone()),
         })?
         .state;
-    assert_eq!(after_slice.attribution_baseline_peers.len(), 0);
     assert_eq!(after_slice.peer_writers.len(), 2);
     Ok(())
 }

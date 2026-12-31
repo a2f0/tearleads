@@ -227,11 +227,11 @@ fn runtime_peer_seed_matches_record_peer_derivation_before_and_after_peer_salt()
         expected_hkdf
     );
 
-    // Legacy executor without runtime_peer_seed still honors resolve_document_peer_id fallback
-    let legacy =
+    // An executor without runtime_peer_seed honors the base-peer fallback.
+    let base_peer =
         resolve_document_peer_id(&mut storage, "documents", "doc-local-1", 99, "user-self")
             .unwrap();
-    let legacy_via_seed = resolve_document_peer_id_with_seed(
+    let base_via_seed = resolve_document_peer_id_with_seed(
         &mut storage,
         "documents",
         "doc-local-1",
@@ -241,7 +241,7 @@ fn runtime_peer_seed_matches_record_peer_derivation_before_and_after_peer_salt()
         None,
     )
     .unwrap();
-    assert_eq!(legacy, legacy_via_seed);
+    assert_eq!(base_peer, base_via_seed);
 }
 
 #[test]

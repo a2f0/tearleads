@@ -143,7 +143,7 @@ pub fn derive_signed_record_peer_id(
 /// Inputs for [`derive_peer_id_with_optional_key`].
 #[derive(Debug, Clone, Copy)]
 pub struct PeerIdDerivationInput<'a> {
-    /// Optional runtime peer seed for legacy seed derivation.
+    /// Optional runtime peer seed for runtime-seed derivation when no enrolled signing key is available.
     pub runtime_seed: Option<&'a str>,
     /// Fallback base peer ID when `runtime_seed` is absent.
     pub base_peer_id: u64,
@@ -165,7 +165,7 @@ pub struct PeerIdDerivationInput<'a> {
 
 /// Derives a record peer ID using HKDF-SHA256 bound to `device_signing_public_key`
 /// whenever a full ML-DSA-87 key, a document scope ID, and a non-empty
-/// `peer_salt` are available; otherwise falls back to legacy seed derivation.
+/// `peer_salt` are available; otherwise derives from the runtime peer seed.
 ///
 /// # Errors
 /// Returns [`SyncError`] on HKDF or seed serialization failure.
