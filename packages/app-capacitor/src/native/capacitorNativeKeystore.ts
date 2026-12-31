@@ -1,5 +1,4 @@
 import {
-  createIndexedDbWrappingKeyKeystore,
   createNativeBridgeWrappingKeyKeystore,
   type NativeBridgeKeystoreTransport,
   type WrappingKeyKeystore,
@@ -10,16 +9,10 @@ import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 export const CAPACITOR_IOS_KEYCHAIN_PROVIDER = "ios-keychain";
 export const CAPACITOR_ANDROID_KEYSTORE_PROVIDER = "android-keystore";
-const LEGACY_BROWSER_INDEXED_DB_PROVIDER = "browser-indexeddb";
 
 export type CapacitorNativeKeystoreProvider =
   | typeof CAPACITOR_IOS_KEYCHAIN_PROVIDER
   | typeof CAPACITOR_ANDROID_KEYSTORE_PROVIDER;
-
-export interface CapacitorNativeKeystoreOptions {
-  /** Override IndexedDB factory used only during lazy legacy manifest migration. */
-  readonly legacyIndexedDB?: IDBFactory | undefined;
-}
 
 function readRequiredString(value: unknown, field: string): string {
   if (typeof value !== "object" || value === null) {
@@ -111,24 +104,13 @@ function createCapacitorKeystoreTransport(
  * Capacitor {@link WrappingKeyKeystore} backed by iOS Keychain
  * (`SecItem*` + CryptoKit AES-256-GCM) or Android Keystore (`AndroidKeyStore`
  * hardware-backed non-extractable AES-256-GCM). Raw wrapping-key bytes never
- * enter the WebView. Pre-existing `browser-indexeddb` raw-bytes manifests are
- * unwrapped lazily on first open and transparently re-wrapped onto the OS
- * keystore.
+ * enter the WebView.
  */
 export function createCapacitorNativeKeystore(
   plugin: TearleadsEnginePlugin,
   provider: CapacitorNativeKeystoreProvider,
-  options?: CapacitorNativeKeystoreOptions,
 ): WrappingKeyKeystore {
   return createNativeBridgeWrappingKeyKeystore({
-    legacyKeystore: {
-      create: () =>
-        createIndexedDbWrappingKeyKeystore({
-          indexedDB: options?.legacyIndexedDB,
-          keyMaterialStorage: "raw-bytes",
-        }),
-      provider: LEGACY_BROWSER_INDEXED_DB_PROVIDER,
-    },
     provider,
     transport: createCapacitorKeystoreTransport(plugin),
   });
@@ -137,9 +119,8 @@ export function createCapacitorNativeKeystore(
 /**
  * Resolves the local-keyring host options for Capacitor boot:
  * - Native mobile (`isNativePlatform: true`): requires iOS Keychain / Android
- *   Keystore `WrappingKeyKeystore` (keeping PIN locking enabled and lazily
- *   migrating any pre-existing `raw-bytes` manifests). Fails closed instead of
- *   falling back to `raw-bytes` in WebView IndexedDB.
+ *   Keystore `WrappingKeyKeystore` (keeping PIN locking enabled) and fails
+ *   closed if unavailable.
  * - Non-native browser dev shell (`isNativePlatform: false`): omits
  *   `createWrappingKeyKeystore` to use standard non-extractable `CryptoKey`
  *   IndexedDB wrapping.
@@ -163,9 +144,7 @@ export function resolveCapacitorKeyringHostOptions(input: {
     };
   }
   if (input.isNativePlatform) {
-    throw new Error(
-      "Native OS keystore is required on mobile platforms; raw-bytes WebView fallback is retired.",
-    );
+    throw new Error("Native OS keystore is required on mobile platforms.");
   }
   return {};
 }

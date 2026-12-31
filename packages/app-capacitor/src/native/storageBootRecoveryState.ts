@@ -56,8 +56,7 @@ export type CapacitorBootStorageResult =
  *   standard browser `CryptoKey` IndexedDB wrapping.
  * - Native iOS / Android (`isNativePlatform`): requires in-process
  *   `libtearleads_native` (`nativeEngine`) and OS Keychain / Android Keystore
- *   (`nativeKeystore`). Fails closed into recovery UI instead of falling back
- *   to WebView OPFS or `raw-bytes` keys.
+ *   (`nativeKeystore`). Fails closed into recovery UI if unavailable.
  */
 export async function resolveCapacitorBootStorage(deps: {
   readonly diagnostics?: AppDiagnostics | undefined;
@@ -82,7 +81,7 @@ export async function resolveCapacitorBootStorage(deps: {
     }
     if (!capabilities.nativeKeystore) {
       throw new Error(
-        "Native OS keystore is unavailable in this mobile build; refusing to fall back to raw-bytes WebView keys.",
+        "Native OS keystore is unavailable in this mobile build.",
       );
     }
     return {

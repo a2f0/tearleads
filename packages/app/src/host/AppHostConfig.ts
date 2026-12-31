@@ -9,7 +9,6 @@ import type {
   NetworkStatusSource,
   PurchasesCapability,
   WrappingKeyKeystore,
-  WrappingKeyMaterialStorage,
 } from "@tearleads/client-sdk";
 import type {
   EngineWaitReason,
@@ -286,21 +285,6 @@ export interface AppHostConfigOptions {
    */
   readonly disablePrinting?: boolean | undefined;
   readonly localIdentityNamespace?: string | undefined;
-  /**
-   * How the fallback IndexedDB wrapping key is persisted when no
-   * {@link createWrappingKeyKeystore} is provided. Native shells (Electrobun,
-   * Capacitor) should supply {@link createWrappingKeyKeystore} backed by OS
-   * Keychain / Android Keystore instead of `"raw-bytes"`; browsers leave both
-   * unset for the default non-extractable IndexedDB `CryptoKey`.
-   *
-   * Prefer this or {@link createWrappingKeyKeystore} over supplying
-   * {@link AppHostConfigOptions.createLocalKeyring}: overriding the whole
-   * factory takes keyring construction away from `LocalKeyringLockProvider`,
-   * which disables PIN locking outright.
-   */
-  readonly localKeyringKeyMaterialStorage?:
-    | WrappingKeyMaterialStorage
-    | undefined;
   readonly navigationMode?: NavigationMode | undefined;
   readonly openSubscriptionManagement?:
     | OpenSubscriptionManagementFn

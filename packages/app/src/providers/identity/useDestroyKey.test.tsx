@@ -1,6 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import {
-  blobThumbnailNamespace,
   createEngineRuntimeShell,
   createMemoryBlobStore,
   type Tearleads,
@@ -26,9 +25,9 @@ import {
 import { sqliteDbNameForSigningFingerprint } from "../db/sqliteDbName";
 import { useDestroyKey } from "./useDestroyKey";
 
-/** An identity's attachment namespace and the thumbnails drawn from it. */
+/** An identity's per-key OPFS blob namespace. */
 function identityBlobNamespaces(fingerprint: string): Set<string> {
-  return new Set([fingerprint, blobThumbnailNamespace(fingerprint)]);
+  return new Set([fingerprint]);
 }
 
 afterEach(() => {

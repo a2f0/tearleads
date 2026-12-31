@@ -20,7 +20,6 @@ import {
   createNativeBridgeWrappingKeyKeystore,
   createPinCodeBrowserLocalKeyring,
   createPinCodeWrappingKeyKeystore,
-  createWebViewLocalKeyring,
   DEFAULT_DOCUMENT_KIND,
   type DocumentAttachmentUpload,
   isPinCodeWrappedLocalSecretEnvelope,
@@ -59,7 +58,6 @@ test("root entrypoint exposes public facade symbols", () => {
   expect(createNativeBridgeWrappingKeyKeystore).toBeFunction();
   expect(createPinCodeBrowserLocalKeyring).toBeFunction();
   expect(createPinCodeWrappingKeyKeystore).toBeFunction();
-  expect(createWebViewLocalKeyring).toBeFunction();
   expect(isPinCodeWrappedLocalSecretEnvelope).toBeFunction();
   expect(localKeyringManifestScopeHash).toBeFunction();
   expect(readBlobByteSource).toBeFunction();
@@ -128,7 +126,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "WRAPPED_LOCAL_SECRET_FORMAT",
   "backupFileRequiresPassword",
   "blobByteSourceInputLength",
-  "blobThumbnailNamespace",
   "blobThumbnailSourceType",
   "buildOrganizationProfileDocumentPatch",
   "buildRosterProfileDocumentPatch",
@@ -167,7 +164,6 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createRevenueCatPurchases",
   "createUnavailableDirectCheckout",
   "createUnavailablePurchases",
-  "createWebViewLocalKeyring",
   "createWorkerEngineTransport",
   "decodeLocalKeyringSqliteKey",
   "deleteAccount",

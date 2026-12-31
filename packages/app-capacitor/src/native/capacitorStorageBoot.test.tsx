@@ -40,7 +40,6 @@ test("resolveCapacitorBootStorage skips native probes on web and fails closed wh
     diagnostics,
     isNativePlatform: true,
     readCapabilities: async () => ({
-      hasNativeData: false,
       nativeEngine: false,
       nativeKeystore: true,
     }),
@@ -53,7 +52,6 @@ test("resolveCapacitorBootStorage skips native probes on web and fails closed wh
     diagnostics,
     isNativePlatform: true,
     readCapabilities: async () => ({
-      hasNativeData: false,
       nativeEngine: true,
       nativeKeystore: false,
     }),
@@ -88,12 +86,10 @@ test("transitionStorageBootRecoveryState enforces two-step confirmation before r
 
 test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, native storage, and starts on native engine", async () => {
   const events: string[] = [];
-  let hasNativeData = true;
 
   const firstBoot = await resolveCapacitorBootStorage({
     isNativePlatform: true,
     readCapabilities: async () => ({
-      hasNativeData,
       nativeEngine: false,
       nativeKeystore: true,
     }),
@@ -106,7 +102,6 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
     },
     clearNativeCache: async () => {
       events.push("clear-native");
-      hasNativeData = false;
     },
     clearSessionStorage: () => {
       events.push("clear-session");
@@ -135,7 +130,6 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
   const nextBoot = await resolveCapacitorBootStorage({
     isNativePlatform: true,
     readCapabilities: async () => ({
-      hasNativeData,
       nativeEngine: true,
       nativeKeystore: true,
     }),

@@ -55,7 +55,7 @@ fallback assets (`worker.js`, `engine-worker.js`, `sqlite3.wasm`,
 served. Both packaged and development apps use `http://127.0.0.1:3002` so
 localStorage and IndexedDB retain the same origin after a restart.
 
-### Native Rust storage and engine (greenfield cutover)
+### Native Rust storage and engine
 
 All desktop platforms — macOS, Linux (local and Docker release), and Windows
 (CI and release) — compile and bundle `@tearleads/core`'s native shared library
@@ -70,17 +70,15 @@ directly to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNative
 (running HTTP, WebSocket, and timer sync effects in-process inside the Bun main
 process via `libtearleads_native` ABI v7 `NativeSyncDriver`, with no WebView JS
 sync runner), OS keychain wrapping, and native app-data keyring manifests
-(`Utils.paths.userData/native-keyring/`, with lazy migration from pre-existing
-WebView IndexedDB manifests) with `releaseDatabaseOnPageHide: false` (skipping
-browser OPFS worker termination while `createElectrobunNativeEngineClient`
-still closes its main-process handle and `NativeSyncDriver` on `pagehide` and
-reloads if the main-process handle closes unexpectedly), failing
-closed if the preload bridge config is missing instead of falling back to
-WebView workers.
+(`Utils.paths.userData/native-keyring/`) with `releaseDatabaseOnPageHide: false`
+(skipping browser OPFS worker termination while
+`createElectrobunNativeEngineClient` still closes its main-process handle and
+`NativeSyncDriver` on `pagehide` and reloads if the main-process handle closes
+unexpectedly), failing closed if the preload bridge config is missing instead
+of falling back to WebView workers.
 
-This is an intentional greenfield cutover with no legacy OPFS migration. Local
-`dev`, macOS releases, Linux Docker releases (`linuxRelease.Dockerfile`), and
-Windows CI/release builds (`electrobun-windows.yml`) all require
+Local `dev`, macOS releases, Linux Docker releases (`linuxRelease.Dockerfile`),
+and Windows CI/release builds (`electrobun-windows.yml`) all require
 `packages/core/pkg/native/<lib>` (`bun run --filter=@tearleads/core build:native`,
 run automatically by `runElectronbun.sh`, `prepareWorkspace.sh`, the Docker
 `rust-builder` stage, and the Windows workflow) and fail closed at package time
@@ -322,8 +320,7 @@ The local test requires Bun and Git Bash and isolates storage in a temporary
 `LOCALAPPDATA` directory.
 
 On Linux, bundling CEF keeps desktop rendering, IndexedDB, and DevTools
-behavior consistent across distributions. The WebView storage constraints for
-browser and legacy mobile targets are in
+behavior consistent across distributions. Browser storage constraints are in
 [soft limits](../../docs/limits-soft.md#client-sqlite-and-opfs).
 
 On a Linux desktop, exercise that native boundary and a real process restart:

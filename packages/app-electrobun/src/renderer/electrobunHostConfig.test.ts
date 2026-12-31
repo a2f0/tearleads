@@ -64,7 +64,6 @@ describe("createElectrobunHostConfig", () => {
     expect(config.createEngineClient).toBeDefined();
     expect(config.deleteEngineDatabase).toBeDefined();
     expect(config.engineIdentityKeys).toBeDefined();
-    expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
     expect(config.createLocalKeyringManifestStore).toBeFunction();
     expect(config.createWrappingKeyKeystore?.().provider).toBe(
       "electrobun-os-keychain",
@@ -85,7 +84,7 @@ describe("createElectrobunHostConfig", () => {
     await client?.close();
   });
 
-  test("selects headless CryptoKey keystore when OS keychain is unavailable without falling back to raw-bytes", () => {
+  test("selects headless CryptoKey keystore when OS keychain is unavailable", () => {
     const { bridge } = createStubBridgeClient();
     const originalIndexedDB = globalThis.indexedDB;
     const hadIndexedDB = "indexedDB" in globalThis;
@@ -106,7 +105,6 @@ describe("createElectrobunHostConfig", () => {
 
       expect(config.releaseDatabaseOnPageHide).toBe(false);
       expect(config.showTestSystemWarning).toBe(true);
-      expect(config.localKeyringKeyMaterialStorage).toBeUndefined();
       expect(config.createLocalKeyringManifestStore).toBeUndefined();
       expect(config.createWrappingKeyKeystore?.().provider).toBe(
         "electrobun-indexeddb-cryptokey",

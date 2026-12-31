@@ -178,8 +178,6 @@ function createNativeStorageManagers(
     readonly engineDir: string;
     readonly keystoreModeFile: string;
     readonly keystoreStateFile: string;
-    readonly legacyBlobsDir: string;
-    readonly legacySqliteDir: string;
     readonly manifestDir: string;
   },
   keystoreOptions: {
@@ -208,8 +206,6 @@ function createNativeStorageManagers(
     : null;
   const wipeAuxiliaryStorage = async () => {
     await Promise.all([
-      rm(paths.legacySqliteDir, { force: true, recursive: true }),
-      rm(paths.legacyBlobsDir, { force: true, recursive: true }),
       rm(paths.keystoreModeFile, { force: true }),
       ...(manifestManager
         ? []
@@ -283,8 +279,6 @@ function resolveNativeHostPaths(
 ) {
   const engineDir = join(userDataDir, "native-engine");
   const manifestDir = join(userDataDir, ELECTROBUN_MANIFEST_DIR_NAME);
-  const legacySqliteDir = join(userDataDir, "native-sqlite");
-  const legacyBlobsDir = join(userDataDir, "native-blobs");
   const keystoreStateFile = join(userDataDir, ELECTROBUN_KEYSTORE_STATE_FILE);
   const keystoreModeFile = join(userDataDir, ELECTROBUN_KEYSTORE_MODE_FILE);
   const hasExistingKeystoreMarker =
@@ -294,8 +288,6 @@ function resolveNativeHostPaths(
     hasExistingKeystoreMarker,
     keystoreModeFile,
     keystoreStateFile,
-    legacyBlobsDir,
-    legacySqliteDir,
     manifestDir,
   };
 }

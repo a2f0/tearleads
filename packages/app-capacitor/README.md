@@ -35,7 +35,7 @@ the mobile native library is built and linked (`packages/core`'s
   [`storageBootRecoveryState.ts`](src/native/storageBootRecoveryState.ts) and
   [`tearleadsEnginePlugin.ts`](src/native/tearleadsEnginePlugin.ts) require
   `nativeEngine && nativeKeystore` on native iOS and Android without falling
-  back to WebView OPFS or `raw-bytes` keys (only the non-native browser dev
+  back to WebView OPFS (only the non-native browser dev
   shell uses `/engine-worker.js`).
   [`capacitorStorageHostOptions.ts`](src/native/capacitorStorageHostOptions.ts)
   wires [`src/index.tsx`](src/index.tsx) directly to

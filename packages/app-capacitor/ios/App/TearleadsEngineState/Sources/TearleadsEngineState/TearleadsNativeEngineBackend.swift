@@ -50,13 +50,6 @@ func tearleadsEnsurePrivateDirectory(_ url: URL) throws {
     applyFileProtectionBestEffort(url)
 }
 
-func tearleadsDirectoryHasFiles(_ url: URL) -> Bool {
-    guard let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
-        return false
-    }
-    return !entries.isEmpty
-}
-
 private let sqliteKeyByteCount = 32
 
 private func hexNibble(_ byte: UInt8) -> UInt8? {

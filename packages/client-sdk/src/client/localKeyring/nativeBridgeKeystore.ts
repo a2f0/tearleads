@@ -64,18 +64,7 @@ export interface NativeBridgeKeystoreTransport {
   }): Promise<NativeBridgeKeystoreWrapResult>;
 }
 
-/**
- * Optional lazy legacy keystore used solely to unwrap pre-existing manifests
- * during transparent upgrade migration onto the native OS keystore. `create()`
- * is never invoked unless an envelope matching `provider` is encountered.
- */
-export interface LegacyWrappingKeyKeystoreFallback {
-  readonly create: () => WrappingKeyKeystore;
-  readonly provider: string;
-}
-
 export interface NativeBridgeWrappingKeyKeystoreOptions {
-  readonly legacyKeystore?: LegacyWrappingKeyKeystoreFallback | undefined;
   readonly provider: string;
   readonly transport: NativeBridgeKeystoreTransport;
 }
@@ -125,42 +114,12 @@ function assertValidAesGcmFields(ivBase64: string, ciphertextBase64: string) {
 
 class NativeBridgeWrappingKeyKeystore implements WrappingKeyKeystore {
   readonly provider: string;
-  private readonly legacyKeystore: LegacyWrappingKeyKeystoreFallback | null;
-  private legacyKeystoreInstance: WrappingKeyKeystore | null = null;
   private readonly transport: NativeBridgeKeystoreTransport;
 
   constructor(options: NativeBridgeWrappingKeyKeystoreOptions) {
     assertNonEmptyString(options.provider, "Native keystore provider");
-    if (options.legacyKeystore) {
-      assertNonEmptyString(
-        options.legacyKeystore.provider,
-        "Legacy keystore provider",
-      );
-      if (options.legacyKeystore.provider === options.provider) {
-        throw new Error(
-          "Legacy keystore provider must differ from native keystore provider.",
-        );
-      }
-    }
     this.provider = options.provider;
     this.transport = options.transport;
-    this.legacyKeystore = options.legacyKeystore ?? null;
-  }
-
-  close(): void {
-    const legacy = this.legacyKeystoreInstance;
-    this.legacyKeystoreInstance = null;
-    legacy?.close?.();
-  }
-
-  async cleanupMigratedWrappingKey(
-    scope: LocalKeyringScope,
-    envelope: WrappedLocalSecretEnvelope,
-  ): Promise<void> {
-    if (!this.needsRewrap(envelope)) {
-      return;
-    }
-    await this.getOrCreateLegacyKeystore().deleteWrappingKey(scope);
   }
 
   async deleteWrappingKey(scope: LocalKeyringScope): Promise<void> {
@@ -186,13 +145,6 @@ class NativeBridgeWrappingKeyKeystore implements WrappingKeyKeystore {
     return { keyId: ensured.keyId, provider: this.provider };
   }
 
-  needsRewrap(envelope: WrappedLocalSecretEnvelope): boolean {
-    return (
-      this.legacyKeystore !== null &&
-      envelope.provider === this.legacyKeystore.provider
-    );
-  }
-
   async unwrapSecret({
     context,
     envelope,
@@ -202,12 +154,6 @@ class NativeBridgeWrappingKeyKeystore implements WrappingKeyKeystore {
       actual: envelope.context,
       expected: context,
     });
-    if (this.needsRewrap(envelope)) {
-      return this.getOrCreateLegacyKeystore().unwrapSecret({
-        context,
-        envelope,
-      });
-    }
     const iv = assertUnwrappableAesGcmEnvelope({
       algorithm: AES_GCM_ALGORITHM,
       context,
@@ -267,16 +213,6 @@ class NativeBridgeWrappingKeyKeystore implements WrappingKeyKeystore {
       version: 1,
       wrappedAt: new Date().toISOString(),
     };
-  }
-
-  private getOrCreateLegacyKeystore(): WrappingKeyKeystore {
-    if (!this.legacyKeystore) {
-      throw new Error("Legacy wrapping key keystore is not configured.");
-    }
-    if (!this.legacyKeystoreInstance) {
-      this.legacyKeystoreInstance = this.legacyKeystore.create();
-    }
-    return this.legacyKeystoreInstance;
   }
 }
 
