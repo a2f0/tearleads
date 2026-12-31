@@ -430,7 +430,10 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
     assert_eq!(
         remaining_intent_targets(&mut conn)?,
         vec![
-            ("intent-child-create".to_owned(), Some("c-dormant".to_owned())),
+            (
+                "intent-child-create".to_owned(),
+                Some("c-dormant".to_owned())
+            ),
             ("intent-multi-target".to_owned(), Some("c-live".to_owned())),
             ("intent-other-move".to_owned(), Some("c-dormant".to_owned())),
             (

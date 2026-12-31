@@ -337,9 +337,8 @@ fn device_first_sync_upgrades_unqueued_v1_contacts_copy_and_preserves_queued_v1_
 
         let copy_id = format!("local-{tag}-v1-contacts");
         seed_offline_container(&mut h.db, &copy_id, "org-1", Some("root-1"), "Contacts");
-        let _ = h
-            .db
-            .exec(&SqlQuery {
+        let _ =
+            h.db.exec(&SqlQuery {
                 sql: r#"UPDATE "containers" SET system_slot = ?2 WHERE id = ?1"#.to_owned(),
                 bindings: vec![
                     SqlValue::Text(copy_id.clone()),
@@ -369,7 +368,10 @@ fn device_first_sync_upgrades_unqueued_v1_contacts_copy_and_preserves_queued_v1_
             .unwrap()
             .expect("Contacts container");
         let expected_slot = if pre_queued { &v1_slot } else { &v2_slot };
-        assert_eq!(contacts.system_slot.as_deref(), Some(expected_slot.as_str()));
+        assert_eq!(
+            contacts.system_slot.as_deref(),
+            Some(expected_slot.as_str())
+        );
         let intent = get_local_intent(&mut h.db, LocalIntentLane::ContainerCreate, &copy_id)
             .unwrap()
             .expect("Contacts must have a pending container.create intent");
