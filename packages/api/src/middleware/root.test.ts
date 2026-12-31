@@ -25,6 +25,7 @@ function rootApp(
     }
     const session = {
       createdAt: 0,
+      deviceId: null,
       fingerprint: "a".repeat(64),
       id: "b".repeat(64),
       ipAddresses: [],

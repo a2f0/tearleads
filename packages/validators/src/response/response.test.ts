@@ -16,6 +16,7 @@ import {
   isListDocumentAttachmentsResponse,
   isListSessionsResponse,
   isMultipartBlobStageStatusResponse,
+  isOrganizationMembershipsResponse,
   isPrincipalPolicyBundleResponse,
   isPrincipalStateResponse,
   isUploadMultipartBlobPartResponse,
@@ -120,14 +121,17 @@ test("session responses", () => {
   const session = {
     id: "a".repeat(64),
     createdAt: new Date().toISOString(),
+    deviceId: null,
     ipAddresses: ["198.51.100.10"],
     isCurrent: true,
     lastActiveAt: new Date().toISOString(),
     lastActiveIp: "198.51.100.10",
     signingKeyFingerprint: "signing-fingerprint",
   };
+  const { deviceId: _omitted, ...sessionWithoutDeviceId } = session;
 
   expect(isUserSessionResponse(session)).toBe(true);
+  expect(isUserSessionResponse(sessionWithoutDeviceId)).toBe(false);
   expect(isListSessionsResponse({ sessions: [session] })).toBe(true);
   expect(isUserSessionResponse({ ...session, id: "not-hex" })).toBe(false);
   expect(isUserSessionResponse({ ...session, ipAddresses: [123] })).toBe(false);
@@ -137,6 +141,16 @@ test("session responses", () => {
     isListSessionsResponse({ sessions: [{ ...session, id: "bad" }] }),
   ).toBe(false);
   expect(isListSessionsResponse(null)).toBe(false);
+});
+
+test("organization memberships responses require revision", () => {
+  expect(
+    isOrganizationMembershipsResponse({ memberships: [], revision: "rev-1" }),
+  ).toBe(true);
+  expect(isOrganizationMembershipsResponse({ memberships: [] })).toBe(false);
+  expect(
+    isOrganizationMembershipsResponse({ memberships: [], revision: 123 }),
+  ).toBe(false);
 });
 
 test("multipart blob stage responses", () => {

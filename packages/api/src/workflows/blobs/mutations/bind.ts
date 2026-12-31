@@ -323,9 +323,8 @@ async function persistBindKeysAndHeaders(
     stagedBlob: input.stagedBlob,
     userId: input.userId,
   });
-  // Intentional verification flag day: a legacy blob without a persisted
-  // signed write header cannot be re-bound because the receiving client would
-  // have no independent proof of who wrote its ciphertext.
+  // Every blob must carry a persisted signed write header so the receiving
+  // client has independent proof of who wrote its ciphertext.
   const storedWriteHeader = await requireBlobWriteHeader(input.blobId, tx);
   await registerAttachmentBlobs({
     blobIds: [

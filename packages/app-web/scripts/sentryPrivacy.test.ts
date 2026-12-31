@@ -3,8 +3,8 @@ import type { Event } from "@sentry/browser";
 import {
   type SentryPrivacyConfig,
   sanitizeBreadcrumb,
-  sanitizeSentryEvent,
-} from "@tearleads/diagnostics/privacy";
+  sanitizeBrowserSentryEvent,
+} from "@tearleads/diagnostics/browser";
 
 const secret = "private-document-key-person@example.test";
 const config: SentryPrivacyConfig = {
@@ -77,7 +77,7 @@ function event(): Event {
 }
 
 test("events contain only static categories, generated code positions, release and safe breadcrumbs", () => {
-  const safe = sanitizeSentryEvent(event(), config);
+  const safe = sanitizeBrowserSentryEvent(event(), config);
   expect(safe).not.toBeNull();
   expect(JSON.stringify(safe)).not.toContain(secret);
   expect(safe?.exception?.values).toEqual([
@@ -110,7 +110,7 @@ test("events contain only static categories, generated code positions, release a
   expect(safe?.contexts).toBeUndefined();
   expect(safe?.extra).toBeUndefined();
   expect(safe?.fingerprint).toBeUndefined();
-  expect(sanitizeSentryEvent(safe ?? {}, config)).toEqual(safe);
+  expect(sanitizeBrowserSentryEvent(safe ?? {}, config)).toEqual(safe);
 });
 
 test("anonymous DevTools, extension, route URL and string-only errors are discarded", () => {
@@ -128,11 +128,11 @@ test("anonymous DevTools, extension, route URL and string-only errors are discar
     input.exception = {
       values: [{ stacktrace: { frames: [{ filename, lineno: 2 }] } }],
     };
-    expect(sanitizeSentryEvent(input, config)).toBeNull();
+    expect(sanitizeBrowserSentryEvent(input, config)).toBeNull();
   }
-  expect(sanitizeSentryEvent({ message: secret }, config)).toBeNull();
+  expect(sanitizeBrowserSentryEvent({ message: secret }, config)).toBeNull();
   expect(
-    sanitizeSentryEvent({ ...event(), type: "transaction" }, config),
+    sanitizeBrowserSentryEvent({ ...event(), type: "transaction" }, config),
   ).toBeNull();
 });
 
@@ -154,5 +154,7 @@ test("untrusted breadcrumb names and data are rejected and the trail is bounded"
     category: "app.activity",
     data: { area: "notes", action: "navigate" },
   }));
-  expect(sanitizeSentryEvent(input, config)?.breadcrumbs).toHaveLength(30);
+  expect(sanitizeBrowserSentryEvent(input, config)?.breadcrumbs).toHaveLength(
+    30,
+  );
 });

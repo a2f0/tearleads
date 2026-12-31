@@ -30,7 +30,7 @@ function collectLinksByDocumentId(
 
 /**
  * Filters persisted roster pointers through the authoritative current link
- * set. This keeps legacy or database-corrupt pointers out of every directory
+ * set. This keeps corrupt or out-of-container pointers out of every directory
  * projection instead of asking clients to hydrate an unrelated document.
  */
 export async function listValidRosterProfileDocumentIds(input: {

@@ -35,7 +35,6 @@ type PackRecordScanOutcome =
 
 export const OP_PUT = 1;
 export const OP_DEL = 2;
-const MAGIC_HEADER_V1 = 0x544c4250; // "TLBP" (pre-CRC legacy)
 const MAGIC_HEADER_V2 = 0x544c4232; // "TLB2" (v2 with split header/body CRC-32)
 const MAGIC_TAIL = 0x50424c54; // "PBLT"
 // 4 magic + 1 op + 4 keyLen + 4 valLen + 4 headerCrc32 + 4 bodyCrc32
@@ -253,12 +252,6 @@ function classifyInvalidMagic(
   offset: number,
   totalSize: number,
 ): HeaderScanOutcome {
-  if (magic === MAGIC_HEADER_V1) {
-    return {
-      kind: "corrupt",
-      reason: "unsupported OPFS blob pack format version (v1 TLBP)",
-    };
-  }
   if (magic === 0) {
     const zeroTail = isAllZeroRemainder(pack, offset, totalSize);
     if (zeroTail === null) {

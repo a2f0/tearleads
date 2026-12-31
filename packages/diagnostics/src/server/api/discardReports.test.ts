@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { createPrivateSentryTransport } from "../../combined/transport";
+import { createServerSentryTransport } from "../serverPrivacy";
 import { createDiscardReports } from "./discardReports";
 
 afterEach(() => setSystemTime());
@@ -29,7 +29,7 @@ test("discard reports aggregate counts and send at most once per minute", () => 
 
 test("caller-supplied client reports never pass the transport boundary", async () => {
   const fetchSpy = spyOn(globalThis, "fetch");
-  const transport = createPrivateSentryTransport({
+  const transport = createServerSentryTransport({
     environment: "staging",
     release: "synthetic",
     dist: "staging",
@@ -73,7 +73,7 @@ test("a pending discard report stays inside the caller's flush timeout", async (
       { preconnect: () => {} },
     ),
   );
-  const transport = createPrivateSentryTransport({
+  const transport = createServerSentryTransport({
     environment: "staging",
     release: "synthetic",
     dist: "staging",

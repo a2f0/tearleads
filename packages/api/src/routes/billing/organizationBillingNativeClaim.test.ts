@@ -37,6 +37,7 @@ function nativeClaimRoute(
     requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
       c.set("session", {
         createdAt: Date.now(),
+        deviceId: null,
         fingerprint: "test-fingerprint",
         id: "test-session",
         ipAddresses: [],

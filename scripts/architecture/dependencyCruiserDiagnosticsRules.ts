@@ -1,6 +1,5 @@
 import type { IConfiguration } from "dependency-cruiser";
 import {
-  allPackageSourceRoots,
   packageSourceRoot as sourceRoot,
   testFilePattern,
 } from "./dependencySourceRoots";
@@ -16,22 +15,16 @@ const serverOnlyDiagnosticsPattern =
   "^packages/diagnostics/src/server/(?:api/)?[^./]+\\.ts$";
 const apiOnlyDiagnosticsPattern =
   "^packages/diagnostics/src/server/api/[^./]+\\.ts$";
-const combinedDiagnosticsEntryPattern =
-  "^packages/diagnostics/src/combined/[^./]+\\.ts$";
 
 export const diagnosticsBoundaryRules = [
   {
     name: "diagnostics-shared-core-stays-neutral",
     severity: "error",
     comment:
-      "Shared diagnostics core modules must not import browser-only, server-only, or combined entry modules so either surface can depend on them without cross-bleed.",
+      "Shared diagnostics core modules must not import browser-only or server-only modules so either surface can depend on them without cross-bleed.",
     from: { path: sharedCoreDiagnosticsPattern },
     to: {
-      path: [
-        browserOnlyDiagnosticsPattern,
-        serverOnlyDiagnosticsPattern,
-        combinedDiagnosticsEntryPattern,
-      ],
+      path: [browserOnlyDiagnosticsPattern, serverOnlyDiagnosticsPattern],
     },
   },
   {
@@ -49,17 +42,6 @@ export const diagnosticsBoundaryRules = [
       "Server and API diagnostics modules stay free of browser activity vocabulary and client network-failure code so Worker bundles never pull client diagnostics code.",
     from: { path: serverOnlyDiagnosticsPattern },
     to: { path: browserOnlyDiagnosticsPattern },
-  },
-  {
-    name: "production-uses-scoped-diagnostics-entries",
-    severity: "error",
-    comment:
-      "The combined privacy and transport entry points exist for cross-runtime tests; production hosts must import browser or server entry points so bundles stay isolated.",
-    from: {
-      path: [...allPackageSourceRoots],
-      pathNot: [testFilesPattern, combinedDiagnosticsEntryPattern],
-    },
-    to: { path: combinedDiagnosticsEntryPattern },
   },
   {
     name: "server-packages-do-not-import-browser-diagnostics",

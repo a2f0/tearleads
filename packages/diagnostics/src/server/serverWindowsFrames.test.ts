@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { SentryPrivacyConfig } from "../combined/privacy";
-import { sanitizeSentryEvent } from "../combined/privacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { sanitizeServerSentryEvent } from "./serverPrivacy";
 
 for (const serverSourceRoot of [
   "C:\\Users\\Private Name\\Tearleads\\Resources\\app",
@@ -17,7 +17,7 @@ for (const serverSourceRoot of [
       serverSourceRoot,
       runtime: "electrobun-main",
     };
-    const event = sanitizeSentryEvent(
+    const event = sanitizeServerSentryEvent(
       {
         tags: { diagnostic_source: "unhandled-error" },
         exception: {

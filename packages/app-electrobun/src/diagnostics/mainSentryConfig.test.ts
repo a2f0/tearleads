@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sanitizeSentryEvent } from "@tearleads/diagnostics/privacy";
+import { sanitizeServerSentryEvent } from "@tearleads/diagnostics/server";
 import { resolveElectrobunMainSentryConfig } from "./mainSentryConfig";
 
 const commit = "b".repeat(40);
@@ -58,7 +58,7 @@ test("main config fails closed", () => {
 test("main frames admit only the packaged bundle", () => {
   const config = resolveElectrobunMainSentryConfig(input);
   if (!config) throw new Error("Expected a main-process configuration");
-  const event = sanitizeSentryEvent(
+  const event = sanitizeServerSentryEvent(
     {
       tags: { diagnostic_source: "request-error" },
       exception: {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sanitizeSentryEvent } from "@tearleads/diagnostics/privacy";
+import { sanitizeBrowserSentryEvent } from "@tearleads/diagnostics/browser";
 import { nativeSentryRelease } from "../../scripts/sentryReleaseConfig";
 import {
   type NativeSentryInput,
@@ -81,7 +81,7 @@ test("native errors retain only packaged code locations and finite mini-app acti
   const config = resolveNativeSentryConfig(input, manifest);
   if (!config) throw new Error("Expected configured native diagnostics");
   const secret = "SYNTHETIC_PRIVATE_CONTACT";
-  const event = sanitizeSentryEvent(
+  const event = sanitizeBrowserSentryEvent(
     {
       tags: { diagnostic_source: "boundary", area: "explorer" },
       request: { url: secret },

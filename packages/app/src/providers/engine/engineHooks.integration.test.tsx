@@ -315,6 +315,7 @@ test("useRecoverySummary clears engine summary on org switch and useOrganization
                 syncPaused: false,
               },
             ],
+            revision: "rev-1",
           },
           ok: true,
         };

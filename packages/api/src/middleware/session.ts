@@ -307,7 +307,7 @@ export function createListUserSessions(
 
             return {
               id: data.id,
-              deviceId: data.deviceId ?? null,
+              deviceId: data.deviceId,
               fingerprint: data.fingerprint,
               createdAt: data.createdAt,
               ipAddresses: data.ipAddresses,

@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { createStackParser } from "@sentry/core";
 import { nodeStackLineParser } from "@sentry/core/server";
-import {
-  type SentryPrivacyConfig,
-  sanitizeSentryEvent,
-} from "../../combined/privacy";
+import { sanitizeBrowserSentryEvent } from "../../client/browserPrivacy";
+import type { SentryPrivacyConfig } from "../../core/privacyCore";
 import { sanitizeServerEvent } from "../serverEvent";
+import { sanitizeServerSentryEvent } from "../serverPrivacy";
 import { apiErrorTags } from "./apiDiagnostics";
 
 const config: SentryPrivacyConfig = {
@@ -22,7 +21,7 @@ const config: SentryPrivacyConfig = {
 
 test("forged identifiers, route values, counters, and causes cannot expand the allowlist", () => {
   const secret = "SYNTHETIC_PRIVATE";
-  const safe = sanitizeSentryEvent(
+  const safe = sanitizeServerSentryEvent(
     {
       tags: {
         diagnostic_source: "request-error",
@@ -65,10 +64,10 @@ test("forged identifiers, route values, counters, and causes cannot expand the a
     api_operation: "http.request",
     api_database_stage: "connect",
   });
-  expect(sanitizeSentryEvent(safe ?? {}, config)).toEqual(safe);
+  expect(sanitizeServerSentryEvent(safe ?? {}, config)).toEqual(safe);
   const browserConfig = { ...config };
   delete browserConfig.runtime;
-  const client = sanitizeSentryEvent(
+  const client = sanitizeBrowserSentryEvent(
     { ...safe, tags: { diagnostic_source: "boundary" } },
     browserConfig,
   );

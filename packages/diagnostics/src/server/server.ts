@@ -6,10 +6,15 @@ import { apiErrorTags } from "./api/apiDiagnostics";
 import type { ApiRequestContext } from "./api/apiRequestContext";
 import type { ApiDiagnosticOperation } from "./api/apiVocabulary";
 import { sanitizeServerEvent } from "./serverEvent";
-import { createServerSentryTransport } from "./serverPrivacy";
+import {
+  createServerSentryTransport,
+  sanitizeServerSentryEvent,
+} from "./serverPrivacy";
 
+export type { SentryPrivacyConfig } from "../core/privacyCore";
 export type { ApiRequestContext } from "./api/apiRequestContext";
 export type { ApiDiagnosticOperation } from "./api/apiVocabulary";
+export { createServerSentryTransport, sanitizeServerSentryEvent };
 
 // `background-error` covers post-commit and post-handshake failures the API
 // logged and swallowed: they produce no HTTP error response, so tagging them as

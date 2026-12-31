@@ -8,8 +8,8 @@ import {
 import type { SyncWatermark } from "@tearleads/validators/response";
 
 /** Keep the database-wide position private and bind continuation to the same
- * user, lane and timestamp. A legacy cursor or a different database replays
- * from the start, with the ordinary page bound. */
+ * user, lane and timestamp. An unreadable cursor or a different database
+ * replays from the start, with the ordinary page bound. */
 export function discoveryCursor(
   secret: string,
   scope: readonly [string, "containers" | "documents", string | null],

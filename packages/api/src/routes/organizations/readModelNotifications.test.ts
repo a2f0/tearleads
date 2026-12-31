@@ -130,6 +130,7 @@ test("publishes a committed hint after a downstream post-commit error", async ()
     c.set("session", {
       id: "post-commit-error-session",
       userId: actor.userId,
+      deviceId: null,
       fingerprint: actor.fingerprint,
       createdAt: now,
       ipAddresses: [],

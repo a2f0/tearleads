@@ -12,12 +12,20 @@ import {
 } from "./apiNetworkFailure";
 import {
   createBrowserSentryTransport,
+  sanitizeBreadcrumb,
   sanitizeBrowserSentryEvent,
 } from "./browserPrivacy";
 import {
   createThumbnailFailureReporter,
   thumbnailFailureMessage,
 } from "./thumbnailFailure";
+
+export type { SentryPrivacyConfig } from "../core/privacyCore";
+export {
+  createBrowserSentryTransport,
+  sanitizeBreadcrumb,
+  sanitizeBrowserSentryEvent,
+};
 
 export interface WebDiagnostics extends AppDiagnostics {
   flush: () => PromiseLike<boolean>;

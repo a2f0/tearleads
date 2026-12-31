@@ -27,7 +27,7 @@ function organizationMembershipsRevision(
 async function readMembershipList(
   db: ApiServiceRuntime["db"],
   userId: string,
-): Promise<OrganizationMembershipsResponse & { readonly revision: string }> {
+): Promise<OrganizationMembershipsResponse> {
   const { memberships } = await runListOrganizationMembershipsWorkflow(
     db,
     userId,

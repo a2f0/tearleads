@@ -1,11 +1,14 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { createStackParser } from "@sentry/core";
 import { nodeStackLineParser } from "@sentry/core/server";
-import { sanitizeSentryEvent } from "../../combined/privacy";
-import { createPrivateSentryTransport } from "../../combined/transport";
+import { sanitizeBrowserSentryEvent } from "../../client/browserPrivacy";
 import type { SentryConfig } from "../../core/config";
 import { createServerDiagnostics } from "../server";
 import { sanitizeServerEvent } from "../serverEvent";
+import {
+  createServerSentryTransport,
+  sanitizeServerSentryEvent,
+} from "../serverPrivacy";
 import { apiErrorTags } from "./apiDiagnostics";
 
 const secret = "SYNTHETIC_PRIVATE_PASSWORD_SQL_TOKEN_ID";
@@ -109,7 +112,7 @@ test("only allowlisted capture-site frames survive when a driver has no applicat
     },
   ]);
   expect(JSON.stringify(safe)).not.toContain(secret);
-  const secondPass = sanitizeSentryEvent(safe ?? {}, {
+  const secondPass = sanitizeServerSentryEvent(safe ?? {}, {
     ...config,
     serverSourceRoot: "app://",
   });
@@ -138,7 +141,7 @@ test("only allowlisted capture-site frames survive when a driver has no applicat
 
 test("transport rejects forged API metadata and does not admit arbitrary messages or types", async () => {
   recordRequests();
-  const transport = createPrivateSentryTransport(config)({
+  const transport = createServerSentryTransport(config)({
     url: "https://o1.ingest.us.sentry.io/api/1/envelope/",
     recordDroppedEvent: () => {},
   });
@@ -210,17 +213,17 @@ test("HTTP capture sites retain the error handler and omit only reporter wrapper
 test("browser and desktop privacy exclude API diagnostic tags", () => {
   const { runtime: _runtime, ...browserConfig } = config;
   for (const runtime of [undefined, "electrobun-main"] as const) {
-    const safe = sanitizeSentryEvent(
-      {
-        tags: {
-          diagnostic_source: runtime ? "background-error" : "boundary",
-          api_operation: "websocket.revalidate",
-          api_error_code: "ECONNREFUSED",
-        },
-        exception: { values: [{ type: "DrizzleQueryError", value: secret }] },
+    const inputEvent = {
+      tags: {
+        diagnostic_source: runtime ? "background-error" : "boundary",
+        api_operation: "websocket.revalidate",
+        api_error_code: "ECONNREFUSED",
       },
-      { ...browserConfig, ...(runtime ? { runtime } : {}) },
-    );
+      exception: { values: [{ type: "DrizzleQueryError", value: secret }] },
+    };
+    const safe = runtime
+      ? sanitizeServerSentryEvent(inputEvent, { ...browserConfig, runtime })
+      : sanitizeBrowserSentryEvent(inputEvent, browserConfig);
     expect(safe?.tags).toMatchObject({ privacy: "allowlist-v2" });
     expect(safe?.tags).not.toHaveProperty("api_error_code");
     expect(safe?.exception?.values?.[0]).toMatchObject({

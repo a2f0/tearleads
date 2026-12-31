@@ -21,10 +21,9 @@ const sessionDataSchema = z.custom<Record<string, unknown>>(isPlainObject).pipe(
     createdAt: z.number().refine(isNonNegativeSafeInteger),
     /**
      * The device whose key signed in (#3503), or the one that the session has
-     * enrolled with the root key. Null for a root session until then. Absent
-     * on a session stored before sessions recorded it.
+     * enrolled with the root key. Null for a root session until then.
      */
-    deviceId: z.string().refine(isUuidV4String).nullable().optional(),
+    deviceId: z.string().refine(isUuidV4String).nullable(),
     /** The user's root signing key fingerprint, whichever key signed in. */
     fingerprint: z.string().refine(isSha256HexString),
     id: sessionIdSchema,

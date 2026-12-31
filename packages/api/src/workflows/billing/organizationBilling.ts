@@ -232,9 +232,7 @@ const PENDING_CHANGE_WITHOUT_PERIOD_START_RESOLUTION_EVENT_TYPES = [
 
 /**
  * Latest accepted PRODUCT_CHANGE that its destination's effective event has
- * not consumed. This is a greenfield contract: every stored PRODUCT_CHANGE
- * row uses its destination product id; legacy audit-row semantics are not
- * supported.
+ * not consumed; every stored PRODUCT_CHANGE row uses its destination product id.
  */
 async function resolvePendingNativeSeatCount(
   executor: DatabaseSession,

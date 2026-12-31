@@ -58,6 +58,7 @@ export function createTestSessionData(
 ): SessionData {
   return {
     createdAt: 1,
+    deviceId: null,
     fingerprint: "f".repeat(64),
     id: sessionId,
     ipAddresses: [],
