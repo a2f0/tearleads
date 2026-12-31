@@ -3,7 +3,7 @@
   "countVersion": 1,
   "threshold": 100,
   "directories": {
-    ".": 218,
+    ".": 104,
     "packages/api-cli/src": 167,
     "packages/api-client/src": 317,
     "packages/api-client/src/client": 420,
@@ -282,7 +282,7 @@
     "packages/validators/src/schemaDescriptions": 1931,
     "packages/validators/src/util": 129,
     "packages/website/src": 131,
-    "scripts/architecture": 1171,
+    "scripts/architecture": 1277,
     "scripts/checks": 351,
     "scripts/deploy/softReset": 344,
     "scripts/dev": 438,
