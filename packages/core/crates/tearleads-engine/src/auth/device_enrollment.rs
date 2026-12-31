@@ -18,7 +18,9 @@ pub use super::device_chain_read::{
     self_pin_root_identity,
 };
 pub use super::device_enrollment_helpers::decode_enrollment_keys;
-pub(crate) use super::device_enrollment_helpers::{EnrollmentRowSpec, build_enrollment_row};
+pub(crate) use super::device_enrollment_helpers::{
+    EnrollmentIdentity, EnrollmentRowSpec, build_enrollment_row,
+};
 use super::device_enrollment_helpers::{
     EnrollmentScope, author_enrollment_transition, finalize_committed_enrollment,
     prepare_pending_enrollment, resolve_enrollment_secrets, resolve_if_device_already_in_chain,
@@ -121,15 +123,11 @@ pub struct EnrollUserDeviceInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for EnrollUserDeviceInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "EnrollUserDeviceInput {{ user_id: {:?}, label: {:?}, now_iso: {:?}, .. }}",
-            self.user_id, self.label, self.now_iso
-        )
-    }
-}
+super::impl_redacted_debug!(EnrollUserDeviceInput<'_>, "EnrollUserDeviceInput", |s| [
+    ("user_id", &s.user_id),
+    ("label", &s.label),
+    ("now_iso", &s.now_iso),
+]);
 
 /// Enrolls this install's device into the authenticated user's device chain
 /// using the root identity keys, with crash-safe `Pending -> Enrolled`
@@ -139,11 +137,11 @@ impl std::fmt::Debug for EnrollUserDeviceInput<'_> {
 /// # Errors
 /// Returns [`SyncError`] on invalid root keys, conflict exhaustion, crypto
 /// failure, rollback/equivocation, or storage error.
-pub fn enroll_user_device<S, H, K, C, R>(
+pub fn enroll_user_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &EnrollUserDeviceInput<'_>,
 ) -> Result<DeviceEnrollmentOutcome, SyncError>
 where
@@ -151,7 +149,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let api_origin = client.api_origin().to_owned();
     let _ = self_pin_root_identity(
@@ -303,9 +300,9 @@ impl std::fmt::Debug for AuthoredGenesisDevice {
 /// # Errors
 /// Returns [`SyncError`] on RNG, key generation, or signing failure.
 #[doc(hidden)]
-pub fn author_genesis_device_state<C, R>(
+pub fn author_genesis_device_state<C>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     user_id: &str,
     root_keys: &RootKeyMaterial,
     label: Option<&str>,
@@ -314,7 +311,6 @@ pub fn author_genesis_device_state<C, R>(
 ) -> Result<AuthoredGenesisDevice, SyncError>
 where
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let device_keys = generate_user_device_keys(rng)?;
     let mut epoch1_secret = Zeroizing::new([0_u8; 32]);

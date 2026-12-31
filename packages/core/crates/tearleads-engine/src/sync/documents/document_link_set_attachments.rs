@@ -199,32 +199,30 @@ where
     let mut asked = StringSet::new();
     let mut warmup: Option<PeerChainWarmupStep> = None;
     let org = Some(organization_id);
-    run_step_machine_blocking(
-        ports.exec,
+    let mut lane_ports = crate::sync::transport::lane_ports::SyncLanePorts::new(
         ports.storage,
         ports.client,
         ports.crypto,
         ports.rng,
         ports.held,
-        now_iso,
-        |deps, incoming| {
-            let step = if let Some(step) = &mut warmup {
-                step
-            } else {
-                let unknown = |known: &crate::sync::WriterKeyMap| -> Vec<String> {
-                    let users = listed
-                        .iter()
-                        .flat_map(|it| collect_missing_attachment_signer_users(it, known));
-                    users.collect::<StringSet>().into_vec()
-                };
-                let pinned = unknown(&deps.exec.signers_for_org(org));
-                warm_pinned_root_signers_from_storage(deps, org, &pinned)?;
-                let missing = unknown(&deps.exec.signers_for_org(org));
-                warmup.insert(PeerChainWarmupStep::of_all_in(org, missing, &asked).holding())
+    );
+    run_step_machine_blocking(ports.exec, &mut lane_ports, now_iso, |deps, incoming| {
+        let step = if let Some(step) = &mut warmup {
+            step
+        } else {
+            let unknown = |known: &crate::sync::WriterKeyMap| -> Vec<String> {
+                let users = listed
+                    .iter()
+                    .flat_map(|it| collect_missing_attachment_signer_users(it, known));
+                users.collect::<StringSet>().into_vec()
             };
-            step.step(deps, incoming, &mut asked)
-        },
-    )?;
+            let pinned = unknown(&deps.exec.signers_for_org(org));
+            warm_pinned_root_signers_from_storage(deps, org, &pinned)?;
+            let missing = unknown(&deps.exec.signers_for_org(org));
+            warmup.insert(PeerChainWarmupStep::of_all_in(org, missing, &asked).holding())
+        };
+        step.step(deps, incoming, &mut asked)
+    })?;
     Ok(warmup.map_or_default(|mut step| step.take_held()))
 }
 

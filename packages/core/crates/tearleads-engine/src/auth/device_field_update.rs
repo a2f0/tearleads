@@ -101,15 +101,15 @@ pub struct UpdateUserDeviceFieldInput<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for UpdateUserDeviceFieldInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "UpdateUserDeviceFieldInput {{ user_id: {:?}, target_device_id: {:?}, now_iso: {:?}, .. }}",
-            self.user_id, self.target_device_id, self.now_iso
-        )
-    }
-}
+super::impl_redacted_debug!(
+    UpdateUserDeviceFieldInput<'_>,
+    "UpdateUserDeviceFieldInput",
+    |s| [
+        ("user_id", &s.user_id),
+        ("target_device_id", &s.target_device_id),
+        ("now_iso", &s.now_iso),
+    ]
+);
 
 /// Seals `input.update` into an active device's entry under the current key epoch
 /// and commits the successor state via `PUT /auth/device-state`, reading the
@@ -119,11 +119,11 @@ impl std::fmt::Debug for UpdateUserDeviceFieldInput<'_> {
 /// # Errors
 /// Returns [`SyncError`] on a value that cannot be sealed, an inactive target,
 /// actor refusal, conflict exhaustion, or HTTP/storage error.
-pub fn update_user_device_field<S, H, K, C, R>(
+pub fn update_user_device_field<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: UpdateUserDeviceFieldInput<'_>,
 ) -> Result<UpdateUserDeviceFieldOutcome, SyncError>
 where
@@ -131,7 +131,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let UpdateUserDeviceFieldInput {
         user_id,

@@ -423,11 +423,13 @@ fn step_repair_refreshes_advanced_group_policy_when_staged_child_head_unchanged(
     let mut warmed = StringSet::new();
     let res = run_step_machine_blocking(
         &mut team.lane,
-        &mut team.here.storage,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut team.here.storage,
+            &mut authed_mock_client(&mut http, &CLOCK),
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut HeldProjectionCitations::default(),
+        ),
         SIGNED_AT,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
     );

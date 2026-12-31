@@ -88,11 +88,13 @@ fn fetch(
     let mut warmed = StringSet::new();
     run_step_machine_blocking(
         exec,
-        &mut world.db,
-        &mut authed_mock_client(&mut http, &clock),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(3),
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut world.db,
+            &mut authed_mock_client(&mut http, &clock),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(3),
+            &mut HeldProjectionCitations::default(),
+        ),
         NOW,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
     )

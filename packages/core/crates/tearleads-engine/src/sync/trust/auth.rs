@@ -3,7 +3,7 @@
 //! (`GET /auth/user-identity/{userId}` -> `trusted_user_identity_pins`).
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort, RngRef, StoragePort};
 use tearleads_client::repos::identity_pins::{IdentityPinProvenance, TrustedUserIdentityPin};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::identity::user_identity_bundle_fingerprint;
@@ -131,6 +131,27 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     R: RngPort + ?Sized,
+{
+    authenticate_with_signing_key_dyn(
+        client,
+        &mut RngRef(rng),
+        signing_public_key,
+        signing_secret_key,
+        options,
+    )
+}
+
+#[inline(never)]
+fn authenticate_with_signing_key_dyn<H, K>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut dyn RngPort,
+    signing_public_key: &[u8],
+    signing_secret_key: &[u8],
+    options: &AuthenticateOptions<'_>,
+) -> Result<AuthenticatedSession, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
 {
     if signing_public_key.len() != ML_DSA87_PUBLIC_KEY_BYTES {
         return Err(SyncError::Crypto(format!(

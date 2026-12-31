@@ -358,11 +358,13 @@ fn local_database_failure_propagates_instead_of_turning_down() {
     let mut step = ContainerRestorationStep::new(StringSet::new(), "shown".to_owned());
     let err = run_step_machine_blocking(
         &mut shared.device.lane,
-        &mut shared.device.db,
-        &mut authed_mock_client(&mut http, &FixedClock(2_000)),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xB0B),
-        &mut shared.device.held,
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut shared.device.db,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xB0B),
+            &mut shared.device.held,
+        ),
         NOW,
         |deps, incoming| step.step(deps, incoming),
     )

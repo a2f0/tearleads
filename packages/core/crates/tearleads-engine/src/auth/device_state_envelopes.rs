@@ -67,8 +67,8 @@ pub(super) fn select_kept_devices<'a>(
         .collect())
 }
 
-pub(super) fn build_key_envelopes<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn build_key_envelopes(
+    rng: &mut dyn RngPort,
     current_secret: &[u8; 32],
     previous: Option<&PreviousChainContext<'_>>,
     kept: &[&UserDeviceEntry],
@@ -135,9 +135,9 @@ pub(super) fn build_key_envelopes<R: RngPort + ?Sized>(
     Ok(Value::Array(arr))
 }
 
-pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     user_id: &str,
     current_secret: &[u8; 32],
     all_secrets: &[[u8; 32]],
@@ -166,9 +166,9 @@ pub(super) fn build_sealed_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Siz
     Ok((json_val, Some(hash_hex)))
 }
 
-pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &AuthorDeviceStateInput<'_>,
     kept: &[&UserDeviceEntry],
     current_secret: &[u8; 32],
@@ -194,46 +194,23 @@ pub(super) fn build_kept_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized
     };
     let mut out = Vec::with_capacity(kept.len());
     for entry in kept {
+        let (uid, did) = (input.user_id, entry.device_id.as_str());
         // A named device is sealed afresh under the current epoch (`None`
         // clears it); any other carries what the head holds.
-        let encrypted_label = match input.update_device_labels.get(&entry.device_id) {
-            Some(Some(label)) => Some(seal_user_device_label(
-                crypto,
-                rng,
-                current_secret,
-                input.user_id,
-                &entry.device_id,
-                label,
-            )?),
-            Some(None) => None,
-            None => carry_label(
-                crypto,
-                rng,
-                entry,
-                prev_epoch_secret,
-                current_secret,
-                input.user_id,
-            )?,
-        };
-        let encrypted_descriptor = match input.update_device_descriptors.get(&entry.device_id) {
-            Some(Some(descriptor)) => Some(seal_user_device_descriptor(
-                crypto,
-                rng,
-                current_secret,
-                input.user_id,
-                &entry.device_id,
-                descriptor,
-            )?),
-            Some(None) => None,
-            None => carry_descriptor(
-                crypto,
-                rng,
-                entry,
-                prev_epoch_secret,
-                current_secret,
-                input.user_id,
-            )?,
-        };
+        let encrypted_label = resolve_kept_field(
+            input.update_device_labels.get(did),
+            entry.encrypted_label.as_deref(),
+            prev_epoch_secret,
+            |old, s| open_user_device_label(crypto, old, uid, did, s),
+            |v| seal_user_device_label(crypto, rng, current_secret, uid, did, v),
+        )?;
+        let encrypted_descriptor = resolve_kept_field(
+            input.update_device_descriptors.get(did),
+            entry.encrypted_descriptor.as_deref(),
+            prev_epoch_secret,
+            |old, s| open_user_device_descriptor(crypto, old, uid, did, s),
+            |v| seal_user_device_descriptor(crypto, rng, current_secret, uid, did, v),
+        )?;
         out.push(UserDeviceEntry {
             device_id: entry.device_id.clone(),
             signing_key_fingerprint: entry.signing_key_fingerprint.clone(),
@@ -262,74 +239,37 @@ fn assert_updates_kept<V>(
     }
 }
 
-fn carry_label<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
-    crypto: &C,
-    rng: &mut R,
-    entry: &UserDeviceEntry,
+fn resolve_kept_field<T>(
+    update: Option<&Option<T>>,
+    existing: Option<&str>,
     prev_secret: Option<&[u8; 32]>,
-    current_secret: &[u8; 32],
-    user_id: &str,
+    open: impl FnOnce(&[u8; 32], &str) -> Result<T, SyncError>,
+    seal: impl FnOnce(&T) -> Result<String, SyncError>,
 ) -> Result<Option<String>, SyncError> {
-    let Some(sealed) = entry.encrypted_label.as_deref() else {
-        return Ok(None);
-    };
-    let Some(old_secret) = prev_secret else {
-        return Ok(Some(sealed.to_owned()));
-    };
-    // Any active peer device may write a label, so one that fails decryption is
-    // dropped on epoch rotation rather than blocking removal of that peer
-    // (matching `userDeviceStateAuthoring.ts:carrySealedField`).
-    let Ok(label) = open_user_device_label(crypto, old_secret, user_id, &entry.device_id, sealed)
-    else {
-        return Ok(None);
-    };
-    seal_user_device_label(
-        crypto,
-        rng,
-        current_secret,
-        user_id,
-        &entry.device_id,
-        &label,
-    )
-    .map(Some)
+    match update {
+        Some(Some(val)) => seal(val).map(Some),
+        Some(None) => Ok(None),
+        None => {
+            let Some(sealed) = existing else {
+                return Ok(None);
+            };
+            let Some(old) = prev_secret else {
+                return Ok(Some(sealed.to_owned()));
+            };
+            // Any active peer device may write a label or descriptor, so one
+            // that fails decryption is dropped on epoch rotation rather than
+            // blocking removal of that peer (`userDeviceStateAuthoring.ts:carrySealedField`).
+            let Ok(val) = open(old, sealed) else {
+                return Ok(None);
+            };
+            seal(&val).map(Some)
+        }
+    }
 }
 
-fn carry_descriptor<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
+pub(super) fn build_added_entries<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    rng: &mut R,
-    entry: &UserDeviceEntry,
-    prev_secret: Option<&[u8; 32]>,
-    current_secret: &[u8; 32],
-    user_id: &str,
-) -> Result<Option<String>, SyncError> {
-    let Some(sealed) = entry.encrypted_descriptor.as_deref() else {
-        return Ok(None);
-    };
-    let Some(old_secret) = prev_secret else {
-        return Ok(Some(sealed.to_owned()));
-    };
-    // Any active peer device may write a descriptor, so one that fails
-    // decryption is dropped on epoch rotation rather than blocking removal of
-    // that peer (matching `userDeviceStateAuthoring.ts:carrySealedField`).
-    let Ok(desc) =
-        open_user_device_descriptor(crypto, old_secret, user_id, &entry.device_id, sealed)
-    else {
-        return Ok(None);
-    };
-    seal_user_device_descriptor(
-        crypto,
-        rng,
-        current_secret,
-        user_id,
-        &entry.device_id,
-        &desc,
-    )
-    .map(Some)
-}
-
-pub(super) fn build_added_entries<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
-    crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &AuthorDeviceStateInput<'_>,
     current_secret: &[u8; 32],
 ) -> Result<Vec<UserDeviceEntry>, SyncError> {

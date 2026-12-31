@@ -31,14 +31,7 @@ pub(in crate::sync) fn execute_document_sync<
         target.local_id,
         target.document_id.as_str(),
     );
-    run_step_machine_blocking(
-        exec,
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held_citations,
-        target.now_iso,
-        |deps, incoming| machine.step(deps, incoming),
-    )
+    run_step_machine_blocking(exec, ports, target.now_iso, |deps, incoming| {
+        machine.step(deps, incoming)
+    })
 }

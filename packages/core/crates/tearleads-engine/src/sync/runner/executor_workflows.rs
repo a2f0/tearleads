@@ -321,16 +321,9 @@ impl DefaultSyncLaneExecutor {
         .with_prefetch_doc_ids(options.extra_prefetch_doc_ids)
         .with_prefetch_meta_containers(options.extra_prefetch_meta_containers)
         .with_pull_only(options.pull_only);
-        run_step_machine_blocking(
-            self,
-            ports.storage,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held_citations,
-            target.now_iso,
-            |deps, incoming| machine.step(deps, incoming),
-        )?;
+        run_step_machine_blocking(self, ports, target.now_iso, |deps, incoming| {
+            machine.step(deps, incoming)
+        })?;
         Ok(machine.pass_outcome())
     }
 
@@ -358,17 +351,9 @@ impl DefaultSyncLaneExecutor {
         let mut machine =
             AttachmentSyncStepMachine::new(target.local_id, target.document_id.as_str())
                 .with_hydrate_only(true);
-        run_step_machine_blocking_with_blobs(
-            self,
-            ports.storage,
-            blob_store,
-            ports.client,
-            ports.crypto,
-            ports.rng,
-            ports.held_citations,
-            target.now_iso,
-            |deps, incoming| machine.step(deps, incoming),
-        )?;
+        run_step_machine_blocking_with_blobs(self, ports, blob_store, target.now_iso, |d, i| {
+            machine.step(d, i)
+        })?;
         Ok(machine.take_completed_downloads())
     }
 
@@ -399,15 +384,9 @@ impl DefaultSyncLaneExecutor {
             params.local_id,
             params.document_id,
         );
-        run_step_machine_blocking(
-            self,
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-            params.now_iso,
-            |deps, incoming| machine.step(deps, incoming),
-        )
+        let mut ports = SyncLanePorts::new(storage, client, crypto, rng, held_citations);
+        run_step_machine_blocking(self, &mut ports, params.now_iso, |deps, incoming| {
+            machine.step(deps, incoming)
+        })
     }
 }

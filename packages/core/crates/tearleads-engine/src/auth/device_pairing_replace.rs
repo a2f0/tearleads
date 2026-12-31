@@ -89,11 +89,11 @@ pub(super) fn lists_stored_device<S: StoragePort + ?Sized>(
 
 /// Removes the device of a refused pairing again, with its own key. The server ends its
 /// session with that.
-pub(super) fn withdraw_paired_device<S, H, K, C, R>(
+pub(super) fn withdraw_paired_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     session: &InitiatorPairingSession,
     approved: &ApprovedPairingPayload,
     now_iso: &str,
@@ -103,7 +103,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let device = &session.device_keys;
     remove_user_device(

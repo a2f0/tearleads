@@ -22,7 +22,7 @@ use tearleads_core::pqc::{
 use zeroize::Zeroizing;
 
 use super::device_chain_read::fetch_optional_verified_device_chain_unpersisted;
-use super::device_enrollment::{EnrollmentRowSpec, build_enrollment_row};
+use super::device_enrollment::{EnrollmentIdentity, EnrollmentRowSpec, build_enrollment_row};
 use super::device_keys::{
     UserDeviceDescriptor, generate_user_device_keys, seal_device_pairing_descriptor,
 };
@@ -53,17 +53,16 @@ use crate::sync::{OwnDeviceFault, SyncError, artifact_from_json, hex_lower, is_s
 ///
 /// # Errors
 /// Returns [`SyncError`] on RNG, signing, descriptor sealing, HTTP, or protocol failure.
-pub fn start_device_pairing<H, C, R>(
+pub fn start_device_pairing<H, C>(
     api_origin: &str,
     http: &mut H,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     descriptor: Option<&UserDeviceDescriptor>,
 ) -> Result<InitiatorPairingSession, SyncError>
 where
     H: HttpPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let device_keys = generate_user_device_keys(rng)?;
     let mut nonce_raw = Zeroizing::new([0_u8; 16]);
@@ -281,11 +280,11 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] if the session is not `Approved`, or if auth, chain
 /// verification, ML-KEM unwrap, or storage fails.
-pub fn finish_device_pairing<S, H, K, C, R>(
+pub fn finish_device_pairing<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     session: &mut InitiatorPairingSession,
     auth_options: &AuthenticateOptions<'_>,
     now_iso: &str,
@@ -295,7 +294,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let next_state =
         transition_initiator_pairing(&session.state, InitiatorPairingEvent::BeginFinish)?;
@@ -346,11 +344,11 @@ struct PairingFinishInput<'a> {
     now_iso: &'a str,
 }
 
-fn finish_pairing_inner<S, H, K, C, R>(
+fn finish_pairing_inner<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &PairingFinishInput<'_>,
 ) -> Result<FinishedDevicePairing, SyncError>
 where
@@ -358,7 +356,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let (session, approved, now_iso) = (input.session, input.approved, input.now_iso);
     let api_origin = client.api_origin().to_owned();
@@ -430,8 +427,10 @@ where
     let version = u32::try_from(snap.checkpoint.version)
         .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
     let row = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-        &api_origin,
-        &approved.user_id,
+        EnrollmentIdentity {
+            api_origin: &api_origin,
+            user_id: &approved.user_id,
+        },
         DeviceEnrollmentStatus::Enrolled,
         &session.device_keys,
         &raw,

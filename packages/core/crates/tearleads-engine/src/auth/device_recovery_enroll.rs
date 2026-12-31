@@ -14,8 +14,9 @@ use super::device_chain_read::{
     VerifiedDeviceChainSnapshot, fetch_optional_verified_device_chain_unpersisted,
 };
 use super::device_enrollment::{
-    EnrollmentRowSpec, MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial, build_enrollment_row,
-    commit_device_state_bundle, decode_enrollment_keys, is_device_state_conflict,
+    EnrollmentIdentity, EnrollmentRowSpec, MAX_DEVICE_STATE_CONFLICT_ATTEMPTS, RootKeyMaterial,
+    build_enrollment_row, commit_device_state_bundle, decode_enrollment_keys,
+    is_device_state_conflict,
 };
 use super::device_keys::{
     AuthorDeviceStateInput, AuthoredDeviceSpec, DeviceStateSigner, GeneratedDeviceKeys,
@@ -43,11 +44,11 @@ pub(super) struct RecoveryEnrollInput<'a> {
     pub(super) now_iso: &'a str,
 }
 
-pub(super) fn enroll_recovered_device<S, H, K, C, R>(
+pub(super) fn enroll_recovered_device<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &RecoveryEnrollInput<'_>,
 ) -> Result<EnrolledRecoveryState, SyncError>
 where
@@ -55,7 +56,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let api_origin = client.api_origin().to_owned();
     let fresh_device = generate_user_device_keys(rng)?;
@@ -94,11 +94,11 @@ struct RecoveryAttemptCtx<'a> {
     can_retry: bool,
 }
 
-fn try_enroll_recovered_device_once<S, H, K, C, R>(
+fn try_enroll_recovered_device_once<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     ctx: &RecoveryAttemptCtx<'_>,
 ) -> Result<Option<EnrolledRecoveryState>, SyncError>
 where
@@ -106,7 +106,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let (api_origin, input) = (ctx.api_origin, ctx.input);
     let Some(snap) = fetch_optional_verified_device_chain_unpersisted(
@@ -255,11 +254,11 @@ struct RecoveryCommitInput<'a> {
     can_retry: bool,
 }
 
-fn commit_recovery_device_state<S, H, K, C, R>(
+fn commit_recovery_device_state<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     device_keys: GeneratedDeviceKeys,
     next_secrets: Vec<Zeroizing<[u8; 32]>>,
     commit: &RecoveryCommitInput<'_>,
@@ -269,7 +268,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
 {
     let input = commit.input;
     let add_spec = AuthoredDeviceSpec {
@@ -430,8 +428,10 @@ fn persist_pending_recovery_row<S: StoragePort + ?Sized>(
         let _ = save_user_device_enrollment(storage, &scrubbed, false)?;
     }
     let pending = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
-        ctx.api_origin,
-        ctx.input.user_id,
+        EnrollmentIdentity {
+            api_origin: ctx.api_origin,
+            user_id: ctx.input.user_id,
+        },
         DeviceEnrollmentStatus::Pending,
         device_keys,
         raw_secrets,

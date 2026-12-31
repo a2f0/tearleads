@@ -207,19 +207,10 @@
     "packages/core/crates/tearleads-engine/src/seed/runner_online_steps.rs": {
       "rustTooManyArguments": 3
     },
-    "packages/core/crates/tearleads-engine/src/sync/steps/step_http_blocking.rs": {
-      "rustTooManyArguments": 5
-    },
     "packages/core/crates/tearleads-native/src/core_abi.rs": {
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-native/src/engine_abi.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/containers/commands_container_delete_purge.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/sync/intents/sync_intent_select.rs": {
       "rustTooManyArguments": 1
     }
   }

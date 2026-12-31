@@ -61,11 +61,13 @@ fn run_step_with_http<H: HttpPort>(
     );
     run_step_machine_blocking(
         exec,
-        &mut fx.world.db,
-        &mut client,
-        &PureRustBulkCrypto,
-        &mut rng,
-        &mut held,
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            &mut fx.world.db,
+            &mut client,
+            &PureRustBulkCrypto,
+            &mut rng,
+            &mut held,
+        ),
         NOW,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
     )
@@ -95,11 +97,13 @@ fn step_repair_recites_pinned_descendants_and_charges_spent_budget() {
         );
         let _ = run_step_machine_blocking(
             &mut exec,
-            &mut fx.world.db,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut rng,
-            &mut held,
+            &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+                &mut fx.world.db,
+                &mut client,
+                &PureRustBulkCrypto,
+                &mut rng,
+                &mut held,
+            ),
             NOW,
             |deps, incoming| {
                 if spent_before_recite.borrow().is_none()

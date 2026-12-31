@@ -416,11 +416,13 @@ pub(in crate::sync) fn read_folders(
     let mut warmed = StringSet::new();
     run_step_machine_blocking(
         lane,
-        db,
-        &mut authed_mock_client(http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut NoopRng,
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            db,
+            &mut authed_mock_client(http, &CLOCK),
+            &PureRustBulkCrypto,
+            &mut NoopRng,
+            &mut HeldProjectionCitations::default(),
+        ),
         SIGNED_AT,
         |deps, incoming| step.step(deps, incoming, &mut warmed),
     )

@@ -13,7 +13,7 @@ use crate::sync::attachments::cleanup_prior_thumbnails;
 use crate::sync::hex_lower;
 
 use super::codec::{
-    BackupByteSink, BackupEncodeInput, BlobSourceRef, VecBackupSink, create_backup_file_name,
+    BackupByteSink, BackupEncodeInput, VecBackupSink, create_backup_file_name,
     encode_backup_to_sink_with_blobs,
 };
 use super::database::{
@@ -121,7 +121,7 @@ where
                     "Backup blob \"{key}\" disappeared while exporting."
                 )))
             })?;
-            Ok(BlobSourceRef::Owned(source))
+            Ok(source)
         },
     )?;
     let file_name = create_backup_file_name(&manifest);

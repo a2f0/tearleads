@@ -111,11 +111,13 @@ fn repair_step_while(
     let mut warmed = StringSet::new();
     let result = run_step_machine_blocking(
         lane,
-        storage,
-        &mut authed_mock_client(&mut http, &CLOCK),
-        &PureRustBulkCrypto,
-        &mut SplitMixRng(0xF0DE),
-        &mut HeldProjectionCitations::default(),
+        &mut crate::sync::transport::lane_ports::SyncLanePorts::new(
+            storage,
+            &mut authed_mock_client(&mut http, &CLOCK),
+            &PureRustBulkCrypto,
+            &mut SplitMixRng(0xF0DE),
+            &mut HeldProjectionCitations::default(),
+        ),
         SIGNED_AT,
         |deps, incoming| {
             meanwhile(deps.storage, deps.exec);
