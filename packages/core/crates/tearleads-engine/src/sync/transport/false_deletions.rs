@@ -181,6 +181,7 @@ impl SyncEngine {
             document_id,
             now_iso,
         } = target;
+        let document_id = document_id.as_str();
         if get_document_purge_checkpoint(deps.storage, document_id)?.is_some() {
             let orgs = doubtful_deletion_organizations(deps.storage, document_id)?;
             if !orgs.is_empty() {

@@ -49,7 +49,7 @@ where
         _ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        if self.fail_doc_id.as_deref() == Some(target.document_id) {
+        if self.fail_doc_id.as_deref() == Some(target.document_id.as_str()) {
             return Err(SyncError::http_status(
                 400,
                 Some("bad_request".to_owned()),
@@ -58,7 +58,8 @@ where
                 None,
             ));
         }
-        self.synced_docs.push(target.document_id.to_owned());
+        self.synced_docs
+            .push(target.document_id.as_str().to_owned());
         Ok(())
     }
 
@@ -68,7 +69,8 @@ where
         _blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        self.synced_attachments.push(target.document_id.to_owned());
+        self.synced_attachments
+            .push(target.document_id.as_str().to_owned());
         Ok(())
     }
 }

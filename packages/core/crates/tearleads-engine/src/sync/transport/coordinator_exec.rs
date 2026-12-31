@@ -22,6 +22,7 @@ use crate::sync::crawl::containers::{
 use crate::sync::crawl::containers_docs::{DocumentLaneCrawlInput, crawl_document_lane_pages};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::ids::ContainerId;
+use crate::sync::ids::DocumentId;
 use crate::sync::transport::coordinator::SyncEngine;
 use crate::sync::transport::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use crate::sync::transport::coordinator_types::{
@@ -193,7 +194,7 @@ impl SyncEngine {
                 let target = DocumentSyncTarget {
                     app_kind: crate::editing::CONTAINER_METADATA_APP_KIND,
                     local_id: container_id,
-                    document_id,
+                    document_id: DocumentId::new(document_id),
                     now_iso,
                 };
                 if !self.run_document_or_doubtful(deps, executor, target, false)? {
@@ -215,7 +216,7 @@ impl SyncEngine {
                 let target = DocumentSyncTarget {
                     app_kind: &app_kind,
                     local_id,
-                    document_id,
+                    document_id: DocumentId::new(document_id),
                     now_iso,
                 };
                 let ran = self.run_document_or_doubtful(deps, executor, target, true)?;
@@ -271,7 +272,7 @@ impl SyncEngine {
         };
         let target = AttachmentSyncTarget {
             local_id,
-            document_id,
+            document_id: DocumentId::new(document_id),
             now_iso,
         };
         let res = executor.sync_attachments(ports, deps.blob_store, target);

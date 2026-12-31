@@ -20,6 +20,7 @@ use crate::blobs::BlobStorePort;
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_standing::is_refused_deletion;
+use crate::sync::ids::DocumentId;
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
 use crate::sync::transport::http::SyncHttpClient;
@@ -162,7 +163,7 @@ pub struct DocumentSyncTarget<'a> {
     /// Local document or container identifier.
     pub local_id: &'a str,
     /// Server document identifier.
-    pub document_id: &'a str,
+    pub document_id: DocumentId<'a>,
     /// Current ISO-8601 wall-clock timestamp.
     pub now_iso: &'a str,
 }
@@ -173,7 +174,7 @@ pub struct AttachmentSyncTarget<'a> {
     /// Local document identifier.
     pub local_id: &'a str,
     /// Server document identifier.
-    pub document_id: &'a str,
+    pub document_id: DocumentId<'a>,
     /// Current ISO-8601 wall-clock timestamp.
     pub now_iso: &'a str,
 }
@@ -214,7 +215,7 @@ where
             DocumentSyncTarget {
                 app_kind: target.app_kind,
                 local_id: target.local_id,
-                document_id: target.document_id,
+                document_id: DocumentId::new(target.document_id),
                 now_iso: target.now_iso,
             },
         )

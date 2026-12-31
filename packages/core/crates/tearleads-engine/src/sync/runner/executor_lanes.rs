@@ -39,7 +39,7 @@ where
             ports.held_citations,
             target.app_kind,
             target.local_id,
-            target.document_id,
+            target.document_id.as_str(),
             target.now_iso,
         )
     }
@@ -89,7 +89,7 @@ where
             ports.rng,
             ports.held_citations,
             target.local_id,
-            target.document_id,
+            target.document_id.as_str(),
             target.now_iso,
         )
     }

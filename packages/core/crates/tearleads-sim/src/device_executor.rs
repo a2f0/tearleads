@@ -33,7 +33,6 @@ use tearleads_engine::sync::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
-use tearleads_engine::sync::ids::DocumentId;
 use tearleads_engine::sync::projections_logs::RecoveredDocumentDeks;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use zeroize::Zeroizing;
@@ -234,13 +233,14 @@ where
         ports: SyncLanePorts<'_, '_, S, H, C, K, R>,
         target: DocumentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
+        let document_id = target.document_id.as_str();
         let ResolvedDocSyncMaterial {
             deks,
             current_dek,
             manifest_hash,
             target_hash,
             auths,
-        } = self.resolve_doc_sync_material(target.document_id)?;
+        } = self.resolve_doc_sync_material(document_id)?;
 
         let recon_vv = reconstruct_document_from_storage(
             ports.storage,
@@ -254,11 +254,11 @@ where
             ports.storage,
             target.app_kind,
             target.local_id,
-            target.document_id,
+            document_id,
             &recon_vv,
         )?;
         let frontier = DocumentPullFrontier {
-            document_id: target.document_id.to_owned(),
+            document_id: document_id.to_owned(),
             content_key_epoch: 1,
             expected_link_set_manifest_hash: manifest_hash,
             expected_target_hash: target_hash,
@@ -290,7 +290,7 @@ where
 
         let proj_meta = DocumentMaterializationInput {
             local_id: target.local_id,
-            document_id: Some(target.document_id),
+            document_id: Some(document_id),
             container_id: Some(&self.trust.container_id),
             organization_id: Some(&self.trust.organization_id),
             icon: None,
@@ -333,10 +333,11 @@ where
         blob_store: &mut B,
         target: AttachmentSyncTarget<'_>,
     ) -> Result<(), SyncError> {
-        let Some(access) = self.trust.attachment_access_material(target.document_id) else {
+        let document_id = target.document_id.as_str();
+        let Some(access) = self.trust.attachment_access_material(document_id) else {
             return Err(SyncError::Crypto("missing attachment access".to_owned()));
         };
-        let Some(doc_auth) = self.trust.doc_authorization_evidence(target.document_id) else {
+        let Some(doc_auth) = self.trust.doc_authorization_evidence(document_id) else {
             return Err(SyncError::Crypto("missing doc auth".to_owned()));
         };
 
@@ -352,7 +353,7 @@ where
                 ),
                 AttachmentUploadInput {
                     pending,
-                    document_id: target.document_id,
+                    document_id,
                     expected_binding_id: None,
                     initial_access: access.clone(),
                     signer: self.identity.attachment_signer(),
@@ -381,14 +382,14 @@ where
             }
         }
 
-        if let Some(states) = self.removed_slot_states.get_mut(target.document_id) {
+        if let Some(states) = self.removed_slot_states.get_mut(document_id) {
             let signer = self.identity.attachment_signer();
             let _rep = reconcile_removed_attachment_slots(
                 ports.storage,
                 ports.client,
                 ports.rng,
                 DetachReconcileInput {
-                    document_id: DocumentId::new(target.document_id),
+                    document_id: target.document_id,
                     document_version_vector: "vv-sim",
                     processed_through_update_id: None,
                     signer: &signer,
@@ -400,7 +401,7 @@ where
             )?;
         }
 
-        if let Some(slots) = self.attachment_intents.get(target.document_id) {
+        if let Some(slots) = self.attachment_intents.get(document_id) {
             let projections = list_attachment_blob_projections(ports.storage, target.local_id)?;
             let held: tearleads_core::canonical::StringMap<(String, Option<String>)> = projections
                 .into_iter()
@@ -418,7 +419,7 @@ where
                 ports.crypto,
                 HydrateAttachmentsInput {
                     local_id: target.local_id,
-                    document_id: target.document_id,
+                    document_id,
                     organization_id: &self.trust.organization_id,
                     slots,
                     held_slots: &held,

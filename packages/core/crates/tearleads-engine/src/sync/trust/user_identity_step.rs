@@ -1,6 +1,6 @@
 //! Resumable form of [`crate::sync::trust::auth::fetch_and_pin_verified_user_identity`].
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpHeader, HttpPort, StoragePort, TransparencyStepTape};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, upsert_org_observed_identity_pin,
@@ -41,9 +41,6 @@ pub(crate) fn verify_user_identity_response_with_pop(
     now_iso: &str,
     expected: ExpectedUserIdentityFingerprints<'_>,
 ) -> Result<(TrustedUserIdentityPin, VerifiedRootIdentityPop), SyncError> {
-    let resp = resp
-        .as_object()
-        .ok_or_else(|| SyncError::protocol("user-identity response must be an object"))?;
     let resp_user_id = req_non_empty_str(resp, "userId")?;
     if resp_user_id != user_id {
         return Err(SyncError::Protocol(format!(
@@ -119,7 +116,7 @@ pub(in crate::sync) fn verify_required_root_identity_pop(
     user_id: &str,
     signing_pk: &[u8],
     enc_pk: &[u8],
-    resp: &Map<String, Value>,
+    resp: &Value,
 ) -> Result<VerifiedRootIdentityPop, SyncError> {
     let Some(pop_val) = resp.get("rootIdentityPop") else {
         return Err(SyncError::Keying(KeyingRefusal::verification(

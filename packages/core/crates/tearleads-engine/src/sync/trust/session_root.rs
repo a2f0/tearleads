@@ -24,6 +24,7 @@ use crate::sync::crawl::local_root_reconcile::{
     is_personal_root, organization_root, require_personal_root, root_creator_in_history,
     verify_root_projection, verify_root_reconciliation_target,
 };
+use crate::sync::ids::{ContainerId, OrganizationId};
 use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_trust::fetch_and_verify_available_container_projection;
@@ -349,9 +350,9 @@ pub enum RootCheck {
 #[derive(Debug, Clone, Copy)]
 pub struct VerifyOrganizationRootTarget<'a> {
     /// Candidate root container identifier to fetch and verify.
-    pub root_id: &'a str,
+    pub root_id: ContainerId<'a>,
     /// Owning organization identifier.
-    pub organization_id: &'a str,
+    pub organization_id: OrganizationId<'a>,
     /// Required signature authority for the root container.
     pub authority: RootAuthority<'a>,
     /// Current ISO-8601 wall-clock timestamp.
@@ -382,6 +383,8 @@ where
         authority,
         now_iso,
     } = target;
+    let root_id = root_id.as_str();
+    let organization_id = organization_id.as_str();
     let signer_user_id = exec.author().signer_user_id.clone();
     require_own_identity_pin(storage, client.api_origin(), &signer_user_id)?;
     if let RootAuthority::Owner(user_id) = authority
@@ -472,8 +475,8 @@ mod tests {
             &mut client,
             &mut held,
             VerifyOrganizationRootTarget {
-                root_id: "root-other",
-                organization_id: "org-other",
+                root_id: super::ContainerId::new("root-other"),
+                organization_id: super::OrganizationId::new("org-other"),
                 authority: RootAuthority::FirstVerified,
                 now_iso: "2026-04-01T00:00:00.000Z",
             },

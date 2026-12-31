@@ -421,7 +421,7 @@ pub fn run_document_purge_proof_scenario(provision: &ProvisionData) {
         tearleads_engine::sync::coordinator::DocumentSyncTarget {
             app_kind: APP_KIND,
             local_id: &local_id_bob,
-            document_id: &doc_id,
+            document_id: tearleads_engine::sync::ids::DocumentId::new(&doc_id),
             now_iso: &NOW_ISO,
         },
     );

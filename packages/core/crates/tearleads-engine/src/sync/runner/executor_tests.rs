@@ -33,6 +33,7 @@ use crate::sync::crawl::containers_types::{
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::hex_lower;
+use crate::sync::ids::DocumentId;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
@@ -193,7 +194,7 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
         DocumentSyncTarget {
             app_kind: "note",
             local_id: "local-1",
-            document_id: "doc-purged",
+            document_id: DocumentId::new("doc-purged"),
             now_iso: "2026-04-07T00:00:00.000Z",
         },
     )
@@ -212,7 +213,7 @@ fn executor_refuses_sync_and_attachments_for_terminally_purged_document() {
             &mut blobs,
             AttachmentSyncTarget {
                 local_id: "local-1",
-                document_id: "doc-purged",
+                document_id: DocumentId::new("doc-purged"),
                 now_iso: "2026-04-07T00:00:00.000Z",
             },
         )

@@ -185,8 +185,8 @@ where
             self.client,
             self.held,
             VerifyOrganizationRootTarget {
-                root_id,
-                organization_id,
+                root_id: ContainerId::new(root_id),
+                organization_id: OrganizationId::new(organization_id),
                 authority,
                 now_iso: self.now_iso,
             },
