@@ -9,7 +9,7 @@ import {
   type OrganizationBillingResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { billingAuthHeader } from "../organizationBillingHistory";
+import { billingAuthHeader } from "../organizations/organizationBillingHistory";
 import { registerAndAuthenticateWithOrganization } from "../registerUser";
 
 interface RequestableApp {

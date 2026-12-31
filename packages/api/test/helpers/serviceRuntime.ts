@@ -5,7 +5,7 @@ import type { BlobObjectStore } from "../../src/adapters/blobObjectStore";
 import { createSignedMemoryBlobObjectStore } from "../../src/adapters/signedMemoryBlobObjectStore";
 import type { ApiServiceRuntime } from "../../src/services/runtime";
 import { createRegistrationRequestBody } from "./api/submitRegistration";
-import { API_TEST_IDENTITY_TRUST_DOMAIN } from "./policyProjection";
+import { API_TEST_IDENTITY_TRUST_DOMAIN } from "./principals/policyProjection";
 
 export function createServiceTestRuntime(
   db: ApiServiceRuntime["db"] = defaultDb,

@@ -9,7 +9,7 @@ import {
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containerRekey";
+import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
 import {
   holdAccessManifestHeadForUpdate,

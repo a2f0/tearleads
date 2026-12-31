@@ -11,18 +11,18 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { fetchUserDeviceChain } from "../../../test/helpers/api";
 import {
+  buildPairingRequest,
+  createPairingRequest,
+} from "../../../test/helpers/auth/devicePairing";
+import {
   buildCompletePairingBody,
   deletePairingSession,
   getPairingSession,
   postCompletePairing,
   requestPairingStatus,
 } from "../../../test/helpers/auth/devicePairingFixtures";
-import {
-  buildPairingRequest,
-  createPairingRequest,
-} from "../../../test/helpers/devicePairing";
+import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { DEVICE_PAIRING_RATE_LIMIT_MAX_REQUESTS } from "../../services/auth/devicePairing";
 
 const alice = createTestUser();

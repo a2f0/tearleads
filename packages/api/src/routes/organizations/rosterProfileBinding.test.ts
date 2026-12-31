@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { currentDocumentLinkRows } from "../../../test/helpers/currentDocumentLinks";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import { currentDocumentLinkRows } from "../../../test/helpers/documents/currentDocumentLinks";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
+import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
@@ -16,7 +16,7 @@ import {
   loadRosterProfileDocumentId,
   putRosterProfile,
   stampRosterProfileContainer,
-} from "../../../test/helpers/organizationRosterProfile";
+} from "../../../test/helpers/organizations/organizationRosterProfile";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 
 /**

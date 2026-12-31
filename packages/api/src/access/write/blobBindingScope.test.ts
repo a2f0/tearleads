@@ -4,7 +4,7 @@ import {
   attachBlob,
   setDocumentHead,
   targetEnvelopes,
-} from "../../../test/helpers/blobContentKeyStoreFixtures";
+} from "../../../test/helpers/blobs/blobContentKeyStoreFixtures";
 import { getLatestBlobContentKeyBundle } from "../read/blobContentKeyStore";
 import { resolveCurrentBlobKekTargets } from "../read/blobKekTargets";
 import { storeBlobContentKeyBundle } from "./blobContentKeyStore";

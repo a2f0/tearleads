@@ -9,25 +9,25 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   buildBind,
   buildDetach,
-} from "../../../test/helpers/blobAttachmentKit";
-import { createBlobEnvelopeFixture } from "../../../test/helpers/blobEnvelope";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { createBlobEnvelopeFixture } from "../../../test/helpers/blobs/blobEnvelope";
 import {
   readBlobObjectBytes,
   readBlobObjectText,
-} from "../../../test/helpers/blobObjectStore";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
+} from "../../../test/helpers/blobs/blobObjectStore";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
 import {
   completeStageAsBind,
   firstPartOf,
   uploadSignedStagePart,
   uploadStagePart,
-} from "../../../test/helpers/blobStageParts";
+} from "../../../test/helpers/blobs/blobStageParts";
 import { createFakeS3BlobObjectStore } from "../../../test/helpers/fakeS3BlobObjectStore";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../utils/sha256";

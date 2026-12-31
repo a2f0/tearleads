@@ -2,15 +2,15 @@ import { expect, spyOn, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { isPrincipalPolicyStaleErrorResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containers/containerCreateRequests";
+import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
-import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
+import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principals/principalHistoryHttpProbe";
 import * as principalStateStore from "../../access/read/principalStateStore";
 
 test("stale create replies keep response bytes and per-request database work bounded across history depths", async () => {

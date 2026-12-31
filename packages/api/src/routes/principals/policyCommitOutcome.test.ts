@@ -5,14 +5,14 @@ import { createTestUser } from "@tearleads/test-utils";
 import { CommitOrganizationGroupPolicyRequestSchema } from "@tearleads/validators/request";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { identityBoundRouteApp as routeApp } from "../../../test/helpers/identityBoundRouteApp";
+import { identityBoundRouteApp as routeApp } from "../../../test/helpers/auth/identityBoundRouteApp";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { createRequestLifetimeBindings } from "../../middleware/requestLifetime";
 import { deleteOrganizationGroupRows } from "../../workflows/organizations/groups/groupDeletion";

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { grantedChild } from "../../../test/helpers/grantedChildContainer";
-import { deleteGroupRequest } from "../../../test/helpers/organizationGroup";
+import { grantedChild } from "../../../test/helpers/containers/grantedChildContainer";
+import { deleteGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { signGroupSuccessor } from "../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../test/helpers/principals/principalPolicy";
+import { signGroupSuccessor } from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import { getCurrentAccessManifestHeads } from "../../access/read/accessManifestStore";
 
 test.each(["retain", "drop"] as const)(

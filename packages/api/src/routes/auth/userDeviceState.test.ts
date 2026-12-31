@@ -22,9 +22,9 @@ import {
   fetchUserDeviceKeys,
   submitRegistration,
 } from "../../../test/helpers/api";
+import { deviceChainOf } from "../../../test/helpers/auth/userDeviceChain";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { rootSignIn } from "../../../test/helpers/signIn";
-import { deviceChainOf } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
 import { loadUserDeviceChainPage } from "../../workflows/auth/userDevices/store";
 

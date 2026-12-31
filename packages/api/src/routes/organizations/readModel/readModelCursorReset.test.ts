@@ -6,7 +6,7 @@ import invariant from "invariant";
 import {
   loadOrganizationReadModelDelta,
   loadOrganizationReadModelSnapshot,
-} from "../../../../test/helpers/organizationReadModel";
+} from "../../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
 import { appendOrganizationReadModelChangeInTransaction } from "../../../workflows/organizations/readModel/readModelChanges";

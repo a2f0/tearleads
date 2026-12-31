@@ -14,16 +14,16 @@ import {
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import {
   addMemberGroupUser,
   removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
+} from "../../../test/helpers/organizations/organizationMember";
 import {
   addOrganizationMember,
   getDefaultOrganizationId,
-} from "../../../test/helpers/organizationMembership";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/organizations/organizationMembership";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";

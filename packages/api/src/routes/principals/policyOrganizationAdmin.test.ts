@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { groups } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import {
   putGroupPolicy,
   readCommittedGroupPolicy,
-} from "../../../test/helpers/principalPolicy";
-import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registeredUser,

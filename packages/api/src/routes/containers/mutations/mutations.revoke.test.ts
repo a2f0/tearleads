@@ -9,11 +9,11 @@ import {
   revokeUser,
   shareWithUser,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   firstContainerTombstone as firstTombstone,
   readSingleContainerParentLane as readLane,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
 import {
   expectLaneBaselineContains,
   expectSingleContainerTombstoneDelta,
@@ -23,11 +23,11 @@ import {
   createChildUnder,
   postContainerRevoke,
 } from "../../../../test/helpers/containers/mutationFixtures";
+import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
 import {
   putGroupPrincipalPolicy,
   shareWithNewGroup,
-} from "../../../../test/helpers/groupPolicyContainerCommits";
-import { joinOrg } from "../../../../test/helpers/organizationMembership";
+} from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 
 test("POST /containers/:containerId/revoke advances the KEK epoch", async () => {
   const { child: created, owner, recipient, root } = await arrangeRootChild();

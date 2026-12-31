@@ -4,16 +4,16 @@ export const SYSTEM_DESTINATION_NEGATIVE_CONTROLS: readonly NegativeControl[] =
   [
     {
       id: "read-projection-authorizes-mutation",
-      module: "formal/tla/local-trust/ContainerAuthoring.tla",
-      config: "formal/tla/local-trust/ContainerAuthoring.cfg",
+      module: "formal/tla/local-trust/authoring/ContainerAuthoring.tla",
+      config: "formal/tla/local-trust/authoring/ContainerAuthoring.cfg",
       constants: { CheckAuthorAccess: "FALSE" },
       expect: { kind: "invariant", name: "AcknowledgementsHaveAuthority" },
       why: "An API read projection must not let a read-only signer trust an echoed mutation (#2266).",
     },
     {
       id: "ack-accepts-unsigned-head",
-      module: "formal/tla/local-trust/ContainerAuthoring.tla",
-      config: "formal/tla/local-trust/ContainerAuthoring.cfg",
+      module: "formal/tla/local-trust/authoring/ContainerAuthoring.tla",
+      config: "formal/tla/local-trust/authoring/ContainerAuthoring.cfg",
       constants: { CheckAcknowledgedHead: "FALSE" },
       expect: { kind: "invariant", name: "AcknowledgedCheckpointIsSigned" },
       why: "An acknowledgement naming a manifest or event hash the client never signed must not advance its checkpoint (#2716).",

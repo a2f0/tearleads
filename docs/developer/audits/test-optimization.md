@@ -99,7 +99,7 @@ Some of that cost is deliberate:
   `waitForAppTestRuntimeToSettle` in one `act` scope; a stall there shows up as
   `App runtime settle timed out` in the app log.
 - **Sign a single successor in-process.**
-  [`test/helpers/longPrincipalHistory.ts`](../../../packages/api/test/helpers/longPrincipalHistory.ts)
+  [`test/helpers/principals/longPrincipalHistory.ts`](../../../packages/api/test/helpers/principals/longPrincipalHistory.ts)
   in the API signs one new [principal
   version](../../glossary/principals.md#principal-policy-state) in the test
   process and starts signing workers only for longer histories, including the

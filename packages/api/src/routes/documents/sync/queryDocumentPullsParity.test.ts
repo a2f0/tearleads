@@ -11,14 +11,14 @@ import {
   type QueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { postJson } from "../../../../test/helpers/containerMutationRoutes";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
+import { postJson } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   linkDocumentToChild,
   rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   buildDocumentPullQueryItem,
   buildDocumentPullSyncRequest,

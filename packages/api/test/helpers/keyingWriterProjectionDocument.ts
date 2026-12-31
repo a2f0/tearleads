@@ -19,7 +19,7 @@ import { contentKeyEnvelopeFixture } from "./contentKeyEnvelope";
 import {
   type CreatedDocumentFixture,
   withDocumentMutationArtifacts,
-} from "./documentAcknowledgementFixture";
+} from "./documents/documentAcknowledgementFixture";
 import {
   asVerifiedContainerManifest,
   createSignedAccessEvent,

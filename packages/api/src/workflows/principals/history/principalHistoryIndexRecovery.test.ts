@@ -5,7 +5,7 @@ import {
   principalHistoryProgress,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import {
   preparePrincipalHistory,
   principalHistoryPreparationBudget,

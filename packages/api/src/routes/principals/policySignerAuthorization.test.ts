@@ -8,8 +8,14 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { getCurrentOrganizationAdminAuthority } from "../../../test/helpers/organizationAdmin";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { getCurrentOrganizationAdminAuthority } from "../../../test/helpers/organizations/organizationAdmin";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
+import {
+  getGroupPolicyBundle,
+  requestGroupPolicy,
+  seedGroupPolicy,
+  signGroupPolicyForActor,
+} from "../../../test/helpers/principals/policyFixtures";
 import {
   createPolicyTestGroup,
   putGroupPolicy,
@@ -17,13 +23,7 @@ import {
   runGetCurrentPrincipalPolicyWorkflow,
   submitOrganizationGroupPolicyCommit,
   toPolicyRequest,
-} from "../../../test/helpers/principalPolicy";
-import {
-  getGroupPolicyBundle,
-  requestGroupPolicy,
-  seedGroupPolicy,
-  signGroupPolicyForActor,
-} from "../../../test/helpers/principals/policyFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registeredUser,

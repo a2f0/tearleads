@@ -8,9 +8,10 @@ import {
 import {
   buildBind,
   buildDetach,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   insertFixtureBlobRow,
   insertFixtureBlobWriteHeader,
@@ -22,7 +23,6 @@ import {
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/stagedBlobEnvelope";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

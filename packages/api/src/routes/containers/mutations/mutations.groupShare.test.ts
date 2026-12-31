@@ -6,11 +6,11 @@ import {
   generateKemSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
-import { userRecipientKey } from "../../../../test/helpers/containerGrantMutation";
+import { userRecipientKey } from "../../../../test/helpers/containers/containerGrantMutation";
 import {
   asVerifiedContainerManifest,
   buildRekeyRequest,
-} from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
@@ -19,16 +19,16 @@ import {
   postMutation,
   shareWithUser,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { buildGroupGrantRequest } from "../../../../test/helpers/containerShareRequests";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildGroupGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
+import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
+import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
 import {
   commitGroupGrant,
   firstCompoundMutation,
   putGroupPrincipalPolicy,
   shareWithNewGroup,
-} from "../../../../test/helpers/groupPolicyContainerCommits";
-import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { joinOrg } from "../../../../test/helpers/organizationMembership";
+} from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 
 test("POST /containers/:containerId/share rejects a group grant absent from its signed index", async () => {

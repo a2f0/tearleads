@@ -7,20 +7,20 @@ import {
 import {
   asVerifiedContainerManifest,
   buildRevokeRequest,
-} from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   postMutation,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { buildGroupGrantRequest } from "../../../../test/helpers/containerShareRequests";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildGroupGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
 import {
   arrangeOwnerRoot,
   postCompositeCreate,
 } from "../../../../test/helpers/containers/createFixtures";
 import { findRootAdminGrant } from "../../../../test/helpers/containers/mutationFixtures";
-import { putGroupPrincipalPolicy } from "../../../../test/helpers/groupPolicyContainerCommits";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { buildGroupMembershipContainerMutations } from "../../../../test/helpers/organizationMembershipGrants";
+import { buildGroupMembershipContainerMutations } from "../../../../test/helpers/organizations/organizationMembershipGrants";
+import { putGroupPrincipalPolicy } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 
 test("Admins rotation rekeys its built-in grant without changing access", async () => {
   const { owner, root } = await arrangeOwnerRoot();

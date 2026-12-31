@@ -13,7 +13,7 @@ import {
   lockDocumentRowForUpdate,
 } from "../../../../test/helpers/blobWorkflows/gcFixtures";
 import { runSynchronizedLockRace } from "../../../../test/helpers/blobWorkflows/lockRaceFixtures";
-import { buildDocumentPurgeRequest } from "../../../../test/helpers/documentPurge";
+import { buildDocumentPurgeRequest } from "../../../../test/helpers/documents/documentPurge";
 import { runPurgeDocumentWorkflow } from "../../documents/mutations/purgeDocument";
 import { runReclaimDereferencedBlobsWorkflow } from "./reclaimDereferencedBlobs";
 

@@ -31,7 +31,7 @@ identity that never authenticated. A pending container create has its own model,
 adoption and owed move share no state with these rules. What the verified
 scope is once honest peers moved, deleted or linked the document, or rekeyed
 its folder, before the retry is in
-[`DocumentCreateAdoption.tla`](./DocumentCreateAdoption.tla).
+[`DocumentCreateAdoption.tla`](./authoring/DocumentCreateAdoption.tla).
 
 The identity abstraction is a signing-key fingerprint within one SDK client's
 [API trust domain](../../../docs/glossary/principals.md#identity-trust-domain).

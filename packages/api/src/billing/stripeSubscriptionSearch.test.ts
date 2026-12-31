@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { queuedStripeFetch as fakeFetch } from "../../test/helpers/stripePayloadFetch";
+import { queuedStripeFetch as fakeFetch } from "../../test/helpers/billing/stripePayloadFetch";
 import { hasOpenOrgSubscription } from "./stripeApi";
 import { findLiveOrgSubscription } from "./stripeSubscriptionManagement";
 

@@ -1,11 +1,15 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const PROFILE_MODULE = "formal/tla/local-trust/ProfileDocumentIdentity.tla";
-const PROFILE_CONFIG = "formal/tla/local-trust/ProfileDocumentIdentity.cfg";
-const ME_MODULE = "formal/tla/local-trust/CanonicalMeSelection.tla";
-const ME_CONFIG = "formal/tla/local-trust/CanonicalMeSelection.cfg";
-const ADDRESS_MODULE = "formal/tla/local-trust/ContactAddressRecovery.tla";
-const ADDRESS_CONFIG = "formal/tla/local-trust/ContactAddressRecovery.cfg";
+const PROFILE_MODULE =
+  "formal/tla/local-trust/identity/ProfileDocumentIdentity.tla";
+const PROFILE_CONFIG =
+  "formal/tla/local-trust/identity/ProfileDocumentIdentity.cfg";
+const ME_MODULE = "formal/tla/local-trust/identity/CanonicalMeSelection.tla";
+const ME_CONFIG = "formal/tla/local-trust/identity/CanonicalMeSelection.cfg";
+const ADDRESS_MODULE =
+  "formal/tla/local-trust/identity/ContactAddressRecovery.tla";
+const ADDRESS_CONFIG =
+  "formal/tla/local-trust/identity/ContactAddressRecovery.cfg";
 
 export const CONTACT_PROFILE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

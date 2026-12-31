@@ -210,14 +210,14 @@ cleanup vs. dormant retention of extra offline edits, and terminal
 foreign-create parking). See the
 [mapping](./local-trust/ContainerCreateAdoption.md).
 
-[`local-trust/DocumentCreateAdoption.tla`](./local-trust/DocumentCreateAdoption.tla)
+[`local-trust/authoring/DocumentCreateAdoption.tla`](./local-trust/authoring/DocumentCreateAdoption.tla)
 models a retried document create adopting its committed document after honest
 peers moved, deleted or linked it, rekeyed its folder, or moved it out of its
 author's reach — or after this device's own user moved the still-unsent
 document (`documents.create_target_container_ids` + peer-link-preserving
 placement replay): the device's own create settles, and a foreign collision
 parks terminally (`foreign_document_create`) so sibling creates keep draining.
-See the [mapping](./local-trust/DocumentCreateAdoption.md).
+See the [mapping](./local-trust/authoring/DocumentCreateAdoption.md).
 
 [`local-trust/SystemSlotFold.tla`](./local-trust/SystemSlotFold.tla) models a
 queued device-first system-container create that sign-in or restore either
@@ -235,19 +235,19 @@ and installs that race the account's first folder still converge on its one
 folder. See the
 [mapping](./local-trust/SystemSlotVersions.md).
 
-[`local-trust/ContainerMoveReplay.tla`](./local-trust/ContainerMoveReplay.tla)
+[`local-trust/authoring/ContainerMoveReplay.tla`](./local-trust/authoring/ContainerMoveReplay.tla)
 models a queued folder move whose accepted result is lost: the replay settles
 from the verified head without a second rotation, and the lost result schedules
-that replay itself. See the [mapping](./local-trust/ContainerMoveReplay.md).
+that replay itself. See the [mapping](./local-trust/authoring/ContainerMoveReplay.md).
 
-[`local-trust/ContainerClockDiscipline.tla`](./local-trust/ContainerClockDiscipline.tla)
+[`local-trust/authoring/ContainerClockDiscipline.tla`](./local-trust/authoring/ContainerClockDiscipline.tla)
 models one container's `local_updated_at` and `server_updated_at` clocks across
 local edits, share/create/move/hydration acknowledgements, and conflict or
 adoption settlement: clean containers never strand a phantom pending write, and
 pending local edits keep their edit clock. See the
-[mapping](./local-trust/ContainerClockDiscipline.md).
+[mapping](./local-trust/authoring/ContainerClockDiscipline.md).
 
-[`local-trust/DurableIdentityBinding.tla`](./local-trust/DurableIdentityBinding.tla)
+[`local-trust/identity/DurableIdentityBinding.tla`](./local-trust/identity/DurableIdentityBinding.tla)
 checks that persistent
 [fingerprint-to-user bindings](../../docs/developer/client-sdk/trusted-user-identity.md#pinning)
 survive session recreation and stay unique per
@@ -256,7 +256,7 @@ only [link or self pins](../../docs/glossary/principals.md#identity-pin)
 directly admit identities and enrollments, and that peer warmup holds fetched
 identities until verified before persisting organization-observed pins. Six
 negative controls cover the rules. See the
-[mapping and boundaries](./local-trust/DurableIdentityBinding.md).
+[mapping and boundaries](./local-trust/identity/DurableIdentityBinding.md).
 
 ### Members Identity Commitments and Admission
 
@@ -272,7 +272,7 @@ an implementation-trace replay; persistent pin provenance remains unchanged.
 
 ### User Device Chain
 
-[UserDeviceChain](./local-trust/UserDeviceChain.md) checks one user's
+[UserDeviceChain](./local-trust/identity/UserDeviceChain.md) checks one user's
 [device chain](../../docs/developer/user-device-state.md): the root or an active
 device signs each state, a version holds one state under concurrent pairing
 and removal, a removed device does not return, cannot open the current key
@@ -284,41 +284,41 @@ always add a device. It is not a cryptographic proof.
 
 ### Queued Document Creation
 
-[QueuedDocumentCreate](./local-trust/QueuedDocumentCreate.md) checks that a queued
-store observes local purge before starting remote creation and that an obsolete
-read cannot retire a replacement store generation. It also checks that a create
-seed leaves the queue only once committed, and that a peer edit's hint
-arriving before the create response still leads to a pull, and that a refused
-bind carry neither drops the row nor publishes it unbound.
+[QueuedDocumentCreate](./local-trust/authoring/QueuedDocumentCreate.md) checks
+that a queued store observes local purge before starting remote creation and
+that an obsolete read cannot retire a replacement store generation. It also
+checks that a create seed leaves the queue only once committed, and that a peer
+edit's hint arriving before the create response still leads to a pull, and that
+a refused bind carry neither drops the row nor publishes it unbound.
 
 ### Profile and Contact Identity
 
-[ProfileDocumentIdentity](./local-trust/ProfileDocumentIdentity.md) checks
+[ProfileDocumentIdentity](./local-trust/identity/ProfileDocumentIdentity.md) checks
 reopening materialized roster/organization profiles by their persisted local
 identity, precedence of a known pointer and current/recovery identities,
 discovery before or after birth, preservation of opaque content, and stale
 lookup/open refusal. Stable-scope completion for existing profiles prevents a
 refuse-everything resolver from satisfying the model.
 
-[CanonicalMeSelection](./local-trust/CanonicalMeSelection.md) separately checks
-canonical personal Me selection, current-format same-stream recovery,
-ineligible-target refusal, and retained content. Matching fields on another
-contact do not establish Me. Valid stable-scope targets must complete.
+[CanonicalMeSelection](./local-trust/identity/CanonicalMeSelection.md)
+separately checks canonical personal Me selection, current-format same-stream
+recovery, ineligible-target refusal, and retained content. Matching fields on
+another contact do not establish Me. Valid stable-scope targets must complete.
 
-[ContactAddressRecovery](./local-trust/ContactAddressRecovery.md) bounds one
-address draft and retry through queued admission, uncertain persistence,
-clean-state row-ID reconciliation, and no-effect refusal. It checks local
-acknowledgement and cancellation safety, not CRDT merge correctness or
+[ContactAddressRecovery](./local-trust/identity/ContactAddressRecovery.md)
+bounds one address draft and retry through queued admission, uncertain
+persistence, clean-state row-ID reconciliation, and no-effect refusal. It checks
+local acknowledgement and cancellation safety, not CRDT merge correctness or
 unconditional retry progress.
 
 ### Document Move Placement
 
-[`local-trust/DocumentMovePlacement.tla`](./local-trust/DocumentMovePlacement.tla)
+[`local-trust/authoring/DocumentMovePlacement.tla`](./local-trust/authoring/DocumentMovePlacement.tla)
 models the local placement of one document through two move intents, signed
 link and unlink replay, delayed discovery, and delayed local reads: a pending
 intent owns local placement, so intermediate server membership cannot make an
 optimistically trashed item reappear in its source folder. See the
-[mapping and boundaries](./local-trust/DocumentMovePlacement.md).
+[mapping and boundaries](./local-trust/authoring/DocumentMovePlacement.md).
 
 ### Organization Scope
 
@@ -335,9 +335,9 @@ parent edges.
 [RootDocumentPriming](./local-trust/RootDocumentPriming.md) checks that documents
 deferred during root verification are scheduled after remote acknowledgement.
 
-[ContainerAuthoring](./local-trust/ContainerAuthoring.md) separates read proof
-access from local signing authority and models an untrusted server echoing a plan
-or forging its acknowledged head.
+[ContainerAuthoring](./local-trust/authoring/ContainerAuthoring.md) separates
+read proof access from local signing authority and models an untrusted server
+echoing a plan or forging its acknowledged head.
 
 ### Purge Recovery and Subtree Purge Scope
 
@@ -369,11 +369,11 @@ backup restore resets. See
 
 ### Session Retry Identity
 
-[`local-trust/SessionRetryIdentity.tla`](./local-trust/SessionRetryIdentity.tla)
+[`local-trust/identity/SessionRetryIdentity.tla`](./local-trust/identity/SessionRetryIdentity.tla)
 checks that a delayed 401 for one identity never replays its request as
 another, and that a request whose callers all retired neither renews the
 session nor replays. See the
-[mapping and boundaries](./local-trust/SessionRetryIdentity.md).
+[mapping and boundaries](./local-trust/identity/SessionRetryIdentity.md).
 
 ### Principal Acknowledgement Race
 

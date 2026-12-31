@@ -3,13 +3,13 @@ import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { prepareUserForAdminGroup } from "../../../test/helpers/organizationAdmin";
+import { prepareUserForAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import {
   createPolicyTestGroup,
   runGetCurrentPrincipalPolicyWorkflow,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,

@@ -12,7 +12,7 @@ import {
 } from "@tearleads/loro";
 import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { boundBlobIds } from "../../../test/helpers/attachmentDocumentVersionKit";
+import { boundBlobIds } from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindAttachmentForSession,
   createStagedBindScenario,

@@ -19,11 +19,11 @@ import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   readContainerParentLanePage,
   requestSingleContainerParentLane,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
 import {
   createPureApiChild,
   fetchContainerProjection,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import { registerUser } from "../../../../test/helpers/registerUser";
 import { runStartOrganizationTrialWorkflow } from "../../../workflows/billing/organizationBilling";
 import { recordOrganizationCreationReplay } from "../../../workflows/organizations/provision/organizationCreationReplay";

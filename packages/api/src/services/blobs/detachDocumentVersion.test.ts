@@ -17,16 +17,16 @@ import {
   type DocumentVersionFixture,
   documentWithRoot,
   stagedBind,
-} from "../../../test/helpers/attachmentDocumentVersionKit";
+} from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindForTest,
   buildDetach,
   detachForTest,
-} from "../../../test/helpers/blobAttachmentKit";
-import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { committedDocumentVersionVector } from "../../../test/helpers/documents/committedDocumentVersion";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 
 async function boundAtCommittedVersion(fixture: DocumentVersionFixture) {
   const bound = await stagedBind(fixture);

@@ -10,7 +10,7 @@ import {
   isPrincipalPolicyBundleResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { grantContainerThroughReadGroup } from "../../../test/helpers/containerGroupGrant";
+import { grantContainerThroughReadGroup } from "../../../test/helpers/containers/containerGroupGrant";
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
@@ -18,15 +18,15 @@ import {
   buildRootGrantRequest,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getPolicy,
   loadOrganizationGroups,
   registerAndAuthenticateUsers,
   stripOrganizationMembership,
 } from "../../../test/helpers/principalPolicyReadFixtures";
+import { grantRootThroughRotatedReadGroup } from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { grantRootThroughRotatedReadGroup } from "../../../test/helpers/rotatedReadGroupGrant";
 import { routeApp } from "../../routeApp";
 import { requireDirectOrganizationAccess } from "../../workflows/organizations/access";
 

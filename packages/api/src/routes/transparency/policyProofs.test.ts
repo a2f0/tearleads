@@ -10,13 +10,13 @@ import type {
 } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import {
   addMemberGroupUser,
   removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
-import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/organizations/organizationMember";
 import { loadDefaultOrganization } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { buildOrganizationGroupDeletionRequest } from "../../../test/helpers/principals/principalPolicy";
 import {
   buildCustomGroupPolicyCommitBody,
   createWitnessedTransparencyRouteApp,

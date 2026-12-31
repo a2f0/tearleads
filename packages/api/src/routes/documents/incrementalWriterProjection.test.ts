@@ -6,16 +6,16 @@ import {
   QueryDocumentWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { createCitingDevice } from "../../../test/helpers/citingDevice";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
   createPureApiChild,
   rekeyPureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
 import {
   createPureApiDocument,
   linkPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
+import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { routeApp } from "../../routeApp";
 
 test("real document projections cite held manifests through links, rotations and cold recovery", async () => {

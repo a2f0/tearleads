@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import {
   readBlobObjectText,
   uploadBlobObject,
-} from "../../../test/helpers/blobObjectStore";
+} from "../../../test/helpers/blobs/blobObjectStore";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { sha256Hex } from "../../utils/sha256";
 import { reclaimDereferencedBlobs } from "./blobMaintenance";

@@ -13,21 +13,21 @@ import { initiateMultipartBlobStage } from "../../../src/services/blobs/multipar
 import { sha256Hex } from "../../../src/utils/sha256";
 import { readWriteHeader } from "../../../src/workflows/blobs/mutations/records";
 import { storageKeyForBlobStage } from "../../../src/workflows/blobs/storageKeys";
+import { createFirstUpdateSyncRequest } from "../documentUpdateRequests";
+import { getDefaultOrganizationId } from "../organizations/organizationMembership";
 import {
   boundBlobIds,
   type DocumentVersionFixture,
   documentWithRoot,
-} from "../attachmentDocumentVersionKit";
+} from "./attachmentDocumentVersionKit";
 import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
-} from "../blobAttachmentKit";
-import { createBlobEnvelopeFixture } from "../blobEnvelope";
-import { isSignedMemoryStore } from "../blobObjectStore";
-import { firstPartOf } from "../blobStageParts";
-import { createFirstUpdateSyncRequest } from "../documentUpdateRequests";
-import { getDefaultOrganizationId } from "../organizationMembership";
+} from "./blobAttachmentKit";
+import { createBlobEnvelopeFixture } from "./blobEnvelope";
+import { isSignedMemoryStore } from "./blobObjectStore";
+import { firstPartOf } from "./blobStageParts";
 
 export function bindAttachmentForSession(
   owner: TestUser,

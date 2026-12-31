@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
-import { grantUserAccess } from "../../../../test/helpers/containerMutationRoutes";
+import { grantUserAccess } from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   linkDocumentToChild,
   rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   buildDocumentPurgeRequest,
   postDocumentPurge,
-} from "../../../../test/helpers/documentPurge";
+} from "../../../../test/helpers/documents/documentPurge";
 import {
   countDocumentRows,
   countTombstones,
-} from "../../../../test/helpers/documentPurgeFootprint";
+} from "../../../../test/helpers/documents/documentPurgeFootprint";
 import {
   bootstrapRoot,
   createDocument,

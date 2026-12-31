@@ -5,18 +5,18 @@ import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/r
 import { MAX_ROTATION_CONTAINER_REKEYS } from "@tearleads/validators/util";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
 import {
   prepareRotation,
   putPolicy,
-} from "../../../test/helpers/policyRotationFixture";
+} from "../../../test/helpers/principals/policyRotationFixture";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";

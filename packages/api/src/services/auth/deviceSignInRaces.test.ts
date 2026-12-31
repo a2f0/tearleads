@@ -8,7 +8,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { and, eq } from "drizzle-orm";
-import { enrolledUser } from "../../../test/helpers/enrolledUser";
+import { enrolledUser } from "../../../test/helpers/auth/enrolledUser";
 import { createRecordActivityUnlessSuspended } from "../../middleware/userActivity";
 import { isUserSuspended } from "../../middleware/userSuspension";
 import { createChallenge } from "./createChallenge";

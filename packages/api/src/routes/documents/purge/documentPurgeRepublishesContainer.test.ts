@@ -3,8 +3,8 @@ import { createTestUser } from "@tearleads/test-utils";
 import {
   readContainerParentLanePage,
   requestSingleContainerParentLane,
-} from "../../../../test/helpers/containerParentLaneQuery";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import {
   bootstrapRoot,
   createDocument,

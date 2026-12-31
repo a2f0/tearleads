@@ -145,8 +145,8 @@ exercise commitment, transition, pin, authorization, interval, cycle, and work
 bounds, plus over-strict current-signer and always-refusing faults. Admission
 progress checks the finite positive family under fair local work, not network
 availability or unlimited histories. The existing
-[durable-pin model](./tla/local-trust/DurableIdentityBinding.md) still covers direct
-self/link admission and new roster enrollment.
+[durable-pin model](./tla/local-trust/identity/DurableIdentityBinding.md) still
+covers direct self/link admission and new roster enrollment.
 
 Two implementation-to-model trace projections run in `check:fast` under
 `bun run check:member-identity-projection`:

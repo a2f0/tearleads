@@ -10,7 +10,7 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { groupPolicyPayload } from "../../../test/helpers/groupPolicyPayload";
+import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import { postOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
 import {
@@ -19,8 +19,8 @@ import {
   signDirectoryPolicySuccessor,
   submitPolicyCommitRequest,
 } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { groupPolicyPayload } from "../../../test/helpers/principals/groupPolicyPayload";
 import { registeredUser } from "../../../test/helpers/registerUser";
-import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/reads/getCurrentPrincipalPolicy";

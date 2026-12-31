@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/tla/local-trust/ContainerMoveReplay.tla";
-const CONFIG = "formal/tla/local-trust/ContainerMoveReplay.cfg";
+const MODULE = "formal/tla/local-trust/authoring/ContainerMoveReplay.tla";
+const CONFIG = "formal/tla/local-trust/authoring/ContainerMoveReplay.cfg";
 
 export const CONTAINER_MOVE_REPLAY_NEGATIVE_CONTROLS: readonly NegativeControl[] =
   [

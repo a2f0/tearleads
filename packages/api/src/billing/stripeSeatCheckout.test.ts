@@ -3,7 +3,7 @@ import {
   STRIPE_PAYLOAD_ENV as ENV,
   recordingStripeFetch as fakeFetch,
   STRIPE_PAYLOAD_PRICE as TEAM_5_PRICE,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import { createSyncSubscription } from "./stripeApi";
 import { createCheckoutSession } from "./stripeCheckoutSession";
 

@@ -7,7 +7,7 @@ import {
   isOrganizationMembershipsResponse,
 } from "@tearleads/validators/response";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { registerUser } from "../../../test/helpers/registerUser";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import { createRouteApp } from "../../routeApp";

@@ -11,7 +11,7 @@ import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   createFirstUpdateSyncRequest,
   createSignedDocumentSyncRequest,

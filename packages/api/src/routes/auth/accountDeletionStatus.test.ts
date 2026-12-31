@@ -10,10 +10,10 @@ import {
   seedStripePersonalBilling,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
+import { enableTwoFactorForTest } from "../../../test/helpers/auth/twoFactor";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
-import { enableTwoFactorForTest } from "../../../test/helpers/twoFactor";
 
 test("preflight status reflects normal, 2FA, root, shared-org, Stripe, and native states", async () => {
   const normal = createTestUser();

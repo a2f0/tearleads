@@ -5,12 +5,12 @@ import {
   bindForTest,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   createAuthenticatedBlobRouteApp,
   registerAndAuthenticateUsers,
 } from "../../../../test/helpers/blobWorkflows/mutationFixtures";
-import { deleteContainerAs } from "../../../../test/helpers/containerDelete";
+import { deleteContainerAs } from "../../../../test/helpers/containers/containerDelete";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,

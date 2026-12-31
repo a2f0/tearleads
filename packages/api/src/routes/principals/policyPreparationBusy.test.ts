@@ -4,14 +4,14 @@ import { principalHistoryProgress } from "@tearleads/api-shared/schema";
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { runWithSaturatedPreparationQueue } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   createPolicyTestGroup,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
-import { runWithSaturatedPreparationQueue } from "../../../test/helpers/principals/compoundPolicyFixtures";
-import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
+import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principals/principalSnapshotVerificationCache";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";

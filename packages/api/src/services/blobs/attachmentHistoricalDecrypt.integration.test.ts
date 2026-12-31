@@ -8,21 +8,21 @@ import {
   expectDownloadedBlobSha256,
   withRouteApiClients,
 } from "../../../test/helpers/blobs/integrationFixtures";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   buildBindFromProjection,
   stageRouteBlob,
-} from "../../../test/helpers/pureApiBlobOps";
+} from "../../../test/helpers/blobs/pureApiBlobOps";
 import {
   createPureApiChild,
   fetchContainerProjection,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
+import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   createPureApiDocument,
   fetchDocumentProjection,
   linkPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
 
 test("document projection preserves uncited bind-time ancestor head in documentContainerManifestHistory after relink", async () => {
   const {

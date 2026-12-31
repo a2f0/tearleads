@@ -8,7 +8,7 @@ import {
   insertRosterProfileContainer,
   loadRosterProfileDocumentId,
   putRosterProfile,
-} from "../../../test/helpers/organizationRosterProfile";
+} from "../../../test/helpers/organizations/organizationRosterProfile";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 
 /**

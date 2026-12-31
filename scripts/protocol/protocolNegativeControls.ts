@@ -106,7 +106,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...TRASH_PURGE_PLACEMENT_NEGATIVE_CONTROLS,
   ...TYPED_PLACE_CONSENT_NEGATIVE_CONTROLS,
   ...modelNegativeControls(
-    "formal/tla/local-trust/QueuedDocumentCreate",
+    "formal/tla/local-trust/authoring/QueuedDocumentCreate",
     `
     purged-queue-starts-remote-create | CheckDurableRow=FALSE | PurgedQueueDoesNotStart | A queued in-memory store must not begin remote creation after its durable document row was purged.
     purged-queue-clears-replacement | CheckCurrentGeneration=FALSE | ReplacementStoreSurvives | A missing-row read from an obsolete generation must not clear a replacement store.
@@ -163,7 +163,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
     `,
   ),
   ...modelNegativeControls(
-    "formal/tla/local-trust/DurableIdentityBinding",
+    "formal/tla/local-trust/identity/DurableIdentityBinding",
     `
     reboot-rebinds-durable-signing-identity | CheckReverseBinding=FALSE | SigningFingerprintsHaveOneUser | A fresh session accepts a second user for an already pinned signing fingerprint after losing volatile acknowledgments (#2329).
     org-observed-rebinds-signing-fingerprint | CheckReverseBinding=FALSE | OrgObservedFingerprintsHaveOneUser | An organization-observed pin must not bind a signing fingerprint already held by another user in the same trust domain (#4527).

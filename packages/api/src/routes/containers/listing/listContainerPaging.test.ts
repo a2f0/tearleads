@@ -11,15 +11,15 @@ import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
+import {
+  loadRegisteredContainerRoots,
+  rootWatermark,
+} from "../../../../test/helpers/containers/listContainerRoots";
 import {
   expectedDiscoveryId,
   fixtureDiscoveryOrder,
 } from "../../../../test/helpers/discoveryTimestamp";
-import {
-  loadRegisteredContainerRoots,
-  rootWatermark,
-} from "../../../../test/helpers/listContainerRoots";
 import { registerUser } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
 

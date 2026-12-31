@@ -2,13 +2,13 @@ import { expect, spyOn, test } from "bun:test";
 import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
 import { commitUserDeviceState } from "../../../test/helpers/api";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
+import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { lockUserDeviceChainsShared } from "../../access/read/userDeviceHeads";
 import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../workflows/organizations/readModel/readModelChanges";
 

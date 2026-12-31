@@ -7,10 +7,9 @@ import type {
   AccessManifestBundleWire,
   DocumentCreateRequest,
 } from "@tearleads/validators/request";
-import { buildMetadataDocumentCreateRequest } from "../containerCreateRequests";
-import { buildChildCreateRequest } from "../containerMutationArtifactKit";
+import { buildMetadataDocumentCreateRequest } from "../containers/containerCreateRequests";
+import { buildChildCreateRequest } from "../containers/containerMutationArtifactKit";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
-import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
 import {
   createFirstUpdateSyncRequest,
   createSignedDocumentSyncRequest,
@@ -21,6 +20,7 @@ import {
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "../signedDocumentContentKeyBundleFixture";
+import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
 
 /** A create whose seed is a signed update holding the new document's content. */
 export async function createSeededDocumentRequest(input: {

@@ -4,22 +4,22 @@ import { organizationBillingSeatEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import {
-  buildNativeWebhookEvent,
-  laterBareRevenueCatEvent,
-  readOrganizationBillingColumns,
-} from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
-import {
   readBillingStatusValue,
   readOpenSeatAssignmentUserIds,
   registerLocalPersonalOrg,
   seedStripeBillingAndSeats,
-} from "../../../../test/helpers/billingWorkflowFixtures";
-import { playReplacementApiDeps } from "../../../../test/helpers/revenuecatPlayReplacement";
+} from "../../../../test/helpers/billing/billingWorkflowFixtures";
+import { playReplacementApiDeps } from "../../../../test/helpers/billing/revenuecatPlayReplacement";
 import {
   laterRevenueCatEvent,
   revenuecatPurchaseEvent,
   THIRTY_DAYS_MS,
-} from "../../../../test/helpers/revenuecatWebhook";
+} from "../../../../test/helpers/billing/revenuecatWebhook";
+import {
+  buildNativeWebhookEvent,
+  laterBareRevenueCatEvent,
+  readOrganizationBillingColumns,
+} from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
 test("blank original_transaction_id normalizes to null instead of poisoning unique index", async () => {

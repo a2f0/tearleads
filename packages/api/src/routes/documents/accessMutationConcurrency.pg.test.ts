@@ -11,12 +11,12 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import {
   DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   queueContendersBehindLock,
 } from "../../../test/helpers/documents/concurrencyFixtures";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
 import {
   expectStoredUpdateAbsent,
   postContainerRoute,

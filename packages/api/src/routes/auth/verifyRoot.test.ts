@@ -1,11 +1,11 @@
 import { beforeAll, expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { requestAndVerifyChallenge } from "../../../test/helpers/auth/sessionAuthFixtures";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   grantTestRootAccess,
   revokeTestRootAccess,
-} from "../../../test/helpers/rootOperator";
+} from "../../../test/helpers/auth/rootOperator";
+import { requestAndVerifyChallenge } from "../../../test/helpers/auth/sessionAuthFixtures";
+import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 const user = createTestUser();
 

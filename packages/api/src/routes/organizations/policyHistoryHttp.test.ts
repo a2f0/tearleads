@@ -8,19 +8,19 @@ import {
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { createTestUser } from "@tearleads/test-utils";
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
-import {
-  buildOrganizationGroupDeletionRequest,
-  getDefaultOrganizationId,
-} from "../../../test/helpers/principalPolicy";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
-import { fetchProjectionPolicyHistoryPages } from "../../../test/helpers/projectionPolicyHistoryPages";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
+import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principals/principalHistoryHttpProbe";
+import {
+  buildOrganizationGroupDeletionRequest,
+  getDefaultOrganizationId,
+} from "../../../test/helpers/principals/principalPolicy";
+import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principals/principalSnapshotVerificationCache";
+import { fetchProjectionPolicyHistoryPages } from "../../../test/helpers/principals/projectionPolicyHistoryPages";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 
 test.each([1, 8])(

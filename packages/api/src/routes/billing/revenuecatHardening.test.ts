@@ -13,11 +13,11 @@ import {
 import {
   registerLocalPersonalOrg,
   replaceStripeSeatBinding,
-} from "../../../test/helpers/billingWorkflowFixtures";
+} from "../../../test/helpers/billing/billingWorkflowFixtures";
 import {
   revenuecatPurchaseEvent,
   THIRTY_DAYS_MS,
-} from "../../../test/helpers/revenuecatWebhook";
+} from "../../../test/helpers/billing/revenuecatWebhook";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import { classifyRevenueCatEvent } from "../../billing/revenuecatWebhook";
 import { processRevenueCatWebhook } from "../../services/billing/revenuecatWebhook";

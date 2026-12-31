@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentCreateResponse } from "@tearleads/validators/response";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,

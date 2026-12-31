@@ -5,12 +5,12 @@ import { createTestUser } from "@tearleads/test-utils";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../test/helpers/authenticate";
-import { currentDocumentLinkRows } from "../../test/helpers/currentDocumentLinks";
-import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
+import { currentDocumentLinkRows } from "../../test/helpers/documents/currentDocumentLinks";
+import { withDocumentMutationArtifacts } from "../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
-} from "../../test/helpers/documentLinkMutation";
+} from "../../test/helpers/documents/documentLinkMutation";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,

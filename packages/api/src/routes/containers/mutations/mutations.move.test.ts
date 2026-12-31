@@ -11,11 +11,11 @@ import {
   createChild,
   shareWithUser,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   requestSingleContainerParentLane as listContainersForUser,
   readContainerParentLanePage as readLanePage,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
 import { arrangeOwnerRoot } from "../../../../test/helpers/containers/createFixtures";
 import {
   expectLaneBaselineContains,

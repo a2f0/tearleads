@@ -7,7 +7,7 @@ import {
   users,
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import {
   preparePrincipalHistory,
   principalHistoryPreparationBudget,

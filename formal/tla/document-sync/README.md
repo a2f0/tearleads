@@ -126,7 +126,7 @@ for the action seams, fairness assumptions, and excluded blob-hydration layer.
 
 ## Container Metadata Under Lost Hints
 
-[`DiscoveryPublication.tla`](./DiscoveryPublication.tla)
+[`DiscoveryPublication.tla`](./listing/DiscoveryPublication.tla)
 checks commit-ordered discovery with concurrent live and removal writers.
 Every committed change remains available above a page's saved watermark
 until the client observes it.
@@ -145,7 +145,7 @@ pending at the start never re-lists lanes that start's resume listed; a
 connection made after the resume ran may list any lane again. See the
 [production mapping and negative controls](./DiscoveryLaneResumption.md).
 
-[`MetadataListingConvergence.tla`](./MetadataListingConvergence.tla)
+[`MetadataListingConvergence.tla`](./listing/MetadataListingConvergence.tla)
 models a client holding a container metadata document while a peer's edit hint
 is lost: offline, closed, or before its interest is acknowledged. Each
 acknowledged connection re-lists the client's lanes from their watermarks, and
@@ -153,11 +153,11 @@ a listed metadata version the local copy does not cover owes a read, in memory
 and durably, before the watermark passes the row. TLC checks that some evidence
 of an unread edit always survives, through crashes and reads in flight, and
 that the client eventually holds the server's version. See the
-[production mapping and negative controls](./MetadataListingConvergence.md).
+[production mapping and negative controls](./listing/MetadataListingConvergence.md).
 
 ## Ordinary Documents Under Lost Hints
 
-[`DocumentListingConvergence.tla`](./DocumentListingConvergence.tla)
+[`DocumentListingConvergence.tla`](./listing/DocumentListingConvergence.tla)
 models a client holding an ordinary document that it no longer probes on every
 restart and reconnect. Each acknowledged connection re-lists the client's lanes
 from their watermarks, a device-first hint also forces a lane listing, and a
@@ -175,7 +175,7 @@ server's version and settles debts and withheld cursors. The model keeps the
 launch probe of the retired TypeScript runtime as an optional action
 (`LaunchProbe`), which listed the lane from no watermark once a launch; the Rust
 engine does not perform it, and no property relies on it. See the
-[production mapping and negative controls](./DocumentListingConvergence.md).
+[production mapping and negative controls](./listing/DocumentListingConvergence.md).
 
 [`DocumentLanePolling.tla`](./DocumentLanePolling.tla) models the step
 before that listing: which lanes a catch-up lists. Every server write that
@@ -199,7 +199,7 @@ incomplete-crawl fallback vouching against shared acknowledgements and
 per-container pending discovery retries. See the
 [production mapping and negative controls](./CatchUpCoordination.md).
 
-[`RootAccessPropagation.tla`](./RootAccessPropagation.tla) models the paired
+[`RootAccessPropagation.tla`](./sharing/RootAccessPropagation.tla) models the paired
 unwatermarked `idsOnly: true` root-membership sweep that propagates
 principal-policy access changes below the root on warm catch-up
 ([#3898](https://github.com/a2f0/tearleads/issues/3898)). Incomplete or failed
@@ -209,9 +209,9 @@ placements (including `replace_linked_containers` Trash and keep moves) derive
 effective access from server-accepted baselines. `Roster Profiles` is an
 independent root granted `Admins: admin` and `Members: read`, so every member
 lists it normally without admin-promotion watermark resets. See the
-[production mapping and negative controls](./RootAccessPropagation.md).
+[production mapping and negative controls](./sharing/RootAccessPropagation.md).
 
-[`SharedDatabaseListing.tla`](./SharedDatabaseListing.tla) adds a second
+[`SharedDatabaseListing.tla`](./listing/SharedDatabaseListing.tla) adds a second
 runtime on the same database, such as a second browser tab. The two share the
 lane watermark, the debt and the saved record, and each keeps its own copy of
 the open document. One runtime's listing consumes the row for both and its
@@ -220,7 +220,7 @@ when the saved record holds content its copy lacks, and a failed catch-up
 listing leaves the lane uncovered while still running the ask. TLC checks that
 a connected runtime's stale copy always has something of its own left to oblige
 a read, and that every runtime's copy converges. See the
-[production mapping and negative controls](./SharedDatabaseListing.md).
+[production mapping and negative controls](./listing/SharedDatabaseListing.md).
 
 ## Attachment Key Reachability
 
@@ -231,17 +231,17 @@ of a single-device move.
 
 ## Attachment Envelope Authority
 
-[BlobEnvelopeAuthority](./BlobEnvelopeAuthority.md) checks that a
+[BlobEnvelopeAuthority](./blobs/BlobEnvelopeAuthority.md) checks that a
 [binding](../../../docs/glossary/content.md#attachment-binding) writer preserves
 other active bindings’ envelopes and that fresh wraps use verified current
 container heads.
 
 ## Attachment Content Identity
 
-[`AttachmentContentIdentity.tla`](./AttachmentContentIdentity.tla)
+[`AttachmentContentIdentity.tla`](./blobs/AttachmentContentIdentity.tla)
 models authenticated attachment intent and concurrent hydration. See the
-[mapping and boundaries](./AttachmentContentIdentity.md).
-[SharedCopyReclaim](./SharedCopyReclaim.md) checks that deleting
+[mapping and boundaries](./blobs/AttachmentContentIdentity.md).
+[SharedCopyReclaim](./sharing/SharedCopyReclaim.md) checks that deleting
 one slot's row keeps a hydrated copy another slot still holds.
 
 ## Historical Write Authority

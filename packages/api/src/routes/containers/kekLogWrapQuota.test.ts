@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { isContainerKekLogResponse } from "@tearleads/validators/response";
 import { CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT } from "@tearleads/validators/util";
+import { shareRoot } from "../../../test/helpers/blobs/staleBundleHealKit";
 import {
   readKekLog,
   rotateRootTwice,
   wrapField,
-} from "../../../test/helpers/containerKekLog";
+} from "../../../test/helpers/containers/containerKekLog";
 import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../../test/helpers/registerUser";
-import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 
 test("every epoch keeps its own anchors rather than sharing one page quota", async () => {
   const owner = await registeredUser();

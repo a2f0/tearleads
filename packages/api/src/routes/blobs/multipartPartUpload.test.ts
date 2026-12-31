@@ -5,8 +5,8 @@ import { MultipartBlobPartUploadResponseSchema } from "@tearleads/validators/ope
 import { MAX_MULTIPART_BLOB_PART_BYTES } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
-import { completeStageAsBind } from "../../../test/helpers/blobStageParts";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
+import { completeStageAsBind } from "../../../test/helpers/blobs/blobStageParts";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import {
   createSignedMemoryBlobObjectStore,

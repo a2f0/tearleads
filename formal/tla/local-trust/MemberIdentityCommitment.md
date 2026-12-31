@@ -3,8 +3,9 @@
 [`MemberIdentityCommitment.tla`](./MemberIdentityCommitment.tla) checks the
 commitment boundary for both group and organization projections (#2847). A
 continuing user has one complete identity bundle, not just a KEM fingerprint.
-It complements [durable pins](./DurableIdentityBinding.md) and supplies the
-collision-free commitment premise of [identity-chain admission](./MemberIdentityChain.md).
+It complements [durable pins](./identity/DurableIdentityBinding.md) and supplies
+the collision-free commitment premise of
+[identity-chain admission](./MemberIdentityChain.md).
 
 | Model action or predicate | Production seam |
 | --- | --- |

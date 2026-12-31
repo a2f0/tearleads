@@ -19,10 +19,10 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   buildCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
-import { buildContainerDeleteRequest } from "../../../test/helpers/containerDelete";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
-import { buildReciteRequest } from "../../../test/helpers/containerRecite";
+} from "../../../test/helpers/containers/containerCreateRequests";
+import { buildContainerDeleteRequest } from "../../../test/helpers/containers/containerDelete";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import { buildReciteRequest } from "../../../test/helpers/containers/containerRecite";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,

@@ -15,16 +15,16 @@ import {
 } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
-import { postJson } from "../../test/helpers/containerMutationRoutes";
-import { currentDocumentLinkRows } from "../../test/helpers/currentDocumentLinks";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../test/helpers/documentEnvelopeFixture";
+import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
+import { currentDocumentLinkRows } from "../../test/helpers/documents/currentDocumentLinks";
+import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../test/helpers/documents/documentEnvelopeFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   linkDocumentToChild,
   postDocumentUnlink,
   rootDocumentWithChild,
-} from "../../test/helpers/documentLinkMutation";
+} from "../../test/helpers/documents/documentLinkMutation";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,

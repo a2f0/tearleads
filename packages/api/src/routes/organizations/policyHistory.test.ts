@@ -13,15 +13,15 @@ import {
   PrincipalPolicySnapshotPageResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
 import {
   createGroupRequest,
   deleteGroupRequest,
-} from "../../../test/helpers/organizationGroup";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+} from "../../../test/helpers/organizations/organizationGroup";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
+import { requestAfterPrincipalPreparation } from "../../../test/helpers/principals/principalPreparationRequest";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 import { requireDirectOrganizationAccess } from "../../workflows/organizations/access";

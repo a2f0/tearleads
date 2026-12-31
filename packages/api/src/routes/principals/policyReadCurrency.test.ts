@@ -3,24 +3,24 @@ import { db } from "@tearleads/api-shared/postgres";
 import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import {
   bootstrapRoot,
   buildRootGrantRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getPolicy,
   loadOrganizationGroups,
   registerAndAuthenticateUsers,
   stripOrganizationMembership,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   grantRootThroughRotatedReadGroup,
   rotateRootGroupMembership,
-} from "../../../test/helpers/rotatedReadGroupGrant";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
+} from "../../../test/helpers/principals/rotatedReadGroupGrant";
+import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import { routeApp } from "../../routeApp";
 
 // The read authorization accepts only CURRENT evidence: an active roster

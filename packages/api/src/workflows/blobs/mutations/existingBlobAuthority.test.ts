@@ -4,7 +4,7 @@ import {
   bindForTest,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   asContainerDestination,
   createSharedAuthorityActors,

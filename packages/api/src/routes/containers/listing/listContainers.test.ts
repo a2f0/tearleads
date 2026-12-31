@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containerSyncTombstones } from "@tearleads/api-shared/schema";
-import { organizationIdForContainer } from "../../../../test/helpers/containerManifests";
-import { TEST_CONTACTS_SYSTEM_SLOT } from "../../../../test/helpers/containerMutationRoutes";
+import { organizationIdForContainer } from "../../../../test/helpers/containers/containerManifests";
+import { TEST_CONTACTS_SYSTEM_SLOT } from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
 import { seedRootChildManifest } from "../../../../test/helpers/containers/laneFixtures";
 import {
   loadRegisteredContainerRoots,
   rootWatermark,
-} from "../../../../test/helpers/listContainerRoots";
+} from "../../../../test/helpers/containers/listContainerRoots";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 
 test("POST parent-lanes/query returns the manifest-backed root lane", async () => {

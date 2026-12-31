@@ -6,8 +6,9 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { KeyingCanonicalJson } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
-import { expectMutationSuccess } from "../../test/helpers/containerMutationRoutes";
-import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
+import { expectMutationSuccess } from "../../test/helpers/containers/containerMutationRoutes";
+import { buildRootContainerRekeyMutation } from "../../test/helpers/containers/containerRekey";
+import type { StoredContainerMutation } from "../../test/helpers/containers/storedContainerMutation";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
@@ -23,7 +24,6 @@ import {
   expectServedContainerProjection,
   queryContainerProjectionItem,
 } from "../../test/helpers/servedWriterProjection";
-import type { StoredContainerMutation } from "../../test/helpers/storedContainerMutation";
 
 async function expectRootProjectionStatus(
   containerId: string,

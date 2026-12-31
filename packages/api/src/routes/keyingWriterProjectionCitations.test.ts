@@ -6,8 +6,9 @@ import {
   isContainerWriterProjectionResponse,
   isDocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import { buildContainerGrantRequest } from "../../test/helpers/containerGrantMutation";
-import { postJson } from "../../test/helpers/containerMutationRoutes";
+import { buildContainerGrantRequest } from "../../test/helpers/containers/containerGrantMutation";
+import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
+import { withStoredContainerMutation } from "../../test/helpers/containers/storedContainerMutation";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   createDocument,
@@ -22,7 +23,6 @@ import {
   queryContainerWriterProjectionRequest,
   queryDocumentWriterProjectionRequest,
 } from "../../test/helpers/servedWriterProjection";
-import { withStoredContainerMutation } from "../../test/helpers/storedContainerMutation";
 
 // A container manifest pins the parent manifest it was created under, and
 // that pin lags once the parent's head advances. A mutation on the child is

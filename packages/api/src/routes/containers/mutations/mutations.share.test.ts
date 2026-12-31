@@ -14,7 +14,7 @@ import { toFingerprint } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { userRecipientKey } from "../../../../test/helpers/containerGrantMutation";
+import { userRecipientKey } from "../../../../test/helpers/containers/containerGrantMutation";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
@@ -23,12 +23,12 @@ import {
   postMutation,
   shareWithUser,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { buildGrantRequest } from "../../../../test/helpers/containerShareRequests";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
 import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
-import { shareWithNewGroup } from "../../../../test/helpers/groupPolicyContainerCommits";
-import * as grants from "../../../../test/helpers/organizationGrantChanges";
-import { joinOrg } from "../../../../test/helpers/organizationMembership";
+import * as grants from "../../../../test/helpers/organizations/organizationGrantChanges";
+import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
+import { shareWithNewGroup } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 
 interface DownstreamContentKeyRowCounts {

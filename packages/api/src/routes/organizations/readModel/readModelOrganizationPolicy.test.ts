@@ -8,7 +8,7 @@ import invariant from "invariant";
 import {
   loadOrganizationReadModelDelta,
   loadOrganizationReadModelSnapshot,
-} from "../../../../test/helpers/organizationReadModel";
+} from "../../../../test/helpers/organizations/organizationReadModel";
 import {
   putOrganizationPolicyCommit,
   signPolicySuccessorBundle,

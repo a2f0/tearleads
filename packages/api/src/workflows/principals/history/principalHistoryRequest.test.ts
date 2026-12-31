@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { loadVerifiedPrincipalPolicySnapshotsForReferences } from "../../../../test/helpers/principalPolicySnapshots";
+import { loadVerifiedPrincipalPolicySnapshotsForReferences } from "../../../../test/helpers/principals/principalPolicySnapshots";
 import { loadOrganizationHistoryWindow } from "../../../access/read/principalHistory";
 import { listPrincipalStateHistory } from "../../../access/read/principalStateStore";
 import { withPrincipalHistoryRequest } from "../../../utils/principalHistoryWork";

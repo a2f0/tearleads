@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type { AttachmentDetachAccessEventBody } from "@tearleads/crypto";
-import { runtime } from "../../../test/helpers/blobMutationFixtures";
+import { runtime } from "../../../test/helpers/blobs/blobMutationFixtures";
 import {
   bindMutationForTest,
   createRekeyedBlobBindScenario,
 } from "../../../test/helpers/blobs/mutationFixtures";
-import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
 import {
   appendUnexpectedUserWrapToRekey,
   buildRootContainerRekeyMutation,
-} from "../../../test/helpers/containerRekey";
+} from "../../../test/helpers/containers/containerRekey";
+import { committedDocumentVersionVector } from "../../../test/helpers/documents/committedDocumentVersion";
 import { createSignedAccessEvent } from "../../../test/helpers/keyingWriterProjectionKit";
 import { resolveCurrentBlobKekTargets } from "../../access/read/blobKekTargets";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";

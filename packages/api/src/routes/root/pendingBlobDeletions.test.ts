@@ -4,9 +4,9 @@ import { rootAuditEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { PendingBlobDeletionsResponseSchema } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
+import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 

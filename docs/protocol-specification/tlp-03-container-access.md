@@ -364,7 +364,7 @@ rule:
      resumes, at which point the client **MUST** request a fresh root crawl.
      Any committed access change **MUST** evict cached writer-projection
      `knownCitations` (`TLP-03-R08`,
-     [`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla)).
+     [`RootAccessPropagation.tla`](../../formal/tla/document-sync/sharing/RootAccessPropagation.tla)).
      `Roster Profiles` is an independent organization root with built-in
      `Admins: admin` and `Members: read` grants (mirroring `Organization
      Metadata`), so ordinary members discover and read roster profile documents
@@ -389,7 +389,7 @@ checkpoint, and conflict rules live in
   [`StagedCarriedRekeys.tla`](../../formal/tla/container-keying/StagedCarriedRekeys.tla),
   [`KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla),
   [`ManifestHistory.tla`](../../formal/tla/container-keying/ManifestHistory.tla),
-  [`RootAccessPropagation.tla`](../../formal/tla/document-sync/RootAccessPropagation.tla),
+  [`RootAccessPropagation.tla`](../../formal/tla/document-sync/sharing/RootAccessPropagation.tla),
   [`ContainerCreateAdoption.tla`](../../formal/tla/local-trust/ContainerCreateAdoption.tla),
   [`SystemSlotFold.tla`](../../formal/tla/local-trust/SystemSlotFold.tla),
   [`SystemSlotVersions.tla`](../../formal/tla/local-trust/SystemSlotVersions.tla),

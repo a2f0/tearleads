@@ -18,11 +18,11 @@ import {
   seedStripePersonalBilling,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import {
   addMemberGroupUser,
   removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
+} from "../../../test/helpers/organizations/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 
 type BuyerRole = "co-admin" | "demoted" | "removed";

@@ -15,7 +15,7 @@ import invariant from "invariant";
 import { createRegistrationRequestBody } from "../../../test/helpers/api/submitRegistration";
 import { postRegistration } from "../../../test/helpers/auth/registrationFixtures";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
+import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit";
 
 interface SeededDocument {
   readonly documentId: string;

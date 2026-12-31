@@ -11,16 +11,16 @@ import {
 } from "../../../src/services/blobs/multipartStage";
 import type { ApiServiceRuntime } from "../../../src/services/runtime";
 import { sha256Hex } from "../../../src/utils/sha256";
-import { blobObjectBytes } from "../blobObjectStore";
-import { createBlobStageOwner } from "../blobStageOwner";
+import { createServiceTestRuntime } from "../serviceRuntime";
+import { observeTransactionProgress } from "../transactionProgress";
+import { blobObjectBytes } from "./blobObjectStore";
+import { createBlobStageOwner } from "./blobStageOwner";
 import {
   completeStageAsBind,
   declaredFirstPart,
   uploadSignedStagePart,
   uploadStagePart,
-} from "../blobStageParts";
-import { createServiceTestRuntime } from "../serviceRuntime";
-import { observeTransactionProgress } from "../transactionProgress";
+} from "./blobStageParts";
 import { blobStageStorageKey } from "./maintenanceFixtures";
 
 function createMultipartTextStageInput(encryptedBytes: string) {

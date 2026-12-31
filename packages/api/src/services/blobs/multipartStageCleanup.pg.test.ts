@@ -3,17 +3,17 @@ import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { blobStages, blobs } from "@tearleads/api-shared/schema";
 import { emptyVersionVector } from "@tearleads/loro";
 import { eq, sql } from "drizzle-orm";
-import { createBlobEnvelopeFixture } from "../../../test/helpers/blobEnvelope";
+import { createBlobEnvelopeFixture } from "../../../test/helpers/blobs/blobEnvelope";
 import {
   readBlobObjectBytes,
   readBlobObjectText,
-} from "../../../test/helpers/blobObjectStore";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
+} from "../../../test/helpers/blobs/blobObjectStore";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
 import {
   completeStageAsBind,
   firstPartOf,
   uploadStagePart,
-} from "../../../test/helpers/blobStageParts";
+} from "../../../test/helpers/blobs/blobStageParts";
 import { blobStageStorageKey } from "../../../test/helpers/blobs/maintenanceFixtures";
 import { startTrackedExpiryCleanup } from "../../../test/helpers/blobs/multipartStageFixtures";
 import { gateTransactionSelectAfterExecution } from "../../../test/helpers/gateDatabaseSelect";

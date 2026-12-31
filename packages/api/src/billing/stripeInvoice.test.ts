@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { queuedStripeFetch as fakeFetch } from "../../test/helpers/stripePayloadFetch";
+import { queuedStripeFetch as fakeFetch } from "../../test/helpers/billing/stripePayloadFetch";
 import { getPaidSubscriptionInvoice } from "./stripeInvoice";
 
 const ENV = { STRIPE_SECRET_KEY: "sk_test_123" };

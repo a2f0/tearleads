@@ -8,11 +8,11 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
-import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
 import {
   requestGroupPolicy,
   seedGroupPolicy,
 } from "../../../test/helpers/principals/policyFixtures";
+import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import {
   registerAndAuthenticateWithOrganization,
   registeredUser,

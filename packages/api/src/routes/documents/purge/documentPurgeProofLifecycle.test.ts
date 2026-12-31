@@ -2,16 +2,16 @@ import { expect, test } from "bun:test";
 import type { TestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
-import { deleteContainerAs } from "../../../../test/helpers/containerDelete";
+import { deleteContainerAs } from "../../../../test/helpers/containers/containerDelete";
 import {
   grantUserAccess,
   postJson,
   storedContainerFixture,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   postDocumentPurge,
   requestDocumentPurgeProof,
-} from "../../../../test/helpers/documentPurge";
+} from "../../../../test/helpers/documents/documentPurge";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
