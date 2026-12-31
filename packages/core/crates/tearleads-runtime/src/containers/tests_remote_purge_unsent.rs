@@ -117,13 +117,18 @@ fn unsaved_text_stays_in_an_open_note_that_is_taken_out_of_the_trash() {
     // SHARED is in a folder in the Trash and in KEEP.
     let (host, mut state, actor) = engine_with_trash_tree();
     let saved_sync = state.sync.take();
-    let input = json!({ "localId": "l-shared", "runtimePeerSeed": RUNTIME_SEED });
-    let _ = call_ok(&host, &mut state, "openDocumentSession", &input);
-    let edit = json!({
-        "localId": "l-shared", "commitMode": "stageOnly",
-        "edit": { "kind": "setText", "text": TEXT },
-    });
-    let _ = call_ok(&host, &mut state, "applyDocumentSessionEdit", &edit);
+    let _ = crate::test_host::open_session_proto(
+        &host,
+        &mut state,
+        &crate::test_host::open_session_req("l-shared", RUNTIME_SEED, None, false),
+    );
+    let _ = crate::test_host::apply_session_edit_proto(
+        &host,
+        &mut state,
+        "l-shared",
+        crate::test_host::set_text_edit(TEXT),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::StageOnly,
+    );
     state.sync = saved_sync;
 
     let projs = signed_with(&host, &actor, SIGNED_TRASH, &[]);
@@ -146,10 +151,14 @@ fn unsaved_text_stays_in_an_open_note_that_is_taken_out_of_the_trash() {
     let is_unlink = |op: &String| op.starts_with("UNLINK:") && op.contains(SHARED);
     assert!(ops.iter().any(is_unlink), "{ops:?}");
 
-    let flush = json!({ "localId": "l-shared", "action": "flush" });
-    let flushed = call_ok(&host, &mut state, "applyDocumentSessionEdit", &flush);
-    assert_eq!(flushed["persisted"], true);
-    assert_eq!(flushed["containerId"], KEEP);
+    let flushed = crate::test_host::apply_session_action_proto(
+        &host,
+        &mut state,
+        "l-shared",
+        tearleads_proto::engine::v1::DocumentSessionAction::Flush,
+    );
+    assert_eq!(flushed.persisted, Some(true));
+    assert_eq!(flushed.container_id.as_deref(), Some(KEEP));
     let note = crate::test_host::read_document_proto(&host, &mut state, "l-shared").unwrap();
     assert_eq!(note.text, TEXT);
 }

@@ -152,9 +152,8 @@ impl Device {
     }
 
     fn open(&mut self, local_id: &str) {
-        let session =
-            json!({ "appKind": "documents", "localId": local_id, "runtimePeerSeed": RUNTIME_SEED });
-        let _ = self.call("openDocumentSession", &session);
+        let req = crate::test_host::open_session_req(local_id, RUNTIME_SEED, None, false);
+        let _ = crate::test_host::open_session_proto(&self.host, &mut self.state, &req);
         self.run();
     }
 
@@ -248,11 +247,13 @@ impl Device {
     }
 
     fn edit(&mut self, local_id: &str, text: &str) {
-        let edit = json!({
-            "localId": local_id, "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": text },
-        });
-        let _ = self.call("applyDocumentSessionEdit", &edit);
+        let _ = crate::test_host::apply_session_edit_proto(
+            &self.host,
+            &mut self.state,
+            local_id,
+            crate::test_host::set_text_edit(text),
+            tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
+        );
         self.run();
     }
 

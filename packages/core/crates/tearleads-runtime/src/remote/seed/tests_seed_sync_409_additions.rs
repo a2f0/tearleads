@@ -110,14 +110,18 @@ fn untouched_seed_add_tail_does_not_overwrite_or_resurrect_remote_edits_on_409()
         &mut env.state_a,
         &todo_local,
         RUNTIME_SEED,
-        &json!({
-            "kind": "batch",
-            "edits": [
-                { "kind": "patchFields", "patch": { "notes": "Device A edited", "category": null } },
-                { "kind": "upsertRow", "rowId": mail_row_id, "fields": { "text": "Mail picked up", "priority": "done" }, "replaceAllFields": false },
-                { "kind": "deleteRow", "rowId": plants_row_id },
-            ]
-        }),
+        crate::test_host::batch_edit(vec![
+            crate::test_host::patch_fields_edit(&[
+                ("notes", Some("Device A edited")),
+                ("category", None),
+            ]),
+            crate::test_host::upsert_row_edit(
+                &mail_row_id,
+                &[("text", "Mail picked up"), ("priority", "done")],
+                false,
+            ),
+            crate::test_host::delete_row_edit(&plants_row_id),
+        ]),
     );
     save_note(
         &env.host_a,
@@ -142,12 +146,11 @@ fn untouched_seed_add_tail_does_not_overwrite_or_resurrect_remote_edits_on_409()
         &mut env.state_b,
         &todo_local,
         RUNTIME_SEED_B,
-        &json!({
-            "kind": "upsertRow",
-            "rowId": "user-row-b",
-            "fields": { "text": "Device B task", "order": "9" },
-            "replaceAllFields": true,
-        }),
+        crate::test_host::upsert_row_edit(
+            "user-row-b",
+            &[("text", "Device B task"), ("order", "9")],
+            true,
+        ),
     );
     save_note(
         &env.host_b,
@@ -295,41 +298,29 @@ fn dirty_stage_only_row_edit_survives_409_seed_reconcile_and_flushes() {
     let seeded_row_id = list_document_rows(&load_doc(&env.host_b, &todo_local))
         .remove(0)
         .id;
-    let _ = call_ok(
+    let _ = crate::test_host::open_session_proto(
         &env.host_b,
         &mut env.state_b,
-        "openDocumentSession",
-        &json!({ "appKind": "documents", "localId": todo_local, "runtimePeerSeed": RUNTIME_SEED_B }),
+        &crate::test_host::open_session_req(&todo_local, RUNTIME_SEED_B, None, false),
     );
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &env.host_b,
         &mut env.state_b,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": todo_local,
-            "commitMode": "stageOnly",
-            "edit": {
-                "kind": "upsertRow",
-                "rowId": seeded_row_id,
-                "fields": { "text": "Staged oat milk" },
-                "replaceAllFields": false,
-            }
-        }),
+        &todo_local,
+        crate::test_host::upsert_row_edit(&seeded_row_id, &[("text", "Staged oat milk")], false),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::StageOnly,
     );
 
     // 409 adoption + seed reconcile replaces durable history under the dirty session.
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
 
     // Flushing the dirty session must succeed (never fail with "no container") and sync.
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &env.host_b,
         &mut env.state_b,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": todo_local,
-            "commitMode": "immediate",
-            "edit": { "kind": "batch", "edits": [] }
-        }),
+        &todo_local,
+        crate::test_host::batch_edit(Vec::new()),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
     pump_until_idle(&env.host_b, &mut env.state_b, &mut env.server);
     env.pull_on_a(&[(&todo_local, &todo_doc_id)]);

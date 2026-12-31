@@ -25,12 +25,14 @@ impl Device {
     }
 
     fn create_folder_in(&mut self, parent_id: &str) -> String {
-        let folder = json!({
-            "parentId": parent_id, "organizationId": ORG_ID, "name": "New",
-            "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let created = self.call("createChildContainer", &folder);
-        created["container"]["id"].as_str().unwrap().to_owned()
+        crate::test_host::create_child_id_proto(
+            &self.host,
+            &mut self.state,
+            parent_id,
+            Some(ORG_ID),
+            "New",
+            RUNTIME_SEED,
+        )
     }
 
     /// The change that is sent next, as "what" and "where to".

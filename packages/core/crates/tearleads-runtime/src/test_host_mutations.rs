@@ -1,4 +1,6 @@
-//! Protobuf test helpers for container/document delete, purge, and Trash RPCs.
+//! Protobuf test helpers for container, document, session, and system RPCs.
+
+use std::collections::HashMap;
 
 use serde_json::Value;
 use tearleads_proto::engine::v1 as pb;
@@ -9,6 +11,7 @@ use crate::session_state::WasmEngineState;
 use crate::test_host_sync::{CTR_SVC, DOC_SVC, rpc_res};
 
 const SYS_SVC: &str = "tearleads.engine.v1.EngineSystemService";
+const SESS_SVC: &str = "tearleads.engine.v1.EngineDocumentSessionService";
 
 #[derive(Clone, Debug)]
 pub(crate) enum PurgeRpc {
@@ -291,4 +294,123 @@ pub(crate) fn move_container_proto(
     container_id.clone_into(&mut req.container_id);
     target_parent_id.clone_into(&mut req.target_parent_id);
     rpc_res(host, state, CTR_SVC, "MoveContainer", &req)
+}
+
+pub(crate) fn create_child_req(
+    parent_id: &str,
+    organization_id: Option<&str>,
+    name: &str,
+    runtime_peer_seed: &str,
+) -> pb::CreateChildContainerRequest {
+    let mut req = pb::CreateChildContainerRequest::default();
+    parent_id.clone_into(&mut req.parent_id);
+    req.organization_id = organization_id.map(str::to_owned);
+    name.clone_into(&mut req.name);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    req
+}
+
+pub(crate) fn create_child_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    req: &pb::CreateChildContainerRequest,
+) -> Result<pb::CreateChildContainerResponse, ErrorResponse> {
+    rpc_res(host, state, CTR_SVC, "CreateChildContainer", req)
+}
+
+pub(crate) fn create_child_id_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    parent_id: &str,
+    organization_id: Option<&str>,
+    name: &str,
+    runtime_peer_seed: &str,
+) -> String {
+    let req = create_child_req(parent_id, organization_id, name, runtime_peer_seed);
+    create_child_container_proto(host, state, &req)
+        .unwrap_or_else(|err| panic!("create_child_id_proto({name}) failed: {err:?}"))
+        .container
+        .expect("created child container")
+        .id
+}
+
+macro_rules! session_rpc {
+    ($fn_name:ident, $rpc:literal, $req:ty, $resp:ty) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &$req,
+        ) -> Result<pb::DocumentSessionSnapshot, ErrorResponse> {
+            let resp: $resp = rpc_res(host, state, SESS_SVC, $rpc, req)?;
+            Ok(resp.snapshot.expect("session snapshot"))
+        }
+    };
+}
+
+session_rpc!(
+    open_session_res_proto,
+    "OpenDocumentSession",
+    pb::OpenDocumentSessionRequest,
+    pb::OpenDocumentSessionResponse
+);
+session_rpc!(
+    apply_session_req_res_proto,
+    "ApplyDocumentSessionEdit",
+    pb::ApplyDocumentSessionEditRequest,
+    pb::ApplyDocumentSessionEditResponse
+);
+
+pub(crate) fn batch_edit(
+    edits: Vec<pb::document_session_edit::Edit>,
+) -> pb::document_session_edit::Edit {
+    pb::document_session_edit::Edit::Batch(pb::BatchSessionEdit {
+        edits: edits
+            .into_iter()
+            .map(|e| pb::DocumentSessionEdit { edit: Some(e) })
+            .collect(),
+    })
+}
+
+pub(crate) fn patch_fields_edit(pairs: &[(&str, Option<&str>)]) -> pb::document_session_edit::Edit {
+    let patch: HashMap<String, pb::NullableStringValue> = pairs
+        .iter()
+        .map(|(k, v)| {
+            (
+                (*k).to_owned(),
+                pb::NullableStringValue {
+                    value: v.map(str::to_owned),
+                },
+            )
+        })
+        .collect();
+    pb::document_session_edit::Edit::PatchFields(pb::PatchFieldsSessionEdit { patch })
+}
+
+pub(crate) fn upsert_row_edit(
+    row_id: &str,
+    fields: &[(&str, &str)],
+    replace_all_fields: bool,
+) -> pb::document_session_edit::Edit {
+    pb::document_session_edit::Edit::UpsertRow(pb::UpsertRowSessionEdit {
+        row_id: row_id.to_owned(),
+        fields: fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        replace_all_fields,
+        user_id: None,
+        at: None,
+    })
+}
+
+pub(crate) fn delete_row_edit(row_id: &str) -> pb::document_session_edit::Edit {
+    pb::document_session_edit::Edit::DeleteRow(pb::DeleteRowSessionEdit {
+        row_id: row_id.to_owned(),
+    })
+}
+
+pub(crate) fn remove_attachments_edit(slot_ids: &[&str]) -> pb::document_session_edit::Edit {
+    pb::document_session_edit::Edit::RemoveAttachments(pb::RemoveAttachmentsSessionEdit {
+        slot_ids: slot_ids.iter().map(|s| (*s).to_owned()).collect(),
+    })
 }

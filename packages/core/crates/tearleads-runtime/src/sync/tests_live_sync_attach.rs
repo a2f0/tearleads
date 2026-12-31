@@ -310,27 +310,19 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
     let (_trace0, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     let att_syncs_before = att_syncs(&state);
 
-    let _ = call_ok(
+    let open_req = crate::test_host::open_session_req("local-rm-1", RUNTIME_SEED, None, false);
+    let _ = crate::test_host::open_session_proto(&host, &mut state, &open_req);
+    let snap = crate::test_host::apply_session_edit_proto(
         &host,
         &mut state,
-        "openDocumentSession",
-        &json!({ "appKind": "documents", "localId": "local-rm-1", "runtimePeerSeed": RUNTIME_SEED }),
+        "local-rm-1",
+        crate::test_host::batch_edit(vec![crate::test_host::remove_attachments_edit(&[
+            "slot-rm",
+        ])]),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
-    let snap = call_ok(
-        &host,
-        &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "local-rm-1",
-            "commitMode": "immediate",
-            "edit": {
-                "kind": "batch",
-                "edits": [{ "kind": "removeAttachments", "slotIds": ["slot-rm"] }],
-            },
-        }),
-    );
-    assert_eq!(snap["persisted"], true);
-    assert_eq!(snap["attachments"].as_array().unwrap().len(), 1);
+    assert_eq!(snap.persisted, Some(true));
+    assert_eq!(snap.attachments.len(), 1);
 
     let (trace1, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     assert_eq!(
@@ -346,36 +338,25 @@ fn session_remove_attachments_auto_enqueues_attachment_sync_for_detach() {
 
     // Also verify `deferRemoteSync` removeAttachments survives `closeDocumentSession`
     // and still triggers `AttachmentSync` on a later unrelated text edit!
-    let deferred = call_ok(
+    let deferred = crate::test_host::apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "local-rm-1",
-            "commitMode": "deferRemoteSync",
-            "edit": { "kind": "removeAttachments", "slotIds": ["slot-rm-deferred"] },
-        }),
+        "local-rm-1",
+        crate::test_host::remove_attachments_edit(&["slot-rm-deferred"]),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::DeferRemoteSync,
     );
-    assert_eq!(deferred["persisted"], true);
-    assert_eq!(deferred["attachments"].as_array().unwrap().len(), 0);
+    assert_eq!(deferred.persisted, Some(true));
+    assert_eq!(deferred.attachments.len(), 0);
     assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
     let _ = crate::test_host::close_session_proto(&host, &mut state, "local-rm-1", false);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "openDocumentSession",
-        &json!({ "appKind": "documents", "localId": "local-rm-1", "runtimePeerSeed": RUNTIME_SEED }),
-    );
+    let _ = crate::test_host::open_session_proto(&host, &mut state, &open_req);
     let att_before_edit = att_syncs(&state);
-    let _ = call_ok(
+    let _ = crate::test_host::apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": "local-rm-1",
-            "commitMode": "immediate",
-            "edit": { "kind": "setText", "text": "Unrelated edit after reopen" },
-        }),
+        "local-rm-1",
+        crate::test_host::set_text_edit("Unrelated edit after reopen"),
+        tearleads_proto::engine::v1::DocumentSessionCommitMode::Immediate,
     );
     let (trace2, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     assert_eq!(att_syncs(&state), att_before_edit + 1);

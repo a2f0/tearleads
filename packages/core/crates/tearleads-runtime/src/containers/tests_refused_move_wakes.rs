@@ -321,22 +321,12 @@ fn sync_now_and_relaunch_never_wake_terminal_create_limits() {
     use tearleads_client::repos::intents::LocalIntentLane;
 
     use crate::host_bridge::HostStoragePort;
-    use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED};
 
     for (wire_code, failure_code) in STRUCTURAL_LIMIT_CASES {
         let mut world = World::new();
         world.server.move_status = 409;
         world.server.refusal = json!({ "code": wire_code, "error": "limit" });
-        let created = world.call(
-            "createChildContainer",
-            &json!({
-                "parentId": FOLDER,
-                "organizationId": ORG_ID,
-                "name": "Limited",
-                "runtimePeerSeed": RUNTIME_SEED,
-            }),
-        );
-        let cid = created["container"]["id"].as_str().unwrap().to_owned();
+        let cid = world.create_child(FOLDER, "Limited");
         let _ = world.run();
         assert!(
             world

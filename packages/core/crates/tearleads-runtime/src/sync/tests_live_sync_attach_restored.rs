@@ -7,7 +7,6 @@
 //! they ever run side by side, the slot can stay forgotten, and the detach step
 //! has to read the document again before it settles a removal.
 
-use serde_json::json;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
 use tearleads_proto::engine::v1 as pb;
 
@@ -15,8 +14,11 @@ use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_authed_engine, start_authed_engine,
 };
-use crate::sync::tests_live_sync_fixtures::{build_doc_projection_fixture, call_ok};
-use crate::test_host::restore_document_content_proto;
+use crate::sync::tests_live_sync_fixtures::build_doc_projection_fixture;
+use crate::test_host::{
+    apply_session_edit_proto, open_session_proto, open_session_req, remove_attachments_edit,
+    restore_document_content_proto,
+};
 
 use super::{
     drive_attachment_sync_http, drive_attachment_sync_with, seed_removable_attachment_doc,
@@ -32,35 +34,30 @@ fn a_file_restored_during_the_listing_is_asked_for_after_a_restart() {
     seed_removable_attachment_doc(&host, &mut state, &[SLOT]);
     let _ = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
 
-    let opened = call_ok(
+    let opened = open_session_proto(
         &host,
         &mut state,
-        "openDocumentSession",
-        &json!({ "appKind": "documents", "localId": LOCAL_ID, "runtimePeerSeed": RUNTIME_SEED }),
+        &open_session_req(LOCAL_ID, RUNTIME_SEED, None, false),
     );
-    let _ = call_ok(
+    let _ = apply_session_edit_proto(
         &host,
         &mut state,
-        "applyDocumentSessionEdit",
-        &json!({
-            "localId": LOCAL_ID,
-            "commitMode": "immediate",
-            "edit": { "kind": "removeAttachments", "slotIds": [SLOT] },
-        }),
+        LOCAL_ID,
+        remove_attachments_edit(&[SLOT]),
+        pb::DocumentSessionCommitMode::Immediate,
     );
     let mut restored = false;
     let _ = drive_attachment_sync_with(&host, &mut state, &fixture.projection, |state| {
         if !std::mem::replace(&mut restored, true) {
-            let attachments = opened["attachments"]
-                .as_array()
-                .unwrap()
+            let attachments = opened
+                .attachments
                 .iter()
                 .map(|att| pb::RestoreDocumentAttachmentInput {
-                    slot_id: att["slotId"].as_str().unwrap().to_owned(),
-                    content_sha256: att["contentSha256"].as_str().unwrap().to_owned(),
-                    name: att["name"].as_str().unwrap().to_owned(),
-                    byte_length: att["byteLength"].as_u64().unwrap(),
-                    mime_type: att["mimeType"].as_str().map(str::to_owned),
+                    slot_id: att.slot_id.clone(),
+                    content_sha256: att.content_sha256.clone(),
+                    name: att.name.clone(),
+                    byte_length: att.byte_length,
+                    mime_type: att.mime_type.clone(),
                 })
                 .collect();
             let mut payload = pb::RestoreDocumentPayload::default();

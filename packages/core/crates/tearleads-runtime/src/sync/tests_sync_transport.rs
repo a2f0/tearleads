@@ -178,19 +178,26 @@ fn protobuf_delivery_separates_transport_failures_from_rejected_responses() {
     }
 }
 
-#[test]
-fn intent_replay_transport_failure_raises_no_attention() {
+fn setup_offline_child() -> (
+    crate::test_host::NativeCallbackHost,
+    crate::session_state::WasmEngineState,
+) {
     let (host, mut state, _actor) = setup_authed_engine(true);
     upsert_root(&host, &mut state);
-    let _ = call_ok(
+    let _ = crate::test_host::create_child_id_proto(
         &host,
         &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Offline",
-            "systemSlot": Value::Null, "runtimePeerSeed": RUNTIME_SEED,
-        }),
+        ROOT_ID,
+        Some(ORG_ID),
+        "Offline",
+        RUNTIME_SEED,
     );
+    (host, state)
+}
+
+#[test]
+fn intent_replay_transport_failure_raises_no_attention() {
+    let (host, mut state) = setup_offline_child();
     let replay = call_ok(&host, &mut state, "syncStep", &json!({}));
     let failed = fail_transport(&host, &mut state, &replay);
     assert!(failed["primaryAttention"].is_null(), "{failed}");
@@ -374,17 +381,7 @@ fn unauthorized_sync_response_stays_quiet_without_raising_attention() {
 
 #[test]
 fn global_sync_now_clears_all_lane_and_ws_backoffs() {
-    let (host, mut state, _actor) = setup_authed_engine(true);
-    upsert_root(&host, &mut state);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "createChildContainer",
-        &json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "Offline",
-            "systemSlot": Value::Null, "runtimePeerSeed": RUNTIME_SEED,
-        }),
-    );
+    let (host, mut state) = setup_offline_child();
     // Drop and restore online to start ws-ticket + queued lanes, then fail all
     // of them so both WS reconnect and every lane (including struct:intents) are
     // in backoff.

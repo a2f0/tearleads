@@ -211,16 +211,19 @@ fn a_move_that_is_tried_again_after_a_pause_keeps_its_old_folder_back() {
 fn so_does_a_move_into_a_new_folder_whose_creation_waits() {
     for waits_for_listing in [true, false] {
         let mut device = Device::with_folder_in_outer(&[]);
-        let folder = json!({
-            "parentId": ROOT_ID, "organizationId": ORG_ID, "name": "New",
-            "awaitParentListing": waits_for_listing, "runtimePeerSeed": RUNTIME_SEED,
-        });
-        let created = device.call("createChildContainer", &folder);
+        let mut req =
+            crate::test_host::create_child_req(ROOT_ID, Some(ORG_ID), "New", RUNTIME_SEED);
+        req.await_parent_listing = waits_for_listing;
+        let new =
+            crate::test_host::create_child_container_proto(&device.host, &mut device.state, &req)
+                .unwrap()
+                .container
+                .unwrap()
+                .id;
         if !waits_for_listing {
             device.pause_next();
         }
-        let new = created["container"]["id"].as_str().unwrap();
-        device.move_folder_to(CTR_ID, new);
+        device.move_folder_to(CTR_ID, &new);
         device.move_folder_to(OUTER, ARCHIVE);
         assert!(device.only_waits(), "{waits_for_listing}");
     }
