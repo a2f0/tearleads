@@ -10,7 +10,10 @@ use crate::sync::deletions::purge::{
     CommittedDocumentPurge, DirtyPurgeFlush, DocumentPurgeLocalMode, fetch_document_purge_proof,
     verify_and_commit_parsed_purge_proof,
 };
-use crate::sync::deletions::purge_parse::{VerifiedCurrentFolder, VerifiedPurgePath};
+use crate::sync::deletions::purge_parse::{
+    VerifiedCurrentFolder, VerifiedPurgePath, parse_proof_authorizing_path,
+    parse_purge_claim_signer, raw_proof_authorizing_path,
+};
 use crate::sync::deletions::purge_path::{PathStanding, compare_path};
 use crate::sync::deletions::purge_standing::{
     PurgeGrounds, PurgeStanding, compare_with_verified, contradiction, refused_as_contradiction,
@@ -20,8 +23,7 @@ use crate::sync::deletions::purge_types::{
     VerifiedContainerPath,
 };
 use crate::sync::deletions::purge_wire::{
-    ParsedPurgeProof, PurgeHistoryEvidence, PurgeStandingInput, parse_proof_authorizing_path,
-    parse_purge_claim_signer, raw_proof_authorizing_path,
+    ParsedPurgeProof, PurgeHistoryEvidence, PurgeStandingInput,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::ids::{DocumentId, OrganizationId};

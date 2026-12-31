@@ -138,8 +138,12 @@ pub(super) fn setup_purge_vouch_step(
         },
     );
     let verified_entry = json!({
+        "manifestHash": "c".repeat(64),
         "manifest": { "organizationId": "org-1" },
         "state": {
+            "containerId": "ctr-purge",
+            "organizationId": "org-1",
+            "epoch": 1,
             "referencedPrincipalHeads": [{
                 "principalType": "group",
                 "principalId": "grp-purge",
@@ -150,15 +154,13 @@ pub(super) fn setup_purge_vouch_step(
             }]
         }
     });
-    let verified_path = crate::sync::deletions::purge_parse::VerifiedPurgePath::from_heads(vec![
-        crate::sync::deletions::purge_wire::CanonicalContainerHead {
-            container_id: "ctr-purge".to_owned(),
-            organization_id: "org-1".to_owned(),
-            manifest_hash: "c".repeat(64),
-            epoch: 1,
-            entry: verified_entry,
-        },
-    ]);
+    let head =
+        crate::sync::deletions::purge_wire::CanonicalContainerHead::from_verified_entry_for_test(
+            &verified_entry,
+        )
+        .expect("test verified container head");
+    let verified_path =
+        crate::sync::deletions::purge_parse::VerifiedPurgePath::from_heads(vec![head]);
     let step = VouchForSignersStep::new(
         "org-1".to_owned(),
         vec![target.user_id.clone()],

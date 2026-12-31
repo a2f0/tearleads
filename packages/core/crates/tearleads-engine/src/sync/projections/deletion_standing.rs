@@ -186,7 +186,7 @@ fn allows_now(
     signer: &str,
     groups_now: GroupsNow<'_>,
 ) -> Result<bool, SyncError> {
-    let mut entries: Vec<Value> = path.iter().map(|head| head.entry.clone()).collect();
+    let mut entries: Vec<Value> = path.iter().map(|head| head.entry().clone()).collect();
     for state in entries.iter_mut().filter_map(|it| it.get_mut("state")) {
         let heads = state.get_mut("referencedPrincipalHeads");
         if let Some(heads) = heads.and_then(Value::as_array_mut) {

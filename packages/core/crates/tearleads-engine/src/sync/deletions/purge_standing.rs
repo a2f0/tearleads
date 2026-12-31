@@ -100,6 +100,7 @@ pub(in crate::sync) fn compare_with_verified<S: StoragePort + ?Sized>(
     }
     // No honest server has two states of one epoch, so this needs no signature.
     for pred in &standing_input.predecessors {
+        let pred = pred.as_ref().map_err(|msg| SyncError::protocol(msg))?;
         refuse_fork(pred.epoch == pin.epoch && pred.manifest_hash != pin.manifest_hash)?;
     }
     refuse_fork(head.epoch == pin.epoch && head.manifest_hash.as_str() != pin.manifest_hash)?;

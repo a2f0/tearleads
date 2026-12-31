@@ -14,6 +14,7 @@ use crate::sync::deletions::purge_wire::{
     CanonicalContainerHead, parse_manifest_identity, parse_wire_container_path,
 };
 use crate::sync::documents::document_link_set_bundle::parse_doc_link_state;
+use crate::sync::documents::document_stale_heal_support::req_field;
 use crate::sync::ids::{ContainerId, OrganizationId};
 use crate::sync::mutations::author::derive_container_manifest_from_state;
 use crate::sync::runner::executor_authz::extract_verified_container_path_json;
@@ -103,7 +104,7 @@ impl VerifiedPurgePath {
         let mut out = StringSet::new();
         for head in &self.heads {
             let people = head
-                .entry
+                .entry()
                 .pointer("/state/referencedUserDeviceHeads")
                 .and_then(Value::as_array)
                 .into_iter()
@@ -121,7 +122,7 @@ impl VerifiedPurgePath {
 
     /// Collects all group policy references named by these verified folder heads.
     pub(in crate::sync) fn collect_group_refs(&self, out: &mut Vec<ReferencedGroupTarget>) {
-        let entries: Vec<Value> = self.heads.iter().map(|h| h.entry.clone()).collect();
+        let entries: Vec<Value> = self.heads.iter().map(|h| h.entry().clone()).collect();
         let wrapper = crate::json_obj! { "path": entries };
         collect_projection_group_refs(&wrapper, out);
     }
@@ -344,7 +345,7 @@ impl VerifiedContainerPath {
         }
         let entries: Result<Vec<Value>, SyncError> = heads
             .iter()
-            .map(|head| container_path_entry_from_bundle(&head.entry))
+            .map(|head| container_path_entry_from_bundle(head.entry()))
             .collect();
         Ok(Self(Value::Array(entries?)))
     }
@@ -449,4 +450,51 @@ impl VerifiedContainerPath {
         }
         Ok(Self(entries))
     }
+}
+
+/// Signer metadata parsed from `proof.purgeEvent.event`.
+#[derive(Debug, Clone)]
+pub(in crate::sync) struct PurgeClaimSignerFields {
+    pub(in crate::sync) organization_id: String,
+    pub(in crate::sync) signer_user_id: String,
+    pub(in crate::sync) signer_device_id: String,
+    pub(in crate::sync) signer_fp: String,
+}
+
+/// Parses `purgeEvent.event` signer identity fields from wire purge proof JSON.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if `purgeEvent.event` or a required string field is missing.
+pub(in crate::sync) fn parse_purge_claim_signer(
+    proof: &Value,
+) -> Result<PurgeClaimSignerFields, SyncError> {
+    let event = proof
+        .pointer("/purgeEvent/event")
+        .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
+    let field = |name| req_field(event, name, "purge event").map(str::to_owned);
+    Ok(PurgeClaimSignerFields {
+        organization_id: field("organizationId")?,
+        signer_user_id: field("signerUserId")?,
+        signer_device_id: field("signerDeviceId")?,
+        signer_fp: field("signerKeyFingerprint")?,
+    })
+}
+
+/// Parses `authorizingContainerPath` from a wire purge proof into canonical heads.
+///
+/// # Errors
+/// Returns [`SyncError`] if any path entry is malformed or has a mismatched `manifestHash`.
+pub(in crate::sync) fn parse_proof_authorizing_path(
+    proof: &Value,
+) -> Result<Vec<CanonicalContainerHead>, SyncError> {
+    parse_wire_container_path(raw_proof_authorizing_path(proof))
+}
+
+/// Raw `authorizingContainerPath` slice on a wire purge proof.
+#[must_use]
+pub(in crate::sync) fn raw_proof_authorizing_path(proof: &Value) -> &[Value] {
+    proof
+        .get("authorizingContainerPath")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
 }

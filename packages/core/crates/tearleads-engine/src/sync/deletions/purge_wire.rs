@@ -92,13 +92,16 @@ pub(in crate::sync) fn parse_manifest_identity<'a>(
 }
 
 /// Canonical `{ manifestHash, state }` container path entry with parsed identity.
+///
+/// The inner `entry` field is private so callers outside `purge_wire` cannot
+/// construct an unverified head via struct literal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::sync) struct CanonicalContainerHead {
     pub(in crate::sync) container_id: String,
     pub(in crate::sync) organization_id: String,
     pub(in crate::sync) manifest_hash: String,
     pub(in crate::sync) epoch: i64,
-    pub(in crate::sync) entry: Value,
+    entry: Value,
 }
 
 impl CanonicalContainerHead {
@@ -154,6 +157,21 @@ impl CanonicalContainerHead {
     pub(in crate::sync) fn organization_id(&self) -> OrganizationId<'_> {
         OrganizationId::new(&self.organization_id)
     }
+
+    #[must_use]
+    pub(in crate::sync) const fn entry(&self) -> &Value {
+        &self.entry
+    }
+
+    #[must_use]
+    pub(in crate::sync) fn into_entry(self) -> Value {
+        self.entry
+    }
+
+    #[cfg(test)]
+    pub(in crate::sync) fn from_verified_entry_for_test(entry: &Value) -> Result<Self, SyncError> {
+        Self::from_verified_entry(entry)
+    }
 }
 
 /// Parses a slice of wire container path entries into [`CanonicalContainerHead`]s.
@@ -170,21 +188,27 @@ pub(in crate::sync) fn parse_wire_container_path(
 }
 
 /// Document standing inputs extracted from a wire purge proof.
+///
+/// Predecessor parse errors are preserved per entry so [`super::purge_standing::compare_with_verified`]
+/// still classifies document-ID, organization, rollback, and earlier-predecessor equivocation
+/// contradictions as [`SyncError::Keying`] before surfacing malformed trailing predecessors.
 #[derive(Debug, Clone)]
 pub(in crate::sync) struct PurgeStandingInput {
     pub(in crate::sync) document_head: OwnedManifestIdentity,
-    pub(in crate::sync) predecessors: Vec<OwnedManifestIdentity>,
+    pub(in crate::sync) predecessors: Vec<Result<OwnedManifestIdentity, String>>,
     pub(in crate::sync) served_org_check: Value,
 }
 
-fn parse_predecessor_identities(proof: &Value) -> Result<Vec<OwnedManifestIdentity>, SyncError> {
+fn parse_predecessor_identities(proof: &Value) -> Vec<Result<OwnedManifestIdentity, String>> {
     proof
         .get("documentManifestPredecessors")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .map(|bundle| {
-            parse_manifest_identity(bundle, "documentId").map(OwnedManifestIdentity::from_borrowed)
+            parse_manifest_identity(bundle, "documentId")
+                .map(OwnedManifestIdentity::from_borrowed)
+                .map_err(|err| err.to_string())
         })
         .collect()
 }
@@ -192,7 +216,7 @@ fn parse_predecessor_identities(proof: &Value) -> Result<Vec<OwnedManifestIdenti
 impl PurgeStandingInput {
     fn from_parts(
         head: &Value,
-        predecessors: Vec<OwnedManifestIdentity>,
+        predecessors: Vec<Result<OwnedManifestIdentity, String>>,
         authorizing_path: &[Value],
     ) -> Result<Self, SyncError> {
         let head_id = parse_manifest_identity(head, "documentId")?;
@@ -207,12 +231,12 @@ impl PurgeStandingInput {
         })
     }
 
-    /// Extracts document manifest identity, predecessor identities, and the
+    /// Extracts document manifest identity, per-entry predecessor identities, and the
     /// `{ documentManifest, authorizingContainerPaths }` payload checked against
     /// known organizations.
     ///
     /// # Errors
-    /// Returns [`SyncError::Protocol`] if `documentManifest` or any predecessor is malformed.
+    /// Returns [`SyncError::Protocol`] if `documentManifest` is malformed.
     pub(in crate::sync) fn from_wire(
         proof: &Value,
         authorizing_path: &[Value],
@@ -220,55 +244,8 @@ impl PurgeStandingInput {
         let head = proof
             .get("documentManifest")
             .ok_or_else(|| SyncError::protocol("purge proof missing documentManifest"))?;
-        Self::from_parts(head, parse_predecessor_identities(proof)?, authorizing_path)
+        Self::from_parts(head, parse_predecessor_identities(proof), authorizing_path)
     }
-}
-
-/// Signer metadata parsed from `proof.purgeEvent.event`.
-#[derive(Debug, Clone)]
-pub(in crate::sync) struct PurgeClaimSignerFields {
-    pub(in crate::sync) organization_id: String,
-    pub(in crate::sync) signer_user_id: String,
-    pub(in crate::sync) signer_device_id: String,
-    pub(in crate::sync) signer_fp: String,
-}
-
-/// Parses `purgeEvent.event` signer identity fields from wire purge proof JSON.
-///
-/// # Errors
-/// Returns [`SyncError::Protocol`] if `purgeEvent.event` or a required string field is missing.
-pub(in crate::sync) fn parse_purge_claim_signer(
-    proof: &Value,
-) -> Result<PurgeClaimSignerFields, SyncError> {
-    let event = proof
-        .pointer("/purgeEvent/event")
-        .ok_or_else(|| SyncError::protocol("purge proof missing purgeEvent.event"))?;
-    let field = |name| req_field(event, name, "purge event").map(str::to_owned);
-    Ok(PurgeClaimSignerFields {
-        organization_id: field("organizationId")?,
-        signer_user_id: field("signerUserId")?,
-        signer_device_id: field("signerDeviceId")?,
-        signer_fp: field("signerKeyFingerprint")?,
-    })
-}
-
-/// Parses `authorizingContainerPath` from a wire purge proof into canonical heads.
-///
-/// # Errors
-/// Returns [`SyncError`] if any path entry is malformed or has a mismatched `manifestHash`.
-pub(in crate::sync) fn parse_proof_authorizing_path(
-    proof: &Value,
-) -> Result<Vec<CanonicalContainerHead>, SyncError> {
-    parse_wire_container_path(raw_proof_authorizing_path(proof))
-}
-
-/// Raw `authorizingContainerPath` slice on a wire purge proof.
-#[must_use]
-pub(in crate::sync) fn raw_proof_authorizing_path(proof: &Value) -> &[Value] {
-    proof
-        .get("authorizingContainerPath")
-        .and_then(Value::as_array)
-        .map_or(&[][..], Vec::as_slice)
 }
 
 /// Structurally validated wire `DocumentPurgeProof` payload ready for
@@ -282,7 +259,7 @@ pub(in crate::sync) struct ParsedPurgeProof {
     pub(in crate::sync) doc_epoch: i64,
     pub(in crate::sync) reclaimed_blob_storage_keys: Vec<String>,
     doc_manifest: Value,
-    predecessors: Vec<OwnedManifestIdentity>,
+    predecessors: Vec<Result<OwnedManifestIdentity, String>>,
 }
 
 impl ParsedPurgeProof {
@@ -363,7 +340,7 @@ impl ParsedPurgeProof {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let predecessors = parse_predecessor_identities(proof)?;
+        let predecessors = parse_predecessor_identities(proof);
         Ok(Self {
             raw_event,
             raw_body,

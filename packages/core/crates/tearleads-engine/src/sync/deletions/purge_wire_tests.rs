@@ -1,15 +1,21 @@
 #![allow(clippy::unwrap_used)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::{
+    AccessManifestCheckpoint, advance_access_manifest_checkpoint,
+};
+use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
 use tearleads_core::pqc::ml_dsa87_keygen;
+use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::sync::SyncError;
 use crate::sync::deletions::purge_parse::{
     VerifiedCurrentFolder, parse_purge_selection_continuation, parse_verified_deletion_proof,
 };
+use crate::sync::deletions::purge_standing::compare_with_verified;
 use crate::sync::deletions::purge_wire::{
-    CanonicalContainerHead, ParsedPurgeProof, parse_manifest_identity,
+    CanonicalContainerHead, ParsedPurgeProof, PurgeStandingInput, parse_manifest_identity,
 };
 use crate::sync::ids::{ContainerId, DocumentId, OrganizationId};
 use crate::sync::tests::sync_projections_verify_tests::build_signed_root_container_bundle;
@@ -225,4 +231,40 @@ fn verified_current_folder_truncates_heads_at_target_while_keeping_full_kek_hist
     assert_eq!(head_ids, vec!["root", "mid"]);
     assert_eq!(folder.history_bundles.len(), 1);
     assert_eq!(folder.history_links.get(&h_leaf), Some(&(Some(h_prev), 2)));
+}
+
+#[test]
+fn stale_epoch_with_malformed_predecessor_returns_keying_rollback_not_protocol() {
+    let mut db = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut db, 1_765_000_000_000).unwrap();
+    let pinned = AccessManifestCheckpoint {
+        object_kind: "document".to_owned(),
+        organization_id: "org-1".to_owned(),
+        object_id: "doc-1".to_owned(),
+        epoch: 5,
+        manifest_hash: "a".repeat(64),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    };
+    let _ = advance_access_manifest_checkpoint(&mut db, &pinned).unwrap();
+
+    // Hostile proof: rolled-back epoch 2 paired with a malformed predecessor entry.
+    let proof = json!({
+        "documentManifest": {
+            "manifestHash": "b".repeat(64),
+            "state": { "documentId": "doc-1", "organizationId": "org-1", "epoch": 2 }
+        },
+        "documentManifestPredecessors": [
+            { "manifestHash": "c".repeat(64), "state": { "documentId": "doc-1" } }
+        ]
+    });
+    let standing = PurgeStandingInput::from_wire(&proof, &[]).unwrap();
+    let err = compare_with_verified(&mut db, &standing, DocumentId::new("doc-1")).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            SyncError::Keying(ref refusal)
+                if refusal.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback)
+        ),
+        "expected Keying(Rollback), got {err:?}"
+    );
 }

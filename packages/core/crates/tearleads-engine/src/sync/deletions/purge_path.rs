@@ -196,7 +196,10 @@ impl PathStanding {
         let Some(path) = self.brought_up_to(&current.heads) else {
             return Ok(false);
         };
-        let entries: Vec<Value> = path.into_iter().map(|h| h.entry).collect();
+        let entries: Vec<Value> = path
+            .into_iter()
+            .map(CanonicalContainerHead::into_entry)
+            .collect();
         container_path_allows_admin(&entries, signer_user_id, group_policies)
     }
 }
@@ -254,7 +257,11 @@ pub(in crate::sync) fn settle_path<S: StoragePort + ?Sized>(
             .as_ref()
             .ok_or(SyncError::MissingPurgeProof)?;
         let links = history.container_manifest_links();
-        let news: Vec<Value> = standing.news.into_iter().map(|h| h.entry).collect();
+        let news: Vec<Value> = standing
+            .news
+            .into_iter()
+            .map(CanonicalContainerHead::into_entry)
+            .collect();
         // The folders as they were at the deletion, which the server can be far beyond.
         let is_newest = false;
         advance_container_path_checkpoints(storage, &news, &links, None, is_newest, now_iso)?;
