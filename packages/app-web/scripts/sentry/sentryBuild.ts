@@ -2,7 +2,7 @@ import { basename, dirname, resolve } from "node:path";
 import {
   resolveSentryConfig,
   type SentryInput,
-} from "../src/diagnostics/sentryConfig";
+} from "../../src/diagnostics/sentryConfig";
 
 export function assertSentryBuildOutput(
   input: Omit<SentryInput, "origin" | "scriptUrl">,

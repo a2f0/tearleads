@@ -26,7 +26,7 @@ import {
 import { startBenchmarkServer } from "./benchmarkEngineWorkerServer";
 
 function currentGitRevision(): string {
-  const repoRoot = resolve(import.meta.dir, "../../..");
+  const repoRoot = resolve(import.meta.dir, "../../../..");
   const result = spawnSync("git", ["rev-parse", "--short", "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
@@ -123,7 +123,7 @@ async function benchmarkBrowser(
 function printUsage(): void {
   console.log(
     [
-      "Usage: bun scripts/benchmarkEngineWorker.ts [options]",
+      "Usage: bun scripts/benchmark/benchmarkEngineWorker.ts [options]",
       "",
       "Options:",
       "  --browsers <list>   Comma-separated subset of chromium,firefox,webkit (default: all)",
@@ -140,7 +140,7 @@ function printUsage(): void {
 }
 
 async function main(): Promise<void> {
-  const repoRoot = resolve(import.meta.dir, "../../..");
+  const repoRoot = resolve(import.meta.dir, "../../../..");
   const initCwd = Reflect.get(process.env, "INIT_CWD");
   const baseDir =
     typeof initCwd === "string" && initCwd.length > 0 ? initCwd : repoRoot;

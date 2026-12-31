@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolveSentryConfig } from "../src/diagnostics/sentryConfig";
+import { resolveSentryConfig } from "../../src/diagnostics/sentryConfig";
 
 const input = {
   dsn: `https://${"a".repeat(32)}@o1.ingest.us.sentry.io/11`,
