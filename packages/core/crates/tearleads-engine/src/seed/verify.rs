@@ -30,9 +30,10 @@ use super::verify_local_folders::{
     find_seeded_trash_container, verify_folder_links_and_primary_docs_local, verify_folders_local,
 };
 pub use super::verify_online::{
-    verified_seed_storage_keys, verify_document_attachments_online,
-    verify_document_attachments_online_with_resolver,
+    OnlineAttachmentVerifyAuth, OnlineAttachmentVerifyTarget, verified_seed_storage_keys,
+    verify_document_attachments_online, verify_document_attachments_online_with_resolver,
 };
+use super::verify_owner::LocalAttachmentVerifyTarget;
 
 const VERIFY_CHUNK_BYTES: usize = 256 * 1024;
 
@@ -154,6 +155,12 @@ impl std::fmt::Debug for VerifySeedLocalInput<'_> {
     }
 }
 
+pub(super) struct VerifyLocalPorts<'a, S: ?Sized, B: ?Sized, A: ?Sized> {
+    pub(super) storage: &'a mut S,
+    pub(super) blob_store: &'a mut B,
+    pub(super) asset_source: &'a mut A,
+}
+
 /// Verifies a locally seeded SQLite database + [`BlobStorePort`] against the
 /// Continuity dataset in `asset_source`: checks the Contacts system container,
 /// every expected document's placement, full Loro CRDT content, projections,
@@ -199,36 +206,37 @@ where
         }
     };
     let mut doc_refs_by_symbolic_id: StringMap<String> = StringMap::new();
-    verify_root_and_trash_local(
+    let mut ports = VerifyLocalPorts {
         storage,
         blob_store,
         asset_source,
-        &assets,
-        &contacts_id,
-        ref_date_for_todos,
-        &resolve_assignee,
-        &mut doc_refs_by_symbolic_id,
+    };
+    let ctx = VerifyLocalContext {
+        assets: &assets,
+        reference_date: ref_date_for_todos,
+        resolve_assignee: &resolve_assignee,
         input,
+    };
+    verify_root_and_trash_local(
+        &mut ports,
+        &ctx,
+        &contacts_id,
+        &mut doc_refs_by_symbolic_id,
         &mut report,
     )?;
 
     if let Some(ref_date) = input.verify_folders_reference_date {
         let folders = continuity_folders(&assets.spec, ref_date)?;
         verify_folders_local(
-            storage,
-            blob_store,
-            asset_source,
-            &assets,
+            &mut ports,
+            &ctx,
             &folders,
             input.root_id,
-            ref_date,
-            &resolve_assignee,
             &mut doc_refs_by_symbolic_id,
-            input,
             &mut report,
         )?;
         verify_folder_links_and_primary_docs_local(
-            storage,
+            ports.storage,
             &folders,
             input.root_id,
             &doc_refs_by_symbolic_id,
@@ -238,17 +246,18 @@ where
     Ok(report)
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct VerifyLocalContext<'a> {
+    pub(super) assets: &'a LoadedContinuityAssets,
+    pub(super) reference_date: &'a str,
+    pub(super) resolve_assignee: &'a dyn Fn(&str) -> Option<String>,
+    pub(super) input: &'a VerifySeedLocalInput<'a>,
+}
+
 fn verify_root_and_trash_local<S, B, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
+    ports: &mut VerifyLocalPorts<'_, S, B, A>,
+    ctx: &VerifyLocalContext<'_>,
     contacts_id: &str,
-    ref_date_for_todos: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
     doc_refs_by_symbolic_id: &mut StringMap<String>,
-    input: &VerifySeedLocalInput<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<(), SeedError>
 where
@@ -257,22 +266,19 @@ where
     A: SeedAssetSource + ?Sized,
 {
     if let Some(owner_doc) = owner_seed_document(
-        &assets.spec,
-        Some(input.writer_user_id),
-        input.owner_encapsulation_public_key_b64,
+        &ctx.assets.spec,
+        Some(ctx.input.writer_user_id),
+        ctx.input.owner_encapsulation_public_key_b64,
     ) {
         let doc_ref = verify_one_document_local(
-            storage,
-            blob_store,
-            asset_source,
-            assets,
-            &owner_doc,
-            &owner_doc,
-            input.owner_self_contact_local_id,
-            contacts_id,
-            ref_date_for_todos,
-            resolve_assignee,
-            input,
+            ports,
+            ctx,
+            VerifyDocTarget {
+                founding_spec: &owner_doc,
+                content_spec: &owner_doc,
+                local_id_override: ctx.input.owner_self_contact_local_id,
+                expected_folder: contacts_id,
+            },
             report,
         )?;
         if let Some(ref sym_id) = owner_doc.id {
@@ -280,24 +286,21 @@ where
         }
     }
 
-    for doc_spec in continuity_documents(&assets.spec)? {
+    for doc_spec in continuity_documents(&ctx.assets.spec)? {
         let expected_folder = if doc_spec.kind == "contact" {
             contacts_id
         } else {
-            input.root_id
+            ctx.input.root_id
         };
         let doc_ref = verify_one_document_local(
-            storage,
-            blob_store,
-            asset_source,
-            assets,
-            &doc_spec,
-            &doc_spec,
-            None,
-            expected_folder,
-            ref_date_for_todos,
-            resolve_assignee,
-            input,
+            ports,
+            ctx,
+            VerifyDocTarget {
+                founding_spec: &doc_spec,
+                content_spec: &doc_spec,
+                local_id_override: None,
+                expected_folder,
+            },
             report,
         )?;
         if let Some(ref sym_id) = doc_spec.id {
@@ -305,24 +308,21 @@ where
         }
     }
 
-    let trash_docs = trash_seed_documents(&assets.spec)?;
+    let trash_docs = trash_seed_documents(&ctx.assets.spec)?;
     if !trash_docs.is_empty() {
-        let root_ctr = get_container(storage, input.root_id)?;
+        let root_ctr = get_container(ports.storage, ctx.input.root_id)?;
         let org_id = root_ctr.as_ref().map(|c| c.organization_id.as_str());
-        let trash_id = find_seeded_trash_container(storage, input.root_id, org_id)?;
+        let trash_id = find_seeded_trash_container(ports.storage, ctx.input.root_id, org_id)?;
         for doc_spec in &trash_docs {
             let _ = verify_one_document_local(
-                storage,
-                blob_store,
-                asset_source,
-                assets,
-                doc_spec,
-                doc_spec,
-                None,
-                &trash_id,
-                ref_date_for_todos,
-                resolve_assignee,
-                input,
+                ports,
+                ctx,
+                VerifyDocTarget {
+                    founding_spec: doc_spec,
+                    content_spec: doc_spec,
+                    local_id_override: None,
+                    expected_folder: &trash_id,
+                },
                 report,
             )?;
         }
@@ -354,19 +354,18 @@ fn find_seeded_contacts_container<S: StoragePort + ?Sized>(
         .ok_or_else(|| SeedError::VerificationFailed("Missing seeded Contacts folder.".to_owned()))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct VerifyDocTarget<'a> {
+    pub(super) founding_spec: &'a SeedDocument,
+    pub(super) content_spec: &'a SeedDocument,
+    pub(super) local_id_override: Option<&'a str>,
+    pub(super) expected_folder: &'a str,
+}
+
 pub(super) fn verify_one_document_local<S, B, A>(
-    storage: &mut S,
-    blob_store: &mut B,
-    asset_source: &mut A,
-    assets: &LoadedContinuityAssets,
-    founding_spec: &SeedDocument,
-    content_spec: &SeedDocument,
-    local_id_override: Option<&str>,
-    expected_folder: &str,
-    reference_date: &str,
-    resolve_assignee: &dyn Fn(&str) -> Option<String>,
-    input: &VerifySeedLocalInput<'_>,
+    ports: &mut VerifyLocalPorts<'_, S, B, A>,
+    ctx: &VerifyLocalContext<'_>,
+    target: VerifyDocTarget<'_>,
     report: &mut VerifySeedReport,
 ) -> Result<String, SeedError>
 where
@@ -374,38 +373,38 @@ where
     B: BlobStorePort + ?Sized,
     A: SeedAssetSource + ?Sized,
 {
-    let preferred_local_id = match local_id_override {
+    let preferred_local_id = match target.local_id_override {
         Some(explicit) => explicit.to_owned(),
         None => seed_local_id(
-            input.signing_private_key,
-            input.root_id,
-            &assets.dataset_sha256,
-            &founding_spec.key,
+            ctx.input.signing_private_key,
+            ctx.input.root_id,
+            &ctx.assets.dataset_sha256,
+            &target.founding_spec.key,
         )?,
     };
     let expected_doc_id = derive_stable_document_id(&preferred_local_id);
     let resolved_founding = resolve_seed_document_for_account(
-        founding_spec,
+        target.founding_spec,
         &expected_doc_id,
-        reference_date,
-        resolve_assignee,
+        ctx.reference_date,
+        ctx.resolve_assignee,
     )?;
-    let resolved_content = if std::ptr::eq(founding_spec, content_spec) {
+    let resolved_content = if std::ptr::eq(target.founding_spec, target.content_spec) {
         resolved_founding.clone()
     } else {
         resolve_seed_document_for_account(
-            content_spec,
+            target.content_spec,
             &expected_doc_id,
-            reference_date,
-            resolve_assignee,
+            ctx.reference_date,
+            ctx.resolve_assignee,
         )?
     };
-    let is_owner = founding_spec.key == OWNER_SEED_DOCUMENT_KEY;
+    let is_owner = target.founding_spec.key == OWNER_SEED_DOCUMENT_KEY;
     let doc_row = super::verify_owner::resolve_local_fixture_row(
-        storage,
+        ports.storage,
         &preferred_local_id,
         &expected_doc_id,
-        &founding_spec.key,
+        &target.founding_spec.key,
     )?;
     let local_id = doc_row.local_id.clone();
     let link_key = doc_row
@@ -413,7 +412,7 @@ where
         .clone()
         .unwrap_or_else(|| local_id.clone());
     // A save leaves the checkpoint as it is and adds an update to it.
-    let stored = reconstruct_document_from_storage(storage, "documents", &local_id, 1)?;
+    let stored = reconstruct_document_from_storage(ports.storage, "documents", &local_id, 1)?;
     // A listed remote owner self-contact whose content has not downloaded yet is
     // deliberately skipped by `seed_continuity_local`; tolerate it here so the
     // immediate post-seed verification does not fail before hydration finishes.
@@ -425,23 +424,23 @@ where
         return Ok(link_key);
     }
     super::verify_owner::assert_local_seed_placement(
-        storage,
+        ports.storage,
         &doc_row,
         &link_key,
-        expected_folder,
-        &founding_spec.key,
+        target.expected_folder,
+        &target.founding_spec.key,
     )?;
     if stored.checkpoint.is_none() && stored.tail_rows.is_empty() {
         return Err(SeedError::VerificationFailed(format!(
             "Missing stored content: {}",
-            founding_spec.key
+            target.founding_spec.key
         )));
     }
     let prepared = prepare_continuity_attachments(
         &preferred_local_id,
         &resolved_founding,
-        &assets.manifest_entries,
-        asset_source,
+        &ctx.assets.manifest_entries,
+        ports.asset_source,
     )?;
     let founding_with_avatar = with_continuity_avatar(&resolved_founding, &prepared);
     let expected_seed_tag = continuity_seed_tag(&founding_with_avatar, &prepared);
@@ -451,16 +450,18 @@ where
         &expected_seed_tag,
         &prepared,
         &stored.doc,
-        input.writer_user_id,
+        ctx.input.writer_user_id,
     )?;
 
     super::verify_owner::verify_local_document_attachments(
-        storage,
-        blob_store,
-        &local_id,
-        &founding_spec.key,
-        is_owner,
-        is_owner && doc_row.document_id.is_some(),
+        ports.storage,
+        ports.blob_store,
+        LocalAttachmentVerifyTarget {
+            local_id: &local_id,
+            fixture_key: &target.founding_spec.key,
+            is_owner,
+            allow_unhydrated_remote_blobs: is_owner && doc_row.document_id.is_some(),
+        },
         &prepared,
         &stored.doc,
         report,
