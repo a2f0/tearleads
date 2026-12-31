@@ -15,7 +15,7 @@ import {
   stageMainProcessSourceMap,
   stageRendererSourceMap,
   sweepSourceMaps,
-} from "./sentrySourceMaps";
+} from "./sentry/sentrySourceMaps";
 
 const packageRoot = resolve(import.meta.dirname, "..");
 const repoRoot = resolve(packageRoot, "../..");

@@ -145,7 +145,7 @@ const baseConfig = {
         "src/renderer/index.tsx",
       ],
       project: ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "*.config.ts"],
-      // scripts/sentryCliUpload.ts resolves the pinned platform binary through
+      // scripts/sentry/sentryCliUpload.ts resolves the pinned platform binary through
       // this package by module resolution, never through a script or import.
       ignoreDependencies: ["@sentry/cli"],
     },

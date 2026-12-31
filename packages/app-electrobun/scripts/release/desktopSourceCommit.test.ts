@@ -3,10 +3,10 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { desktopSourceCommit } from "./desktopSourceCommit";
+import { desktopSourceCommit } from "../desktopSourceCommit";
 
 const exportedCommit = "1234567890abcdef1234567890abcdef12345678";
-const buildInfoDir = resolve(import.meta.dirname, "../../..", "scripts/lib");
+const buildInfoDir = resolve(import.meta.dirname, "../../../..", "scripts/lib");
 
 for (const checkout of [false, true]) {
   test(`build identity respects ${checkout ? "the checkout" : "an exported source archive"}`, async () => {

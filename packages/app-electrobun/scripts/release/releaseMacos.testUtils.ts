@@ -75,11 +75,11 @@ export async function runMacosRelease(
     ]) {
       mkdirSync(join(packageDir, "scripts"), { recursive: true });
       cpSync(
-        join(import.meta.dirname, name),
+        join(import.meta.dirname, "..", name),
         join(packageDir, "scripts", name),
       );
     }
-    const sourceRoot = join(import.meta.dirname, "../../..");
+    const sourceRoot = join(import.meta.dirname, "../../../..");
     symlinkSync(join(sourceRoot, "packages/core"), join(root, "packages/core"));
     symlinkSync(join(sourceRoot, "node_modules"), join(root, "node_modules"));
     await write("bin/git", gitStub);

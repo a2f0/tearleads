@@ -5,7 +5,7 @@ import {
   isSentryCommit,
   isSentryEnvironment,
 } from "@tearleads/diagnostics/config";
-import { sourceMapDirEnvName } from "../src/rendererEnvironment";
+import { sourceMapDirEnvName } from "../../src/rendererEnvironment";
 
 export async function readDesktopSentrySecrets(
   path: string,

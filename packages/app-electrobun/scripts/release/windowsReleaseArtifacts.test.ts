@@ -7,7 +7,7 @@ import {
   verifyWindowsDownload,
   windowsArtifactDigest,
   windowsReleaseNames,
-} from "./windowsReleaseArtifacts";
+} from "../windowsReleaseArtifacts";
 
 const commit = "a".repeat(40);
 const run = {

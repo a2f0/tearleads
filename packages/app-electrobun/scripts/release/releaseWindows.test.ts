@@ -59,7 +59,7 @@ test("build dispatches a verified pushed branch and refuses an unpushed commit",
 
 test("Windows workflow passes separate tier manifest vars and buildWindowsNative.sh never falls back to staging in production", async () => {
   const workflowPath = new URL(
-    "../../../.github/workflows/electrobun-windows.yml",
+    "../../../../.github/workflows/electrobun-windows.yml",
     import.meta.url,
   );
   const workflow = await Bun.file(workflowPath).text();
@@ -74,7 +74,7 @@ test("Windows workflow passes separate tier manifest vars and buildWindowsNative
   );
 
   const buildScript = await Bun.file(
-    new URL("./buildWindowsNative.sh", import.meta.url),
+    new URL("../buildWindowsNative.sh", import.meta.url),
   ).text();
   const tierCaseMatch = buildScript.match(/case "\$1" in[\s\S]*?esac/);
   expect(tierCaseMatch).not.toBeNull();

@@ -11,14 +11,14 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  windowsArtifactDigest,
+  windowsReleaseNames,
+} from "../windowsReleaseArtifacts";
+import {
   r2ReleaseAmbientCredentials,
   r2ReleaseCredentialProbe,
   r2ReleaseStorageStub,
 } from "./r2Release.testUtils";
-import {
-  windowsArtifactDigest,
-  windowsReleaseNames,
-} from "./windowsReleaseArtifacts";
 
 const ghStub = `import { appendFileSync, cpSync, mkdirSync } from "node:fs";
 const args = process.argv.slice(2);
@@ -86,22 +86,22 @@ export async function runWindowsRelease(
   }
   try {
     const scripts = join(root, "packages/app-electrobun/scripts");
-    await mkdir(scripts, { recursive: true });
+    await mkdir(join(scripts, "sentry"), { recursive: true });
     for (const file of [
       "releaseWindows.ts",
       "publishWindowsRelease.ts",
       "publishDesktopRelease.ts",
       "desktopReleaseStorage.ts",
       "windowsReleaseArtifacts.ts",
-      "sentryReleaseSource.ts",
+      "sentry/sentryReleaseSource.ts",
     ])
-      await cp(join(import.meta.dirname, file), join(scripts, file));
+      await cp(join(import.meta.dirname, "..", file), join(scripts, file));
     await write(
       "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts",
       sentryStub,
     );
     await write(
-      "packages/app-electrobun/scripts/sentryCliUpload.ts",
+      "packages/app-electrobun/scripts/sentry/sentryCliUpload.ts",
       "export const hostedSentryEndpoint = {};\n",
     );
     await write(
@@ -109,7 +109,7 @@ export async function runWindowsRelease(
       await Bun.file(
         resolve(
           import.meta.dirname,
-          "../../../scripts/release/windowsRelease.sh",
+          "../../../../scripts/release/windowsRelease.sh",
         ),
       ).text(),
     );
@@ -126,7 +126,7 @@ export async function runWindowsRelease(
       "node_modules/\nbin/\nfixture-artifacts/\ncalls.log\npackages/app-electrobun/build/\n",
     );
     await symlink(
-      resolve(import.meta.dirname, "../node_modules"),
+      resolve(import.meta.dirname, "../../node_modules"),
       join(root, "node_modules"),
     );
     git("init", "-q", "-b", "release/fixture");

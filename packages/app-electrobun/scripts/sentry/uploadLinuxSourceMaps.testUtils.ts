@@ -131,7 +131,11 @@ export async function runHostileLinuxUpload(
       git(repoRoot, "add", ".");
       git(repoRoot, "commit", "--quiet", "-m", "Next");
     }
-    const entry = join(import.meta.dirname, "uploadDeferredSourceMaps.ts");
+    const entry = join(
+      import.meta.dirname,
+      "..",
+      "uploadDeferredSourceMaps.ts",
+    );
     await Bun.write(join(root, "harness.ts"), linuxUploadHarness(entry));
     await Bun.write(join(root, "preload.ts"), "export {};\n");
     const child = Bun.spawn(

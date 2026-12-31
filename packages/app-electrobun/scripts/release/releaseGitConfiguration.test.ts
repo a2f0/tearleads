@@ -8,7 +8,10 @@ import {
   runRelease,
 } from "./releaseCheckout.testUtils";
 
-const sourceModule = join(import.meta.dirname, "sentryReleaseSource.ts");
+const sourceModule = join(
+  import.meta.dirname,
+  "../sentry/sentryReleaseSource.ts",
+);
 
 async function runSourceCheck({ root, checkout }: ReleaseCheckouts) {
   const log = join(root, "source-check.log");

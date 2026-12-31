@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
-import { electrobunSentryRelease } from "../src/diagnostics/sentryConfig";
-import type { ElectrobunSentryTarget } from "../src/diagnostics/sentryTarget";
+import { electrobunSentryRelease } from "../../src/diagnostics/sentryConfig";
+import type { ElectrobunSentryTarget } from "../../src/diagnostics/sentryTarget";
 import {
   assertSentryTokenOrganization,
   resolveSentryCliBinary,

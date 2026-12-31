@@ -120,7 +120,7 @@ test("sentry-cli resolves to the pinned binary in the repository's dependencies"
   expect(isAbsolute(binary)).toBe(true);
   expect(
     binary.startsWith(
-      `${resolve(import.meta.dirname, "../../../node_modules")}/`,
+      `${resolve(import.meta.dirname, "../../../../node_modules")}/`,
     ),
   ).toBe(true);
   const directory = await mkdtemp(join(tmpdir(), "sentry-cli-version-"));

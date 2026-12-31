@@ -7,7 +7,7 @@ import {
   r2ReleaseAmbientCredentials,
   r2ReleaseCredentialProbe,
   r2ReleaseStorageStub,
-} from "./r2Release.testUtils";
+} from "./release/r2Release.testUtils";
 
 async function publishProbe(
   root: string,

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const sourceRoot = resolve(import.meta.dirname, "../../..");
+const sourceRoot = resolve(import.meta.dirname, "../../../..");
 const scripts = "packages/app-electrobun/scripts";
 
 // Every fixture Git call runs with no GIT_* variable, so none can reach the

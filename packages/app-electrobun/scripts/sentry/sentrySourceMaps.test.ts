@@ -11,14 +11,14 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { resolveElectrobunMainSentryConfig } from "../src/diagnostics/mainSentryConfig";
+import { resolveElectrobunMainSentryConfig } from "../../src/diagnostics/mainSentryConfig";
 import {
   electrobunSentryDist,
   electrobunSentryRelease,
   rendererScriptPattern,
   resolveElectrobunSentryConfig,
-} from "../src/diagnostics/sentryConfig";
-import { createRendererBuildConfig } from "../src/rendererEnvironment";
+} from "../../src/diagnostics/sentryConfig";
+import { createRendererBuildConfig } from "../../src/rendererEnvironment";
 import {
   desktopSourceMapUploadArgs,
   prepareSourceMapStaging,

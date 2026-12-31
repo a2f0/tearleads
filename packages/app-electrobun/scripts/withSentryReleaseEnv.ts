@@ -6,9 +6,9 @@ import { desktopSourceCommit } from "./desktopSourceCommit";
 import {
   hostedSentryEndpoint,
   type SentryUploadEndpoint,
-} from "./sentryCliUpload";
-import { desktopSentryReleaseEnvironment } from "./sentryReleaseEnvironment";
-import { desktopSentryCommit } from "./sentryReleaseSource";
+} from "./sentry/sentryCliUpload";
+import { desktopSentryReleaseEnvironment } from "./sentry/sentryReleaseEnvironment";
+import { desktopSentryCommit } from "./sentry/sentryReleaseSource";
 import {
   assertNoBunLaunchVariables,
   type Environment,
@@ -16,8 +16,8 @@ import {
   readReleaseSecrets,
   type SourceMapUploader,
   uploadReleaseSourceMaps,
-} from "./sentryReleaseUpload";
-import { assertStagedSourceMaps } from "./sentrySourceMaps";
+} from "./sentry/sentryReleaseUpload";
+import { assertStagedSourceMaps } from "./sentry/sentrySourceMaps";
 
 // Runs a desktop build command with the tier's public Sentry defines set — the
 // diagnostics counterpart to scripts/lib/withBuildInfoEnv.sh, which stamps build

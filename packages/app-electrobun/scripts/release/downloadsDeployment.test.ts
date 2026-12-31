@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const repoRoot = resolve(import.meta.dirname, "../../..");
+const repoRoot = resolve(import.meta.dirname, "../../../..");
 const wrapper = "terraform/scripts/run-downloads-stack.sh";
 const lifecycleCheck = "scripts/checks/checkDownloadsDeployment.sh";
 

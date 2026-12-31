@@ -10,7 +10,7 @@ import {
   plantCanary,
 } from "./sentryStagedMaps.testUtils";
 
-const packageRoot = resolve(import.meta.dirname, "..");
+const packageRoot = resolve(import.meta.dirname, "../..");
 
 export interface FakeSentry {
   readonly url: string;
@@ -344,7 +344,9 @@ export async function runHostileRelease(
     );
     await Bun.write(
       join(root, "harness.ts"),
-      harnessScript(join(import.meta.dirname, "withSentryReleaseEnv.ts")),
+      harnessScript(
+        resolve(import.meta.dirname, "..", "withSentryReleaseEnv.ts"),
+      ),
     );
     const tmp = {
       clean: cleanTmp,
