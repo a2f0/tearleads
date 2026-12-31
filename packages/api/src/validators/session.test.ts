@@ -3,6 +3,7 @@ import { isSessionData } from "./session";
 
 const validSession = {
   createdAt: 0,
+  deviceId: null,
   fingerprint: "b".repeat(64),
   id: "a".repeat(64),
   ipAddresses: ["127.0.0.1"],
@@ -22,10 +23,14 @@ test("accepts complete plain session data and ignores extra fields", () => {
 });
 
 test("rejects malformed session fields and non-plain objects", () => {
+  const { deviceId: _omittedDeviceId, ...sessionWithoutDeviceId } =
+    validSession;
   const invalidValues: unknown[] = [
     null,
     [],
     Object.assign(new (class Session {})(), validSession),
+    sessionWithoutDeviceId,
+    { ...validSession, deviceId: "not-a-uuid" },
     { ...validSession, id: "A".repeat(64) },
     { ...validSession, userId: "12345678-1234-1123-8123-123456789abc" },
     { ...validSession, fingerprint: "B".repeat(64) },

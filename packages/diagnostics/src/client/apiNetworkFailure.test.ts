@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import type { Event } from "@sentry/core";
-import {
-  type SentryPrivacyConfig,
-  sanitizeSentryEvent,
-} from "../combined/privacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
 import {
   type ApiNetworkFailureInput,
   apiNetworkFailureTags,
   createApiNetworkFailureReporter,
 } from "./apiNetworkFailure";
+import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
 import {
   sentEvents,
   withBrowserDiagnostics,
@@ -108,7 +107,7 @@ function reviewedEvent(input: ApiNetworkFailureInput): Event {
 }
 
 test("a network failure event carries exactly the reviewed coarse fields", () => {
-  const event = sanitizeSentryEvent(reviewedEvent(failure()), config);
+  const event = sanitizeBrowserSentryEvent(reviewedEvent(failure()), config);
   expect(event).toEqual({
     type: undefined,
     event_id: "b".repeat(32),
@@ -256,7 +255,7 @@ test("the event boundary drops a network event whose tags leave the vocabulary",
   ] as const) {
     const event = reviewedEvent(failure());
     event.tags = { ...event.tags, [name]: value };
-    expect(sanitizeSentryEvent(event, config)).toBeNull();
+    expect(sanitizeBrowserSentryEvent(event, config)).toBeNull();
   }
   const missing = reviewedEvent(failure());
   missing.tags = Object.fromEntries(
@@ -264,12 +263,12 @@ test("the event boundary drops a network event whose tags leave the vocabulary",
       ([name]) => name !== "api_network_probe",
     ),
   );
-  expect(sanitizeSentryEvent(missing, config)).toBeNull();
+  expect(sanitizeBrowserSentryEvent(missing, config)).toBeNull();
 });
 
 test("server runtimes never admit network events", () => {
   expect(
-    sanitizeSentryEvent(reviewedEvent(failure()), {
+    sanitizeServerSentryEvent(reviewedEvent(failure()), {
       ...config,
       dist: "production",
       runtime: "api",
@@ -404,7 +403,7 @@ test("registered templates are sent as themselves, nothing without the registry"
       ?.api_network_route,
   ).toBe("other");
   const event = reviewedEvent(failure());
-  expect(sanitizeSentryEvent(event, unroutedConfig)).toBeNull();
+  expect(sanitizeBrowserSentryEvent(event, unroutedConfig)).toBeNull();
 });
 
 test("without user activity, bursts across routes and minutes keep at most ten network breadcrumbs", () => {

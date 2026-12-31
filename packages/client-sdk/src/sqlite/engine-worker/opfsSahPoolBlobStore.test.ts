@@ -262,16 +262,11 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     );
     expect(pack0.data.byteLength).toBe(inflatedValLen.byteLength);
 
-    // 3) Legacy v1 TLBP header fails closed with explicit format-version error.
-    const legacyV1 = cleanSnapshot.slice();
-    legacyV1[3] = 0x50; // "TLBP"
-    pack0.data = legacyV1;
-    expectPackOpenFailure(
-      active,
-      pack0,
-      pack1,
-      /unsupported OPFS blob pack format version/i,
-    );
+    // 3) Invalid record magic fails closed on open.
+    const invalidMagic = cleanSnapshot.slice();
+    invalidMagic[3] = 0x50; // "TLBP"
+    pack0.data = invalidMagic;
+    expectPackOpenFailure(active, pack0, pack1, /invalid record magic/i);
 
     // 4) Mid-file header/key bit-flip fails closed on open (header CRC-32) without truncating.
     const corruptedHeader = cleanSnapshot.slice();

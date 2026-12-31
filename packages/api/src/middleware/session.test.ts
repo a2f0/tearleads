@@ -50,6 +50,7 @@ const ORGANIZATION_ID = "44444444-4444-4444-8444-444444444444";
 function storedSessionJson(lastActiveAt: number): string {
   return JSON.stringify({
     createdAt: lastActiveAt,
+    deviceId: null,
     fingerprint: "c".repeat(64),
     id: "d".repeat(64),
     ipAddresses: [],

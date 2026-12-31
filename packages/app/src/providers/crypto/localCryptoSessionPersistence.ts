@@ -219,13 +219,8 @@ function parsePersistedCryptoSession(
   if (typeof isRoot !== "boolean") {
     return null;
   }
-  // Older v1 records predate `pendingInitialSignIn`; treat absence as false so
-  // existing logged-in and logged-out sessions keep their stored context.
   const rawPendingInitialSignIn = Reflect.get(value, "pendingInitialSignIn");
-  if (
-    rawPendingInitialSignIn !== undefined &&
-    typeof rawPendingInitialSignIn !== "boolean"
-  ) {
+  if (typeof rawPendingInitialSignIn !== "boolean") {
     return null;
   }
   // Every authenticated session carries its identity's default organization;

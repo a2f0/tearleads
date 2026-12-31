@@ -1526,7 +1526,7 @@ export type paths = {
         };
         /**
          * List pending blob deletions accessible to a current organization member
-         * @description Requires current verified direct organization membership and verified read access to at least one live document with verifiable binding or post-pruning deletion provenance for each returned blob. Covers grace-period, eligible, and deletion-pending blobs with recorded provenance; legacy pruned rows and blobs without verifiable provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.
+         * @description Requires current verified direct organization membership and verified read access to at least one live document with verifiable binding or post-pruning deletion provenance for each returned blob. Covers grace-period, eligible, and deletion-pending blobs with recorded provenance; pruned rows and blobs without verifiable provenance fail closed and are omitted. Active, rebound and physically deleted blobs are omitted. Eligibility is a snapshot, not a promised deletion time. Continuation cursors are sealed to the caller and organization and authority is rechecked on every page; pages default to 50 and are bounded to 100.
          */
         get: operations["organizations.blobs.pendingDeletion.listAccessible"];
         put?: never;
@@ -4690,7 +4690,7 @@ export type components = {
         OrganizationMembershipsResponse: {
             memberships: components["schemas"]["OrganizationMembershipResponse"][];
             /** @description An opaque token that is equal for two lists exactly when their rows are equal. A client that names it on its realtime declaration learns from the acknowledgement whether the list changed. */
-            revision?: string;
+            revision: string;
         } & {
             [key: string]: unknown;
         };
@@ -7345,7 +7345,7 @@ export type components = {
         UserSessionResponse: {
             createdAt: string;
             /** @description The device that the session belongs to: the one whose key signed in, or the one that a root session enrolled. Null for a root session that has enrolled none. */
-            deviceId?: string | null;
+            deviceId: string | null;
             /** @description Session id, used to sign the session out. */
             id: string;
             /** @description IP addresses the session has been used from. */

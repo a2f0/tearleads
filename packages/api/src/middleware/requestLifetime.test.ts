@@ -7,6 +7,7 @@ import { createRequireAuth, type SessionEnv } from "./session";
 const TOKEN = "a".repeat(64);
 const SESSION = JSON.stringify({
   createdAt: Date.now(),
+  deviceId: null,
   fingerprint: "b".repeat(64),
   id: "c".repeat(64),
   ipAddresses: [],

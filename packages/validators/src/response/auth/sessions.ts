@@ -9,7 +9,7 @@ import {
 
 export const UserSessionResponseSchema = loosePlainObject({
   createdAt: z.string(),
-  deviceId: uuidV4StringSchema.nullable().optional(),
+  deviceId: uuidV4StringSchema.nullable(),
   id: sha256HexStringSchema,
   ipAddresses: arraySchema(nonEmptyStringSchema),
   isCurrent: z.boolean(),

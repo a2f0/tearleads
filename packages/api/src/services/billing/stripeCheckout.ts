@@ -125,7 +125,7 @@ export async function createStripeCheckout(
  * Cancels the org's sync subscription at the end of the paid period.
  *
  * The caller must be an admin, and the subscription is resolved from Stripe by
- * the org's `orgId` metadata — so a legacy or foreign subscription on a pooled
+ * the org's `orgId` metadata — so an unrelated subscription on a pooled
  * customer can never be cancelled for the wrong organization.
  *
  * Returns null when Stripe is unconfigured or no cancellable subscription

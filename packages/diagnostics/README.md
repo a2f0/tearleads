@@ -30,13 +30,10 @@ match these folders by path, and each test sits beside the module it exercises:
   formats untrusted API errors from the same reviewed vocabulary without Sentry
   runtime code, and `redaction` provides pure secret-form string redaction for
   operator-visible output.
-- **`combined/` (`privacy`, `transport`)**: test-only compatibility entry
-  points, combined dispatchers retained for cross-runtime privacy and transport
-  tests; production imports are forbidden by architecture rules so bundles stay
-  isolated. The bundle-isolation test lives here too.
 
-Neither client installs automatic integrations. Each client rebuilds allowed error
-fields in `beforeSend`, and the transport repeats that check before sending error
-envelopes.
+`src/bundleIsolation.test.ts` checks that browser, server, and API bundles stay
+isolated. Neither client installs automatic integrations. Each client rebuilds
+allowed error fields in `beforeSend`, and the transport repeats that check
+before sending error envelopes.
 
 See [the collection and deployment policy](../../docs/developer/operations/sentry.md).

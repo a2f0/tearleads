@@ -107,6 +107,7 @@ export const authHandlers = [
       sessions: [
         {
           createdAt: "2026-05-22T10:00:00.000Z",
+          deviceId: null,
           id: randomHex(32),
           ipAddresses: ["198.51.100.10"],
           isCurrent: true,

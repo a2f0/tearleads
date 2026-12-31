@@ -69,8 +69,8 @@ export function compareDiscoveryOrder(
  * Native UUID tie-breaker comparison matching `(discovery_order, uuid_col)`
  * composite B-tree indexes without `::text` casts (eliminating generic `Sort`
  * plans). Canonical lowercase UUID byte order equals ASCII string order.
- * Only the service's authenticated, decoded position reaches a scan; legacy
- * and unreadable wire cursors replay from the beginning.
+ * Only the service's authenticated, decoded position reaches a scan;
+ * unreadable wire cursors replay from the beginning.
  */
 export function uuidWatermarkPredicate(
   orderExpression: SQL,

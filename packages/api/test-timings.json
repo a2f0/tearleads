@@ -179,7 +179,7 @@
     "src/access/read/containerKekHistoryBounds.test.ts": 1378,
     "src/workflows/containers/userKeyEpochVerifier.test.ts": 1366,
     "src/services/blobs/multipartStageCleanupBudget.test.ts": 1364,
-    "src/routes/organizations/rosterProfileLegacyProjection.test.ts": 1361,
+    "src/routes/organizations/rosterProfileProjectionInvariant.test.ts": 1361,
     "src/routes/principals/policySignerAuthorization.test.ts": 1360,
     "src/routes/documents/syncMinLsnGuards.test.ts": 1359,
     "src/routes/principals/policyCommitOutcomeAuthorization.test.ts": 1357,

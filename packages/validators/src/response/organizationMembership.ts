@@ -30,7 +30,7 @@ export type OrganizationMembershipResponse = z.infer<
  */
 export const OrganizationMembershipsResponseSchema = loosePlainObject({
   memberships: arraySchema(OrganizationMembershipResponseSchema),
-  revision: z.string().optional(),
+  revision: z.string(),
 });
 
 export type OrganizationMembershipsResponse = z.infer<

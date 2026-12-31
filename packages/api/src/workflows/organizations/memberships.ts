@@ -83,7 +83,7 @@ function toMembership(
 export async function runListOrganizationMembershipsWorkflow(
   db: ApiDatabase,
   userId: string,
-): Promise<OrganizationMembershipsResponse> {
+): Promise<Pick<OrganizationMembershipsResponse, "memberships">> {
   const rows = await db
     .select({
       ...membershipColumns,

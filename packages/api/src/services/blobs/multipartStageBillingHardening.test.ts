@@ -19,6 +19,7 @@ function createAuthedApp(userId: string, runtime: ApiServiceRuntime) {
     requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
       c.set("session", {
         createdAt: Date.now(),
+        deviceId: null,
         fingerprint: "test-fp",
         id: "test-session",
         ipAddresses: [],

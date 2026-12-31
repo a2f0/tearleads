@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sanitizeSentryEvent } from "@tearleads/diagnostics/privacy";
+import { sanitizeBrowserSentryEvent } from "@tearleads/diagnostics/browser";
 import {
   type ElectrobunSentryInput,
   resolveElectrobunSentryConfig,
@@ -70,7 +70,7 @@ test("desktop errors retain only the served chunk and approved activity", () => 
   const config = resolveElectrobunSentryConfig(input);
   if (!config) throw new Error("Expected configured desktop diagnostics");
   const secret = "SYNTHETIC_PRIVATE_CONTACT";
-  const event = sanitizeSentryEvent(
+  const event = sanitizeBrowserSentryEvent(
     {
       tags: { diagnostic_source: "log", area: "explorer" },
       exception: {

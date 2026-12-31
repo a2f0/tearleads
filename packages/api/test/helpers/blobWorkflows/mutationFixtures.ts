@@ -191,6 +191,7 @@ export function createAuthenticatedBlobRouteApp(
     requireAuth: createMiddleware<SessionEnv>(async (c, next) => {
       c.set("session", {
         createdAt: Date.now(),
+        deviceId: null,
         fingerprint: owner.fingerprint,
         id: sessionId,
         ipAddresses: [],

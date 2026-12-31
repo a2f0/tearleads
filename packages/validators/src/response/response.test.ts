@@ -120,14 +120,17 @@ test("session responses", () => {
   const session = {
     id: "a".repeat(64),
     createdAt: new Date().toISOString(),
+    deviceId: null,
     ipAddresses: ["198.51.100.10"],
     isCurrent: true,
     lastActiveAt: new Date().toISOString(),
     lastActiveIp: "198.51.100.10",
     signingKeyFingerprint: "signing-fingerprint",
   };
+  const { deviceId: _omitted, ...sessionWithoutDeviceId } = session;
 
   expect(isUserSessionResponse(session)).toBe(true);
+  expect(isUserSessionResponse(sessionWithoutDeviceId)).toBe(false);
   expect(isListSessionsResponse({ sessions: [session] })).toBe(true);
   expect(isUserSessionResponse({ ...session, id: "not-hex" })).toBe(false);
   expect(isUserSessionResponse({ ...session, ipAddresses: [123] })).toBe(false);

@@ -154,6 +154,7 @@ test("an activity-due authenticated request runs one statement", async () => {
       async () =>
         JSON.stringify({
           createdAt: 0,
+          deviceId: null,
           fingerprint: "c".repeat(64),
           id: "d".repeat(64),
           ipAddresses: [],

@@ -7,10 +7,12 @@ import {
   test,
 } from "bun:test";
 import type { Event } from "@sentry/browser";
-import type { SentryPrivacyConfig } from "@tearleads/diagnostics/privacy";
-import { createPrivateSentryTransport } from "@tearleads/diagnostics/transport";
+import {
+  createBrowserSentryTransport,
+  type SentryPrivacyConfig,
+} from "@tearleads/diagnostics/browser";
 
-type Transport = ReturnType<ReturnType<typeof createPrivateSentryTransport>>;
+type Transport = ReturnType<ReturnType<typeof createBrowserSentryTransport>>;
 type Envelope = Parameters<Transport["send"]>[0];
 const secret = "SYNTHETIC_PRIVATE_DOCUMENT_CONTENT";
 const config: SentryPrivacyConfig = {
@@ -37,7 +39,7 @@ afterEach(() => {
 });
 
 function transport(): Transport {
-  return createPrivateSentryTransport(config)({
+  return createBrowserSentryTransport(config)({
     url: "https://sentry.invalid/envelope",
     recordDroppedEvent: () => {},
   });

@@ -50,7 +50,7 @@ test("pendingInitialSignIn survives encrypted persistence alongside root acknowl
   ).toEqual(context);
 });
 
-test("legacy v1 session records without pendingInitialSignIn restore cleanly as false", async () => {
+test("session records require boolean pendingInitialSignIn and normalize authenticated stale flags", async () => {
   const { keyring, localPersistence, scope, signingFingerprint, values } =
     await persistenceFixture();
   const session = await keyring.loadSession(scope);
@@ -92,18 +92,10 @@ test("legacy v1 session records without pendingInitialSignIn restore cleanly as 
     });
   };
   try {
-    // Signed-out legacy record (explicit logout before this field existed).
+    // Missing pendingInitialSignIn is rejected fail-closed.
     expect(
       await writeRawAndRestore({ twoFactorDeviceToken: "device-1" }),
-    ).toEqual(
-      createPersistedCryptoSessionContext({
-        authToken: null,
-        containerId: "root-1",
-        isAuthenticated: false,
-        rootAcknowledgments,
-        twoFactorDeviceToken: "device-1",
-      }),
-    );
+    ).toBeNull();
 
     // An authenticated record carrying a stale pendingInitialSignIn normalizes
     // to false rather than discarding the stored session.

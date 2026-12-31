@@ -13,6 +13,7 @@ const USER_ID = "10000000-0000-4000-8000-00000000000a";
 
 const session: SessionData = {
   createdAt: 1,
+  deviceId: null,
   fingerprint: "f".repeat(64),
   id: "a".repeat(64),
   ipAddresses: [],

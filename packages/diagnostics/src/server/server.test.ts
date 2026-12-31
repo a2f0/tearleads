@@ -1,8 +1,8 @@
 import { afterEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import { sanitizeSentryEvent } from "../combined/privacy";
 import { createSentryEventBudget } from "../core/budget";
 import type { SentryConfig } from "../core/config";
 import { createServerDiagnostics } from "./server";
+import { sanitizeServerSentryEvent } from "./serverPrivacy";
 
 const secret = "SYNTHETIC_PRIVATE_SQL_PASSWORD_DOCUMENT";
 const config: SentryConfig = {
@@ -34,7 +34,7 @@ function recordRequests() {
 }
 
 test("an empty source root cannot admit a foreign frame through an empty script path", () => {
-  const event = sanitizeSentryEvent(
+  const event = sanitizeServerSentryEvent(
     {
       tags: { diagnostic_source: "request-error" },
       exception: {
@@ -107,7 +107,7 @@ test("API SDK sends only sanitized errors with exact source frames and isolated 
 
 test("swallowed background failures are admitted as handled and never as a crash", () => {
   const sanitize = (source: string) =>
-    sanitizeSentryEvent({ tags: { diagnostic_source: source } }, config);
+    sanitizeServerSentryEvent({ tags: { diagnostic_source: source } }, config);
   for (const source of ["background-error", "request-error"]) {
     const event = sanitize(source);
     expect(event?.tags).toMatchObject({ diagnostic_source: source });
@@ -134,7 +134,7 @@ const mainConfig: SentryConfig = {
 
 test("the Electrobun main runtime admits process-wide failures as unhandled and drops browser and API-only sources", () => {
   const sanitize = (source: string) =>
-    sanitizeSentryEvent(
+    sanitizeServerSentryEvent(
       {
         tags: { diagnostic_source: source, area: "explorer" },
         breadcrumbs: [
@@ -169,7 +169,7 @@ test("the Electrobun main runtime admits process-wide failures as unhandled and 
 
 test("only the API runtime keeps app:/// and relative server frames", () => {
   const frames = (runtimeConfig: SentryConfig) =>
-    sanitizeSentryEvent(
+    sanitizeServerSentryEvent(
       {
         tags: { diagnostic_source: "request-error" },
         exception: {
@@ -222,7 +222,7 @@ test("API budget resets after an hour so a long-lived server can report recurrin
   const start = Date.now();
   setSystemTime(start);
   const admit = createSentryEventBudget(3600000);
-  const event = sanitizeSentryEvent(
+  const event = sanitizeServerSentryEvent(
     {
       tags: { diagnostic_source: "request-error" },
       breadcrumbs: [

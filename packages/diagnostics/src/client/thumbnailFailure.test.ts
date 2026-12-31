@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Event } from "@sentry/core";
-import { sanitizeSentryEvent } from "../combined/privacy";
+import { sanitizeServerSentryEvent } from "../server/serverPrivacy";
+import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
 import {
   testPrivacyConfig as config,
   sentEvents,
@@ -78,7 +79,7 @@ function reviewedEvent(input: ThumbnailFailureInput): Event {
 }
 
 test("a thumbnail failure event carries exactly the reviewed coarse fields", () => {
-  const event = sanitizeSentryEvent(reviewedEvent(failure()), config);
+  const event = sanitizeBrowserSentryEvent(reviewedEvent(failure()), config);
   expect(event).toEqual({
     type: undefined,
     event_id: "b".repeat(32),
@@ -188,7 +189,7 @@ test("the event boundary drops a thumbnail event whose tags leave the vocabulary
   ] as const) {
     const event = reviewedEvent(failure());
     event.tags = { ...event.tags, [name]: value };
-    expect(sanitizeSentryEvent(event, config)).toBeNull();
+    expect(sanitizeBrowserSentryEvent(event, config)).toBeNull();
   }
   const missing = reviewedEvent(failure());
   missing.tags = Object.fromEntries(
@@ -196,12 +197,12 @@ test("the event boundary drops a thumbnail event whose tags leave the vocabulary
       ([name]) => name !== "thumbnail_elapsed",
     ),
   );
-  expect(sanitizeSentryEvent(missing, config)).toBeNull();
+  expect(sanitizeBrowserSentryEvent(missing, config)).toBeNull();
 });
 
 test("server runtimes never admit thumbnail events", () => {
   expect(
-    sanitizeSentryEvent(reviewedEvent(failure()), {
+    sanitizeServerSentryEvent(reviewedEvent(failure()), {
       ...config,
       dist: "production",
       runtime: "api",

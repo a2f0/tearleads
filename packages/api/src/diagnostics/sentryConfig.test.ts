@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { sanitizeSentryEvent } from "@tearleads/diagnostics/privacy";
+import { sanitizeServerSentryEvent } from "@tearleads/diagnostics/server";
 import { resolveApiSentryConfig } from "./sentryConfig";
 
 test("API diagnostics require a hosted DSN, explicit tier, and compiled commit", () => {
@@ -49,7 +49,7 @@ test("Worker builds admit only their exact bundle, without widening frame privac
   });
   if (!config) throw new Error("Expected build config");
   expect([...(config.scriptPaths ?? [])]).toEqual(["/index.js"]);
-  const event = sanitizeSentryEvent(
+  const event = sanitizeServerSentryEvent(
     {
       tags: { diagnostic_source: "request-error" },
       exception: {

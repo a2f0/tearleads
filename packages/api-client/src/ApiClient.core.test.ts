@@ -158,6 +158,7 @@ testApiClient("uses auth session management routes", async () => {
   const expectedSession = {
     id: sessionId,
     createdAt: "2026-05-22T12:00:00.000Z",
+    deviceId: null,
     ipAddresses: ["198.51.100.10"],
     isCurrent: true,
     lastActiveAt: "2026-05-22T12:05:00.000Z",

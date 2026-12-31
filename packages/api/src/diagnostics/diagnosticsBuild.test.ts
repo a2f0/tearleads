@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sanitizeSentryEvent } from "@tearleads/diagnostics/privacy";
+import { sanitizeServerSentryEvent } from "@tearleads/diagnostics/server";
 import {
   apiBuildVersion,
   apiDiagnosticsBuildOptions,
@@ -50,7 +50,7 @@ test("the executable builder's trailing-slash root preserves absolute and relati
     environment: "staging",
   });
   if (!config) throw new Error("Expected API diagnostics build configuration");
-  const event = sanitizeSentryEvent(
+  const event = sanitizeServerSentryEvent(
     {
       tags: { diagnostic_source: "request-error" },
       exception: {

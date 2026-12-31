@@ -33,6 +33,7 @@ function authenticated(userId: string) {
   return createMiddleware<SessionEnv>(async (c, next) => {
     c.set("session", {
       createdAt: Date.now(),
+      deviceId: null,
       fingerprint: "test",
       id: "test",
       ipAddresses: [],

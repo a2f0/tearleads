@@ -16,11 +16,7 @@ import {
   assertOrganizationCarriedRekeyCap,
 } from "../../containers/mutations";
 import { assertOrganizationProfileBindingPreserved } from "../../organizations/organizationProfileBindingInvariant";
-import { appendOrganizationReadModelChangeInTransaction } from "../../organizations/readModelChanges";
-import {
-  assertRosterProfileBindingPreserved,
-  type RepairedRosterProfileBinding,
-} from "../../organizations/rosterProfileBindingInvariant";
+import { assertRosterProfileBindingPreserved } from "../../organizations/rosterProfileBindingInvariant";
 import {
   enqueueDocumentContentKeyBundleTransparencyLeaf,
   enqueueDocumentManifestTransparencyLeaf,
@@ -203,27 +199,12 @@ async function preauthorizeDocumentLinkSetMutation(input: {
   return currentTargets.organizationId;
 }
 
-async function appendRepairedRosterProfileChanges(
-  executor: DatabaseTransaction,
-  bindings: readonly RepairedRosterProfileBinding[],
-): Promise<void> {
-  const organizationIds = new Set(
-    bindings.map((binding) => binding.organizationId),
-  );
-  for (const organizationId of organizationIds) {
-    await appendOrganizationReadModelChangeInTransaction(executor, {
-      lanes: ["directory"],
-      organizationId,
-    });
-  }
-}
-
 /** Bound organization and roster profiles keep their validated link shape. */
 async function assertProfileBindingsPreserved(
   input: Parameters<typeof assertRosterProfileBindingPreserved>[0],
-): Promise<readonly RepairedRosterProfileBinding[]> {
+): Promise<void> {
   await assertOrganizationProfileBindingPreserved(input);
-  return assertRosterProfileBindingPreserved(input);
+  await assertRosterProfileBindingPreserved(input);
 }
 
 async function commitLinkSetSideEffects(input: {
@@ -237,7 +218,6 @@ async function commitLinkSetSideEffects(input: {
   readonly previousManifest: Parameters<
     typeof documentMutationAcknowledgement
   >[0];
-  readonly repairedRosterProfileBindings: readonly RepairedRosterProfileBinding[];
 }): Promise<void> {
   const { manifest } = input.authorization;
   await recordDocumentManifestObservationInTransaction(
@@ -260,10 +240,6 @@ async function commitLinkSetSideEffects(input: {
     ...input.mutation,
     rewraps: input.blobRewraps,
   });
-  await appendRepairedRosterProfileChanges(
-    input.mutation.executor,
-    input.repairedRosterProfileBindings,
-  );
 }
 
 /**
@@ -324,7 +300,7 @@ async function mutateDocumentLinkSetWithExecutor(
     if (manifest.state.organizationId !== organizationId) {
       throw new DocumentMutationError("Document organization mismatch", 409);
     }
-    const repairedRosterProfileBindings = await assertProfileBindingsPreserved({
+    await assertProfileBindingsPreserved({
       executor: input.executor,
       manifest,
     });
@@ -344,7 +320,6 @@ async function mutateDocumentLinkSetWithExecutor(
       blobRewraps,
       mutation: input,
       previousManifest,
-      repairedRosterProfileBindings,
     });
 
     return {

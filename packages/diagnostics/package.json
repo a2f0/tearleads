@@ -11,10 +11,8 @@
     "./config": "./src/core/config.ts",
     "./fetch": "./src/core/fetch.ts",
     "./network": "./src/client/apiNetworkFailure.ts",
-    "./privacy": "./src/combined/privacy.ts",
     "./redaction": "./src/server/api/redaction.ts",
-    "./server": "./src/server/server.ts",
-    "./transport": "./src/combined/transport.ts"
+    "./server": "./src/server/server.ts"
   },
   "scripts": {
     "test": "bun test src"

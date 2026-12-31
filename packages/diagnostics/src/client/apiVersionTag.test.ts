@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
-import {
-  type SentryPrivacyConfig,
-  sanitizeSentryEvent,
-} from "../combined/privacy";
+import type { SentryPrivacyConfig } from "../core/privacyCore";
+import { sanitizeBrowserSentryEvent } from "./browserPrivacy";
 import { withBrowserDiagnostics } from "./browserTransport.testFixtures";
 
 const config: SentryPrivacyConfig = {
@@ -21,18 +19,18 @@ function boundaryEvent(apiVersion: string | number) {
 }
 
 test("client reports keep a well-formed API build and drop anything else", () => {
-  const safe = sanitizeSentryEvent(boundaryEvent("2461"), config);
+  const safe = sanitizeBrowserSentryEvent(boundaryEvent("2461"), config);
   expect(safe?.tags).toEqual({
     area: "app",
     diagnostic_source: "boundary",
     api_version: "2461",
     privacy: "allowlist-v2",
   });
-  expect(sanitizeSentryEvent(safe ?? {}, config)).toEqual(safe);
+  expect(sanitizeBrowserSentryEvent(safe ?? {}, config)).toEqual(safe);
 
   for (const forged of ["0", "02461", "2461 ", "v2461", "1".repeat(17), 2461]) {
     expect(
-      sanitizeSentryEvent(boundaryEvent(forged), config)?.tags,
+      sanitizeBrowserSentryEvent(boundaryEvent(forged), config)?.tags,
     ).not.toHaveProperty("api_version");
   }
 });
