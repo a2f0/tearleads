@@ -15,7 +15,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use super::current_enrollment::load_current_enrollment;
 use super::derive_registration_organization_id;
 use super::device_enrollment::{decode_enrollment_keys, decode_key_epoch_secrets};
-use super::register::build_founding_organization_bundle;
+use super::register::{FoundingOrgSpec, build_founding_organization_bundle};
 use super::register_persist::{OrgBootstrapPersistInput, persist_organization_bootstrap};
 use super::register_policies::RegistrationAuthorContext;
 use super::register_priming::{PrimedBootstrapProjections, build_primed_bootstrap_projections};
@@ -104,7 +104,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
 {
     let mut read_again = false;
     loop {
@@ -141,7 +141,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
+    R: RngPort,
 {
     #[cfg(feature = "billing")]
     let native_subscription_restore = input.native_subscription_restore;
@@ -209,38 +209,19 @@ where
     };
 
     let commit_ts_secs = i64::try_from(client.as_sync_client().now_ms() / 1_000).unwrap_or(0);
-    let bundle = build_founding_organization_bundle(
-        crypto,
-        rng,
-        &RecipientCheckpoints::load(storage)?,
-        &ctx,
-        &root_container_id,
-        &org_metadata_container_id,
-        input.organization_profile_name,
-        input.roster_profile_nickname,
-        input.system_containers,
+    let spec = FoundingOrgSpec {
+        root_container_id: &root_container_id,
+        org_metadata_container_id: &org_metadata_container_id,
+        organization_profile_name: input.organization_profile_name,
+        roster_profile_nickname: input.roster_profile_nickname,
+        system_containers: input.system_containers,
         commit_ts_secs,
-    )?;
+    };
+    let checkpoints = RecipientCheckpoints::load(storage)?;
+    let bundle = build_founding_organization_bundle(crypto, rng, &checkpoints, &ctx, &spec)?;
 
     let mut req_map = serde_json::Map::new();
-    assemble_org_provisioning_body_fields(
-        &mut req_map,
-        &ctx,
-        &bundle.admin_policy,
-        &bundle.member_policy,
-        &bundle.org_policy,
-        &bundle.root_container,
-        &bundle.root_meta_doc,
-        &bundle.org_meta_slot,
-        &bundle.org_meta_container,
-        &bundle.org_meta_doc,
-        &bundle.org_profile_doc,
-        &bundle.roster_slot,
-        &bundle.roster_container,
-        &bundle.roster_meta_doc,
-        &bundle.roster_profile_doc,
-        &bundle.custom_containers,
-    );
+    assemble_org_provisioning_body_fields(&mut req_map, &ctx, &bundle);
     if let Some(replaced_org_id) = input.replaces_organization_id {
         let unsigned = OrganizationReplacementAuthorization {
             replaces_organization_id: replaced_org_id.to_owned(),

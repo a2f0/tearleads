@@ -239,25 +239,36 @@ where
         &container,
         resolved,
         &doc,
-        &export_from,
-        &current_vv,
-        content_utf8.len(),
-        now_iso,
+        &VfsNoteDeltaMeta {
+            export_from: &export_from,
+            current_vv: &current_vv,
+            byte_length: content_utf8.len(),
+            now_iso,
+        },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct VfsNoteDeltaMeta<'a> {
+    export_from: &'a str,
+    current_vv: &'a str,
+    byte_length: usize,
+    now_iso: &'a str,
+}
+
 fn persist_vfs_note_delta<S: StoragePort + ?Sized>(
     storage: &mut S,
     rng: &mut dyn RngPort,
     container: &ContainerRecord,
     resolved: ResolvedServerNote,
     doc: &loro::LoroDoc,
-    export_from: &str,
-    current_vv: &str,
-    byte_length: usize,
-    now_iso: &str,
+    meta: &VfsNoteDeltaMeta<'_>,
 ) -> Result<VfsWriteOutcome, VfsError> {
+    let VfsNoteDeltaMeta {
+        export_from,
+        current_vv,
+        byte_length,
+        now_iso,
+    } = *meta;
     let delta_bytes = Zeroizing::new(export_updates_since(doc, Some(export_from))?);
     let update_id = random_uuid_v4(rng)?;
 

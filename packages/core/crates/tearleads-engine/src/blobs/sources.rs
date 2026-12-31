@@ -15,7 +15,7 @@ use super::envelope::{
     ParsedEncryptedBlobEnvelope, get_chunk_count, get_chunk_plaintext_byte_length,
     serialize_encrypted_blob_envelope,
 };
-use super::stream::{decrypt_one_chunk, encrypt_one_chunk};
+use super::stream::{BlobChunkSealKey, decrypt_one_chunk, encrypt_one_chunk};
 use super::{BlobByteSource, BlobError};
 
 const CIPHER_AES_256_GCM: &str = "aes-256-gcm";
@@ -203,7 +203,6 @@ impl<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> fmt::Debug
 /// # Errors
 /// Returns [`BlobError::InvalidInput`] on empty `namespace`, oversized header,
 /// or chunk/length overflow.
-#[allow(clippy::too_many_arguments)]
 pub fn encrypt_blob_from_source<'a, S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized>(
     crypto: &'a C,
     key: &[u8; 32],
@@ -294,12 +293,15 @@ impl<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized> EncryptedBlobByteSo
                 "Plaintext blob source returned fewer bytes than requested.".to_owned(),
             ));
         }
+        let seal_key = BlobChunkSealKey {
+            key: &self.key,
+            base_iv: &self.base_iv,
+            namespace: &self.namespace,
+            storage_key: &self.storage_key,
+        };
         let sealed = Arc::new(encrypt_one_chunk(
             self.crypto,
-            &self.key,
-            &self.base_iv,
-            &self.namespace,
-            &self.storage_key,
+            &seal_key,
             &self.header_bytes,
             chunk_index,
             &plaintext,
