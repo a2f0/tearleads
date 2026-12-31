@@ -154,25 +154,13 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/refusals_remote_helpers.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster.rs": {
-      "rustTooManyArguments": 2
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/roster_admins.rs": {
-      "rustTooManyArguments": 4
+      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/roster_commit.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_grants.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_rematerialize.rs": {
-      "rustTooManyArguments": 3
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/runner.rs": {
       "rustTooManyArguments": 1

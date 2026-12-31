@@ -302,7 +302,7 @@ fn persist_adopted_conflicted_doc<S: StoragePort + ?Sized>(
 /// (`DocumentCreateAdoption.tla`): a server could list somebody else's document
 /// there, and the text would leave under that person's key. If the document is
 /// this device's own, whose answer was lost, the server refuses the second
-/// create, and [`adopt_conflicted_document_manifest`] reads the signed history.
+/// create, and [`DefaultSyncLaneExecutor::adopt_conflicted_document_manifest`] reads the signed history.
 fn is_awaited_by_pending_create<S: StoragePort + ?Sized>(
     tx: &mut S,
     app_kind: &str,

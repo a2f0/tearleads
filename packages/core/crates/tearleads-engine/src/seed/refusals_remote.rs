@@ -21,8 +21,8 @@ use super::refusals::{
     default_sync_refusals_guide_text,
 };
 use super::refusals_remote_helpers::{
-    ensure_remote_refusal_folder, ensure_remote_refusal_note, find_trash_container_id,
-    projection_leaf_parent_id,
+    RemoteRefusalFolderTarget, RemoteRefusalNoteTarget, ensure_remote_refusal_folder,
+    ensure_remote_refusal_note, find_trash_container_id, projection_leaf_parent_id,
 };
 use super::roster::MemberRegistrar;
 use super::roster_commit::share_container_user_with_recovery;
@@ -82,7 +82,6 @@ pub struct SeedSyncRefusalsOwnerRemoteResult {
 ///
 /// # Errors
 /// Returns [`SeedError`] on missing Trash container, crypto, HTTP, or storage failure.
-#[allow(clippy::too_many_arguments)]
 pub fn seed_sync_refusals_owner_remote<S, H, K, C, R>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -100,6 +99,7 @@ where
 {
     let trash_id = find_trash_container_id(storage, input.root_id, input.organization_id)?;
     let ts = input.mutation_ctx.now_iso.to_owned();
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
 
     let sync_refusals_folder_id = derive_seed_uuid(
         input.signing_private_key,
@@ -107,15 +107,13 @@ where
         &format!("{}/folder/sync-refusals", input.root_id),
     )?;
     let sync_refusals_proj = ensure_remote_refusal_folder(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        &input.root_projection,
-        &sync_refusals_folder_id,
-        SYNC_REFUSALS_FOLDER_NAME,
-        false,
+        &mut lane,
+        &RemoteRefusalFolderTarget {
+            parent_projection: &input.root_projection,
+            folder_id: &sync_refusals_folder_id,
+            desired_name: SYNC_REFUSALS_FOLDER_NAME,
+            allow_moved_on_409: false,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
@@ -124,32 +122,21 @@ where
         .guide_text
         .map_or_else(default_sync_refusals_guide_text, str::to_owned);
     let guide_document_id = ensure_remote_refusal_note(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        &sync_refusals_proj,
-        "guide",
-        &guide_text,
-        input.root_id,
-        input.signing_private_key,
+        &mut lane,
+        &RemoteRefusalNoteTarget {
+            container_projection: &sync_refusals_proj,
+            key: "guide",
+            text: &guide_text,
+            root_id: input.root_id,
+            signing_private_key: input.signing_private_key,
+            ts: &ts,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
-        &ts,
     )?;
 
     let (trashed_note_document_id, trashed_folder_id, archived_trashed_note_document_id) =
-        seed_owner_trash_fixtures(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-            &trash_id,
-            &ts,
-            &mut input,
-        )?;
+        seed_owner_trash_fixtures(&mut lane, &trash_id, &ts, &mut input)?;
 
     Ok(SeedSyncRefusalsOwnerRemoteResult {
         sync_refusals_folder_id,
@@ -161,13 +148,8 @@ where
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn seed_owner_trash_fixtures<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     trash_id: &str,
     ts: &str,
     input: &mut SeedSyncRefusalsRemoteInput<'_>,
@@ -180,19 +162,17 @@ where
     R: RngPort + ?Sized,
 {
     let trashed_note_document_id = ensure_remote_refusal_note(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        &input.trash_projection,
-        "trashed-refusal-note",
-        "Trashed Refusal Note\n\nThis note lives in Trash on the server. Open it in Explorer to verify\nthe \"In Trash — restore to edit.\" banner and read-only lock.",
-        input.root_id,
-        input.signing_private_key,
+        lane,
+        &RemoteRefusalNoteTarget {
+            container_projection: &input.trash_projection,
+            key: "trashed-refusal-note",
+            text: "Trashed Refusal Note\n\nThis note lives in Trash on the server. Open it in Explorer to verify\nthe \"In Trash — restore to edit.\" banner and read-only lock.",
+            root_id: input.root_id,
+            signing_private_key: input.signing_private_key,
+            ts,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
-        ts,
     )?;
 
     let trashed_folder_id = derive_seed_uuid(
@@ -201,48 +181,37 @@ where
         &format!("{}/folder/trashed-refusal-folder", input.root_id),
     )?;
     let trashed_folder_proj = ensure_remote_refusal_folder(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        &input.root_projection,
-        &trashed_folder_id,
-        TRASHED_FOLDER_NAME,
-        true,
+        lane,
+        &RemoteRefusalFolderTarget {
+            parent_projection: &input.root_projection,
+            folder_id: &trashed_folder_id,
+            desired_name: TRASHED_FOLDER_NAME,
+            allow_moved_on_409: true,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
     )?;
 
     let archived_trashed_note_document_id = ensure_remote_refusal_note(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        &trashed_folder_proj,
-        "archived-trashed-note",
-        "Archived Trashed Note\n\nLives inside Trashed Refusal Folder to verify inherited Trash read-only\nbehavior on nested folder contents.",
-        input.root_id,
-        input.signing_private_key,
+        lane,
+        &RemoteRefusalNoteTarget {
+            container_projection: &trashed_folder_proj,
+            key: "archived-trashed-note",
+            text: "Archived Trashed Note\n\nLives inside Trashed Refusal Folder to verify inherited Trash read-only\nbehavior on nested folder contents.",
+            root_id: input.root_id,
+            signing_private_key: input.signing_private_key,
+            ts,
+        },
         &input.mutation_ctx,
         &mut input.known_keks,
-        ts,
     )?;
 
     let already_in_trash = projection_leaf_parent_id(&trashed_folder_proj) == Some(trash_id)
-        || get_container(storage, &trashed_folder_id)?
+        || get_container(lane.storage, &trashed_folder_id)?
             .is_some_and(|c| c.parent_id.as_deref() == Some(trash_id));
     if !already_in_trash {
-        let mut lane = crate::sync::mutations::SyncLanePorts::new(
-            storage,
-            sync_client,
-            crypto,
-            rng,
-            held_citations,
-        );
         let _ = move_container(
-            &mut lane,
+            lane,
             crate::sync::mutations::ContainerProjectionWire::from_wire(&trashed_folder_proj),
             crate::sync::mutations::ContainerProjectionWire::from_wire(&input.trash_projection),
             false,
@@ -349,36 +318,6 @@ where
         SYNC_REFUSALS_NAMESPACE,
         &format!("{collab_root_id}/folder/readonly-shared"),
     )?;
-    let mut folder_proj = ensure_remote_refusal_folder(
-        collab_storage,
-        collab_sync_client,
-        crypto,
-        rng,
-        collab_held_citations,
-        collab_root_projection,
-        &folder_id,
-        READ_ONLY_SHARED_FOLDER_NAME,
-        false,
-        collab_mutation_ctx,
-        collab_known_keks,
-    )?;
-
-    let doc_id = ensure_remote_refusal_note(
-        collab_storage,
-        collab_sync_client,
-        crypto,
-        rng,
-        collab_held_citations,
-        &folder_proj,
-        "readonly-shared-spec",
-        "Read-Only Shared Spec\n\nThis folder is owned by a derived collaborator account and shared\nread-only with your account. Open it in Explorer to verify read-only\nbadges, disabled edits, and the \"Save a copy to...\" escape hatch.",
-        collab_root_id,
-        collab_signing_private_key,
-        collab_mutation_ctx,
-        collab_known_keks,
-        ts,
-    )?;
-
     let mut lane = SyncLanePorts::new(
         collab_storage,
         collab_sync_client,
@@ -386,6 +325,32 @@ where
         rng,
         collab_held_citations,
     );
+    let mut folder_proj = ensure_remote_refusal_folder(
+        &mut lane,
+        &RemoteRefusalFolderTarget {
+            parent_projection: collab_root_projection,
+            folder_id: &folder_id,
+            desired_name: READ_ONLY_SHARED_FOLDER_NAME,
+            allow_moved_on_409: false,
+        },
+        collab_mutation_ctx,
+        collab_known_keks,
+    )?;
+
+    let doc_id = ensure_remote_refusal_note(
+        &mut lane,
+        &RemoteRefusalNoteTarget {
+            container_projection: &folder_proj,
+            key: "readonly-shared-spec",
+            text: "Read-Only Shared Spec\n\nThis folder is owned by a derived collaborator account and shared\nread-only with your account. Open it in Explorer to verify read-only\nbadges, disabled edits, and the \"Save a copy to...\" escape hatch.",
+            root_id: collab_root_id,
+            signing_private_key: collab_signing_private_key,
+            ts,
+        },
+        collab_mutation_ctx,
+        collab_known_keks,
+    )?;
+
     let _ = share_container_user_with_recovery(
         &mut lane,
         &folder_id,

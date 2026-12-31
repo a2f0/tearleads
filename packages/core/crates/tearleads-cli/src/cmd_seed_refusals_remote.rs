@@ -14,9 +14,10 @@ use tearleads_engine::seed::refusals::{
     seed_sync_refusals_owner_remote,
 };
 use tearleads_engine::seed::roster::{
-    MemberRegistrar, RegisteredSeedMember, admit_member_to_roster_online,
+    MemberRegistrar, RegisteredSeedMember, RosterOnlineMutationState, admit_member_to_roster_online,
 };
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::mutations::SyncLanePorts;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::targets::TargetName;
@@ -392,16 +393,22 @@ where
         let _ = ctx
             .tracer
             .span("admit owner to collaborator organization", || {
-                admit_member_to_roster_online(
+                let mut lane = SyncLanePorts::new(
                     collab_store.db_mut(),
                     collab_client,
-                    admin_client,
                     &crypto,
                     rng,
                     &mut held_citations,
-                    &mutation_ctx,
-                    &mut collab_projs,
-                    &mut known_keks,
+                );
+                let mut mutation_state = RosterOnlineMutationState {
+                    mutation_ctx: &mutation_ctx,
+                    container_projections: &mut collab_projs,
+                    known_keks: &mut known_keks,
+                };
+                admit_member_to_roster_online(
+                    &mut lane,
+                    admin_client,
+                    &mut mutation_state,
                     ctx.owner_member,
                     &mut roster_ctx,
                 )
