@@ -13,6 +13,7 @@ use super::super::{SyncError, validate_path_segment};
 use super::ack_persist::persist_acknowledged_container_recite_atomically;
 use super::ack_verify::parse_and_verify_container_recite_ack;
 use super::plan_move_recite::{ContainerRecitePlan, build_container_recite_plan};
+use super::projection_verify::parse::{ContainerProjectionWire, ManifestBundleSliceWire};
 use super::projection_verify::verify_container_writer_projection;
 use super::wire_types::{
     ContainerReciteAck, ContainerRotationAck, MAX_RECITES_PER_PASS,
@@ -54,8 +55,8 @@ where
     R: RngPort + ?Sized,
 {
     verify_container_writer_projection(
-        projection,
-        &[],
+        ContainerProjectionWire::from_wire(projection),
+        ManifestBundleSliceWire::empty(),
         ctx.signer_public_keys,
         ctx.group_policies,
     )?;
@@ -109,7 +110,12 @@ where
     let mut ranked: Vec<(usize, &str, &Value)> = Vec::with_capacity(descendant_projections.len());
     for proj in descendant_projections {
         // Malformed or forged candidates ALWAYS fail hard before ranking/capping.
-        verify_container_writer_projection(proj, &[], ctx.signer_public_keys, ctx.group_policies)?;
+        verify_container_writer_projection(
+            ContainerProjectionWire::from_wire(proj),
+            ManifestBundleSliceWire::empty(),
+            ctx.signer_public_keys,
+            ctx.group_policies,
+        )?;
         check_stored_group_owners(storage, proj, ctx.group_policies)?;
         let depth = proj
             .get("path")

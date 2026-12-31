@@ -306,10 +306,13 @@ fn index_projection_manifests(
         },
     );
     if everything {
+        let docs_ref = crate::sync::mutations::projection_verify::parse::doc_parse::VerifiedDocumentMapRef::from_verified_map(docs.clone());
         roots.extend(
             crate::sync::mutations::projection_signers::collect_document_cited_folder_hashes(
-                doc_projection,
-                &docs,
+                crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(
+                    doc_projection,
+                ),
+                &docs_ref,
             )
             .into_iter()
             .map(str::to_owned),

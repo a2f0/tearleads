@@ -149,9 +149,13 @@ impl PurgeClaim {
                 .as_ref()
                 .map_or_else(Vec::new, VerifiedCurrentFolder::history_bundle_refs);
             verify_purge_history(
-                self.evidence.as_value(),
+                crate::sync::mutations::projection_verify::parse::doc_parse::PurgeHistoryWire::from_wire(
+                    self.evidence.as_value(),
+                ),
                 since,
-                &extra_history,
+                crate::sync::mutations::projection_verify::parse::doc_parse::ExtraFolderHistoryWire::from_refs(
+                    &extra_history,
+                ),
                 ctx.signers,
                 ctx.groups,
             )?;

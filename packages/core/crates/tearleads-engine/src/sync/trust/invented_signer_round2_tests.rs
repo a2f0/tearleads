@@ -167,7 +167,12 @@ fn unreferenced_sibling_before_referenced_child_still_settles_shared_ancestor() 
     let referenced_child = folder_in(&mut TestRng(42), &root, "ctr-ref-child", &here.alice);
     let mut document = document_in(&here.alice, &referenced_child);
     let signers = signer_keys_for(&[&here.alice]);
-    let signatures = Signatures::of_document(&document, &signers, &StringMap::new()).unwrap();
+    let signatures = Signatures::of_document(
+        crate::sync::mutations::projection_verify::DocumentProjectionWire::from_wire(&document),
+        &signers,
+        &StringMap::new(),
+    )
+    .unwrap();
     document["authorizingContainerPaths"] = json!([unreferenced_child, referenced_child]);
 
     // Plant ORG as the earlier (true) checkpoint and org-false as a later

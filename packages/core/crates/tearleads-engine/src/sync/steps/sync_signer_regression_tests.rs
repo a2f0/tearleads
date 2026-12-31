@@ -68,7 +68,13 @@ fn device_signer_lookup_rejects_mismatched_state_hash_across_all_verifiers() {
             "signerKeyFingerprint": dev_fp,
         });
         (
-            resolve_signer_pk(&obj, signers).is_ok(),
+            resolve_signer_pk(
+                crate::sync::mutations::projection_verify::parse::SignedArtifactWire::from_wire(
+                    &obj,
+                ),
+                signers,
+            )
+            .is_ok(),
             parse_signer_identity_from_json(
                 &obj,
                 ("signerUserId", "signerDeviceId", "signerKeyFingerprint"),

@@ -490,7 +490,11 @@ fn a_changed_document_is_kept_with_the_folders_it_is_in() {
             let linked = &kept["documentManifest"]["state"]["linkedContainerIds"];
             assert_eq!(linked, &json!(left), "{name}");
             let signers = device.exec.signer_public_keys();
-            let verified = verify_document_writer_projection(&kept, signers, &StringMap::new());
+            let verified = verify_document_writer_projection(
+                crate::sync::mutations::projection_verify::DocumentProjectionWire::from_wire(&kept),
+                signers,
+                &StringMap::new(),
+            );
             assert!(verified.is_ok(), "{name}: {verified:?}");
             device.records(&kept);
             assert_eq!(device.incident_codes(), Vec::<String>::new(), "{name}");

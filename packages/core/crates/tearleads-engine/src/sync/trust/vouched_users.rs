@@ -14,6 +14,9 @@ use crate::sync::crawl::containers::container_roles::confirm_signed_projection_a
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::mutations::projection_signers::{Signatures, named_in_verified_document};
+use crate::sync::mutations::projection_verify::{
+    ContainerProjectionWire, DocumentProjectionWire as VerifyDocumentWire,
+};
 use crate::sync::runner::executor::{scoped_user_id, scoped_user_key};
 use crate::sync::runner::executor_chains::TrustedUserChainHistory;
 use crate::sync::runner::executor_principals::StagedGroupPolicyWarmup;
@@ -154,12 +157,7 @@ impl VouchedUsers {
             .filter(|it| it.belongs_to(Some(organization_id)))
         {
             let user_id = person.user_id();
-            let named = named_in_verified_document(
-                document.as_projection(),
-                organization_id,
-                user_id,
-                groups,
-            );
+            let named = named_in_verified_document(document, organization_id, user_id, groups);
             if named.is_empty() || !named.into_iter().all(|it| person.matches(it)) {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,
@@ -261,7 +259,8 @@ pub(in crate::sync) fn accept_signed_container<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<Signatures, SyncError> {
     let raw = projection.as_raw();
-    let signatures = Signatures::of_container(raw, signer_public_keys, group_policies)?;
+    let ctr = ContainerProjectionWire::from_wire(raw);
+    let signatures = Signatures::of_container(ctr, signer_public_keys, group_policies)?;
     let verified = VerifiedSignedProjectionRef::from_container(projection, &signatures);
     check_projection_authority(storage, founders, verified, group_policies)?;
     // The caller can have held it for a while.
@@ -281,7 +280,8 @@ pub(in crate::sync) fn accept_signed_document<S: StoragePort + ?Sized>(
     now_iso: &str,
 ) -> Result<(), SyncError> {
     let raw = projection.as_raw();
-    let signatures = Signatures::of_document(raw, signer_public_keys, group_policies)?;
+    let doc = VerifyDocumentWire::from_wire(raw);
+    let signatures = Signatures::of_document(doc, signer_public_keys, group_policies)?;
     let verified = VerifiedSignedProjectionRef::from_document(projection, &signatures);
     check_projection_authority(storage, founders, verified, group_policies)?;
     // The caller can have held it for a while.

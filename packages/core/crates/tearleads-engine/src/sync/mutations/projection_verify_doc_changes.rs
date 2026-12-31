@@ -7,13 +7,15 @@ use tearleads_core::canonical::StringMap;
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::super::{SyncError, WriterKeyMap};
-use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
+use super::projection_verify::parse::doc_parse::{ExtraFolderHistoryWire, PurgeHistoryWire};
+use super::projection_verify::parse::{BundleMapWire, ManifestBundleWire, ProjectionVerifyTrust};
 use super::projection_verify::{is_missing_projection_signer, verify_container_manifest_path};
 use super::projection_verify_doc::verify_dependency_container_paths;
 use super::projection_verify_doc_chain::{
-    assert_folders_follow_document_history, verify_document_manifest_chain_with_core,
+    DocumentChainVerifyInput, assert_folders_follow_document_history,
+    verify_document_manifest_chain_with_core,
 };
 
 /// Verifies the signed history that a deleted document's proof carries.
@@ -31,32 +33,27 @@ use super::projection_verify_doc_chain::{
 /// is missing, [`SyncError::Keying`] if a change is tampered with, rolled back, or
 /// unauthorized, or another [`SyncError`] if malformed.
 pub(in crate::sync) fn verify_purge_history(
-    evidence: &Value,
+    evidence: PurgeHistoryWire<'_>,
     since: Option<&str>,
-    extra_folder_history: &[&Value],
+    extra_folder_history: ExtraFolderHistoryWire<'_>,
     signer_public_keys: &WriterKeyMap,
     group_policies: &StringMap<GroupPrincipalPolicyRef>,
 ) -> Result<(), SyncError> {
-    let bundles = |field| {
-        let bundles = evidence.get(field).and_then(Value::as_array);
-        bundles.map_or(&[][..], Vec::as_slice)
-    };
-    let path = bundles("path");
+    let path = evidence.path_bundles();
     let mut memo = VerificationMemo::new();
-    let mut folders = StringMap::new();
-    for &bundle in extra_folder_history {
-        if let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str) {
-            let _ = folders.insert(mh.to_owned(), bundle);
-        }
-    }
-    let proof_bundles = bundles("documentContainerManifestHistory")
+    let mut folders = BundleMapWire::new();
+    extra_folder_history.insert_all_into(&mut folders);
+    let mut proof_folders = BundleMapWire::new();
+    for raw_bundle in evidence
+        .container_history_bundles()
+        .as_slice()
         .iter()
-        .chain(path.iter());
-    let mut proof_folders: StringMap<&Value> = StringMap::new();
-    for bundle in proof_bundles {
-        if let Some(mh) = bundle.get("manifestHash").and_then(Value::as_str)
+        .chain(path.as_slice().iter())
+    {
+        let bundle = ManifestBundleWire::from_wire(raw_bundle);
+        if let Some(mh) = bundle.manifest_hash()
             && let Some(prev) = proof_folders.insert(mh.to_owned(), bundle)
-            && prev != bundle
+            && !prev.json_eq(bundle)
         {
             return Err(SyncError::Keying(KeyingRefusal::verification(
                 KeyingVerificationCode::HashMismatch,
@@ -65,54 +62,49 @@ pub(in crate::sync) fn verify_purge_history(
         }
     }
     folders.extend(proof_folders);
-    let verified = verify_container_manifest_path(
-        path,
-        &folders,
-        true,
+    let trust = ProjectionVerifyTrust {
         signer_public_keys,
         group_policies,
-        &mut memo,
-    )
-    .and_then(|verified_path| {
-        let Some(head) = evidence.get("documentManifest") else {
-            return Ok(());
-        };
-        let state = head
-            .get("state")
-            .ok_or_else(|| SyncError::protocol("documentManifest missing state"))?;
-        verify_dependency_container_paths(
-            evidence,
-            &mut folders,
-            signer_public_keys,
-            group_policies,
-            &mut memo,
-        )?;
-        let (_, cited_folders) = verify_document_manifest_chain_with_core(
-            head,
-            req_str(state, "documentId", "documentManifest state")?,
-            req_str(state, "organizationId", "documentManifest state")?,
-            bundles("documentManifestHistory"),
-            &folders,
-            signer_public_keys,
-            group_policies,
-            &mut memo,
-            since,
-        )?;
-        let served_folders: StringMap<String> = verified_path
-            .iter()
-            .map(|node| (node.container_id.clone(), node.manifest_hash.clone()))
-            .collect();
-        let verified_folders: StringMap<Value> = memo
-            .iter()
-            .map(|(hash, node)| (hash.clone(), path_entry_json(node)))
-            .collect();
-        assert_folders_follow_document_history(
-            &served_folders,
-            &cited_folders,
-            &[],
-            &verified_folders,
-        )
-    });
+    };
+    let verified = verify_container_manifest_path(path, &folders, true, trust, &mut memo).and_then(
+        |verified_path| {
+            let Some(doc_head) = evidence.parse_document_head()? else {
+                return Ok(());
+            };
+            verify_dependency_container_paths(
+                evidence.as_document_projection(),
+                &mut folders,
+                trust,
+                &mut memo,
+            )?;
+            let (_, cited_folders) = verify_document_manifest_chain_with_core(
+                &DocumentChainVerifyInput {
+                    head_bundle: doc_head.head,
+                    expected_document_id: doc_head.document_id,
+                    expected_org_id: doc_head.organization_id,
+                    doc_history: doc_head.history,
+                    since,
+                },
+                &folders,
+                trust,
+                &mut memo,
+            )?;
+            let served_folders: StringMap<String> = verified_path
+                .iter()
+                .map(|node| (node.container_id.clone(), node.manifest_hash.clone()))
+                .collect();
+            let verified_folders: StringMap<Value> = memo
+                .iter()
+                .map(|(hash, node)| (hash.clone(), path_entry_json(node)))
+                .collect();
+            assert_folders_follow_document_history(
+                &served_folders,
+                &cited_folders,
+                &[],
+                &verified_folders,
+            )
+        },
+    );
     verified.map_err(|err| match err {
         err if is_missing_purge_evidence(&err) => SyncError::MissingPurgeProof,
         SyncError::Crypto(msg) => SyncError::Keying(KeyingRefusal::verification(

@@ -21,7 +21,7 @@ use tearleads_engine::sync::crypto_dek_wrap::{
 use tearleads_engine::sync::document_sync_wire::WriterKeyIdentity;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::{
-    AccessEventSignInput, ContainerMutationAuthor, UserEncryptionTarget,
+    AccessEventSignInput, ContainerMutationAuthor, DocumentProjectionWire, UserEncryptionTarget,
     derive_document_link_set_manifest_from_state, sign_access_event,
     verify_document_writer_projection,
 };
@@ -229,7 +229,7 @@ fn verify_doc_projection_fixture(
     let mut signers = ctr.signers.clone();
     trust_author(&mut signers, &actor.author);
     verify_document_writer_projection(
-        decoded_proj,
+        DocumentProjectionWire::from_wire(decoded_proj),
         &signers,
         &tearleads_core::canonical::StringMap::new(),
     )

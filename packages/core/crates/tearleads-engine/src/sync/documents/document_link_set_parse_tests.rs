@@ -234,6 +234,10 @@ fn build_updated_doc_projection_unlinks_and_formats_next_targets() {
             "containerManifestHash": "mh-1",
         }])
     );
+}
+
+#[test]
+fn epoch_parsers_reject_values_above_u32() {
     let mut overflow_content = sample_doc_projection();
     overflow_content["contentKeyBundle"]["contentKeyEpoch"] = json!(u64::from(u32::MAX) + 1);
     let err = parse_doc_link_state(&overflow_content)

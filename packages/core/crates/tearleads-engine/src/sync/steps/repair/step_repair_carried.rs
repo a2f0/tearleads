@@ -261,7 +261,13 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
             let _ = place_served_descendant(served, id, organization_id, above)?;
-            let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
+            let sigs = Signatures::of_container(
+                crate::sync::mutations::projection_verify::ContainerProjectionWire::from_wire(
+                    served,
+                ),
+                &signers,
+                &merged_groups,
+            )?;
             check_group_owners(tx, &staged, served)?;
             check_organization(tx, &founders, served)?;
             enforce_container_projection_checkpoint(tx, served, Some(&sigs), true, now_iso)?;
