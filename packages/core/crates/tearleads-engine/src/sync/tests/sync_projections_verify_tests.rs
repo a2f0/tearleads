@@ -48,15 +48,15 @@ impl<'a> FixtureSigner<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct AccessEventTarget<'a>(
-    pub(crate) &'a str,
-    pub(crate) &'a str,
-    pub(crate) &'a str,
-    pub(crate) &'a str,
-);
+pub(crate) struct AccessEventTarget<'a> {
+    pub(crate) object_kind: &'a str,
+    pub(crate) object_id: &'a str,
+    pub(crate) organization_id: &'a str,
+    pub(crate) event_type: &'a str,
+}
 
 pub(crate) fn sign_access_event_fixture(
-    AccessEventTarget(object_kind, object_id, organization_id, event_type): AccessEventTarget<'_>,
+    target: AccessEventTarget<'_>,
     previous_manifest_hash: Option<&str>,
     dependency_manifest_hashes: &[&str],
     body: &Value,
@@ -69,11 +69,11 @@ pub(crate) fn sign_access_event_fixture(
     deps.sort_unstable();
     let mut unsigned = json!({
         "version": 1,
-        "eventId": format!("ev-{object_id}-{event_type}"),
-        "objectKind": object_kind,
-        "objectId": object_id,
-        "organizationId": organization_id,
-        "eventType": event_type,
+        "eventId": format!("ev-{}-{}", target.object_id, target.event_type),
+        "objectKind": target.object_kind,
+        "objectId": target.object_id,
+        "organizationId": target.organization_id,
+        "eventType": target.event_type,
         "previousManifestHash": previous_manifest_hash,
         "bodyHash": body_hash,
         "dependencyManifestHashes": deps,
@@ -146,7 +146,12 @@ pub(crate) fn build_signed_root_container_bundle(
         "containerKeyPublicKey": kek_pk,
     });
     let (event, event_hash) = sign_access_event_fixture(
-        AccessEventTarget("container", container_id, org_id, "container.create"),
+        AccessEventTarget {
+            object_kind: "container",
+            object_id: container_id,
+            organization_id: org_id,
+            event_type: "container.create",
+        },
         None,
         &[],
         &body,
@@ -213,7 +218,12 @@ pub(crate) fn build_signed_doc_link_bundle(
         "blobRewraps": [],
     });
     let (event, event_hash) = sign_access_event_fixture(
-        AccessEventTarget("document", doc_id, org_id, "document.link"),
+        AccessEventTarget {
+            object_kind: "document",
+            object_id: doc_id,
+            organization_id: org_id,
+            event_type: "document.link",
+        },
         None,
         &[container_manifest_hash],
         &body,

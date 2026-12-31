@@ -147,7 +147,12 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
         "documentManifestHash": doc_hash,
         "authorizingContainerManifestHashes": [ctr_hash],
     });
-    let purge_target = proj_fx::AccessEventTarget("document", "doc-p", "org-p", "document.purge");
+    let purge_target = proj_fx::AccessEventTarget {
+        object_kind: "document",
+        object_id: "doc-p",
+        organization_id: "org-p",
+        event_type: "document.purge",
+    };
     let (writer_ev, _) = proj_fx::sign_access_event_fixture(
         purge_target,
         Some(doc_hash),
