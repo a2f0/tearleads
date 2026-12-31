@@ -75,10 +75,10 @@ pub(in crate::sync) struct StagedGroupPolicyWarmup {
 impl StagedGroupPolicyWarmup {
     /// The server has answered a request for the current policy with `policy`, which is
     /// verified.
-    pub(in crate::sync) fn note_newest(&mut self, policy: &Value) {
-        let hash = policy.pointer("/currentState/stateHash");
+    pub(in crate::sync) fn note_newest(&mut self, policy: VerifiedPolicyBundleRef<'_>) {
+        let hash = policy.as_value().pointer("/currentState/stateHash");
         if let Some(hash) = hash.and_then(Value::as_str) {
-            let earlier = earlier_states(VerifiedPolicyBundleRef::from_verified_json(policy));
+            let earlier = earlier_states(policy);
             let _ = self.newest.insert(hash.to_owned(), earlier);
         }
     }

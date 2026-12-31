@@ -89,5 +89,28 @@ mod tests {
             assert_eq!(&held["ctr-root"], found.as_value());
             assert_eq!(http.requests.len(), queries);
         }
+
+        // A current held copy still verifies against `ctx` and refuses missing signers
+        // without issuing a network read.
+        let empty_signers = crate::sync::WriterKeyMap::new();
+        let unpinned = make_ctx(&world.alice, &keys, &none, &groups, &empty_signers);
+        let mut held = BTreeMap::from([("ctr-root".to_owned(), world.current.clone())]);
+        let mut http = DynamicMockHttp::new(|_: &HttpRequest| {
+            encode_container_query_response(&[&world.current])
+        });
+        let err = current_container_projection(
+            &mut world.db,
+            &mut authed_mock_client(&mut http, &FixedClock(2_000)),
+            &mut HeldProjectionCitations::default(),
+            &mut held,
+            "ctr-root",
+            &unpinned,
+        )
+        .unwrap_err();
+        assert!(
+            crate::sync::mutations::is_missing_projection_signer(&err),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(http.requests.len(), 0);
     }
 }

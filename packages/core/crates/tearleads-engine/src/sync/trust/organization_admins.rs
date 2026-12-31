@@ -246,7 +246,7 @@ impl OrganizationAdmins {
         org_bundle: VerifiedPolicyBundleRef<'_>,
         admins_bundle: VerifiedPolicyBundleRef<'_>,
     ) -> Result<Self, SyncError> {
-        let head = org_bundle.as_wire().parse_current_head("organization")?;
+        let head = org_bundle.parse_current_head("organization")?;
         let directory =
             OrganizationDirectory::from_head_and_bundle(organization_id, head, org_bundle)?;
         let admins_head = &directory.admins;

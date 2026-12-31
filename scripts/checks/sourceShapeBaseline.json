@@ -180,7 +180,7 @@
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_peer_warmup.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_peer_warmup_pins.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_principal_signers.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs": 5,
+    "packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs": 4,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection.rs": 2,

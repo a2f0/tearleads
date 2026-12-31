@@ -11,27 +11,34 @@ use crate::sync::trust::principal_sync::{ExpectedPrincipalHead, VerifiedPrincipa
 
 /// Borrowed wire-JSON view over an unverified principal policy bundle or policy
 /// history page decoded from HTTP or local SQLite storage.
-#[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub struct PolicyBundleWire<'a>(pub(crate) &'a Value);
+#[derive(Debug, Clone, Copy)]
+pub(in crate::sync) struct PolicyBundleWire<'a>(pub(crate) &'a Value);
+
+/// Parsed `externalAuthority` group citation from one policy state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sync) struct ExternalAuthorityCitation<'a> {
+    pub(in crate::sync) group_id: &'a str,
+    pub(in crate::sync) version: u64,
+}
 
 impl<'a> PolicyBundleWire<'a> {
     /// Wraps an unverified policy bundle or policy history page JSON object.
     #[must_use]
-    pub const fn from_wire(bundle: &'a Value) -> Self {
+    pub(in crate::sync) const fn from_wire(bundle: &'a Value) -> Self {
         Self(bundle)
-    }
-
-    /// Returns the underlying JSON object for downstream verification or storage.
-    #[must_use]
-    pub const fn as_value(self) -> &'a Value {
-        self.0
     }
 
     /// Returns `true` when the wire response carries `unchanged: true`.
     #[must_use]
     pub(in crate::sync) fn is_unchanged(self) -> bool {
         self.0.get("unchanged").and_then(Value::as_bool) == Some(true)
+    }
+
+    /// Returns the underlying JSON object for downstream verification or storage.
+    #[must_use]
+    pub(in crate::sync) const fn as_value(self) -> &'a Value {
+        self.0
     }
 
     /// Extracts `(version, stateHash)` from an `{ unchanged: true, head: ... }` response.
@@ -115,55 +122,6 @@ impl<'a> PolicyBundleWire<'a> {
         self.0
             .pointer("/currentPayload/ciphertext")
             .and_then(Value::as_str)
-    }
-
-    /// Extracts `(principalType, principalId, version, keyEpoch, keyFingerprint, stateHash)`
-    /// from `currentState`.
-    ///
-    /// # Errors
-    /// Returns [`SyncError::Protocol`] if `currentState` or any required head field is missing.
-    pub(in crate::sync) fn parse_current_head(
-        self,
-        label: &str,
-    ) -> Result<VerifiedPrincipalPolicyHead, SyncError> {
-        let cur = self
-            .0
-            .get("currentState")
-            .ok_or_else(|| SyncError::Protocol(format!("{label} bundle missing currentState")))?;
-        Ok(VerifiedPrincipalPolicyHead {
-            principal_type: cur
-                .get("principalType")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            principal_id: cur
-                .get("principalId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            version: cur
-                .get("version")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| SyncError::Protocol(format!("{label} policy missing version")))?,
-            key_epoch: cur
-                .get("keyEpoch")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| SyncError::Protocol(format!("{label} policy missing keyEpoch")))?,
-            key_fingerprint: cur
-                .get("keyFingerprint")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    SyncError::Protocol(format!("{label} policy missing keyFingerprint"))
-                })?
-                .to_owned(),
-            state_hash: cur
-                .get("stateHash")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| SyncError::Protocol(format!("{label} policy missing stateHash")))?
-                .to_owned(),
-        })
     }
 
     /// Returns `(principalType, principalId)` from `currentState`.
@@ -292,7 +250,7 @@ pub struct VerifiedPolicyBundleRef<'a>(PolicyBundleWire<'a>);
 impl<'a> VerifiedPolicyBundleRef<'a> {
     /// Marks a wire policy bundle as cryptographically verified against its signers and checkpoint.
     #[must_use]
-    pub const fn from_verified(bundle: PolicyBundleWire<'a>) -> Self {
+    pub(in crate::sync) const fn from_verified(bundle: PolicyBundleWire<'a>) -> Self {
         Self(bundle)
     }
 
@@ -305,22 +263,64 @@ impl<'a> VerifiedPolicyBundleRef<'a> {
 
     /// Returns the underlying wire view.
     #[must_use]
-    pub const fn as_wire(self) -> PolicyBundleWire<'a> {
+    pub(in crate::sync) const fn as_wire(self) -> PolicyBundleWire<'a> {
         self.0
     }
 
     /// Returns the underlying verified bundle JSON for downstream storage and staging helpers.
     #[must_use]
-    pub const fn as_value(self) -> &'a Value {
+    pub(in crate::sync) const fn as_value(self) -> &'a Value {
         self.0.0
     }
-}
 
-/// Parsed `externalAuthority` group citation from one policy state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::sync) struct ExternalAuthorityCitation<'a> {
-    pub(in crate::sync) group_id: &'a str,
-    pub(in crate::sync) version: u64,
+    /// Extracts `(principalType, principalId, version, keyEpoch, keyFingerprint, stateHash)`
+    /// from `currentState` of this verified bundle.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if `currentState` or any required head field is missing.
+    pub(in crate::sync) fn parse_current_head(
+        self,
+        label: &str,
+    ) -> Result<VerifiedPrincipalPolicyHead, SyncError> {
+        let cur =
+            self.0.0.get("currentState").ok_or_else(|| {
+                SyncError::Protocol(format!("{label} bundle missing currentState"))
+            })?;
+        Ok(VerifiedPrincipalPolicyHead {
+            principal_type: cur
+                .get("principalType")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            principal_id: cur
+                .get("principalId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            version: cur
+                .get("version")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| SyncError::Protocol(format!("{label} policy missing version")))?,
+            key_epoch: cur
+                .get("keyEpoch")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| SyncError::Protocol(format!("{label} policy missing keyEpoch")))?,
+            key_fingerprint: cur
+                .get("keyFingerprint")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    SyncError::Protocol(format!("{label} policy missing keyFingerprint"))
+                })?
+                .to_owned(),
+            state_hash: cur
+                .get("stateHash")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| SyncError::Protocol(format!("{label} policy missing stateHash")))?
+                .to_owned(),
+        })
+    }
 }
 
 /// Signer identity and root-key binding extracted from one policy bundle state.

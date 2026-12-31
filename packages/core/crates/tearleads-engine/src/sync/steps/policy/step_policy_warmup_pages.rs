@@ -362,7 +362,7 @@ impl GroupPolicyWarmupStep {
         policy: VerifiedPolicyBundleRef<'_>,
         now_iso: &str,
     ) {
-        self.staged.note_newest(policy.as_value());
+        self.staged.note_newest(policy);
         if let Some(row) = policy.to_storage_row(now_iso) {
             let scope = principal_history_scope_id(&row.principal_type, &row.principal_id);
             let force_full_rewrite = self

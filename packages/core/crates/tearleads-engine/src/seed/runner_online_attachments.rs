@@ -272,7 +272,7 @@ where
         container_id,
         projection.as_value(),
     )?;
-    Ok((projection.as_value().clone(), access))
+    Ok((projection.into_value(), access))
 }
 
 enum BindRetryOutcome {

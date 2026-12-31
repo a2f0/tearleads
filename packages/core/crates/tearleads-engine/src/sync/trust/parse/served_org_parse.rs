@@ -225,8 +225,11 @@ pub(in crate::sync) fn trace_projection_root_creators<'p>(
 
 /// The states that the folders of a projection were verified with, by hash.
 ///
-/// Two different copies of a state under the same `manifestHash` are refused because
-/// only one of them was verified.
+/// The server can add fields that nothing verifies, and put a copy of a state there
+/// which names someone else. So this reads only what the verification reads:
+/// the paths, the key levels of `opened` folders and `history`. Two different copies
+/// of a state under the same `manifestHash` are refused because only one of them was
+/// verified.
 fn verified_states<'p>(
     opened: &'p [Value],
     closed: &'p [Value],

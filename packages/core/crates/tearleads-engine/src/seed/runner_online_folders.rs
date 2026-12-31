@@ -425,7 +425,7 @@ where
             &effective_ctx,
             &mut input.known_keks,
         )?;
-        return Ok(Some((folder_id, proj.as_value().clone())));
+        return Ok(Some((folder_id, proj.into_value())));
     }
     let parent_proj = input
         .container_projections
