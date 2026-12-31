@@ -10,6 +10,7 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_attribution::list_document_verified_attribution;
 use tearleads_client::repos::transparency_pins::get_transparency_log_pin;
 use tearleads_core::encode_lower_hex;
+#[cfg(feature = "dev-services")]
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::container::access::{AccessEvent, access_event_hash};
 use tearleads_core::keying::device::state::UserDeviceState;
@@ -77,6 +78,7 @@ fn ctr_purge_leaf(object_id: &str, prev_hash: &str, event_hash: &str) -> Transpa
     })
 }
 
+#[cfg(feature = "dev-services")]
 fn decode_send_http_body(status: &Value) -> Value {
     let b64 = status["effects"]
         .as_array()

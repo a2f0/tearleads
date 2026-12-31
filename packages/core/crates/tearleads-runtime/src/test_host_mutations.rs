@@ -6,24 +6,7 @@ use tearleads_proto::v1::ErrorResponse;
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host_proto::call_proto_result;
-
-const CTR_SVC: &str = "tearleads.engine.v1.EngineContainerService";
-const DOC_SVC: &str = "tearleads.engine.v1.EngineDocumentService";
-
-fn call_rpc<Req, Resp>(
-    host: &dyn EngineHostCallbacks,
-    state: &mut WasmEngineState,
-    svc: &str,
-    rpc: &str,
-    req: &Req,
-) -> Result<Resp, ErrorResponse>
-where
-    Req: tearleads_proto::Message,
-    Resp: tearleads_proto::Message + Default,
-{
-    call_proto_result(host, state, &format!("{svc}/{rpc}"), req)
-}
+use crate::test_host_sync::{CTR_SVC, DOC_SVC, rpc_res};
 
 #[derive(Clone, Debug)]
 pub(crate) enum PurgeRpc {
@@ -119,7 +102,7 @@ macro_rules! ctr_opt_rpc {
             let mut req = <$req>::default();
             id.clone_into(&mut req.$id_field);
             req.$opt_field = opt.map(str::to_owned);
-            call_rpc(host, state, CTR_SVC, $rpc, &req)
+            rpc_res(host, state, CTR_SVC, $rpc, &req)
         }
     };
 }
@@ -162,7 +145,7 @@ pub(crate) fn purge_document_proto(
     req.document_id = document_id.map(str::to_owned);
     req.expected_container_id = expected_container_id.map(str::to_owned);
     req.expected_trash_id = expected_trash_id.map(str::to_owned);
-    call_rpc(host, state, DOC_SVC, "PurgeDocument", &req)
+    rpc_res(host, state, DOC_SVC, "PurgeDocument", &req)
 }
 
 macro_rules! expect_outcome {
