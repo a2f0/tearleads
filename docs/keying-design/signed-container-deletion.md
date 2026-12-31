@@ -208,7 +208,9 @@ signature shows that an admin wanted the folder gone, not that it was empty.
 
 What a peer does with a tombstone is unchanged: it hides the folder, deletes no
 local work, and shows the folder again after a verified read. A proof adds
-nothing there.
+nothing there. Because a missing proof cannot be forged retroactively, every
+deleted folder carrying a group grant must have a signed `container.delete`
+event or group key changes stop on it.
 
 The proof fits within the engine's size limit in CI. Its path has the form of a
 folder projection, so the engine verifies it with the same path verification

@@ -42,7 +42,7 @@
   <text x="26" y="146" class="meta">POST /auth/register</text>
   <text x="26" y="163" class="meta">commits v1 genesis</text>
   <text x="26" y="180" class="meta">atomically; empty chain</text>
-  <text x="26" y="197" class="meta">fails closed on sign-in</text>
+  <text x="26" y="197" class="meta">refuses enrollment</text>
 
   <rect x="192" y="102" width="160" height="104" rx="4" class="box"/>
   <text x="202" y="126" class="name">Enrolled sign-in</text>
