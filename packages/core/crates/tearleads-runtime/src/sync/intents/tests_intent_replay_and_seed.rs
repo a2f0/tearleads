@@ -37,14 +37,14 @@ fn sync_refresh_root_lane_confirms_root_listing_generation() {
     assert_eq!(initial["rootListingConfirmedGeneration"], 0);
     assert!(initial["rootListingConfirmedAt"].is_null());
 
-    let started = call_ok(
+    let started = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": true }),
+        &crate::test_host::sync_refresh_root_req(true, None),
     );
-    assert_eq!(started["rootRefreshInProgress"], true);
-    let (req_id, method, url, req_body) = find_http_effect(&started).expect("root crawl HTTP");
+    assert!(started.root_refresh_in_progress);
+    let (req_id, method, url, req_body) =
+        crate::test_host::find_proto_http(&started).expect("root crawl HTTP");
     assert_eq!(method, "POST");
     assert!(
         url.contains("/containers/parent-lanes/query"),

@@ -17,10 +17,8 @@ use crate::{
         cmd_remote_auth_workflow, cmd_remote_container_mutation, cmd_remote_org_workflow,
     },
     sync::commands_sync::{
-        cmd_sync_http_error, cmd_sync_http_response, cmd_sync_init, cmd_sync_logout,
-        cmd_sync_refresh_root_lane, cmd_sync_request_crawl, cmd_sync_request_document,
-        cmd_sync_set_online, cmd_sync_set_session, cmd_sync_status, cmd_sync_step,
-        cmd_sync_ws_frame, cmd_sync_ws_open,
+        cmd_sync_http_error, cmd_sync_http_response, cmd_sync_request_crawl,
+        cmd_sync_request_document, cmd_sync_set_online, cmd_sync_status, cmd_sync_step,
     },
     sync::commands_sync_creds::cmd_sync_install_credentials,
 };
@@ -29,11 +27,7 @@ use crate::{
 fn is_sync_delta_method(method: &str) -> bool {
     matches!(
         method,
-        "syncStep"
-            | "syncDeliverHttpResponse"
-            | "syncDeliverHttpError"
-            | "syncOnWsOpen"
-            | "syncOnWsFrame"
+        "syncStep" | "syncDeliverHttpResponse" | "syncDeliverHttpError"
     )
 }
 
@@ -83,11 +77,8 @@ fn dispatch_method<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     match method {
         "saveDocument" => cmd_save_document(host, state, params),
-        "syncInit" => cmd_sync_init(state, params),
-        "syncSetSession" => cmd_sync_set_session(host, state, params),
         "syncInstallCredentials" => cmd_sync_install_credentials(host, state, params),
         "syncRequestCrawl" => cmd_sync_request_crawl(host, state, params),
-        "syncRefreshRootLane" => cmd_sync_refresh_root_lane(host, state, params),
         "syncRequestDocumentSync" => cmd_sync_request_document(host, state, params),
         "remoteContainerMutation" => cmd_remote_container_mutation(host, state, params),
         "remoteAuthWorkflow" => cmd_remote_auth_workflow(host, state, params),
@@ -95,9 +86,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
-        "syncOnWsOpen" => cmd_sync_ws_open(host, state),
-        "syncOnWsFrame" => cmd_sync_ws_frame(host, state, params),
-        "syncLogout" => cmd_sync_logout(host, state, params),
         "syncSetOnline" => cmd_sync_set_online(host, state, params),
         "syncStatus" => cmd_sync_status(state),
         other => Err((
@@ -140,9 +128,7 @@ fn reconcile_editing_sessions<H: EngineHostCallbacks>(
             .get("localId")
             .and_then(Value::as_str)
             .is_some_and(|local_id| state.editing_sessions.close_session(local_id)),
-        "syncStep" | "syncDeliverHttpResponse" | "syncOnWsFrame"
-            if !state.editing_sessions.is_empty() =>
-        {
+        "syncStep" | "syncDeliverHttpResponse" if !state.editing_sessions.is_empty() => {
             let before_count = state.editing_sessions.len();
             let mut storage = HostStoragePort::new(host);
             let failures = state.editing_sessions.sync_refresh_all(&mut storage);

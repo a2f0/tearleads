@@ -21,7 +21,10 @@ use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_unanswered_rotation::{Install, pending};
 use crate::remote::remote_tape::RemoteWorkflowOpState;
 use crate::sync::sync_effects::PendingHttpOp;
-use crate::sync::tests_live_sync_fixtures::{acknowledge_ws, send_known_containers_ack};
+use crate::test_host::{
+    acknowledge_ws_proto, find_send_http_effect, send_known_containers_ack_proto,
+    sync_on_ws_open_proto,
+};
 
 /// A keying refusal during inline personal-org rotation must be recorded under
 /// `principal.group.rotate` (matching standalone `flushPersonalOrgRotation` and
@@ -197,14 +200,6 @@ fn conflict_409_then_offline_during_retry_put_keeps_marker_and_reads_chain() {
     );
 }
 
-fn sent_http_id(status: &Value) -> Option<u64> {
-    status["effects"]
-        .as_array()?
-        .iter()
-        .find(|effect| effect["type"] == "sendHttp")
-        .and_then(|effect| effect["requestId"].as_u64())
-}
-
 fn laptop_at_epoch_two() -> (Install, String) {
     let (keys, mut server, mut laptop, phone_id) = two_devices();
     let device_id = laptop.row().device_id;
@@ -223,8 +218,10 @@ fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
         clear_pending_personal_org_rotation(&mut storage, ORIGIN, TEST_USER_ID, 2).unwrap();
     }
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let mem_req = pending(&acknowledge_ws(&laptop.host, &mut laptop.state)).expect("memberships");
-    let crawl_req = pending(&deliver_memberships(&mut laptop, mem_req.id)).expect("root crawl");
+    let acked = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
+    let mem_req = find_send_http_effect(&acked).expect("memberships");
+    let crawl_req =
+        pending(&deliver_memberships(&mut laptop, mem_req.request_id)).expect("root crawl");
     let fg_read_id = laptop.start_read_model_sync("org-other");
     let after_crawl = laptop.deliver_empty_root_crawl(crawl_req.id);
     assert_eq!(
@@ -242,10 +239,10 @@ fn quiet_personal_org_waiting_check_does_not_drain_foreground_read() {
     // Overdue path (`BusySlot::Drain`): advancing past `MAX_QUIET_WAIT_MS` while a
     // foreground read stays open MUST take a drain lease and run once the read ends.
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let mem_overdue =
-        pending(&acknowledge_ws(&laptop.host, &mut laptop.state)).expect("second memberships");
-    let crawl_overdue =
-        pending(&deliver_memberships(&mut laptop, mem_overdue.id)).expect("second root crawl");
+    let acked_overdue = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
+    let mem_overdue = find_send_http_effect(&acked_overdue).expect("second memberships");
+    let crawl_overdue = pending(&deliver_memberships(&mut laptop, mem_overdue.request_id))
+        .expect("second root crawl");
     let fg_overdue_id = laptop.start_read_model_sync("org-other");
     let _ = laptop.deliver_empty_root_crawl(crawl_overdue.id);
     laptop.host.advance_ms(MAX_QUIET_WAIT_MS);
@@ -286,9 +283,9 @@ fn marked_personal_org_pending_check_does_not_drain_foreground_read() {
         &json!({}),
     );
     let step = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
-    let open = call_ok(&laptop.host, &mut laptop.state, "syncOnWsOpen", &json!({}));
-    let crawl_id = open["pendingHttpRequestId"]
-        .as_u64()
+    let open = sync_on_ws_open_proto(&laptop.host, &mut laptop.state);
+    let crawl_id = open
+        .pending_http_request_id
         .or_else(|| step["pendingHttpRequestId"].as_u64())
         .expect("initial crawl before ws known_containers");
     let after_init_crawl = laptop.deliver_empty_root_crawl(crawl_id);
@@ -301,12 +298,14 @@ fn marked_personal_org_pending_check_does_not_drain_foreground_read() {
         .expect("known_containers WS frame")
         .to_owned();
     let fg_read_id = laptop.start_read_model_sync("org-other");
-    let acked = send_known_containers_ack(&laptop.host, &mut laptop.state, &ws_text);
-    assert_eq!(
-        acked["canStartForegroundConcurrent"], true,
-        "marked Pending->WaitingQuiet must not leave an orphaned drain lease: {acked}"
+    let acked = send_known_containers_ack_proto(&laptop.host, &mut laptop.state, &ws_text);
+    assert!(
+        acked.can_start_foreground_concurrent,
+        "marked Pending->WaitingQuiet must not leave an orphaned drain lease: {acked:?}"
     );
-    let mem_req_id = sent_http_id(&acked).expect("memberships refresh must not be blocked");
+    let mem_req_id = find_send_http_effect(&acked)
+        .expect("memberships refresh must not be blocked")
+        .request_id;
     let _ = laptop.deliver_transient_error(fg_read_id);
     let after_mem = deliver_memberships(&mut laptop, mem_req_id);
     let crawl_req = pending(&after_mem).expect("startup root crawl after memberships");

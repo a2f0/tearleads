@@ -31,11 +31,15 @@ impl Sync {
         if enrolled {
             enroll_signing_device(&sync.host, "dev-1");
         }
-        sync.call(
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
+        let _ = crate::test_host::sync_init_origin_proto(
+            &sync.host,
+            &mut sync.state,
+            "https://api.example",
+            None,
+            "u-1",
+            "dev-1",
         );
-        sync.set_session(OLD_TOKEN, session_extra);
+        let _ = sync.set_session(OLD_TOKEN, session_extra);
         sync
     }
 
@@ -43,12 +47,25 @@ impl Sync {
         call_ok(&self.host, &mut self.state, method, params)
     }
 
-    fn set_session(&mut self, token: &str, extra: &Value) -> Value {
-        let mut params = json!({ "userId": "u-1", "token": token, "issuedAtMs": 1 });
-        for (key, value) in extra.as_object().unwrap() {
-            params[key] = value.clone();
-        }
-        self.call("syncSetSession", &params)
+    fn set_session(
+        &mut self,
+        token: &str,
+        extra: &Value,
+    ) -> tearleads_proto::engine::v1::SyncStatus {
+        let ticket =
+            extra
+                .get("loginWsTicket")
+                .map(|obj| tearleads_proto::engine::v1::SyncLoginWsTicket {
+                    ticket: obj["ticket"].as_str().unwrap().to_owned(),
+                    issued_at_ms: obj["issuedAtMs"].as_u64().unwrap(),
+                });
+        let req = tearleads_proto::engine::v1::SyncSetSessionRequest {
+            user_id: "u-1".to_owned(),
+            token: token.to_owned(),
+            issued_at_ms: 1,
+            login_ws_ticket: ticket,
+        };
+        crate::test_host::sync_set_session_req_proto(&self.host, &mut self.state, &req)
     }
 
     fn deliver(&mut self, request_id: u64, status: u16, body: &Value) -> Value {
@@ -193,7 +210,7 @@ fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
     }] });
     sync.call("syncRequestCrawl", &json!({}));
     let first = sync.call("syncStep", &json!({}));
-    sync.call("syncOnWsOpen", &json!({}));
+    let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
     let declared = sync.deliver(first_http(&first).0, 200, &empty_root);
     let frame = effect(&declared, "sendWebSocket").expect("known_containers");
     let frame: Value = serde_json::from_str(frame["text"].as_str().unwrap()).unwrap();
@@ -202,9 +219,13 @@ fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
         "declarationId": frame["declarationId"],
         "containerIds": [],
     });
-    let memberships = sync.call("syncOnWsFrame", &json!({ "text": ack.to_string() }));
+    let memberships =
+        crate::test_host::sync_on_ws_frame_proto(&sync.host, &mut sync.state, &ack.to_string());
     let no_memberships = json!({ "memberships": [] });
-    let catch_up = sync.deliver(first_http(&memberships).0, 200, &no_memberships);
+    let mem_id = crate::test_host::find_send_http_effect(&memberships)
+        .expect("memberships request")
+        .request_id;
+    let catch_up = sync.deliver(mem_id, 200, &no_memberships);
     let (catch_up_id, _, crawl_url, _) = first_http(&catch_up);
     assert!(crawl_url.ends_with("/containers/parent-lanes/query"));
 
@@ -223,17 +244,19 @@ fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
 fn logout_during_a_renewal_reports_no_cancelled_workflow() {
     let mut sync = Sync::open(true, &json!({}));
     sync.refuse_first_request();
-    let logged_out = sync.call("syncLogout", &json!({ "revokeSession": false }));
-    assert!(logged_out["lastWorkflowResult"].is_null(), "{logged_out}");
+    let logged_out =
+        crate::test_host::sync_logout_with_revoke_proto(&sync.host, &mut sync.state, Some(false));
+    assert!(logged_out.last_workflow_result.is_none(), "{logged_out:?}");
 }
 
 #[test]
 fn logout_refused_for_an_expired_session_renews_nothing() {
     let mut sync = Sync::open(true, &json!({}));
-    let logout = sync.call("syncLogout", &json!({ "revokeSession": true }));
-    let (logout_id, _, url, _) = first_http(&logout);
-    assert!(url.ends_with("/auth/logout"), "{url}");
-    let done = sync.expire(logout_id);
+    let logout =
+        crate::test_host::sync_logout_with_revoke_proto(&sync.host, &mut sync.state, Some(true));
+    let req = crate::test_host::find_send_http_effect(&logout).expect("logout request");
+    assert!(req.url.ends_with("/auth/logout"), "{}", req.url);
+    let done = sync.expire(req.request_id);
     assert_eq!(done["sessionStanding"], "usable", "{done}");
 }
 
@@ -243,15 +266,16 @@ fn replaced_token_cannot_be_put_back_but_a_new_sign_in_can() {
     let challenge = sync.refuse_first_request();
     let done = sync.finish_renewal(&challenge);
     let workflow_id = done["renewedSessionWorkflowId"].clone();
+    let workflow_id_u64 = workflow_id.as_u64();
     let (ticket_id, _, _, _) = first_http(&done);
 
     let stale = sync.set_session(OLD_TOKEN, &json!({}));
-    assert_eq!(stale["renewedSessionWorkflowId"], workflow_id);
+    assert_eq!(stale.renewed_session_workflow_id, workflow_id_u64);
     let adopted = sync.set_session(NEW_TOKEN, &json!({}));
-    assert_eq!(adopted["renewedSessionWorkflowId"], workflow_id);
+    assert_eq!(adopted.renewed_session_workflow_id, workflow_id_u64);
 
     let other = sync.set_session("third-session-token-0123456789", &json!({}));
-    assert!(other["renewedSessionWorkflowId"].is_null());
+    assert_eq!(other.renewed_session_workflow_id, None);
     assert!(!sync.claim(&workflow_id, OLD_TOKEN).found);
 
     // A late refusal of the earlier session says nothing about this one.
@@ -273,7 +297,11 @@ fn replaced_token_stays_out_while_its_successor_is_renewed() {
 
     // A lagging tab puts back the token that was refused first.
     let lagging = sync.set_session(OLD_TOKEN, &json!({}));
-    assert_eq!(lagging["sessionStanding"], "renewing", "{lagging}");
+    assert_eq!(
+        lagging.session_standing(),
+        tearleads_proto::engine::v1::SessionStanding::Renewing,
+        "{lagging:?}"
+    );
 }
 
 #[test]
@@ -335,7 +363,10 @@ fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
         assert!(effect(&sync.call("syncStep", &json!({})), "sendHttp").is_none());
 
         let signed_in = sync.set_session(NEW_TOKEN, &json!({}));
-        assert_eq!(signed_in["sessionStanding"], "usable");
+        assert_eq!(
+            signed_in.session_standing(),
+            tearleads_proto::engine::v1::SessionStanding::Usable
+        );
         assert_eq!(
             bearer(&sync.call("syncStep", &json!({}))),
             format!("Bearer {NEW_TOKEN}")
@@ -415,7 +446,7 @@ fn server_closes_reconnect_instead_of_waiting_for_a_new_session() {
         );
         let step = sync.call("syncStep", &json!({}));
         assert!(effect(&step, "connectWebSocket").is_some(), "{step}");
-        sync.call("syncOnWsOpen", &json!({}));
+        let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
         let _ = crate::test_host::sync_on_ws_close_proto(&sync.host, &mut sync.state, Some(code));
         sync.host.advance_ms(1_000);
         let mut step = sync.call("syncStep", &json!({}));
@@ -438,9 +469,13 @@ fn server_closes_reconnect_instead_of_waiting_for_a_new_session() {
 fn first_sign_in_keeps_the_trusted_device_for_the_engine_that_follows() {
     let mut sync = Sync::open(true, &json!({}));
     let init = |sync: &mut Sync, user_id: &str| {
-        sync.call(
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": user_id, "deviceId": "dev-1" }),
+        let _ = crate::test_host::sync_init_origin_proto(
+            &sync.host,
+            &mut sync.state,
+            "https://api.example",
+            None,
+            user_id,
+            "dev-1",
         );
     };
     init(&mut sync, "pre-auth-user");

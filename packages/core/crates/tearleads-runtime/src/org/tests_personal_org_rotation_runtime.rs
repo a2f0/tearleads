@@ -20,9 +20,9 @@ use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::org::personal_org_rotation_retry::PersonalOrgRotationEvent;
 use crate::org::tests_remote_unanswered_rotation::{Install, Request, pending};
 use crate::session_state::WasmEngineState;
-use crate::sync::tests_live_sync_fixtures::acknowledge_ws;
 use crate::test_host::{
-    last_remote_workflow_result, parse_workflow_data_json, sync_on_timer_proto,
+    acknowledge_ws_proto, find_send_http_effect, last_remote_workflow_result,
+    parse_workflow_data_json, sync_on_timer_proto,
 };
 
 pub(super) const ORIGIN: &str = "https://api.tearleads.test";
@@ -380,12 +380,12 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
 
     // Fresh runtime at epoch 1 with no marker sends nothing and schedules no rotation timer.
     let mut state = reopen_with_org(&host, &device_id);
-    let acked = acknowledge_ws(&host, &mut state);
+    let acked = acknowledge_ws_proto(&host, &mut state);
     assert!(
-        pending(&acked).is_none_or(|req| {
+        find_send_http_effect(&acked).is_none_or(|req| {
             !req.url.contains("/auth/device-states/") && !req.url.contains("/principals/")
         }),
-        "{acked}"
+        "{acked:?}"
     );
     assert_eq!(due_at_ms(&state), None);
 
@@ -410,8 +410,9 @@ fn fresh_runtime_skips_at_epoch_one_and_triggers_when_marker_exists() {
         }),
         "pre-sync should not hijack slot before realtime acknowledgement: {pre_ack}"
     );
-    let acked2 = acknowledge_ws(&host, &mut state);
-    let req = pending(&acked2).expect("expected automatic background follow-up for marker");
+    let acked2 = acknowledge_ws_proto(&host, &mut state);
+    let req =
+        find_send_http_effect(&acked2).expect("expected automatic background follow-up for marker");
     assert!(req.url.contains("/auth/device-states/"), "{}", req.url);
 }
 
@@ -433,8 +434,9 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
     // Reopen at epoch 2 with no marker: ack triggers background memberships refresh,
     // so the routine stale-key check must wait for quiet (capped at MAX_QUIET_WAIT_MS).
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let acked = acknowledge_ws(&laptop.host, &mut laptop.state);
-    let bg_req = pending(&acked).expect("expected background memberships request on ack");
+    let acked = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
+    let bg_req =
+        find_send_http_effect(&acked).expect("expected background memberships request on ack");
     assert!(
         bg_req.url.contains("/organization-memberships"),
         "quiet check must not preempt startup background pass: {}",
@@ -446,7 +448,7 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
     );
 
     // Answering memberships moves to the queued root crawl (still busy -> still waiting).
-    let still_busy = deliver_memberships(&mut laptop, bg_req.id);
+    let still_busy = deliver_memberships(&mut laptop, bg_req.request_id);
     let crawl_req = pending(&still_busy).expect("expected startup root crawl");
     assert!(
         crawl_req.url.contains("/containers/parent-lanes/query"),
@@ -471,11 +473,11 @@ fn newer_epoch_without_marker_waits_for_quiet_caps_at_ten_seconds_and_skips_rech
 
     // Advancing MAX_QUIET_WAIT_MS (10s) while busy preempts the next queued crawl.
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let bg_req2 =
-        pending(&acknowledge_ws(&laptop.host, &mut laptop.state)).expect("second memberships");
+    let acked2 = acknowledge_ws_proto(&laptop.host, &mut laptop.state);
+    let bg_req2 = find_send_http_effect(&acked2).expect("second memberships");
     laptop.host.advance_ms(MAX_QUIET_WAIT_MS);
-    let cap_req =
-        pending(&deliver_memberships(&mut laptop, bg_req2.id)).expect("10s-cap stale-key check");
+    let cap_req = pending(&deliver_memberships(&mut laptop, bg_req2.request_id))
+        .expect("10s-cap stale-key check");
     assert!(
         cap_req.url.contains("/auth/device-states/"),
         "10s cap should run before queued crawl: {}",

@@ -27,8 +27,10 @@ use crate::sync::intents::tests_intent_replay_extra::{
     empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
-use crate::test_host::NativeCallbackHost;
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
+use crate::test_host::{
+    NativeCallbackHost, find_proto_http, sync_refresh_root_lane_proto, sync_refresh_root_req,
+};
 
 pub(crate) const NOW: &str = "2026-12-19T00:00:00.000Z";
 pub(crate) const FOLDER_ID: &str = "40000000-0000-4000-8000-0000000000f1";
@@ -74,13 +76,15 @@ pub(crate) fn read_listing() -> (NativeCallbackHost, WasmEngineState, Value) {
 
 fn refresh_listing(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
     let asked = ask_for_listing(host, state);
-    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let (request, _, _, _) = find_proto_http(&asked).unwrap();
     deliver_http_json(host, state, request, 200, &listed_contacts())
 }
 
-pub(crate) fn ask_for_listing(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    let root = json!({ "confirmRootChildListing": true, "organizationId": ORG_ID });
-    call_ok(host, state, "syncRefreshRootLane", &root)
+pub(crate) fn ask_for_listing(
+    host: &NativeCallbackHost,
+    state: &mut WasmEngineState,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    sync_refresh_root_lane_proto(host, state, &sync_refresh_root_req(true, Some(ORG_ID)))
 }
 
 /// Starts the request for the folder's name as the listing gave it, and expects
@@ -294,7 +298,7 @@ fn roles_that_cannot_be_read_leave_the_listing_unconfirmed() {
     let asked = ask_for_listing(&host, &mut state);
     seed_unreadable_claim(&host, &mut state);
 
-    let (request, _, _, _) = find_http_effect(&asked).unwrap();
+    let (request, _, _, _) = find_proto_http(&asked).unwrap();
     let status = deliver_http_json(&host, &mut state, request, 200, &listed_contacts());
 
     assert_eq!(status["rootListingConfirmed"], false);

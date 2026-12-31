@@ -82,16 +82,15 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
 
     // 1. Known root + root lane batch together into one request when already in SQLite,
     //    and a newly discovered root from `root` still waits for its follow-up child crawl.
-    let s1 = call_ok(
+    let s1 = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": true, "organizationId": ORG_ID }),
+        &crate::test_host::sync_refresh_root_req(true, Some(ORG_ID)),
     );
-    assert_eq!(s1["rootRefreshInProgress"], true);
-    let (req1, _, _, _) = find_http_effect(&s1).expect("batched root + known root child crawl");
+    assert!(s1.root_refresh_in_progress);
+    let (req1, _, _, body1) =
+        crate::test_host::find_proto_http(&s1).expect("batched root + known root child crawl");
     let new_root_id = "10000000-0000-4000-8000-000000000099";
-    let body1: Value = serde_json::from_str(&first_http_body_utf8(&s1)).unwrap();
     let lane_ids: Vec<&str> = body1["lanes"]
         .as_array()
         .unwrap()
@@ -163,23 +162,24 @@ fn root_refresh_waits_for_child_listing_clears_on_error_and_resets_on_logout() {
         );
     }
 
-    let s4 = call_ok(
+    let s4 = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": false }),
+        &crate::test_host::sync_refresh_root_req(false, None),
     );
-    assert_eq!(s4["rootRefreshInProgress"], true);
-    let (req3, _, _, _) = find_http_effect(&s4).expect("failing root lane");
+    assert!(s4.root_refresh_in_progress);
+    let req3 = crate::test_host::find_send_http_effect(&s4)
+        .expect("failing root lane")
+        .request_id;
     let s5 = deliver_http_json(&host, &mut state, req3, 500, &json!({ "error": "boom" }));
     assert_eq!(s5["rootRefreshInProgress"], false);
     assert_eq!(s5["rootListingConfirmedGeneration"], 1);
 
-    let logged_out = call_ok(&host, &mut state, "syncLogout", &json!({}));
-    assert_eq!(logged_out["rootListingConfirmed"], false);
-    assert_eq!(logged_out["rootListingConfirmedGeneration"], 0);
-    assert!(logged_out["rootListingConfirmedAt"].is_null());
-    assert_eq!(logged_out["rootRefreshInProgress"], false);
+    let logged_out = crate::test_host::sync_logout_proto(&host, &mut state);
+    assert!(!logged_out.root_listing_confirmed);
+    assert_eq!(logged_out.root_listing_confirmed_generation, 0);
+    assert_eq!(logged_out.root_listing_confirmed_at, None);
+    assert!(!logged_out.root_refresh_in_progress);
 }
 
 #[test]
@@ -187,15 +187,16 @@ fn fresh_device_root_refresh_discovers_root_and_crawls_child_listing() {
     let (host, mut state, _actor) = setup_authed_engine(false);
     let fresh_root = "20000000-0000-4000-8000-000000000077";
 
-    let s1 = call_ok(
+    let s1 = crate::test_host::sync_refresh_root_lane_proto(
         &host,
         &mut state,
-        "syncRefreshRootLane",
-        &json!({ "confirmRootChildListing": true, "organizationId": ORG_ID }),
+        &crate::test_host::sync_refresh_root_req(true, Some(ORG_ID)),
     );
-    assert_eq!(s1["rootRefreshInProgress"], true);
-    assert_eq!(s1["rootListingConfirmed"], false);
-    let (req1, _, _, _) = find_http_effect(&s1).expect("fresh-device root lane crawl");
+    assert!(s1.root_refresh_in_progress);
+    assert!(!s1.root_listing_confirmed);
+    let req1 = crate::test_host::find_send_http_effect(&s1)
+        .expect("fresh-device root lane crawl")
+        .request_id;
 
     let s2 = deliver_http_json(
         &host,
@@ -257,13 +258,12 @@ fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
         let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
         let stale_step = call_ok(&host, &mut state, "syncStep", &json!({}));
         let (stale_req, _, _, _) = find_http_effect(&stale_step).expect("epoch-0 root crawl");
-        let started = call_ok(
+        let started = crate::test_host::sync_refresh_root_lane_proto(
             &host,
             &mut state,
-            "syncRefreshRootLane",
-            &json!({ "confirmRootChildListing": confirm_child, "organizationId": ORG_ID }),
+            &crate::test_host::sync_refresh_root_req(confirm_child, Some(ORG_ID)),
         );
-        assert_eq!(started["rootRefreshInProgress"], true);
+        assert!(started.root_refresh_in_progress);
         let (code, body) = if stale_fails {
             (500, json!({ "error": "stale" }))
         } else {

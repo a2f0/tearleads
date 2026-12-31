@@ -34,13 +34,21 @@ impl Sync {
         };
         crate::test_host::migrate_schema_proto(&sync.host, &mut sync.state);
         enroll_signing_device(&sync.host, "dev-1");
-        sync.call(
-            "syncInit",
-            &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),
+        let _ = crate::test_host::sync_init_origin_proto(
+            &sync.host,
+            &mut sync.state,
+            "https://api.example",
+            None,
+            "u-1",
+            "dev-1",
         );
-        sync.call(
-            "syncSetSession",
-            &json!({ "userId": "u-1", "token": "session-token-0123456789", "issuedAtMs": 1 }),
+        let _ = crate::test_host::sync_set_session_proto(
+            &sync.host,
+            &mut sync.state,
+            "u-1",
+            "session-token-0123456789",
+            1,
+            None,
         );
         let (ticket, _, url, _) = first_http(&sync.call("syncStep", &json!({})));
         assert!(url.ends_with("/auth/ws-ticket"), "{url}");
@@ -138,9 +146,16 @@ fn background_sync_continues_beside_a_read() {
     let (mut sync, ticket) = Sync::with_background_request();
     let read = sync.start_read();
     let next = sync.deliver(ticket, 200, &Sync::ticket_answer());
-    sync.call("syncOnWsOpen", &json!({}));
-    let crawl = sync.call("syncRefreshRootLane", &json!({}));
-    assert!(sends_http(&next) || sends_http(&crawl), "{next} {crawl}");
+    let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
+    let crawl = crate::test_host::sync_refresh_root_lane_proto(
+        &sync.host,
+        &mut sync.state,
+        &crate::test_host::sync_refresh_root_req(false, None),
+    );
+    assert!(
+        sends_http(&next) || crate::test_host::find_send_http_effect(&crawl).is_some(),
+        "{next} {crawl:?}"
+    );
     let status = sync.call("syncStatus", &json!({}));
     let active = status["activeHttpRequestIds"].as_array().unwrap();
     assert_eq!(active.len(), 2);
@@ -252,22 +267,29 @@ fn going_offline_answers_every_waiting_caller() {
 
 #[test]
 fn both_ways_of_signing_out_overtake_other_work() {
-    for (method, params) in [
-        ("syncLogout", json!({ "revokeSession": true })),
-        ("remoteAuthWorkflow", json!({ "operation": "logout" })),
-    ] {
+    for is_sync_logout in [true, false] {
         let (mut sync, _) = Sync::with_background_request();
         let reads = [sync.start_read(), sync.start_read()];
-        let out = sync.call(method, &params);
-        let (logout, _, url, _) = first_http(&out);
-        assert!(url.ends_with("/auth/logout"), "{url}");
-        assert_eq!(
-            out["cancelledWorkflowResults"].as_array().unwrap().len(),
-            reads.len()
+        let out = if is_sync_logout {
+            crate::test_host::sync_logout_with_revoke_proto(&sync.host, &mut sync.state, Some(true))
+        } else {
+            let mut req = tearleads_proto::engine::v1::RemoteAuthWorkflowRequest::default();
+            req.operation = tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout as i32;
+            crate::test_host::remote_auth_proto(&sync.host, &mut sync.state, &req)
+        };
+        let logout_req = crate::test_host::find_send_http_effect(&out).expect("logout http");
+        assert!(
+            logout_req.url.ends_with("/auth/logout"),
+            "{}",
+            logout_req.url
         );
-        assert_eq!(out["activeHttpRequestIds"], json!([logout]));
-        let done = sync.deliver(logout, 200, &json!({}));
-        assert_eq!(done["lifecycle"], "logged_out", "{method}");
+        assert_eq!(out.cancelled_workflow_results.len(), reads.len());
+        assert_eq!(out.active_http_request_ids, vec![logout_req.request_id]);
+        let done = sync.deliver(logout_req.request_id, 200, &json!({}));
+        assert_eq!(
+            done["lifecycle"], "logged_out",
+            "is_sync_logout={is_sync_logout}"
+        );
         let late = sync.deliver(reads[0], 200, &json!({ "sessions": [] }));
         assert!(late["lastWorkflowResult"].is_null());
     }

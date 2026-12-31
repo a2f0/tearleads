@@ -92,6 +92,20 @@ impl LiveActor {
         }
     }
 
+    pub(crate) fn proto_author(&self) -> tearleads_proto::engine::v1::SyncAuthorCredentials {
+        let mut creds = tearleads_proto::engine::v1::SyncAuthorCredentials::default();
+        self.author
+            .organization_id
+            .clone_into(&mut creds.organization_id);
+        self.author
+            .signer_user_id
+            .clone_into(&mut creds.signer_user_id);
+        creds.signer_device_id = Some(self.author.signer_device_id.clone());
+        creds.signer_public_key = Some(self.author.signer_public_key.clone());
+        creds.signer_secret_key = Some(self.author.signer_secret_key.as_slice().to_vec());
+        creds
+    }
+
     pub(crate) fn credentials_json(&self, runtime_peer_seed: &str) -> Value {
         let mut user_sks = serde_json::Map::new();
         user_sks.insert(
@@ -463,66 +477,4 @@ pub(crate) fn install_credentials_with_foreign_signer(
     }]);
     let _ = call_ok(host, state, "syncInstallCredentials", &creds);
     know_founder(host, ORG_ID, &foreign.author.signer_user_id);
-}
-
-pub(crate) fn send_known_containers_ack(
-    host: &NativeCallbackHost,
-    state: &mut WasmEngineState,
-    send_text: &str,
-) -> Value {
-    let decl: Value = serde_json::from_str(send_text).unwrap();
-    let ack = json!({
-        "type": "known_containers_ack",
-        "declarationId": decl["declarationId"],
-        "containerIds": decl["containerIds"],
-    });
-    call_ok(
-        host,
-        state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(&ack).unwrap() }),
-    )
-}
-
-pub(crate) fn acknowledge_ws(host: &NativeCallbackHost, state: &mut WasmEngineState) -> Value {
-    let find_ws = |v: &Value| {
-        v["effects"].as_array().unwrap().iter().find_map(|e| {
-            (e["type"] == "sendWebSocket")
-                .then(|| e["text"].as_str().map(str::to_owned))
-                .flatten()
-        })
-    };
-    let _ = call_ok(host, state, "syncRequestCrawl", &json!({}));
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
-    let ticket_req = step["effects"].as_array().unwrap().iter().find_map(|e| {
-        let is_ticket = e["type"] == "sendHttp"
-            && e["url"]
-                .as_str()
-                .is_some_and(|u| u.contains("/auth/ws-ticket"));
-        is_ticket.then(|| e["requestId"].as_u64()).flatten()
-    });
-    if let Some(req_id) = ticket_req {
-        step = deliver_http_json(host, state, req_id, 200, &json!({ "ticket": "ws-t1" }));
-    }
-    let open = call_ok(host, state, "syncOnWsOpen", &json!({}));
-    let send_text = if let Some(t) = find_ws(&open) {
-        t
-    } else {
-        let crawl_id = open["pendingHttpRequestId"]
-            .as_u64()
-            .or_else(|| step["pendingHttpRequestId"].as_u64())
-            .unwrap_or_else(|| panic!("no crawl http: open={open} step={step}"));
-        let done = deliver_http_json(
-            host,
-            state,
-            crawl_id,
-            200,
-            &json!({ "results": [{
-                "laneId": "root",
-                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
-            }] }),
-        );
-        find_ws(&done).unwrap_or_else(|| panic!("no sendWebSocket: done={done} open={open}"))
-    };
-    send_known_containers_ack(host, state, &send_text)
 }

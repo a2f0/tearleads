@@ -8,7 +8,7 @@ use tearleads_proto::v1::ErrorResponse;
 
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host_sync::{CTR_SVC, DOC_SVC, rpc_res};
+use crate::test_host_sync::{CTR_SVC, DOC_SVC, SYNC_SVC, rpc_res, status_rpc};
 
 const SYS_SVC: &str = "tearleads.engine.v1.EngineSystemService";
 const SESS_SVC: &str = "tearleads.engine.v1.EngineDocumentSessionService";
@@ -498,4 +498,80 @@ pub(crate) fn upsert_synced_container_proto(
 ) {
     let req = upsert_synced_ctr_req(id, org_id, parent_id, display_name, server_created_at);
     crate::test_host_proto::upsert_container_req_proto(host, state, &req);
+}
+
+macro_rules! sync_status_rpc {
+    ($fn_name:ident, $rpc:literal, $req:ty, $resp:ty) => {
+        pub(crate) fn $fn_name(
+            host: &dyn EngineHostCallbacks,
+            state: &mut WasmEngineState,
+            req: &$req,
+        ) -> pb::SyncStatus {
+            status_rpc(host, state, SYNC_SVC, $rpc, req, |r: $resp| r.status)
+        }
+    };
+}
+
+sync_status_rpc!(
+    sync_set_session_req_proto,
+    "SyncSetSession",
+    pb::SyncSetSessionRequest,
+    pb::SyncSetSessionResponse
+);
+sync_status_rpc!(
+    sync_refresh_root_lane_proto,
+    "SyncRefreshRootLane",
+    pb::SyncRefreshRootLaneRequest,
+    pb::SyncRefreshRootLaneResponse
+);
+
+pub(crate) fn sync_refresh_root_req(
+    confirm_root_child_listing: bool,
+    organization_id: Option<&str>,
+) -> pb::SyncRefreshRootLaneRequest {
+    pb::SyncRefreshRootLaneRequest {
+        confirm_root_child_listing,
+        include_active_root_child_lane: false,
+        organization_id: organization_id.map(str::to_owned),
+        clear_principal_policy_caches: false,
+    }
+}
+
+pub(crate) fn sync_start_session_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    origin_user_dev: (&str, &str, &str),
+    token_ms_ticket: (&str, u64, Option<&str>),
+) -> pb::SyncStatus {
+    let (origin, user_id, device_id) = origin_user_dev;
+    let (token, issued_at_ms, ws_ticket) = token_ms_ticket;
+    let _ = crate::test_host_sync::sync_init_origin_proto(
+        host, state, origin, None, user_id, device_id,
+    );
+    crate::test_host_sync::sync_set_session_proto(
+        host,
+        state,
+        user_id,
+        token,
+        issued_at_ms,
+        ws_ticket,
+    )
+}
+
+pub(crate) fn find_proto_http(status: &pb::SyncStatus) -> Option<(u64, String, String, Value)> {
+    let req = crate::test_host_proto::find_send_http_effect(status)?;
+    let method = match req.method() {
+        pb::SyncHttpMethod::Get => "GET",
+        pb::SyncHttpMethod::Post => "POST",
+        pb::SyncHttpMethod::Put => "PUT",
+        pb::SyncHttpMethod::Patch => "PATCH",
+        pb::SyncHttpMethod::Delete => "DELETE",
+        pb::SyncHttpMethod::Unspecified => "",
+    };
+    Some((
+        req.request_id,
+        method.to_owned(),
+        req.url.clone(),
+        decode_send_http_body(req),
+    ))
 }

@@ -164,6 +164,24 @@ impl Server {
         }
     }
 
+    fn collect_proto_effects(
+        step: &tearleads_proto::engine::v1::SyncStatus,
+        queue: &mut std::collections::VecDeque<(u64, String, Value)>,
+        open_ws: &mut bool,
+    ) {
+        use tearleads_proto::engine::v1::host_effect::Effect;
+        for eff in &step.effects {
+            match &eff.effect {
+                Some(Effect::SendHttp(req)) => {
+                    let body = crate::test_host::decode_send_http_body(req);
+                    queue.push_back((req.request_id, req.url.clone(), body));
+                }
+                Some(Effect::ConnectWebSocket(_)) => *open_ws = true,
+                _ => {}
+            }
+        }
+    }
+
     fn serve(&mut self, host: &NativeCallbackHost, state: &mut WasmEngineState) {
         let step = call_ok(host, state, "syncStep", &json!({}));
         self.serve_from(host, state, &step);
@@ -181,8 +199,8 @@ impl Server {
         for _ in 0..80 {
             if open_ws {
                 open_ws = false;
-                let ws_step = call_ok(host, state, "syncOnWsOpen", &json!({}));
-                Self::collect_effects(&ws_step, &mut queue, &mut open_ws);
+                let ws_step = crate::test_host::sync_on_ws_open_proto(host, state);
+                Self::collect_proto_effects(&ws_step, &mut queue, &mut open_ws);
                 continue;
             }
             if queue.is_empty() {
@@ -450,27 +468,15 @@ fn restart_authed_engine(host: &NativeCallbackHost, server: &mut Server) -> Wasm
     let other = LiveActor::new(77, ORG_ID, "foreign-doc-user", "foreign-doc-dev");
     let mut state = WasmEngineState::new();
     crate::test_host::migrate_schema_proto(host, &mut state);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_start_session_proto(
         host,
         &mut state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.example",
-            "appKind": "documents",
-            "userId": USER_ID,
-            "deviceId": crate::sync::tests_live_sync::DEV_ID,
-        }),
-    );
-    let _ = call_ok(
-        host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": USER_ID,
-            "token": "bearer-live-1",
-            "issuedAtMs": host.now_ms(),
-            "loginWsTicket": { "ticket": "ws-live-1", "issuedAtMs": host.now_ms() },
-        }),
+        (
+            "https://api.example",
+            USER_ID,
+            crate::sync::tests_live_sync::DEV_ID,
+        ),
+        ("bearer-live-1", host.now_ms(), Some("ws-live-1")),
     );
     // Open WS and drain any credential-free startup effects before installing credentials.
     server.serve(host, &mut state);

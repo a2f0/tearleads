@@ -464,15 +464,13 @@ fn unhydrated_create_denied_for_2fa_wakes_on_session_install_and_retry() {
     };
     deny_2fa(&host, &mut state);
     // Installing a fresh (2FA-verified) session wakes two_factor_required intents to Pending.
-    let _ = call_ok(
+    let _ = crate::test_host::sync_set_session_proto(
         &host,
         &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": actor.author.signer_user_id,
-            "token": "tok-2fa",
-            "issuedAtMs": host.now_ms(),
-        }),
+        &actor.author.signer_user_id,
+        "tok-2fa",
+        host.now_ms(),
+        None,
     );
     assert_eq!(
         read_create(&host, &cid).sync_status,

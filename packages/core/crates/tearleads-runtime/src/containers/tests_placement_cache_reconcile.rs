@@ -162,22 +162,19 @@ fn assert_mid_flight_document_link_eviction_skips_reconcile(
     state: &mut WasmEngineState,
     pending_rid: u64,
 ) {
-    let ws_res = call_ok(
+    let ws_res = crate::test_host::sync_on_ws_frame_proto(
         host,
         state,
-        "syncOnWsFrame",
-        &json!({
-            "text": serde_json::to_string(&json!({
-                "type": "document_mutation_created",
-                "documentId": MOVE_DOC_ID,
-                "containerIds": [MOVE_F3],
-                "eventType": "document.link",
-            }))
-            .unwrap()
-        }),
+        &serde_json::to_string(&json!({
+            "type": "document_mutation_created",
+            "documentId": MOVE_DOC_ID,
+            "containerIds": [MOVE_F3],
+            "eventType": "document.link",
+        }))
+        .unwrap(),
     );
     let (_, _, ws_url, _) =
-        find_http_effect(&ws_res).expect("F3 reconcile crawl from document.link");
+        crate::test_host::find_proto_http(&ws_res).expect("F3 reconcile crawl from document.link");
     assert!(
         ws_url.contains("/containers/documents/query"),
         "url={ws_url}"
@@ -334,11 +331,10 @@ fn deliver_ws_during_move_403(
     expected_container: &str,
 ) -> (NativeCallbackHost, WasmEngineState, Value) {
     let (host, mut state, _, _, r2) = start_move_f1_to(MOVE_F2, MOVE_F2, meta_id);
-    let _ = call_ok(
+    let _ = crate::test_host::sync_on_ws_frame_proto(
         &host,
         &mut state,
-        "syncOnWsFrame",
-        &json!({ "text": serde_json::to_string(ws_event).unwrap() }),
+        &serde_json::to_string(ws_event).unwrap(),
     );
     let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
     assert_doc_placed_in(
@@ -413,11 +409,10 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
             Some("2026-06-01T00:05:00.000Z"),
         )
         .unwrap();
-        let ws_res = call_ok(
+        let ws_res = crate::test_host::sync_on_ws_frame_proto(
             &host,
             &mut state,
-            "syncOnWsFrame",
-            &json!({ "text": serde_json::to_string(&ws_event).unwrap() }),
+            &serde_json::to_string(&ws_event).unwrap(),
         );
         let park_res = deliver_http_json(&host, &mut state, r2, 403, &json!({ "error": "denied" }));
         assert_doc_placed_in(&host, MOVE_DOC_ID, MOVE_F2, LocalIntentSyncStatus::Denied);
@@ -436,13 +431,14 @@ fn own_doc_eviction_mid_replay_resets_watermark_and_recovers_placement() {
 
         // A listing from before the 403 ends with a newer watermark; the recovery crawl
         // must still start from none.
-        let mut cur = if let Some((ws_rid, _, _, ws_body)) = find_http_effect(&ws_res) {
-            let newer = json!({ "updatedAt": "2026-06-01T00:06:00.000Z", "id": "zzzz-newer" });
-            let resp = empty_lane_batch_response(&ws_body, &newer);
-            deliver_http_json(&host, &mut state, ws_rid, 200, &resp)
-        } else {
-            park_res
-        };
+        let mut cur =
+            if let Some((ws_rid, _, _, ws_body)) = crate::test_host::find_proto_http(&ws_res) {
+                let newer = json!({ "updatedAt": "2026-06-01T00:06:00.000Z", "id": "zzzz-newer" });
+                let resp = empty_lane_batch_response(&ws_body, &newer);
+                deliver_http_json(&host, &mut state, ws_rid, 200, &resp)
+            } else {
+                park_res
+            };
         let (reval_rid, req_json) = loop {
             let (rid, _, url, body) = find_http_effect(&cur).expect("recovery http");
             if url.contains("/containers/documents/query") {

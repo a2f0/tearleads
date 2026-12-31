@@ -182,28 +182,22 @@ pub(crate) fn start_sync(
     device_id: &str,
     authenticated: bool,
 ) {
-    let _ = call_ok(
+    let _ = crate::test_host::sync_init_origin_proto(
         host,
         state,
-        "syncInit",
-        &json!({
-            "apiOrigin": "https://api.tearleads.test",
-            "userId": user_id,
-            "deviceId": device_id,
-            "runtimePeerSeed": "peer-seed-pair"
-        }),
+        "https://api.tearleads.test",
+        None,
+        user_id,
+        device_id,
     );
     if authenticated {
-        let _ = call_ok(
+        let _ = crate::test_host::sync_set_session_proto(
             host,
             state,
-            "syncSetSession",
-            &json!({
-                "userId": user_id,
-                "token": "tok-initial",
-                "issuedAtMs": 1_775_044_800_000_u64,
-                "loginWsTicket": { "ticket": "ws-init", "issuedAtMs": 1_775_044_800_000_u64 }
-            }),
+            user_id,
+            "tok-initial",
+            1_775_044_800_000_u64,
+            Some("ws-init"),
         );
     }
 }
