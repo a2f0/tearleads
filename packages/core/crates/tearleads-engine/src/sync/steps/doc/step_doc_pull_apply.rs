@@ -9,6 +9,7 @@ use crate::sync::documents::document_loro_isolation::max_pull_pages_for;
 use crate::sync::documents::document_sync_wire::{
     DocumentPullFrontier, parse_document_sync_response,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::proj::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::executor::projection_org_id;
 use crate::sync::runner::executor_doc::MAX_STATE_STALE_RETRIES;
@@ -17,6 +18,7 @@ use crate::sync::runner::executor_peer_warmup::{
     MAX_CLAIM_AUTHOR_WARMUPS_PER_PAGE, MAX_CLAIM_AUTHOR_WARMUPS_PER_PASS, PeerChainWarmupStep,
     warm_pinned_root_signers_from_storage,
 };
+use crate::sync::steps::doc::step_doc_parse::DekLogEpochsWire;
 use crate::sync::steps::doc::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use crate::sync::steps::doc::step_doc_pull_dek::{
     CommittedFrontierState, DekRecoveryNeed, DekRecoveryState, PullPageContext, PulledDocScope,
@@ -158,7 +160,7 @@ impl DrainPullPagesStep {
         let need = begin_dek_recovery(
             deps,
             &self.document_id,
-            &self.doc_projection,
+            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
             *page,
             verify_held,
         )?;
@@ -184,7 +186,7 @@ impl DrainPullPagesStep {
         let need = continue_dek_after_current_kek_logs(
             deps,
             &self.document_id,
-            &self.doc_projection,
+            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
             *state,
         )?;
         self.dispatch_dek_need(deps, need)
@@ -235,9 +237,9 @@ impl DrainPullPagesStep {
                 let (page, recovered_deks) = finalize_dek_log_recovery(
                     deps,
                     &self.document_id,
-                    &self.doc_projection,
+                    VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
                     *state,
-                    &log_epochs,
+                    DekLogEpochsWire::from_wire(&log_epochs),
                 )?;
                 self.apply_and_step(deps, page, &recovered_deks)
             }
@@ -300,7 +302,7 @@ impl DrainPullPagesStep {
             app_kind: &self.app_kind,
             local_id: &self.local_id,
             document_id: &self.document_id,
-            doc_projection: &self.doc_projection,
+            doc_head: VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
         };
         let next = if let Some(ref mut verify) = self.verify {
             verify_pulled_page_and_next_frontier(verify, deps, &doc, page, recovered_deks)?

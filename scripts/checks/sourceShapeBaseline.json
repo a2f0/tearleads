@@ -130,8 +130,6 @@
   "rustNonWireValueParams": {
     "packages/core/crates/tearleads-engine/src/admin/granted_folders.rs": 2,
     "packages/core/crates/tearleads-engine/src/admin/org_read_model_apply.rs": 2,
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_acks.rs": 1,
-    "packages/core/crates/tearleads-engine/src/admin/personal_org_rotation_staged.rs": 1,
     "packages/core/crates/tearleads-engine/src/admin/policy_journal_settlement.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths.rs": 18,
     "packages/core/crates/tearleads-engine/src/sync/crawl/cited_paths_floors.rs": 13,
@@ -147,9 +145,6 @@
     "packages/core/crates/tearleads-engine/src/sync/mutations/ack_verify.rs": 9,
     "packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/mutations/author.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekey_stages.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekey_stages_policy.rs": 12,
-    "packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekeys.rs": 11,
     "packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption_verify.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/mutations/delete_container.rs": 1,
@@ -197,15 +192,6 @@
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_principals.rs": 5,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_trust.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_damaged_name.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_finalize.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_pin.rs": 9,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_trust.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_pull_batch.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_pull_dek.rs": 6,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs": 5,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_refused.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_verify.rs": 1,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection.rs": 2,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": 15,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_codec.rs": 8,
@@ -513,12 +499,6 @@
     "packages/core/crates/tearleads-engine/src/sync/mutations/ancestor_repair.rs": {
       "rustTooManyArguments": 6
     },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekey_stages_submit.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/mutations/carried_rekeys.rs": {
-      "rustTooManyArguments": 3
-    },
     "packages/core/crates/tearleads-engine/src/sync/mutations/create_adoption.rs": {
       "rustTooManyArguments": 2
     },
@@ -623,15 +603,6 @@
     },
     "packages/core/crates/tearleads-engine/src/sync/runner/executor_workflows.rs": {
       "rustTooManyArguments": 8
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_key_pin.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_push.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc/step_doc_seed_reconcile.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_checkpoints.rs": {
       "rustTooManyArguments": 1
@@ -743,9 +714,6 @@
     },
     "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_groups.rs": {
       "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-runtime/src/org/groups/commands_remote_org_remat_staged.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-runtime/src/remote/commands_remote_dispatch.rs": {
       "rustTooManyArguments": 1

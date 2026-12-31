@@ -1,7 +1,6 @@
 //! Stale-heal DEK log settlement, projection refresh transitions, and final
 //! post-sync tail compaction for [`crate::sync::steps::doc::step_doc::DocumentSyncStepMachine`].
 
-use serde_json::Value;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::documents::{DocumentSyncFailure, set_document_sync_failure};
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
@@ -30,8 +29,8 @@ use crate::sync::steps::doc::step_doc::{
 };
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
 use crate::sync::steps::doc::step_doc_pull_dek::key_pin::{
-    audit_pinned_content_key_rewind, cached_projection_lags_pin, read_bundle_commitment,
-    record_content_key_rewind_incident,
+    RewindAuditTarget, audit_pinned_content_key_rewind, cached_projection_lags_pin,
+    read_bundle_commitment, record_content_key_rewind_incident,
 };
 use crate::sync::steps::doc::step_doc_purge::is_authoritative_doc_not_found;
 use crate::sync::steps::doc::step_doc_push::{
@@ -59,16 +58,18 @@ impl DocumentSyncStepMachine {
         let RewindAuditState::PendingLiveAudit { recorded } = self.budget.rewind_audit else {
             return Ok(());
         };
-        let proj = self.current_projection()?;
+        let head = self.current_head()?;
         let audited = audit_pinned_content_key_rewind(
             deps.storage,
-            deps.env.api_origin,
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            proj,
+            &RewindAuditTarget {
+                api_origin: deps.env.api_origin,
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                document_id: &self.document_id,
+                doc_head: head,
+                now_iso: deps.env.now_iso,
+            },
             recorded,
-            deps.env.now_iso,
         )?;
         self.budget.rewind_audit = RewindAuditState::Idle {
             recorded: audited.or(recorded),
@@ -84,7 +85,7 @@ impl DocumentSyncStepMachine {
         deps: &mut StepRuntimeDeps<'_, P>,
         has_queued_local: bool,
         from_prefetch: bool,
-        proj: &Value,
+        doc_head: VerifiedDocumentHeadRef<'_>,
     ) -> Result<bool, SyncError> {
         let check = CachedDocPlaceCheck {
             outgoing: self.outgoing,
@@ -97,10 +98,10 @@ impl DocumentSyncStepMachine {
             && check.cached_place_needs_refresh(
                 deps.exec,
                 deps.storage,
-                &parse_signed_projection_places(proj, None)?,
+                &parse_signed_projection_places(doc_head.as_projection(), None)?,
             )?;
         let pin_stale = !from_prefetch
-            && cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)?;
+            && cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, doc_head)?;
         if place_stale || pin_stale {
             if !from_prefetch {
                 deps.exec.remove_verified_doc_projection(&self.document_id);
@@ -163,16 +164,10 @@ impl DocumentSyncStepMachine {
                     &log_in.parsed_epochs,
                     &state.collected_keks,
                 )?;
-                let (req, meta) = build_stale_heal_push_request(
-                    deps,
-                    &self.app_kind,
-                    &self.local_id,
-                    &self.document_id,
-                    &proj,
-                    self.budget.rekey_passes,
-                    *state,
-                    &prior_entries,
-                )?;
+                let head = VerifiedDocumentHeadRef::from_verified(&proj);
+                let target = self.push_target(head);
+                let (req, meta) =
+                    build_stale_heal_push_request(deps, &target, *state, &prior_entries)?;
                 self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
                 Ok(Some(req))
             }
@@ -192,7 +187,8 @@ impl DocumentSyncStepMachine {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(refreshed)) => {
-                self.require_own_name(&refreshed)?;
+                let head = VerifiedDocumentHeadRef::from_verified(&refreshed);
+                self.require_own_name(head)?;
                 self.budget.rewind_audit.note_live_projection();
                 match kind {
                     ProjectionRefreshKind::StateStale => {
@@ -206,7 +202,7 @@ impl DocumentSyncStepMachine {
                                 deps.storage,
                                 deps.env.api_origin,
                                 &self.document_id,
-                                &refreshed,
+                                head,
                                 old_epoch,
                                 fresh_epoch,
                                 deps.env.now_iso,
@@ -282,12 +278,13 @@ impl DocumentSyncStepMachine {
         recorded_failure: Option<(&str, &str)>,
     ) -> Result<(), SyncError> {
         let proj = self.current_projection()?;
+        let head = VerifiedDocumentHeadRef::from_verified(proj);
         let _ = settle_document_by_verified_head(
             deps.storage,
             &self.app_kind,
             &self.local_id,
             &self.document_id,
-            VerifiedDocumentHeadRef::from_verified(proj),
+            head,
             deps.env.now_iso,
         )?;
         let new_rev = random_uuid_v4(deps.rng)?;
@@ -312,7 +309,7 @@ impl DocumentSyncStepMachine {
                 message,
                 deps.env.now_iso,
             )?;
-        } else if self.should_clear_sync_failure(deps, proj)? {
+        } else if self.should_clear_sync_failure(deps, head)? {
             let _ = set_document_sync_failure(
                 deps.storage,
                 &self.app_kind,
@@ -328,7 +325,7 @@ impl DocumentSyncStepMachine {
             &self.document_id,
             parse_doc_projection_head_epoch(proj),
         )?;
-        if cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, proj)? {
+        if cached_projection_lags_pin(deps.storage, &self.app_kind, &self.local_id, head)? {
             deps.exec.remove_verified_doc_projection(&self.document_id);
         } else {
             deps.exec

@@ -22,6 +22,7 @@ use super::export_policy::extract_policy_history_sources;
 use crate::sync::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::{
     SyncError, extract_doc_org_id, pull_frontier_expectations, read_bundle_epoch,
@@ -41,7 +42,12 @@ pub(super) fn init_export_work<P: StepPorts>(
     let pending_policy_sources = extract_policy_history_sources(&doc_projection, &organization_id)?;
     let (expected_ls, expected_th) = pull_frontier_expectations(&doc_projection)?;
     let current_epoch = read_bundle_epoch(&doc_projection)?;
-    let current = unwrap_current_projection_dek(deps, document_id, &doc_projection, true)?;
+    let current = unwrap_current_projection_dek(
+        deps,
+        document_id,
+        VerifiedDocumentHeadRef::from_verified(&doc_projection),
+        true,
+    )?;
     let current_commitment = current.commitment.to_owned();
     let dek = current.dek.ok_or_else(|| {
         SyncError::crypto("unable to unwrap current document DEK for .tlproof export")

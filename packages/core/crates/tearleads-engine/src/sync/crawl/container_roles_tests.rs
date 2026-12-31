@@ -251,7 +251,7 @@ fn a_folder_without_its_name_document_is_no_answer_to_a_name_query() {
             CONTAINER_METADATA_APP_KIND,
             "folder",
             "meta-wrong",
-            &answer,
+            crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&answer),
             NOW,
         )
     };

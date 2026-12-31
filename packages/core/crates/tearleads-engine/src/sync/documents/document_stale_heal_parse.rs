@@ -113,7 +113,7 @@ fn req_content_key_epoch(val: &Value) -> Result<u32, SyncError> {
         val,
         "contentKeyEpoch",
         "contentKeyBundle missing contentKeyEpoch",
-        "contentKeyEpoch out of u32 range",
+        "contentKeyEpoch exceeds u32",
     )
 }
 

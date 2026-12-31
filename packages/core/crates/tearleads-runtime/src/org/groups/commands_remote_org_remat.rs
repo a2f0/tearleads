@@ -6,19 +6,22 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::granted_folders::{
-    RenewAncestorPorts, VerifiedWriterProjection, renew_returned_ancestor, report_returned_folders,
+    RenewAncestorPorts, renew_returned_ancestor, report_returned_folders,
 };
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
-use tearleads_engine::sync::mutations::carried_rekey_stages_policy::should_stage_policy_mutations;
+use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
+    PlannedContainerMutation, should_stage_policy_mutations,
+};
 use tearleads_engine::sync::mutations::stale_levels::StaleLevels;
 use tearleads_engine::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
-    match_acknowledged_mutations_by_container_id, parse_descendant_rekeys_required,
-    persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
+    VerifiedWriterProjection, match_acknowledged_mutations_by_container_id,
+    parse_descendant_rekeys_required, persist_acknowledged_container_mutations_atomically,
+    recite_pinned_descendants_best_effort,
 };
 use tearleads_engine::sync::projections::deletion::ProvenDeletions;
 use zeroize::Zeroizing;
@@ -275,10 +278,7 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
     let ctx = inputs.as_ctx(ports.signers);
     let checkpoints = ctx.load_checkpoints(ports.storage)?;
     let mut state = RematBatchState {
-        projections_by_id: projections_by_id
-            .into_iter()
-            .map(|(k, v)| (k, v.into_value()))
-            .collect(),
+        projections_by_id,
         authored_paths: Vec::new(),
         rotated_container_ids: StringSet::new(),
         temp_keks,
@@ -294,8 +294,9 @@ pub(crate) fn plan_container_rewrite<H: EngineHostCallbacks>(
                 member,
                 grants,
             )?;
-            set_container_mutations(mutation, "memberPolicy", batch.requests)?;
-            batch.heads
+            let (heads, requests) = PlannedContainerMutation::split_into(batch.mutations);
+            set_container_mutations(mutation, "memberPolicy", requests)?;
+            heads
         }
         None => Vec::new(),
     };
@@ -334,7 +335,7 @@ pub(crate) fn submit_with_carried_retries<H: EngineHostCallbacks>(
     loop {
         let (_, carried_entries) = partition_group_batch_mutations(&rewrite.group_batch);
         let outcome = if can_carry
-            && should_stage_policy_mutations(&rewrite.group_batch.requests, &carried_entries)
+            && should_stage_policy_mutations(&rewrite.group_batch.mutations, &carried_entries)
         {
             submit_staged_group_commit(ports, inputs, rewrite, spec, mutation)?
         } else {
@@ -342,7 +343,7 @@ pub(crate) fn submit_with_carried_retries<H: EngineHostCallbacks>(
             set_container_mutations(
                 mutation,
                 "groupPolicy",
-                rewrite.group_batch.requests.clone(),
+                PlannedContainerMutation::requests_of(&rewrite.group_batch.mutations),
             )?;
             submit_group_commit(ports.storage, ports.client, ports.rng, spec, mutation)?
         };
@@ -374,10 +375,10 @@ pub(crate) fn persist_container_rewrite<H: EngineHostCallbacks>(
     response: &Value,
 ) -> Result<StringSet, SyncError> {
     let member_heads = &rewrite.member_heads;
-    let group_heads = &rewrite.group_batch.heads;
+    let group_heads = PlannedContainerMutation::heads_of(&rewrite.group_batch.mutations);
     let member_acks = verify_ack_slice(response, "/memberPolicy/containerMutations", member_heads)?;
-    let group_acks = verify_ack_slice(response, "/groupPolicy/containerMutations", group_heads)?;
-    let heads = member_heads.iter().chain(group_heads);
+    let group_acks = verify_ack_slice(response, "/groupPolicy/containerMutations", &group_heads)?;
+    let heads = member_heads.iter().chain(&group_heads);
     let pairs: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         heads.zip(member_acks.iter().chain(&group_acks)).collect();
     let mut evicted_container_ids = rewrite.renewed.clone();

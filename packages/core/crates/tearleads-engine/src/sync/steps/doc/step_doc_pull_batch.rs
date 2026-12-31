@@ -11,11 +11,10 @@ use crate::sync::documents::document_loro_isolation::{
     LoroWindowPolicy, scope_needs_isolated_pull,
 };
 use crate::sync::documents::document_sync_types::MAX_DOCUMENT_PULL_BATCH_ITEMS;
-use crate::sync::documents::document_sync_wire::{
-    DocumentPullFrontier, DocumentSyncResponseWire, parse_document_sync_response,
-};
+use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncResponseWire};
 use crate::sync::runner::executor_doc::MAX_STATE_STALE_RETRIES;
 use crate::sync::runner::executor_doc_purge::build_current_frontier;
+use crate::sync::steps::doc::step_doc_parse::decode_batch_pull_results;
 use crate::sync::steps::doc::step_doc_pull::{DrainPullPagesStep, PullPhase};
 use crate::sync::steps::doc::step_doc_pull_dek::PullPageContext;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
@@ -46,55 +45,6 @@ pub(super) fn build_batch_pull_body(
 }
 
 pub(super) type CachedExtraPull = (String, Option<String>, u32, DocumentSyncResponseWire);
-
-#[inline(never)]
-pub(super) fn decode_batch_pull_results(
-    resp: &Value,
-    primary_doc_id: &str,
-    primary_epoch: u32,
-    expected_extras: &StringMap<(Option<String>, u32)>,
-) -> Result<(PrimaryBatchOutcome, Vec<CachedExtraPull>), SyncError> {
-    let raw_results = resp
-        .get("results")
-        .and_then(Value::as_array)
-        .filter(|a| !a.is_empty() && a.len() <= MAX_DOCUMENT_PULL_BATCH_ITEMS)
-        .ok_or_else(|| SyncError::protocol("document pulls response missing results"))?;
-    let mut primary = PrimaryBatchOutcome::Deferred;
-    let mut extras = Vec::new();
-    for entry in raw_results {
-        let Some(doc_id) = entry
-            .get("documentId")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        if doc_id == primary_doc_id {
-            if let Some(sync_val) = entry.get("sync") {
-                primary = PrimaryBatchOutcome::Sync(Box::new(parse_document_sync_response(
-                    sync_val,
-                    primary_doc_id,
-                    primary_epoch,
-                )?));
-            } else if let Some(fail_val) = entry.get("failure") {
-                let status = fail_val.get("status").and_then(Value::as_u64);
-                let code = fail_val
-                    .get("body")
-                    .and_then(|b| b.get("code"))
-                    .and_then(Value::as_str);
-                if status == Some(409) && code == Some("document_sync_state_stale") {
-                    primary = PrimaryBatchOutcome::Stale;
-                }
-            }
-        } else if let Some((cursor, epoch)) = expected_extras.get(doc_id)
-            && let Some(sync_val) = entry.get("sync")
-            && let Ok(parsed) = parse_document_sync_response(sync_val, doc_id, *epoch)
-        {
-            extras.push((doc_id.to_owned(), cursor.clone(), *epoch, parsed));
-        }
-    }
-    Ok((primary, extras))
-}
 
 #[allow(clippy::type_complexity)]
 pub(super) fn build_batch_pull_http_request<P: StepPorts>(

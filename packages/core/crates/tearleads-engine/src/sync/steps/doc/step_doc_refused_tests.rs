@@ -174,7 +174,14 @@ fn a_folder_counts_whichever_list_the_server_puts_it_in() {
         let mut served = served.clone();
         served["authorizingContainerPaths"] = json!(opened);
         served["linkedContainerPublicPaths"] = json!(not_opened);
-        assert_eq!(may_write(&lane, &served).unwrap(), allowed);
+        assert_eq!(
+            may_write(
+                &lane,
+                crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&served)
+            )
+            .unwrap(),
+            allowed
+        );
     }
 }
 

@@ -280,6 +280,10 @@ pub(in crate::sync) struct VerifiedSignedProjectionRef<'a>(&'a Value);
 
 impl<'a> VerifiedSignedProjectionRef<'a> {
     /// Upgrades a pre-verification container projection using its verified [`Signatures`].
+    ///
+    /// Callers must pass the [`Signatures`] produced by verifying `projection` itself;
+    /// the witness prevents calling authority checks before signature verification runs,
+    /// without re-hashing `projection`.
     #[must_use]
     pub(in crate::sync) const fn from_container(
         projection: ContainerProjectionRef<'a>,
@@ -289,6 +293,8 @@ impl<'a> VerifiedSignedProjectionRef<'a> {
     }
 
     /// Upgrades a pre-verification document projection using its verified [`Signatures`].
+    ///
+    /// Callers must pass the [`Signatures`] produced by verifying `projection` itself.
     #[must_use]
     pub(in crate::sync) const fn from_document(
         projection: DocumentProjectionWire<'a>,
@@ -299,6 +305,8 @@ impl<'a> VerifiedSignedProjectionRef<'a> {
 
     /// Upgrades a served primary projection using the verified [`Signatures`] from
     /// its [`crate::sync::steps::policy::step_projection_codec::VerifiedServedBatch`].
+    ///
+    /// Callers must pass the [`Signatures`] verified for `projection` itself.
     #[must_use]
     pub(in crate::sync) const fn from_verified_served(
         projection: &'a Value,

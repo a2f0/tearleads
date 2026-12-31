@@ -366,7 +366,7 @@ fn superseded_discovery_shell_is_not_resurrected_by_pull_or_placeholder() {
             "documents",
             "doc-real",
             "doc-real",
-            &proj_json,
+            crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(&proj_json),
             NOW,
         )
         .unwrap()

@@ -61,9 +61,13 @@ fn dummy_head(cid: &str) -> ContainerMutationPlanHead {
 }
 
 fn build_257_plan_state() -> RekeyPlanState {
+    use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
+
     let mut state = RekeyPlanState::default();
-    state.heads.push(dummy_head("ctr-direct"));
-    state.requests.push(json!({ "id": "ctr-direct" }));
+    state.mutations.push(PlannedContainerMutation::new(
+        dummy_head("ctr-direct"),
+        json!({ "id": "ctr-direct" }),
+    ));
     state
         .authored_paths
         .push(VerifiedRotationProjection::from_test_value(
@@ -71,8 +75,10 @@ fn build_257_plan_state() -> RekeyPlanState {
         ));
     for i in 0..=MAX_ROTATION_CONTAINER_REKEYS {
         let cid = format!("ctr-carried-{i:03}");
-        state.heads.push(dummy_head(&cid));
-        state.requests.push(json!({ "id": cid }));
+        state.mutations.push(PlannedContainerMutation::new(
+            dummy_head(&cid),
+            json!({ "id": cid }),
+        ));
         state
             .authored_paths
             .push(VerifiedRotationProjection::from_test_value(json!({

@@ -328,7 +328,7 @@ impl DrainPullPagesStep {
                         let need = begin_dek_recovery(
                             deps,
                             &self.document_id,
-                            &self.doc_projection,
+                            VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
                             *page,
                             self.verify.as_deref().map(|v| &v.held),
                         )?;
@@ -393,7 +393,10 @@ impl DrainPullPagesStep {
             if stale_attempt > 0 {
                 verify.restart();
             }
-            let mut raw = build_raw_pull_frontier(&self.document_id, &self.doc_projection)?;
+            let mut raw = build_raw_pull_frontier(
+                &self.document_id,
+                VerifiedDocumentHeadRef::from_verified(&self.doc_projection),
+            )?;
             raw.pull_cursor.clone_from(&verify.page_cursor);
             (raw, None)
         } else {

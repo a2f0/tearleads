@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::hash::sha256_bytes;
@@ -38,6 +37,7 @@ use super::policy_snapshot::{
 };
 use crate::sync::crypto_kek_wrap::derive_principal_recipient_key_epoch_id;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
+use crate::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use crate::sync::mutations::{
     CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
     GroupPrincipalPolicyRef,
@@ -51,9 +51,18 @@ pub(super) struct RekeyPlanState {
     pub(super) projections_by_id: BTreeMap<String, VerifiedRotationProjection>,
     pub(super) authored_paths: Vec<VerifiedRotationProjection>,
     pub(super) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
-    pub(super) heads: Vec<ContainerMutationPlanHead>,
-    pub(super) requests: Vec<Value>,
+    pub(super) mutations: Vec<PlannedContainerMutation>,
     pub(super) carried_container_ids: StringSet,
+}
+
+impl RekeyPlanState {
+    pub(super) fn heads(&self) -> Vec<ContainerMutationPlanHead> {
+        PlannedContainerMutation::heads_of(&self.mutations)
+    }
+
+    pub(super) fn requests(&self) -> Vec<serde_json::Value> {
+        PlannedContainerMutation::requests_of(&self.mutations)
+    }
 }
 
 /// Inputs for loading organization group policies and unwrap keys for a rotation.
@@ -382,6 +391,7 @@ where
             &mut plan_state,
             effects,
         )?;
+        let committed_heads = plan_state.heads();
         persist_committed_acks(
             ports.storage,
             ports.client,
@@ -389,7 +399,7 @@ where
             &ctx,
             &CommittedAckContext {
                 organization_id: input.organization_id,
-                heads: &plan_state.heads,
+                heads: &committed_heads,
                 response: &response,
                 now_iso: input.now_iso,
             },

@@ -51,7 +51,13 @@ impl Name {
     /// Stores one page. `next` is where the page after it starts.
     fn read_page(&self, db: &mut NativeSqliteConnection, random: u8, next: Option<&str>) {
         let page = PullPageContext {
-            base_frontier: build_raw_pull_frontier(DOCUMENT, &self.projection).unwrap(),
+            base_frontier: build_raw_pull_frontier(
+                DOCUMENT,
+                crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(
+                    &self.projection,
+                ),
+            )
+            .unwrap(),
             sent_cursor: None,
             response: DocumentSyncResponseWire {
                 document_id: DOCUMENT.to_owned(),
@@ -96,7 +102,9 @@ impl Name {
             app_kind: CONTAINER_METADATA_APP_KIND,
             local_id: FOLDER,
             document_id: DOCUMENT,
-            doc_projection: &self.projection,
+            doc_head: crate::sync::held_placements::VerifiedDocumentHeadRef::from_verified(
+                &self.projection,
+            ),
         };
         let empty_warmed = tearleads_core::canonical::StringSet::new();
         let following = apply_pulled_page_and_next_frontier(

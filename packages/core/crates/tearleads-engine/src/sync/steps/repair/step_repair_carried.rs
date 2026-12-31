@@ -12,7 +12,8 @@ use crate::sync::mutations::ack_verify::parse_and_verify_container_rotation_ack;
 use crate::sync::mutations::ancestor_repair::is_rekey_inaccessible_error;
 use crate::sync::mutations::carried_rekey_stages::should_stage_carried_rekeys;
 use crate::sync::mutations::carried_rekeys::{
-    place_served_descendant, plan_served_descendant_rekeys, validate_descendant_ids,
+    ServedDescendantRekeyInput, VerifiedWriterProjection, check_served_descendant_placement,
+    plan_served_descendant_rekeys, validate_descendant_ids,
 };
 use crate::sync::mutations::projection_signers::Signatures;
 use crate::sync::mutations::wire_types::{
@@ -75,11 +76,13 @@ pub(in crate::sync) fn plan_carried_rekeys_local<P: StepPorts>(
                 deps.storage,
                 deps.crypto,
                 deps.rng,
-                primary_plan,
-                unique_ids,
-                served_by_id,
-                ctx,
-                known_keks,
+                &ServedDescendantRekeyInput {
+                    primary_plan,
+                    unique_ids,
+                    served_by_id,
+                    ctx,
+                    base_known_keks: known_keks,
+                },
             )
         })
 }
@@ -251,7 +254,7 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
     }
     let now_iso = deps.env.now_iso;
     let organization_id = &primary_plan.head.organization_id;
-    let above = std::slice::from_ref(&primary_plan.writer_projection);
+    let above = [VerifiedWriterProjection::from_rotation_plan(primary_plan)];
     let founders = Founders::known_to(deps.exec.author(), false);
     let base_signers = deps.exec.signers_for_org(Some(organization_id));
     let signers = held.signers_for_org(Some(organization_id), &base_signers);
@@ -260,7 +263,7 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
     let (stored_policy, stored) = run_sync_savepoint(deps.storage, "accept_signed", |tx| {
         let mut signatures = Vec::new();
         for (id, served) in served_by_id {
-            let _ = place_served_descendant(served, id, organization_id, above)?;
+            check_served_descendant_placement(served, id, organization_id, &above)?;
             let sigs = Signatures::of_container(served, &signers, &merged_groups)?;
             check_group_owners(tx, &staged, served)?;
             check_organization(tx, &founders, served)?;

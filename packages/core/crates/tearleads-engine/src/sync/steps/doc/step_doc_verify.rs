@@ -112,8 +112,9 @@ impl VerifyScratchState {
 
 pub(in crate::sync) fn build_raw_pull_frontier(
     document_id: &str,
-    doc_projection: &Value,
+    doc_head: VerifiedDocumentHeadRef<'_>,
 ) -> Result<DocumentPullFrontier, SyncError> {
+    let doc_projection = doc_head.as_projection();
     let (expected_ls, expected_th) = pull_frontier_expectations(doc_projection)?;
     Ok(DocumentPullFrontier {
         document_id: document_id.to_owned(),
@@ -212,9 +213,10 @@ pub(in crate::sync) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
     mut page: PullPageContext,
     recovered_deks: &RecoveredDocumentDeks,
 ) -> Result<Option<(DocumentPullFrontier, DocumentPullFrontier, u32)>, SyncError> {
-    let organization_id = extract_doc_org_id(doc.doc_projection)?;
+    let doc_projection = doc.doc_head.as_projection();
+    let organization_id = extract_doc_org_id(doc_projection)?;
     let _ = VouchedUsers::compared_for_document(
-        VerifiedDocumentHeadRef::from_verified(doc.doc_projection),
+        doc.doc_head,
         &organization_id,
         &page.held,
         deps.exec.group_policies(),
@@ -230,7 +232,7 @@ pub(in crate::sync) fn verify_pulled_page_and_next_frontier<P: StepPorts>(
         .updates
         .retain(|update| !state.judged_ids.contains(&update.id));
     let auths = build_document_write_authorizations_for_updates(
-        doc.doc_projection,
+        doc_projection,
         &page.response.content_key_bundles,
         &page.response.updates,
         deps.exec.group_policies(),
