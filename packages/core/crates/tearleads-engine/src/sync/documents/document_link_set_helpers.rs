@@ -30,8 +30,8 @@ use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_docume
 use crate::sync::documents::document_link_set_blobs::{
     BlobRewrapState, BlobRewrapTarget, find_retained_blob_target, wrap_missing_blob_targets,
 };
-use crate::sync::documents::document_stale_heal_support::{VerifiedDocWrapTarget, req_field};
-use crate::sync::folders::folder_key_currency::FolderPublicKey;
+use crate::sync::documents::document_link_set_load::VerifiedLinkSetDocument;
+use crate::sync::documents::document_stale_heal_support::VerifiedDocWrapTarget;
 use crate::sync::held_placements::{VerifiedDocumentHeadRef, decide_places_by_head};
 use crate::sync::mutations::wire_types::classify_parkable_move_error;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
@@ -42,56 +42,15 @@ use crate::sync::steps::policy::step_projection_checkpoints::document_manifest_i
 use crate::sync::steps::repair::step_recipient_refresh::MutationPorts;
 use crate::sync::transport::manifest_epoch::ManifestEpoch;
 
-pub(in crate::sync) fn target_wrap_from_container_projection(
-    container_projection: &Value,
-) -> Result<VerifiedDocWrapTarget, SyncError> {
-    let levels = |field: &str| {
-        container_projection
-            .get(field)
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-    };
-    let (path, keks) = (levels("path"), levels("containerKeks"));
-    let leaf_bundle = path
-        .last()
-        .ok_or_else(|| SyncError::protocol("container projection missing leaf bundle"))?;
-    let leaf_kek = keks
-        .last()
-        .ok_or_else(|| SyncError::protocol("container projection missing leaf containerKek"))?;
-    let state = leaf_bundle
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("container leaf bundle missing state"))?;
-    let id = req_field(state, "containerId", "container leaf state")?.to_owned();
-    let manifest_hash = req_field(leaf_bundle, "manifestHash", "container leaf bundle")?.to_owned();
-    let public_key = FolderPublicKey::of_path(path, keks)?;
-    let key_epoch_id = req_field(leaf_kek, "containerKeyEpochId", "container leaf kek")?.to_owned();
-    let key_epoch_u64 = leaf_kek
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .filter(|&e| e >= 1)
-        .ok_or_else(|| {
-            SyncError::protocol("container leaf kek missing positive containerKeyEpoch")
-        })?;
-    let key_epoch = u32::try_from(key_epoch_u64)
-        .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
-    Ok(VerifiedDocWrapTarget {
-        id,
-        manifest_hash,
-        key_epoch_id,
-        key_epoch,
-        public_key,
-    })
-}
-
-pub(in crate::sync) fn prepare_blob_rewraps<S, H, K, C, R>(
+pub(in crate::sync::documents) fn prepare_blob_rewraps<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     target: BlobRewrapTarget<'_>,
-    doc_proj: &Value,
+    doc_proj: &VerifiedLinkSetDocument,
     current_linked: &[String],
     next_targets: &[VerifiedDocWrapTarget],
     collected_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
     attachments: &mut LinkedAttachments,
-) -> Result<Vec<Value>, SyncError>
+) -> Result<Value, SyncError>
 where
     S: tearleads_client::ports::StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -166,34 +125,19 @@ where
             entry.1.extend(target_envelopes);
         }
     }
-    Ok(by_blob
-        .into_sorted_vec()
-        .into_iter()
-        .map(|(blob_id, (epoch, targets))| {
-            json!({
-                "blobId": blob_id,
-                "contentKeyEpoch": epoch,
-                "targets": targets,
+    Ok(Value::Array(
+        by_blob
+            .into_sorted_vec()
+            .into_iter()
+            .map(|(blob_id, (epoch, targets))| {
+                json!({
+                    "blobId": blob_id,
+                    "contentKeyEpoch": epoch,
+                    "targets": targets,
+                })
             })
-        })
-        .collect())
-}
-
-pub(in crate::sync) fn carry_existing_doc_target_envelope(
-    existing_bundle_targets: &[Value],
-    target: &VerifiedDocWrapTarget,
-) -> Option<Value> {
-    for cand in existing_bundle_targets {
-        if cand.get("containerId").and_then(Value::as_str) == Some(target.id.as_str())
-            && cand.get("containerKeyEpochId").and_then(Value::as_str)
-                == Some(target.key_epoch_id.as_str())
-            && cand.get("containerManifestHash").and_then(Value::as_str)
-                == Some(target.manifest_hash.as_str())
-        {
-            return Some(cand.clone());
-        }
-    }
-    None
+            .collect(),
+    ))
 }
 
 pub(in crate::sync) fn persist_link_set_local_ack<S: StoragePort + ?Sized>(

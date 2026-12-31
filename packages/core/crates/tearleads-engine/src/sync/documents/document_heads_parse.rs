@@ -136,6 +136,29 @@ pub(in crate::sync) fn verified_target_entries(
     Ok(targets)
 }
 
+pub(in crate::sync) fn req_positive_u32(
+    val: &Value,
+    key: &str,
+    missing_msg: &str,
+) -> Result<u32, SyncError> {
+    let raw = val
+        .get(key)
+        .and_then(Value::as_u64)
+        .filter(|&e| e >= 1)
+        .ok_or_else(|| SyncError::protocol(missing_msg))?;
+    u32::try_from(raw).map_err(|_| SyncError::protocol("epoch exceeds u32"))
+}
+
+pub(in crate::sync) fn parse_path_bundle_ref(bundle: &Value) -> Result<(&str, &str), SyncError> {
+    let cid = bundle
+        .get("state")
+        .and_then(|s| s.get("containerId"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::protocol("path bundle missing containerId"))?;
+    let mh = req_field(bundle, "manifestHash", "path bundle")?;
+    Ok((cid, mh))
+}
+
 pub(in crate::sync) fn collect_verified_container_heads(
     doc_projection: &Value,
 ) -> Result<VerifiedHeadMap, SyncError> {
@@ -183,17 +206,11 @@ pub(in crate::sync) fn collect_verified_container_heads(
     {
         for p in public_paths {
             let cid = req_field(p, "containerId", "linkedContainerPublicPaths entry")?;
-            let ep_u64 = p
-                .get("containerKeyEpoch")
-                .and_then(Value::as_u64)
-                .filter(|&e| e >= 1)
-                .ok_or_else(|| {
-                    SyncError::protocol(
-                        "linkedContainerPublicPaths missing positive containerKeyEpoch",
-                    )
-                })?;
-            let ep = u32::try_from(ep_u64)
-                .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
+            let ep = req_positive_u32(
+                p,
+                "containerKeyEpoch",
+                "linkedContainerPublicPaths missing positive containerKeyEpoch",
+            )?;
             let path = p
                 .get("path")
                 .and_then(Value::as_array)
@@ -257,12 +274,7 @@ pub(in crate::sync) fn build_authorizing_path_refs(
             .ok_or_else(|| SyncError::protocol("authorizing path missing path"))?;
         let mut refs = Vec::with_capacity(arr.len());
         for b in arr {
-            let cid = b
-                .get("state")
-                .and_then(|s| s.get("containerId"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| SyncError::protocol("auth path bundle missing containerId"))?;
-            let mh = req_field(b, "manifestHash", "auth path bundle")?;
+            let (cid, mh) = parse_path_bundle_ref(b)?;
             refs.push(crate::json_obj! { "containerId": cid, "manifestHash": mh });
         }
         all_refs.push(Value::Array(refs));

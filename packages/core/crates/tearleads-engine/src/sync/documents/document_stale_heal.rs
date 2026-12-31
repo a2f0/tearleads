@@ -52,7 +52,9 @@ pub(in crate::sync) fn is_content_key_bundle_stale_input(
 }
 
 /// Document projection that has passed [`ContainerMutationContext::accept_document`]
-/// inside this module so stale-heal helpers cannot receive unverified JSON.
+/// (either via [`Self::accept`] or via `fetch_single_document_projection` inside
+/// `repair_and_refresh_document_projection`), so stale-heal helpers cannot
+/// receive unverified JSON.
 #[repr(transparent)]
 struct VerifiedStaleHealProjection(Value);
 
@@ -293,6 +295,9 @@ pub(crate) fn push_queued_document_updates_with_heal<
                 ctx,
                 known_keks,
             )?;
+            // Invariant: `repair_and_refresh_document_projection` returns either
+            // the accepted input projection or a projection re-accepted via
+            // `fetch_single_document_projection`.
             doc_projection = VerifiedStaleHealProjection(refreshed);
         }
 
@@ -357,6 +362,8 @@ pub(crate) fn push_queued_document_updates_with_heal<
                 ctx,
                 known_keks,
             )?;
+            // Invariant: both `fetch_single_document_projection` and
+            // `repair_and_refresh_document_projection` pass `ctx.accept_document`.
             doc_projection = VerifiedStaleHealProjection(repaired);
             continue;
         }
