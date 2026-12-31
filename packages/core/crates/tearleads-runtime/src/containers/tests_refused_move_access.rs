@@ -26,7 +26,7 @@ use crate::remote::tests_remote_mutations_fixtures::{
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_for_container, call_ok, know_founder,
+    LiveActor, build_doc_projection_for_container, know_founder,
 };
 
 fn reader_for<'a>(actor: &'a LiveActor, level: &str) -> Reader<'a> {
@@ -63,21 +63,11 @@ fn install_managed_credentials(
     actor: &LiveActor,
     owner: &LiveActor,
 ) {
-    let mut creds = actor.credentials_json(RUNTIME_SEED);
-    let owner_creds = owner.credentials_json(RUNTIME_SEED);
-    creds["signerPublicKeys"] = json!([{
-        "userId": owner.author.signer_user_id,
-        "deviceId": owner.author.signer_device_id,
-        "keyFingerprint": owner.signer_fp,
-        "publicKeyBase64": tearleads_core::keying::base64::encode_canonical_base64(
-            &owner.author.signer_public_key
-        ),
-    }]);
-    creds["userTargets"]
-        .as_array_mut()
-        .unwrap()
-        .push(owner_creds["userTargets"][0].clone());
-    let _ = call_ok(host, state, "syncInstallCredentials", &creds);
+    let mut creds = actor.credentials_proto(RUNTIME_SEED);
+    let owner_creds = owner.credentials_proto(RUNTIME_SEED);
+    creds.signer_public_keys.push(owner.trusted_signer_proto());
+    creds.user_targets.extend(owner_creds.user_targets.clone());
+    let _ = crate::test_host::sync_install_credentials_proto(host, state, &creds);
     know_founder(host, ORG_ID, &owner.author.signer_user_id);
 }
 

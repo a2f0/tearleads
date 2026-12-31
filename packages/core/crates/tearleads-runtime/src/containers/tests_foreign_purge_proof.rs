@@ -199,12 +199,7 @@ fn sync_note(
     state: &mut WasmEngineState,
     answer: &dyn Fn(&str, &Value) -> (u16, Value),
 ) -> Vec<String> {
-    let _ = call_ok(
-        host,
-        state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": NOTE, "documentId": DOC_ID }),
-    );
+    crate::test_host::queue_doc_sync_proto(host, state, NOTE, DOC_ID);
     let mut step = call_ok(host, state, "syncStep", &json!({}));
     let mut asked = Vec::new();
     while let Some((id, _, url, body)) = find_http_effect(&step) {

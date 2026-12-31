@@ -378,9 +378,9 @@ fn a_new_session_asks_for_a_head_that_the_last_one_did_not_get() {
         if !has_credentials {
             assert!(device.state.sync.as_ref().unwrap().engine.is_tree_ready());
             assert_eq!(device.head_queries, [1]);
-            let credentials = device.user.credentials_json(live::RUNTIME_SEED);
-            let install = "syncInstallCredentials";
-            let _ = call_ok(&device.host, &mut device.state, install, &credentials);
+            let _ = device
+                .user
+                .install_creds(&device.host, &mut device.state, live::RUNTIME_SEED);
             device.serve();
         }
         assert_eq!(device.head_queries, [1, 1], "{has_credentials}");
@@ -441,8 +441,7 @@ fn opening_a_note_that_a_folder_hides_asks_for_its_head() {
             updated_at: SINCE.to_owned(),
         };
         save_tombstone_hold(&mut HostStoragePort::new(&host), &hold).unwrap();
-        let note = json!({ "localId": "loc-cov", "documentId": "doc-cov", "ifNeeded": true });
-        let _ = call_ok(&host, &mut state, "syncRequestDocumentSync", &note);
+        crate::test_host::queue_doc_sync_if_needed_proto(&host, &mut state, "loc-cov", "doc-cov");
         let lanes = format!("{:?}", state.sync.as_ref().unwrap().engine.scheduler());
         let asks = lanes.contains("DocumentSync { local_id: \"loc-cov\"");
         assert_eq!(asks, is_asked, "{lanes}");

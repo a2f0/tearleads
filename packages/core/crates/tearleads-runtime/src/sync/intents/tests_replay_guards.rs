@@ -74,8 +74,8 @@ fn recovering_attachments_runs_alone_and_gets_the_next_turn() {
     );
     assert_eq!(invalid["ok"], false);
     assert_ne!(invalid["code"], "sync_http_busy", "{invalid}");
-    let status = sync.call("syncStatus", &json!({}));
-    assert_eq!(status["canStartForegroundConcurrent"], true);
+    let status = crate::test_host::sync_status_proto(&sync.host, &mut sync.state);
+    assert!(status.can_start_foreground_concurrent);
 
     let refused = recover_attachment(&mut sync);
     assert_eq!(refused["code"], "sync_http_busy", "{refused}");

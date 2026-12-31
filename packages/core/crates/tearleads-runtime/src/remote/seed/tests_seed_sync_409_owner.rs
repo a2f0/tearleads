@@ -30,7 +30,7 @@ use crate::remote::seed::tests_seed_local::{
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{LiveActor, call_ok};
+use crate::sync::tests_live_sync_fixtures::LiveActor;
 use crate::test_host::NativeCallbackHost;
 
 use super::cases::pack_seed_assets_with_files;
@@ -89,12 +89,7 @@ impl OwnerTwoDeviceHarness {
     pub(super) fn new() -> Self {
         let (host_a, mut state_a, actor) = setup_authed_engine(true);
         let (host_b, mut state_b, _) = setup_authed_engine(true);
-        let _ = call_ok(
-            &host_b,
-            &mut state_b,
-            "syncInstallCredentials",
-            &actor.credentials_json(RUNTIME_SEED_B),
-        );
+        let _ = actor.install_creds(&host_b, &mut state_b, RUNTIME_SEED_B);
         install_blob_key(&host_a, &mut state_a, true);
         install_blob_key(&host_b, &mut state_b, true);
         upsert_root(&host_a, &mut state_a);
@@ -179,11 +174,11 @@ impl OwnerTwoDeviceHarness {
                 .contains(&self.owner_doc_id),
             "Device B must hit 409 on owner self-contact"
         );
-        let _ = call_ok(
+        crate::test_host::queue_doc_sync_proto(
             &self.host_a,
             &mut self.state_a,
-            "syncRequestDocumentSync",
-            &json!({ "localId": self.self_local, "documentId": self.owner_doc_id }),
+            &self.self_local,
+            &self.owner_doc_id,
         );
         pump_until_idle(&self.host_a, &mut self.state_a, &mut self.server);
         assert_eq!(

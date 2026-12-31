@@ -500,30 +500,65 @@ pub(crate) fn upsert_synced_container_proto(
     crate::test_host_proto::upsert_container_req_proto(host, state, &req);
 }
 
-macro_rules! sync_status_rpc {
-    ($fn_name:ident, $rpc:literal, $req:ty, $resp:ty) => {
-        pub(crate) fn $fn_name(
-            host: &dyn EngineHostCallbacks,
-            state: &mut WasmEngineState,
-            req: &$req,
-        ) -> pb::SyncStatus {
-            status_rpc(host, state, SYNC_SVC, $rpc, req, |r: $resp| r.status)
-        }
+macro_rules! sync_status_rpcs {
+    ($( $fn_name:ident $( / $res_name:ident )? => $rpc:literal : $req:ident -> $resp:ident ; )+) => {
+        $(
+            pub(crate) fn $fn_name(
+                host: &dyn EngineHostCallbacks,
+                state: &mut WasmEngineState,
+                req: &pb::$req,
+            ) -> pb::SyncStatus {
+                status_rpc(host, state, SYNC_SVC, $rpc, req, |r: pb::$resp| r.status)
+            }
+            $(
+                pub(crate) fn $res_name(
+                    host: &dyn EngineHostCallbacks,
+                    state: &mut WasmEngineState,
+                    req: &pb::$req,
+                ) -> Result<pb::$resp, ErrorResponse> {
+                    rpc_res(host, state, SYNC_SVC, $rpc, req)
+                }
+            )?
+        )+
     };
 }
 
-sync_status_rpc!(
-    sync_set_session_req_proto,
-    "SyncSetSession",
-    pb::SyncSetSessionRequest,
-    pb::SyncSetSessionResponse
-);
-sync_status_rpc!(
-    sync_refresh_root_lane_proto,
-    "SyncRefreshRootLane",
-    pb::SyncRefreshRootLaneRequest,
-    pb::SyncRefreshRootLaneResponse
-);
+sync_status_rpcs! {
+    sync_set_session_req_proto => "SyncSetSession": SyncSetSessionRequest -> SyncSetSessionResponse;
+    sync_refresh_root_lane_proto => "SyncRefreshRootLane": SyncRefreshRootLaneRequest -> SyncRefreshRootLaneResponse;
+    sync_install_credentials_proto / sync_install_credentials_res_proto => "SyncInstallCredentials": SyncInstallCredentialsRequest -> SyncInstallCredentialsResponse;
+    sync_request_doc_proto => "SyncRequestDocumentSync": SyncRequestDocumentSyncRequest -> SyncRequestDocumentSyncResponse;
+}
+
+pub(crate) fn sync_status_res_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+) -> Result<pb::GetSyncStatusResponse, ErrorResponse> {
+    rpc_res(
+        host,
+        state,
+        SYNC_SVC,
+        "GetSyncStatus",
+        &pb::GetSyncStatusRequest {},
+    )
+}
+
+pub(crate) fn sync_install_enrolled_creds_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    org_id: &str,
+    user_id: &str,
+    runtime_peer_seed: &str,
+) -> pb::SyncStatus {
+    let mut author = pb::SyncAuthorCredentials::default();
+    org_id.clone_into(&mut author.organization_id);
+    user_id.clone_into(&mut author.signer_user_id);
+    author.use_enrolled_device_signer = true;
+    let mut req = pb::SyncInstallCredentialsRequest::default();
+    req.author = Some(author);
+    runtime_peer_seed.clone_into(&mut req.runtime_peer_seed);
+    sync_install_credentials_proto(host, state, &req)
+}
 
 pub(crate) fn sync_refresh_root_req(
     confirm_root_child_listing: bool,

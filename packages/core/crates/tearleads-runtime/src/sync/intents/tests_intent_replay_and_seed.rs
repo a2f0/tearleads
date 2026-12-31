@@ -32,10 +32,10 @@ use crate::sync::tests_live_sync_fixtures::{
 #[test]
 fn sync_refresh_root_lane_confirms_root_listing_generation() {
     let (host, mut state, _actor) = setup_authed_engine(false);
-    let initial = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert_eq!(initial["rootListingConfirmed"], false);
-    assert_eq!(initial["rootListingConfirmedGeneration"], 0);
-    assert!(initial["rootListingConfirmedAt"].is_null());
+    let initial = crate::test_host::sync_status_proto(&host, &mut state);
+    assert!(!initial.root_listing_confirmed);
+    assert_eq!(initial.root_listing_confirmed_generation, 0);
+    assert_eq!(initial.root_listing_confirmed_at, None);
 
     let started = crate::test_host::sync_refresh_root_lane_proto(
         &host,

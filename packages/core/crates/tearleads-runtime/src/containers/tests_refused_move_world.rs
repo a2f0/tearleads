@@ -24,8 +24,7 @@ use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::tests_live_sync::{DEV_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok, deliver_http_json,
-    find_http_effect,
+    ContainerFixture, LiveActor, build_doc_projection_for_container, call_ok,
 };
 use crate::test_host::{
     NativeCallbackHost, call_proto_ok, deliver_http_json_proto, find_proto_http,
@@ -264,6 +263,12 @@ impl World {
         self.install_credentials();
     }
 
+    fn record_ws_frame(&mut self, status: &tearleads_proto::engine::v1::SyncStatus) {
+        if let Some(frame) = find_send_ws_text_effect(status) {
+            self.sent_frame = Some(frame.to_owned());
+        }
+    }
+
     /// The first half of a launch: nothing can be sent in a user's name yet.
     pub(crate) fn start(&mut self) {
         self.state = WasmEngineState::new();
@@ -279,9 +284,7 @@ impl World {
         self.set_session("bearer-relaunch");
         let _ = self.run();
         let open = sync_on_ws_open_proto(&self.host, &mut self.state);
-        if let Some(frame) = find_send_ws_text_effect(&open) {
-            self.sent_frame = Some(frame.to_owned());
-        }
+        self.record_ws_frame(&open);
     }
 
     /// The server confirms the connection. Only then does the engine ask for what it
@@ -289,7 +292,7 @@ impl World {
     pub(crate) fn confirm_connection(&mut self) {
         let declared = self.sent_frame.take().expect("the held folders");
         let confirmed = send_known_containers_ack_proto(&self.host, &mut self.state, &declared);
-        let _ = self.answer_all_proto(confirmed);
+        let _ = self.answer_all(confirmed);
     }
 
     /// Launch ordering where credentials are installed before the first session.
@@ -308,16 +311,18 @@ impl World {
         self.set_session("bearer-relaunch");
         let mut moves = self.run();
         let open = sync_on_ws_open_proto(&self.host, &mut self.state);
-        if let Some(frame) = find_send_ws_text_effect(&open) {
-            self.sent_frame = Some(frame.to_owned());
-        }
+        self.record_ws_frame(&open);
         moves.extend(self.run());
         moves
     }
 
     pub(crate) fn install_credentials(&mut self) {
-        let credentials = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID).credentials_json(RUNTIME_SEED);
-        let _ = self.call("syncInstallCredentials", &credentials);
+        let st = LiveActor::new(7, ORG_ID, USER_ID, DEV_ID).install_creds(
+            &self.host,
+            &mut self.state,
+            RUNTIME_SEED,
+        );
+        self.record_ws_frame(&st);
     }
 
     /// Lists the root folder again, without `folder`.
@@ -332,7 +337,8 @@ impl World {
     pub(crate) fn run(&mut self) -> Vec<String> {
         let before = self.server.requests.len();
         for _ in 0..60 {
-            let step = self.call("syncStep", &json!({}));
+            let step = crate::test_host::sync_step_proto(&self.host, &mut self.state);
+            self.record_ws_frame(&step);
             if !self.answer_all(step) {
                 let sent = self.server.requests[before..].iter();
                 return sent
@@ -344,7 +350,8 @@ impl World {
         panic!("the engine never came to rest: {:?}", self.server.requests);
     }
 
-    fn answer_all_proto(&mut self, mut step: tearleads_proto::engine::v1::SyncStatus) -> bool {
+    /// Answers the request in `step` and each that follows. Returns whether there was one.
+    fn answer_all(&mut self, mut step: tearleads_proto::engine::v1::SyncStatus) -> bool {
         let mut was_asked = false;
         while let Some((id, _, url, body)) = find_proto_http(&step) {
             was_asked = true;
@@ -356,6 +363,7 @@ impl World {
                 u32::from(status),
                 &answer,
             );
+            self.record_ws_frame(&step);
             if step.effects.iter().any(|eff| {
                 matches!(
                     &eff.effect,
@@ -363,22 +371,6 @@ impl World {
                         if s.slice_keys.iter().any(|k| k == "explorer")
                 )
             }) {
-                self.shown_after
-                    .extend(self.server.requests.last().cloned());
-            }
-        }
-        was_asked
-    }
-
-    /// Answers the request in `step` and each that follows. Returns whether there was one.
-    fn answer_all(&mut self, mut step: Value) -> bool {
-        let mut was_asked = false;
-        while let Some((id, _, url, body)) = find_http_effect(&step) {
-            was_asked = true;
-            let (status, answer) = self.server.answer(&url, &body);
-            step = deliver_http_json(&self.host, &mut self.state, id, status, &answer);
-            let mut effects = step["effects"].as_array().into_iter().flatten();
-            if effects.any(|effect| has_slice(effect, "explorer")) {
                 self.shown_after
                     .extend(self.server.requests.last().cloned());
             }
@@ -457,11 +449,6 @@ impl World {
         assert_eq!(state, (DENIED, Some("move_access_denied")));
         assert!(intent.last_error.is_some_and(|reason| !reason.is_empty()));
     }
-}
-
-fn has_slice(effect: &Value, slice: &str) -> bool {
-    let mut slices = effect["sliceKeys"].as_array().into_iter().flatten();
-    slices.any(|key| key == slice)
 }
 
 pub(crate) fn sent(folder: &str) -> String {

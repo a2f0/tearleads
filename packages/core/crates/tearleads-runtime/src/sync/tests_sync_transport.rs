@@ -229,12 +229,8 @@ fn deleting_a_document_forgets_its_failed_lane() {
     runtime.engine.record_lane_failure("doc:doc-1", &err);
     runtime.engine.record_lane_failure("realtime:connect", &err);
     runtime.engine.drop_document_lanes("loc-1", Some("doc-1"));
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    let keys: Vec<&String> = status["lastLaneErrors"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .collect();
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    let keys: Vec<&String> = status.last_lane_errors.keys().collect();
     assert_eq!(keys, ["realtime:connect"]);
 }
 

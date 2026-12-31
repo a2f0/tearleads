@@ -158,17 +158,7 @@ fn dirty_slices_for_sync_command(
                 SliceId::SystemMonitor,
             ]
         }
-        "syncInstallCredentials" => {
-            vec![
-                SliceId::Runtime,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-                SliceId::DocumentSession,
-                SliceId::DocumentHistory,
-            ]
-        }
         "syncRequestCrawl"
-        | "syncRequestDocumentSync"
         | "remoteContainerMutation"
         | "remoteAuthWorkflow"
         | "remoteOrgWorkflow" => {

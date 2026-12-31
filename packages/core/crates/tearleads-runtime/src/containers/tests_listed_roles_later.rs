@@ -30,7 +30,7 @@ use crate::sync::intents::tests_intent_replay_extra::{
     empty_parent_pages, empty_parent_pages_for_request, upsert_synced_ctr,
 };
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect};
 use crate::sync::tests_owed_reads::seed_read_name;
 use crate::test_host::{NativeCallbackHost, deliver_http_json_proto, find_proto_http};
 use crate::tests_proto_dispatch::ProtoHarness;
@@ -68,8 +68,7 @@ fn a_claim_from_an_earlier_session_is_looked_into_at_the_next_start() {
 
     // The signed head says that it is an ordinary folder. That can arrive before
     // the server has confirmed the connection.
-    let credentials = actor.credentials_json(RUNTIME_SEED);
-    let _ = call_ok(&host, &mut state, "syncInstallCredentials", &credentials);
+    let _ = actor.install_creds(&host, &mut state, RUNTIME_SEED);
     assert!(is_create_held(&mut storage));
     save_container_role_claim(&mut storage, FOLDER_ID, None).unwrap();
     let sync = state.sync.as_mut().unwrap();

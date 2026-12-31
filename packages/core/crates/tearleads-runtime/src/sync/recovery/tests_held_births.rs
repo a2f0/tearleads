@@ -62,12 +62,7 @@ fn start_after_a_kill(
     );
     let _ = crate::test_host::sync_step_proto(host, &mut state);
     let _ = crate::test_host::sync_on_ws_open_proto(host, &mut state);
-    call_ok(
-        host,
-        &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(RUNTIME_SEED),
-    );
+    let _ = actor.install_creds(host, &mut state, RUNTIME_SEED);
     state
 }
 
