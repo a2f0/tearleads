@@ -331,7 +331,7 @@ test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted S
           }),
         { timeout: 15_000 },
       )
-      .toEqual(expect.arrayContaining(["containers", "documents"]));
+      .toEqual(expect.arrayContaining(["explorer", "document-session"]));
 
     await pageA.evaluate(() =>
       (

@@ -224,13 +224,11 @@ fn is_placement_intent_blocked<S: StoragePort + ?Sized>(
     if tearleads_engine::editing::is_cancelled(intent) {
         return Ok(false);
     }
-    if let Some(local_id) = intent.local_id.as_deref().filter(|id| !id.is_empty())
-        && get_document(storage, app_kind, local_id)?.is_some_and(|doc| doc.document_id.is_none())
-    {
+    let Some(local_id) = intent.local_id.as_deref().filter(|id| !id.is_empty()) else {
         return Ok(true);
-    }
-    if let Some(local_id) = intent.local_id.as_deref().filter(|id| !id.is_empty())
-        && has_held_place(storage, app_kind, local_id)?
+    };
+    if get_document(storage, app_kind, local_id)?.is_some_and(|doc| doc.document_id.is_none())
+        || has_held_place(storage, app_kind, local_id)?
     {
         return Ok(true);
     }

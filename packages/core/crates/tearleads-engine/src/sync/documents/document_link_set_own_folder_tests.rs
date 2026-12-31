@@ -46,3 +46,17 @@ fn a_document_does_not_leave_its_last_folder_for_one_that_it_is_not_in() {
     assert_eq!((case.sent.len(), case.unlinks), (0, 0));
     assert!(is_waiting(&mut case));
 }
+
+#[test]
+fn a_non_cancelled_placement_without_targets_is_refused_and_not_deleted() {
+    let mut case = in_one_folder();
+    let intent = placement();
+    upsert_local_intent(&mut case.world.db, &intent).unwrap();
+    let err = case.run(Some(&intent)).unwrap_err();
+    assert!(
+        matches!(err, SyncError::Protocol(ref msg) if msg.contains("document_intent_link_targets")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!((case.sent.len(), case.unlinks, case.reads), (0, 0, 0));
+    assert!(is_waiting(&mut case));
+}

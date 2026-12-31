@@ -192,6 +192,11 @@ where
         StringSet::from_iter(matching.map(|t| t.container_id.clone()))
     };
     let (links, mut unlinks) = (folders(true), folders(false));
+    if !is_cancelled(intent) && links.is_empty() && unlinks.is_empty() {
+        return Err(SyncError::protocol(
+            "document.placement intent missing document_intent_link_targets",
+        ));
+    }
     let chosen_roles = capture_destination_roles(ports.storage, &links)?;
     match leave_foreign_document_before_move(
         ports.exec,

@@ -66,3 +66,31 @@ pub(crate) fn dirty_slices_for_document_write(
     }
     slices
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_slice_sets_parse_and_partition_without_drift() {
+        for key in CONTAINER_SLICES
+            .into_iter()
+            .chain(DOCUMENT_SLICES)
+            .chain(DOCUMENT_EXTRA_SLICES)
+        {
+            assert!(
+                SliceId::parse_key(key).is_some(),
+                "non-canonical slice key: {key}"
+            );
+        }
+        let mut expected_doc: Vec<&str> = CONTAINER_SLICES
+            .into_iter()
+            .filter(|&k| k != "org-manager")
+            .chain(DOCUMENT_EXTRA_SLICES)
+            .collect();
+        expected_doc.sort_unstable();
+        let mut actual_doc = DOCUMENT_SLICES.to_vec();
+        actual_doc.sort_unstable();
+        assert_eq!(actual_doc, expected_doc);
+    }
+}
