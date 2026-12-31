@@ -308,28 +308,22 @@ fn sync_refresh_root_lane_cancels_and_requeues_inflight_live_document_sync() {
 
     // Settling the cancelled op drops its stale response without failing the lane,
     // frees the background slot for Rebuild's root listing, and leaves the document queued.
-    let after_cancel = call_ok(
+    let after_cancel = crate::test_host::sync_deliver_http_error_proto(
         &engine.host,
         &mut engine.state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": inflight_req_id, "message": "stale" }),
+        inflight_req_id,
+        "stale",
     );
     assert!(
-        after_cancel["pendingDocumentSyncs"]
-            .as_array()
-            .unwrap()
+        after_cancel
+            .pending_document_syncs
             .iter()
-            .any(|d| d["documentId"] == "doc-inflight"),
-        "expected cancelled document sync to remain queued: {after_cancel}"
+            .any(|d| d.document_id == "doc-inflight"),
+        "expected cancelled document sync to remain queued: {after_cancel:?}"
     );
-    assert!(
-        after_cancel["lastLaneErrors"].is_null()
-            || after_cancel["lastLaneErrors"]
-                .as_object()
-                .is_none_or(serde_json::Map::is_empty)
-    );
-    let (root_req_id, _, root_url, _) =
-        find_http_effect(&after_cancel).expect("rebuild root parent-lane crawl after cancel");
+    assert_eq!(after_cancel.last_lane_errors.len(), 0);
+    let (root_req_id, _, root_url, _) = crate::test_host::find_proto_http(&after_cancel)
+        .expect("rebuild root parent-lane crawl after cancel");
     assert!(
         root_url.contains("/containers/parent-lanes/query"),
         "unexpected url {root_url}"

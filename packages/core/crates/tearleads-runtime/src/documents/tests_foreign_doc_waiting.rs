@@ -186,8 +186,12 @@ fn a_freed_note_waits_with_all_it_holds_once_also_after_a_restart() {
         server.create_status = already_exists();
         for listed_again in [None, Some(ARCHIVE_ID), Some(ROOT_ID)] {
             if let Some(folder) = listed_again {
-                let crawl = json!({ "containerId": folder });
-                let _ = call_ok(&host, &mut state, "syncRequestCrawl", &crawl);
+                let _ = crate::test_host::sync_request_crawl_proto(
+                    &host,
+                    &mut state,
+                    None,
+                    Some(folder),
+                );
             }
             server.serve(&host, &mut state);
             assert_eq!(server.creates, 1, "{:?}", server.urls);

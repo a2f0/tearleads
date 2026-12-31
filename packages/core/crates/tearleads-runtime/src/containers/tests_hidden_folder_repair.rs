@@ -128,7 +128,7 @@ fn requests_of_a_start(host: &NativeCallbackHost) -> BTreeMap<String, usize> {
         ("tok", 1_775_044_800_000_u64, Some("ws-1")),
     );
     // The page asks for a listing right after it has set the session.
-    let _ = call_ok(host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(host, &mut state, None, None);
     let sends = |step: &Value| {
         step["effects"]
             .as_array()

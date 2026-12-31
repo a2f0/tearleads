@@ -98,7 +98,7 @@ fn mark(app: &ProtoHarness) -> Option<String> {
 #[test]
 fn a_listing_from_before_a_restore_leaves_no_mark() {
     let mut app = signed_in();
-    let _ = call_ok(&app.host, &mut app.state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&app.host, &mut app.state, None, None);
     let (before, url, _) = step_until_parent_lanes_request(&app.host, &mut app.state);
     assert!(url.ends_with(LISTING), "{url}");
     restore_own_backup(&mut app);
@@ -123,7 +123,7 @@ fn held_folder_states(app: &mut ProtoHarness) -> &mut HeldProjectionCitations {
 #[test]
 fn the_engine_lists_everything_again_after_a_restore() {
     let mut app = signed_in();
-    let _ = call_ok(&app.host, &mut app.state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&app.host, &mut app.state, None, None);
     let (id, ..) = step_until_parent_lanes_request(&app.host, &mut app.state);
     let _ = deliver_json(&app.host, &mut app.state, id, 200, &listed());
     assert_eq!(mark(&app).as_deref(), Some(READ_TO));

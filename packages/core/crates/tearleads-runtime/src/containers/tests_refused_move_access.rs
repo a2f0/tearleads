@@ -292,7 +292,7 @@ impl ManagedWorld {
         let mut root_read = listed(ROOT_ID, ROOT_ID, "read");
         root_read["parentId"] = Value::Null;
         self.world.server.listed = vec![root_read];
-        let _ = self.world.call("syncRequestCrawl", &json!({}));
+        self.world.crawl(None, None);
         assert_eq!(
             self.world.run(),
             NOTHING,
@@ -325,7 +325,7 @@ fn a_warm_root_membership_sweep_restoring_access_wakes_a_refused_move() {
     managed.world.save_root_watermark();
     managed.world.server.root_ids_items = vec![root_ids_item(ROOT_ID, "admin")];
     managed.world.server.listed = vec![root_admin.clone()];
-    let _ = managed.world.call("syncRequestCrawl", &json!({}));
+    managed.world.crawl(None, None);
     assert_eq!(
         managed.world.run(),
         NOTHING,
@@ -337,7 +337,7 @@ fn a_warm_root_membership_sweep_restoring_access_wakes_a_refused_move() {
     managed.world.save_root_watermark();
     managed.world.server.root_ids_items = vec![root_ids_item(ROOT_ID, "admin")];
     managed.world.server.listed = vec![root_admin];
-    let _ = managed.world.call("syncRequestCrawl", &json!({}));
+    managed.world.crawl(None, None);
     assert_eq!(
         managed.world.run(),
         [sent(FOLDER)],
@@ -346,7 +346,7 @@ fn a_warm_root_membership_sweep_restoring_access_wakes_a_refused_move() {
     assert_eq!(managed.level(FOLDER), "admin");
     managed.world.assert_parked(FOLDER);
 
-    let _ = managed.world.call("syncRequestCrawl", &json!({}));
+    managed.world.crawl(None, None);
     assert_eq!(
         managed.world.run(),
         NOTHING,

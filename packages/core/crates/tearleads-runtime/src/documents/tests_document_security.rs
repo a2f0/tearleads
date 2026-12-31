@@ -151,7 +151,12 @@ impl Device {
     fn list_folder(&mut self, epoch: u64) {
         upsert_synced_ctr(&self.host, &mut self.state, CTR_ID, None, "Folder", None);
         let lane = format!("docs:{CTR_ID}");
-        let _ = self.call("syncRequestCrawl", &json!({ "containerId": CTR_ID }));
+        let _ = crate::test_host::sync_request_crawl_proto(
+            &self.host,
+            &mut self.state,
+            None,
+            Some(CTR_ID),
+        );
         let mut step = self.call("syncStep", &json!({}));
         for _ in 0..8 {
             let (id, _, url, body) = find_http_effect(&step).expect("the folder is not listed");

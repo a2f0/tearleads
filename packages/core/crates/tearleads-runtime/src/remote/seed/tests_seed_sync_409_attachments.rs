@@ -4,7 +4,6 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::repos::attachments::{
     list_attachment_blob_projections, list_pending_attachments,
 };
@@ -14,7 +13,6 @@ use tearleads_engine::crdt::document_shape::{
 };
 
 use crate::host_bridge::HostStoragePort;
-use crate::sync::tests_live_sync_fixtures::call_ok;
 
 use super::pump_until_idle;
 use super::reconcile_409::load_doc;
@@ -65,12 +63,7 @@ fn owner_reseed_after_409_adopt_and_503_before_first_sync_preserves_edits() {
     let _ = env.seed_b("maya@v2.example", true);
 
     // Retry sync and pull onto Device A.
-    let _ = call_ok(
-        &env.host_b,
-        &mut env.state_b,
-        "syncRequestCrawl",
-        &json!({ "resetBackoff": true }),
-    );
+    let _ = crate::test_host::sync_reset_crawl_proto(&env.host_b, &mut env.state_b, None);
     env.sync_b_and_pull_a();
 
     for (label, host) in [("dev_a", &env.host_a), ("dev_b", &env.host_b)] {

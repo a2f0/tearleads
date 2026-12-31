@@ -372,12 +372,7 @@ fn folder_rename_in_unexpected_place_waits_and_sends_after_confirm() {
         sent: Vec::new(),
         asked: Vec::new(),
     };
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestCrawl",
-        &json!({ "parentId": ROOT_ID }),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, Some(ROOT_ID), None);
     server.serve(&host, &mut state);
     assert_eq!(server.sent_to("/sync"), 0);
 

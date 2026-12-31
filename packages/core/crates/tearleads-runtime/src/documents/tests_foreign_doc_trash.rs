@@ -154,8 +154,7 @@ fn assert_gone_for_good(
     let mut state = start_authed_engine(host, actor, false);
     install_credentials_with_extra_signer(host, &mut state, actor, &stranger());
     for folder in [ROOT_ID, TRASH] {
-        let crawl = json!({ "containerId": folder });
-        let _ = call_ok(host, &mut state, "syncRequestCrawl", &crawl);
+        let _ = crate::test_host::sync_request_crawl_proto(host, &mut state, None, Some(folder));
         server.serve(host, &mut state);
     }
     for table in [

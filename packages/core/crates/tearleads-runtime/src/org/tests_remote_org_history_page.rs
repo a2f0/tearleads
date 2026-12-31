@@ -131,15 +131,18 @@ fn a_page_names_the_signer_and_the_change_of_every_version() {
 
     // A lost connection is no refusal: the page is only not there yet.
     let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
-    let lost = call_ok(
+    let lost = crate::test_host::sync_deliver_http_error_proto(
         &host,
         &mut state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": first_http(&started).0, "message": "connection lost" }),
+        first_http(&started).0,
+        "connection lost",
     );
-    let result = &lost["lastWorkflowResult"];
-    assert_eq!(result["ok"], true, "{lost}");
-    assert_eq!(result["data"]["entries"], Value::Null);
+    let result = crate::test_host::last_remote_workflow_result(&lost);
+    assert!(result.ok, "{lost:?}");
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(result)["entries"],
+        Value::Null
+    );
 
     let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
     let (request, method, url, _) = first_http(&started);

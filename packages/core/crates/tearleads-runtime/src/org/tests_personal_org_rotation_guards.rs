@@ -192,7 +192,8 @@ fn conflict_409_then_offline_during_retry_put_keeps_marker_and_reads_chain() {
     );
 
     let back_online = set_online(&mut laptop, true);
-    let chain_req = pending(&back_online).expect("expected follow-up device chain read");
+    let chain_req = crate::test_host::find_send_http_effect(&back_online)
+        .expect("expected follow-up device chain read");
     assert!(
         chain_req.url.contains("/auth/device-states/"),
         "expected follow-up to read device chain, got {}",
@@ -276,12 +277,7 @@ fn marked_personal_org_pending_check_does_not_drain_foreground_read() {
         .unwrap();
     }
     laptop.state = reopen_with_org(&laptop.host, &device_id);
-    let _ = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "syncRequestCrawl",
-        &json!({}),
-    );
+    let _ = crate::test_host::sync_request_crawl_proto(&laptop.host, &mut laptop.state, None, None);
     let step = call_ok(&laptop.host, &mut laptop.state, "syncStep", &json!({}));
     let open = sync_on_ws_open_proto(&laptop.host, &mut laptop.state);
     let crawl_id = open

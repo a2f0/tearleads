@@ -254,7 +254,7 @@ fn hydrated_adoption_keying_failure_parks_records_incident_and_drains_sibling() 
 
     // Routine syncNow (`syncRequestCrawl` with no id) must NOT re-verify a Blocked keying refusal
     // or loop security incident recording; only cold startup resets it.
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &json!({}));
+    let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
     assert_eq!(
         read_create(&host, &folder_f).sync_status,
         LocalIntentSyncStatus::Blocked
@@ -311,8 +311,7 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
     assert_sibling_drains_denied(&host, &mut state, &after_html, &folder_f, &sibling_id);
 
     // 2. Manual Retry (`syncNow` with resetBackoff) clears adoption cooldown immediately.
-    let reset = json!({ "resetBackoff": true });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &reset);
+    let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state, None);
     // Drain the enqueued root crawl first, or step until folder_f's projection query is emitted.
     let s_retry = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (first_retry_id, _, first_retry_url, _) =
@@ -478,8 +477,7 @@ fn unhydrated_create_denied_for_2fa_wakes_on_session_install_and_retry() {
     );
     deny_2fa(&host, &mut state);
     // Manual Retry (`syncNow` with resetBackoff) also wakes two_factor_required intents to Pending.
-    let reset = json!({ "resetBackoff": true });
-    let _ = call_ok(&host, &mut state, "syncRequestCrawl", &reset);
+    let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state, None);
     assert_eq!(
         read_create(&host, &cid).sync_status,
         LocalIntentSyncStatus::Pending

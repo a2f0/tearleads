@@ -143,7 +143,46 @@ impl World {
                 }
                 Some((_, Fault::Lost)) => {
                     let _ = serve_request(&mut self.server, &status, request.id);
-                    deliver_network_drop(host, state, request.id)
+                    let dropped = deliver_network_drop(host, state, request.id);
+                    if let Some(wf) = dropped.last_workflow_result.as_ref()
+                        && let Some(pb::sync_workflow_result::Result::RemoteWorkflow(rw)) =
+                            wf.result.as_ref()
+                    {
+                        let data = rw
+                            .data_json
+                            .as_deref()
+                            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                            .unwrap_or(Value::Null);
+                        result = json!({
+                            "ok": rw.ok,
+                            "errorCode": rw.error_code,
+                            "serverMayHaveCommitted": rw.server_may_have_committed,
+                            "data": data,
+                        });
+                    }
+                    if let Some((next_id, method, url, body)) =
+                        crate::test_host::find_proto_http(&dropped)
+                    {
+                        let next_path = url.replace("https://api.tearleads.test", "");
+                        paths.push(next_path.split('?').next().unwrap().to_owned());
+                        let (code, answer) = self.server.handle(&method, &url, &body);
+                        deliver_json(host, state, next_id, code, &answer)
+                    } else {
+                        let standing = match dropped.session_standing() {
+                            pb::SessionStanding::Usable => "usable",
+                            pb::SessionStanding::Renewing => "renewing",
+                            pb::SessionStanding::SignInRequired => "sign_in_required",
+                            pb::SessionStanding::Unspecified => "signed_out",
+                        };
+                        return Ended {
+                            paths,
+                            result,
+                            status: json!({
+                                "authenticated": dropped.authenticated,
+                                "sessionStanding": standing,
+                            }),
+                        };
+                    }
                 }
                 Some((_, Fault::UnknownKey)) => {
                     let unknown = json!({ "error": "Unknown fingerprint" });
@@ -519,25 +558,41 @@ fn a_lost_network_puts_the_try_off_until_it_is_back() {
     let status = world.call("syncStep", &json!({}));
     assert!(pending(&status).unwrap().url.contains(LIST));
 
-    let offline = world.call("syncSetOnline", &json!({ "online": false }));
-    assert!(offline["lastWorkflowResult"].is_null(), "{offline}");
+    let offline =
+        crate::test_host::sync_set_online_proto(&world.laptop.host, &mut world.laptop.state, false);
+    assert_eq!(offline.last_workflow_result, None, "{offline:?}");
     assert_eq!(world.wait(60_000, None).paths, NOTHING);
-    let online = world.call("syncSetOnline", &json!({ "online": true }));
-    let _ = world.run(online, None);
+    let online =
+        crate::test_host::sync_set_online_proto(&world.laptop.host, &mut world.laptop.state, true);
+    world.drain_proto(&online, None);
     world.expect_added();
 }
 
 #[test]
 fn the_network_or_a_person_can_end_the_wait() {
-    for ask in ["syncSetOnline", "syncRequestCrawl"] {
+    for is_online_toggle in [true, false] {
         let mut world = World::new();
         let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
-        if ask == "syncSetOnline" {
-            let _ = world.call(ask, &json!({ "online": false }));
-        }
-        let status = world.call(ask, &json!({ "online": true, "resetBackoff": true }));
+        let status = if is_online_toggle {
+            let _ = crate::test_host::sync_set_online_proto(
+                &world.laptop.host,
+                &mut world.laptop.state,
+                false,
+            );
+            crate::test_host::sync_set_online_proto(
+                &world.laptop.host,
+                &mut world.laptop.state,
+                true,
+            )
+        } else {
+            crate::test_host::sync_reset_crawl_proto(
+                &world.laptop.host,
+                &mut world.laptop.state,
+                None,
+            )
+        };
         // It also asks for the folders, which this server does not have.
-        let _ = world.run(status, CROWDED);
+        world.drain_proto(&status, CROWDED);
         let _ = world.wait(0, CROWDED);
         world.expect_added();
     }

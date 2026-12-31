@@ -108,13 +108,11 @@ pub(super) fn advance_to_next_put(
     }
 }
 
-pub(super) fn set_online(install: &mut Install, online: bool) -> Value {
-    call_ok(
-        &install.host,
-        &mut install.state,
-        "syncSetOnline",
-        &json!({ "online": online }),
-    )
+pub(super) fn set_online(
+    install: &mut Install,
+    online: bool,
+) -> tearleads_proto::engine::v1::SyncStatus {
+    crate::test_host::sync_set_online_proto(&install.host, &mut install.state, online)
 }
 
 pub(super) fn start_removal_to_put() -> (MockAuthServer, Install, Value, Request) {
@@ -265,15 +263,20 @@ fn remove_device_commits_removal_when_going_offline_or_stalling_mid_rotation() {
     let started = start_removal_with_org(&mut laptop, &keys, &phone_id);
     let _ = advance_to_principal_policy_get(&mut laptop, &mut server, started);
     let offline = set_online(&mut laptop, false);
-    let res = &offline["lastWorkflowResult"];
-    assert_eq!(res["ok"], true, "{offline}");
-    assert_eq!(res["data"]["personalOrgRotated"], false, "{res}");
+    let res = last_remote_workflow_result(&offline);
+    assert!(res.ok, "{offline:?}");
+    assert_eq!(
+        parse_workflow_data_json(res)["personalOrgRotated"],
+        false,
+        "{res:?}"
+    );
     assert_eq!(held_epochs(&laptop), 2);
     assert_eq!(marker_of(&laptop), Some(2));
     assert!(waiting_at_ms(&laptop).is_some());
 
     let back_online = set_online(&mut laptop, true);
-    let retry_req = pending(&back_online).expect("expected immediate retry on reconnect");
+    let retry_req =
+        find_send_http_effect(&back_online).expect("expected immediate retry on reconnect");
     assert!(
         retry_req.url.contains("/auth/device-states/"),
         "{}",
@@ -306,15 +309,15 @@ fn unanswered_removal_drop_arms_background_followup_without_restart() {
     assert_eq!(serve_request(&mut server, &status, put_req.id).0, 200);
     assert_eq!(held_epochs(&laptop), 1);
 
-    let dropped = call_ok(
+    let dropped = crate::test_host::sync_deliver_http_error_proto(
         &laptop.host,
         &mut laptop.state,
-        "syncDeliverHttpError",
-        &json!({ "requestId": put_req.id, "kind": "network", "message": "connection reset" }),
+        put_req.id,
+        "connection reset",
     );
-    let res = &dropped["lastWorkflowResult"];
-    assert_eq!(res["ok"], false, "{dropped}");
-    assert_eq!(res["serverMayHaveCommitted"], true, "{res}");
+    let res = last_remote_workflow_result(&dropped);
+    assert!(!res.ok, "{dropped:?}");
+    assert_eq!(res.server_may_have_committed, Some(true), "{res:?}");
     assert!(
         waiting_at_ms(&laptop).is_some(),
         "unanswered removal must arm background retry without restart"

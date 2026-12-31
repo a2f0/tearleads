@@ -440,13 +440,21 @@ fn going_offline_during_login_enrollment_keeps_session_and_retries_when_online()
         let (pending_status, _) = sign_in_until(&mut world, path);
         assert!(crate::org::tests_remote_unanswered_rotation::pending(&pending_status).is_some());
 
-        let offline = world.call("syncSetOnline", &json!({ "online": false }));
-        assert_eq!(offline["lastWorkflowResult"]["ok"], true, "{offline}");
-        assert_eq!(offline["authenticated"], true, "{offline}");
+        let offline = crate::test_host::sync_set_online_proto(
+            &world.laptop.host,
+            &mut world.laptop.state,
+            false,
+        );
+        assert!(last_remote_workflow_result(&offline).ok, "{offline:?}");
+        assert!(offline.authenticated, "{offline:?}");
         assert!(world.is_open(), "enrollment retry must be armed for {path}");
 
-        let online = world.call("syncSetOnline", &json!({ "online": true }));
-        let _ = world.run(online, None);
+        let online = crate::test_host::sync_set_online_proto(
+            &world.laptop.host,
+            &mut world.laptop.state,
+            true,
+        );
+        world.drain_proto(&online, None);
         world.expect_added();
     }
 }
