@@ -1,0 +1,20 @@
+{
+  "name": "witness",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "destroy": "wrangler delete",
+    "test": "bun test src scripts"
+  },
+  "dependencies": {
+    "@tearleads/api-shared": "workspace:*",
+    "@tearleads/validators": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "wrangler": "4.123.0"
+  }
+}

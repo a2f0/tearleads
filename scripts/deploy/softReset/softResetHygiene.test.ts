@@ -334,7 +334,7 @@ test("missing stack directory and edge/website overrides fail closed before clou
     rmSync(missingDir.root, { recursive: true, force: true });
   }
 
-  for (const stack of ["edge", "website"] as const) {
+  for (const stack of ["edge", "website", "witness"] as const) {
     const f = fixture();
     try {
       const override = join(

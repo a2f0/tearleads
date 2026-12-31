@@ -14,6 +14,7 @@
 #   7. Desktop downloads bucket objects, then the downloads stack
 #   8. Website domain, then its Worker
 #   9. Metrics domain, then its Worker
+#  10. Witness domain, then its Worker and SQLite Durable Object state
 #
 # Removing the hostnames and Workers first stops every writer before any data
 # is deleted. Each step is timed; the summary prints however the run ends, and
@@ -48,5 +49,6 @@ destroy_tier() {
   step_timings_run downloads "$destroy_tier_terraform/destroy-stack.sh" "$1" downloads
   step_timings_run website "$destroy_tier_root/packages/website/scripts/destroyWebsite.sh" "$1"
   step_timings_run metrics "$destroy_tier_root/packages/metrics/scripts/destroyMetrics.sh" "$1"
+  step_timings_run witness "$destroy_tier_root/packages/witness/scripts/destroyWitness.sh" "$1"
   echo "Every $1 resource was destroyed."
 }

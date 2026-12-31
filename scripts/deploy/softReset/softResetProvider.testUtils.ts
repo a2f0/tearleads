@@ -15,6 +15,7 @@ const {
   PGDATABASE: pgDatabase,
   SOFT_RESET_FIXTURE: root,
   SOFT_RESET_FIXTURE_API_DIR: apiDir,
+  SOFT_RESET_FIXTURE_WITNESS_DIR: witnessDir,
   TEARLEADS_TEARDOWN_TIER: teardownTier,
 } = process.env;
 if (!root) throw new Error("fixture only");
@@ -459,12 +460,9 @@ if (tool.startsWith("run-")) {
           : [],
     );
 } else if (tool === "aws") {
-  for (const key of [
-    "AWS_PROFILE",
-    "AWS_DEFAULT_PROFILE",
-    "AWS_SESSION_TOKEN",
-    "AWS_SECURITY_TOKEN",
-  ])
+  for (const key of "AWS_PROFILE AWS_DEFAULT_PROFILE AWS_SESSION_TOKEN AWS_SECURITY_TOKEN".split(
+    " ",
+  ))
     if (key in process.env) throw new Error(`Unexpected inherited ${key}`);
   output(fault("old-blobs") ? { Contents: [{ Key: "old" }] } : {});
 } else if (tool === "deployApi.sh") {
@@ -484,10 +482,15 @@ if (tool.startsWith("run-")) {
   for (const r of JSON.parse(readFileSync(0, "utf8") || "[]"))
     if (r?.name) console.log(r.name);
 } else if (tool === "bun") {
-  if (args[1]?.includes("validateTransparencyEnvConfig"))
+  const realCwd = args[1]?.includes("validateTransparencyEnvConfig")
+    ? (apiDir ?? join(root, "repo/packages/api"))
+    : args[0] === "scripts/validateWitnessEnv.ts"
+      ? (witnessDir ?? join(root, "repo/packages/witness"))
+      : undefined;
+  if (realCwd !== undefined)
     process.exit(
       Bun.spawnSync([process.execPath, ...args], {
-        cwd: apiDir ?? join(root, "repo/packages/api"),
+        cwd: realCwd,
         stdio: ["ignore", "inherit", "inherit"],
       }).exitCode ?? 1,
     );

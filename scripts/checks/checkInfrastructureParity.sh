@@ -76,6 +76,10 @@ assert_worker_names() {
     { echo "ERROR: $tier metrics stack must attach the metrics hostname to its asset Worker." >&2; return 1; }
   grep -Fq "\"name\": \"tearleads-metrics-$tier\"" "$REPO_ROOT/packages/metrics/wrangler.jsonc" ||
     { echo "ERROR: packages/metrics/wrangler.jsonc must name the $tier Worker tearleads-metrics-$tier." >&2; return 1; }
+  grep -Fq 'worker_name           = "tearleads-witness-${var.deployment_tier}"' "$STACKS/$tier/witness/main.tf" ||
+    { echo "ERROR: $tier witness stack must attach the witness hostname to its witness Worker." >&2; return 1; }
+  grep -Fq "\"name\": \"tearleads-witness-$tier\"" "$REPO_ROOT/packages/witness/wrangler.jsonc" ||
+    { echo "ERROR: packages/witness/wrangler.jsonc must name the $tier Worker tearleads-witness-$tier." >&2; return 1; }
 }
 
 assert_api_deploy_ordering() {
@@ -97,10 +101,10 @@ assert_tier_deploy_ordering() {
   local deploy_file="$1"
   local previous=0
   local step line
-  for step in prepareWorkspace.sh prepare-storage.sh prepare-postgres.sh deployApi.sh AppWeb.sh run-edge-stack.sh verifyApi.sh Website.sh Metrics.sh; do
+  for step in prepareWorkspace.sh prepare-storage.sh prepare-postgres.sh Witness.sh deployApi.sh AppWeb.sh run-edge-stack.sh verifyApi.sh Website.sh Metrics.sh; do
     line="$(awk -v needle="$step" 'index($0, needle) && index($0, "step_timings_run") { print NR; exit }' "$deploy_file")"
     if [ -z "$line" ] || [ "$line" -le "$previous" ]; then
-      echo "ERROR: Tier deploy must prepare the workspace, then run storage, database, API, app-web, edge, verification, website, then metrics: $deploy_file" >&2
+      echo "ERROR: Tier deploy must prepare the workspace, then run storage, database, witness, API, app-web, edge, verification, website, then metrics: $deploy_file" >&2
       return 1
     fi
     previous="$line"
@@ -116,8 +120,10 @@ assert_tier_deploy_delegation() {
 
 compare_stack edge
 compare_stack metrics
+compare_stack witness
 compare_stack postgres normalize_destroy_guards
 compare_tier_files "$REPO_ROOT/scripts/deploy/deployStaging.sh" "$REPO_ROOT/scripts/deploy/deployProduction.sh"
+compare_tier_files "$REPO_ROOT/scripts/deploy/deployStagingWitness.sh" "$REPO_ROOT/scripts/deploy/deployProductionWitness.sh"
 assert_worker_names staging
 assert_worker_names prod
 assert_api_deploy_ordering

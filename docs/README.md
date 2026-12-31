@@ -59,7 +59,9 @@ shared terms.
 - [Keying design](keying-design.md):
   [access manifests](./glossary/access.md#access-manifest) and the
   [container KEK](./glossary/keys.md#container-kek) hierarchy; see also
-  [how re-keying works](re-keying.md).
+  [how re-keying works](re-keying.md), the
+  [transparency architecture ADR](keying-design/transparency-adr.md), and
+  [transparency witnessing](keying-design/witnessing.md).
 - [Cipher suites](cipher-suites.md): cryptographic primitives and where they
   apply.
 - [User device chains and pairing](developer/user-device-state.md): the signed

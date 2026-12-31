@@ -18,6 +18,10 @@ telemetry. For deployment topology, secrets, and release order, start with
 - [Disaster recovery](disaster-recovery.md): what devices do after a database
   restore, a lost session store or blob bucket, or a compromised server, and
   what to do before and after a restore.
+- [Transparency witnessing](../../keying-design/witnessing.md): C2SP witnessing
+  flow, transitional Cloudflare Worker witness setup
+  ([`packages/witness`](../../../packages/witness/) + Terraform), and
+  config-only cutover to external C2SP witness networks.
 
 ## Support and diagnostics
 

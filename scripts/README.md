@@ -67,6 +67,15 @@ see the
 [metrics deployment guide](../packages/metrics/README.md) for hostnames and
 options.
 
+For witness-only deployments, run
+[`./scripts/deploy/deployStagingWitness.sh`](deploy/deployStagingWitness.sh) or
+[`./scripts/deploy/deployProductionWitness.sh`](deploy/deployProductionWitness.sh).
+Both use the shared helper in
+[`packages/witness/scripts/deployWitness.sh`](../packages/witness/scripts/deployWitness.sh);
+see the
+[transparency witnessing guide](../docs/keying-design/witnessing.md) for
+hostnames, secrets, and external-witness cutover.
+
 Windows desktop releases use
 [`./scripts/release/windowsRelease.sh`](release/windowsRelease.sh) with
 `build staging` or `build production` to dispatch GitHub Actions.
