@@ -17,7 +17,7 @@ use super::admin_shared_org_rotation_folder_fixtures::{
 };
 use crate::admin::shared_org_rotation::ROTATION_OPERATION;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
-use crate::sync::{SyncError, explain_refused_folder};
+use crate::sync::{ServedProjectionRef, SyncError, explain_refused_folder};
 use crate::test_support::TestRng;
 
 const ANOTHER_ORG: &str = "99999999-9999-4999-8999-999999999999";
@@ -239,8 +239,14 @@ fn only_a_readable_grant_to_an_unread_group_excuses_a_folder() {
             KeyingVerificationCode::HashMismatch,
         ] {
             let err = SyncError::Keying(KeyingRefusal::verification(code, "refused"));
-            let err =
-                explain_refused_folder(&mut db, err, &folder, ORG_ID, &StringMap::new(), &unread);
+            let err = explain_refused_folder(
+                &mut db,
+                err,
+                ServedProjectionRef::from_wire(&folder),
+                ORG_ID,
+                &StringMap::new(),
+                &unread,
+            );
             let stays = !is_excused || code != KeyingVerificationCode::Unauthorized;
             assert_eq!(
                 matches!(err, SyncError::Keying(_)),
@@ -330,8 +336,14 @@ fn a_foreign_group_on_a_folder_with_an_unread_group_stays_an_incident() {
             KeyingVerificationCode::Unauthorized,
             "refused",
         ));
-        let explained =
-            explain_refused_folder(&mut db, err, &folder, ORG_ID, &StringMap::new(), &unread);
+        let explained = explain_refused_folder(
+            &mut db,
+            err,
+            ServedProjectionRef::from_wire(&folder),
+            ORG_ID,
+            &StringMap::new(),
+            &unread,
+        );
         assert!(
             matches!(explained, SyncError::Keying(_)),
             "{label}: expected Keying incident, got {explained}"
@@ -384,8 +396,14 @@ fn an_unpinned_policy_group_on_a_folder_with_an_unread_group_stays_an_incident()
         KeyingVerificationCode::Unauthorized,
         "refused",
     ));
-    let explained =
-        explain_refused_folder(&mut db, err, &unpinned_folder, ORG_ID, &policies, &unread);
+    let explained = explain_refused_folder(
+        &mut db,
+        err,
+        ServedProjectionRef::from_wire(&unpinned_folder),
+        ORG_ID,
+        &policies,
+        &unread,
+    );
     assert!(
         matches!(explained, SyncError::Keying(_)),
         "unpinned policy group: expected Keying incident, got {explained}"

@@ -10,7 +10,10 @@ use tearleads_client::repos::listed_places::{compare_listed_access, find_listed_
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use super::super::container_roles_tests::{NOW, folder};
-use super::super::{confirm_signed_container_path_access, confirm_signed_projection_access};
+use super::super::{
+    VerifiedAccessProjectionRef, confirm_signed_container_path_access,
+    confirm_signed_projection_access,
+};
 use super::container_role_listed_access_tests::{group_policy, signed_path_bundle};
 use super::container_role_listed_place_tests::{NAME, open_signed_db};
 use crate::blobs::PureRustBulkCrypto;
@@ -19,6 +22,7 @@ use crate::sync::containers::{
 };
 use crate::sync::coordinator::{SyncEngine, SyncEngineConfig};
 use crate::sync::coordinator_lanes::SyncLaneKind;
+use crate::sync::crawl::container_path_access::VerifiedContainerPathSlice;
 use crate::sync::crawl::containers_types::ContainerParentIdItemWire;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::author::ContainerMutationAuthor;
@@ -43,7 +47,7 @@ fn root_membership_withdrawal_of_verified_folder_owes_metadata_read() {
     let child_b = signed_path_bundle("folder", Some("root"), &[("alice", "write")], &[]);
     let _ = confirm_signed_container_path_access(
         &mut db,
-        &[root_b, child_b],
+        VerifiedContainerPathSlice::from_verified(&[root_b, child_b]),
         "alice",
         &StringMap::new(),
         NOW,
@@ -106,7 +110,15 @@ fn for_served_force_refreshes_groups_only_when_listed_access_is_unsettled() {
         ]
     });
     let pol = group_policy("grp-1", &[]);
-    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &pol, None, NOW).unwrap();
+    let _ = confirm_signed_projection_access(
+        &mut db,
+        VerifiedAccessProjectionRef::from_verified(&proj),
+        "alice",
+        &pol,
+        None,
+        NOW,
+    )
+    .unwrap();
 
     let author = ContainerMutationAuthor {
         signer_secret_key: vec![0; 32].into(),

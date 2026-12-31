@@ -12,11 +12,13 @@ use super::super::container_roles_tests::{
     NOW, folder, list_page, list_under, listed, open_db, read_name,
 };
 use super::super::{
-    accept_held_name, confirm_signed_container, confirm_signed_container_path_access,
-    confirm_signed_projection_access, parse_signed_container_state,
+    VerifiedAccessProjectionRef, accept_held_name, confirm_signed_container,
+    confirm_signed_container_path_access, confirm_signed_projection_access,
+    parse_signed_container_state,
 };
 use super::container_role_listed_place_tests::{NAME, open_signed_db, owes_read};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
+use crate::sync::crawl::container_path_access::VerifiedContainerPathSlice;
 use crate::sync::crawl::containers_membership::needs_full_root_fallback_for_ids_item;
 use crate::sync::crawl::containers_types::ContainerParentIdItemWire;
 use crate::sync::crawl::listing_reads::settle_listed_document_read;
@@ -101,7 +103,7 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
     let write_bundle = signed_path_bundle("folder", Some("root"), &[("alice", "write")], &[]);
     let _ = confirm_signed_container_path_access(
         &mut db,
-        &[root_bundle.clone(), write_bundle.clone()],
+        VerifiedContainerPathSlice::from_verified(&[root_bundle.clone(), write_bundle.clone()]),
         "alice",
         &no_groups,
         NOW,
@@ -189,7 +191,7 @@ fn current_group_membership_governs_verified_folder_access() {
     let proj = json!({ "path": [root_bundle, group_bundle] });
     let _ = confirm_signed_projection_access(
         &mut db,
-        &proj,
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &group_policy("grp-1", &["alice"]),
         None,
@@ -199,7 +201,7 @@ fn current_group_membership_governs_verified_folder_access() {
     assert_eq!(folder(&mut db).effective_access_level, "write");
     let _ = confirm_signed_projection_access(
         &mut db,
-        &proj,
+        VerifiedAccessProjectionRef::from_verified(&proj),
         "alice",
         &group_policy("grp-1", &[]),
         None,
@@ -230,14 +232,29 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let proj = json!({ "path": [root_bundle, group_bundle, child_bundle] });
 
     // Without grp-unread's policy loaded, folder and its descendants must not be saved as "read".
-    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &StringMap::new(), None, NOW)
-        .unwrap();
+    let _ = confirm_signed_projection_access(
+        &mut db,
+        VerifiedAccessProjectionRef::from_verified(&proj),
+        "alice",
+        &StringMap::new(),
+        None,
+        NOW,
+    )
+    .unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
     // A stale cached policy (v1 when the folder cites v2) must also be skipped.
     let stale = group_policy("grp-unread", &[]);
-    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &stale, None, NOW).unwrap();
+    let _ = confirm_signed_projection_access(
+        &mut db,
+        VerifiedAccessProjectionRef::from_verified(&proj),
+        "alice",
+        &stale,
+        None,
+        NOW,
+    )
+    .unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), None);
     assert_eq!(folder(&mut db).effective_access_level, "write");
 
@@ -246,7 +263,15 @@ fn unloaded_or_stale_group_policy_is_not_persisted_as_verified_lower_access() {
     let pol = current.get_mut("grp-unread").unwrap();
     pol.version = 2;
     pol.state_hash = "g".repeat(64);
-    let _ = confirm_signed_projection_access(&mut db, &proj, "alice", &current, None, NOW).unwrap();
+    let _ = confirm_signed_projection_access(
+        &mut db,
+        VerifiedAccessProjectionRef::from_verified(&proj),
+        "alice",
+        &current,
+        None,
+        NOW,
+    )
+    .unwrap();
     assert_eq!(find_signed_access(&mut db, "folder").unwrap(), Some("read"));
     assert_eq!(folder(&mut db).effective_access_level, "read");
 }
@@ -271,7 +296,7 @@ fn ids_sweep_fallback_and_cold_start_correction_verify_listed_access() {
     .unwrap();
     let _ = confirm_signed_container_path_access(
         &mut db,
-        &[root_bundle, write_bundle],
+        VerifiedContainerPathSlice::from_verified(&[root_bundle, write_bundle]),
         "alice",
         &StringMap::new(),
         NOW,
@@ -322,7 +347,7 @@ fn unreferenced_authorizing_path_is_skipped_by_confirm_signed_projection_access(
     let empty_sigs = Signatures::of_no_folder();
     let effects = confirm_signed_projection_access(
         &mut db,
-        &doc_proj,
+        VerifiedAccessProjectionRef::from_verified(&doc_proj),
         "alice",
         &StringMap::new(),
         Some(&empty_sigs),
