@@ -19,7 +19,8 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use super::error::EditingError;
 use super::session_persist::LoadedSessionParts;
 use super::session_refresh::{
-    DeltaPersistInput, DeltaPersistResult, persist_session_delta, refresh_session_from_storage,
+    DeltaPersistInput, DeltaPersistResult, SessionRefreshState, persist_session_delta,
+    refresh_session_from_storage,
 };
 use super::session_state::{
     DocumentSessionLifecycle, DocumentSessionStateEvent, SessionSearchIndexEvent,
@@ -256,14 +257,16 @@ impl DocumentSession {
         let Some(refreshed) = refresh_session_from_storage(
             storage,
             &self.doc,
-            self.peer_id,
-            self.record.peer_salt.as_deref(),
-            &self.app_kind,
-            &self.local_id,
-            &self.last_durable_version,
-            &self.pending_base_version,
-            self.lifecycle.is_deferred_birth(),
-            self.lifecycle.unsaved_local_edits(),
+            &SessionRefreshState {
+                peer_id: self.peer_id,
+                prev_peer_salt: self.record.peer_salt.as_deref(),
+                app_kind: &self.app_kind,
+                local_id: &self.local_id,
+                last_durable_version: &self.last_durable_version,
+                pending_base_version: &self.pending_base_version,
+                defer_initial_update: self.lifecycle.is_deferred_birth(),
+                unsaved_local_edits: self.lifecycle.unsaved_local_edits(),
+            },
         )?
         else {
             return Ok(false);

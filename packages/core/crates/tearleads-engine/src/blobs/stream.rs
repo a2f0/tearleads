@@ -58,21 +58,24 @@ pub fn chunk_additional_data(
     Ok(out)
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct BlobChunkSealKey<'a> {
+    pub(super) key: &'a [u8; 32],
+    pub(super) base_iv: &'a [u8; AES_GCM_IV_BYTES],
+    pub(super) namespace: &'a str,
+    pub(super) storage_key: &'a str,
+}
+
 pub(super) fn encrypt_one_chunk<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    key: &[u8; 32],
-    base_iv: &[u8; AES_GCM_IV_BYTES],
-    namespace: &str,
-    storage_key: &str,
+    seal: &BlobChunkSealKey<'_>,
     header_bytes: &[u8],
     chunk_index: u32,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, BlobError> {
-    let iv = derive_chunk_iv(base_iv, chunk_index);
-    let aad = chunk_additional_data(namespace, storage_key, chunk_index, header_bytes)?;
+    let iv = derive_chunk_iv(seal.base_iv, chunk_index);
+    let aad = chunk_additional_data(seal.namespace, seal.storage_key, chunk_index, header_bytes)?;
     let ciphertext = crypto
-        .aes_256_gcm_seal(key, &iv, &aad, plaintext)
+        .aes_256_gcm_seal(seal.key, &iv, &aad, plaintext)
         .map_err(|e| BlobError::Crypto(e.to_string()))?;
     if ciphertext.len() != plaintext.len() + AES_GCM_TAG_BYTES {
         return Err(BlobError::Crypto(
@@ -119,20 +122,17 @@ pub fn encrypt_blob_bytes<C: BulkCryptoPort + ?Sized>(
     let mut out = Vec::with_capacity(total_cap);
     out.extend_from_slice(&prefix_bytes);
 
+    let seal_key = BlobChunkSealKey {
+        key,
+        base_iv,
+        namespace,
+        storage_key,
+    };
     for chunk_index in 0..chunk_count {
         let start = usize::try_from(chunk_index).unwrap_or(0) * ENCRYPTED_BLOB_CHUNK_SIZE;
         let len = get_chunk_plaintext_byte_length(plaintext_len, chunk_index)?;
         let slice = plaintext.get(start..start + len).unwrap_or(&[]);
-        let ciphertext = encrypt_one_chunk(
-            crypto,
-            key,
-            base_iv,
-            namespace,
-            storage_key,
-            &header_bytes,
-            chunk_index,
-            slice,
-        )?;
+        let ciphertext = encrypt_one_chunk(crypto, &seal_key, &header_bytes, chunk_index, slice)?;
         out.extend_from_slice(&ciphertext);
     }
     Ok(out)
@@ -170,6 +170,26 @@ pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + 
     Ok(plaintext)
 }
 
+/// Key and AAD scope needed to authenticate and decrypt chunks of an encrypted v2 blob.
+pub struct BlobDecryptContext<'a> {
+    /// AES-256-GCM key bytes.
+    pub key: &'a [u8; 32],
+    /// Encrypted blob store namespace bound in chunk AAD.
+    pub namespace: &'a str,
+    /// Storage key bound in chunk AAD.
+    pub storage_key: &'a str,
+}
+
+impl std::fmt::Debug for BlobDecryptContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlobDecryptContext")
+            .field("key", &"[REDACTED]")
+            .field("namespace", &self.namespace)
+            .field("storage_key", &self.storage_key)
+            .finish()
+    }
+}
+
 /// Decrypts an arbitrary plaintext byte range `[offset, offset + len)` from an
 /// encrypted v2 `BlobByteSource`, authenticating every overlapping 5 MiB chunk
 /// (including chunk `0` when `plaintext_byte_length == 0` and `len == 0`).
@@ -177,14 +197,11 @@ pub(super) fn decrypt_one_chunk<S: BlobByteSource + ?Sized, C: BulkCryptoPort + 
 /// # Errors
 /// Returns [`BlobError::InvalidInput`] on out-of-range reads or
 /// [`BlobError::Integrity`] on authentication/format failures.
-#[allow(clippy::too_many_arguments)]
 pub fn decrypt_blob_range<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized>(
     source: &S,
     parsed: &ParsedEncryptedBlobEnvelope,
     crypto: &C,
-    key: &[u8; 32],
-    namespace: &str,
-    storage_key: &str,
+    ctx: &BlobDecryptContext<'_>,
     offset: u64,
     len: usize,
 ) -> Result<Vec<u8>, BlobError> {
@@ -198,7 +215,15 @@ pub fn decrypt_blob_range<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized
     }
     if len == 0 {
         if parsed.envelope.plaintext_byte_length == 0 {
-            let _ = decrypt_one_chunk(source, parsed, crypto, key, namespace, storage_key, 0)?;
+            let _ = decrypt_one_chunk(
+                source,
+                parsed,
+                crypto,
+                ctx.key,
+                ctx.namespace,
+                ctx.storage_key,
+                0,
+            )?;
         }
         return Ok(Vec::new());
     }
@@ -211,9 +236,9 @@ pub fn decrypt_blob_range<S: BlobByteSource + ?Sized, C: BulkCryptoPort + ?Sized
             source,
             parsed,
             crypto,
-            key,
-            namespace,
-            storage_key,
+            ctx.key,
+            ctx.namespace,
+            ctx.storage_key,
             chunk_index,
         )?;
         let chunk_offset = u64::from(chunk_index) * chunk_size_u64;

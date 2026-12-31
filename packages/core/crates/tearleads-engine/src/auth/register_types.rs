@@ -10,9 +10,10 @@ use zeroize::Zeroizing;
 
 use super::device_enrollment::RootKeyMaterial;
 use super::device_keys::{GeneratedDeviceKeys, UserDeviceDescriptor};
+use super::register_bundle::FoundingOrgBundle;
 use super::register_containers::BuiltContainerPlan;
 use super::register_documents::BuiltSeededDocument;
-use super::register_policies::{BuiltPrincipalPolicy, RegistrationAuthorContext};
+use super::register_policies::RegistrationAuthorContext;
 use super::register_priming::PrimedBootstrapProjections;
 use super::req_str;
 use crate::sync::{SyncError, is_sha256_hex};
@@ -252,28 +253,10 @@ pub(super) fn validate_registration_response(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn assemble_org_provisioning_body_fields(
     req: &mut serde_json::Map<String, Value>,
     ctx: &RegistrationAuthorContext<'_>,
-    admin_policy: &BuiltPrincipalPolicy,
-    member_policy: &BuiltPrincipalPolicy,
-    org_policy: &BuiltPrincipalPolicy,
-    root_container: &BuiltContainerPlan,
-    root_meta_doc: &BuiltSeededDocument,
-    org_meta_slot: &str,
-    org_meta_container: &BuiltContainerPlan,
-    org_meta_doc: &BuiltSeededDocument,
-    org_profile_doc: &BuiltSeededDocument,
-    roster_slot: &str,
-    roster_container: &BuiltContainerPlan,
-    roster_meta_doc: &BuiltSeededDocument,
-    roster_profile_doc: &BuiltSeededDocument,
-    custom_containers: &[(
-        BuiltContainerPlan,
-        BuiltSeededDocument,
-        &ProvisionedSystemContainerSpec,
-    )],
+    bundle: &FoundingOrgBundle<'_>,
 ) {
     req.insert("userId".to_owned(), Value::String(ctx.user_id.to_owned()));
     req.insert(
@@ -282,52 +265,61 @@ pub(super) fn assemble_org_provisioning_body_fields(
     );
     req.insert(
         "rootContainerId".to_owned(),
-        Value::String(root_container.container_id.clone()),
+        Value::String(bundle.root_container.container_id.clone()),
     );
     req.insert(
         "initialAdminGroup".to_owned(),
         crate::json_obj! {
-            "groupId": &admin_policy.principal_id,
-            "initialGroupPolicy": &admin_policy.request_json,
+            "groupId": &bundle.admin_policy.principal_id,
+            "initialGroupPolicy": &bundle.admin_policy.request_json,
         },
     );
     req.insert(
         "initialMemberGroup".to_owned(),
         crate::json_obj! {
-            "groupId": &member_policy.principal_id,
-            "initialGroupPolicy": &member_policy.request_json,
+            "groupId": &bundle.member_policy.principal_id,
+            "initialGroupPolicy": &bundle.member_policy.request_json,
         },
     );
     req.insert(
         "initialOrganizationPolicy".to_owned(),
-        org_policy.request_json.clone(),
+        bundle.org_policy.request_json.clone(),
     );
     req.insert(
         "initialRootContainer".to_owned(),
-        root_container.request_json.clone(),
+        bundle.root_container.request_json.clone(),
     );
     req.insert(
         "initialRootMetadataDocument".to_owned(),
-        root_meta_doc.provisioned_request_json.clone(),
+        bundle.root_meta_doc.provisioned_request_json.clone(),
     );
     req.insert(
         "initialOrganizationMetadataContainer".to_owned(),
-        system_container_request_json(org_meta_slot, org_meta_container, org_meta_doc),
+        system_container_request_json(
+            &bundle.org_meta_slot,
+            &bundle.org_meta_container,
+            &bundle.org_meta_doc,
+        ),
     );
     req.insert(
         "initialOrganizationProfileDocument".to_owned(),
-        org_profile_doc.provisioned_request_json.clone(),
+        bundle.org_profile_doc.provisioned_request_json.clone(),
     );
     req.insert(
         "initialRosterProfileContainer".to_owned(),
-        system_container_request_json(roster_slot, roster_container, roster_meta_doc),
+        system_container_request_json(
+            &bundle.roster_slot,
+            &bundle.roster_container,
+            &bundle.roster_meta_doc,
+        ),
     );
     req.insert(
         "initialRosterProfileDocument".to_owned(),
-        roster_profile_doc.provisioned_request_json.clone(),
+        bundle.roster_profile_doc.provisioned_request_json.clone(),
     );
-    if !custom_containers.is_empty() {
-        let items: Vec<Value> = custom_containers
+    if !bundle.custom_containers.is_empty() {
+        let items: Vec<Value> = bundle
+            .custom_containers
             .iter()
             .map(|(plan, doc, _)| {
                 system_container_request_json(
@@ -341,50 +333,15 @@ pub(super) fn assemble_org_provisioning_body_fields(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn assemble_registration_request_body(
     ctx: &RegistrationAuthorContext<'_>,
     accepted_legal_terms_version: &str,
     genesis_device_bundle: &Value,
     root_identity_pop: &Value,
-    admin_policy: &BuiltPrincipalPolicy,
-    member_policy: &BuiltPrincipalPolicy,
-    org_policy: &BuiltPrincipalPolicy,
-    root_container: &BuiltContainerPlan,
-    root_meta_doc: &BuiltSeededDocument,
-    org_meta_slot: &str,
-    org_meta_container: &BuiltContainerPlan,
-    org_meta_doc: &BuiltSeededDocument,
-    org_profile_doc: &BuiltSeededDocument,
-    roster_slot: &str,
-    roster_container: &BuiltContainerPlan,
-    roster_meta_doc: &BuiltSeededDocument,
-    roster_profile_doc: &BuiltSeededDocument,
-    custom_containers: &[(
-        BuiltContainerPlan,
-        BuiltSeededDocument,
-        &ProvisionedSystemContainerSpec,
-    )],
+    bundle: &FoundingOrgBundle<'_>,
 ) -> Value {
     let mut req = serde_json::Map::new();
-    assemble_org_provisioning_body_fields(
-        &mut req,
-        ctx,
-        admin_policy,
-        member_policy,
-        org_policy,
-        root_container,
-        root_meta_doc,
-        org_meta_slot,
-        org_meta_container,
-        org_meta_doc,
-        org_profile_doc,
-        roster_slot,
-        roster_container,
-        roster_meta_doc,
-        roster_profile_doc,
-        custom_containers,
-    );
+    assemble_org_provisioning_body_fields(&mut req, ctx, bundle);
     req.insert(
         "signingPublicKey".to_owned(),
         Value::String(encode_canonical_base64(ctx.root_signing_public_key)),

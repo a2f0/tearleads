@@ -5,7 +5,8 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
 use crate::blobs::envelope::{
-    ENCRYPTED_BLOB_CHUNK_SIZE, decrypt_blob_range, encrypt_blob_bytes, read_encrypted_blob_envelope,
+    BlobDecryptContext, ENCRYPTED_BLOB_CHUNK_SIZE, decrypt_blob_range, encrypt_blob_bytes,
+    read_encrypted_blob_envelope,
 };
 use crate::blobs::{
     BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore, MemoryBlobStore,
@@ -118,34 +119,20 @@ fn multi_chunk_streaming_range_empty_blob_and_tamper_refusals() {
     let empty_src = SliceBlobSource(&empty_enc);
     let empty_parsed = read_encrypted_blob_envelope(&empty_src).unwrap();
     assert_eq!(empty_parsed.envelope.chunk_count, 1);
+    let empty_ctx = BlobDecryptContext {
+        key: &key,
+        namespace: "ns-1",
+        storage_key: "k-empty",
+    };
     assert_eq!(
-        decrypt_blob_range(
-            &empty_src,
-            &empty_parsed,
-            &crypto,
-            &key,
-            "ns-1",
-            "k-empty",
-            0,
-            0
-        )
-        .unwrap(),
+        decrypt_blob_range(&empty_src, &empty_parsed, &crypto, &empty_ctx, 0, 0).unwrap(),
         b""
     );
     let mut tampered_empty = empty_enc.clone();
     *tampered_empty.last_mut().unwrap() ^= 0x01;
     let tampered_src = SliceBlobSource(&tampered_empty);
     assert!(matches!(
-        decrypt_blob_range(
-            &tampered_src,
-            &empty_parsed,
-            &crypto,
-            &key,
-            "ns-1",
-            "k-empty",
-            0,
-            0
-        ),
+        decrypt_blob_range(&tampered_src, &empty_parsed, &crypto, &empty_ctx, 0, 0),
         Err(BlobError::Integrity(_))
     ));
 
@@ -162,25 +149,26 @@ fn multi_chunk_streaming_range_empty_blob_and_tamper_refusals() {
     assert_eq!(parsed.envelope.chunk_count, 2);
 
     let boundary_offset = u64::try_from(ENCRYPTED_BLOB_CHUNK_SIZE - 512).unwrap();
-    let range = decrypt_blob_range(
-        &src,
-        &parsed,
-        &crypto,
-        &key,
-        "ns-big",
-        "k-big",
-        boundary_offset,
-        1024,
-    )
-    .unwrap();
+    let big_ctx = BlobDecryptContext {
+        key: &key,
+        namespace: "ns-big",
+        storage_key: "k-big",
+    };
+    let range =
+        decrypt_blob_range(&src, &parsed, &crypto, &big_ctx, boundary_offset, 1024).unwrap();
     assert_eq!(
         range.as_slice(),
         &big_plain[ENCRYPTED_BLOB_CHUNK_SIZE - 512..ENCRYPTED_BLOB_CHUNK_SIZE + 512]
     );
 
     // Wrong namespace, flipped header byte, and truncated ciphertext are all refused.
+    let wrong_ns = BlobDecryptContext {
+        key: &key,
+        namespace: "ns-other",
+        storage_key: "k-big",
+    };
     assert!(matches!(
-        decrypt_blob_range(&src, &parsed, &crypto, &key, "ns-other", "k-big", 0, 16),
+        decrypt_blob_range(&src, &parsed, &crypto, &wrong_ns, 0, 16),
         Err(BlobError::Integrity(_))
     ));
     let truncated = SliceBlobSource(&enc[..enc.len() - 1]);

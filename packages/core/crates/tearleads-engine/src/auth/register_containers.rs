@@ -52,8 +52,8 @@ impl BuiltContainerPlan {
 
 /// Builds a signed root container (`parentContainerId: null`) granted to `admin_group`
 /// and optionally read-granted to `member_group` (for independent `Organization Metadata`).
-pub(super) fn build_root_container_plan<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn build_root_container_plan(
+    rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
     container_id: &str,
     metadata_document_id: &str,
@@ -91,19 +91,18 @@ pub(super) fn build_root_container_plan<R: RngPort + ?Sized>(
         &[],
         &body_json,
     )?;
-    let manifest_hash = derive_container_manifest_hash(
-        ctx.organization_id,
+    let manifest_hash = derive_container_manifest_hash(&InitialContainerManifestInput {
+        organization_id: ctx.organization_id,
         container_id,
-        &event_hash,
-        None,
-        None,
-        &key_epoch_id,
-        &container_pk_b64,
+        event_hash: &event_hash,
+        parent: None,
+        container_key_epoch_id: &key_epoch_id,
+        container_key_public_key: &container_pk_b64,
         system_slot,
         metadata_document_id,
-        &direct_grants,
-        &principal_heads,
-    )?;
+        direct_grants: &direct_grants,
+        referenced_principal_heads: &principal_heads,
+    })?;
     let (key_epoch_json, key_epoch_hash) = build_key_epoch_json(
         container_id,
         &key_epoch_id,
@@ -182,8 +181,8 @@ fn build_root_grant_inputs(
 }
 
 #[inline(never)]
-fn build_root_group_wraps<R: RngPort + ?Sized>(
-    rng: &mut R,
+fn build_root_group_wraps(
+    rng: &mut dyn RngPort,
     kek: &[u8; 32],
     key_epoch_id: &str,
     manifest_hash: &str,
@@ -216,8 +215,8 @@ fn build_root_group_wraps<R: RngPort + ?Sized>(
 }
 
 /// Builds a signed child system container under `parent` (inheriting parent's KEK).
-pub(super) fn build_child_system_container_plan<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn build_child_system_container_plan(
+    rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
     container_id: &str,
     system_slot: &str,
@@ -252,19 +251,18 @@ pub(super) fn build_child_system_container_plan<R: RngPort + ?Sized>(
         &deps,
         &body_json,
     )?;
-    let manifest_hash = derive_container_manifest_hash(
-        ctx.organization_id,
+    let manifest_hash = derive_container_manifest_hash(&InitialContainerManifestInput {
+        organization_id: ctx.organization_id,
         container_id,
-        &event_hash,
-        Some(&parent.container_id),
-        Some(&parent.manifest_hash),
-        &key_epoch_id,
-        &container_pk_b64,
-        Some(system_slot),
-        container_id,
-        &[],
-        &[],
-    )?;
+        event_hash: &event_hash,
+        parent: Some((&parent.container_id, &parent.manifest_hash)),
+        container_key_epoch_id: &key_epoch_id,
+        container_key_public_key: &container_pk_b64,
+        system_slot: Some(system_slot),
+        metadata_document_id: container_id,
+        direct_grants: &[],
+        referenced_principal_heads: &[],
+    })?;
     let (key_epoch_json, key_epoch_hash) = build_key_epoch_json(
         container_id,
         &key_epoch_id,
@@ -326,8 +324,8 @@ pub(super) fn build_child_system_container_plan<R: RngPort + ?Sized>(
     })
 }
 
-pub(super) fn sign_access_event<R: RngPort + ?Sized>(
-    rng: &mut R,
+pub(super) fn sign_access_event(
+    rng: &mut dyn RngPort,
     ctx: &RegistrationAuthorContext<'_>,
     event_type: &str,
     object_kind: &str,
@@ -388,36 +386,39 @@ pub(super) fn sign_access_event<R: RngPort + ?Sized>(
     Ok((signed_val, event_hash))
 }
 
-#[allow(clippy::too_many_arguments)]
+struct InitialContainerManifestInput<'a> {
+    organization_id: &'a str,
+    container_id: &'a str,
+    event_hash: &'a str,
+    parent: Option<(&'a str, &'a str)>,
+    container_key_epoch_id: &'a str,
+    container_key_public_key: &'a str,
+    system_slot: Option<&'a str>,
+    metadata_document_id: &'a str,
+    direct_grants: &'a [Value],
+    referenced_principal_heads: &'a [Value],
+}
+
 #[inline(never)]
 fn derive_container_manifest_hash(
-    organization_id: &str,
-    container_id: &str,
-    event_hash: &str,
-    parent_container_id: Option<&str>,
-    parent_manifest_hash: Option<&str>,
-    container_key_epoch_id: &str,
-    container_key_public_key: &str,
-    system_slot: Option<&str>,
-    metadata_document_id: &str,
-    direct_grants: &[Value],
-    referenced_principal_heads: &[Value],
+    input: &InitialContainerManifestInput<'_>,
 ) -> Result<String, SyncError> {
+    let (parent_container_id, parent_manifest_hash) = input.parent.unzip();
     let state_json = json_obj! {
         "version": 1,
-        "containerId": container_id,
-        "organizationId": organization_id,
+        "containerId": input.container_id,
+        "organizationId": input.organization_id,
         "epoch": 1,
         "previousManifestHash": Value::Null,
-        "eventHash": event_hash,
+        "eventHash": input.event_hash,
         "parentContainerId": parent_container_id,
         "parentManifestHash": parent_manifest_hash,
-        "containerKeyEpochId": container_key_epoch_id,
-        "containerKeyPublicKey": container_key_public_key,
-        "systemSlot": system_slot,
-        "metadataDocumentId": metadata_document_id,
-        "directGrants": direct_grants,
-        "referencedPrincipalHeads": referenced_principal_heads,
+        "containerKeyEpochId": input.container_key_epoch_id,
+        "containerKeyPublicKey": input.container_key_public_key,
+        "systemSlot": input.system_slot,
+        "metadataDocumentId": input.metadata_document_id,
+        "directGrants": input.direct_grants,
+        "referencedPrincipalHeads": input.referenced_principal_heads,
         "referencedUserDeviceHeads": json_arr![],
     };
     let art = artifact_from_json(&state_json)?;
@@ -456,8 +457,8 @@ fn build_key_epoch_json(
 }
 
 #[inline(never)]
-fn wrap_kek_for_group<R: RngPort + ?Sized>(
-    rng: &mut R,
+fn wrap_kek_for_group(
+    rng: &mut dyn RngPort,
     kek: &[u8; 32],
     container_key_epoch_id: &str,
     manifest_hash: &str,

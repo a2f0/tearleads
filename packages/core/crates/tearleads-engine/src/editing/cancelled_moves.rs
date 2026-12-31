@@ -32,9 +32,9 @@ use crate::sync::document_write::random_uuid_v4;
 use super::EditingError;
 use super::document_relink::RelinkDocumentResult;
 use super::document_relink_intent::{
-    DocumentPlacementIntentWrite, ParkedPlacementState, classify_parked_placement_state,
-    fallback_primary_container, is_replayable_placement_intent, load_placed_document,
-    write_document_placement_intent, write_relink_projections,
+    DocumentPlacementIntentWrite, ParkedPlacementState, RelinkProjectionInput,
+    classify_parked_placement_state, fallback_primary_container, is_replayable_placement_intent,
+    load_placed_document, write_document_placement_intent, write_relink_projections,
 };
 
 /// Whether the user has cancelled this move, so that only a read is left to do.
@@ -206,16 +206,15 @@ pub(crate) fn try_cancel_document_placement_intent<S: StoragePort + ?Sized>(
             existing_primary,
             &restored,
         );
-        let shown = write_relink_projections(
-            tx,
-            &result.local_id,
-            Some(&server_doc_id),
-            &primary,
+        let relink = RelinkProjectionInput {
+            local_id: &result.local_id,
+            server_doc_id: Some(&server_doc_id),
+            primary_container_id: &primary,
             expected_org,
-            &restored,
-            &StringSet::new(),
-            now_iso,
-        )?;
+            links: &restored,
+            chosen: &StringSet::new(),
+        };
+        let shown = write_relink_projections(tx, &relink, now_iso)?;
         replace_intent_link_targets(tx, &prev.id, &next_id, &targets)?;
         let intent_type = if targets.iter().any(|(op, _)| !op.is_wanted()) {
             "document.move".to_owned()

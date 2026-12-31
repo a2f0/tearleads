@@ -7,7 +7,7 @@ use tearleads_client::repos::checkpoints::{
 };
 use tearleads_sqlite::NativeSqliteConnection;
 
-use crate::backup::codec::encode_backup_archive;
+use crate::backup::codec::{BackupEncodeInput, encode_backup_archive};
 use crate::backup::pipeline::{export_local_backup, restore_local_backup};
 use crate::backup::{
     BackupSourceMetadata, EngineBackupError, ExportLocalBackupOptions, IncidentRecordingOutcome,
@@ -248,32 +248,42 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     let dir = TempTestDir::new("backup-blob-undo");
     let mut conn = open_chacha_db(&dir, "db.db", 0x44);
 
+    let encode_case = |seed, table, blobs: &[crate::backup::BackupArchiveBlob]| {
+        encode_backup_archive(
+            &PureRustBulkCrypto,
+            &mut TestRng(seed),
+            BackupEncodeInput {
+                tables: &[table],
+                indexes: &[],
+                missing_blob_storage_keys: &[],
+                source: &BackupSourceMetadata {
+                    database_id: None,
+                    signing_fingerprint: None,
+                    user_agent: None,
+                },
+                created_at: "2026-06-15T10:00:00.000Z",
+                password: None,
+                kdf_iterations: None,
+            },
+            blobs,
+        )
+        .unwrap()
+        .1
+    };
     let bad_table = tearleads_client::backup::table::BackupTable {
         name: "bad_tbl".to_owned(),
         sql: "CREATE TABLE bad_tbl (id TEXT); DROP TABLE documents;".to_owned(),
         columns: vec!["id".to_owned()],
         rows: Vec::new(),
     };
-    let (_, bad_archive) = encode_backup_archive(
-        &PureRustBulkCrypto,
-        &mut TestRng(7),
-        &[bad_table],
-        &[],
+    let bad_archive = encode_case(
+        7,
+        bad_table,
         &[crate::backup::BackupArchiveBlob {
             storage_key: "att/never-written".to_owned(),
             bytes: b"should-not-write".to_vec(),
         }],
-        &[],
-        BackupSourceMetadata {
-            database_id: None,
-            signing_fingerprint: None,
-            user_agent: None,
-        },
-        "2026-06-15T10:00:00.000Z",
-        None,
-        None,
-    )
-    .unwrap();
+    );
     let mut blobs = MemoryBlobStore::new();
     blobs.write_blob("att/existing", b"original-bytes").unwrap();
     assert!(matches!(
@@ -300,11 +310,9 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
         columns: vec!["id".to_owned()],
         rows: Vec::new(),
     };
-    let (_, ok_archive) = encode_backup_archive(
-        &PureRustBulkCrypto,
-        &mut TestRng(8),
-        &[ok_table],
-        &[],
+    let ok_archive = encode_case(
+        8,
+        ok_table,
         &[
             crate::backup::BackupArchiveBlob {
                 storage_key: "att/existing".to_owned(),
@@ -315,17 +323,7 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
                 bytes: b"new-bytes".to_vec(),
             },
         ],
-        &[],
-        BackupSourceMetadata {
-            database_id: None,
-            signing_fingerprint: None,
-            user_agent: None,
-        },
-        "2026-06-15T10:00:00.000Z",
-        None,
-        None,
-    )
-    .unwrap();
+    );
 
     let mut failing = FailOnCreateTable { inner: &mut conn };
     let err = restore_local_backup(
