@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::auth::tests_remote_auth_ops::{
-    call_ok, deliver_json, enroll_signing_device, first_http,
+    deliver_json, enroll_signing_device, first_http, sync_step_json,
 };
 use crate::session_state::WasmEngineState;
 use crate::sync::sync_http_slots::READ_MODEL_BUSY_MESSAGE;
@@ -46,13 +46,13 @@ impl Sync {
             1,
             None,
         );
-        let (ticket, _, url, _) = first_http(&sync.call("syncStep", &json!({})));
+        let (ticket, _, url, _) = first_http(&sync.sync_step());
         assert!(url.ends_with("/auth/ws-ticket"), "{url}");
         (sync, ticket)
     }
 
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    pub(crate) fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     pub(crate) fn deliver(&mut self, request_id: u64, status: u16, body: &Value) -> Value {

@@ -17,10 +17,7 @@ mod sync;
 mod transparency;
 
 mod cmd_errors;
-/// Coarse domain command dispatcher (`#[cfg(test)]` legacy JSON harness + shared schema helper).
-mod commands;
 mod commands_bootstrap;
-mod commands_params;
 mod commands_slices;
 mod db_characteristics;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
@@ -40,6 +37,8 @@ mod test_host;
 mod test_host_mutations;
 #[cfg(test)]
 mod test_host_proto;
+#[cfg(test)]
+mod test_host_status;
 #[cfg(test)]
 mod test_host_sync;
 #[cfg(test)]

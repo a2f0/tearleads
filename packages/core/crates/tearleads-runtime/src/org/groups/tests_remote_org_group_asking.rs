@@ -217,39 +217,22 @@ fn group_scope_from_json(
     change: &Value,
     default_signing_fp: &str,
 ) -> tearleads_proto::engine::v1::PolicyJournalScope {
-    use tearleads_proto::engine::v1::{PolicyJournalDeviceSignerScope, PolicyJournalScope};
+    use tearleads_proto::engine::v1::PolicyJournalScope;
 
-    let scope_src = change
-        .get("scope")
-        .filter(|v| v.is_object())
-        .unwrap_or(change);
+    let scope_src = change.get("scope").filter(|v| v.is_object());
     let scope_str = |k: &str, default: &str| {
         scope_src
-            .get(k)
+            .and_then(|s| s.get(k))
             .and_then(Value::as_str)
             .unwrap_or(default)
             .to_owned()
     };
-    let device_signer = scope_src
-        .get("deviceSigner")
-        .filter(|v| v.is_object())
-        .map(|ds| PolicyJournalDeviceSignerScope {
-            device_id: ds["deviceId"].as_str().unwrap().to_owned(),
-            fingerprint: ds["fingerprint"].as_str().unwrap().to_owned(),
-        });
-    // `scope.userId` defaults to `USER_ID` (never the target member `change["userId"]`).
-    let scope_user_id = change
-        .get("scope")
-        .and_then(|s| s.get("userId"))
-        .and_then(Value::as_str)
-        .unwrap_or(USER_ID)
-        .to_owned();
     PolicyJournalScope {
         identity_trust_domain: scope_str("identityTrustDomain", API),
         organization_id: scope_str("organizationId", ORG_ID),
-        user_id: scope_user_id,
+        user_id: scope_str("userId", USER_ID),
         signing_fingerprint: scope_str("signingFingerprint", default_signing_fp),
-        device_signer,
+        device_signer: None,
     }
 }
 

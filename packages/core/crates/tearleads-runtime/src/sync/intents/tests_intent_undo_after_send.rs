@@ -18,7 +18,7 @@ use crate::sync::intents::tests_intent_replay_holds::{
     MOVE_DOC_ID, MOVE_F1, MOVE_F2, MOVE_F3, deliver_container_batch, placement_intent_targets,
     relink_move, setup_placement_doc_and_folders, start_move_f1_to,
 };
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 const META_DOC_ID: &str = "30000000-0000-4000-8000-000000000069";
@@ -57,7 +57,7 @@ fn half_sent_move() -> (NativeCallbackHost, WasmEngineState) {
         &json!({ "error": "denied" }),
     );
     let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (batch, _, _, _) = find_http_effect(&step).expect("F2 container batch");
     let step = deliver_container_batch(&host, &mut state, batch, &target, MOVE_F2);
     accept_the_link_only(&host, &mut state, &step);
@@ -81,7 +81,7 @@ pub(crate) fn assert_next_is_a_read(
     path: &str,
 ) {
     host.advance_ms(60_000);
-    let step = call_ok(host, state, "syncStep", &json!({}));
+    let step = sync_step_json(host, state);
     let (_, _, url, _) = find_http_effect(&step).unwrap_or_else(|| panic!("a read: {step}"));
     assert!(url.ends_with(path), "{url}");
 }
@@ -197,7 +197,7 @@ fn a_check_that_is_refused_does_not_settle_by_what_was_read_before() {
     let (host, mut state) = half_sent_move();
     cancel_doc_pl(&host, &mut state);
     host.advance_ms(60_000);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (read, _, _, _) = find_http_effect(&step).expect("the check");
     let denied = json!({ "error": "denied" });
     let step = deliver_http_json(&host, &mut state, read, 403, &denied);
@@ -245,7 +245,7 @@ fn one_of_two_links_that_the_server_has_is_taken_back_there() {
         MOVE_F2,
         META_DOC_ID,
     );
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (head, _, _, _) = find_http_effect(&step).expect("the document's head");
     let step = deliver_http_json(&host, &mut state, head, 200, &document.projection);
     let (folder, _, _, _) = find_http_effect(&step).expect("F2");
@@ -331,7 +331,7 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
     state.sync = saved_sync;
     let _ = relink_move(&host, &mut state, MOVE_F1, MOVE_F2);
     cancel_doc_pl(&host, &mut state);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (read, _, url, _) = find_http_effect(&step).expect("cancelled head check");
     assert!(url.ends_with(HEAD_READ), "{url}");
     let _ = deliver_http_json(&host, &mut state, read, 403, &json!({ "error": "denied" }));
@@ -339,7 +339,7 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
     // Trigger a DocumentSync pull whose verified head places the doc in F2.
     let f2_head = build_doc_projection_fixture(&host, ORG_ID, MOVE_F2, MOVE_DOC_ID, &actor);
     crate::test_host::queue_doc_sync_proto(&host, &mut state, "doc-pl", MOVE_DOC_ID);
-    let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let mut step = sync_step_json(&host, &mut state);
     let mut pulled_head = false;
     for _ in 0..8 {
         let Some((req, _, url, _)) = find_http_effect(&step) else {

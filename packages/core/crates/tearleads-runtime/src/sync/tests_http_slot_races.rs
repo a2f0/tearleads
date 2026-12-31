@@ -121,7 +121,7 @@ pub(crate) fn with_open_replay() -> (Sync, u64) {
 pub(crate) fn open_replay(mut sync: Sync) -> (Sync, u64) {
     upsert_synced_ctr(&sync.host, &mut sync.state, ROOT_ID, None, "Root", None);
     create_child_id(&sync.host, &mut sync.state, ROOT_ID, "Replayed");
-    let mut status = sync.call("syncStep", &json!({}));
+    let mut status = sync.sync_step();
     while sync
         .state
         .sync

@@ -4,8 +4,8 @@
 use std::cell::{Cell, RefCell};
 
 use super::*;
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::auth::tests_remote_pairing_fixtures::{answer_request, start_sync};
-use crate::commands::dispatch_engine_command_with_state;
 use crate::org::tests_remote_unanswered_rotation::Request;
 use crate::remote::tests_remote_unanswered_recovery::read_rotation_marker;
 use crate::test_host::FaultySqlHost;
@@ -187,18 +187,11 @@ fn the_page_looks_again_after_a_removal_if_the_next_keys_cannot_be_stored() {
         statements: RefCell::new(Vec::new()),
         locks_per_statement: Cell::new(false),
     };
-    let body = body.to_string();
-    let answer = json!({
-        "method": "syncDeliverHttpResponse",
-        "params": { "requestId": request.id, "status": code, "headers": [], "body": body },
-    });
-    let answer = serde_json::to_vec(&answer).unwrap();
-    let ended = dispatch_engine_command_with_state(&faulty, &mut install.state, &answer);
-    let ended: Value = serde_json::from_slice(&ended).unwrap();
+    let ended = deliver_json(&faulty, &mut install.state, request.id, code, &body);
     install.host = faulty.inner;
     // It still signs out before it ends.
     let Install { host, state, .. } = &mut install;
-    let ended = drive_workflow(host, state, &mut server, ended["result"].clone());
+    let ended = drive_workflow(host, state, &mut server, ended);
     assert_eq!(ended["lastWorkflowResult"]["ok"], false, "{ended}");
     install.effects = ended["effects"].clone();
     expect_stopped(&mut install, &keys, &device_id);

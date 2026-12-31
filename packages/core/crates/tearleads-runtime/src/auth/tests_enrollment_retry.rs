@@ -358,7 +358,7 @@ fn ending_enrollment_retry_during_sending_drops_inflight_workflow() {
     assert!(world.is_open());
 
     world.laptop.host.advance_ms(5_000);
-    let sending = world.call("syncStep", &json!({}));
+    let sending = world.sync_step();
     let req = crate::org::tests_remote_unanswered_rotation::pending(&sending)
         .unwrap_or_else(|| panic!("expected in-flight enrollment retry request: {sending}"));
     assert!(req.url.contains(LIST), "{}", req.url);

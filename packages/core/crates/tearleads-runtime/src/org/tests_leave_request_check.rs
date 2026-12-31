@@ -6,7 +6,7 @@ use tearleads_client::repos::incidents::list_security_incidents;
 use tearleads_client::repos::leave_request_checks::{LeaveRequestCheck, save_leave_request_check};
 use tearleads_core::keying::base64::encode_canonical_base64;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync, sync_step_json};
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_org_mutations::{API, BOB_ID, NOW_ISO, ORG_ID};
 
@@ -198,7 +198,7 @@ fn trust_epoch_advance_requeues_leave_request_checks_and_invalidates_org_manager
     let fp = "a".repeat(64);
     seed_leave_check(&host, &members_hash, &req_json, &fp);
     // Initial step records the starting trust epoch with nothing unchecked.
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     assert!(!has_slice_invalidation(&step1, "org-manager"));
 
     // Another verified read advances BOB's device chain checkpoint and bumps trust_epoch.
@@ -212,7 +212,7 @@ fn trust_epoch_advance_requeues_leave_request_checks_and_invalidates_org_manager
     );
     state.sync.as_mut().unwrap().note_trust_commit();
 
-    let step2 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step2 = sync_step_json(&host, &mut state);
     assert!(
         has_slice_invalidation(&step2, "org-manager"),
         "expected org-manager invalidation after device chain checkpoint advance, got {step2}"

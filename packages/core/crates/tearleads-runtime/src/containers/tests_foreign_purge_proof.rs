@@ -29,7 +29,7 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DEV_ID, DOC_ID, ORG_ID, RUNTIME_SEED, USER_ID, setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -200,7 +200,7 @@ fn sync_note(
     answer: &dyn Fn(&str, &Value) -> (u16, Value),
 ) -> Vec<String> {
     crate::test_host::queue_doc_sync_proto(host, state, NOTE, DOC_ID);
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    let mut step = sync_step_json(host, state);
     let mut asked = Vec::new();
     while let Some((id, _, url, body)) = find_http_effect(&step) {
         assert!(asked.len() < 20, "the sync does not end: {asked:?}");

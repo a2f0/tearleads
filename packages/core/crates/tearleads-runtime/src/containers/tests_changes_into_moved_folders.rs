@@ -338,7 +338,7 @@ fn a_file_removed_before_a_move_is_asked_for_again_once_the_move_is_settled() {
     );
 
     // The folder is moved while the server is asked what files it has.
-    let mut step = device.call("syncStep", &json!({}));
+    let mut step = device.sync_step();
     let asked_for_files = loop {
         let (id, _, url, _) = find_http_effect(&step).unwrap();
         if url.ends_with("/attachments") {

@@ -25,8 +25,8 @@ use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
-    install_credentials_with_foreign_signer,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
+    install_credentials_with_foreign_signer, sync_step_json,
 };
 
 #[test]
@@ -160,7 +160,7 @@ fn container_create_adoption_refuses_foreign_signer() {
         RUNTIME_SEED,
     );
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (req1, method1, url1, _) = find_http_effect(&step1).expect("parent projection fetch");
     assert_eq!(method1, "POST");
     assert!(
@@ -248,7 +248,7 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
         );
     }
     let _ = crate::test_host::move_container_proto(&host, &mut state, child_id, dst_id).unwrap();
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (req1, method1, url1, _) = find_http_effect(&step1).expect("move projection fetch");
     assert_eq!(method1, "POST");
     assert!(

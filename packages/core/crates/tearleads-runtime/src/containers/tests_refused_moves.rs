@@ -24,7 +24,7 @@ use crate::sync::tests_live_sync::{
     CTR_ID, DOC_ID, ORG_ID, RUNTIME_SEED, setup_acknowledged_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_for_container, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_for_container, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::{
     NativeCallbackHost, cancel_container_move_proto, list_pending_writes_proto,
@@ -118,8 +118,8 @@ impl Device {
         device
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn save_note(&mut self, local_id: &str, document_id: Option<&str>, folder_id: &str) {
@@ -168,7 +168,7 @@ impl Device {
     fn sync(&mut self) -> Vec<String> {
         let mut changes = Vec::new();
         self.invalidated.clear();
-        let mut step = self.call("syncStep", &json!({}));
+        let mut step = self.sync_step();
         loop {
             for effect in step["effects"].as_array().into_iter().flatten() {
                 if effect["type"] == "invalidateSlices" {
@@ -415,7 +415,7 @@ fn a_move_that_is_still_prepared_names_a_reason_only_if_that_lasts() {
 fn a_server_that_is_unavailable_is_no_reason() {
     let mut device = Device::new();
     device.move_folder(STUCK, ARCHIVE);
-    let step = device.call("syncStep", &json!({}));
+    let step = device.sync_step();
     let (id, ..) = find_http_effect(&step).unwrap();
     let no = json!({ "error": "not now" });
     let _ = deliver_http_json(&device.host, &mut device.state, id, 503, &no);

@@ -11,7 +11,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 pub(crate) fn upsert_synced_ctr(
@@ -256,7 +256,7 @@ fn stale_inflight_root_crawl_ignored_by_refresh_epoch() {
         let (host, mut state, _actor) = setup_authed_engine(false);
         upsert_synced_ctr(&host, &mut state, ROOT_ID, None, "Root", None);
         let _ = crate::test_host::sync_request_crawl_proto(&host, &mut state, None, None);
-        let stale_step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let stale_step = sync_step_json(&host, &mut state);
         let (stale_req, _, _, _) = find_http_effect(&stale_step).expect("epoch-0 root crawl");
         let started = crate::test_host::sync_refresh_root_lane_proto(
             &host,
@@ -294,7 +294,7 @@ fn step_and_refuse_create(
 ) -> Value {
     use crate::sync::intents::sync_intent_reconcile::tests_backoff::read_create;
     use tearleads_client::repos::intents::LocalIntentSyncStatus;
-    let step = call_ok(host, state, "syncStep", &json!({}));
+    let step = sync_step_json(host, state);
     let (req, _, url, _) = find_http_effect(&step).expect("child projection query");
     assert!(
         url.contains("/containers/writer-projections/query")
@@ -419,7 +419,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "FreshDuringCooldown",
         "peer-fresh",
     );
-    let fresh_step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let fresh_step = sync_step_json(&host, &mut state);
     assert_other_org_runs_and_parks(&host, &mut state, &fresh_step, &child_id);
 
     // 3. Fresh child_b preempts expired child_id; once both are in retry state, a slow
@@ -439,7 +439,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
         "expired retry child_id must be paced after child_b refuses"
     );
     host.advance_ms(2_500);
-    let step_a = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step_a = sync_step_json(&host, &mut state);
     let (req_a, _, url_a, _) = find_http_effect(&step_a).expect("child_id runs after cooldown");
     assert!(
         url_a.contains("/containers/writer-projections/query")
@@ -460,7 +460,7 @@ fn hydrated_create_adoption_retries_after_403_2fa_and_409_and_rearms_after_backo
     );
 
     host.advance_ms(60_000);
-    let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s3 = sync_step_json(&host, &mut state);
     let (_, _, url3, _) = find_http_effect(&s3).expect("projection query 3 after recovery");
     assert!(url3.contains("/containers/writer-projections/query"));
 }

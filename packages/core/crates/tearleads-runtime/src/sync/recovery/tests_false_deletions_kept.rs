@@ -246,12 +246,12 @@ fn an_app_that_closes_halfway_goes_on_at_the_next_start() {
         url.contains("/principals/organization/").then_some(())
     };
     device.start();
-    let _ = device.call("syncStep", &json!({}));
+    let _ = device.sync_step();
     assert_eq!((device.deleted_in(), device.queued()), (Some(foreign()), 1));
     assert!(device.copy().is_some());
 
     device.start();
-    let mut step = device.call("syncStep", &json!({}));
+    let mut step = device.sync_step();
     for _ in 0..20 {
         let was_policy = asks_for_policy(&step).is_some();
         let (id, _, url, body) = find_http_effect(&step).expect("the check is due");

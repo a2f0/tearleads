@@ -55,7 +55,7 @@ fn an_empty_listing_sends_the_folder_after_the_failed_note_went_out() {
             device.answer(request_id, 200, &empty_parent_pages(&body));
         } else {
             device.host.advance_ms(500);
-            device.step = call_ok(&device.host, &mut device.state, "syncStep", &json!({}));
+            device.step = sync_step_json(&device.host, &mut device.state);
         }
     }
     let queue = device.queue().items;

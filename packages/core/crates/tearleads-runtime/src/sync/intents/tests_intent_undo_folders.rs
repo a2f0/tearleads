@@ -19,7 +19,7 @@ use crate::session_state::WasmEngineState;
 use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 use crate::sync::intents::tests_intent_undo_after_send::{assert_next_is_a_read, lose_the_answer};
 use crate::sync::tests_live_sync::{ORG_ID, setup_acknowledged_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::{NativeCallbackHost, cancel_container_move_proto};
 
 const FOLDER_READ: &str = "/containers/writer-projections/query";
@@ -109,7 +109,7 @@ fn folder_move_without_an_answer() -> (NativeCallbackHost, WasmEngineState) {
     exec.prime_verified_container_projection(ROOT_ID.to_owned(), primed(&root, &[&root]));
     exec.prime_verified_container_projection(MOVED.to_owned(), primed(&moved, &[&root, &moved]));
     move_to(&host, &mut state, TEAM);
-    let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let mut step = sync_step_json(&host, &mut state);
     for _ in 0..8 {
         let (request, _, url, _) =
             find_http_effect(&step).unwrap_or_else(|| panic!("a request of the move: {step}"));
@@ -178,7 +178,7 @@ fn answer_the_read_step(
     state: &mut WasmEngineState,
     batch: &Value,
 ) -> (Value, Option<(u64, String)>) {
-    let step = call_ok(host, state, "syncStep", &json!({}));
+    let step = sync_step_json(host, state);
     let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
     assert!(url.ends_with(FOLDER_READ), "{url}");
     let step = deliver_http_json(host, state, read, 200, batch);
@@ -301,7 +301,7 @@ fn a_cancelled_folder_move_checks_the_server_even_if_its_target_is_missing() {
 fn a_cancelled_folder_move_that_cannot_be_checked_stays_and_is_checked_again() {
     let (host, mut state, _) = folder_that_the_server_has_in_team();
     assert!(cancel_moved(&host, &mut state).cancelled);
-    let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step = sync_step_json(&host, &mut state);
     let (read, _, url, _) = find_http_effect(&step).expect("the folder's head");
     assert!(url.ends_with(FOLDER_READ), "{url}");
     let _ = deliver_http_json(&host, &mut state, read, 403, &json!({ "error": "denied" }));

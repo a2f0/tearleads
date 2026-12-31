@@ -23,7 +23,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::session_state::WasmEngineState;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 #[path = "tests_unlink_after_new_key.rs"]
@@ -80,7 +80,7 @@ fn sync(
     refused: &str,
 ) -> Vec<String> {
     let mut asked = Vec::new();
-    let mut step = call_ok(host, state, "syncStep", &json!({}));
+    let mut step = sync_step_json(host, state);
     for _ in 0..20 {
         let Some((request, _, url, _)) = find_http_effect(&step) else {
             break;

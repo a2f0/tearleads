@@ -22,8 +22,8 @@ use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projectio
 use crate::sync::intents::tests_intent_replay_extra::{first_http_body_utf8, upsert_synced_ctr};
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
-    install_credentials_with_foreign_signer,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect,
+    install_credentials_with_foreign_signer, sync_step_json,
 };
 
 pub(crate) fn create_child_id(
@@ -63,7 +63,7 @@ fn hydrated_container_create_refuses_foreign_listing_instead_of_settling_blindly
     hydrated.metadata_document_id = Some("meta-foreign-hydrated".to_owned());
     crate::test_host::upsert_container_req_proto(&host, &mut state, &hydrated);
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (req1, method1, url1, _) =
         find_http_effect(&step1).expect("hydrated create must verify projection before settling");
     assert_eq!(method1, "POST");
@@ -141,7 +141,7 @@ fn container_create_409_then_404_parks_destination_deleted_and_reconciles_tombst
 
     let child_id = create_child_id(&host, &mut state, ROOT_ID, "PeerDeleted");
 
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (req1, _, url1, _) = find_http_effect(&s1).expect("parent projection fetch");
     assert!(url1.contains("/containers/writer-projections/query"));
 

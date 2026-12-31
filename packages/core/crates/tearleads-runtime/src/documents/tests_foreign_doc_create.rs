@@ -16,8 +16,8 @@ use crate::remote::tests_mutations::{ROOT_ID, upsert_root};
 use crate::sync::intents::tests_intent_replay_and_seed::wrap_container_projection_batch;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
-    know_founder,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, know_founder,
+    sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -108,7 +108,7 @@ fn drive_conflicted_create_from_step(
     let (req1, method1, url1, _) = initial_step
         .and_then(find_http_effect)
         .or_else(|| {
-            let step1 = call_ok(host, state, "syncStep", &json!({}));
+            let step1 = sync_step_json(host, state);
             find_http_effect(&step1)
         })
         .expect("fetch container projection");
@@ -246,7 +246,7 @@ fn foreign_document_create_parks_terminally_unblocks_sibling_and_survives_crawl_
     );
     let (req4, method4, url4, body4) = find_http_effect(&step4)
         .or_else(|| {
-            let step4b = call_ok(&host, &mut state, "syncStep", &json!({}));
+            let step4b = sync_step_json(&host, &mut state);
             find_http_effect(&step4b)
         })
         .expect("sibling create starts immediately");
@@ -352,7 +352,7 @@ fn inflight_relink_during_foreign_409_projection_check_skips_parking_and_retries
     let (host, mut state, doc_id, root_proj, own_birth_proj) =
         setup_misplaced_own_create(birth_id, local_id, "30000000-0000-4000-8000-000000000093");
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (req1, _, _, _) = find_http_effect(&step1).expect("fetch root projection");
     let step2 = deliver_http_json(
         &host,
