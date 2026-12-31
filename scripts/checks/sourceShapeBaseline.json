@@ -196,7 +196,7 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/seed/external_shares.rs": {
-      "rustTooManyArguments": 3
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {
       "rustTooManyArguments": 3
@@ -215,9 +215,6 @@
     },
     "packages/core/crates/tearleads-engine/src/seed/roster_grants.rs": {
       "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_profiles.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/roster_rematerialize.rs": {
       "rustTooManyArguments": 3
@@ -244,25 +241,7 @@
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-engine/src/seed/runner_online.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_attachments.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_attachments_reconcile.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_docs.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_folders.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_owner.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online_steps.rs": {
-      "rustTooManyArguments": 3
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/tests_doc_recovery.rs": {
       "rustTooManyArguments": 1
