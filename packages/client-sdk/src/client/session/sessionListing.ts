@@ -20,7 +20,7 @@ export function userSessionsFromResponse(
       signingKeyFingerprint,
     }) => ({
       createdAt,
-      deviceId: deviceId ?? null,
+      deviceId,
       id,
       ipAddresses,
       isCurrent,

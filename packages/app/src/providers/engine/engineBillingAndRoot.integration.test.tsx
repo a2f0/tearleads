@@ -77,6 +77,7 @@ test("billing and organization query workflows route through remoteBillingWorkfl
                 syncPaused: false,
               },
             ],
+            revision: "rev-1",
           },
           ok: true,
         };

@@ -102,7 +102,7 @@ test("a root session belongs to the first device that it enrolls", async () => {
 
 test("a removal ends the sessions that name no device, but not its own", async () => {
   const { chain, phone, phoneToken, user } = await pairPhoneFromInstall();
-  // One of these could be the laptop's, from before sessions recorded a device.
+  // Root sessions carry deviceId: null rather than an enrolled device.
   const unknown = await rootSignIn(user);
   const caller = await rootSignIn(user);
 
@@ -122,8 +122,8 @@ test("a device that asked to be paired is not the one that approves it", async (
   const { body } = buildPairingRequest(tablet);
   expect((await createPairingRequest(body)).status).toBe(200);
 
-  // An earlier web app, whose session names no device, approves with the root
-  // key. The session must not live on as the tablet's when the laptop goes.
+  // A root session carrying no enrolled device approves with the root key.
+  // The session must not live on as the tablet's when the laptop goes.
   const token = await rootSignIn(user);
   const approved = await chain.apply({ add: [tablet] });
   expect((await commitUserDeviceState(approved.bundle, token)).status).toBe(

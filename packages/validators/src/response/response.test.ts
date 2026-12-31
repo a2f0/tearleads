@@ -16,6 +16,7 @@ import {
   isListDocumentAttachmentsResponse,
   isListSessionsResponse,
   isMultipartBlobStageStatusResponse,
+  isOrganizationMembershipsResponse,
   isPrincipalPolicyBundleResponse,
   isPrincipalStateResponse,
   isUploadMultipartBlobPartResponse,
@@ -140,6 +141,16 @@ test("session responses", () => {
     isListSessionsResponse({ sessions: [{ ...session, id: "bad" }] }),
   ).toBe(false);
   expect(isListSessionsResponse(null)).toBe(false);
+});
+
+test("organization memberships responses require revision", () => {
+  expect(
+    isOrganizationMembershipsResponse({ memberships: [], revision: "rev-1" }),
+  ).toBe(true);
+  expect(isOrganizationMembershipsResponse({ memberships: [] })).toBe(false);
+  expect(
+    isOrganizationMembershipsResponse({ memberships: [], revision: 123 }),
+  ).toBe(false);
 });
 
 test("multipart blob stage responses", () => {

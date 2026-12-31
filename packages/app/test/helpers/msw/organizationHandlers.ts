@@ -27,6 +27,6 @@ export const organizationHandlers = [
   ),
   // Connect-time membership refresh: no organization is paused by default.
   http.get("http://localhost:3001/organization-memberships", () =>
-    HttpResponse.json({ memberships: [] }),
+    HttpResponse.json({ memberships: [], revision: "rev-0" }),
   ),
 ];
