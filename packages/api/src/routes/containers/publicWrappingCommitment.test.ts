@@ -8,7 +8,7 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import {
   bootstrapRoot,
   createSignedAccessEvent,

@@ -8,12 +8,12 @@ import {
   wrapDekForRecipients,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/auth/userDeviceStateFixtures";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
 import {
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../../../test/helpers/principalState";
-import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import { listRegisteredUserIdentityKeys } from "../read/principalIdentityBundles";
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "./principalMemberEnvelopes";
 

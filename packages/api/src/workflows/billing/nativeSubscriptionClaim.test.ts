@@ -10,6 +10,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
 import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
+import { readOpenSeatAssignmentUserIds } from "../../../test/helpers/billing/billingWorkflowFixtures";
 import { registerPersonalOrganization } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
   readOrganizationBillingColumns,
@@ -19,7 +20,6 @@ import {
   buildNativeClaimSubscription,
   claimNativeSubscription,
 } from "../../../test/helpers/billing/stripeWorkflowFixtures";
-import { readOpenSeatAssignmentUserIds } from "../../../test/helpers/billingWorkflowFixtures";
 import { runNativePurchaseEligibilityWorkflow } from "./nativePurchaseEligibility";
 import { runGetOrganizationBillingHistoryWorkflow } from "./organizationBillingHistoryAccess";
 

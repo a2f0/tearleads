@@ -5,12 +5,12 @@ import {
   createContainerRotationArtifacts,
   verifyUserContainerKekState,
 } from "../../../test/helpers/accessWrite/containerKekFixtures";
-import { createTestContainerKekMaterial } from "../../../test/helpers/containerKekMaterial";
+import { createTestContainerKekMaterial } from "../../../test/helpers/containers/containerKekMaterial";
 import {
   createContainerKekStoreUserKey,
   createContainerKekStoreKeyEpoch as createContainerKeyEpochFixture,
   createContainerKekStoreManifestFixture as createContainerManifestFixture,
-} from "../../../test/helpers/containerKekStoreFixtures";
+} from "../../../test/helpers/containers/containerKekStoreFixtures";
 import {
   getContainerKeyEpochKeyring,
   getCurrentContainerKeyEpoch,

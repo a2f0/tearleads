@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   blobObjectBytes,
   readBlobObjectText,
-} from "../../test/helpers/blobObjectStore";
+} from "../../test/helpers/blobs/blobObjectStore";
 import { sha256Hex } from "../utils/sha256";
 import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "./signedMemoryBlobObjectStore";
 

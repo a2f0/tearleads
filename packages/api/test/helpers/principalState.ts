@@ -18,7 +18,7 @@ import { storeVerifiedPrincipalDirectoryBindings } from "../../src/workflows/pri
 import {
   type FixtureProjectionMember,
   registeredProjection,
-} from "./policyProjection";
+} from "./principals/policyProjection";
 
 export function storePrincipalState(
   input: PrincipalStateBundleInput,

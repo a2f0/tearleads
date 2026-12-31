@@ -2,18 +2,18 @@ import { expect, test } from "bun:test";
 import {
   buildRekeyRequest,
   buildRevokeRequest,
-} from "../../../test/helpers/containerMutationRotations";
-import { postMutation } from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/containers/containerMutationRotations";
+import { postMutation } from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   createOwnedTree,
   isPathCurrent,
-} from "../../../test/helpers/ownedContainerTree";
+} from "../../../test/helpers/containers/ownedContainerTree";
 import {
   deriveRotatedContainerState,
   fetchContainerProjection,
   revokePureApiContainer,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
 
 test("self-revoke refuses clearly without stranding a deeper grantee", async () => {
   const tree = await createOwnedTree(2);

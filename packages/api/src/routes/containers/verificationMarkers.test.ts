@@ -10,13 +10,13 @@ import {
   postRecite as post,
   buildReciteRequest as request,
   createReciteScenario as scenario,
-} from "../../../test/helpers/containerRecite";
+} from "../../../test/helpers/containers/containerRecite";
+import { withStoredContainerManifest } from "../../../test/helpers/containers/storedContainerMutation";
 import {
   decodeServedContainerProjection,
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { withStoredContainerManifest } from "../../../test/helpers/storedContainerMutation";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import * as manifestStore from "../../access/read/accessManifestStore";
 import { routeApp } from "../../routeApp";

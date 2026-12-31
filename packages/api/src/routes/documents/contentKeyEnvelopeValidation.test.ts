@@ -11,8 +11,8 @@ import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { buildMalformedContentKeyEnvelopes } from "../../../test/helpers/documents/createDocumentFixtures";
 import {
   createDocumentRequest,

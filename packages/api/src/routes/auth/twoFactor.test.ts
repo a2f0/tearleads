@@ -6,8 +6,6 @@ import {
   VERIFY_ERROR_CODES,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   authenticatorCode,
   enableTwoFactorForTest,
@@ -15,7 +13,9 @@ import {
   signedTwoFactorSetupBody,
   twoFactorRequest,
   verifyWithSecondFactor,
-} from "../../../test/helpers/twoFactor";
+} from "../../../test/helpers/auth/twoFactor";
+import { authenticate } from "../../../test/helpers/authenticate";
+import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 async function signedInUser(): Promise<TestUser> {
   const user = createTestUser();

@@ -4,15 +4,15 @@ import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response
 import {
   postContainerDelete,
   signContainerDelete,
-} from "../../../../test/helpers/containerDelete";
-import {
-  buildDocumentLinkRequest,
-  rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/containers/containerDelete";
 import {
   DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   queueContendersBehindHead,
 } from "../../../../test/helpers/documents/concurrencyFixtures";
+import {
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import {
   decodeServedDocumentProjection,

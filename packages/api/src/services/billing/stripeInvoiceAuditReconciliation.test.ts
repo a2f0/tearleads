@@ -12,7 +12,7 @@ import {
 import {
   paidInvoiceEvent,
   stripeSubscriptionBody,
-} from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripeWebhook";
 
 test("an ambiguous cycle records its total and still reconciles paid seats", async () => {
   const { invoiceId, organizationId, subscription, subscriptionId } =

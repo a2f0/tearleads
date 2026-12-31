@@ -11,11 +11,13 @@ import { createTestUser } from "@tearleads/test-utils";
 import { isListContainerParentLanesResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { grantContainerThroughReadGroup } from "../../../../test/helpers/containerGroupGrant";
+import { grantContainerThroughReadGroup } from "../../../../test/helpers/containers/containerGroupGrant";
 import {
   readContainerParentLaneResults,
   requestContainerParentLanes,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
+import { loadRegisteredContainerRoots } from "../../../../test/helpers/containers/listContainerRoots";
+import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
 import { createChildContainerFixture } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
@@ -23,8 +25,6 @@ import {
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { loadRegisteredContainerRoots } from "../../../../test/helpers/listContainerRoots";
-import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
 import { registerUser } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";

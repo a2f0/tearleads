@@ -4,6 +4,11 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../../test/helpers/api";
+import {
+  createPureApiChild,
+  fetchContainerProjection,
+  sharePureApiContainer,
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import { postChildContainerWithMetadataDocument } from "../../../../test/helpers/documents/routeFixtures";
 import { createDocumentRequest } from "../../../../test/helpers/keyingWriterProjectionDocument";
 import {
@@ -11,19 +16,14 @@ import {
   registeredRoot,
   type StoredRootFixture,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../../test/helpers/organizationMembership";
-import {
-  createPureApiChild,
-  fetchContainerProjection,
-  sharePureApiContainer,
-} from "../../../../test/helpers/pureApiContainerOps";
+import { addOrganizationMember } from "../../../../test/helpers/organizations/organizationMembership";
 import {
   type Preemption,
   purgeAndRecover,
   type Recovery,
   storedContainerOrganization,
   storedDocumentOrganization,
-} from "../../../../test/helpers/purgedOrganizationRecovery";
+} from "../../../../test/helpers/organizations/purgedOrganizationRecovery";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 
 const DOCUMENT_RESERVED = `{"error":"Document ID is reserved for its purged organization's recovery"}`;

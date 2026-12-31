@@ -6,7 +6,7 @@ import type {
   CreateOrganizationGroupRequest,
   PrincipalPolicyRef,
 } from "@tearleads/validators/request";
-import { principalPolicyRef } from "../principalPolicyRefs";
+import { principalPolicyRef } from "../principals/principalPolicyRefs";
 
 export async function principalHeadFromInitialGroupPolicy(input: {
   group: CreateOrganizationGroupRequest;

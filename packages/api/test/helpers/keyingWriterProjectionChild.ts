@@ -7,17 +7,17 @@ import type { TestUser } from "@tearleads/test-utils";
 import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import { isContainerCreateWithMetadataDocumentResponse } from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
-import { buildMetadataDocumentCreateRequest } from "./containerCreateRequests";
-import { createTestContainerKekMaterial } from "./containerKekMaterial";
-import { assembleContainerCreateRequest } from "./containerMutationWire";
+import { buildMetadataDocumentCreateRequest } from "./containers/containerCreateRequests";
+import { createTestContainerKekMaterial } from "./containers/containerKekMaterial";
+import { assembleContainerCreateRequest } from "./containers/containerMutationWire";
+import {
+  type StoredContainerMutation,
+  withStoredContainerMutation,
+} from "./containers/storedContainerMutation";
 import {
   createContainerKeyWrap,
   createSignedAccessEvent,
 } from "./keyingWriterProjectionKit";
-import {
-  type StoredContainerMutation,
-  withStoredContainerMutation,
-} from "./storedContainerMutation";
 
 export interface CreateChildContainerInput {
   readonly parent: {

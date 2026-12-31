@@ -11,14 +11,15 @@ import {
   type DocumentLinkSetMutationResponse,
   isDocumentLinkSetMutationResponse,
 } from "@tearleads/validators/response";
-import { buildRekeyRequest } from "../../test/helpers/containerMutationRotations";
-import { postJson } from "../../test/helpers/containerMutationRoutes";
-import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
+import { buildRekeyRequest } from "../../test/helpers/containers/containerMutationRotations";
+import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
+import type { StoredContainerMutation } from "../../test/helpers/containers/storedContainerMutation";
+import { withDocumentMutationArtifacts } from "../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   rootDocumentWithChild,
-} from "../../test/helpers/documentLinkMutation";
+} from "../../test/helpers/documents/documentLinkMutation";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
@@ -26,7 +27,6 @@ import {
   type StoredRootFixture,
 } from "../../test/helpers/keyingWriterProjectionKit";
 import { expectCurrentContainerKeyEpochId } from "../../test/helpers/routes/writerProjectionFixtures";
-import type { StoredContainerMutation } from "../../test/helpers/storedContainerMutation";
 
 async function rekeyedChildFixture(
   previous: StoredContainerMutation,

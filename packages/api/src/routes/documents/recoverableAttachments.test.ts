@@ -10,6 +10,7 @@ import { computeBlobContentKeyTargetHash } from "@tearleads/crypto";
 import { BlobDownloadResponseSchema } from "@tearleads/validators/operation";
 import { ListRecoverableDocumentAttachmentsResponseSchema } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { shareRoot } from "../../../test/helpers/blobs/staleBundleHealKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   insertSignedAttachmentBindEvent,
@@ -26,7 +27,6 @@ import {
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 import { blobObjectChunkToStream } from "../../adapters/blobObjectStore";
 import { requireAuth } from "../../middleware/session";
 import { createDocumentAttachmentsRoute } from "./attachments";

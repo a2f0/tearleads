@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { sql } from "drizzle-orm";
-import { createAtomicEnrollmentFixture } from "../../../test/helpers/atomicGroupEnrollment";
+import { createAtomicEnrollmentFixture } from "../../../test/helpers/organizations/atomicGroupEnrollment";
 import { waitForPostgresLockWait } from "../../../test/helpers/postgresConcurrency";
 import { lockAndFindMissingGroupReferencesInTransaction } from "../../workflows/principals/groupReferenceLock";
 

@@ -12,8 +12,8 @@ import {
 } from "@tearleads/loro";
 import type { TestUser } from "@tearleads/test-utils";
 import type { DocumentSyncRequest } from "@tearleads/validators/request";
-import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
-import { signWithDocumentEnvelope } from "./documentEnvelopeFixture";
+import type { CreatedDocumentFixture } from "./documents/documentAcknowledgementFixture";
+import { signWithDocumentEnvelope } from "./documents/documentEnvelopeFixture";
 import type { StoredRootFixture } from "./keyingWriterProjectionKit";
 
 type ContainerPathRefs = NonNullable<

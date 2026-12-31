@@ -16,15 +16,15 @@ import {
   getUpdateVersionVectors,
 } from "@tearleads/loro";
 import { eq } from "drizzle-orm";
-import { signWithDocumentEnvelope } from "../../../../test/helpers/documentEnvelopeFixture";
-import { peerSpan } from "../../../../test/helpers/documentPeerOwnership";
+import { signWithDocumentEnvelope } from "../../../../test/helpers/documents/documentEnvelopeFixture";
+import { peerSpan } from "../../../../test/helpers/documents/documentPeerOwnership";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
 import {
   createDocumentViaRoute,
   createReadOnlySyncRequest,
 } from "../../../../test/helpers/documentWorkflows/syncMutationFixtures";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import { appendDocumentUpdates } from "./appendOutgoingUpdates";
 import { runDocumentSyncWorkflow } from "./syncDocument";
 

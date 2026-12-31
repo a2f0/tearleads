@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { buildDocumentLinkRequest } from "../../../../test/helpers/documentLinkMutation";
 import { bindDocumentBlobWithChildRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { buildDocumentLinkRequest } from "../../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {

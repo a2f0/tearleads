@@ -7,9 +7,9 @@ import {
   ProjectionPolicyEvidenceResponseSchema,
 } from "@tearleads/validators/response";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
-import { requestPreparedPrincipalPolicy } from "../../../../test/helpers/principalHistoryRequest";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../../test/helpers/principals/principalHistoryRequest";
 import * as snapshots from "../../../access/read/principalStateStore";
 import { readProjectionAccessManifest } from "../../../keyingProjectionRecords";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";

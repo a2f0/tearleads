@@ -7,13 +7,13 @@ import {
 } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
+import { setupRootChildBlobRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
-} from "../../../../test/helpers/documentLinkMutation";
-import { setupRootChildBlobRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   postDocumentRoute,
   readStoredAccessManifestHeadHash,

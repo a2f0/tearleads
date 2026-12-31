@@ -4,7 +4,7 @@ import { CONTAINER_UNAVAILABLE_ERROR_CODE } from "@tearleads/validators/response
 import {
   postContainerDelete,
   signContainerDelete,
-} from "../../../test/helpers/containerDelete";
+} from "../../../test/helpers/containers/containerDelete";
 import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../test/helpers/documents/concurrencyFixtures";
 import { postDocumentCreate } from "../../../test/helpers/documents/routeFixtures";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";

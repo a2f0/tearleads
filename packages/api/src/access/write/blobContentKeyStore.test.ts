@@ -13,7 +13,7 @@ import {
   ensureContainerHead,
   setDocumentHead,
   targetEnvelopes,
-} from "../../../test/helpers/blobContentKeyStoreFixtures";
+} from "../../../test/helpers/blobs/blobContentKeyStoreFixtures";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { hashOf } from "../../../test/helpers/keyingLabelHash";
 import { getLatestBlobContentKeyBundle } from "../read/blobContentKeyStore";

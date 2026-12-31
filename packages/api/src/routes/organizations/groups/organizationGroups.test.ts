@@ -5,17 +5,17 @@ import { createTestUser } from "@tearleads/test-utils";
 import { isDeleteOrganizationGroupResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { addUserToAdminGroup } from "../../../../test/helpers/organizationAdmin";
-import {
-  createGroupRequest,
-  deleteGroupRequest,
-} from "../../../../test/helpers/organizationGroup";
-import { loadOrganizationReadModelSnapshot } from "../../../../test/helpers/organizationReadModel";
 import {
   createOrganizationGroupAndAssert,
   postOrganizationGroup,
 } from "../../../../test/helpers/organizations/groupRouteFixtures";
-import { loadOrganizationGroups } from "../../../../test/helpers/principalPolicyFixture";
+import { addUserToAdminGroup } from "../../../../test/helpers/organizations/organizationAdmin";
+import {
+  createGroupRequest,
+  deleteGroupRequest,
+} from "../../../../test/helpers/organizations/organizationGroup";
+import { loadOrganizationReadModelSnapshot } from "../../../../test/helpers/organizations/organizationReadModel";
+import { loadOrganizationGroups } from "../../../../test/helpers/principals/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 

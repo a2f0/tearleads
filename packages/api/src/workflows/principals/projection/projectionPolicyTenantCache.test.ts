@@ -4,7 +4,7 @@ import * as crypto from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { isAccessManifestBundleWireResponse } from "@tearleads/validators/response";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
 

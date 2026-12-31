@@ -6,17 +6,17 @@ import { and, eq } from "drizzle-orm";
 import {
   grantUserAccess,
   storedContainerFixture,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
-} from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   postDocumentPurge,
   requestDocumentPurgeProof,
-} from "../../../../test/helpers/documentPurge";
+} from "../../../../test/helpers/documents/documentPurge";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,

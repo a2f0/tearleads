@@ -3,14 +3,14 @@ import { db } from "@tearleads/api-shared/postgres";
 import { principalHistoryProgress } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { prepareUserForAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
 import { postOrganizationGroup } from "../../../test/helpers/organizations/groupRouteFixtures";
+import { prepareUserForAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { submitPolicyCommitRequest } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import {
   buildOrganizationGroupPolicyCommitRequest,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { submitPolicyCommitRequest } from "../../../test/helpers/principals/compoundPolicyFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,

@@ -1,14 +1,14 @@
 import { beforeAll, expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
   postRevenueCatWebhook as postWebhook,
   readOrganizationBilling as readBilling,
   THIRTY_DAYS_MS,
   REVENUECAT_WEBHOOK_SECRET as WEBHOOK_SECRET,
   revenuecatWebhookBody as webhookBody,
-} from "../../../test/helpers/revenuecatWebhook";
+} from "../../../test/helpers/billing/revenuecatWebhook";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 
 const AUTH_ENV_KEY = "REVENUECAT_WEBHOOK_AUTH_HEADER";
 const LAPSED_GRACE_MS = 30 * 24 * 60 * 60 * 1000;

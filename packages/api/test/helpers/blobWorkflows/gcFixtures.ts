@@ -21,7 +21,7 @@ import {
   buildDetach,
   detachForTest,
   stageBlob,
-} from "../blobAttachmentKit";
+} from "../blobs/blobAttachmentKit";
 import { bootstrapRoot, createDocument } from "../keyingWriterProjectionKit";
 import { registerUser } from "../registerUser";
 

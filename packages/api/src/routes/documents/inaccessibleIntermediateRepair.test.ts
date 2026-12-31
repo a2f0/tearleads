@@ -1,22 +1,22 @@
 import { expect, test } from "bun:test";
-import { postContainerRoute } from "../../../test/helpers/documents/routeFixtures";
-import {
-  asVerifiedContainerManifest,
-  registeredRoot,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
-import { isPathCurrent } from "../../../test/helpers/ownedContainerTree";
+import { isPathCurrent } from "../../../test/helpers/containers/ownedContainerTree";
 import {
   buildBareRekeyMutation,
   createPureApiChild,
   fetchContainerProjection,
   rekeyPureApiContainer,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
 import {
   createPureApiDocument,
   syncPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
+import { postContainerRoute } from "../../../test/helpers/documents/routeFixtures";
+import {
+  asVerifiedContainerManifest,
+  registeredRoot,
+} from "../../../test/helpers/keyingWriterProjectionKit";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import { registeredUser } from "../../../test/helpers/registerUser";
 
 async function setupRootWithOrgMembers(memberCount: number) {

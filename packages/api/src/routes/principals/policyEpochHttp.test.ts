@@ -2,17 +2,17 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { signPrincipalState } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { joinOrg } from "../../../test/helpers/organizationMembership";
-import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
+import { joinOrg } from "../../../test/helpers/organizations/organizationMembership";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principals/principalHistoryHttpProbe";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
   getDefaultOrganizationId,
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { signGroupSuccessor } from "../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../test/helpers/principals/principalPolicy";
+import { signGroupSuccessor } from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 
 test("compound HTTP rejects signed epoch jumps atomically and still permits rotation and revocation", async () => {

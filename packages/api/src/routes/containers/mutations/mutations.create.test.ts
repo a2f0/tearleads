@@ -5,11 +5,11 @@ import { eq } from "drizzle-orm";
 import {
   createTestContainerKekId,
   createTestContainerKekPredecessorBridge,
-} from "../../../../test/helpers/containerKekMaterial";
+} from "../../../../test/helpers/containers/containerKekMaterial";
 import {
   TEST_CONTACTS_SYSTEM_SLOT,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   arrangeOwnerRoot,
   buildCompositeCreatePayload,
@@ -18,7 +18,7 @@ import {
   postCompositeCreate,
   postCompositeCreateRequest,
 } from "../../../../test/helpers/containers/createFixtures";
-import { currentDocumentLinkRows } from "../../../../test/helpers/currentDocumentLinks";
+import { currentDocumentLinkRows } from "../../../../test/helpers/documents/currentDocumentLinks";
 
 test("POST /containers/with-metadata-document materializes the signed metadata document binding", async () => {
   const { owner, root } = await arrangeOwnerRoot();

@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import {
   createOwnedTree,
   isPathCurrent,
-} from "../../../../test/helpers/ownedContainerTree";
+} from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   createPureApiDocument,
   syncPureApiDocument,
-} from "../../../../test/helpers/pureApiDocumentOps";
+} from "../../../../test/helpers/documents/pureApiDocumentOps";
 import { routeApp } from "../../../routeApp";
 
 // #2340 finding 1, continued from `documents/inaccessibleIntermediateRepair`:

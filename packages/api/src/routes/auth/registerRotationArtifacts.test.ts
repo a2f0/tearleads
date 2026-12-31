@@ -8,7 +8,7 @@ import {
   createTestContainerKekKeyring,
   createTestContainerKekMaterial,
   createTestContainerKekPredecessorBridge,
-} from "../../../test/helpers/containerKekMaterial";
+} from "../../../test/helpers/containers/containerKekMaterial";
 
 function initialRootKeyEpochId(body: RegistrationRequest): string {
   return String(Reflect.get(body.initialRootContainer.keyEpoch, "id"));

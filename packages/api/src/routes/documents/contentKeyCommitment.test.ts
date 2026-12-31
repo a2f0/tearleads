@@ -6,14 +6,15 @@ import {
   documentUpdates,
 } from "@tearleads/api-shared/schema";
 import { asc, eq } from "drizzle-orm";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   linkDocumentToChild,
-} from "../../../test/helpers/documentLinkMutation";
-import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+} from "../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
@@ -23,7 +24,6 @@ import {
   registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { fixtureDocumentContentKeyCommitment } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 
 const OTHER_COMMITMENT = "d".repeat(64);
 const ENVELOPE_MISMATCH =

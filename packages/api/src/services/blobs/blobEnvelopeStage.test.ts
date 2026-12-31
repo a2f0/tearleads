@@ -4,7 +4,7 @@ import {
   BLOB_ENVELOPE_PREFIX_BYTES,
   MAX_BLOB_ENVELOPE_HEADER_BYTES,
 } from "@tearleads/crypto";
-import { createBlobEnvelopeFixture } from "../../../test/helpers/blobEnvelope";
+import { createBlobEnvelopeFixture } from "../../../test/helpers/blobs/blobEnvelope";
 import { sha256Hex } from "../../utils/sha256";
 import { summarizeBlobEnvelopeStage } from "./blobEnvelopeStage";
 

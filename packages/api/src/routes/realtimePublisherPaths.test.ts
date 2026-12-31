@@ -4,15 +4,15 @@ import {
   buildBind,
   buildDetach,
   stageBlob,
-} from "../../test/helpers/blobAttachmentKit";
-import { deleteContainerAs } from "../../test/helpers/containerDelete";
-import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
-import { createOwnedTree } from "../../test/helpers/ownedContainerTree";
+} from "../../test/helpers/blobs/blobAttachmentKit";
+import { deleteContainerAs } from "../../test/helpers/containers/containerDelete";
+import { createOwnedTree } from "../../test/helpers/containers/ownedContainerTree";
 import {
   createPureApiDocument,
   linkPureApiDocument,
   syncPureApiDocument,
-} from "../../test/helpers/pureApiDocumentOps";
+} from "../../test/helpers/documents/pureApiDocumentOps";
+import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import { addListener } from "../adapters/pubSub";
 import {
   type PublishedRealtimeEvent,

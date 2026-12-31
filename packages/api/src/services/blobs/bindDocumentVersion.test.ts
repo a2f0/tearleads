@@ -6,14 +6,14 @@ import {
   commitOtherDeviceUpdate,
   documentWithRoot,
   stagedBind,
-} from "../../../test/helpers/attachmentDocumentVersionKit";
-import { bindForTest } from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindAttachmentForSession,
   loadDocumentBindingsAndUpdates,
 } from "../../../test/helpers/blobs/bindTestFixtures";
-import { committedDocumentVersionVector } from "../../../test/helpers/committedDocumentVersion";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { bindForTest } from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import { committedDocumentVersionVector } from "../../../test/helpers/documents/committedDocumentVersion";
 import {
   createFirstUpdateSyncRequest,
   createSignedDocumentSyncRequest,

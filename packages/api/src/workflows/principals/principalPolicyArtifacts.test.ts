@@ -8,7 +8,7 @@ import {
   principalStatePayloads,
 } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../test/helpers/principals/principalHistoryPreparation";
 import { readPrincipalHistoryPage } from "../../access/read/principalHistoryProgress";
 import { listPrincipalMemberEnvelopesForState } from "../../access/read/principalMemberEnvelopes";
 import {

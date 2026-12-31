@@ -17,7 +17,7 @@ import {
   reservationsOf,
   storedContainerOrganization,
   storedDocumentOrganization,
-} from "../../../../test/helpers/purgedOrganizationRecovery";
+} from "../../../../test/helpers/organizations/purgedOrganizationRecovery";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 import { runStartOrganizationTrialWorkflow } from "../../../workflows/billing/organizationBilling";
 

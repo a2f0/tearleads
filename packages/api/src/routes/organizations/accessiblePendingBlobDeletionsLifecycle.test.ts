@@ -20,13 +20,13 @@ import {
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
 import {
-  addMemberGroupUser,
-  removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
-import {
   revokePureApiContainer,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
+import {
+  addMemberGroupUser,
+  removeMemberGroupUser,
+} from "../../../test/helpers/organizations/organizationMember";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";

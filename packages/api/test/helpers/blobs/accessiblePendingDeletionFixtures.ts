@@ -14,17 +14,17 @@ import {
 import { and, eq } from "drizzle-orm";
 import { routeApp } from "../../../src/routeApp";
 import {
+  createPureApiChild,
+  sharePureApiContainer,
+} from "../containers/pureApiContainerOps";
+import { createPureApiDocument } from "../documents/pureApiDocumentOps";
+import {
   asVerifiedContainerManifest,
   registeredRoot,
 } from "../keyingWriterProjectionKit";
-import { addMemberGroupUser } from "../organizationMember";
-import { seedPendingBlobDeletion } from "../pendingBlobDeletion";
-import {
-  createPureApiChild,
-  sharePureApiContainer,
-} from "../pureApiContainerOps";
-import { createPureApiDocument } from "../pureApiDocumentOps";
+import { addMemberGroupUser } from "../organizations/organizationMember";
 import { registeredUser } from "../registerUser";
+import { seedPendingBlobDeletion } from "./pendingBlobDeletion";
 
 export const authHeaders = (user: TestUser) => ({
   Authorization: `Bearer ${user.token}`,

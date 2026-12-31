@@ -12,12 +12,12 @@ import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
+import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principals/principalSnapshotVerificationCache";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";

@@ -5,12 +5,12 @@ import type { ContainerCreateAccessEventBody } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type { ListContainersResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { storeChildContainerAccessManifest } from "../containerManifests";
+import { expectedDiscoveryId } from "../discoveryTimestamp";
+import { storeChildContainerAccessManifest } from "./containerManifests";
 import {
   firstContainerTombstone,
   readSingleContainerParentLane,
-} from "../containerParentLaneQuery";
-import { expectedDiscoveryId } from "../discoveryTimestamp";
+} from "./containerParentLaneQuery";
 
 type LaneWatermark = { readonly id: string; readonly updatedAt: string } | null;
 

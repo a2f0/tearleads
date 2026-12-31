@@ -5,12 +5,12 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { PrincipalPolicyPageResponseSchema } from "@tearleads/validators/response";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   loadOrganizationGroups,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
 import { routeApp } from "../../routeApp";
 
 function get(actor: TestUser, path: string) {

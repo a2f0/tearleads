@@ -25,23 +25,23 @@ import {
 import {
   createManifestBundle as createContainerManifestBundle,
   loadPrincipalPoliciesForContainerPaths,
-} from "./containerEventWire";
-import { userRecipientKeysFromKekTargets } from "./containerKeying";
+} from "./containers/containerEventWire";
+import { userRecipientKeysFromKekTargets } from "./containers/containerKeying";
+import {
+  type StoredContainerMutation,
+  storedContainerManifestBundle,
+  withStoredContainerMutation,
+} from "./containers/storedContainerMutation";
 import {
   asVerifiedContainerManifest,
   createSignedAccessEvent,
   type StoredRootFixture,
 } from "./keyingWriterProjectionCore";
 import { createDocument } from "./keyingWriterProjectionDocument";
-import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
+import { loadVerifiedPrincipalPolicy } from "./principals/principalPolicy";
 import { registeredUser } from "./registerUser";
-import {
-  type StoredContainerMutation,
-  storedContainerManifestBundle,
-  withStoredContainerMutation,
-} from "./storedContainerMutation";
 
-export { buildRootGrantRequest } from "./containerGrantMutation";
+export { buildRootGrantRequest } from "./containers/containerGrantMutation";
 export {
   asVerifiedContainerManifest,
   createContainerManifestBundle,

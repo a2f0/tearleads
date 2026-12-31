@@ -6,8 +6,8 @@ import invariant from "invariant";
 import {
   readContainerDocumentLaneResults,
   requestContainerDocumentLanes,
-} from "../../../../test/helpers/containerDocumentLaneQuery";
-import { createReciteScenario } from "../../../../test/helpers/containerRecite";
+} from "../../../../test/helpers/containers/containerDocumentLaneQuery";
+import { createReciteScenario } from "../../../../test/helpers/containers/containerRecite";
 import { createCurrentDocumentProjection } from "../../../../test/helpers/currentProtocolProjection";
 import { ContainerWriterProjectionError } from "../../../workflows/containers/writerProjection/types";
 import * as keyingReadAccess from "../../../workflows/keyingReadAccess";

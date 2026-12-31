@@ -16,13 +16,13 @@ import {
   RootOrganizationsResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
 import {
   clearBillingHistory,
   insertInvoiceEvent,
   insertSeatEvent,
-} from "../../../test/helpers/organizationBillingHistory";
+} from "../../../test/helpers/organizations/organizationBillingHistory";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
 
 const root = createTestUser();

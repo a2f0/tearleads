@@ -14,31 +14,31 @@ import invariant from "invariant";
 import {
   buildCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
+} from "../../../test/helpers/containers/containerCreateRequests";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
-} from "../../../test/helpers/containerDelete";
+} from "../../../test/helpers/containers/containerDelete";
 import {
   grantUserAccess,
   postJson,
   storedContainerFixture,
   TEST_CONTACTS_SYSTEM_SLOT,
-} from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   buildReciteRequest,
   createReciteScenario,
   postRecite,
-} from "../../../test/helpers/containerRecite";
-import { seedCurrentDocumentLink } from "../../../test/helpers/currentDocumentLinks";
-import { shareWithNewGroup } from "../../../test/helpers/groupPolicyContainerCommits";
+} from "../../../test/helpers/containers/containerRecite";
+import { seedCurrentDocumentLink } from "../../../test/helpers/documents/currentDocumentLinks";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
+import { shareWithNewGroup } from "../../../test/helpers/principals/groupPolicyContainerCommits";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { getStoredAccessEventByObjectType } from "../../access/read/accessManifestStore";
 import { routeApp } from "../../routeApp";

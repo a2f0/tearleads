@@ -11,17 +11,17 @@ import {
   type DocumentVersionFixture,
   documentWithRoot,
   stagedBind,
-} from "../../../test/helpers/attachmentDocumentVersionKit";
+} from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindForTest,
   buildDetach,
   detachForTest,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postDocumentSync } from "../../../test/helpers/blobs/staleBundleHealKit";
 import {
   createSignedDocumentSyncRequest,
   type DeclaredSpan,
 } from "../../../test/helpers/documentUpdateRequests";
-import { postDocumentSync } from "../../../test/helpers/staleBundleHealKit";
 
 /** A span no reader's version will ever cover: its ops do not exist. */
 const OVERCLAIM: DeclaredSpan = {

@@ -14,14 +14,14 @@ import {
 } from "../../../src/workflows/billing/revenuecat/revenuecatWebhook";
 import { runCreateOrganizationWorkflow } from "../../../src/workflows/organizations/provision/createOrganization";
 import { createOrganizationRequestBody } from "../api";
+import { updateOrganizationBillingRow } from "./billingRouteFixtures";
 import {
   laterRevenueCatEvent,
   nativePlayEvent,
   readOrganizationBilling,
   revenuecatPurchaseEvent,
   withMutedConsoleError,
-} from "../revenuecatWebhook";
-import { updateOrganizationBillingRow } from "./billingRouteFixtures";
+} from "./revenuecatWebhook";
 
 export async function createSecondaryOrganization(
   user: TestUser,

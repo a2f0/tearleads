@@ -5,23 +5,23 @@ import {
   isDocumentSyncResponse,
 } from "@tearleads/validators/response";
 import { MAX_INLINE_CONTAINER_REKEYS } from "@tearleads/validators/util";
-import { buildRotatedRootSyncRequest } from "../../../test/helpers/documents/createDocumentFixtures";
-import { buildDocumentPullSyncRequest } from "../../../test/helpers/documents/pullQueryFixtures";
-import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
-import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
 import {
   buildBareRekeyMutation,
   createPureApiChild,
   fetchContainerProjection,
   rekeyPureApiContainer,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
+import { buildRotatedRootSyncRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import { buildDocumentPullSyncRequest } from "../../../test/helpers/documents/pullQueryFixtures";
 import {
   createPureApiDocument,
   fetchDocumentProjection,
   syncPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
+import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
+import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjectionItem,

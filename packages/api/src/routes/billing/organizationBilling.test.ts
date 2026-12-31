@@ -11,12 +11,12 @@ import {
   readBillingStatusValue,
   registerLocalPersonalOrg,
   replaceStripeSeatBinding,
-} from "../../../test/helpers/billingWorkflowFixtures";
+} from "../../../test/helpers/billing/billingWorkflowFixtures";
+import { addSyntheticEffectiveOrganizationMembers } from "../../../test/helpers/billing/revenuecatWebhook";
 import {
   setTestOrganizationBillingExpiredTrial,
   setTestOrganizationBillingLocal,
-} from "../../../test/helpers/organizationBilling";
-import { addSyntheticEffectiveOrganizationMembers } from "../../../test/helpers/revenuecatWebhook";
+} from "../../../test/helpers/organizations/organizationBilling";
 import { routeApp } from "../../routeApp";
 import {
   getOrganizationBilling,

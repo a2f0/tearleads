@@ -12,13 +12,13 @@ import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import invariant from "invariant";
 import { requestChallenge, submitVerify } from "../../../test/helpers/api";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   authenticatorCode,
   signedTwoFactorEnableSignature,
   signedTwoFactorSetupBody,
   twoFactorRequest,
-} from "../../../test/helpers/twoFactor";
+} from "../../../test/helpers/auth/twoFactor";
+import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import { createRouteApp } from "../../routeApp";
 import { loadTwoFactorRecord } from "../../workflows/auth/twoFactor/store";
 

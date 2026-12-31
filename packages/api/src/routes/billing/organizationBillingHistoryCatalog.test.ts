@@ -8,7 +8,7 @@ import {
   clearBillingHistory,
   insertSeatEvent,
   insertWebhookEvent,
-} from "../../../test/helpers/organizationBillingHistory";
+} from "../../../test/helpers/organizations/organizationBillingHistory";
 import { routeApp } from "../../routeApp";
 
 const NO_CATALOG_FACTS = {

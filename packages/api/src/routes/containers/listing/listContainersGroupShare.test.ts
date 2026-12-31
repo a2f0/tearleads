@@ -3,10 +3,10 @@ import { db } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { readSingleContainerParentLane } from "../../../../test/helpers/containerParentLaneQuery";
+import { readSingleContainerParentLane } from "../../../../test/helpers/containers/containerParentLaneQuery";
 import { seedRootChildManifest } from "../../../../test/helpers/containers/laneFixtures";
-import { addUserToAdminGroup } from "../../../../test/helpers/organizationAdmin";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
+import { addUserToAdminGroup } from "../../../../test/helpers/organizations/organizationAdmin";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 
 async function listLaneContainerIds(input: {

@@ -4,8 +4,8 @@ import {
   policyMember,
   signPolicyState,
 } from "@tearleads/crypto/principal-policy-test-fixtures";
-import { principalHistoryPreparationFixture } from "../../../test/helpers/principalHistoryPreparation";
-import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
+import { principalHistoryPreparationFixture } from "../../../test/helpers/principals/principalHistoryPreparation";
+import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principals/principalMemberEnvelopes";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import {
   preparePrincipalHistory,

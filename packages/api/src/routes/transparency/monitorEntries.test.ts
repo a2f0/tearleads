@@ -11,7 +11,7 @@ import { TransparencyMonitorEntriesResponseSchema } from "@tearleads/validators/
 import { and, eq } from "drizzle-orm";
 import { createSharedOrganizationForAccountDeletion } from "../../../test/helpers/auth/accountDeletionFixtures";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { RFC6962_EMPTY_TREE_HASH } from "../../workflows/transparency/tileEngine";

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { toFingerprint } from "@tearleads/crypto";
+import { registerServiceUser } from "../../../test/helpers/auth/registerServiceUser";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
-import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
 import {
   createRecordingDb,
   createServiceTestRuntime,

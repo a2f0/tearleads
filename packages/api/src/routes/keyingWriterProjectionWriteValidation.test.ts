@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ContainerManifestRef } from "@tearleads/validators/request";
-import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
+import { postDocumentSync } from "../../test/helpers/blobs/staleBundleHealKit";
+import { buildRootContainerRekeyMutation } from "../../test/helpers/containers/containerRekey";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import {
   createDocumentRequest,
@@ -12,7 +13,6 @@ import {
   postCreateDocument,
   prepareDocumentCreateWithInlineRootRekeys,
 } from "../../test/helpers/routes/writerProjectionFixtures";
-import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
 
 async function prepareRootDocumentSync() {
   const { created, owner, root } = await registeredRootDocument();

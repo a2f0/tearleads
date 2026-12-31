@@ -1,30 +1,30 @@
 import { expect, test } from "bun:test";
-import { buildRevokeRequest } from "../../../../test/helpers/containerMutationRotations";
+import { buildRevokeRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   expectMutationSuccess,
   grantUserAccess,
   postMutation,
   storedContainerFixture,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   postDocumentPurge,
   requestDocumentPurgeProof,
-} from "../../../../test/helpers/documentPurge";
-import { assertPurgePolicyPages } from "../../../../test/helpers/documentPurgePolicyPages";
+} from "../../../../test/helpers/documents/documentPurge";
+import { assertPurgePolicyPages } from "../../../../test/helpers/documents/documentPurgePolicyPages";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocument,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { addUserToAdminGroup } from "../../../../test/helpers/organizationAdmin";
-import { deleteGroupRequest } from "../../../../test/helpers/organizationGroup";
-import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRootKek";
-import { registeredUser } from "../../../../test/helpers/registerUser";
+import { addUserToAdminGroup } from "../../../../test/helpers/organizations/organizationAdmin";
+import { deleteGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
 import {
   grantRootThroughRotatedReadGroup,
   revokeRootRotatedReadGroup,
-} from "../../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../../test/helpers/principals/rotatedReadGroupGrant";
+import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRootKek";
+import { registeredUser } from "../../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,

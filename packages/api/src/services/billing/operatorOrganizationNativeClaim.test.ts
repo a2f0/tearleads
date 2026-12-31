@@ -10,6 +10,7 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../test/helpers/api";
+import { testOperatorOrganization } from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
 import {
@@ -21,7 +22,6 @@ import {
   seedActiveNativeBillingRow,
 } from "../../../test/helpers/billing/revenuecatTransferFixtures";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { testOperatorOrganization } from "../../../test/helpers/rootOperator";
 import { runClaimNativeSubscriptionWorkflow } from "../../workflows/billing/nativeSubscriptionClaim";
 import { OPERATOR_ORGANIZATION_BILLING_REASON } from "../../workflows/billing/operatorOrganizationBilling";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";

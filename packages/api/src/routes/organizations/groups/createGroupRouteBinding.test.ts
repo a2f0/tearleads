@@ -3,8 +3,8 @@ import { db } from "@tearleads/api-shared/postgres";
 import { groups } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
 import { postOrganizationGroup } from "../../../../test/helpers/organizations/groupRouteFixtures";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 

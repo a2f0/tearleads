@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { prepareOrganizationPolicyAdvance } from "../../../test/helpers/organizationPolicyOutcome";
+import { prepareOrganizationPolicyAdvance } from "../../../test/helpers/organizations/organizationPolicyOutcome";
 import { submitPolicyCommitRequest } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";

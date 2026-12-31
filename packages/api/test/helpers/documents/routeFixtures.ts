@@ -24,9 +24,9 @@ import type { MiddlewareHandler } from "hono";
 import type { SessionEnv } from "../../../src/middleware/session";
 import { routeApp } from "../../../src/routeApp";
 import type { ApiServiceRuntime } from "../../../src/services/runtime";
-import { withMetadataDocumentForCreate } from "../containerCreateRequests";
-import { buildChildCreateRequest } from "../containerMutationArtifactKit";
-import { postJson } from "../containerMutationRoutes";
+import { withMetadataDocumentForCreate } from "../containers/containerCreateRequests";
+import { buildChildCreateRequest } from "../containers/containerMutationArtifactKit";
+import { postJson } from "../containers/containerMutationRoutes";
 import type { StoredRootFixture } from "../keyingWriterProjectionKit";
 
 export type ContainerRouteOperation = "rekey" | "revoke" | "share";

@@ -12,12 +12,12 @@ import {
   RootDataUsageReportResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
 import {
   seedOrganizationDataUsage,
   seedUsageDocument,
-} from "../../../test/helpers/organizationDataUsage";
+} from "../../../test/helpers/organizations/organizationDataUsage";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
 
 const root = createTestUser();

@@ -6,7 +6,7 @@ import {
   buildDocumentUnlinkRequest,
   linkDocumentToChild,
   rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   countDatabaseStatements,
   postDocumentRoute,

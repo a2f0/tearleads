@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
-import {
   createStagedBindScenario,
   loadStoredBlobs,
   withModifiedStagedWriteHeader,
 } from "../../../test/helpers/blobs/bindTestFixtures";
+import {
+  bindForTest,
+  buildBind,
+  stageBlob,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
 
 test("a writer cannot bind matching but false envelope and signed metadata hashes", async () => {
   const metadataHash = "c".repeat(64);

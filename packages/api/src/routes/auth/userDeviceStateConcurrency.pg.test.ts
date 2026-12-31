@@ -17,12 +17,12 @@ import {
   commitUserDeviceState,
   submitRegistration,
 } from "../../../test/helpers/api";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
 import { registeredUser } from "../../../test/helpers/registerUser";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import {
   lockSigningKeyClaims,
   lockUserDeviceChain,

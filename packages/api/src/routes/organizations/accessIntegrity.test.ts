@@ -3,12 +3,12 @@ import { db } from "@tearleads/api-shared/postgres";
 import { organizations } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import {
   deleteCurrentGroupPolicyState,
   injectTamperedGroupProjectionMember,
 } from "../../../test/helpers/organizations/groupRouteFixtures";
-import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 

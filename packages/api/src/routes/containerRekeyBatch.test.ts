@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { isDocumentCreateResponse } from "@tearleads/validators/response";
-import { buildContainerGrantRequest } from "../../test/helpers/containerGrantMutation";
-import { postJson } from "../../test/helpers/containerMutationRoutes";
-import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
+import { buildContainerGrantRequest } from "../../test/helpers/containers/containerGrantMutation";
+import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
+import { buildRootContainerRekeyMutation } from "../../test/helpers/containers/containerRekey";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,

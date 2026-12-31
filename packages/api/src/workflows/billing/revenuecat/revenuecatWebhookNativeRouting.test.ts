@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { playReplacementApiDeps } from "../../../../test/helpers/billing/revenuecatPlayReplacement";
 import { registerPersonalOrganization } from "../../../../test/helpers/billing/revenuecatTransferFixtures";
 import {
   buildNativeWebhookEvent,
@@ -8,7 +9,6 @@ import {
   readBillingSubscriptionId,
   seedNativeSubscriptionBinding,
 } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
-import { playReplacementApiDeps } from "../../../../test/helpers/revenuecatPlayReplacement";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
 function bindOrg(input: {

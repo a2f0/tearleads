@@ -6,11 +6,11 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { eq, sql } from "drizzle-orm";
+import { registerServiceUser } from "../../../../test/helpers/auth/registerServiceUser";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../../test/helpers/postgresConcurrency";
-import { registerServiceUser } from "../../../../test/helpers/registerServiceUser";
 import { createServiceTestRuntime } from "../../../../test/helpers/serviceRuntime";
 import { listContainerDocumentLanes } from "../../../services/containers/listContainerDocumentLanes";
 import { listContainerParentLanes } from "../../../services/containers/listContainerParentLanes";

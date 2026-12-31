@@ -23,7 +23,7 @@ import {
   stringField,
   waitForFrame,
 } from "../../test/helpers/localWorker";
-import { getDefaultOrganizationId } from "../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../test/helpers/organizations/organizationMembership";
 import { registerUser } from "../../test/helpers/registerUser";
 
 /**

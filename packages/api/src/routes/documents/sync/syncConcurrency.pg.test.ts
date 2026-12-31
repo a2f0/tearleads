@@ -6,13 +6,13 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { runDirectGrantRosterRemovalRace } from "../../../../test/helpers/containerGrantConcurrency";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
+import { runDirectGrantRosterRemovalRace } from "../../../../test/helpers/containers/containerGrantConcurrency";
 import {
   DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   lockCurrentDocumentWriteFrontier,
   setupDocumentWithSignedUpdate,
 } from "../../../../test/helpers/documents/concurrencyFixtures";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import {
   expectDocumentRowAbsent,
   listStoredDocumentUpdateIds,

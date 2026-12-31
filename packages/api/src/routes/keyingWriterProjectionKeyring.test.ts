@@ -7,11 +7,11 @@ import {
 } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
 import type { DocumentWriterProjectionResponse } from "@tearleads/validators/response";
-import { buildRootContainerRekeyMutation } from "../../test/helpers/containerRekey";
+import { shareAndRevokeRoot } from "../../test/helpers/blobs/staleBundleHealKit";
+import { buildRootContainerRekeyMutation } from "../../test/helpers/containers/containerRekey";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import { postContainerRekeyRequest } from "../../test/helpers/routes/writerProjectionFixtures";
 import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
-import { shareAndRevokeRoot } from "../../test/helpers/staleBundleHealKit";
 
 function rootContainerKek(projection: DocumentWriterProjectionResponse) {
   const path = projection.authorizingContainerPaths[0];

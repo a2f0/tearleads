@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { CONTAINER_NOT_FOUND_ERROR_CODE } from "@tearleads/validators/response";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { listContainerDocumentLane } from "../../../test/helpers/containerDocumentLaneQuery";
+import { listContainerDocumentLane } from "../../../test/helpers/containers/containerDocumentLaneQuery";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
   decodeServedContainerProjectionItem,

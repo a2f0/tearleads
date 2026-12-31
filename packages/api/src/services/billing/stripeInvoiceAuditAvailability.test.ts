@@ -7,7 +7,7 @@ import {
   seedStripeInvoiceAuditOrg,
   withMutedConsoleWarn,
 } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
-import { paidInvoiceEvent } from "../../../test/helpers/stripeWebhook";
+import { paidInvoiceEvent } from "../../../test/helpers/billing/stripeWebhook";
 
 async function recoverableUpdateFixture() {
   const seeded = await seedStripeInvoiceAuditOrg({ quantity: 2 });

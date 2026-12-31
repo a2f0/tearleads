@@ -14,8 +14,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizationMembershipGrants";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizations/organizationMembershipGrants";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
 import {
   expectPrincipalStateHashes,
@@ -23,6 +22,7 @@ import {
   signDirectoryPolicySuccessor,
   submitPolicyCommitRequest,
 } from "../../../test/helpers/principals/compoundPolicyFixtures";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
 import {
   registeredUser,
   registerUser,

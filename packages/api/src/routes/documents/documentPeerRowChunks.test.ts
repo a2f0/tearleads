@@ -10,12 +10,12 @@ import {
 } from "@tearleads/loro";
 import type { DocumentCreateResponse } from "@tearleads/validators/response";
 import { count, eq } from "drizzle-orm";
+import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
 import {
   committedUpdateIds,
   sharedWriterDocument,
   syncPeerSpans,
-} from "../../../test/helpers/documentPeerOwnership";
-import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+} from "../../../test/helpers/documents/documentPeerOwnership";
 import { postDocumentCreate } from "../../../test/helpers/documents/routeFixtures";
 import type { DeclaredSpan } from "../../../test/helpers/documentUpdateRequests";
 import { registeredRoot } from "../../../test/helpers/keyingWriterProjectionKit";

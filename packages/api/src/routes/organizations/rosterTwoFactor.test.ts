@@ -5,17 +5,17 @@ import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
+import {
+  enableTwoFactorForTest,
+  twoFactorRequest,
+} from "../../../test/helpers/auth/twoFactor";
 import { authenticate } from "../../../test/helpers/authenticate";
 import {
   addMemberGroupUser,
   removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+} from "../../../test/helpers/organizations/organizationMember";
+import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import {
-  enableTwoFactorForTest,
-  twoFactorRequest,
-} from "../../../test/helpers/twoFactor";
 import { routeApp } from "../../routeApp";
 
 async function organizationWithMember(): Promise<{

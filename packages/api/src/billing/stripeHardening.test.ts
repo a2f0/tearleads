@@ -5,7 +5,7 @@ import {
   recordingStripeFetch,
   STRIPE_PAYLOAD_CHECKOUT as SYNC_INPUT,
   STRIPE_PAYLOAD_PRICE as VALID_PRICE,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import { workersFetch } from "../../test/helpers/workersFetch";
 import { createSyncSubscription } from "./stripeApi";
 import { canonicalizeReturnUrl } from "./stripeCheckoutSession";

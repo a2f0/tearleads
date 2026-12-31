@@ -9,7 +9,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { and, eq, sql } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { buildDocumentPurgeRequest } from "../../../../test/helpers/documentPurge";
+import { buildDocumentPurgeRequest } from "../../../../test/helpers/documents/documentPurge";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,

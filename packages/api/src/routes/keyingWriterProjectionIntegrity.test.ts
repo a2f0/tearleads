@@ -13,6 +13,7 @@ import type {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
+import { shareRoot } from "../../test/helpers/blobs/staleBundleHealKit";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   registeredRoot,
@@ -26,7 +27,6 @@ import {
   queryContainerProjectionItem,
   queryDocumentProjectionItem,
 } from "../../test/helpers/servedWriterProjection";
-import { shareRoot } from "../../test/helpers/staleBundleHealKit";
 
 test("container projection rejects a database-injected user grant", async () => {
   const { owner, root } = await registeredRoot();

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import {
   expectDocumentRowAbsent,
   postContainerRoute,
@@ -13,7 +14,6 @@ import {
   registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../../test/helpers/registerUser";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import {
   assertCurrentContainerPathRefGroups,
   assertCurrentContainerPathRefs,

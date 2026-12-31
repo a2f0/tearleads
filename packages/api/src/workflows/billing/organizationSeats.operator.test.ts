@@ -8,13 +8,13 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { getLargestSyncBillingTier } from "@tearleads/validators/billing";
 import { eq } from "drizzle-orm";
+import { testOperatorOrganization } from "../../../test/helpers/auth/rootOperator";
 import {
   readOpenSeatAssignmentUserIds,
   readOrganizationSeatCount,
-} from "../../../test/helpers/billingWorkflowFixtures";
-import { joinOrg } from "../../../test/helpers/organizationMembership";
+} from "../../../test/helpers/billing/billingWorkflowFixtures";
+import { joinOrg } from "../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { testOperatorOrganization } from "../../../test/helpers/rootOperator";
 import { listUsersReachableFromCurrentGroup } from "../organizations/principalReachability";
 
 /** The Stripe seat outbox row, which the trial before designation wrote. */

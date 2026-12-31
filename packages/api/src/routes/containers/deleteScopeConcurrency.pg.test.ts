@@ -5,8 +5,8 @@ import { eq } from "drizzle-orm";
 import {
   postContainerDelete,
   signContainerDelete,
-} from "../../../test/helpers/containerDelete";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+} from "../../../test/helpers/containers/containerDelete";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
 import {
   holdAccessManifestHeadForUpdate,
   waitForPostgresLockWait,

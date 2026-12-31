@@ -12,30 +12,30 @@ import {
   loadProjectionAndFirstAttachment,
   withRouteApiClients,
 } from "../../../test/helpers/blobs/integrationFixtures";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import {
-  buildReciteRequest,
-  postRecite,
-} from "../../../test/helpers/containerRecite";
-import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import {
-  asVerifiedContainerManifest,
-  createSignedAccessEvent,
-} from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   buildBindFromProjection,
   stageRouteBlob,
-} from "../../../test/helpers/pureApiBlobOps";
+} from "../../../test/helpers/blobs/pureApiBlobOps";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
+import {
+  buildReciteRequest,
+  postRecite,
+} from "../../../test/helpers/containers/containerRecite";
 import {
   createPureApiChild,
   fetchContainerProjection,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
+import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import {
   createPureApiDocument,
   fetchDocumentProjection,
   linkPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
+import {
+  asVerifiedContainerManifest,
+  createSignedAccessEvent,
+} from "../../../test/helpers/keyingWriterProjectionKit";
 
 test("non-member relink reuses inaccessible recited sibling wrap and serves public path outside authorizing paths", async () => {
   const {

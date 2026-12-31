@@ -6,7 +6,7 @@ import {
   blobStageStorageKey,
   withMigratedMemoryDatabase,
 } from "../../../test/helpers/blobs/maintenanceFixtures";
-import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
+import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
 import { encodeCursor } from "../../utils/cursor";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";
 import { runReclaimDereferencedBlobsWorkflow } from "../../workflows/blobs/gc/reclaimDereferencedBlobs";

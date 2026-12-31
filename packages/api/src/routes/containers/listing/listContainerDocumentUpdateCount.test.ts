@@ -8,15 +8,15 @@ import {
   type DocumentVersionFixture,
   documentWithRoot,
   stagedBind,
-} from "../../../../test/helpers/attachmentDocumentVersionKit";
+} from "../../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindForTest,
   buildDetach,
   detachForTest,
-} from "../../../../test/helpers/blobAttachmentKit";
-import { listContainerDocumentPage } from "../../../../test/helpers/containerDocumentLaneQuery";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
+import { postDocumentSync } from "../../../../test/helpers/blobs/staleBundleHealKit";
+import { listContainerDocumentPage } from "../../../../test/helpers/containers/containerDocumentLaneQuery";
 import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
-import { postDocumentSync } from "../../../../test/helpers/staleBundleHealKit";
 
 type Watermark = { readonly id: string; readonly updatedAt: string } | null;
 

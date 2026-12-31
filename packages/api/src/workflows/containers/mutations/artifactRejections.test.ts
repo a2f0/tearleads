@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import { withMetadataDocumentForCreate } from "../../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../../test/helpers/containerMutationArtifactKit";
+import { withMetadataDocumentForCreate } from "../../../../test/helpers/containers/containerCreateRequests";
+import { buildChildCreateRequest } from "../../../../test/helpers/containers/containerMutationArtifactKit";
 import {
   bootstrapRoot,
   buildRootGrantRequest,

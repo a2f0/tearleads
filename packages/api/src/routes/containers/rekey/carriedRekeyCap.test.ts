@@ -6,17 +6,17 @@ import {
   expectCarriedRekeyLimitReached,
   manifestHeadHash,
   seedCarryNodes,
-} from "../../../../test/helpers/carriedRekeyCapSeed";
+} from "../../../../test/helpers/containers/carriedRekeyCapSeed";
 import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
-} from "../../../../test/helpers/containerCreateRequests";
-import { buildContainerGrantRequest } from "../../../../test/helpers/containerGrantMutation";
+} from "../../../../test/helpers/containers/containerCreateRequests";
+import { buildContainerGrantRequest } from "../../../../test/helpers/containers/containerGrantMutation";
 import {
   buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
-} from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
@@ -24,15 +24,15 @@ import {
   kekStateFromResponse,
   postJson,
   postMutation,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { addOrganizationMember } from "../../../../test/helpers/organizationMembership";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   createPureApiChild,
   fetchContainerProjection,
   movePureApiContainer,
   sharePureApiContainer,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
+import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
+import { addOrganizationMember } from "../../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 
 test("share enforces the 1,024 carry-node cap atomically while depth-1 share, revoke, and rekey never refuse", async () => {

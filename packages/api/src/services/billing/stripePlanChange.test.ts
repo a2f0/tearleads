@@ -6,12 +6,12 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { registerUser } from "../../../test/helpers/registerUser";
-import { addEffectiveOrganizationMember } from "../../../test/helpers/revenuecatWebhook";
+import { addEffectiveOrganizationMember } from "../../../test/helpers/billing/revenuecatWebhook";
 import {
   readPlanState as readState,
   subscribedOrganization,
-} from "../../../test/helpers/stripePlanChangeFixtures";
+} from "../../../test/helpers/billing/stripePlanChangeFixtures";
+import { registerUser } from "../../../test/helpers/registerUser";
 import { resolvePendingStripeSeatCount } from "../../workflows/billing/stripe/stripePlanChange";
 
 test("an upgrade is charged now and its capacity applies once paid", async () => {

@@ -19,22 +19,22 @@ import {
 import {
   buildMetadataDocumentCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../../test/helpers/containerCreateRequests";
-import { deleteContainerAs } from "../../../../test/helpers/containerDelete";
-import { buildChildCreateRequest } from "../../../../test/helpers/containerMutationArtifactKit";
-import { loadPrincipalPoliciesForContainerPaths } from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerCreateRequests";
+import { deleteContainerAs } from "../../../../test/helpers/containers/containerDelete";
+import { buildChildCreateRequest } from "../../../../test/helpers/containers/containerMutationArtifactKit";
+import { loadPrincipalPoliciesForContainerPaths } from "../../../../test/helpers/containers/containerMutationRotations";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
-import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import {
   purgeOrganization,
   replacePurgedOrganization,
   reservationsOf,
-} from "../../../../test/helpers/purgedOrganizationRecovery";
+} from "../../../../test/helpers/organizations/purgedOrganizationRecovery";
+import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,

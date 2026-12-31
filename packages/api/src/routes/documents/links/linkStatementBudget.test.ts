@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { buildDocumentLinkRequest } from "../../../../test/helpers/documentLinkMutation";
 import {
   bindDocumentBlobWithChildRewrap,
   stageAndBindDocumentBlob,
 } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { buildDocumentLinkRequest } from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   countDatabaseStatements,
   postDocumentRoute,

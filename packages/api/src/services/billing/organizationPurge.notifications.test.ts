@@ -7,7 +7,7 @@ import {
   organizationBilling,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { uploadBlobObject } from "../../../test/helpers/blobObjectStore";
+import { uploadBlobObject } from "../../../test/helpers/blobs/blobObjectStore";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";

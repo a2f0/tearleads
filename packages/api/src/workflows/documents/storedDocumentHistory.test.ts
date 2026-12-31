@@ -4,7 +4,7 @@ import type {
   KeyingCanonicalJson,
   VerifiedDocumentLinkSetManifest,
 } from "@tearleads/crypto";
-import { signedDocumentHistory } from "../../../test/helpers/storedDocumentHistory";
+import { signedDocumentHistory } from "../../../test/helpers/documents/storedDocumentHistory";
 import { createContainerWriterProjectionContext } from "../containers/writerProjection/context";
 import { toManifestBundleResponse } from "../containers/writerProjection/records";
 import { verifyStoredDocumentManifest } from "./storedDocumentManifestVerification";
