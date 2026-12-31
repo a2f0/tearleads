@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
-use tearleads_client::repos::checkpoints::get_principal_policy_checkpoint;
+use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
@@ -12,7 +12,7 @@ use super::policy_history::authority_states_of;
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
-    HistoryWalkState, WalkPageContext, checkpoint_to_json, extract_state_hash,
+    HistoryWalkState, VerifiedPageSlice, WalkPageContext, checkpoint_to_json, extract_state_hash,
     parse_head_from_state, parse_policy_page, walk_and_verify_page,
 };
 use super::policy_types::PrincipalHeadRef;
@@ -294,15 +294,6 @@ impl VerifiedMemberEnvelopes {
         Ok(verified)
     }
 
-    pub(super) fn verify_against_state(
-        &self,
-        member_group_id: &str,
-        state: VerifiedPolicyState<'_>,
-        projection: VerifiedPolicyProjectionRef<'_>,
-    ) -> Result<Self, SyncError> {
-        Self::verify(member_group_id, state, projection, self.0.clone())
-    }
-
     fn envelopes_slice(&self) -> Result<&[Value], SyncError> {
         self.0
             .get("envelopes")
@@ -445,37 +436,65 @@ where
                 ));
             }
             None => {
-                let _ = verify_and_build_current_bundle(
-                    &slice.current_state,
-                    &slice.current_projection,
-                    &slice.current_grants,
-                    slice.current_payload.as_ref(),
-                    slice.current_member_envelopes.as_ref(),
-                )?;
-                let head = parse_head_from_state(&slice.current_state)?;
-                // The walk only compares the checkpoint with a state of the same
-                // version, so a head from before it must be refused here.
-                if let Some(checkpoint) = &checkpoint {
-                    assert_no_checkpoint_rollback(&head, &checkpoint.pin)?;
-                }
-                let entries = walk
-                    .leaf_entries
-                    .into_iter()
-                    .map(|(_, e)| VerifiedPolicyEntry(e))
-                    .collect();
-                return Ok(VerifiedStagedPolicy {
-                    head,
-                    entries,
-                    current_projection: VerifiedPolicyProjection(slice.current_projection),
-                    current_payload: slice.current_payload,
-                    current_member_envelopes: slice
-                        .current_member_envelopes
-                        .map(VerifiedMemberEnvelopes),
-                });
+                return finish_staged_policy(
+                    query,
+                    checkpoint.as_ref().map(|cp| &cp.pin),
+                    walk,
+                    slice,
+                );
             }
         }
     }
     Err(SyncError::protocol(
         "principal policy history exceeded maximum page cap",
     ))
+}
+
+fn finish_staged_policy(
+    query: &StagedPolicyQuery<'_>,
+    checkpoint_pin: Option<&PrincipalPolicyPin>,
+    walk: HistoryWalkState,
+    slice: VerifiedPageSlice,
+) -> Result<VerifiedStagedPolicy, SyncError> {
+    let _ = verify_and_build_current_bundle(
+        &slice.current_state,
+        &slice.current_projection,
+        &slice.current_grants,
+        slice.current_payload.as_ref(),
+        slice.current_member_envelopes.as_ref(),
+    )?;
+    let head = parse_head_from_state(&slice.current_state)?;
+    // The walk only compares the checkpoint with a state of the same version,
+    // so a head from before it must be refused here.
+    if let Some(pin) = checkpoint_pin {
+        assert_no_checkpoint_rollback(&head, pin)?;
+    }
+    let entries: Vec<VerifiedPolicyEntry> = walk
+        .leaf_entries
+        .into_iter()
+        .map(|(_, e)| VerifiedPolicyEntry(e))
+        .collect();
+    let current_projection = VerifiedPolicyProjection(slice.current_projection);
+    let current_member_envelopes = match slice.current_member_envelopes {
+        Some(raw) if query.principal_type == "group" => {
+            let head_state = entries
+                .last()
+                .ok_or_else(|| SyncError::protocol("verified history ended with zero entries"))?
+                .state()?;
+            Some(VerifiedMemberEnvelopes::verify(
+                query.principal_id,
+                head_state,
+                current_projection.as_ref(),
+                raw,
+            )?)
+        }
+        Some(_) | None => None,
+    };
+    Ok(VerifiedStagedPolicy {
+        head,
+        entries,
+        current_projection,
+        current_payload: slice.current_payload,
+        current_member_envelopes,
+    })
 }

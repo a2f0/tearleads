@@ -41,10 +41,10 @@ use crate::sync::{SyncError, WriterKeyMap};
 /// ancestor rebasing.
 #[derive(Debug, Clone)]
 #[repr(transparent)]
-pub struct VerifiedContainerProjection(Value);
+pub struct VerifiedWriterProjection(Value);
 
-impl VerifiedContainerProjection {
-    /// Verifies `raw` against `ctx` and wraps it as a [`VerifiedContainerProjection`].
+impl VerifiedWriterProjection {
+    /// Verifies `raw` against `ctx` and wraps it as a [`VerifiedWriterProjection`].
     ///
     /// # Errors
     /// Returns [`SyncError`] if projection verification fails.
@@ -269,7 +269,7 @@ fn assert_not_inside(projection: &Value, deleted: &StringSet) -> Result<(), Sync
 /// gives a new key.
 pub fn report_returned_folders<'f, S: StoragePort + ?Sized>(
     storage: &mut S,
-    served: impl IntoIterator<Item = &'f VerifiedContainerProjection>,
+    served: impl IntoIterator<Item = &'f VerifiedWriterProjection>,
     groups: &StringMap<GroupPrincipalPolicyRef>,
     rotated: &[&str],
     api_origin: &str,
@@ -359,7 +359,7 @@ fn ids_in<'a>(policy: &'a Map<String, Value>, list: &str, id: &str) -> Vec<&'a s
 /// Returns [`SyncError`] on HTTP, crypto, verification, or storage failure.
 pub fn renew_returned_ancestor<S, H, K, C, R>(
     ports: &mut RenewAncestorPorts<'_, '_, S, H, K, C, R>,
-    folder: &VerifiedContainerProjection,
+    folder: &VerifiedWriterProjection,
     index: usize,
     before_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,

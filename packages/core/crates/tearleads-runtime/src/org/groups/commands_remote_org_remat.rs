@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_engine::admin::granted_folders::{
-    RenewAncestorPorts, VerifiedContainerProjection, renew_returned_ancestor,
-    report_returned_folders,
+    RenewAncestorPorts, VerifiedWriterProjection, renew_returned_ancestor, report_returned_folders,
 };
 use tearleads_engine::admin::group_commit::GrantedContainers;
 use tearleads_engine::admin::policy_journal::{AuthoredPrincipalMutation, JournalSubmitOutcome};
@@ -150,7 +149,7 @@ fn read_folders_to_rewrite<H: EngineHostCallbacks>(
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
     renewed: &mut StringSet,
     proven: &mut ProvenDeletions,
-) -> Result<BTreeMap<String, VerifiedContainerProjection>, SyncError> {
+) -> Result<BTreeMap<String, VerifiedWriterProjection>, SyncError> {
     let mut read = |ports: &mut RematClientPorts<'_, '_, '_, '_, H>| {
         let may_be_deleted = &containers.may_be_deleted;
         fetch_verified_projections_batch(

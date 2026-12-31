@@ -123,3 +123,47 @@ fn roster_vouching_asks_again_for_a_device_list_that_is_only_older() {
     ));
     assert_eq!(list_security_incidents(&mut db, 20).unwrap().len(), 0);
 }
+
+/// Omitting `currentPayload` on a `Members` page must never bypass verification of
+/// `currentMemberEnvelopes` against the signed head's `memberEnvelopesRoot`.
+#[test]
+fn roster_vouching_refuses_tampered_current_envelopes_when_current_payload_omitted() {
+    let mut rng = TestRng(47);
+    let dave = RosterUser::create(&mut rng, DAVE);
+    let carol = RosterUser::create(&mut rng, CAROL);
+    let (eve, mut http) = eve_added_two(&mut rng, &dave, &carol);
+
+    let path = format!("/principals/group/{MEMBER_GRP}/policy");
+    let page = http.policies.get_mut(&path).unwrap();
+    let _ = page.as_object_mut().unwrap().remove("currentPayload");
+    page["currentMemberEnvelopes"]["envelopes"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|env| env["userId"].as_str() != Some(CAROL));
+    let tampered_page = page.clone();
+    for ((p, _), stored) in &mut http.pinned_policies {
+        if p == &path {
+            *stored = tampered_page.clone();
+        }
+    }
+
+    let dir = TempTestDir::new("roster-omitted-payload-tampered-envelopes");
+    let mut db = open_chacha_db(&dir, "roster.db", 0x12);
+    upsert_trusted_user_identity_pin(&mut db, &eve.pin(IdentityPinProvenance::Link)).unwrap();
+
+    let err = run_verify(&mut db, &mut http, DAVE, Some(MEMBER_GRP), None).unwrap_err();
+    assert!(
+        matches!(err, SyncError::Crypto(_) | SyncError::Keying(_))
+            && err
+                .to_string()
+                .contains("member-envelopes response root disagreed"),
+        "expected member-envelopes root refusal: {err}"
+    );
+    assert!(
+        get_effective_user_identity_pin(&mut db, ORIGIN, Some(ORG_ID), DAVE)
+            .unwrap()
+            .is_none()
+    );
+    let incidents = list_security_incidents(&mut db, 20).unwrap();
+    assert_eq!(incidents.len(), 1, "{incidents:?}");
+}

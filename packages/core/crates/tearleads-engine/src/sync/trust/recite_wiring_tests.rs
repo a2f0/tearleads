@@ -21,7 +21,7 @@ use tearleads_client::repos::intents::LocalIntentLane;
 use tearleads_core::canonical::StringMap;
 
 use crate::admin::granted_folders::{
-    RenewAncestorPorts, VerifiedContainerProjection, renew_returned_ancestor,
+    RenewAncestorPorts, VerifiedWriterProjection, renew_returned_ancestor,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::move_container as queue_move_container;
@@ -352,7 +352,7 @@ fn run_sync_ancestor_repair(mode: SyncRepairMode) -> Vec<String> {
         }
         SyncRepairMode::RenewAncestor => {
             // `sub` has path [ctr-other, ctr-child, ctr-leaf, ctr-sub]; index 2 is ctr-leaf.
-            let verified_sub = VerifiedContainerProjection::accept(db, ctx, sub.clone()).unwrap();
+            let verified_sub = VerifiedWriterProjection::accept(db, ctx, sub.clone()).unwrap();
             let renewed = renew_returned_ancestor(
                 &mut RenewAncestorPorts {
                     storage: db,

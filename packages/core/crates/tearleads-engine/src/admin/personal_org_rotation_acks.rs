@@ -6,7 +6,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-pub(super) use super::granted_folders::VerifiedContainerProjection as VerifiedRotationProjection;
+pub(super) use super::granted_folders::VerifiedWriterProjection as VerifiedRotationProjection;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_trust::ResolvedRotationTrust;

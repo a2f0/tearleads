@@ -346,10 +346,7 @@ where
 {
     let state_hash = state.state_hash()?;
     if state_hash == members.head.state_hash {
-        return members
-            .current_member_envelopes
-            .verify_against_state(&members.member_group_id, state, projection)
-            .map(Some);
+        return Ok(Some(members.current_member_envelopes.clone()));
     }
     let path = format!(
         "/principals/group/{}/policy/member-envelopes?stateHash={state_hash}",
