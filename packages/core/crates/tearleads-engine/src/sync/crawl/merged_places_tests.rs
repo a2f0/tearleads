@@ -13,6 +13,7 @@ use tearleads_sqlite::NativeSqliteConnection;
 
 use super::super::{FoldTarget, fold_local_container};
 use super::place_that_only_the_user_reads;
+use crate::sync::crawl::places::places_parse::parse_folder_path_for_merge;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::test_support::{note_projection, seed_document_stub};
 
@@ -117,7 +118,8 @@ fn merge(db: &mut NativeSqliteConnection, from: &str, path: &[Value], groups: &G
         parent_id: (path.len() > 1).then(|| "root".to_owned()),
         system_slot: (path.len() > 1).then(|| "contacts".to_owned()),
     };
-    let place = place_that_only_the_user_reads(&json!({ "path": path }), ALICE, groups);
+    let place = parse_folder_path_for_merge(&json!({ "path": path }))
+        .and_then(|levels| place_that_only_the_user_reads(&levels, ALICE, groups));
     let into = FoldTarget {
         container_id: &verified.container_id,
         organization_id: &verified.organization_id,
@@ -234,7 +236,8 @@ fn a_level_without_grants_or_id_lets_nothing_follow() {
         let mut root = level("root", &[]);
         *root.pointer_mut(broken).unwrap() = Value::Null;
         let projection = json!({ "path": [root, level("contacts", &[])] });
-        let place = place_that_only_the_user_reads(&projection, ALICE, &Groups::new());
+        let place = parse_folder_path_for_merge(&projection)
+            .and_then(|levels| place_that_only_the_user_reads(&levels, ALICE, &Groups::new()));
         assert_eq!(place, None, "{broken}");
     }
 }

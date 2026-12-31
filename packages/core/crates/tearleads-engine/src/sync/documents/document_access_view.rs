@@ -8,7 +8,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use crate::sync::SyncError;
 use crate::sync::attachments::BlobAttachmentSummaryWire;
-use crate::sync::crawl::signed_places::list;
+use crate::sync::crawl::places::places_parse::json_array as list;
 use crate::sync::documents::document_stale_heal_support::collect_verified_container_heads;
 use crate::sync::keys::crypto_dek_wrap::compute_document_content_key_target_hash;
 

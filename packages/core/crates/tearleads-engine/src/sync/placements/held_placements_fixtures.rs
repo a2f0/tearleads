@@ -24,13 +24,14 @@ use super::{note_known_holds, settle_document_by_verified_head};
 use crate::blobs::PureRustBulkCrypto;
 use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::SyncError;
-use crate::sync::crawl::containers_docs::apply_document_lane_page;
+use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::{
     ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, DocumentLaneCrawlOutcome,
     SyncWatermarkWire,
 };
 use crate::sync::document_link_set::DocumentLinkSetOp;
 use crate::sync::executor::DefaultSyncLaneExecutor;
+use crate::sync::ids::ContainerId;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor_doc_adopt_tests::seed_projection;
 use crate::sync::step_doc::DocumentSyncStepMachine;
@@ -381,14 +382,16 @@ pub(super) fn list_into(
     let applied = apply_document_lane_page(
         db,
         &mut TestRng(7),
-        folder,
-        &lane,
-        KIND,
-        rows,
-        tombstones,
-        Some(&watermark),
-        None,
-        &after(minutes),
+        &DocumentLanePageApplyInput {
+            container_id: ContainerId::new(folder),
+            lane_key: &lane,
+            app_kind: KIND,
+            items: rows,
+            tombstones,
+            next_watermark: Some(&watermark),
+            settle_revision: None,
+            now_iso: &after(minutes),
+        },
         &mut outcome,
     );
     assert!(applied.unwrap());

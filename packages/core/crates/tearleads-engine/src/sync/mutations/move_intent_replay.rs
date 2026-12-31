@@ -29,6 +29,9 @@ use super::workflows_move_recite::{
 };
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::sync::crawl::cancelled_moves::{drop_superseded_move, settle_cancelled_container_move};
+use crate::sync::crawl::places::places_parse::{
+    parse_signed_projection_places, parse_verified_parent_path_summary,
+};
 use crate::sync::crawl::refuted_roles::ensure_destination_role_unchanged;
 use crate::sync::crawl::reverted_moves::{
     revert_circular_move, revert_structural_move_refusal, structural_move_refusal_code,
@@ -232,20 +235,21 @@ where
             return Ok(MoveAttempt::MovedSince(Box::new(source_proj)));
         }
         let already_applied = source_parent == Some(intent.target_container_id.as_str());
-        if !already_applied
-            && used_primed
-            && attempt == 0
-            && would_wait_for_signed_child_place(
+        if !already_applied && used_primed && attempt == 0 {
+            let places = parse_signed_projection_places(&dest_proj, Some(&intent.subject_id))
+                .map_err(|e| Box::new((e, None)))?;
+            if would_wait_for_signed_child_place(
                 ports.exec,
                 ports.storage,
                 &intent.subject_id,
-                &dest_proj,
+                &places,
             )
             .map_err(|e| Box::new((e, None)))?
-        {
-            forget_move_projections(ports.exec, intent);
-            attempt = 1;
-            continue;
+            {
+                forget_move_projections(ports.exec, intent);
+                attempt = 1;
+                continue;
+            }
         }
         let author = ports.exec.author_for_organization(organization_id);
         let res = ports.retry_with_current_in(Some(organization_id), now_iso, |ports| {
@@ -382,7 +386,8 @@ where
                 .remove_verified_container_projection(&intent.target_container_id);
             return match fetch_superseded_source_projection(&mut ports, intent, now_iso) {
                 Ok(Some(proj)) => {
-                    drop_superseded_move(ports.exec, ports.storage, intent, &proj, now_iso)
+                    let summary = parse_verified_parent_path_summary(&proj)?;
+                    drop_superseded_move(ports.exec, ports.storage, intent, &summary, now_iso)
                 }
                 Ok(None) => Ok(park_or_defer_missing_local(
                     ports.storage,
@@ -413,7 +418,8 @@ where
             settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome)
         }
         Ok(MoveAttempt::MovedSince(source_proj)) => {
-            drop_superseded_move(ports.exec, ports.storage, intent, &source_proj, now_iso)
+            let summary = parse_verified_parent_path_summary(&source_proj)?;
+            drop_superseded_move(ports.exec, ports.storage, intent, &summary, now_iso)
         }
         Ok(MoveAttempt::Circular(source_proj)) => {
             match revert_circular_move(&mut ports, &organization_id, intent, *source_proj, now_iso)

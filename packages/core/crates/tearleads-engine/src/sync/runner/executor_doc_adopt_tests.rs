@@ -22,9 +22,10 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::auth::derive_stable_document_id;
 use crate::editing::{RelinkDocumentInput, relink_document};
 use crate::sync::containers_wire::{ContainerDocumentSummaryWire, SyncWatermarkWire};
-use crate::sync::crawl::containers_docs::apply_document_lane_page;
+use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::crawl::listed_epoch_tests::read_listed_head;
+use crate::sync::ids::ContainerId;
 use crate::sync::runner::executor_doc_adopt_move::{
     AdoptedLinksSpec, BirthManifestMatch, apply_adopted_links_and_optional_move,
     classify_birth_manifest_match, resolve_local_move_target,
@@ -128,17 +129,20 @@ pub(in crate::sync) fn apply_single_listed_doc_into_outcome(
         created_at: NOW.to_owned(),
         updated_at: NOW.to_owned(),
     };
+    let lane = ContainerSyncLane::Documents(lane_cid.to_owned());
     let applied = apply_document_lane_page(
         conn,
         &mut TestRng(7),
-        lane_cid,
-        &ContainerSyncLane::Documents(lane_cid.to_owned()),
-        "documents",
-        &[item],
-        &[],
-        next_wm,
-        settle_rev,
-        NOW,
+        &DocumentLanePageApplyInput {
+            container_id: ContainerId::new(lane_cid),
+            lane_key: &lane,
+            app_kind: "documents",
+            items: &[item],
+            tombstones: &[],
+            next_watermark: next_wm,
+            settle_revision: settle_rev,
+            now_iso: NOW,
+        },
         outcome,
     )
     .unwrap();

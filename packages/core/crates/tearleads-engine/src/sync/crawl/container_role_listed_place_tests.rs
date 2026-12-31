@@ -39,8 +39,7 @@ fn parent(db: &mut NativeSqliteConnection) -> Option<String> {
 /// Completes a read of the folder's name whose signed head puts it under `parent_id`.
 fn read_head(db: &mut NativeSqliteConnection, parent_id: &str) {
     confirm_signed_container(db, &signed_state(parent_id, None), NOW).unwrap();
-    settle_listed_document_read(db, CONTAINER_METADATA_APP_KIND, "folder", NAME, &json!({}))
-        .unwrap();
+    settle_listed_document_read(db, CONTAINER_METADATA_APP_KIND, "folder", NAME, None).unwrap();
 }
 
 /// The folders that a permanent deletion leaves out.
@@ -153,14 +152,8 @@ fn a_listing_of_another_folder_leaves_the_place_in_doubt() {
             .unwrap();
         "v1".clone_into(&mut name.snapshot_end_version);
         let _ = upsert_document(&mut db, &name).unwrap();
-        settle_listed_document_read(
-            &mut db,
-            CONTAINER_METADATA_APP_KIND,
-            "decoy",
-            NAME,
-            &json!({}),
-        )
-        .unwrap();
+        settle_listed_document_read(&mut db, CONTAINER_METADATA_APP_KIND, "decoy", NAME, None)
+            .unwrap();
     }
     read_head(&mut db, "root");
     assert_eq!(in_doubt(&mut db), ["folder"]);

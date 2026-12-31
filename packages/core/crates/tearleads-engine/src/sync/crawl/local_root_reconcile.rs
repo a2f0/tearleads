@@ -19,9 +19,44 @@ use crate::auth::derive_registration_organization_id;
 use crate::sync::SyncError;
 pub(crate) use crate::sync::crawl::local_root_reconcile_fold::{FoldTarget, fold_local_container};
 pub use crate::sync::crawl::local_root_reconcile_fold::{
-    reconcile_local_container_in_tx, reconcile_local_root_container,
-    reconcile_local_system_container,
+    reconcile_local_container, reconcile_local_container_in_tx,
 };
+use crate::sync::ids::{ContainerId, OrganizationId};
+
+/// Target for [`reconcile_local_container`]: either the personal root container
+/// or one of its direct system-slot child containers.
+#[derive(Debug, Clone, Copy)]
+pub enum LocalReconcileTarget<'a> {
+    /// Fold a pre-login local root into the verified remote personal root.
+    Root {
+        /// Local-only pre-login root container ID to fold away.
+        local_root_id: ContainerId<'a>,
+        /// Verified remote personal root container ID.
+        remote_root_id: ContainerId<'a>,
+    },
+    /// Fold a pre-login local system container into the verified remote slot.
+    System {
+        /// Local-only pre-login system container ID to fold away.
+        local_container_id: ContainerId<'a>,
+        /// Verified remote system container ID.
+        remote_container_id: ContainerId<'a>,
+        /// Verified remote personal root container ID.
+        remote_root_id: ContainerId<'a>,
+        /// Expected system slot name (`contacts`, `trash`, etc.).
+        system_slot: &'a str,
+    },
+}
+
+/// Verified local-container reconciliation request for [`reconcile_local_container`].
+#[derive(Debug, Clone, Copy)]
+pub struct LocalContainerReconcileInput<'a> {
+    /// Personal organization ID owning the verified remote root.
+    pub remote_org_id: OrganizationId<'a>,
+    /// Root or system-slot target to verify and fold into.
+    pub target: LocalReconcileTarget<'a>,
+    /// Current ISO-8601 timestamp for local database updates.
+    pub now_iso: &'a str,
+}
 
 const MAX_CREATE_LINEAGE_STEPS: usize = 2048;
 

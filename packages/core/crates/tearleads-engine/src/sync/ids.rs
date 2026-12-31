@@ -48,7 +48,7 @@ borrowed_id_newtype! {
 
 borrowed_id_newtype! {
     /// Borrowed container identifier (`containerId`).
-    pub(crate) struct ContainerId;
+    pub struct ContainerId;
 }
 
 borrowed_id_newtype! {

@@ -31,6 +31,7 @@ use crate::sync::containers_wire::ContainerSummaryWire;
 pub(in crate::sync) use crate::sync::crawl::container_path_access::{
     confirm_signed_container_path_access, confirm_signed_projection_access,
 };
+use crate::sync::crawl::places::places_parse::parse_state_direct_grants;
 use crate::sync::crawl::refuted_roles::withdraw_work_for_lost_role;
 use crate::sync::crawl::signed_places::encode_readers_json;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
@@ -386,7 +387,7 @@ pub(in crate::sync) fn confirm_signed_container<S: StoragePort + ?Sized>(
     ) else {
         return Ok(());
     };
-    let readers = encode_readers_json(state);
+    let readers = encode_readers_json(&parse_state_direct_grants(state));
     run_in_savepoint(storage, "confirm_signed_container", |tx| {
         let lost_role = confirm_container_identity(
             tx,

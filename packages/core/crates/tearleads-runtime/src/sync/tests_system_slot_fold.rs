@@ -18,8 +18,9 @@ use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_engine::seed::deterministic::derive_organization_system_slot;
 use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_engine::sync::ids::{ContainerId, OrganizationId};
 use tearleads_engine::sync::local_root_reconcile::{
-    reconcile_local_root_container, reconcile_local_system_container,
+    LocalContainerReconcileInput, LocalReconcileTarget, reconcile_local_container,
     verify_system_reconciliation_target,
 };
 use tearleads_engine::sync::projections_wire::{
@@ -427,30 +428,26 @@ fn nothing_is_folded_before_this_install_has_pinned_the_users_identity() {
     let mut client = SyncHttpClient::new("https://api.example", &mut http, &clock).unwrap();
     let mut held = HeldProjectionCitations::default();
     let exec = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
-    let root = reconcile_local_root_container(
-        exec,
-        &mut storage,
-        &mut client,
-        &mut held,
-        LOCAL_ROOT_ID,
-        ROOT_ID,
-        ORG_ID,
-        NOW,
-    );
-    let system = reconcile_local_system_container(
-        exec,
-        &mut storage,
-        &mut client,
-        &mut held,
-        LOCAL_CONTACTS_ID,
-        REMOTE_CONTACTS_ID,
-        ROOT_ID,
-        ORG_ID,
-        "contacts",
-        NOW,
-    );
-    for refused in [root, system] {
-        let err = refused.unwrap_err();
+    let targets = [
+        LocalReconcileTarget::Root {
+            local_root_id: ContainerId::new(LOCAL_ROOT_ID),
+            remote_root_id: ContainerId::new(ROOT_ID),
+        },
+        LocalReconcileTarget::System {
+            local_container_id: ContainerId::new(LOCAL_CONTACTS_ID),
+            remote_container_id: ContainerId::new(REMOTE_CONTACTS_ID),
+            remote_root_id: ContainerId::new(ROOT_ID),
+            system_slot: "contacts",
+        },
+    ];
+    for target in targets {
+        let req = LocalContainerReconcileInput {
+            remote_org_id: OrganizationId::new(ORG_ID),
+            target,
+            now_iso: NOW,
+        };
+        let err = reconcile_local_container(exec, &mut storage, &mut client, &mut held, &req)
+            .unwrap_err();
         assert!(err.to_string().contains("identity is not pinned"), "{err}");
         assert_eq!(root_refusal_code(&err), None, "it is no proof of a swap");
     }

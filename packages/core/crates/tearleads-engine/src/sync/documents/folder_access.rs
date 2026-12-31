@@ -8,7 +8,7 @@ use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_core::canonical::{StringSet, compare_canonical_strings, sort_stable_by};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::signed_places::list;
+use crate::sync::crawl::places::places_parse::json_array as list;
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 

@@ -25,10 +25,11 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::editing::cancelled_moves::is_cancelled;
 use crate::editing::{EditingError, RelinkDocumentInput, RelinkDocumentResult, relink_document};
 use crate::sync::containers_wire::ContainerDocumentTombstoneWire;
-use crate::sync::crawl::containers_docs::apply_document_lane_page;
+use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::crawl::listed_epoch_tests::read_listed_head;
 use crate::sync::crawl::listing_reads::owe_first_document_read;
+use crate::sync::ids::ContainerId;
 use crate::sync::runner::executor_doc_adopt_cleanup::{
     free_note_from_document, is_foreign_document_create_failure,
 };
@@ -72,18 +73,21 @@ fn unreconciled_parked_move_keeps_targets_across_source_tombstone_and_cancels_cl
         updated_at: "2026-06-01T00:00:05.000Z".to_owned(),
     };
     let mut outcome = DocumentLaneCrawlOutcome::default();
+    let lane = ContainerSyncLane::Documents("drafts".to_owned());
     assert!(
         apply_document_lane_page(
             &mut conn,
             &mut TestRng(7),
-            "drafts",
-            &ContainerSyncLane::Documents("drafts".to_owned()),
-            "documents",
-            &[],
-            &[tomb],
-            None,
-            None,
-            NOW,
+            &DocumentLanePageApplyInput {
+                container_id: ContainerId::new("drafts"),
+                lane_key: &lane,
+                app_kind: "documents",
+                items: &[],
+                tombstones: &[tomb],
+                next_watermark: None,
+                settle_revision: None,
+                now_iso: NOW,
+            },
             &mut outcome,
         )
         .unwrap()

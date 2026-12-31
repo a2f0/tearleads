@@ -25,6 +25,7 @@ use super::wire_types::{
     ContainerCreateWithMetadataAck, ContainerMutationAck, ContainerMutationPlanHead,
     ContainerReciteAck,
 };
+use crate::sync::crawl::places::places_parse::parse_state_direct_grants;
 use crate::sync::crawl::signed_places::encode_readers_json;
 use crate::sync::proj::projections_citations::{
     compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
@@ -106,7 +107,7 @@ pub fn persist_acknowledged_container_mutations_atomically<S: StoragePort + ?Siz
                 tx,
                 &plan.container_id,
                 plan.parent_id.as_deref(),
-                &encode_readers_json(&plan.state),
+                &encode_readers_json(&parse_state_direct_grants(&plan.state)),
             )?;
             if let Some(rec) = extract_access_event_from_plan_head(plan) {
                 record_container_verified_attribution(tx, &[rec])?;
@@ -207,7 +208,7 @@ pub fn persist_acknowledged_container_create_atomically<S: StoragePort + ?Sized>
             tx,
             &container_plan.container_id,
             container_plan.parent_id.as_deref(),
-            &encode_readers_json(&container_plan.state),
+            &encode_readers_json(&parse_state_direct_grants(&container_plan.state)),
         )?;
         record_signed_access_level(
             tx,
@@ -281,7 +282,7 @@ pub fn persist_acknowledged_container_recite_atomically<S: StoragePort + ?Sized>
             tx,
             &plan.container_id,
             plan.parent_id.as_deref(),
-            &encode_readers_json(&plan.state),
+            &encode_readers_json(&parse_state_direct_grants(&plan.state)),
         )?;
         Ok(true)
     })?;

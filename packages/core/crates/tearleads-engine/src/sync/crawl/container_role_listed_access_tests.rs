@@ -145,14 +145,8 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
         .is_none()
     );
     // Settling metadata read does not clear debt while server still disagrees.
-    settle_listed_document_read(
-        &mut db,
-        CONTAINER_METADATA_APP_KIND,
-        "folder",
-        NAME,
-        &json!({}),
-    )
-    .unwrap();
+    settle_listed_document_read(&mut db, CONTAINER_METADATA_APP_KIND, "folder", NAME, None)
+        .unwrap();
     assert!(owes_read(&mut db));
 
     // Honest admin upgrade confirmed by signed path settles the listed "admin" claim.
@@ -177,14 +171,8 @@ fn a_listing_cannot_downgrade_or_inflate_verified_folder_access_level() {
     );
     assert_eq!(folder(&mut db).effective_access_level, "admin");
     assert_eq!(find_listed_access(&mut db, "folder").unwrap(), None);
-    settle_listed_document_read(
-        &mut db,
-        CONTAINER_METADATA_APP_KIND,
-        "folder",
-        NAME,
-        &json!({}),
-    )
-    .unwrap();
+    settle_listed_document_read(&mut db, CONTAINER_METADATA_APP_KIND, "folder", NAME, None)
+        .unwrap();
     assert!(!owes_read(&mut db));
 }
 

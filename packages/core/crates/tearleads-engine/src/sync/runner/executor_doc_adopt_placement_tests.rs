@@ -22,7 +22,7 @@ use tearleads_core::canonical::StringMap;
 use crate::blobs::PureRustBulkCrypto;
 use crate::materializer::DocumentMaterializationInput;
 use crate::sync::containers_wire::{ContainerDocumentTombstoneWire, SyncWatermarkWire};
-use crate::sync::crawl::containers_docs::apply_document_lane_page;
+use crate::sync::crawl::containers_docs::{DocumentLanePageApplyInput, apply_document_lane_page};
 use crate::sync::crawl::containers_types::DocumentLaneCrawlOutcome;
 use crate::sync::document_pull::{
     ApplyPulledPageInput, WriterKeyMap, judge_and_apply_pulled_document_page,
@@ -30,6 +30,7 @@ use crate::sync::document_pull::{
 use crate::sync::documents::document_sync_types::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire,
 };
+use crate::sync::ids::ContainerId;
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::runner::executor_doc_adopt_cleanup::free_note_from_document;
 use crate::sync::runner::executor_doc_adopt_move::folder_shown_after_read;
@@ -157,17 +158,20 @@ fn pending_placement_ignores_destination_unlink_tombstone() {
         id: "doc-tomb".to_owned(),
     };
     let mut outcome = DocumentLaneCrawlOutcome::default();
+    let lane = ContainerSyncLane::Documents("archive".to_owned());
     let applied = apply_document_lane_page(
         &mut conn,
         &mut TestRng(7),
-        "archive",
-        &ContainerSyncLane::Documents("archive".to_owned()),
-        "documents",
-        &[],
-        &[tomb],
-        Some(&wm),
-        None,
-        NOW,
+        &DocumentLanePageApplyInput {
+            container_id: ContainerId::new("archive"),
+            lane_key: &lane,
+            app_kind: "documents",
+            items: &[],
+            tombstones: &[tomb],
+            next_watermark: Some(&wm),
+            settle_revision: None,
+            now_iso: NOW,
+        },
         &mut outcome,
     )
     .unwrap();

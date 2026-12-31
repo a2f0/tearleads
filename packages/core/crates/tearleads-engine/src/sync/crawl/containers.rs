@@ -34,8 +34,7 @@ use crate::sync::crawl::container_restorations::containers_fence::drop_left_fold
 use crate::sync::crawl::containers_apply::PageApplication;
 use crate::sync::crawl::containers_apply::{ParentLanePageApplyOptions, apply_parent_lane_page};
 pub use crate::sync::crawl::containers_docs::{
-    DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lane_page,
-    step_container_document_lanes_batch,
+    DocumentLaneBatchEntry, crawl_container_document_lane, step_container_document_lanes_batch,
 };
 use crate::sync::crawl::containers_membership::validate_root_ids_page_items;
 pub use crate::sync::crawl::containers_membership::{
@@ -62,8 +61,8 @@ pub use crate::sync::crawl::containers_wire::{
 };
 use crate::sync::transport::http::SyncHttpClient;
 
-/// Single-page outcome returned by [`step_container_parent_lane_page`] and
-/// [`step_container_document_lane_page`] for step-driven async hosts (`wasm32`).
+/// Single-page outcome returned by [`step_container_parent_lanes_batch`] and
+/// [`step_container_document_lanes_batch`] for step-driven async hosts (`wasm32`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContainerLanePageStep {
     /// Whether the crawl may go on, which a lane failure or a removed parent ends.
@@ -74,21 +73,18 @@ pub struct ContainerLanePageStep {
     pub next_watermark: Option<SyncWatermarkWire>,
 }
 
-/// Fetches and atomically applies one page of a container parent lane
-/// (`POST /containers/parent-lanes/query`).
-///
-/// # Errors
-/// Returns [`SyncError`] on HTTP failure, protocol violation, watermark stall,
-/// or repository error.
-#[allow(clippy::too_many_arguments)]
-pub fn step_container_parent_lane_page<S, H, K>(
+struct ParentLanePageStepInput<'a> {
+    parent_id: Option<&'a str>,
+    lane_id: &'a str,
+    watermark: Option<&'a SyncWatermarkWire>,
+    revalidation_revision: &'a str,
+    now_iso: &'a str,
+}
+
+fn step_container_parent_lane_page<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    parent_id: Option<&str>,
-    lane_id: &str,
-    watermark: Option<&SyncWatermarkWire>,
-    revalidation_revision: &str,
-    now_iso: &str,
+    input: &ParentLanePageStepInput<'_>,
     outcome: &mut ParentLaneCrawlOutcome,
 ) -> Result<ContainerLanePageStep, SyncError>
 where
@@ -96,13 +92,13 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let lane_key = ContainerSyncLane::Parent(parent_id.map(str::to_owned));
+    let lane_key = ContainerSyncLane::Parent(input.parent_id.map(str::to_owned));
     let results = query_container_parent_lanes(
         client,
         &[ContainerParentLaneRequest {
-            lane_id: lane_id.to_owned(),
-            parent_id: parent_id.map(str::to_owned),
-            watermark: watermark.cloned(),
+            lane_id: input.lane_id.to_owned(),
+            parent_id: input.parent_id.map(str::to_owned),
+            watermark: input.watermark.cloned(),
             limit: Some(DEFAULT_CONTAINER_READ_LANE_LIMIT),
             ids_only: false,
         }],
@@ -119,9 +115,10 @@ where
             lane_id: resp_lane,
             failure,
         } => {
-            if resp_lane != lane_id {
+            if resp_lane != input.lane_id {
                 return Err(SyncError::Protocol(format!(
-                    "parent-lane response laneId {resp_lane} != requested {lane_id}"
+                    "parent-lane response laneId {resp_lane} != requested {}",
+                    input.lane_id
                 )));
             }
             outcome.lane_failure = Some(failure);
@@ -141,9 +138,10 @@ where
             has_more,
             next_watermark,
         } => {
-            if resp_lane != lane_id {
+            if resp_lane != input.lane_id {
                 return Err(SyncError::Protocol(format!(
-                    "parent-lane response laneId {resp_lane} != requested {lane_id}"
+                    "parent-lane response laneId {resp_lane} != requested {}",
+                    input.lane_id
                 )));
             }
             let empty_paused = StringSet::new();
@@ -152,10 +150,10 @@ where
                 storage,
                 &ParentLanePageApplyOptions {
                     lane_key: &lane_key,
-                    expected_parent_id: parent_id,
+                    expected_parent_id: input.parent_id,
                     next_watermark: next_watermark.as_ref(),
-                    revalidation_revision,
-                    now_iso,
+                    revalidation_revision: input.revalidation_revision,
+                    now_iso: input.now_iso,
                     skip_watermark_write: false,
                     paused_org_ids: &empty_paused,
                     extra_preserved_root_ids: &empty_paused,
@@ -168,23 +166,7 @@ where
                 outcome,
                 &mut ignored_root_items,
             )? == PageApplication::Applied;
-            if applied && has_more {
-                let Some(ref next) = next_watermark else {
-                    return Err(SyncError::protocol(
-                        "parent lane returned hasMore: true without nextWatermark",
-                    ));
-                };
-                if watermark == Some(next) {
-                    return Err(SyncError::protocol(
-                        "parent lane watermark failed to advance across pages",
-                    ));
-                }
-            }
-            Ok(ContainerLanePageStep {
-                applied,
-                has_more: applied && has_more,
-                next_watermark,
-            })
+            check_parent_lane_next_step(applied, has_more, input.watermark, next_watermark)
         }
     }
 }
@@ -223,16 +205,14 @@ where
     let mut outcome = ParentLaneCrawlOutcome::default();
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
-        let step = step_container_parent_lane_page(
-            storage,
-            client,
+        let step_input = ParentLanePageStepInput {
             parent_id,
-            &lane_id,
-            watermark.as_ref(),
+            lane_id: &lane_id,
+            watermark: watermark.as_ref(),
             revalidation_revision,
             now_iso,
-            &mut outcome,
-        )?;
+        };
+        let step = step_container_parent_lane_page(storage, client, &step_input, &mut outcome)?;
         if !step.has_more {
             return Ok(outcome);
         }
