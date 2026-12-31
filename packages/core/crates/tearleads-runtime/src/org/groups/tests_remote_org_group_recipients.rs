@@ -20,9 +20,9 @@ use tearleads_engine::sync::mutations::{
 use super::names::cached_group;
 use super::*;
 use crate::auth::tests_remote_auth_ops::start_app;
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::org::tests_remote_org_mutations::API;
 pub(super) use crate::remote::tests_remote_mutations_fixtures::served;
+use tearleads_engine::sync::mutations::speculative_share_projection;
 
 #[path = "tests_remote_org_document_access.rs"]
 mod document_access;

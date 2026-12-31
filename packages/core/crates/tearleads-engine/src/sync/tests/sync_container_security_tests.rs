@@ -388,11 +388,7 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc = authed_mock_client(&mut http_carried, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
-            db,
-            &mut cc,
-            &crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(db, &mut cc, &crypto, rng, held),
             &primary,
             &["ctr-child".to_owned()],
             ctx,
@@ -405,11 +401,13 @@ fn assert_forged_carried_and_missing_grant_history_refused(
     let mut cc_self = authed_mock_client(&mut http_self, clock);
     assert!(matches!(
         plan_carried_descendant_rekeys(
-            db,
-            &mut cc_self,
-            &crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+                db,
+                &mut cc_self,
+                &crypto,
+                rng,
+                held
+            ),
             &primary,
             &["ctr-root".to_owned()],
             ctx,

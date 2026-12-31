@@ -23,7 +23,7 @@ use super::ancestor_repair::{
     RotationLeaf, fetch_single_container_projection, projection_for_rotation,
     projection_with_current_ancestors,
 };
-use super::carried_rekeys::submit_rotation_carrying_descendants;
+use super::carried_rekeys::{CarriedRekeyPorts, submit_rotation_carrying_descendants};
 use super::plan_helpers::read_projection_leaf;
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::plan_revoke::build_container_revoke_plan;
@@ -314,17 +314,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let submitted = submit_rotation_carrying_descendants(
+    let mut ports = CarriedRekeyPorts {
         storage,
         client,
         crypto,
         rng,
         held,
-        endpoint_path,
-        &plan,
-        ctx,
-        known_keks,
-    )?;
+    };
+    let submitted =
+        submit_rotation_carrying_descendants(&mut ports, endpoint_path, &plan, ctx, known_keks)?;
     let entries: Vec<(&ContainerMutationPlanHead, &ContainerMutationAck)> =
         std::iter::once((&plan.head, &submitted.ack.primary))
             .chain(

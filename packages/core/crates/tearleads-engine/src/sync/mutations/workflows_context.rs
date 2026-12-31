@@ -53,7 +53,9 @@ pub struct ContainerMutationContext<'a> {
 }
 
 impl ContainerMutationContext<'_> {
-    pub(in crate::sync) fn rotation_input<'b>(
+    /// Builds a [`ContainerRotationPlanInput`] borrowing this mutation context.
+    #[must_use]
+    pub fn rotation_input<'b>(
         &'b self,
         projection: &'b Value,
         keyring_entries_override: Option<&'b [ContainerKekKeyringEntryInput]>,

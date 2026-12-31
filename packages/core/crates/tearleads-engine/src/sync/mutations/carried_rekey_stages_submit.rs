@@ -11,7 +11,6 @@ use zeroize::Zeroizing;
 
 use super::super::SyncError;
 use super::super::http::SyncHttpClient;
-use super::super::projections_wire::HeldProjectionCitations;
 use super::ack_verify::parse_and_verify_container_rotation_ack;
 use super::carried_rekey_stages::{
     CarriedRekeyStageConflict, CarriedRekeyStageTarget, MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS,
@@ -20,18 +19,33 @@ use super::carried_rekey_stages::{
     upload_carried_rekey_stage_chunks,
 };
 use super::carried_rekey_stages_policy::{
-    any_stale_manifest_head_changed, carried_rekey_stage_stale_error,
-    carried_rekey_stage_stale_error_with_citations, extract_stage_stale_citations,
+    carried_rekey_stage_stale_error, require_stale_manifest_head_changed,
 };
 use super::carried_rekeys::{
-    SubmittedContainerRotation, check_unread_people_of_folders,
-    fetch_served_descendant_projections, path_container_ids, place_served_descendant,
+    CarriedRekeyPorts, SubmittedContainerRotation, VerifiedWriterProjection,
+    check_unread_people_of_folders, fetch_served_descendant_projections, path_container_ids,
+    place_served_descendant,
 };
 use super::plan_rekey::{ContainerRotationPlan, build_container_rekey_plan};
 use super::projection_verify::is_missing_projection_signer;
 use super::wire_types::{ContainerMutationPlanHead, classify_container_mutation_http_error};
 use super::workflows::ContainerMutationContext;
 use crate::sync::trust::served_organization::hold_to_known_organization;
+
+/// Shared immutable context for staged carried-rekey rotation submission and stale re-signing.
+pub(crate) struct StagedRotationContext<'a> {
+    pub(crate) endpoint_path: &'a str,
+    pub(crate) primary_plan: &'a ContainerRotationPlan,
+    pub(crate) expected_ids: &'a [String],
+    pub(crate) ctx: &'a ContainerMutationContext<'a>,
+    pub(crate) base_known_keks: &'a StringMap<Zeroizing<[u8; 32]>>,
+}
+
+/// Mutable carried-descendant state refined across stale re-sign rounds.
+pub(crate) struct StagedRotationState {
+    pub(crate) served_by_id: BTreeMap<String, Value>,
+    pub(crate) carried_plans: Vec<ContainerRotationPlan>,
+}
 
 fn validate_stale_stage_ids(
     expected_ids: &[String],
@@ -58,20 +72,11 @@ fn validate_stale_stage_ids(
     Ok((stale_set, unique_stale))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn resign_stale_staged_descendants<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    primary_plan: &ContainerRotationPlan,
-    expected_ids: &[String],
+    ports: &mut CarriedRekeyPorts<'_, '_, S, H, K, C, R>,
+    staged: &StagedRotationContext<'_>,
     stale_ids: &[String],
-    served_by_id: &mut BTreeMap<String, Value>,
-    carried_plans: &mut [ContainerRotationPlan],
-    ctx: &ContainerMutationContext<'_>,
-    base_known_keks: &StringMap<Zeroizing<[u8; 32]>>,
+    state: &mut StagedRotationState,
 ) -> Result<Vec<(String, Value)>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -80,92 +85,92 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (stale_set, unique_stale) = validate_stale_stage_ids(expected_ids, stale_ids)?;
+    let (stale_set, unique_stale) = validate_stale_stage_ids(staged.expected_ids, stale_ids)?;
 
-    let refreshed = fetch_served_descendant_projections(storage, client, &unique_stale, held)?;
+    let refreshed = fetch_served_descendant_projections(
+        ports.storage,
+        ports.client,
+        &unique_stale,
+        ports.held,
+    )?;
     let prev_req = |cid: &str| {
-        expected_ids
+        staged
+            .expected_ids
             .iter()
-            .zip(carried_plans.iter())
+            .zip(state.carried_plans.iter())
             .find(|(id, _)| id.as_str() == cid)
             .map(|(_, plan)| &plan.request)
     };
-    if !any_stale_manifest_head_changed(&unique_stale, prev_req, &refreshed) {
-        let (principal_heads, user_ids) =
-            extract_stage_stale_citations(unique_stale.iter().filter_map(|cid| prev_req(cid)));
-        return Err(carried_rekey_stage_stale_error_with_citations(
-            "carried-rekey stage stale due to updated cited policy or user key",
-            &unique_stale,
-            &principal_heads,
-            &user_ids,
-        ));
-    }
-    let primary_org_id = &primary_plan.head.organization_id;
-    let primary_scope = std::slice::from_ref(&primary_plan.writer_projection);
+    require_stale_manifest_head_changed(&unique_stale, prev_req, |cid| refreshed.get(cid))?;
+    let primary_org_id = &staged.primary_plan.head.organization_id;
+    let primary_proj = VerifiedWriterProjection::from_rotation_plan(staged.primary_plan);
+    let primary_scope = std::slice::from_ref(&primary_proj);
     let mut unread_signers = Vec::new();
-    let mut refreshed_list = Vec::with_capacity(unique_stale.len());
+    let mut verified_refreshed: Vec<VerifiedWriterProjection> =
+        Vec::with_capacity(unique_stale.len());
     for cid in &unique_stale {
         let served = refreshed.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!(
                 "missing refreshed writer projection for stale descendant {cid}"
             ))
         })?;
-        let _ = hold_to_known_organization(storage, served)?;
+        let _ = hold_to_known_organization(ports.storage, served)?;
         let _ = place_served_descendant(served, cid, primary_org_id, primary_scope)?;
-        match ctx.accept(storage, served) {
-            Ok(()) => {}
+        match VerifiedWriterProjection::accept(ports.storage, staged.ctx, served.clone()) {
+            Ok(verified) => verified_refreshed.push(verified),
             Err(err) if is_missing_projection_signer(&err) => {
                 unread_signers.push(cid.clone());
             }
             Err(err) => return Err(err),
         }
-        refreshed_list.push((cid, served));
     }
     if !unread_signers.is_empty() {
         return Err(SyncError::SignersUnread(unread_signers));
     }
 
-    let checkpoints = ctx.load_checkpoints(storage)?;
+    let checkpoints = staged.ctx.load_checkpoints(ports.storage)?;
     check_unread_people_of_folders(
-        refreshed_list.iter().map(|(_, served)| *served),
-        &ctx.author.signer_user_id,
-        ctx.user_targets,
+        &verified_refreshed,
+        &staged.ctx.author.signer_user_id,
+        staged.ctx.user_targets,
         &checkpoints,
     )?;
     for (cid, served) in refreshed {
-        let _ = served_by_id.insert(cid, served);
+        let _ = state.served_by_id.insert(cid, served);
     }
 
     // Re-sign every stale entry plus every later staged descendant whose path
     // passes through a re-signed ancestor, strictly parent-first.
-    let mut speculative_paths: Vec<Value> = vec![primary_plan.writer_projection.clone()];
-    let mut known_keks = base_known_keks.clone();
+    let mut speculative_paths: Vec<VerifiedWriterProjection> = vec![primary_proj];
+    let mut known_keks = staged.base_known_keks.clone();
     let _ = known_keks.insert(
-        primary_plan.container_key_epoch_id.clone(),
-        primary_plan.container_kek.clone(),
+        staged.primary_plan.container_key_epoch_id.clone(),
+        staged.primary_plan.container_kek.clone(),
     );
     let mut resigned_ids = StringSet::new();
     let mut to_upload: Vec<(String, Value)> = Vec::new();
 
-    for (idx, cid) in expected_ids.iter().enumerate() {
-        let plan = carried_plans.get_mut(idx).ok_or_else(|| {
+    for (idx, cid) in staged.expected_ids.iter().enumerate() {
+        let plan = state.carried_plans.get_mut(idx).ok_or_else(|| {
             SyncError::protocol("carried_plans length diverged from expected_ids")
         })?;
         let cascades = path_container_ids(&plan.writer_projection)
             .iter()
             .any(|ancestor_id| resigned_ids.contains(ancestor_id));
         if stale_set.contains(cid) || cascades {
-            let served = served_by_id.get(cid).ok_or_else(|| {
+            let served = state.served_by_id.get(cid).ok_or_else(|| {
                 SyncError::Protocol(format!("missing served projection for staged {cid}"))
             })?;
             let rebased = place_served_descendant(served, cid, primary_org_id, &speculative_paths)?;
-            let input = ctx.rotation_input(&rebased, None, &checkpoints, &known_keks);
-            let next_plan = build_container_rekey_plan(crypto, rng, &input)?;
+            let input = staged
+                .ctx
+                .rotation_input(&rebased, None, &checkpoints, &known_keks);
+            let next_plan = build_container_rekey_plan(ports.crypto, ports.rng, &input)?;
             let _ = known_keks.insert(
                 next_plan.container_key_epoch_id.clone(),
                 next_plan.container_kek.clone(),
             );
-            speculative_paths.push(next_plan.writer_projection.clone());
+            speculative_paths.push(VerifiedWriterProjection::from_rotation_plan(&next_plan));
             to_upload.push((cid.clone(), next_plan.request.clone()));
             *plan = next_plan;
             let _ = resigned_ids.insert(cid.clone());
@@ -174,7 +179,7 @@ where
                 plan.container_key_epoch_id.clone(),
                 plan.container_kek.clone(),
             );
-            speculative_paths.push(plan.writer_projection.clone());
+            speculative_paths.push(VerifiedWriterProjection::from_rotation_plan(plan));
         }
     }
 
@@ -249,24 +254,14 @@ where
     Err(classify_container_mutation_http_error(err))
 }
 
-/// Uploads `carried_plans` through a carried-rekey stage in byte- and
+/// Uploads `state.carried_plans` through a carried-rekey stage in byte- and
 /// count-bounded chunks, handles parent-first stale re-signing and missing-chunk
-/// recovery, promotes atomically on `endpoint_path`, and abandons the stage on
+/// recovery, promotes atomically on `staged.endpoint_path`, and abandons the stage on
 /// any unrecoverable abort.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn submit_staged_rotation_carrying_descendants<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    endpoint_path: &str,
-    primary_plan: &ContainerRotationPlan,
-    expected_ids: &[String],
-    mut served_by_id: BTreeMap<String, Value>,
-    mut carried_plans: Vec<ContainerRotationPlan>,
-    ctx: &ContainerMutationContext<'_>,
-    base_known_keks: &StringMap<Zeroizing<[u8; 32]>>,
+    ports: &mut CarriedRekeyPorts<'_, '_, S, H, K, C, R>,
+    staged: &StagedRotationContext<'_>,
+    mut state: StagedRotationState,
 ) -> Result<SubmittedContainerRotation, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -276,24 +271,23 @@ where
     R: RngPort + ?Sized,
 {
     let opened = open_carried_rekey_stage(
-        client,
-        &primary_plan.head.organization_id,
+        ports.client,
+        &staged.primary_plan.head.organization_id,
         CarriedRekeyStageTarget::ContainerRotation {
-            target_container_id: &primary_plan.head.container_id,
+            target_container_id: &staged.primary_plan.head.container_id,
         },
-        expected_ids,
+        staged.expected_ids,
     )
     .map_err(classify_container_mutation_http_error)?;
     let stage_id = opened.stage_id;
 
     let run = (|| -> Result<SubmittedContainerRotation, SyncError> {
-        let initial_entries: Vec<(String, Value)> = expected_ids
-            .iter()
-            .zip(carried_plans.iter())
-            .map(|(cid, plan)| (cid.clone(), plan.request.clone()))
-            .collect();
+        let mut initial_entries = Vec::with_capacity(state.carried_plans.len());
+        for (cid, plan) in staged.expected_ids.iter().zip(state.carried_plans.iter()) {
+            initial_entries.push((cid.clone(), plan.request.clone()));
+        }
         let initial_status =
-            upload_carried_rekey_stage_chunks(client, &stage_id, &initial_entries)?;
+            upload_carried_rekey_stage_chunks(ports.client, &stage_id, &initial_entries)?;
         let mut pending_stale = initial_status.stale_container_ids;
 
         for round in 0..=MAX_STAGED_CARRIED_REKEY_RESIGN_ROUNDS {
@@ -304,43 +298,40 @@ where
                         &pending_stale,
                     ));
                 }
-                let to_upload = resign_stale_staged_descendants(
-                    storage,
-                    client,
-                    crypto,
-                    rng,
-                    held,
-                    primary_plan,
-                    expected_ids,
-                    &pending_stale,
-                    &mut served_by_id,
-                    &mut carried_plans,
-                    ctx,
-                    base_known_keks,
-                )?;
-                let status = upload_carried_rekey_stage_chunks(client, &stage_id, &to_upload)?;
+                let to_upload =
+                    resign_stale_staged_descendants(ports, staged, &pending_stale, &mut state)?;
+                let status =
+                    upload_carried_rekey_stage_chunks(ports.client, &stage_id, &to_upload)?;
                 pending_stale = status.stale_container_ids;
                 continue;
             }
 
-            let promote_body = build_staged_promote_body(primary_plan, &stage_id);
-            match client.post_json_verified(storage, endpoint_path, Some(&promote_body), true) {
+            let promote_body = build_staged_promote_body(staged.primary_plan, &stage_id);
+            match ports.client.post_json_verified(
+                ports.storage,
+                staged.endpoint_path,
+                Some(&promote_body),
+                true,
+            ) {
                 Ok(resp) => {
                     let carried_heads: Vec<ContainerMutationPlanHead> =
-                        carried_plans.iter().map(|p| p.head.clone()).collect();
+                        state.carried_plans.iter().map(|p| p.head.clone()).collect();
                     let ack = parse_and_verify_container_rotation_ack(
-                        &primary_plan.head,
+                        &staged.primary_plan.head,
                         &carried_heads,
                         &resp,
                     )?;
-                    return Ok(SubmittedContainerRotation { ack, carried_plans });
+                    return Ok(SubmittedContainerRotation {
+                        ack,
+                        carried_plans: state.carried_plans,
+                    });
                 }
                 Err(err) => {
                     pending_stale = handle_staged_promote_error(
-                        client,
+                        ports.client,
                         &stage_id,
-                        expected_ids,
-                        &carried_plans,
+                        staged.expected_ids,
+                        &state.carried_plans,
                         round,
                         err,
                     )?;
@@ -356,7 +347,7 @@ where
     if let Err(ref err) = run
         && !should_skip_stage_abandon(err)
     {
-        abandon_carried_rekey_stage_best_effort(client, &stage_id)?;
+        abandon_carried_rekey_stage_best_effort(ports.client, &stage_id)?;
     }
     run
 }

@@ -20,7 +20,7 @@ use crate::sync::mutations::{
     ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
     build_container_rekey_plan, build_container_share_plan, fetch_single_container_projection,
     parse_and_verify_container_mutation_ack, persist_acknowledged_container_mutations_atomically,
-    rebase_on_deepest_ancestor, speculative_projection_from_rotation_plan,
+    rebase_on_deepest_ancestor, speculative_share_projection,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 
@@ -378,44 +378,6 @@ where
         }
     }
     Ok((planned, requests))
-}
-
-fn speculative_share_projection(
-    previous_projection: &Value,
-    head: &ContainerMutationPlanHead,
-) -> Result<Value, SeedError> {
-    let prev_kek = previous_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .ok_or_else(|| SyncError::protocol("projection missing leaf containerKek"))?;
-    let ep_u64 = prev_kek
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpoch"))?;
-    let key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::protocol("leaf containerKeyEpoch exceeds u32"))?;
-    let key_epoch_id = prev_kek
-        .get("containerKeyEpochId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::protocol("leaf KEK missing containerKeyEpochId"))?;
-    let mut spec = speculative_projection_from_rotation_plan(
-        previous_projection,
-        head,
-        key_epoch,
-        key_epoch_id,
-        None,
-    )?;
-    if let Some(prev_kr) = &head.previous_keyring
-        && let Some(leaf_kek) = spec
-            .get_mut("containerKeks")
-            .and_then(Value::as_array_mut)
-            .and_then(|arr| arr.last_mut())
-            .and_then(Value::as_object_mut)
-    {
-        let _ = leaf_kek.insert("keyring".to_owned(), prev_kr.clone());
-    }
-    Ok(spec)
 }
 
 fn acknowledge_rematerialized_mutations<S, H, K>(

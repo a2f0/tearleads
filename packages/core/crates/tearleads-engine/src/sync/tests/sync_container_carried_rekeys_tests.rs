@@ -219,11 +219,7 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
         .map(|i| format!("ctr-d-{i}"))
         .collect();
     let cap_err = plan_carried_descendant_rekeys(
-        db,
-        client,
-        crypto,
-        rng,
-        held,
+        &mut crate::sync::mutations::CarriedRekeyPorts::new(db, client, crypto, rng, held),
         &primary_plan,
         &too_many,
         ctx,
@@ -241,12 +237,15 @@ fn verify_carried_rekey_guards<H: tearleads_client::ports::HttpPort>(
     ] {
         let served = make_root_plan(rng, organization, required, alice).writer_projection;
         let mut http = DynamicMockHttp::new(move |_| encode_container_query_response(&[&served]));
+        let mut mock_client = authed_mock_client(&mut http, clock);
         let refused = plan_carried_descendant_rekeys(
-            db,
-            &mut authed_mock_client(&mut http, clock),
-            crypto,
-            rng,
-            held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+                db,
+                &mut mock_client,
+                crypto,
+                rng,
+                held,
+            ),
             &primary_plan,
             &[required.to_owned()],
             ctx,
@@ -401,11 +400,9 @@ fn swapped_link_set_hash_refused_descendant_403_and_share_409_retry() {
     {
         let mut c = authed_mock_client(&mut http_403, &clock);
         let err = plan_carried_descendant_rekeys(
-            &mut db,
-            &mut c,
-            &crypto,
-            &mut rng,
-            &mut held,
+            &mut crate::sync::mutations::CarriedRekeyPorts::new(
+                &mut db, &mut c, &crypto, &mut rng, &mut held,
+            ),
             &root_v2,
             &["ctr-mid".to_owned()],
             &ctx,

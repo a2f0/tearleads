@@ -14,12 +14,14 @@ use super::sync_container_test_helpers::{
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
-use crate::sync::mutations::carried_rekey_stages_submit::submit_staged_rotation_carrying_descendants;
+use crate::sync::mutations::carried_rekey_stages_submit::{
+    StagedRotationContext, StagedRotationState, submit_staged_rotation_carrying_descendants,
+};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_EXPIRED, CODE_CARRIED_REKEY_STAGE_INCOMPLETE,
-    CODE_CARRIED_REKEY_STAGE_STALE, ChildContainerCreateInput, ContainerMutationContext,
-    ContainerRotationPlan, ContainerRotationPlanInput, build_child_container_create_plan,
-    build_container_rekey_plan, plan_carried_descendant_rekeys,
+    CODE_CARRIED_REKEY_STAGE_STALE, CarriedRekeyPorts, ChildContainerCreateInput,
+    ContainerMutationContext, ContainerRotationPlan, ContainerRotationPlanInput,
+    build_child_container_create_plan, build_container_rekey_plan, plan_carried_descendant_rekeys,
 };
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -284,12 +286,9 @@ fn staged_rotation_resigns_cascading_stale_recovers_incomplete_and_abandons_on_a
         move |_| encode_container_query_response(&[&mid_p, &leaf_p])
     });
     let (clock, mut held) = (FixedClock(8_000), HeldProjectionCitations::default());
+    let mut query_client = authed_mock_client(&mut query_http, &clock);
     let initial_plans = plan_carried_descendant_rekeys(
-        &mut db,
-        &mut authed_mock_client(&mut query_http, &clock),
-        &crypto,
-        &mut rng,
-        &mut held,
+        &mut CarriedRekeyPorts::new(&mut db, &mut query_client, &crypto, &mut rng, &mut held),
         &fix.primary_plan,
         &expected_ids,
         &ctx,
@@ -304,19 +303,21 @@ fn staged_rotation_resigns_cascading_stale_recovers_incomplete_and_abandons_on_a
         fix.leaf_state,
         Arc::clone(&uploaded_batches),
     );
+    let staged_ctx = StagedRotationContext {
+        endpoint_path: "/containers/ctr-root/rekey",
+        primary_plan: &fix.primary_plan,
+        expected_ids: &expected_ids,
+        ctx: &ctx,
+        base_known_keks: &empty_keks,
+    };
+    let mut stage_client = authed_mock_client(&mut stage_http, &clock);
     let submitted = submit_staged_rotation_carrying_descendants(
-        &mut db,
-        &mut authed_mock_client(&mut stage_http, &clock),
-        &crypto,
-        &mut rng,
-        &mut held,
-        "/containers/ctr-root/rekey",
-        &fix.primary_plan,
-        &expected_ids,
-        initial_served.clone(),
-        initial_plans,
-        &ctx,
-        &empty_keks,
+        &mut CarriedRekeyPorts::new(&mut db, &mut stage_client, &crypto, &mut rng, &mut held),
+        &staged_ctx,
+        StagedRotationState {
+            served_by_id: initial_served.clone(),
+            carried_plans: initial_plans,
+        },
     )
     .unwrap();
     assert_eq!(submitted.ack.carried_rekeys.len(), 2);
@@ -333,19 +334,14 @@ fn staged_rotation_resigns_cascading_stale_recovers_incomplete_and_abandons_on_a
     );
     let abandoned = Arc::new(Mutex::new(false));
     let mut abort_http = make_abort_stage_http(Arc::clone(&abandoned));
+    let mut abort_client = authed_mock_client(&mut abort_http, &clock);
     let err = submit_staged_rotation_carrying_descendants(
-        &mut db,
-        &mut authed_mock_client(&mut abort_http, &clock),
-        &crypto,
-        &mut rng,
-        &mut held,
-        "/containers/ctr-root/rekey",
-        &fix.primary_plan,
-        &expected_ids,
-        initial_served,
-        submitted.carried_plans,
-        &ctx,
-        &empty_keks,
+        &mut CarriedRekeyPorts::new(&mut db, &mut abort_client, &crypto, &mut rng, &mut held),
+        &staged_ctx,
+        StagedRotationState {
+            served_by_id: initial_served,
+            carried_plans: submitted.carried_plans,
+        },
     )
     .unwrap_err();
     assert!(err.is_conflict_with_code(CODE_CARRIED_REKEY_STAGE_EXPIRED));
@@ -384,12 +380,9 @@ fn staged_rotation_abandons_stage_after_chunk_500_error() {
         move |_| encode_container_query_response(&[&mid_p, &leaf_p])
     });
     let (clock, mut held) = (FixedClock(8_000), HeldProjectionCitations::default());
+    let mut query_client = authed_mock_client(&mut query_http, &clock);
     let chunk_plans = plan_carried_descendant_rekeys(
-        &mut db,
-        &mut authed_mock_client(&mut query_http, &clock),
-        &crypto,
-        &mut rng,
-        &mut held,
+        &mut CarriedRekeyPorts::new(&mut db, &mut query_client, &crypto, &mut rng, &mut held),
         &fix.primary_plan,
         &expected_ids,
         &ctx,
@@ -415,19 +408,20 @@ fn staged_rotation_abandons_stage_after_chunk_500_error() {
             panic!("unexpected request: {:?} {}", req.method, req.url);
         }
     });
+    let mut chunk_client = authed_mock_client(&mut chunk_500_http, &clock);
     let chunk_err = submit_staged_rotation_carrying_descendants(
-        &mut db,
-        &mut authed_mock_client(&mut chunk_500_http, &clock),
-        &crypto,
-        &mut rng,
-        &mut held,
-        "/containers/ctr-root/rekey",
-        &fix.primary_plan,
-        &expected_ids,
-        initial_served,
-        chunk_plans,
-        &ctx,
-        &empty_keks,
+        &mut CarriedRekeyPorts::new(&mut db, &mut chunk_client, &crypto, &mut rng, &mut held),
+        &StagedRotationContext {
+            endpoint_path: "/containers/ctr-root/rekey",
+            primary_plan: &fix.primary_plan,
+            expected_ids: &expected_ids,
+            ctx: &ctx,
+            base_known_keks: &empty_keks,
+        },
+        StagedRotationState {
+            served_by_id: initial_served,
+            carried_plans: chunk_plans,
+        },
     )
     .unwrap_err();
     assert!(chunk_err.is_http_status(500));

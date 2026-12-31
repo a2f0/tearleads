@@ -21,115 +21,18 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-use crate::sync::executor::SignedAccessSideEffects;
+use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
+pub use crate::sync::mutations::VerifiedWriterProjection;
 use crate::sync::mutations::ancestor_repair::{RepairPurpose, repair_held_projection};
 use crate::sync::mutations::stale_levels::{StaleLevels, report_older_group_keys};
 use crate::sync::mutations::{
-    ContainerMutationAuthor, ContainerMutationContext, ContainerRotationPlan,
-    GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error, outdated_folder_above,
-    path_container_ids, rebase_container_writer_projection,
+    ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
+    path_container_ids,
 };
 use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
 use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
-use crate::sync::step_projection_checkpoints::accept_container_projection;
-use crate::sync::{SyncError, WriterKeyMap};
-
-/// Container writer projection that has passed [`ContainerMutationContext::accept`] /
-/// [`accept_container_projection`] or was freshly authored by local rekey planning /
-/// ancestor rebasing.
-#[derive(Debug, Clone)]
-#[repr(transparent)]
-pub struct VerifiedWriterProjection(Value);
-
-impl VerifiedWriterProjection {
-    /// Verifies `raw` against `ctx` and wraps it as a [`VerifiedWriterProjection`].
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if projection verification fails.
-    pub fn accept<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        ctx: &ContainerMutationContext<'_>,
-        raw: Value,
-    ) -> Result<Self, SyncError> {
-        ctx.accept(storage, &raw)?;
-        Ok(Self(raw))
-    }
-
-    /// Verifies `raw` via [`accept_container_projection`] and returns the verified
-    /// projection alongside any signed-access side effects.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] if projection verification fails.
-    pub fn accept_with_side_effects<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        raw: Value,
-        author: &ContainerMutationAuthor,
-        signers: &WriterKeyMap,
-        group_policies: &StringMap<GroupPrincipalPolicyRef>,
-        now_iso: &str,
-    ) -> Result<(Self, SignedAccessSideEffects), SyncError> {
-        let side_effects =
-            accept_container_projection(storage, &raw, author, signers, group_policies, now_iso)?;
-        Ok((Self(raw), side_effects))
-    }
-
-    /// Wraps the locally authored writer projection produced by a [`ContainerRotationPlan`].
-    #[must_use]
-    pub fn from_rotation_plan(plan: &ContainerRotationPlan) -> Self {
-        Self(plan.writer_projection.clone())
-    }
-
-    /// Rebases `self` on the deepest matching locally authored ancestor in `authored_paths`.
-    #[must_use]
-    pub fn rebased_on(&self, authored_paths: &[Self]) -> Self {
-        let mut deepest = 0_usize;
-        let mut winner: Option<Value> = None;
-        for path in authored_paths {
-            let depth = path.path_depth();
-            if winner.as_ref().is_none_or(|_| depth > deepest)
-                && let Some(next) = rebase_container_writer_projection(&self.0, path.as_value())
-            {
-                deepest = depth;
-                winner = Some(next);
-            }
-        }
-        winner.map_or_else(|| self.clone(), Self)
-    }
-
-    /// Returns the topmost outdated ancestor projection above `self`, if any.
-    #[must_use]
-    pub fn outdated_above(&self) -> Option<Self> {
-        outdated_folder_above(&self.0).map(Self)
-    }
-
-    /// Borrows the verified projection JSON.
-    #[must_use]
-    pub const fn as_value(&self) -> &Value {
-        &self.0
-    }
-
-    /// Consumes the wrapper and returns the inner projection JSON.
-    #[must_use]
-    pub fn into_value(self) -> Value {
-        self.0
-    }
-
-    /// Number of levels in the container's path from root to leaf.
-    #[must_use]
-    pub fn path_depth(&self) -> usize {
-        self.0
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len)
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn from_test_value(value: Value) -> Self {
-        Self(value)
-    }
-}
 
 /// Host I/O ports required by [`renew_returned_ancestor`].
 pub struct RenewAncestorPorts<

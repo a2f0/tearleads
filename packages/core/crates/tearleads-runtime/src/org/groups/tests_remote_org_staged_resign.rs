@@ -15,9 +15,10 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::WriterKeyMap;
 use tearleads_engine::sync::executor::SignedAccessSideEffects;
 use tearleads_engine::sync::http::SessionContext;
+use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use tearleads_engine::sync::mutations::{
     CallerUnwrapKeys, ContainerRotationPlan, ContainerRotationPlanInput, UserEncryptionTarget,
-    build_container_rekey_plan, rebase_container_writer_projection,
+    VerifiedWriterProjection, build_container_rekey_plan, rebase_container_writer_projection,
 };
 use tearleads_engine::sync::projections_wire::{
     HeldProjectionCitations, to_served_access_manifest_bundle,
@@ -237,19 +238,32 @@ impl GroupResignSetup {
         let plans = [&self.root_plan, &self.parent_plan_1, &self.child_plan_1];
         let projections_by_id = plans
             .iter()
-            .map(|p| (p.head.container_id.clone(), p.writer_projection.clone()))
+            .map(|p| {
+                (
+                    p.head.container_id.clone(),
+                    VerifiedWriterProjection::from_rotation_plan(p),
+                )
+            })
             .collect();
         ContainerRewrite {
             state: RematBatchState {
                 projections_by_id,
-                authored_paths: plans.iter().map(|p| p.writer_projection.clone()).collect(),
+                authored_paths: plans
+                    .iter()
+                    .map(|p| VerifiedWriterProjection::from_rotation_plan(p))
+                    .collect(),
                 rotated_container_ids: StringSet::new(),
                 temp_keks: self.temp_keks.clone(),
             },
             member_heads: Vec::new(),
             group_batch: PlannedGroupBatch {
-                heads: plans.iter().map(|p| p.head.clone()).collect(),
-                requests: plans.iter().map(|p| p.request.clone()).collect(),
+                mutations: plans
+                    .iter()
+                    .map(|p| PlannedContainerMutation {
+                        head: p.head.clone(),
+                        request: p.request.clone(),
+                    })
+                    .collect(),
                 carried_container_ids: carried.iter().map(|s| (*s).to_owned()).collect(),
             },
             renewed: StringSet::new(),

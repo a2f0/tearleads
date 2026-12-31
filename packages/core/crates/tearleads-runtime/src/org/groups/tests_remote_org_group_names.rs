@@ -19,7 +19,7 @@ use super::*;
 use crate::documents::tests_child_projection_fixtures::{
     ROOT_CONTAINER_KEK, Reader, build_shared_container_fixture,
 };
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
+use tearleads_engine::sync::mutations::speculative_share_projection;
 
 /// The metadata container of Alice's organization.
 pub(super) const FOLDER_ID: &str = "66666666-6666-4666-8666-666666666666";

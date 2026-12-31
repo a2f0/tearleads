@@ -13,20 +13,18 @@ use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::device_chain::SyncedUserDeviceChain;
+use tearleads_engine::sync::mutations::carried_rekey_stages_policy::PlannedContainerMutation;
 use tearleads_engine::sync::mutations::{
-    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerMutationPlanHead,
-    ContainerRotationPlanInput, ContainerShareRecipient, GroupPrincipalPolicyRef,
-    MAX_STAGED_CARRIED_REKEYS, UserEncryptionTarget, build_container_rekey_plan,
-    build_container_revoke_plan, build_container_share_plan, check_unread_people_of_folders,
-    is_missing_projection_signer, place_served_descendant, rebase_on_deepest_ancestor,
-    speculative_projection_from_rotation_plan,
+    CallerUnwrapKeys, ContainerMutationAuthor, ContainerMutationContext, ContainerShareRecipient,
+    GroupPrincipalPolicyRef, MAX_STAGED_CARRIED_REKEYS, UserEncryptionTarget,
+    build_container_rekey_plan, build_container_revoke_plan, build_container_share_plan,
+    check_unread_people_of_folders, is_missing_projection_signer, place_served_descendant,
 };
 use tearleads_engine::sync::projections::deletion::{
     FolderDeletionProvePorts, GroupsNow, ProvenDeletions,
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::step_projection_checkpoints::accept_container_projection;
 use tearleads_engine::sync::{
     ProjectionSignerWarmup, SyncError, TrustedUserChainHistory, WriterKeyMap,
     check_known_organization, warm_missing_projection_device_signers_for_org,
@@ -40,8 +38,8 @@ use crate::org::groups::commands_remote_org_remat_targets::{
 use crate::sync::sync_effects::StepHttpPort;
 
 pub(crate) struct RematBatchState {
-    pub(crate) projections_by_id: BTreeMap<String, Value>,
-    pub(crate) authored_paths: Vec<Value>,
+    pub(crate) projections_by_id: BTreeMap<String, VerifiedWriterProjection>,
+    pub(crate) authored_paths: Vec<VerifiedWriterProjection>,
     pub(crate) rotated_container_ids: StringSet,
     pub(crate) temp_keks: StringMap<Zeroizing<[u8; 32]>>,
 }
@@ -55,8 +53,7 @@ pub(crate) struct GrantBatchTarget<'a> {
 
 #[derive(Default)]
 pub(crate) struct PlannedGroupBatch {
-    pub(crate) heads: Vec<ContainerMutationPlanHead>,
-    pub(crate) requests: Vec<Value>,
+    pub(crate) mutations: Vec<PlannedContainerMutation>,
     pub(crate) carried_container_ids: StringSet,
 }
 
@@ -118,7 +115,7 @@ fn warm_batch_signers<H: EngineHostCallbacks>(
     )
 }
 
-fn verify_projections_batch_owned<H: EngineHostCallbacks>(
+pub(crate) fn verify_projections_batch_owned<H: EngineHostCallbacks>(
     ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
     inputs: &RematMutationInputs<'_>,
     ids: &[String],
@@ -153,37 +150,6 @@ fn verify_projections_batch_owned<H: EngineHostCallbacks>(
     Ok(verified)
 }
 
-pub(crate) fn verify_projections_batch_for_stage<H: EngineHostCallbacks>(
-    ports: &mut RematClientPorts<'_, '_, '_, '_, H>,
-    inputs: &RematMutationInputs<'_>,
-    ids: &[String],
-    raw: &BTreeMap<String, Value>,
-) -> Result<(), SyncError> {
-    warm_batch_signers(ports, inputs, ids, raw)?;
-    let mut unread_signers = Vec::new();
-    for id in ids {
-        let Some(projection) = raw.get(id) else {
-            continue;
-        };
-        match accept_container_projection(
-            ports.storage,
-            projection,
-            inputs.author,
-            ports.signers,
-            inputs.group_policies,
-            inputs.now_iso,
-        ) {
-            Ok(sa) => inputs.signed_access_sink.borrow_mut().merge(sa),
-            Err(err) if is_missing_projection_signer(&err) => unread_signers.push(id.clone()),
-            Err(err) => return Err(err),
-        }
-    }
-    if !unread_signers.is_empty() {
-        return Err(SyncError::SignersUnread(unread_signers));
-    }
-    Ok(())
-}
-
 /// Reads the folders `ids` and verifies them. Leaves out one of `may_be_deleted` that was
 /// deleted, and adds it to `proven` once the proof is verified. See
 /// [`query_folders_to_rewrite`], and `FolderDeletions::prove` for `groups_now`.
@@ -212,44 +178,6 @@ pub(crate) fn fetch_verified_projections_batch<H: EngineHostCallbacks>(
     let ctx = inputs.as_ctx(ports.signers);
     deletions.prove(&mut del_ports, &ctx, groups_now, proven)?;
     Ok(verified)
-}
-
-pub(crate) fn speculative_share_projection(
-    previous_projection: &Value,
-    head: &ContainerMutationPlanHead,
-) -> Result<Value, SyncError> {
-    let prev_kek = previous_projection
-        .get("containerKeks")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .ok_or_else(|| SyncError::Protocol("projection missing leaf containerKek".to_owned()))?;
-    let ep_u64 = prev_kek
-        .get("containerKeyEpoch")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::Protocol("leaf KEK missing containerKeyEpoch".to_owned()))?;
-    let key_epoch = u32::try_from(ep_u64)
-        .map_err(|_| SyncError::Protocol("leaf containerKeyEpoch exceeds u32".to_owned()))?;
-    let key_epoch_id = prev_kek
-        .get("containerKeyEpochId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SyncError::Protocol("leaf KEK missing containerKeyEpochId".to_owned()))?;
-    let mut spec = speculative_projection_from_rotation_plan(
-        previous_projection,
-        head,
-        key_epoch,
-        key_epoch_id,
-        None,
-    )?;
-    if let Some(prev_kr) = &head.previous_keyring
-        && let Some(leaf_kek) = spec
-            .get_mut("containerKeks")
-            .and_then(Value::as_array_mut)
-            .and_then(|arr| arr.last_mut())
-            .and_then(Value::as_object_mut)
-    {
-        let _ = leaf_kek.insert("keyring".to_owned(), prev_kr.clone());
-    }
-    Ok(spec)
 }
 
 #[inline(never)]
@@ -291,35 +219,25 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
     )?;
 
     let crypto = &PureRustBulkCrypto;
-    let mut heads = Vec::with_capacity(targets.len());
-    let mut requests = Vec::with_capacity(targets.len());
+    let mut mutations = Vec::with_capacity(targets.len());
     let mut carried_container_ids = StringSet::new();
     for (_, cid, op) in targets {
         let base_proj = state.projections_by_id.get(&cid).cloned().ok_or_else(|| {
             SyncError::Protocol(format!("missing projection for container '{cid}'"))
         })?;
-        let proj =
-            rebase_on_deepest_ancestor(&base_proj, &state.authored_paths).unwrap_or(base_proj);
+        let proj = base_proj.rebased_on(&state.authored_paths);
         let is_intermediate = matches!(op, GrantTargetOp::IntermediateRekey);
         let is_revoked = target.revoked_container_id == Some(cid.as_str());
         let should_rotate = is_intermediate || is_revoked || target.key_rotated;
         if should_rotate {
-            let rot_input = ContainerRotationPlanInput {
-                projection: &proj,
-                keyring_entries_override: None,
-                author: ctx.author,
-                caller_keys: ctx.caller_keys,
-                user_targets: ctx.user_targets,
-                group_policies: ctx.group_policies,
-                checkpoints,
-                known_keks: &state.temp_keks,
-                signed_at: ctx.now_iso,
-            };
+            let rot_input =
+                ctx.rotation_input(proj.as_value(), None, checkpoints, &state.temp_keks);
             let plan = if is_revoked {
                 build_container_revoke_plan(crypto, rng, &rot_input, "group", target.group_id)?
             } else {
                 build_container_rekey_plan(crypto, rng, &rot_input)?
             };
+            let verified_proj = VerifiedWriterProjection::from_rotation_plan(&plan);
             let _ = state
                 .temp_keks
                 .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
@@ -327,17 +245,17 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
             if is_intermediate {
                 let _ = carried_container_ids.insert(cid.clone());
             }
-            let _ = state
-                .projections_by_id
-                .insert(cid, plan.writer_projection.clone());
-            state.authored_paths.push(plan.writer_projection);
-            requests.push(plan.request);
-            heads.push(plan.head);
+            let _ = state.projections_by_id.insert(cid, verified_proj.clone());
+            state.authored_paths.push(verified_proj);
+            mutations.push(PlannedContainerMutation {
+                head: plan.head,
+                request: plan.request,
+            });
         } else if let GrantTargetOp::Grant(access_level) = op {
             let plan = build_container_share_plan(
                 crypto,
                 rng,
-                &proj,
+                proj.as_value(),
                 &ContainerShareRecipient::Group {
                     policy: policy_ref,
                     access_level,
@@ -349,16 +267,17 @@ pub(crate) fn plan_group_grants_batch<H: EngineHostCallbacks>(
                 &state.temp_keks,
                 ctx.now_iso,
             )?;
-            let spec_proj = speculative_share_projection(&proj, &plan.head)?;
+            let spec_proj = proj.from_speculative_share(&plan.head)?;
             let _ = state.projections_by_id.insert(cid, spec_proj.clone());
             state.authored_paths.push(spec_proj);
-            requests.push(plan.request);
-            heads.push(plan.head);
+            mutations.push(PlannedContainerMutation {
+                head: plan.head,
+                request: plan.request,
+            });
         }
     }
     Ok(PlannedGroupBatch {
-        heads,
-        requests,
+        mutations,
         carried_container_ids,
     })
 }
@@ -405,7 +324,7 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     batch: &mut PlannedGroupBatch,
 ) -> Result<(), SyncError> {
     let mut existing: StringSet = tearleads_core::canonical::StringSet::from_iter(
-        batch.heads.iter().map(|h| h.container_id.clone()),
+        batch.mutations.iter().map(|m| m.head.container_id.clone()),
     );
     let mut to_fetch = Vec::new();
     for id in required_ids {
@@ -438,7 +357,6 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
     let read =
         query_folders_to_rewrite(ports.storage, client, ports.held, &to_fetch, &none_deleted)?;
     let fetched = collect_btree_map(read.served);
-    let mut served_list = Vec::with_capacity(to_fetch.len());
     for cid in &to_fetch {
         let served = fetched.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
@@ -450,48 +368,41 @@ pub(crate) fn append_carried_descendants<H: EngineHostCallbacks>(
             &inputs.author.organization_id,
             &state.authored_paths,
         )?;
-        served_list.push((cid, served));
     }
-    verify_projections_batch_for_stage(ports, inputs, &to_fetch, &fetched)?;
+    let verified = verify_projections_batch_owned(ports, inputs, &to_fetch, fetched)?;
     let crypto = &PureRustBulkCrypto;
-    let checkpoints = inputs
-        .as_ctx(ports.signers)
-        .load_checkpoints(ports.storage)?;
+    let ctx = inputs.as_ctx(ports.signers);
+    let checkpoints = ctx.load_checkpoints(ports.storage)?;
     check_unread_people_of_folders(
-        served_list.iter().map(|(_, served)| *served),
+        to_fetch.iter().filter_map(|cid| verified.get(cid)),
         &inputs.author.signer_user_id,
         inputs.user_targets,
         &checkpoints,
     )?;
-    for (cid, served) in served_list {
-        let rebased =
-            rebase_on_deepest_ancestor(served, &state.authored_paths).ok_or_else(|| {
+    for cid in &to_fetch {
+        let served = verified.get(cid).ok_or_else(|| {
+            SyncError::Protocol(format!("missing carried descendant projection '{cid}'"))
+        })?;
+        let rebased = served
+            .try_rebased_on(&state.authored_paths)
+            .ok_or_else(|| {
                 SyncError::Protocol(format!(
                     "carried descendant '{cid}' does not sit below any planned rotation"
                 ))
             })?;
-        let plan = build_container_rekey_plan(
-            crypto,
-            ports.rng,
-            &ContainerRotationPlanInput {
-                projection: &rebased,
-                keyring_entries_override: None,
-                author: inputs.author,
-                caller_keys: inputs.caller_keys,
-                user_targets: inputs.user_targets,
-                group_policies: inputs.group_policies,
-                checkpoints: &checkpoints,
-                known_keks: &state.temp_keks,
-                signed_at: inputs.now_iso,
-            },
-        )?;
+        let rot_input =
+            ctx.rotation_input(rebased.as_value(), None, &checkpoints, &state.temp_keks);
+        let plan = build_container_rekey_plan(crypto, ports.rng, &rot_input)?;
+        let verified_proj = VerifiedWriterProjection::from_rotation_plan(&plan);
         let _ = state
             .temp_keks
             .insert(plan.container_key_epoch_id.clone(), plan.container_kek);
         let _ = batch.carried_container_ids.insert(cid.clone());
-        state.authored_paths.push(plan.writer_projection);
-        batch.requests.push(plan.request);
-        batch.heads.push(plan.head);
+        state.authored_paths.push(verified_proj);
+        batch.mutations.push(PlannedContainerMutation {
+            head: plan.head,
+            request: plan.request,
+        });
     }
     Ok(())
 }

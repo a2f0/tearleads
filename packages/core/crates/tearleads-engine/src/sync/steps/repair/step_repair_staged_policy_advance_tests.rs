@@ -23,8 +23,12 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::sync::tests::sync_transport_tests::json_resp;
 
 use super::stage_json;
-use crate::sync::mutations::carried_rekey_stages_submit::submit_staged_rotation_carrying_descendants;
-use crate::sync::mutations::carried_rekeys::plan_served_descendant_rekeys;
+use crate::sync::mutations::carried_rekey_stages_submit::{
+    StagedRotationContext, StagedRotationState, submit_staged_rotation_carrying_descendants,
+};
+use crate::sync::mutations::carried_rekeys::{
+    CarriedRekeyPorts, ServedDescendantRekeyInput, plan_served_descendant_rekeys,
+};
 use crate::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_DESCENDANT_REKEYS_REQUIRED,
     ContainerShareRecipient, MAX_ROTATION_CONTAINER_REKEYS, build_container_rekey_plan,
@@ -177,11 +181,13 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
                             ports.storage,
                             ports.crypto,
                             ports.rng,
-                            &primary,
-                            &expected_ids,
-                            &served,
-                            ctx,
-                            known_keks,
+                            &ServedDescendantRekeyInput {
+                                primary_plan: &primary,
+                                unique_ids: &expected_ids,
+                                served_by_id: &served,
+                                ctx,
+                                base_known_keks: known_keks,
+                            },
                         )?;
                         Ok((primary, carried))
                     })?;
@@ -189,19 +195,26 @@ fn staged_rotation_refreshes_advanced_group_policy_when_child_head_unchanged() {
             ports
                 .exec
                 .with_org_mutation_context(&author, SIGNED_AT, |ctx, _| {
+                    let mut rekey_ports = CarriedRekeyPorts {
+                        storage: ports.storage,
+                        client: ports.client,
+                        crypto: ports.crypto,
+                        rng: ports.rng,
+                        held: ports.held,
+                    };
                     submit_staged_rotation_carrying_descendants(
-                        ports.storage,
-                        ports.client,
-                        ports.crypto,
-                        ports.rng,
-                        ports.held,
-                        "/containers/ctr-root/rekey",
-                        &primary_plan,
-                        &expected_ids,
-                        served,
-                        carried_plans,
-                        ctx,
-                        &known_keks,
+                        &mut rekey_ports,
+                        &StagedRotationContext {
+                            endpoint_path: "/containers/ctr-root/rekey",
+                            primary_plan: &primary_plan,
+                            expected_ids: &expected_ids,
+                            ctx,
+                            base_known_keks: &known_keks,
+                        },
+                        StagedRotationState {
+                            served_by_id: served,
+                            carried_plans,
+                        },
                     )
                 })
         })

@@ -16,8 +16,8 @@ use tearleads_engine::sync::mutations::{
 
 use super::super::names::{cached_group, metadata_folder};
 use super::super::*;
-use crate::org::groups::commands_remote_org_remat_plan::speculative_share_projection;
 use crate::queries::tests_query_ops::exec_sql;
+use tearleads_engine::sync::mutations::speculative_share_projection;
 
 const CAROL_ID: &str = "77777777-7777-4777-8777-777777777777";
 

@@ -136,7 +136,7 @@ impl SignedPolicyRequest {
         &self.0
     }
 
-    pub(super) fn set_container_mutations(&mut self, stage_id: Option<&str>, requests: &[Value]) {
+    pub(super) fn set_container_mutations(&mut self, stage_id: Option<&str>, requests: Vec<Value>) {
         if let Some(gp_obj) = self.0.as_object_mut() {
             match stage_id {
                 Some(sid) => {
@@ -149,10 +149,7 @@ impl SignedPolicyRequest {
                     let _ = gp_obj.remove("carriedRekeyStageId");
                 }
             }
-            let _ = gp_obj.insert(
-                "containerMutations".to_owned(),
-                Value::Array(requests.to_vec()),
-            );
+            let _ = gp_obj.insert("containerMutations".to_owned(), Value::Array(requests));
         }
     }
 
