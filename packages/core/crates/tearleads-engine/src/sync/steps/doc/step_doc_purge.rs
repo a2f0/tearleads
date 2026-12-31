@@ -21,7 +21,7 @@ use crate::editing::EditingError;
 
 use crate::sync::deletions::purge::DocumentPurgeLocalMode;
 use crate::sync::deletions::purge_claim::PurgeClaim;
-use crate::sync::deletions::purge_path::current_folder_for;
+use crate::sync::deletions::purge_parse::VerifiedCurrentFolder;
 use crate::sync::deletions::purge_signers::VouchForSignersStep;
 use crate::sync::deletions::purge_standing::{contradiction, refused_as_contradiction};
 use crate::sync::deletions::purge_types::PurgeClaimCommitContext;
@@ -30,7 +30,6 @@ use crate::sync::mutations::wire_types::{is_already_deleted_container_error, is_
 use crate::sync::runner::executor_peer_warmup::{
     PeerChainWarmupStep, warm_pinned_root_signers_from_storage,
 };
-use crate::sync::runner::executor_principal_signers::collect_projection_group_refs;
 use crate::sync::runner::executor_principals::commit_warmed_group_policies;
 use crate::sync::runner::executor_workflows::DocumentSyncPassOutcome;
 use crate::sync::steps::policy::step_policy_warmup::GroupPolicyWarmupStep;
@@ -162,8 +161,9 @@ impl RecoverDocumentPurgeStep {
                         }
                         Err(err) => return Err(err),
                     };
-                    let claim = PurgeClaim::read(deps.storage, proof, &self.document_id)
-                        .map_err(refused_as_contradiction)?;
+                    let claim =
+                        PurgeClaim::read(deps.storage, proof, DocumentId::new(&self.document_id))
+                            .map_err(refused_as_contradiction)?;
                     self.phase = start_proving(deps, Box::new(claim))?;
                 }
                 PurgeRecoveryPhase::ReadFolder { claim, sub } => {
@@ -239,14 +239,16 @@ impl RecoverDocumentPurgeStep {
                 Ok(Some(req))
             }
             Ok(SyncStepProgress::Done(folder)) => {
-                if let Some(id) = claim.path.later_folder() {
-                    let id = id.to_owned();
-                    deps.exec
-                        .prime_verified_container_projection(id.clone(), folder.clone());
-                    claim.current_path = Some(current_folder_for(&folder, &id));
-                } else {
-                    claim.current_path = Some(folder);
+                let target = claim.path.later_folder();
+                if let Some(id) = target {
+                    deps.exec.prime_verified_container_projection(
+                        id.as_str().to_owned(),
+                        folder.clone(),
+                    );
                 }
+                claim.current_path = Some(VerifiedCurrentFolder::from_verified_projection(
+                    &folder, target,
+                )?);
                 self.phase = warm_policies(deps, claim)?;
                 Ok(None)
             }
@@ -391,13 +393,15 @@ fn start_proving<P: StepPorts>(
     };
     if let Some(known) = deps
         .exec
-        .cached_container_projection(deps.storage, folder)?
+        .cached_container_projection(deps.storage, folder.as_str())?
     {
-        let target = folder.to_owned();
-        claim.current_path = Some(current_folder_for(known, &target));
+        claim.current_path = Some(VerifiedCurrentFolder::from_verified_projection(
+            known,
+            Some(folder),
+        )?);
         return warm_policies(deps, claim);
     }
-    let sub = Box::new(FetchVerifiedProjectionStep::container(folder));
+    let sub = Box::new(FetchVerifiedProjectionStep::container(folder.as_str()));
     Ok(PurgeRecoveryPhase::ReadFolder { claim, sub })
 }
 
@@ -409,7 +413,7 @@ fn warm_policies<P: StepPorts>(
     claim: Box<PurgeClaim>,
 ) -> Result<PurgeRecoveryPhase, SyncError> {
     let mut vouched = Vec::new();
-    collect_projection_group_refs(&claim.verified_path(), &mut vouched);
+    claim.verified_path().collect_group_refs(&mut vouched);
     let vouched_keys: tearleads_core::canonical::StringSet = vouched
         .into_iter()
         .map(|group| {
@@ -422,7 +426,7 @@ fn warm_policies<P: StepPorts>(
         })
         .collect();
     let mut groups = Vec::new();
-    collect_projection_group_refs(&claim.evidence, &mut groups);
+    claim.evidence.collect_group_refs(&mut groups);
     for group in &groups {
         if group.organization_id != claim.organization_id {
             return Err(contradiction(

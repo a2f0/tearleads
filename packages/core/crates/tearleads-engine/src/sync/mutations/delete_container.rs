@@ -158,7 +158,9 @@ where
         let Some(shown) = run.document_at(storage, client.requests_sent(), local_id)? else {
             return Ok(DocPurgeDisposition::Gone);
         };
-        let links = shown.expected.split_links(&current)?;
+        let links = shown
+            .expected
+            .split_links(&crate::sync::deletions::purge_parse::parse_doc_placement_view(&current)?);
         if unlink_count > 0 {
             show_where_still_linked(
                 storage,

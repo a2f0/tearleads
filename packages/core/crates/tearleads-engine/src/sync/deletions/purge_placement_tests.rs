@@ -5,6 +5,7 @@ use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_core::canonical::StringSet;
 use tearleads_sqlite::NativeSqliteConnection;
 
+use crate::sync::deletions::purge_parse::parse_doc_placement_view;
 use crate::sync::deletions::purge_placement::{ExpectedPurgePlacement, PlacementLinks};
 use crate::test_support::seed_container;
 
@@ -36,18 +37,14 @@ fn a_folder_that_was_taken_out_keeps_a_document_that_is_also_in_the_selection() 
     let all: StringSet = ids.iter().map(|id| (*id).to_owned()).collect();
     let parent = Some("root".to_owned());
     let selected = ExpectedPurgePlacement::resumed(TRASH.to_owned(), parent, None, all.clone());
-    let links = selected
-        .split_links(&head(&["restored", "doomed"]))
-        .unwrap();
+    let view = parse_doc_placement_view(&head(&["restored", "doomed"])).unwrap();
+    let links = selected.split_links(&view);
     assert_eq!(links.inside.len(), 2);
     assert_eq!(links.outside, Vec::<String>::new());
 
     let mut left = all;
     assert!(left.remove("restored"));
-    let links = selected
-        .narrowed_to(left)
-        .split_links(&head(&["restored", "doomed"]))
-        .unwrap();
+    let links = selected.narrowed_to(left).split_links(&view);
     assert_eq!(links.inside, ["doomed"]);
     assert_eq!(links.outside, ["restored"]);
 }

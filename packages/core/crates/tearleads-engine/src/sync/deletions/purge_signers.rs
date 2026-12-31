@@ -22,11 +22,12 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::identity::user_identity_bundle_fingerprint;
 use tearleads_core::keying::KeyingVerificationCode;
 
-use crate::sync::deletions::purge_path::path_of;
+use crate::sync::deletions::purge_parse::VerifiedPurgePath;
 use crate::sync::deletions::purge_standing::contradiction;
+use crate::sync::deletions::purge_wire::PurgeHistoryEvidence;
+use crate::sync::ids::OrganizationId;
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::runner::executor_peer_warmup::decode_pin_public_keys;
-use crate::sync::runner::executor_principal_signers::collect_projection_group_refs;
 use crate::sync::steps::step_http::{
     StepPorts, StepRuntimeDeps, SyncStepProgress, decode_step_json_response,
     require_incoming_response,
@@ -58,29 +59,23 @@ impl Commitments {
     fn of<S: StoragePort + ?Sized>(
         storage: &mut S,
         group_policies: &StringMap<GroupPrincipalPolicyRef>,
-        organization_id: &str,
-        verified: &Value,
-        evidence: &Value,
+        organization_id: OrganizationId<'_>,
+        verified: &VerifiedPurgePath,
+        evidence: &PurgeHistoryEvidence,
         user_id: &str,
     ) -> Result<Self, SyncError> {
         let is_person =
             |entry: &&Value| entry.get("userId").and_then(Value::as_str) == Some(user_id);
         let field =
             |entry: &Value, name| entry.get(name).and_then(Value::as_str).map(str::to_owned);
-        let mut found = Self::default();
-        for bundle in path_of(verified) {
-            let shared_with = bundle.pointer("/state/referencedUserDeviceHeads");
-            let people = shared_with.and_then(Value::as_array).into_iter().flatten();
-            found.device_states.extend(
-                people
-                    .filter(is_person)
-                    .filter_map(|person| field(person, "userDeviceStateHash")),
-            );
-        }
+        let mut found = Self {
+            identities: StringSet::new(),
+            device_states: verified.device_states_for_user(user_id),
+        };
         let mut groups = Vec::new();
-        collect_projection_group_refs(verified, &mut groups);
-        collect_projection_group_refs(evidence, &mut groups);
-        groups.retain(|group| group.organization_id == organization_id);
+        verified.collect_group_refs(&mut groups);
+        evidence.collect_group_refs(&mut groups);
+        groups.retain(|group| group.organization_id == organization_id.as_str());
         let mut seen = StringSet::new();
         groups.retain(|group| seen.insert(group.head.principal_id.clone()));
         for group in groups {
@@ -140,8 +135,8 @@ enum Phase {
 pub(in crate::sync) struct VouchForSignersStep {
     organization_id: String,
     people: Vec<String>,
-    verified: Value,
-    evidence: Value,
+    verified: VerifiedPurgePath,
+    evidence: PurgeHistoryEvidence,
     phase: Phase,
 }
 
@@ -154,13 +149,13 @@ impl fmt::Debug for VouchForSignersStep {
 }
 
 impl VouchForSignersStep {
-    /// `verified` is `{ path }` with folder states that this device has verified.
+    /// `verified` holds folder states that this device has verified.
     /// `evidence` names the groups, which have to be stored already with their members.
     pub(in crate::sync) const fn new(
         organization_id: String,
         people: Vec<String>,
-        verified: Value,
-        evidence: Value,
+        verified: VerifiedPurgePath,
+        evidence: PurgeHistoryEvidence,
     ) -> Self {
         Self {
             organization_id,
@@ -213,7 +208,7 @@ impl VouchForSignersStep {
                     let committed = Commitments::of(
                         deps.storage,
                         deps.exec.group_policies(),
-                        &self.organization_id,
+                        OrganizationId::new(&self.organization_id),
                         &self.verified,
                         &self.evidence,
                         &user_id,
