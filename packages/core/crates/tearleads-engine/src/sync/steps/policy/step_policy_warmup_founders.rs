@@ -64,7 +64,7 @@ impl GroupPolicyWarmupStep {
         )?;
         let own = pin.is_some_and(|pin| pin.provenance == IdentityPinProvenance::SelfPin);
         let founders = Founders::known_to(author, own);
-        self.founder_reads.waiting = founders.to_ask(deps.storage, projections.as_slice())?;
+        self.founder_reads.waiting = founders.to_ask(deps.storage, projections)?;
         self.staged.founders = founders;
         Ok(())
     }

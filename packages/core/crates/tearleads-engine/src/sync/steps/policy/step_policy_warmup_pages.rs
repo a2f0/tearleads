@@ -404,7 +404,7 @@ pub(in crate::sync) fn verify_group_bundle_core(
 ) -> Result<(i64, String, GroupPrincipalPolicyRef), SyncError> {
     let raw = bundle.as_value();
     let head = verify_principal_policy_bundle_with_resume(
-        raw,
+        bundle,
         ctx.signers,
         ctx.admins,
         ctx.expected_head,

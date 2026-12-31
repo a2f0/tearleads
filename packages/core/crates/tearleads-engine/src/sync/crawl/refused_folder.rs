@@ -12,6 +12,7 @@ use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::runner::executor_principal_signers::collect_projection_group_refs;
 use crate::sync::steps::policy::step_projection_checkpoints::keying_incident_code;
 use crate::sync::trust::group_owners::check_stored_group_owners;
+use crate::sync::trust::served_organization::ServedProjectionRef;
 
 /// Why a rotation cannot accept `folder`. A signer who has access only through a
 /// group that this look could not read looks like one without access. That is no
@@ -33,7 +34,13 @@ pub(crate) fn explain_refused_folder<S: StoragePort + ?Sized>(
     if keying_incident_code(&err) != Some("unauthorized") {
         return err;
     }
-    if check_stored_group_owners(storage, folder, group_policies).is_err() {
+    if check_stored_group_owners(
+        storage,
+        ServedProjectionRef::from_wire(folder),
+        group_policies,
+    )
+    .is_err()
+    {
         return err;
     }
     let mut group_refs = Vec::new();

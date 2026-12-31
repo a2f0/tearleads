@@ -58,7 +58,7 @@ where
             rng,
             held_citations,
             &existing.id,
-            &proj,
+            proj.as_value(),
             TRASH_CONTAINER_NAME,
             Some(TRASH_CONTAINER_ICON),
             &input.mutation_ctx,

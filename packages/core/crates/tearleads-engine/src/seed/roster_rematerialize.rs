@@ -294,7 +294,7 @@ where
     let mut targets: Vec<(usize, String, String, VerifiedWriterProjection)> =
         Vec::with_capacity(grants.len());
     for grant in grants {
-        let raw_proj = current_container_projection(
+        let proj = current_container_projection(
             remat.storage,
             remat.sync_client,
             remat.held,
@@ -302,7 +302,6 @@ where
             &grant.container_id,
             &verify_ctx,
         )?;
-        let proj = VerifiedWriterProjection::accept(remat.storage, &verify_ctx, raw_proj)?;
         let depth = proj.path_depth();
         targets.push((
             depth,

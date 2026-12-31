@@ -28,8 +28,8 @@ use crate::sync::steps::repair::step_repair_parse::ContainerProjectionRef;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::root_founders::{Founders, refused_root};
 use crate::sync::trust::served_organization::{
-    hold_to_known_organization, hold_to_known_organization_for, incident_subject,
-    settle_false_records,
+    ServedProjectionRef, hold_to_known_organization, hold_to_known_organization_for,
+    incident_subject, settle_false_records,
 };
 use crate::sync::{SyncError, WriterKeyMap};
 use lineage::advance_checked_checkpoint;
@@ -182,21 +182,18 @@ pub(in crate::sync) fn advance_document_manifest_checkpoint<S: StoragePort + ?Si
     for folder in linked_folder_paths(doc_projection) {
         collect_container_projection_links(folder, &mut ctr_links);
     }
+    let served = ServedProjectionRef::from_wire(doc_projection);
     run_sync_savepoint(storage, "proj_doc_cp", |tx| {
-        let false_records = hold_to_known_organization_for(tx, doc_projection, only_folders)?;
-        advance_checked_checkpoint(
-            tx,
-            &AccessManifestCheckpoint {
-                object_kind: "document".to_owned(),
-                organization_id: org_id.to_owned(),
-                object_id: doc_id.to_owned(),
-                epoch,
-                manifest_hash: mh.to_owned(),
-                updated_at: now_iso.to_owned(),
-            },
-            &doc_links,
-            is_newest,
-        )?;
+        let false_records = hold_to_known_organization_for(tx, served, only_folders)?;
+        let checkpoint = AccessManifestCheckpoint {
+            object_kind: "document".to_owned(),
+            organization_id: org_id.to_owned(),
+            object_id: doc_id.to_owned(),
+            epoch,
+            manifest_hash: mh.to_owned(),
+            updated_at: now_iso.to_owned(),
+        };
+        advance_checked_checkpoint(tx, &checkpoint, &doc_links, is_newest)?;
         for folder in linked_folder_paths(doc_projection) {
             if let Some(path) = folder.get("path").and_then(Value::as_array) {
                 advance_container_path_checkpoints(
@@ -375,8 +372,9 @@ pub(in crate::sync) fn enforce_container_projection_checkpoint<S: StoragePort + 
     if let Some(path) = projection.get("path").and_then(Value::as_array) {
         let mut links = StringMap::new();
         collect_container_projection_links(projection, &mut links);
+        let served = ServedProjectionRef::from_wire(projection);
         run_sync_savepoint(storage, "proj_ctr_cp", |tx| {
-            let false_records = hold_to_known_organization(tx, projection)?;
+            let false_records = hold_to_known_organization(tx, served)?;
             advance_container_path_checkpoints(tx, path, &links, only_folders, is_newest, now_iso)?;
             provenance::record_verified_signature_folders(tx, only_folders)?;
             settle_false_records(tx, false_records, now_iso)

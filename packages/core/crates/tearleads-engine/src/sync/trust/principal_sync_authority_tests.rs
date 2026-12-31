@@ -18,7 +18,7 @@ use crate::admin::tests::admin_roster_vouching_fixtures::{
 use crate::sync::principal_sync::{PrincipalPolicySignerKey, PrincipalPolicySyncOutcome};
 use crate::sync::step_recipient_refresh_fixtures::CLOCK;
 use crate::sync::tests::sync_container_test_helpers::authed_mock_client;
-use crate::sync::trust::organization_admins::OrganizationAdmins;
+use crate::sync::trust::organization_admins::{OrganizationAdmins, VerifiedPolicyBundleRef};
 use crate::sync::trust::organization_admins_tests::{FOREIGN, founded_by, signed_from_outside};
 use crate::sync::trust::principal_sync_fetch::{
     PrincipalPolicyResolveSyncRequest, sync_principal_policy_with_authority_and_resolver,
@@ -152,7 +152,12 @@ impl AuthorityFixture {
         let signers = signer_keys(&[&self.alice, &self.carol, &self.eve]);
         let org_bundle = fetch_bundle(db, server, &signers, "organization", ORG_ID);
         let admins_bundle = fetch_bundle(db, server, &signers, "group", ADMIN_GRP);
-        OrganizationAdmins::from_verified_bundles(ORG_ID, &org_bundle, &admins_bundle).unwrap()
+        OrganizationAdmins::from_verified_bundles(
+            ORG_ID,
+            VerifiedPolicyBundleRef::from_verified_json(&org_bundle),
+            VerifiedPolicyBundleRef::from_verified_json(&admins_bundle),
+        )
+        .unwrap()
     }
 }
 

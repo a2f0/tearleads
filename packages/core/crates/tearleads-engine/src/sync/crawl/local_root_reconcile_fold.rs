@@ -31,6 +31,7 @@ use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::executor_doc_adopt_cleanup::discard_unedited_auto_self_contact_duplicate;
 use crate::sync::runner::executor_trust::fetch_and_verify_container_projection;
+use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 use crate::sync::transport::http::SyncHttpClient;
 use crate::sync::trust::session_root::proof::extract_personal_root_proof_if_root;
 use crate::sync::trust::session_root::require_own_identity_pin;
@@ -441,7 +442,7 @@ pub fn reconcile_local_container<
     let root_proof = extract_personal_root_proof_if_root(
         storage,
         client.api_origin(),
-        &proj,
+        VerifiedContainerProjectionRef::from_verified(&proj),
         &verified,
         &user_id,
         now_iso,

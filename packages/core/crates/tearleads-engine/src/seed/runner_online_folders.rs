@@ -419,13 +419,13 @@ where
             rng,
             held_citations,
             &folder_id,
-            &proj,
+            proj.as_value(),
             &display_name,
             folder.icon.as_deref(),
             &effective_ctx,
             &mut input.known_keks,
         )?;
-        return Ok(Some((folder_id, proj)));
+        return Ok(Some((folder_id, proj.as_value().clone())));
     }
     let parent_proj = input
         .container_projections

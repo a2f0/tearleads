@@ -16,6 +16,7 @@ use crate::sync::recipient_checkpoints::Recipient;
 use crate::sync::root_founders::{Founders, check_organization};
 use crate::sync::tests::sync_container_stale_projection_helpers::assert_refused;
 use crate::sync::tests::sync_container_test_helpers::{UserActor, make_root_plan};
+use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db, seed_founder};
 
 const ORG: &str = "org-1";
@@ -44,7 +45,11 @@ impl Device {
 
     fn judge(&mut self) -> Result<(), SyncError> {
         let founders = Founders::known_to(&self.alice.author, false);
-        check_organization(&mut self.db, &founders, &self.eves)
+        check_organization(
+            &mut self.db,
+            &founders,
+            ServedProjectionRef::from_wire(&self.eves),
+        )
     }
 }
 

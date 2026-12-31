@@ -7,12 +7,14 @@ use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 
 use crate::sync::SyncError;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, fetch_single_container_projection};
+use crate::sync::mutations::{
+    ContainerMutationContext, VerifiedWriterProjection, query_single_container_projection,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::step_projection_checkpoints::container_projection_is_current;
 
 /// The copy in `held`, or one that the server sends if there is none or this
-/// device has verified a newer state since.
+/// device has verified a newer state since, verified once against `ctx`.
 pub(super) fn current_container_projection<S, H, K>(
     storage: &mut S,
     sync_client: &mut SyncHttpClient<'_, H, K>,
@@ -20,7 +22,7 @@ pub(super) fn current_container_projection<S, H, K>(
     held: &mut BTreeMap<String, Value>,
     container_id: &str,
     ctx: &ContainerMutationContext<'_>,
-) -> Result<Value, SyncError>
+) -> Result<VerifiedWriterProjection, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -29,12 +31,13 @@ where
     if let Some(copy) = held.get(container_id)
         && container_projection_is_current(storage, copy)?
     {
-        return Ok(copy.clone());
+        return VerifiedWriterProjection::accept(storage, ctx, copy.clone());
     }
     let fetched =
-        fetch_single_container_projection(storage, sync_client, held_citations, container_id, ctx)?;
-    let _ = held.insert(container_id.to_owned(), fetched.clone());
-    Ok(fetched)
+        query_single_container_projection(storage, sync_client, held_citations, container_id)?;
+    let verified = VerifiedWriterProjection::accept(storage, ctx, fetched)?;
+    let _ = held.insert(container_id.to_owned(), verified.as_value().clone());
+    Ok(verified)
 }
 
 #[cfg(test)]
@@ -82,8 +85,8 @@ mod tests {
             .unwrap();
             let current = world.current.pointer("/path/0/manifestHash");
             assert!(current.is_some());
-            assert_eq!(found.pointer("/path/0/manifestHash"), current);
-            assert_eq!(held["ctr-root"], found);
+            assert_eq!(found.as_value().pointer("/path/0/manifestHash"), current);
+            assert_eq!(&held["ctr-root"], found.as_value());
             assert_eq!(http.requests.len(), queries);
         }
     }

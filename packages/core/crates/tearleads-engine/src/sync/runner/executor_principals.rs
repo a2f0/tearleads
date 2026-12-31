@@ -27,6 +27,7 @@ use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::held_people::{HeldPeople, StoredPeople};
+use crate::sync::trust::organization_admins::VerifiedPolicyBundleRef;
 use crate::sync::trust::principal_sync::ExpectedPrincipalHead;
 use crate::sync::trust::principal_sync_fetch::{earlier_states, hash_among};
 use crate::sync::trust::recipient_checkpoints::extract_member_identities;
@@ -77,7 +78,7 @@ impl StagedGroupPolicyWarmup {
     pub(in crate::sync) fn note_newest(&mut self, policy: &Value) {
         let hash = policy.pointer("/currentState/stateHash");
         if let Some(hash) = hash.and_then(Value::as_str) {
-            let earlier = earlier_states(policy);
+            let earlier = earlier_states(VerifiedPolicyBundleRef::from_verified_json(policy));
             let _ = self.newest.insert(hash.to_owned(), earlier);
         }
     }

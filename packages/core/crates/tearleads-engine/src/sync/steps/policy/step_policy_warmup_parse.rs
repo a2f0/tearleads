@@ -10,6 +10,9 @@ use tearleads_core::canonical::StringSet;
 
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor_principals::extract_projection_user_ids;
+pub(in crate::sync) use crate::sync::trust::parse::principal_policy_parse::{
+    PolicyBundleWire, VerifiedPolicyBundleRef,
+};
 use crate::sync::{SyncError, is_sha256_hex};
 
 /// Borrowed slice of decoded (unverified) served projections passed into
@@ -93,13 +96,7 @@ fn collect_path_listed_access_groups<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Borrowed wire-JSON view over an unverified principal policy bundle or page
-/// decoded from HTTP or local SQLite storage.
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub(in crate::sync) struct PolicyBundleWire<'a>(&'a Value);
-
-impl<'a> PolicyBundleWire<'a> {
+impl PolicyBundleWire<'_> {
     /// Extracts `(stateHash, version)` from `currentState` when `stateHash` is valid hex.
     #[must_use]
     pub(in crate::sync) fn head(self) -> Option<(String, u64)> {
@@ -107,12 +104,6 @@ impl<'a> PolicyBundleWire<'a> {
         let hash = state.get("stateHash")?.as_str()?;
         let version = state.get("version")?.as_u64()?;
         is_sha256_hex(hash).then(|| (hash.to_owned(), version))
-    }
-
-    /// Returns the underlying JSON object for downstream signature verification.
-    #[must_use]
-    pub(in crate::sync) const fn as_value(self) -> &'a Value {
-        self.0
     }
 
     /// Extracts page 1's ordered history entries for local-prefix overlap comparison,
@@ -178,32 +169,9 @@ impl<'a> PolicyBundleWire<'a> {
             .iter()
             .any(|uid| uid == author_uid)
     }
-
-    /// Wraps an unverified policy bundle or policy history page JSON object.
-    #[must_use]
-    pub(in crate::sync) const fn from_wire(bundle: &'a Value) -> Self {
-        Self(bundle)
-    }
 }
 
-/// Borrowed view over a cryptographically verified principal policy bundle.
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub(in crate::sync) struct VerifiedPolicyBundleRef<'a>(PolicyBundleWire<'a>);
-
-impl<'a> VerifiedPolicyBundleRef<'a> {
-    /// Marks a policy bundle as cryptographically verified against its signers and checkpoint.
-    #[must_use]
-    pub(in crate::sync) const fn from_verified(bundle: PolicyBundleWire<'a>) -> Self {
-        Self(bundle)
-    }
-
-    /// Returns the underlying verified bundle JSON for downstream storage and staging helpers.
-    #[must_use]
-    pub(in crate::sync) const fn as_value(self) -> &'a Value {
-        self.0.0
-    }
-
+impl VerifiedPolicyBundleRef<'_> {
     /// Converts this verified policy bundle into a SQLite [`PrincipalPolicyBundle`] row.
     #[must_use]
     pub(in crate::sync) fn to_storage_row(self, now_iso: &str) -> Option<PrincipalPolicyBundle> {

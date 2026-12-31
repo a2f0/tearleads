@@ -166,12 +166,6 @@ impl VerifiedWriterProjection {
         &self.0
     }
 
-    /// Consumes the wrapper and returns the inner projection JSON.
-    #[must_use]
-    pub fn into_value(self) -> Value {
-        self.0
-    }
-
     /// Number of levels in the container's path from root to leaf.
     #[must_use]
     pub fn path_depth(&self) -> usize {

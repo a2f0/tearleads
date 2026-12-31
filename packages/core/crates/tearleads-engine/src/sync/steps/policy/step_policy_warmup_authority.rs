@@ -126,7 +126,7 @@ impl GroupPolicyWarmupStep {
             Some(OrganizationAuthority::Verified(admins)) => (admins.directory(), true),
         };
         let group_id = &target.head.principal_id;
-        directory.check_citation(group_id, cited, bundle.as_value())?;
+        directory.check_citation(group_id, cited, bundle)?;
         if let Err(outdated) = directory.check_current(group_id, cited) {
             return self.read_again(organization_id, outdated).map(Some);
         }
@@ -245,7 +245,8 @@ impl GroupPolicyWarmupStep {
         if self.held.is_empty() && self.staged.policy_signers.is_empty() {
             return Ok(());
         }
-        for (_, uid, expected_fp) in expected_bundle_signer_identities(bundle.as_value(), admins) {
+        for signer in expected_bundle_signer_identities(bundle, admins) {
+            let uid = signer.signer_user_id;
             let Some(person) = self.held.get_in(Some(organization_id), uid).or_else(|| {
                 self.staged
                     .policy_signers
@@ -253,7 +254,10 @@ impl GroupPolicyWarmupStep {
             }) else {
                 continue;
             };
-            if !expected_fp.is_some_and(|fp| person.matches(Named::Identity(fp))) {
+            if !signer
+                .expected_identity_fingerprint
+                .is_some_and(|fp| person.matches(Named::Identity(fp)))
+            {
                 return Err(SyncError::Keying(KeyingRefusal::verification(
                     KeyingVerificationCode::HashMismatch,
                     format!(
@@ -328,7 +332,7 @@ impl GroupPolicyWarmupStep {
         let signers = self.resolve_policy_signers(deps.exec, &organization_id, bundle)?;
         let resumed = resumed_in(&self.resumed_contexts, "organization", &organization_id);
         match OrganizationDirectory::verify(
-            bundle.as_value(),
+            bundle,
             &organization_id,
             &signers,
             existing_cp,
@@ -399,7 +403,7 @@ impl GroupPolicyWarmupStep {
             Err(err) => return Err(err),
         };
         let verified_bundle = VerifiedPolicyBundleRef::from_verified(bundle);
-        let admins = OrganizationAdmins::of_verified(directory, verified_bundle.as_value())?;
+        let admins = OrganizationAdmins::of_verified(directory, verified_bundle)?;
         self.accept_verified_bundle(
             "group",
             &organization_id,

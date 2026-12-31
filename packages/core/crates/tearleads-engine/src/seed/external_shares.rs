@@ -291,13 +291,13 @@ where
             rng,
             held_citations,
             folder_id,
-            &proj,
+            proj.as_value(),
             &display_name,
             folder_icon,
             &input.mutation_ctx,
             &mut input.known_keks,
         )?;
-        return Ok(Some((false, proj)));
+        return Ok(Some((false, proj.as_value().clone())));
     }
     let display_name = unique_child_folder_name(storage, input.root_id, folder_name)?;
     let (created, proj) = match create_or_fetch_named_container(

@@ -26,6 +26,7 @@ use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
 use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::held_people::{HeldPeople, StoredPeople};
 use crate::sync::trust::parse::trust_projection_parse::VerifiedSignedProjectionRef;
+use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::sync::trust::vouched_users::{VouchedUsers, accept_served};
 
 /// Reads the signers of `projection` and `extras` whose keys the executor lacks. Those
@@ -65,12 +66,18 @@ pub(in crate::sync) fn accept_and_commit_projection<P: StepPorts>(
 ) -> Result<Vec<(String, Value)>, SyncError> {
     let mut merged_groups = deps.exec.group_policies().clone();
     merged_groups.extend(staged.policies.clone());
-    let primary_founder_orgs = staged.founders.relied_on(deps.storage, projection)?;
+    let primary_founder_orgs = staged
+        .founders
+        .relied_on(deps.storage, ServedProjectionRef::from_wire(projection))?;
     let mut extra_founder_orgs: tearleads_core::canonical::StringMap<Vec<String>> =
         tearleads_core::canonical::StringMap::new();
     for (id, extra, _) in &verified.extras {
         if let Some(orgs) = extra_founder_orgs.get_or_insert_default(id) {
-            orgs.extend(staged.founders.relied_on(deps.storage, extra)?);
+            orgs.extend(
+                staged
+                    .founders
+                    .relied_on(deps.storage, ServedProjectionRef::from_wire(extra))?,
+            );
         }
     }
     let caller_user_id = deps.exec.author().signer_user_id.clone();

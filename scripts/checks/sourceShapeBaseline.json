@@ -188,15 +188,7 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_codec.rs": 8,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy/step_projection_signers.rs": 3,
     "packages/core/crates/tearleads-engine/src/sync/transport/manifest_epoch.rs": 2,
-    "packages/core/crates/tearleads-engine/src/sync/transport/primitives.rs": 1,
-    "packages/core/crates/tearleads-engine/src/sync/trust/group_owners.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/trust/organization_admins.rs": 15,
-    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_fetch.rs": 3,
-    "packages/core/crates/tearleads-engine/src/sync/trust/principal_sync_resume.rs": 4,
-    "packages/core/crates/tearleads-engine/src/sync/trust/root_founders.rs": 11,
-    "packages/core/crates/tearleads-engine/src/sync/trust/served_organization.rs": 7,
-    "packages/core/crates/tearleads-engine/src/sync/trust/session_root_proof.rs": 7
+    "packages/core/crates/tearleads-engine/src/sync/transport/primitives.rs": 1
   },
   "suppressions": {
     "packages/app/src/mini-apps/explorer/Explorer.tsx": {

@@ -270,9 +270,9 @@ where
         document_id,
         document_manifest_hash,
         container_id,
-        &projection,
+        projection.as_value(),
     )?;
-    Ok((projection, access))
+    Ok((projection.as_value().clone(), access))
 }
 
 enum BindRetryOutcome {

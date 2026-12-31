@@ -22,7 +22,8 @@ use super::roster_vouching_cache::{StagedAdmissionCache, populate_staged_signers
 pub(super) use super::roster_vouching_history::{RosterVouching, record_refused_user};
 use super::wire::push_query_param;
 use crate::sync::principal_sync::{
-    PrincipalPolicySignerKey, verify_principal_member_envelopes_response,
+    MemberEnvelopesResponseWire, PrincipalPolicySignerKey,
+    verify_principal_member_envelopes_response,
 };
 use crate::sync::{SyncError, is_sha256_hex};
 
@@ -258,7 +259,7 @@ impl VerifiedMemberEnvelopes {
         let state_hash = state.state_hash()?;
         let expected_root = state.member_envelopes_root()?;
         verify_principal_member_envelopes_response(
-            &envelopes_resp,
+            MemberEnvelopesResponseWire::from_wire(&envelopes_resp),
             "group",
             member_group_id,
             key_epoch,

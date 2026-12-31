@@ -16,7 +16,7 @@ use tearleads_engine::sync::mutations::carried_rekey_stages_policy::{
 use tearleads_engine::sync::mutations::{
     VerifiedWriterProjection, build_container_rekey_plan, check_unread_people_of_folders,
 };
-use tearleads_engine::sync::{SyncError, check_known_organization};
+use tearleads_engine::sync::{ServedProjectionRef, SyncError, check_known_organization};
 
 use crate::host_bridge::{EngineHostCallbacks, FixedClock};
 use crate::org::groups::commands_remote_org_groups::submit_group_commit;
@@ -58,7 +58,7 @@ fn resign_stale_group_entries<H: EngineHostCallbacks>(
         let served = fetched.get(cid).ok_or_else(|| {
             SyncError::Protocol(format!("missing refreshed projection for stale '{cid}'"))
         })?;
-        check_known_organization(ports.storage, served)?;
+        check_known_organization(ports.storage, ServedProjectionRef::from_wire(served))?;
     }
     let verified = verify_projections_batch_owned(ports, inputs, to_resign, fetched)?;
     require_stale_policy_mutations_changed(to_resign, &batch.mutations, &verified)?;

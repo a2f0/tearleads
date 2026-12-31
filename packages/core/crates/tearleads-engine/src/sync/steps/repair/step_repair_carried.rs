@@ -59,6 +59,7 @@ use crate::sync::transport::remote_reset::run_sync_savepoint;
 use crate::sync::trust::group_owners::check_group_owners;
 use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::root_founders::{Founders, check_organization};
+use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::sync::trust::vouched_users::VouchedUsers;
 use crate::sync::{SyncError, validate_path_segment};
 
@@ -270,8 +271,9 @@ pub(in crate::sync) fn people_of_descendants<P: StepPorts>(
                 &signers,
                 &merged_groups,
             )?;
-            check_group_owners(tx, &staged, served)?;
-            check_organization(tx, &founders, served)?;
+            let served_ref = ServedProjectionRef::from_wire(served);
+            check_group_owners(tx, &staged, served_ref)?;
+            check_organization(tx, &founders, served_ref)?;
             enforce_container_projection_checkpoint(tx, served, Some(&sigs), true, now_iso)?;
             signatures.push(sigs);
         }
