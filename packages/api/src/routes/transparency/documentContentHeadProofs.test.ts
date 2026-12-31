@@ -15,9 +15,10 @@ import {
   isQueryDocumentPullsResponse,
 } from "@tearleads/validators/response";
 import { and, eq, sql } from "drizzle-orm";
-import { buildBind } from "../../../test/helpers/blobAttachmentKit";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import { buildBind } from "../../../test/helpers/blobs/blobAttachmentKit";
+import { stageBlobEnvelopeFixture } from "../../../test/helpers/blobs/stagedBlobEnvelope";
 import { createSeededDocumentRequest } from "../../../test/helpers/documents/createDocumentFixtures";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import {
   asVerifiedContainerManifest,
@@ -25,7 +26,6 @@ import {
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { stageBlobEnvelopeFixture } from "../../../test/helpers/stagedBlobEnvelope";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,

@@ -8,7 +8,7 @@ import type { TestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "./authenticate";
-import { requestFullPrincipalPolicy } from "./principalHistoryRequest";
+import { requestFullPrincipalPolicy } from "./principals/principalHistoryRequest";
 import { registerUser } from "./registerUser";
 
 /**

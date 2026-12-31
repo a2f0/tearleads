@@ -1,15 +1,5 @@
 import { expect, test } from "bun:test";
-import { documentWithRoot } from "../../../test/helpers/attachmentDocumentVersionKit";
-import {
-  bindForTest,
-  blobAttachmentTestRuntime,
-  buildBind,
-} from "../../../test/helpers/blobAttachmentKit";
-import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
-import {
-  completeStageAsBind,
-  firstPartOf,
-} from "../../../test/helpers/blobStageParts";
+import { documentWithRoot } from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   createDeclaredStageBindScenario,
   createStagedBindScenario,
@@ -17,7 +7,17 @@ import {
   loadStoredBlobs,
   uploadRawMemoryStagePart,
 } from "../../../test/helpers/blobs/bindTestFixtures";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import {
+  bindForTest,
+  blobAttachmentTestRuntime,
+  buildBind,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { readBlobObjectText } from "../../../test/helpers/blobs/blobObjectStore";
+import {
+  completeStageAsBind,
+  firstPartOf,
+} from "../../../test/helpers/blobs/blobStageParts";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { BlobObjectStoreError } from "../../adapters/blobObjectStore";
 import { sha256Hex } from "../../utils/sha256";
 import { initiateMultipartBlobStage } from "./multipartStage";

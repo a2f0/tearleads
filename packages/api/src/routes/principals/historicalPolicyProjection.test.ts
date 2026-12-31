@@ -7,27 +7,27 @@ import {
   DOCUMENT_PROJECTION_ERROR_CODES,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { buildRevokeRequest } from "../../../test/helpers/containerMutationRotations";
+import { buildRevokeRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import {
+  buildBareRekeyMutation,
+  fetchContainerProjection,
+} from "../../../test/helpers/containers/pureApiContainerOps";
+import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
 import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import { deleteGroupRequest } from "../../../test/helpers/organizationGroup";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+import { deleteGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/projectionPolicyEvidenceAssertions";
-import {
-  buildBareRekeyMutation,
-  fetchContainerProjection,
-} from "../../../test/helpers/pureApiContainerOps";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
+import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/principals/projectionPolicyEvidenceAssertions";
 import {
   grantRootThroughRotatedReadGroup,
   signGroupSuccessor,
   submitSuccessor,
-} from "../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../test/helpers/principals/rotatedReadGroupGrant";
+import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   decodeServedContainerProjection,
   decodeServedContainerProjectionItem,

@@ -13,10 +13,10 @@ import {
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
-import { seedOrganizationDataUsage } from "../../../test/helpers/organizationDataUsage";
-import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizationMetadataContainer";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
-import { putRosterProfile } from "../../../test/helpers/organizationRosterProfile";
+import { seedOrganizationDataUsage } from "../../../test/helpers/organizations/organizationDataUsage";
+import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizations/organizationMetadataContainer";
+import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
+import { putRosterProfile } from "../../../test/helpers/organizations/organizationRosterProfile";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import { upsertActiveOrganizationRosterEntries } from "../../workflows/organizations/roster";

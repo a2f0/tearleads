@@ -7,15 +7,15 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   prepareUserForAdminGroup,
   prepareUserRemovalFromAdminGroup,
-} from "../../../test/helpers/organizationAdmin";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+} from "../../../test/helpers/organizations/organizationAdmin";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   buildOrganizationGroupDeletionRequest,
   runGetCurrentPrincipalPolicyWorkflow,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/principals/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 
 async function organizationWithTwoAdmins() {

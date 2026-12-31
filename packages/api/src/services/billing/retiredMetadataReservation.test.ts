@@ -6,7 +6,7 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { deleteContainerAs } from "../../../test/helpers/containerDelete";
+import { deleteContainerAs } from "../../../test/helpers/containers/containerDelete";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,

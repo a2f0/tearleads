@@ -2,12 +2,12 @@ import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import * as crypto from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { createSignedPrincipalState } from "../../../../test/helpers/principalPolicy";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { createSignedPrincipalState } from "../../../../test/helpers/principals/principalPolicy";
 import {
   clearStoredPolicySnapshotCache,
   verifyStoredPolicySnapshot,
-} from "../../../../test/helpers/principalSnapshotVerificationCache";
+} from "../../../../test/helpers/principals/principalSnapshotVerificationCache";
 import { loadProjectionPolicyEvidence } from "./projectionPolicyEvidence";
 
 test("stored snapshot memo binds the actual bytes, reference, and signer keys", async () => {

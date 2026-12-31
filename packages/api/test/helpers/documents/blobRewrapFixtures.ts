@@ -9,19 +9,19 @@ import type {
   AccessManifestBundleWire,
   DocumentLinkSetMutationRequest,
 } from "@tearleads/validators/request";
-import { bindForTest, buildBind, stageBlob } from "../blobAttachmentKit";
+import { bindForTest, buildBind, stageBlob } from "../blobs/blobAttachmentKit";
+import type { StoredContainerMutation } from "../containers/storedContainerMutation";
 import { contentKeyEnvelopeFixture } from "../contentKeyEnvelope";
-import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
-import {
-  buildDocumentLinkRequest,
-  rootDocumentWithChild,
-} from "../documentLinkMutation";
 import {
   kekStateFromContainerResponse,
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "../signedDocumentContentKeyBundleFixture";
-import type { StoredContainerMutation } from "../storedContainerMutation";
+import type { CreatedDocumentFixture } from "./documentAcknowledgementFixture";
+import {
+  buildDocumentLinkRequest,
+  rootDocumentWithChild,
+} from "./documentLinkMutation";
 
 export function canonicalizeBlobWrapTarget<
   T extends { readonly wrappingMetadata: unknown },

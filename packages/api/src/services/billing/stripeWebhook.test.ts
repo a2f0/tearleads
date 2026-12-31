@@ -10,7 +10,7 @@ import {
   createRespondingFetch as respondingFetch,
   STRIPE_WEBHOOK_ENV as STRIPE_ENV,
   stripeSubscriptionBody,
-} from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripeWebhook";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { processAuthenticatedStripeWebhook } from "./stripeCheckout";
 

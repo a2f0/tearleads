@@ -13,13 +13,13 @@ import { routeApp } from "../../../src/routeApp";
 import type { loadAuthoritativeOrganizationGroupHeads } from "../../../src/workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { schedulePrincipalHistoryPreparation } from "../../../src/workflows/principals/history/principalHistoryScheduler";
 import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
-import { createPrincipalMemberEnvelopes } from "../principalMemberEnvelopes";
-import { getDefaultOrganizationId } from "../principalPolicy";
-import { loadOrganizationGroups } from "../principalPolicyFixture";
 import {
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../principalState";
+import { createPrincipalMemberEnvelopes } from "./principalMemberEnvelopes";
+import { getDefaultOrganizationId } from "./principalPolicy";
+import { loadOrganizationGroups } from "./principalPolicyFixture";
 
 export interface DirectorySignerSpec {
   readonly signerDeviceId: string;

@@ -9,8 +9,8 @@ import type { ContainerCreateWithMetadataDocumentRequest } from "@tearleads/vali
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { withMetadataDocumentForCreate } from "../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+import { withMetadataDocumentForCreate } from "../../../test/helpers/containers/containerCreateRequests";
+import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,

@@ -14,28 +14,28 @@ import {
   getCarriedRekeyStageRequest,
   rekeyContainerWithStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../../test/helpers/carriedRekeyStages";
-import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/carriedRekeyStages";
+import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
   kekStateFromResponse,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containerRekey";
-import { buildGroupGrantRequest } from "../../../../test/helpers/containerShareRequests";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
+import { buildGroupGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
 import { rotateUserKeyEpoch } from "../../../../test/helpers/containers/mutationFixtures";
-import { putGroupPrincipalPolicy } from "../../../../test/helpers/groupPolicyContainerCommits";
-import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
 import {
   createOwnedTree,
   isPathCurrent,
-} from "../../../../test/helpers/ownedContainerTree";
+} from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   buildBareRekeyMutation,
   fetchContainerProjection,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
+import { withStoredContainerMutation } from "../../../../test/helpers/containers/storedContainerMutation";
+import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
+import { putGroupPrincipalPolicy } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import { registeredUser } from "../../../../test/helpers/registerUser";
-import { withStoredContainerMutation } from "../../../../test/helpers/storedContainerMutation";
 import { getCurrentContainerKeyEpoch } from "../../../access/read/containerKekStore";
 import { cleanupExpiredCarriedRekeyStagesWorkflow } from "../../../workflows/containers/carriedRekeyStages";
 

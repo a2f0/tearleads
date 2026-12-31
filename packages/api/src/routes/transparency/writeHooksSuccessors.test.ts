@@ -4,34 +4,34 @@ import {
   generateUserDeviceKeys,
 } from "@tearleads/crypto";
 import { commitUserDeviceState } from "../../../test/helpers/api";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
+import {
+  buildHealedContentKeyBundle,
+  postDocumentSync,
+  shareAndRevokeRoot,
+} from "../../../test/helpers/blobs/staleBundleHealKit";
 import {
   buildReciteRequest,
   createReciteScenario,
   postRecite,
-} from "../../../test/helpers/containerRecite";
+} from "../../../test/helpers/containers/containerRecite";
 import {
   asVerifiedContainerManifest,
   registeredRootDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { putGroupPolicy } from "../../../test/helpers/principalPolicy";
 import { createProjectionWithAdminSigner } from "../../../test/helpers/principalState";
 import {
   seedGroupPolicy,
   signGroupPolicyForActor,
 } from "../../../test/helpers/principals/policyFixtures";
+import { putGroupPolicy } from "../../../test/helpers/principals/principalPolicy";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { buildHealedDocumentSyncRequest } from "../../../test/helpers/routes/writerProjectionFixtures";
-import {
-  buildHealedContentKeyBundle,
-  postDocumentSync,
-  shareAndRevokeRoot,
-} from "../../../test/helpers/staleBundleHealKit";
 import {
   expectChainedLeafKind,
   sequenceVerifyAllKindsAndLoadEntries,
   withWitnessedActiveTransparencyLog,
 } from "../../../test/helpers/transparency/writeHooks";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { provisionTestTransparencyLog } from "../../workflows/transparency/sequencerWitness.testFixtures";
 
 async function rotateDocumentDekViaSync() {

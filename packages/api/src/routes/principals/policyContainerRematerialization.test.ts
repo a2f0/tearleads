@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import { asVerifiedContainerManifest } from "../../../test/helpers/keyingWriterProjectionKit";
 import {
   prepareRotation,
   putPolicy,
-} from "../../../test/helpers/policyRotationFixture";
+} from "../../../test/helpers/principals/policyRotationFixture";
 import { getCurrentAccessManifestHeads } from "../../access/read/accessManifestStore";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";

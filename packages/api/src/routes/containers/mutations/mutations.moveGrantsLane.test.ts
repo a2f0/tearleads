@@ -4,7 +4,7 @@ import {
   isOrganizationReadModelResponse,
   type OrganizationReadModelResponse,
 } from "@tearleads/validators/response";
-import { buildMoveRequest } from "../../../../test/helpers/containerMutationRotations";
+import { buildMoveRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
@@ -12,11 +12,11 @@ import {
   kekStateFromResponse,
   postMutation,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { buildGrantRequest } from "../../../../test/helpers/containerShareRequests";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
+import type { StoredContainerMutation } from "../../../../test/helpers/containers/storedContainerMutation";
 import { bootstrapRoot } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
-import type { StoredContainerMutation } from "../../../../test/helpers/storedContainerMutation";
 import { routeApp } from "../../../routeApp";
 
 async function readModel(

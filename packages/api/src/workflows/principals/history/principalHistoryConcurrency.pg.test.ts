@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 import { getVerifiedPrincipalPolicyForStateWithExecutor } from "../reads/getCurrentPrincipalPolicy";
 

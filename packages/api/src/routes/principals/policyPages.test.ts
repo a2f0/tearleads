@@ -7,9 +7,9 @@ import {
   PrincipalPolicyUnchangedResponseSchema,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
 import { routeApp } from "../../routeApp";
 
 async function getPage(actor: TestUser, principalId: string, query = "") {

@@ -5,7 +5,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { createOrganizationRequestBody } from "../../../test/helpers/api";
 import { createRegistrationRequestBody } from "../../../test/helpers/api/submitRegistration";
-import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../../../test/helpers/policyProjection";
+import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../../../test/helpers/principals/policyProjection";
 import { registerUser as registerTestUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { runCreateOrganizationWorkflow } from "../../workflows/organizations/provision/createOrganization";

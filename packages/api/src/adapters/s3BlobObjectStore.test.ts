@@ -7,7 +7,7 @@ import {
 import {
   blobObjectBytes,
   readBlobObjectText,
-} from "../../test/helpers/blobObjectStore";
+} from "../../test/helpers/blobs/blobObjectStore";
 import {
   type CommandWithInput,
   createFakeS3BlobObjectStore,

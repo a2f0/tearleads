@@ -3,14 +3,14 @@ import { DOCUMENT_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import {
   buildDetach,
   detachForTest,
-} from "../../../../test/helpers/blobAttachmentKit";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
+import { setupRootChildBlobRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
-} from "../../../../test/helpers/documentLinkMutation";
-import { setupRootChildBlobRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   postDocumentRouteJson,
   readStoredAccessManifestHeadHash,

@@ -1,15 +1,15 @@
 import { expect } from "bun:test";
-import { userRecipientKey } from "../../../../test/helpers/containerGrantMutation";
+import { userRecipientKey } from "../../../../test/helpers/containers/containerGrantMutation";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
   shareWithUser,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   firstContainerTombstone as firstTombstone,
   readSingleContainerParentLane as readLane,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
 import {
   expectLaneBaselineContains,
   expectSingleContainerTombstoneDelta,
@@ -17,8 +17,8 @@ import {
 } from "../../../../test/helpers/containers/laneFixtures";
 import { rotateGroupPolicyWithContainerRekey } from "../../../../test/helpers/containers/mutationFixtures";
 import { expectedDiscoveryId } from "../../../../test/helpers/discoveryTimestamp";
-import { shareWithNewGroup } from "../../../../test/helpers/groupPolicyContainerCommits";
-import { joinOrg } from "../../../../test/helpers/organizationMembership";
+import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
+import { shareWithNewGroup } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 
 test("PUT /principals/group/:principalId/policy emits tombstones for removed group members", async () => {
   const { child: created, owner, recipient, root } = await arrangeRootChild();

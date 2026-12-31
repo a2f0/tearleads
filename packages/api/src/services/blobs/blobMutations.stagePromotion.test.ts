@@ -10,8 +10,8 @@ import {
   registerOnly,
   runtime,
   stageEncryptedBlob,
-} from "../../../test/helpers/blobMutationFixtures";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+} from "../../../test/helpers/blobs/blobMutationFixtures";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { bindBlobAttachment } from "./blobMutations";
 import { getBlobBytes } from "./getBlob";

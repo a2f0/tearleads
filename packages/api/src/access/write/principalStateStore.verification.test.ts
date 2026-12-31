@@ -20,8 +20,8 @@ import {
   buildSignedPrincipalState,
   createSignedPrincipalSigner,
 } from "../../../test/helpers/accessWrite/principalStateFixtures";
-import { registeredProjection } from "../../../test/helpers/policyProjection";
 import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
+import { registeredProjection } from "../../../test/helpers/principals/policyProjection";
 
 test("storeVerifiedPrincipalState rejects invalid signatures", async () => {
   const { signingPrivateKey } = generateSigningSeedAndKeyPair();

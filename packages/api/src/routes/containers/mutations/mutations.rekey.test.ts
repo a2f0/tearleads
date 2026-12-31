@@ -11,12 +11,12 @@ import {
   toFingerprint,
   upsertReferencedUserDeviceHead,
 } from "@tearleads/crypto";
-import { userRecipientKey } from "../../../../test/helpers/containerGrantMutation";
-import { createContainerKeyWrap } from "../../../../test/helpers/containerKeying";
+import { userRecipientKey } from "../../../../test/helpers/containers/containerGrantMutation";
+import { createContainerKeyWrap } from "../../../../test/helpers/containers/containerKeying";
 import {
   asVerifiedContainerManifest,
   buildRekeyRequest,
-} from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
@@ -25,9 +25,9 @@ import {
   kekStateFromResponse,
   postMutation,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import { arrangeOwnerRoot } from "../../../../test/helpers/containers/createFixtures";
-import type { StoredContainerMutation } from "../../../../test/helpers/storedContainerMutation";
+import type { StoredContainerMutation } from "../../../../test/helpers/containers/storedContainerMutation";
 
 async function arrangeChildRekey() {
   const { owner, root } = await arrangeOwnerRoot();

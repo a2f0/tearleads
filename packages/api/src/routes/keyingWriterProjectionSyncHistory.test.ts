@@ -9,12 +9,13 @@ import {
 import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { postDocumentSync } from "../../test/helpers/blobs/staleBundleHealKit";
 import {
   buildDocumentUnlinkRequest,
   linkDocumentToChild,
   postDocumentUnlink,
   rootDocumentWithChild,
-} from "../../test/helpers/documentLinkMutation";
+} from "../../test/helpers/documents/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import {
@@ -22,7 +23,6 @@ import {
   expectDocumentSyncResponse,
   postReadOnlyDocumentSync,
 } from "../../test/helpers/routes/writerProjectionFixtures";
-import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
 
 async function loadDocumentWriteRows(documentId: string) {
   const [updates, writeHeaders] = await Promise.all([

@@ -7,11 +7,11 @@ import {
   createContainerKekPredecessorBridge,
   verifyContainerKekState,
 } from "@tearleads/crypto";
-import { createTestContainerKekKeyring } from "../containerKekMaterial";
+import { createTestContainerKekKeyring } from "../containers/containerKekMaterial";
 import {
   createContainerKekStoreKeyEpoch,
   createContainerKekStoreKeyWrap,
-} from "../containerKekStoreFixtures";
+} from "../containers/containerKekStoreFixtures";
 
 export async function verifyUserContainerKekState(input: {
   readonly manifest: VerifiedContainerAccessManifest;

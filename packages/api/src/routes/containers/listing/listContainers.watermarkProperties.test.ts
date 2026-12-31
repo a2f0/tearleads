@@ -7,11 +7,11 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq, inArray } from "drizzle-orm";
-import { storeChildContainerAccessManifest } from "../../../../test/helpers/containerManifests";
+import { storeChildContainerAccessManifest } from "../../../../test/helpers/containers/containerManifests";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
-} from "../../../../test/helpers/containerParentLaneQuery";
+} from "../../../../test/helpers/containers/containerParentLaneQuery";
 import {
   discoveryTimestampValue,
   fixtureDiscoveryOrder,

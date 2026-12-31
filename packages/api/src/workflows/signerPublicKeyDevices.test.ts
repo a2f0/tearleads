@@ -7,7 +7,7 @@ import {
   signAccessEvent,
   toFingerprint,
 } from "@tearleads/crypto";
-import { enrolledUser } from "../../test/helpers/enrolledUser";
+import { enrolledUser } from "../../test/helpers/auth/enrolledUser";
 import { verifyMutationEvent } from "./containers/mutations/shared/events";
 import { verifyDocumentEvent } from "./documents/mutations/shared/verification";
 import {

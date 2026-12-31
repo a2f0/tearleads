@@ -2,11 +2,11 @@ import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
   signedTwoFactorEnableSignature,
   signedTwoFactorSetupBody,
-} from "../../../test/helpers/twoFactor";
+} from "../../../test/helpers/auth/twoFactor";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { readTwoFactorSecretKey } from "../../utils/serverSecrets";
 import { checkSecondFactorCode } from "../../workflows/auth/twoFactor/codeCheck";
 import {

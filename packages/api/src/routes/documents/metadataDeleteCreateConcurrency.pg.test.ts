@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import {
   postContainerDelete,
   signContainerDelete,
-} from "../../../test/helpers/containerDelete";
+} from "../../../test/helpers/containers/containerDelete";
 import {
   DOCUMENT_CONCURRENCY_TIMEOUT_MS,
   queueContendersBehindLock,

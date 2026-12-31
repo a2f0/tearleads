@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
-import { buildRevokeRequest } from "../../../../test/helpers/containerMutationRotations";
-import { postMutation } from "../../../../test/helpers/containerMutationRoutes";
+import { buildRevokeRequest } from "../../../../test/helpers/containers/containerMutationRotations";
+import { postMutation } from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   createOwnedTree,
   isPathCurrent,
-} from "../../../../test/helpers/ownedContainerTree";
+} from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   fetchContainerProjection,
   sharePureApiContainer,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import {
   createPureApiDocument,
   linkPureApiDocument,
-} from "../../../../test/helpers/pureApiDocumentOps";
+} from "../../../../test/helpers/documents/pureApiDocumentOps";
 import { routeApp } from "../../../routeApp";
 
 function postRekey(token: string, containerId: string, body: unknown) {

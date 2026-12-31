@@ -3,14 +3,14 @@ import { db } from "@tearleads/api-shared/postgres";
 import { revenuecatWebhookEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
-import { playReplacementApiDeps } from "../../../../test/helpers/revenuecatPlayReplacement";
+import { playReplacementApiDeps } from "../../../../test/helpers/billing/revenuecatPlayReplacement";
 import {
   expectUnclaimedRetry,
   laterRevenueCatEvent,
   nativePlayEvent,
   readOrganizationBilling,
-} from "../../../../test/helpers/revenuecatWebhook";
+} from "../../../../test/helpers/billing/revenuecatWebhook";
+import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
 const NATIVE_BINDING_CONFLICT_REASON =

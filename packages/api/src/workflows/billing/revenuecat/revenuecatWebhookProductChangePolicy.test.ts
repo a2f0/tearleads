@@ -7,7 +7,6 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import {
   applyInitialRevenueCatPurchase,
   expectRevenueCatApplied,
@@ -16,7 +15,8 @@ import {
   readPendingSeatCount,
   revenuecatPurchaseEvent,
   THIRTY_DAYS_MS,
-} from "../../../../test/helpers/revenuecatWebhook";
+} from "../../../../test/helpers/billing/revenuecatWebhook";
+import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON } from "./revenuecatGrantCapacity";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 import { TERMINAL_ORGANIZATION_BILLING_REASON } from "./revenuecatWebhookPolicy";

@@ -3,14 +3,14 @@ import {
   buildCreateRequest,
   buildMetadataDocumentCreateRequest,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+} from "../../../test/helpers/containers/containerCreateRequests";
+import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
 import {
   expectMutationSuccess,
   grantUserAccess,
   postMutation,
   storedContainerFixture,
-} from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   arrangeOwnerRoot,
   expectSystemSlotTakenTwice,

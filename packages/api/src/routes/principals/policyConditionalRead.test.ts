@@ -8,12 +8,12 @@ import {
   PrincipalPolicyPageResponseSchema,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   loadOrganizationGroups,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import { requestAfterPrincipalPreparation } from "../../../test/helpers/principals/principalPreparationRequest";
 import { routeApp } from "../../routeApp";
 
 function get(actor: TestUser, path: string) {

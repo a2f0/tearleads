@@ -9,7 +9,7 @@ import { toFingerprint } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import type { SyncWatermark } from "@tearleads/validators/response";
 import { eq, inArray } from "drizzle-orm";
-import { readContainerDocumentLaneResults } from "../../../../test/helpers/containerDocumentLaneQuery";
+import { readContainerDocumentLaneResults } from "../../../../test/helpers/containers/containerDocumentLaneQuery";
 import { createCurrentDocumentProjection } from "../../../../test/helpers/currentProtocolProjection";
 import {
   discoveryTimestampValue,

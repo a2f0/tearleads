@@ -4,7 +4,7 @@ import { documentUpdates } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { traceDocumentCreate } from "../../../../test/helpers/documentCreateTouchFixture";
-import { peerSpan } from "../../../../test/helpers/documentPeerOwnership";
+import { peerSpan } from "../../../../test/helpers/documents/documentPeerOwnership";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import {
   createDocumentViaRoute,

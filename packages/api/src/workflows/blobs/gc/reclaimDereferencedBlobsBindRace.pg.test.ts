@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { attachmentBindings, blobs } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { bindForTest } from "../../../../test/helpers/blobAttachmentKit";
+import { bindForTest } from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   createDereferencedBindRaceFixture,
   GC_GRACE_PERIOD_MS,

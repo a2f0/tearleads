@@ -17,24 +17,24 @@ import {
   expectCarriedRekeyStageStatus,
   openCarriedRekeyStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../test/helpers/carriedRekeyStages";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
+} from "../../../test/helpers/containers/carriedRekeyStages";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import {
+  fetchContainerProjection,
+  rekeyPureApiContainer,
+} from "../../../test/helpers/containers/pureApiContainerOps";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { prepareRotation } from "../../../test/helpers/policyRotationFixture";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { prepareRotation } from "../../../test/helpers/principals/policyRotationFixture";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import {
-  fetchContainerProjection,
-  rekeyPureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/principals/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";

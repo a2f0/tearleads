@@ -22,9 +22,9 @@ import {
   getCarriedRekeyStageRequest,
   openContainerRotationStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../../test/helpers/carriedRekeyStages";
-import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
-import { sharePureApiContainer } from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/carriedRekeyStages";
+import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
+import { sharePureApiContainer } from "../../../../test/helpers/containers/pureApiContainerOps";
 import { createServiceTestRuntime } from "../../../../test/helpers/serviceRuntime";
 import { runOrganizationPurgeMaintenance } from "../../../services/billing/organizationPurge";
 import { cleanupExpiredCarriedRekeyStagesWorkflow } from "../../../workflows/containers/carriedRekeyStages";

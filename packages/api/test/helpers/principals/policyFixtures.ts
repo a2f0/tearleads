@@ -16,18 +16,18 @@ import {
 import { getCurrentPrincipalState } from "../../../src/access/read/principalStateStore";
 import { routeApp } from "../../../src/routeApp";
 import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
+import { submitPolicyCommitRequest } from "./compoundPolicyFixtures";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
   getDefaultOrganizationId,
   putGroupPolicy,
   readCommittedGroupPolicy,
-} from "../principalPolicy";
+} from "./principalPolicy";
 import {
   loadOrganizationGroups,
   signPrincipalPolicyBundle,
-} from "../principalPolicyFixture";
-import { submitPolicyCommitRequest } from "./compoundPolicyFixtures";
+} from "./principalPolicyFixture";
 
 function requireValue<T>(value: T | null | undefined, message: string): T {
   if (value === null || value === undefined) {

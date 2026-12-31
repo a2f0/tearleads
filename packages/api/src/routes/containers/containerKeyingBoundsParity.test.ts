@@ -20,27 +20,27 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   signAndCheckContainerEvent,
   withMetadataDocumentForCreate,
-} from "../../../test/helpers/containerCreateRequests";
+} from "../../../test/helpers/containers/containerCreateRequests";
 import {
   buildContainerDeleteRequest,
   postContainerDelete,
-} from "../../../test/helpers/containerDelete";
-import { createTestContainerKekId } from "../../../test/helpers/containerKekMaterial";
+} from "../../../test/helpers/containers/containerDelete";
+import { createTestContainerKekId } from "../../../test/helpers/containers/containerKekMaterial";
 import {
   createContainerKeyEpoch,
   createContainerKeyWrap,
   parentKekRef,
-} from "../../../test/helpers/containerKeying";
+} from "../../../test/helpers/containers/containerKeying";
 import {
   containerManifestRef,
   containerManifestRefs,
-} from "../../../test/helpers/containerManifestRefs";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
+} from "../../../test/helpers/containers/containerManifestRefs";
+import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
 import {
   createManifestBundle,
   createSignedContainerEvent,
   loadPrincipalPoliciesForContainerPaths,
-} from "../../../test/helpers/containerMutationRotations";
+} from "../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   createChild,
@@ -49,14 +49,14 @@ import {
   postJson,
   postMutation,
   test,
-} from "../../../test/helpers/containerMutationRoutes";
-import { buildGrantRequest } from "../../../test/helpers/containerShareRequests";
+} from "../../../test/helpers/containers/containerMutationRoutes";
+import { buildGrantRequest } from "../../../test/helpers/containers/containerShareRequests";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { principalPolicyRefs } from "../../../test/helpers/principalPolicyRefs";
+import { principalPolicyRefs } from "../../../test/helpers/principals/principalPolicyRefs";
 import {
   registerAndAuthenticate,
   registerAndAuthenticateWithOrganization,

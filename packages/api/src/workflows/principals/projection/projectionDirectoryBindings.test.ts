@@ -13,10 +13,10 @@ import { and, desc, eq } from "drizzle-orm";
 import {
   createGroupRequest,
   deleteGroupRequest,
-} from "../../../../test/helpers/organizationGroup";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
-import { submitOrganizationGroupPolicyCommit } from "../../../../test/helpers/principalPolicy";
+} from "../../../../test/helpers/organizations/organizationGroup";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { submitOrganizationGroupPolicyCommit } from "../../../../test/helpers/principals/principalPolicy";
 import * as stateStore from "../../../access/read/principalStateStore";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 import { routeApp } from "../../../routeApp";

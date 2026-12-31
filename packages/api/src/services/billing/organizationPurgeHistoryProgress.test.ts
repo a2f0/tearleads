@@ -11,13 +11,13 @@ import { createTestUser } from "@tearleads/test-utils";
 import { and, eq, inArray, notInArray, or } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";
+import { registerOrganization } from "../../../test/helpers/organizationPurge";
 import {
   createGroupRequest,
   deleteGroupRequest,
-} from "../../../test/helpers/organizationGroup";
-import { registerOrganization } from "../../../test/helpers/organizationPurge";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
-import { getDefaultOrganizationId } from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/organizations/organizationGroup";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
+import { getDefaultOrganizationId } from "../../../test/helpers/principals/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { runOrganizationPurgeMaintenance } from "./organizationPurge";

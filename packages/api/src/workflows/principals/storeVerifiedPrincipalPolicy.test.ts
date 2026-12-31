@@ -11,8 +11,8 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { and, eq } from "drizzle-orm";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/auth/userDeviceStateFixtures";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { storeVerifiedPrincipalPolicyInTransaction } from "./storeVerifiedPrincipalPolicy";
 

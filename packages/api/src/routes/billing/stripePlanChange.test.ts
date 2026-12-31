@@ -8,8 +8,8 @@ import {
 import {
   readPlanState,
   subscribedOrganization,
-} from "../../../test/helpers/stripePlanChangeFixtures";
-import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripePlanChangeFixtures";
+import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/billing/stripeWebhook";
 import { createRouteApp } from "../../routeApp";
 
 /**

@@ -17,12 +17,12 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { seedGenesisUserDeviceState } from "../../../../test/helpers/auth/userDeviceStateFixtures";
 import {
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../../../../test/helpers/principalState";
-import { replacePrincipalMemberEnvelopesInTestTransaction } from "../../../../test/helpers/principalStateTransactions";
-import { seedGenesisUserDeviceState } from "../../../../test/helpers/userDeviceStateFixtures";
+import { replacePrincipalMemberEnvelopesInTestTransaction } from "../../../../test/helpers/principals/principalStateTransactions";
 import {
   loadCurrentUserDeviceHeads,
   loadUserDeviceStatesByHash,

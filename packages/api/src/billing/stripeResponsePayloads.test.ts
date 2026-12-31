@@ -4,7 +4,7 @@ import {
   STRIPE_PAYLOAD_ENV as ENV,
   STRIPE_PAYLOAD_PRICE as PRICE,
   queuedStripeFetch as queuedFetch,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import { getStripeSyncOption, StripeApiError } from "./stripeApi";
 import { createCheckoutSession } from "./stripeCheckoutSession";
 import {

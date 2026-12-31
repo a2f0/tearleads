@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import type { TestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { shareRoot } from "../../../test/helpers/blobs/staleBundleHealKit";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import {
   expectMutationSuccess,
   postMutation,
-} from "../../../test/helpers/containerMutationRoutes";
+} from "../../../test/helpers/containers/containerMutationRoutes";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
@@ -17,7 +18,6 @@ import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
-import { shareRoot } from "../../../test/helpers/staleBundleHealKit";
 
 /** The owner and `recipientCount` grantees, registered in order, and a child. */
 async function rootWithChild(recipientCount: number) {

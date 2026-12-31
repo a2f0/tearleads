@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
-import {
   createStagedBindScenario,
   loadStoredBlobs,
   withModifiedStagedWriteHeader,
 } from "../../../test/helpers/blobs/bindTestFixtures";
+import {
+  bindForTest,
+  buildBind,
+  stageBlob,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
 
 test("a signed metadata mismatch rolls back the bind and permits a correct retry", async () => {
   const { blobId, owner, request } = await createStagedBindScenario();

@@ -10,7 +10,7 @@ import {
   wrapGroupMemberEnvelopes,
 } from "../../../test/helpers/accessWrite/principalStateFixtures";
 import { traceDocumentCreate } from "../../../test/helpers/documentCreateTouchFixture";
-import { replacePrincipalMemberEnvelopesInTestTransaction as replaceCurrentPrincipalMemberEnvelopes } from "../../../test/helpers/principalStateTransactions";
+import { replacePrincipalMemberEnvelopesInTestTransaction as replaceCurrentPrincipalMemberEnvelopes } from "../../../test/helpers/principals/principalStateTransactions";
 import { listCurrentPrincipalMemberEnvelopes } from "../read/principalMemberEnvelopes";
 
 async function setupAliceAndBobGroup() {

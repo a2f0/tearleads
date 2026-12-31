@@ -16,19 +16,19 @@ import {
   asVerifiedContainerManifest,
   filterRevokedContainerState,
   loadPrincipalPoliciesForContainerPaths,
-} from "./containerEventWire";
+} from "./containers/containerEventWire";
 import {
   createTestContainerKekKeyring,
   createTestContainerKekMaterial,
   createTestContainerKekPredecessorBridge,
   createTestFillerKeyringEntries,
-} from "./containerKekMaterial";
+} from "./containers/containerKekMaterial";
 import {
   createContainerKeyWrapForRecipientTarget,
   userRecipientKeysFromKekTargets,
   userRecipientKeysFromRecipientTargets,
-} from "./containerKeying";
-import { assembleContainerRotationRequest } from "./containerMutationWire";
+} from "./containers/containerKeying";
+import { assembleContainerRotationRequest } from "./containers/containerMutationWire";
 import {
   createSignedAccessEvent,
   verifyKekState,

@@ -9,12 +9,12 @@ import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
 import {
   blobRewrapFixture,
   expectBlobRewrapUnchanged,
   snapshotBlobRewrap,
-} from "../../../test/helpers/blobRewrapReadbackKit";
+} from "../../../test/helpers/blobs/blobRewrapReadbackKit";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { probeTransactions } from "../../../test/helpers/transactionProgress";

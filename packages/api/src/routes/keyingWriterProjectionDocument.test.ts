@@ -15,7 +15,7 @@ import invariant from "invariant";
 import {
   linkDocumentToChild,
   rootDocumentWithChild,
-} from "../../test/helpers/documentLinkMutation";
+} from "../../test/helpers/documents/documentLinkMutation";
 import { createChildContainer } from "../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,

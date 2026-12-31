@@ -9,8 +9,8 @@ import {
   insertInvoiceEvent,
   insertSeatEvent,
   insertWebhookEvent,
-} from "../../../test/helpers/organizationBillingHistory";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+} from "../../../test/helpers/organizations/organizationBillingHistory";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { routeApp } from "../../routeApp";
 
 async function registerCleanHistoryOrg() {

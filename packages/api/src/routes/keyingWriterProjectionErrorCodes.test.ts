@@ -3,9 +3,9 @@ import { db } from "@tearleads/api-shared/postgres";
 import { containerKeyEpochs } from "@tearleads/api-shared/schema";
 import { DOCUMENT_PROJECTION_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { getWriterProjection } from "../../test/helpers/blobs/staleBundleHealKit";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../test/helpers/registerUser";
-import { getWriterProjection } from "../../test/helpers/staleBundleHealKit";
 
 // The document writer-projection route deliberately remaps container-level
 // 404s and serves keying conflicts as 409s (a document-route 404 triggers a

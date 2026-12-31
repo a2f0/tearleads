@@ -6,7 +6,7 @@ import {
   DOCUMENT_SYNC_ERROR_CODES,
   isDocumentSyncResponse,
 } from "@tearleads/validators/response";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import { stageAndBindDocumentBlob } from "../../../test/helpers/documents/blobRewrapFixtures";
 import { buildDocumentPullSyncRequest } from "../../../test/helpers/documents/pullQueryFixtures";
 import {

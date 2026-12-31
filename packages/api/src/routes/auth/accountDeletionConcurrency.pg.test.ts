@@ -28,15 +28,15 @@ import {
   readUserDeletedAt,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,
 } from "../../../test/helpers/postgresConcurrency";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
 import {
   lockSigningKeyClaims,

@@ -7,8 +7,8 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { sql } from "drizzle-orm";
 import invariant from "invariant";
-import { getDefaultOrganizationId } from "../../../../test/helpers/organizationMembership";
-import { loadOrganizationReadModelSnapshot } from "../../../../test/helpers/organizationReadModel";
+import { getDefaultOrganizationId } from "../../../../test/helpers/organizations/organizationMembership";
+import { loadOrganizationReadModelSnapshot } from "../../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
 import { appendOrganizationReadModelChangeInTransaction } from "./readModelChanges";
 import {

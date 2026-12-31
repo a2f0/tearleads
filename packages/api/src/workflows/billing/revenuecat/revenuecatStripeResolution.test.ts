@@ -3,7 +3,7 @@ import { db } from "@tearleads/api-shared/postgres";
 import { organizationBillingStripeSeats } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { eq } from "drizzle-orm";
-import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../../test/helpers/stripeWebhook";
+import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../../test/helpers/billing/stripeWebhook";
 import {
   lockedDurableStripeSeatCount,
   resolveImmutableStripeStoreOrganizationId,

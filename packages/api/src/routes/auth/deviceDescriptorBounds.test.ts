@@ -11,13 +11,13 @@ import {
 } from "@tearleads/validators/util";
 import { commitUserDeviceState } from "../../../test/helpers/api";
 import {
+  buildPairingRequest,
+  createPairingRequest,
+} from "../../../test/helpers/auth/devicePairing";
+import {
   authorUserDeviceTransition,
   loadVerifiedUserDeviceChain,
 } from "../../../test/helpers/auth/deviceStateFixtures";
-import {
-  buildPairingRequest,
-  createPairingRequest,
-} from "../../../test/helpers/devicePairing";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 /** The most bytes a sealed descriptor holds: its IV, plaintext, and tag. */

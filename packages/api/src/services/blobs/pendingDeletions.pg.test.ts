@@ -2,7 +2,7 @@ import { expect, setSystemTime, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { blobAuditObjects, blobs } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
+import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { listRootPendingBlobDeletions } from "./pendingDeletions";
 

@@ -13,18 +13,18 @@ import { eq } from "drizzle-orm";
 import {
   documentWithRoot,
   stagedBind,
-} from "../../../test/helpers/attachmentDocumentVersionKit";
-import {
-  bindForTest,
-  buildDetach,
-  detachForTest,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindAttachmentForSession,
   createStagedBindWithSync,
   loadDocumentBindingsAndUpdates,
 } from "../../../test/helpers/blobs/bindTestFixtures";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import {
+  bindForTest,
+  buildDetach,
+  detachForTest,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { planAttachmentDocumentHeadLockRuns } from "../../workflows/blobs/mutations/authorizationLocks";
 import { lockSyncDocumentWriteFrontier } from "../../workflows/documents/mutations/syncWriteFrontier";
 import { BlobMutationError } from "./blobMutations";

@@ -1,4 +1,10 @@
 import { expect, test } from "bun:test";
+import {
+  buildHealedContentKeyBundle,
+  getWriterProjection,
+  postDocumentSync,
+  shareAndRevokeRoot,
+} from "../../test/helpers/blobs/staleBundleHealKit";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import {
   buildHealedDocumentSyncRequest,
@@ -7,12 +13,6 @@ import {
   postReadOnlyDocumentSync,
 } from "../../test/helpers/routes/writerProjectionFixtures";
 import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
-import {
-  buildHealedContentKeyBundle,
-  getWriterProjection,
-  postDocumentSync,
-  shareAndRevokeRoot,
-} from "../../test/helpers/staleBundleHealKit";
 
 // Reproduces the sync deadlock seen when a share/revoke on a container (e.g.
 // the Explorer sharing tab on root) rotates the container key epoch while a

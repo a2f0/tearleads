@@ -13,8 +13,7 @@ import { registerBillingOrg } from "../../../test/helpers/billing/billingRouteFi
 import {
   expectWebhookEventUnclaimed,
   registerLocalPersonalOrg,
-} from "../../../test/helpers/billingWorkflowFixtures";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
+} from "../../../test/helpers/billing/billingWorkflowFixtures";
 import {
   addSyntheticMember,
   postRevenueCatWebhook as postWebhook,
@@ -22,7 +21,8 @@ import {
   THIRTY_DAYS_MS,
   REVENUECAT_WEBHOOK_SECRET as WEBHOOK_SECRET,
   revenuecatWebhookBody as webhookBody,
-} from "../../../test/helpers/revenuecatWebhook";
+} from "../../../test/helpers/billing/revenuecatWebhook";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
 import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecat/revenuecatWebhook";
 
 const AUTH_ENV_KEY = "REVENUECAT_WEBHOOK_AUTH_HEADER";

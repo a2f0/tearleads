@@ -4,8 +4,13 @@ import {
   type DocumentDekLogResponse,
   isDocumentDekLogResponse,
 } from "@tearleads/validators/response";
+import {
+  buildHealedContentKeyBundle,
+  postDocumentSync,
+  shareAndRevokeRoot,
+} from "../../test/helpers/blobs/staleBundleHealKit";
 import { contentKeyEnvelopeFixture } from "../../test/helpers/contentKeyEnvelope";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../test/helpers/documentEnvelopeFixture";
+import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../test/helpers/documents/documentEnvelopeFixture";
 import { registeredRootDocument } from "../../test/helpers/keyingWriterProjectionKit";
 import {
   buildHealedDocumentSyncRequest,
@@ -14,11 +19,6 @@ import {
   postReadOnlyDocumentSync,
 } from "../../test/helpers/routes/writerProjectionFixtures";
 import { expectServedDocumentProjection } from "../../test/helpers/servedWriterProjection";
-import {
-  buildHealedContentKeyBundle,
-  postDocumentSync,
-  shareAndRevokeRoot,
-} from "../../test/helpers/staleBundleHealKit";
 import { routeApp } from "../routeApp";
 
 /** A losing concurrent healer's commitment differs from the winning epoch's. */

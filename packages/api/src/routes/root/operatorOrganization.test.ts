@@ -8,18 +8,18 @@ import {
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { ORGANIZATION_TWO_FACTOR_ERROR_CODES } from "@tearleads/validators/response";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { authenticate } from "../../../test/helpers/authenticate";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { joinOrg } from "../../../test/helpers/organizationMembership";
-import {
-  registerAndAuthenticate,
-  registerAndAuthenticateWithOrganization,
-} from "../../../test/helpers/registerUser";
 import {
   grantTestRootAccess,
   revokeTestRootAccess,
   testOperatorOrganization,
-} from "../../../test/helpers/rootOperator";
+} from "../../../test/helpers/auth/rootOperator";
+import { authenticate } from "../../../test/helpers/authenticate";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { joinOrg } from "../../../test/helpers/organizations/organizationMembership";
+import {
+  registerAndAuthenticate,
+  registerAndAuthenticateWithOrganization,
+} from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 import {
   claimOrganizationForPurge,

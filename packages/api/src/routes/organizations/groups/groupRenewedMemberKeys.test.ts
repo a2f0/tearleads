@@ -2,20 +2,20 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { generateUserDeviceKeys } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
-import { joinOrg } from "../../../../test/helpers/organizationMembership";
-import { registeredProjection } from "../../../../test/helpers/policyProjection";
+import { commitDeviceChange } from "../../../../test/helpers/auth/userDeviceChain";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
+import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
+import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { registeredProjection } from "../../../../test/helpers/principals/policyProjection";
 import {
   buildOrganizationGroupDeletionRequest,
   buildOrganizationGroupPolicyCommitRequest,
   getDefaultOrganizationId,
   loadVerifiedPrincipalPolicy,
-} from "../../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
-import { requestAfterPrincipalPreparation } from "../../../../test/helpers/principalPreparationRequest";
-import { signGroupSuccessor } from "../../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../../test/helpers/principals/principalPolicy";
+import { requestAfterPrincipalPreparation } from "../../../../test/helpers/principals/principalPreparationRequest";
+import { signGroupSuccessor } from "../../../../test/helpers/principals/rotatedReadGroupGrant";
 import { rootSignIn } from "../../../../test/helpers/signIn";
-import { commitDeviceChange } from "../../../../test/helpers/userDeviceChain";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 
 /** Replaces the user's device, which gives them a new key. */

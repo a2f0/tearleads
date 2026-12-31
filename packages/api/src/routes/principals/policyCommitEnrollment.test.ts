@@ -7,8 +7,8 @@ import {
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
-import { createAtomicEnrollmentFixture } from "../../../test/helpers/atomicGroupEnrollment";
-import { runGetCurrentPrincipalPolicyWorkflow } from "../../../test/helpers/principalPolicy";
+import { createAtomicEnrollmentFixture } from "../../../test/helpers/organizations/atomicGroupEnrollment";
+import { runGetCurrentPrincipalPolicyWorkflow } from "../../../test/helpers/principals/principalPolicy";
 import { createRouteApp } from "../../routeApp";
 
 async function roster(

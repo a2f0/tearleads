@@ -16,12 +16,12 @@ import {
   seedDetachedBlobForDocument,
   setupSharedPendingDeletionOrgFixture,
 } from "../../../test/helpers/blobs/accessiblePendingDeletionFixtures";
-import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
 import {
   revokePureApiContainer,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
+import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
+import { removeMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { routeApp } from "../../routeApp";
 import { deleteOrganizationRemoteRows } from "../../workflows/billing/purge/organizationPurgeRows";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";

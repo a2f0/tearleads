@@ -6,12 +6,12 @@ import {
   bindForTest,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
+import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../../test/helpers/documents/concurrencyFixtures";
 import {
   buildDocumentLinkRequest,
   rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
-import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../../test/helpers/documents/concurrencyFixtures";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import {
   postDocumentRoute,
   readStoredAccessManifestHeadHash,

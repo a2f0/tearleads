@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessManifests } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import { getAuthedRoute } from "../../../../test/helpers/documents/routeFixtures";
 import { registeredRootDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../../../test/helpers/registerUser";

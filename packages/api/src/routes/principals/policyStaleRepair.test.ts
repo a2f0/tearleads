@@ -8,13 +8,13 @@ import {
   bootstrapRoot,
   buildRootGrantRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
-import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principalPolicy";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   loadOrganizationGroups,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
+import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
 import { routeApp } from "../../routeApp";
 
 // A stale-policy 409 returns the current heads so the client can repair its

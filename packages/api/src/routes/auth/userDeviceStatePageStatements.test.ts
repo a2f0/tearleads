@@ -12,8 +12,8 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import { commitUserDeviceState } from "../../../test/helpers/api";
+import { registeredDeviceChain } from "../../../test/helpers/auth/userDeviceChain";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 import { loadUserDeviceChainPage } from "../../workflows/auth/userDevices/store";
 
 async function statementsOf<T>(work: () => Promise<T>) {

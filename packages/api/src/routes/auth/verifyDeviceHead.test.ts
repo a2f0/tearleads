@@ -12,13 +12,13 @@ import {
   commitUserDeviceState,
   fetchUserDeviceChain,
 } from "../../../test/helpers/api";
-import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   authenticatorCode,
   enableTwoFactorForTest,
   verifyWithSecondFactor,
-} from "../../../test/helpers/twoFactor";
-import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
+} from "../../../test/helpers/auth/twoFactor";
+import { registeredDeviceChain } from "../../../test/helpers/auth/userDeviceChain";
+import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 
 async function signedInUser(): Promise<TestUser> {
   const user = createTestUser();

@@ -5,7 +5,7 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { createOwnedTree } from "../../../../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../../../../test/helpers/containers/ownedContainerTree";
 import {
   createContainerWriterProjectionContext,
   resolveContainerAccessProjection,

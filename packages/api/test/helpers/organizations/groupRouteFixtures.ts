@@ -9,9 +9,9 @@ import { isCreateOrganizationGroupResponse } from "@tearleads/validators/respons
 import { and, eq } from "drizzle-orm";
 import { getCurrentPrincipalState } from "../../../src/access/read/principalStateStore";
 import { routeApp } from "../../../src/routeApp";
-import { createGroupRequest } from "../organizationGroup";
-import { registeredProjection } from "../policyProjection";
-import { requestAfterPrincipalPreparation } from "../principalPreparationRequest";
+import { registeredProjection } from "../principals/policyProjection";
+import { requestAfterPrincipalPreparation } from "../principals/principalPreparationRequest";
+import { createGroupRequest } from "./organizationGroup";
 
 type RequestClient = Pick<typeof routeApp, "request">;
 

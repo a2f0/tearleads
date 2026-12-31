@@ -38,13 +38,13 @@ import {
 } from "../../src/workflows/transparency/sequencerWitness.testFixtures";
 import { createRegistrationRequestBody } from "./api";
 import { authenticate } from "./authenticate";
-import { withGroupMembershipContainerMutations } from "./organizationMembershipGrants";
-import { loadVerifiedPrincipalPolicy } from "./principalPolicy";
+import { withGroupMembershipContainerMutations } from "./organizations/organizationMembershipGrants";
 import { signPrincipalStateBundle } from "./principalState";
 import {
   type loadDefaultOrganization,
   signDirectoryPolicySuccessor,
 } from "./principals/compoundPolicyFixtures";
+import { loadVerifiedPrincipalPolicy } from "./principals/principalPolicy";
 
 export function transparencyAuthHeaders(
   token: string,

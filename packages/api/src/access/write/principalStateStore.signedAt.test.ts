@@ -11,7 +11,7 @@ import {
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../../../test/helpers/principalState";
-import { createPrincipalStateSigner } from "../../../test/helpers/principalStateStoreFixtures";
+import { createPrincipalStateSigner } from "../../../test/helpers/principals/principalStateStoreFixtures";
 
 async function createSignedState(signedAt: string) {
   const signing = generateSigningSeedAndKeyPair();

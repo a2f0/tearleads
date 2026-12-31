@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   buildBindRequest,
   stageEncryptedBlob,
-} from "../../../test/helpers/blobMutationFixtures";
+} from "../../../test/helpers/blobs/blobMutationFixtures";
 import {
   bindMutationForTest,
   createMutationOwnerDocumentFixture,

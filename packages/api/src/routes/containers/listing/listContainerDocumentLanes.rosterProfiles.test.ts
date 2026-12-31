@@ -15,9 +15,9 @@ import { authenticate } from "../../../../test/helpers/authenticate";
 import {
   listContainerDocumentPage,
   requestContainerDocumentLanes,
-} from "../../../../test/helpers/containerDocumentLaneQuery";
+} from "../../../../test/helpers/containers/containerDocumentLaneQuery";
 import { createCurrentDocumentProjection } from "../../../../test/helpers/currentProtocolProjection";
-import { addMemberGroupUser } from "../../../../test/helpers/organizationMember";
+import { addMemberGroupUser } from "../../../../test/helpers/organizations/organizationMember";
 import { registerUser } from "../../../../test/helpers/registerUser";
 
 test("POST /containers/documents/query serves bound roster profile documents to every organization member on the independent Roster Profiles root and rejects outsiders", async () => {

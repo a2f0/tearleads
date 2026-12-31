@@ -13,13 +13,13 @@ import {
   PrincipalPolicyBundleResponseSchema,
 } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
-import { seedLongPrincipalHistory } from "../../../test/helpers/longPrincipalHistory";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
+import { seedLongPrincipalHistory } from "../../../test/helpers/principals/longPrincipalHistory";
+import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principals/principalSnapshotVerificationCache";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
 

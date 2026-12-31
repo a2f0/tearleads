@@ -6,12 +6,12 @@ import {
 } from "@tearleads/api-shared/schema";
 import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { prepareRotation } from "../../../test/helpers/policyRotationFixture";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { prepareRotation } from "../../../test/helpers/principals/policyRotationFixture";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/principals/principalPolicy";
 
 test("compound replay matches the original container acknowledgements by their request commitment", async () => {
   const prepared = await prepareRotation();

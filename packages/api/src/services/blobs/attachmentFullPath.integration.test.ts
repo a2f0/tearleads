@@ -7,7 +7,7 @@ import {
   buildDetach,
   detachForTest,
   stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/blobAttachmentKit";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,

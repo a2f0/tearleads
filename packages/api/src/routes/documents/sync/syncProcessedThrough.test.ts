@@ -10,7 +10,8 @@ import type { DocumentSyncRequest } from "@tearleads/validators/request";
 import type { DocumentSyncResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import type { CreatedDocumentFixture } from "../../../../test/helpers/documentAcknowledgementFixture";
+import { postDocumentSync } from "../../../../test/helpers/blobs/staleBundleHealKit";
+import type { CreatedDocumentFixture } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   createSignedDocumentSyncRequest,
   type DeclaredSpan,
@@ -21,7 +22,6 @@ import {
   type StoredRootFixture,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { registerUser } from "../../../../test/helpers/registerUser";
-import { postDocumentSync } from "../../../../test/helpers/staleBundleHealKit";
 
 interface Fixture {
   readonly created: CreatedDocumentFixture;

@@ -8,8 +8,8 @@ import {
   blobAttachmentTestRuntime,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
-import { completeStageAsBind } from "../../../../test/helpers/blobStageParts";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
+import { completeStageAsBind } from "../../../../test/helpers/blobs/blobStageParts";
 import {
   expectSingleBlobAndBindingDocument,
   registerAndAuthenticateUsers,

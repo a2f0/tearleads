@@ -3,14 +3,14 @@ import { db } from "@tearleads/api-shared/postgres";
 import { principalPolicyCommits } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
-import { addUserToAdminGroup } from "../../../../test/helpers/organizationAdmin";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
-import { requestPreparedPrincipalPolicy } from "../../../../test/helpers/principalHistoryRequest";
+import { addUserToAdminGroup } from "../../../../test/helpers/organizations/organizationAdmin";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
+import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../../test/helpers/principals/principalHistoryRequest";
 import {
   buildOrganizationGroupDeletionRequest,
   getDefaultOrganizationId,
-} from "../../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+} from "../../../../test/helpers/principals/principalPolicy";
 
 test("a creation receipt belongs to its author and is removed with its group", async () => {
   const actor = createTestUser();

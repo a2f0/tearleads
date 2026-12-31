@@ -25,15 +25,15 @@ import {
 import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
-import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/auth/userDeviceStateFixtures";
 import {
   createProjectionWithAdminSigner,
   signPrincipalStateBundle,
   storePrincipalState,
 } from "../../../test/helpers/principalState";
-import { replacePrincipalMemberEnvelopesInTestTransaction } from "../../../test/helpers/principalStateTransactions";
+import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principals/principalMemberEnvelopes";
+import { replacePrincipalMemberEnvelopesInTestTransaction } from "../../../test/helpers/principals/principalStateTransactions";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
 import type { StoredPrincipalState } from "../../access/read/principalStateStore";
 import { storeVerifiedAccessManifest } from "../../access/write/accessManifestStore";
 import { listContainers } from "./listContainers";

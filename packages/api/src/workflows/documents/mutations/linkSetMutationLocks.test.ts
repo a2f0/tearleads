@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import type { DocumentLinkSetMutationRequest } from "@tearleads/validators/request";
-import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../../test/helpers/documentEnvelopeFixture";
+import { CONTENT_KEY_COMMITMENT_FIXTURE } from "../../../../test/helpers/documents/documentEnvelopeFixture";
 import {
   createDocumentLinkSetMutationLockPlan,
   executeDocumentLinkSetMutationLockPlan,

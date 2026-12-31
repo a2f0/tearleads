@@ -5,14 +5,14 @@ import { encryptGroupMetadata, type GroupMetadataKey } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { postJson } from "../../../../test/helpers/containerMutationRoutes";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
-import { loadOrganizationGroupMetadataKey } from "../../../../test/helpers/organizationMetadataContainer";
+import { postJson } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
+import { loadOrganizationGroupMetadataKey } from "../../../../test/helpers/organizations/organizationMetadataContainer";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
   submitOrganizationGroupPolicyCommit,
-} from "../../../../test/helpers/principalPolicy";
+} from "../../../../test/helpers/principals/principalPolicy";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 

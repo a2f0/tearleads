@@ -11,15 +11,15 @@ import {
   isDocumentSyncResponse,
 } from "@tearleads/validators/response";
 import { getCurrentContainerKeyEpoch } from "../../../src/access/read/containerKekStore";
-import { postJson } from "../containerMutationRoutes";
-import type { BuiltContainerRekeyMutation } from "../containerRekey";
-import type { CreatedDocumentFixture } from "../documentAcknowledgementFixture";
+import { postDocumentSync } from "../blobs/staleBundleHealKit";
+import { postJson } from "../containers/containerMutationRoutes";
+import type { BuiltContainerRekeyMutation } from "../containers/containerRekey";
+import type { CreatedDocumentFixture } from "../documents/documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "../documentUpdateRequests";
 import {
   createDocumentRequest,
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
-import { postDocumentSync } from "../staleBundleHealKit";
 
 export function postCreateDocument(
   owner: Pick<TestUser, "token">,

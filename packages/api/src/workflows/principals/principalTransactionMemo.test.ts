@@ -14,13 +14,13 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
+import { seedGenesisUserDeviceState } from "../../../test/helpers/auth/userDeviceStateFixtures";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
-import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principalMemberEnvelopes";
+import { createPrincipalMemberEnvelopes } from "../../../test/helpers/principals/principalMemberEnvelopes";
 import {
   createPrincipalStateSigner,
   signPrincipalState,
-} from "../../../test/helpers/principalStateStoreFixtures";
-import { seedGenesisUserDeviceState } from "../../../test/helpers/userDeviceStateFixtures";
+} from "../../../test/helpers/principals/principalStateStoreFixtures";
 import {
   getCurrentPrincipalState,
   getCurrentPrincipalStatesFor,

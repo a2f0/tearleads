@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { DocumentPurgeProofResponseSchema } from "@tearleads/validators/response";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import { routeApp } from "../../routeApp";
 import {
   issueProjectionPolicyHistoryGrant,

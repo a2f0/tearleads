@@ -7,9 +7,9 @@ import {
 } from "@tearleads/api-shared/schema";
 import { isContainerDeleteResponse } from "@tearleads/validators/response";
 import { eq, inArray } from "drizzle-orm";
-import { deleteContainerAs } from "../../../../test/helpers/containerDelete";
-import { userRecipientKey } from "../../../../test/helpers/containerGrantMutation";
-import { asVerifiedContainerManifest } from "../../../../test/helpers/containerMutationRotations";
+import { deleteContainerAs } from "../../../../test/helpers/containers/containerDelete";
+import { userRecipientKey } from "../../../../test/helpers/containers/containerGrantMutation";
+import { asVerifiedContainerManifest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   accessManifestFromResponse,
   arrangeRootChild,
@@ -18,7 +18,7 @@ import {
   shareWithUser,
   TEST_CONTACTS_SYSTEM_SLOT,
   test,
-} from "../../../../test/helpers/containerMutationRoutes";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
 import {
   arrangeOwnerRoot,
   createCompositeContainer,
@@ -32,14 +32,14 @@ import { createChildUnder } from "../../../../test/helpers/containers/mutationFi
 import {
   currentDocumentLinkRows,
   seedCurrentDocumentLink,
-} from "../../../../test/helpers/currentDocumentLinks";
-import { expectDocumentAccessHistoryAbsent } from "../../../../test/helpers/documentAccessHistory";
-import { shareWithNewGroup } from "../../../../test/helpers/groupPolicyContainerCommits";
-import * as grants from "../../../../test/helpers/organizationGrantChanges";
+} from "../../../../test/helpers/documents/currentDocumentLinks";
+import { expectDocumentAccessHistoryAbsent } from "../../../../test/helpers/documents/documentAccessHistory";
+import * as grants from "../../../../test/helpers/organizations/organizationGrantChanges";
 import {
   addOrganizationMember,
   getDefaultOrganizationId,
-} from "../../../../test/helpers/organizationMembership";
+} from "../../../../test/helpers/organizations/organizationMembership";
+import { shareWithNewGroup } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import { registeredUser } from "../../../../test/helpers/registerUser";
 
 test("POST /containers/:containerId/delete reserves the retired metadata ID", async () => {

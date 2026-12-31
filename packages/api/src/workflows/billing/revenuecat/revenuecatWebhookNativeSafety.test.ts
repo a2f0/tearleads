@@ -7,7 +7,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { setTestOrganizationBillingLocal } from "../../../../test/helpers/organizationBilling";
+import { setTestOrganizationBillingLocal } from "../../../../test/helpers/organizations/organizationBilling";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { UNCONFIGURED_SYNC_BILLING_TIER_REASON } from "../../../billing/revenuecatWebhook";
 import { runNativePurchaseEligibilityWorkflow } from "../nativePurchaseEligibility";
