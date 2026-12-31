@@ -1,6 +1,6 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import type { OrganizationReadModelDeltaResponse } from "@tearleads/validators/response";
-import { withPreparedPrincipalHistoryOnly } from "../principals/principalHistoryExecution";
+import { withPreparedPrincipalHistoryOnly } from "../principals/history/principalHistoryExecution";
 import {
   OrganizationManagerError,
   OrganizationReadModelCursorError,

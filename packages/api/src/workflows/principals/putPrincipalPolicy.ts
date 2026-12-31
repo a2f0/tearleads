@@ -8,11 +8,11 @@ import {
 import { reconcileOrganizationBillingSeats } from "../billing/organizationSeats";
 import { pruneRegainedAccessTombstones } from "../regainedAccessTombstones";
 import { recordOperatorAdminsChanges } from "../root/operatorOrganization";
-import { listPrincipalPolicyAccessGainNotificationUserIds } from "./accessGainNotifications";
+import { listPrincipalPolicyAccessGainNotificationUserIds } from "./access/accessGainNotifications";
 import {
   candidateContainerIdsForPrincipalState,
   persistPrincipalPolicyAccessLossTombstones,
-} from "./accessLossTombstones";
+} from "./access/accessLossTombstones";
 import { assertGroupPolicyNamePreserved } from "./groupPolicyName";
 import {
   lockGroupPolicyRematerializationInTransaction,

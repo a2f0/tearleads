@@ -24,7 +24,7 @@ import {
 } from "../../../utils/databaseErrors";
 import { ContainerMutationError } from "../../containers/mutations";
 import { ContainerWriterProjectionError } from "../../containers/writerProjection/types";
-import { PrincipalPolicyProjectionError } from "../../principals/principalPolicyProjection";
+import { PrincipalPolicyProjectionError } from "../../principals/reads/principalPolicyProjection";
 import { StoredDocumentManifestError } from "../storedDocumentManifestVerification";
 
 type DocumentMutationStatus = 400 | 403 | 404 | 409 | 503;

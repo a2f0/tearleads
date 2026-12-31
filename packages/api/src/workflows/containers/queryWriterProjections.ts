@@ -24,13 +24,13 @@ import {
   prefetchDocumentKekTargets,
   prefetchDocumentProjectionHeads,
 } from "../documents/writerProjectionPrefetch";
+import { runPrincipalHistoryTransaction } from "../principals/history/principalHistoryTransaction";
 import {
   type BatchOrgEvidenceAcc,
   loadBatchOrgPolicyEvidence,
   recordBatchOrgBundles,
   recordBatchOrgDeletion,
-} from "../principals/batchOrgPolicyEvidence";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
+} from "../principals/projection/batchOrgPolicyEvidence";
 import { loadContainerDeletionProof } from "./containerDeletionProof";
 import {
   buildContainerKeyingPathFromAccess,

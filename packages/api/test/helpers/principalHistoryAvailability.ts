@@ -15,7 +15,7 @@ import { commitOrganizationGroupPolicyOperation } from "@tearleads/validators/op
 import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
 import { and, count, desc, eq } from "drizzle-orm";
 import { parseOrganizationAuthorityDescriptor } from "../../src/workflows/organizations/organizationAuthorityDescriptor";
-import { clearProjectionDirectoryBindingsCache } from "../../src/workflows/principals/projectionDirectoryBindings";
+import { clearProjectionDirectoryBindingsCache } from "../../src/workflows/principals/projection/projectionDirectoryBindings";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,

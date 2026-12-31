@@ -10,7 +10,7 @@ import {
   principalStateReferenceKey,
 } from "../../access/read/principalStateStore";
 import { canonicalJsonEquals } from "../../utils/canonicalJson";
-import { principalHistoryHead } from "./principalHistoryRecords";
+import { principalHistoryHead } from "./history/principalHistoryRecords";
 import { toPrincipalPolicyMutationResponse } from "./principalPolicyAcknowledgement";
 import { PrincipalPolicyError } from "./shared";
 

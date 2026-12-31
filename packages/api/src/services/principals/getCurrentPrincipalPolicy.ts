@@ -1,7 +1,7 @@
 import type { PrincipalPolicyPageQuery } from "@tearleads/validators/operation";
 import type { KnownTransparencyCheckpoints } from "@tearleads/validators/request";
 import type { PrincipalPolicyReadResponse } from "@tearleads/validators/response";
-import { runReadCurrentPrincipalPolicyWorkflow } from "../../workflows/principals/readCurrentPrincipalPolicy";
+import { runReadCurrentPrincipalPolicyWorkflow } from "../../workflows/principals/reads/readCurrentPrincipalPolicy";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolvePrincipalPolicyTransparencyProof } from "../transparency/proofAttachment";
 

@@ -16,10 +16,10 @@ import {
   getPrincipalStatesForReferences,
   principalStateReferenceKey,
 } from "../../access/read/principalStateStore";
-import { principalHistoryHead } from "../principals/principalHistoryRecords";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
-import { loadPrincipalPolicySelections } from "../principals/principalPolicySelections";
-import { issueProjectionPolicyHistoryGrant } from "../principals/projectionPolicyHistoryGrant";
+import { principalHistoryHead } from "../principals/history/principalHistoryRecords";
+import { runPrincipalHistoryTransaction } from "../principals/history/principalHistoryTransaction";
+import { issueProjectionPolicyHistoryGrant } from "../principals/projection/projectionPolicyHistoryGrant";
+import { loadPrincipalPolicySelections } from "../principals/reads/principalPolicySelections";
 import {
   PrincipalPolicyError,
   toPrincipalStatePayloadResponse,

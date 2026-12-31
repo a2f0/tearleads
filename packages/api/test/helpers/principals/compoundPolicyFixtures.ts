@@ -11,8 +11,8 @@ import {
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../../src/access/write/principalMemberEnvelopes";
 import { routeApp } from "../../../src/routeApp";
 import type { loadAuthoritativeOrganizationGroupHeads } from "../../../src/workflows/organizations/organizationGroupDirectoryValidation";
-import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/getCurrentPrincipalPolicy";
-import { schedulePrincipalHistoryPreparation } from "../../../src/workflows/principals/principalHistoryScheduler";
+import { schedulePrincipalHistoryPreparation } from "../../../src/workflows/principals/history/principalHistoryScheduler";
+import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
 import { createPrincipalMemberEnvelopes } from "../principalMemberEnvelopes";
 import { getDefaultOrganizationId } from "../principalPolicy";
 import { loadOrganizationGroups } from "../principalPolicyFixture";

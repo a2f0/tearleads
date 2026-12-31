@@ -12,7 +12,7 @@ import { routeApp } from "../../routeApp";
 import {
   issueProjectionPolicyHistoryGrant,
   readProjectionPolicyHistoryGrant,
-} from "../../workflows/principals/projectionPolicyHistoryGrant";
+} from "../../workflows/principals/projection/projectionPolicyHistoryGrant";
 
 test("terminal history grants bind the purge, organization and original reader", async () => {
   const owner = createTestUser();

@@ -15,7 +15,7 @@ import {
 import type { TestUser } from "@tearleads/test-utils";
 import type { PrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../src/access/write/principalMemberEnvelopes";
-import { storeVerifiedPrincipalDirectoryBindings } from "../../src/workflows/principals/storeVerifiedPrincipalDirectoryBindings";
+import { storeVerifiedPrincipalDirectoryBindings } from "../../src/workflows/principals/projection/storeVerifiedPrincipalDirectoryBindings";
 import { signPrincipalStateBundle } from "./principalState";
 
 function signBatch(
