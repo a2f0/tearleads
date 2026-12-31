@@ -259,36 +259,34 @@ pub(crate) fn refresh_stale_seed_state<H: HttpPort + ?Sized, K: ClockPort + ?Siz
     if !progressed {
         return Ok(false);
     }
-    if recovery.refresh_containers {
-        let crypto = PureRustBulkCrypto;
-        account.containers = list_all_containers(store.db_mut())?
-            .into_iter()
-            .filter(|c| c.organization_id == org_id)
-            .collect();
-        account.container_projections.clear();
-        let mut refresh_ids: Vec<String> = account
-            .containers
-            .iter()
-            .filter(|c| c.id == account.root_id || c.system_slot.is_some())
-            .map(|c| c.id.clone())
-            .collect();
-        if !refresh_ids.iter().any(|id| id == &account.root_id) {
-            refresh_ids.push(account.root_id.clone());
-        }
-        for cid in refresh_ids {
-            let verified = account.sync.executor.verify_and_unwrap_container(
-                store.db_mut(),
-                client,
-                &crypto,
-                &mut account.sync.held_citations,
-                &cid,
-                true,
-                now_iso,
-            )?;
-            let _ = account
-                .container_projections
-                .insert(cid, verified.projection);
-        }
+    let crypto = PureRustBulkCrypto;
+    account.containers = list_all_containers(store.db_mut())?
+        .into_iter()
+        .filter(|c| c.organization_id == org_id)
+        .collect();
+    account.container_projections.clear();
+    let mut refresh_ids: Vec<String> = account
+        .containers
+        .iter()
+        .filter(|c| c.id == account.root_id || c.system_slot.is_some())
+        .map(|c| c.id.clone())
+        .collect();
+    if !refresh_ids.iter().any(|id| id == &account.root_id) {
+        refresh_ids.push(account.root_id.clone());
+    }
+    for cid in refresh_ids {
+        let verified = account.sync.executor.verify_and_unwrap_container(
+            store.db_mut(),
+            client,
+            &crypto,
+            &mut account.sync.held_citations,
+            &cid,
+            true,
+            now_iso,
+        )?;
+        let _ = account
+            .container_projections
+            .insert(cid, verified.projection);
     }
     Ok(true)
 }

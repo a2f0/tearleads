@@ -5,6 +5,8 @@
 mod refresh;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod tests_pinning;
 
 use std::collections::BTreeSet;
 
@@ -14,11 +16,12 @@ use tearleads_engine::seed::SeedError;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::mutations::{
     CODE_CARRIED_REKEY_STAGE_STALE, CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED,
-    CODE_CONTAINER_MUTATION_STATE_STALE, is_missing_projection_signer,
+    CODE_CONTAINER_MUTATION_STATE_STALE, missing_projection_signer,
 };
 use tearleads_engine::sync::recipient_checkpoints::Recipient;
 
 use crate::error::CliError;
+use crate::online_sync_keys::untrusted_signer_user_id;
 
 #[cfg(test)]
 pub(crate) use self::refresh::refresh_own_user_chain;
@@ -59,8 +62,6 @@ pub(crate) struct SeedStaleRecovery {
     pub(crate) refresh_own_chain: bool,
     /// Whether organization and group principal policies must be resynced.
     pub(crate) refresh_policies: bool,
-    /// Whether cached container projections must be refreshed/evicted.
-    pub(crate) refresh_containers: bool,
     /// Short human-readable description for `--trace` output.
     pub(crate) reason: String,
 }
@@ -90,27 +91,6 @@ fn extract_body_user_ids(body: Option<&Value>) -> Vec<String> {
     out
 }
 
-fn extract_missing_signer_user_id(err: &SyncError) -> Option<String> {
-    let SyncError::Crypto(message) = err else {
-        return None;
-    };
-    if let Some(rest) = message.strip_prefix("missing trusted ML-DSA-87 public key for signer ") {
-        return rest
-            .split('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-    }
-    if let Some(rest) = message.strip_prefix("untrusted or unknown signer key for user ") {
-        return rest
-            .split(" device ")
-            .next()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-    }
-    None
-}
-
 impl SeedStaleRecovery {
     fn containers(reason: String) -> Self {
         Self {
@@ -118,7 +98,6 @@ impl SeedStaleRecovery {
             user_gate: UserRefreshGate::Any,
             refresh_own_chain: false,
             refresh_policies: false,
-            refresh_containers: true,
             reason,
         }
     }
@@ -171,18 +150,15 @@ pub(crate) fn classify_seed_stale_error(err: &CliError) -> Option<SeedStaleRecov
         SyncError::HttpStatus(http) if http.status == 409 => {
             classify_409_stale_error(http.code.as_deref(), http.body.as_ref())
         }
-        other
-            if is_missing_projection_signer(other)
-                || extract_missing_signer_user_id(other).is_some() =>
-        {
-            let uid = extract_missing_signer_user_id(other)?;
-            Some(SeedStaleRecovery::user(
-                uid.clone(),
-                UserRefreshGate::KnownUserMustAdvance,
-                format!("newly enrolled device signer for user {uid}"),
-            ))
-        }
-        _ => None,
+        other => missing_projection_signer(other)
+            .or_else(|| untrusted_signer_user_id(other))
+            .map(|uid| {
+                SeedStaleRecovery::user(
+                    uid.to_owned(),
+                    UserRefreshGate::KnownUserMustAdvance,
+                    format!("newly enrolled device signer for user {uid}"),
+                )
+            }),
     }
 }
 
@@ -229,25 +205,38 @@ fn classify_409_stale_error(code: Option<&str>, body: Option<&Value>) -> Option<
 /// Retries `step` up to [`MAX_STALE_SEED_RETRIES`] times when it fails with a
 /// recoverable staleness error, invoking `on_stale` to refresh local verified
 /// state. If `on_stale` returns `Ok(false)` (nothing known could be advanced),
-/// surfaces the original error immediately.
+/// surfaces the original error immediately; if `on_stale` itself encounters a
+/// concurrent stale error, retries the refresh against the same retry budget.
 pub(crate) fn retry_on_stale_seed_state<Ctx, T>(
     ctx: &mut Ctx,
     mut step: impl FnMut(&mut Ctx) -> Result<T, CliError>,
     mut on_stale: impl FnMut(&mut Ctx, &SeedStaleRecovery, usize) -> Result<bool, CliError>,
 ) -> Result<T, CliError> {
-    for attempt in 0..=MAX_STALE_SEED_RETRIES {
+    let mut attempts = 0_usize;
+    loop {
         match step(ctx) {
             Ok(out) => return Ok(out),
-            Err(err) if attempt < MAX_STALE_SEED_RETRIES => {
-                let Some(recovery) = classify_seed_stale_error(&err) else {
-                    return Err(err);
+            Err(err) => {
+                let mut pending = match classify_seed_stale_error(&err) {
+                    Some(recovery) if attempts < MAX_STALE_SEED_RETRIES => recovery,
+                    _ => return Err(err),
                 };
-                if !on_stale(ctx, &recovery, attempt + 1)? {
-                    return Err(err);
+                let mut last_err = err;
+                loop {
+                    attempts += 1;
+                    match on_stale(ctx, &pending, attempts) {
+                        Ok(true) => break,
+                        Ok(false) => return Err(last_err),
+                        Err(refresh_err) => match classify_seed_stale_error(&refresh_err) {
+                            Some(next) if attempts < MAX_STALE_SEED_RETRIES => {
+                                pending = next;
+                                last_err = refresh_err;
+                            }
+                            _ => return Err(refresh_err),
+                        },
+                    }
                 }
             }
-            Err(err) => return Err(err),
         }
     }
-    unreachable!("loop always returns on the final attempt")
 }

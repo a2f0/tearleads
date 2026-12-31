@@ -79,6 +79,22 @@ impl std::fmt::Debug for CliSyncSession {
     }
 }
 
+const UNTRUSTED_SIGNER_PREFIX: &str = "untrusted or unknown signer key for user ";
+
+/// Extracts the user ID from a [`SyncError::Crypto`] returned by
+/// [`CliSyncSession::resolve_signer_key`].
+#[must_use]
+pub(crate) fn untrusted_signer_user_id(err: &SyncError) -> Option<&str> {
+    let SyncError::Crypto(message) = err else {
+        return None;
+    };
+    message
+        .strip_prefix(UNTRUSTED_SIGNER_PREFIX)?
+        .split(" device ")
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
 impl CliSyncSession {
     /// Empty session with no trusted signers or keys, for unit tests.
     #[cfg(test)]
@@ -419,7 +435,7 @@ impl CliSyncSession {
         self.lookup_cached_signer(organization_id, user_id, device_id, key_fp)
             .ok_or_else(|| {
                 CliError::Sync(SyncError::Crypto(format!(
-                    "untrusted or unknown signer key for user {user_id} device {device_id}"
+                    "{UNTRUSTED_SIGNER_PREFIX}{user_id} device {device_id}"
                 )))
             })
     }

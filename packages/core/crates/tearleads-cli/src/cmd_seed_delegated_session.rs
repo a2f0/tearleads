@@ -42,7 +42,7 @@ use crate::error::CliError;
 use crate::io_ctx::{DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::{CliSyncSession, mutation_context_for_scope};
 use crate::recovery::{
-    SessionRefreshContext, pin_registered_member_identities, refresh_session_chains_and_policies,
+    SessionRefreshContext, refresh_session_chains_and_policies,
     resolve_delegated_user_grant_recipient, retry_on_stale_seed_state,
 };
 use crate::trace::{Tracer, TracingHttpPort};
@@ -235,12 +235,6 @@ fn prepare_co_admin_org_state<
         scope.org_metadata_container_id,
         clients.session,
     );
-    pin_registered_member_identities(
-        clients.store.db_mut(),
-        clients.client.api_origin(),
-        scope.registered_members,
-        now_iso,
-    )?;
     resolve_existing_member_targets(
         clients.session,
         clients.store.db_mut(),

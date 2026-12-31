@@ -413,8 +413,8 @@ where
             folder_id,
             &effective_ctx,
         )?;
-        *folder_projection = refreshed.clone();
-        let _ = container_projections.insert(folder_id.to_owned(), refreshed);
+        *folder_projection = refreshed;
     }
+    let _ = container_projections.insert(folder_id.to_owned(), folder_projection.clone());
     Ok(granted)
 }

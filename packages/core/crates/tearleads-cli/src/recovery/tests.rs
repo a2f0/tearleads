@@ -64,33 +64,39 @@ fn classify_seed_stale_error_handles_409_codes_recipients_and_missing_signers() 
     assert_eq!(rec.user_ids, vec!["u-1".to_owned(), "u-2".to_owned()]);
     assert_eq!(rec.user_gate, UserRefreshGate::KnownUserOnly);
     assert!(rec.refresh_policies);
-    assert!(rec.refresh_containers);
 
     let policy_stale = conflict(
         Some("principal_policy_stale"),
         json!({ "code": "principal_policy_stale" }),
     );
     let rec = classify_seed_stale_error(&policy_stale).unwrap();
-    assert!(rec.refresh_own_chain && rec.refresh_policies && rec.refresh_containers);
+    assert!(rec.refresh_own_chain && rec.refresh_policies);
 
     let ctr_stale = conflict(
         Some("container_mutation_state_stale"),
         json!({ "code": "container_mutation_state_stale" }),
     );
     let rec = classify_seed_stale_error(&ctr_stale).unwrap();
-    assert!(rec.refresh_containers && !rec.refresh_policies);
+    assert!(!rec.refresh_policies);
 
     let group_behind = CliError::Sync(SyncError::RecipientBehind(Recipient::Group(
         "grp-1".to_owned(),
     )));
     let rec = classify_seed_stale_error(&group_behind).unwrap();
-    assert!(rec.refresh_policies && rec.refresh_containers);
+    assert!(rec.refresh_policies);
 
     let kek_repair = CliError::Seed(SeedError::Sync(SyncError::ContainerKekRepairRequired {
         container_id: "ctr-1".to_owned(),
     }));
     let rec = classify_seed_stale_error(&kek_repair).unwrap();
-    assert!(rec.refresh_own_chain && rec.refresh_policies && rec.refresh_containers);
+    assert!(rec.refresh_own_chain && rec.refresh_policies);
+
+    let untrusted = CliError::Sync(SyncError::Crypto(
+        "untrusted or unknown signer key for user user-owner device device:dev-2:hh".to_owned(),
+    ));
+    let rec = classify_seed_stale_error(&untrusted).unwrap();
+    assert_eq!(rec.user_ids, vec!["user-owner".to_owned()]);
+    assert_eq!(rec.user_gate, UserRefreshGate::KnownUserMustAdvance);
 
     let missing_signer = CliError::Sync(SyncError::Crypto(
         "missing trusted ML-DSA-87 public key for signer user-owner/device:dev-2:hh/fp".to_owned(),
@@ -135,6 +141,44 @@ fn retry_on_stale_seed_state_stops_immediately_when_refresh_reports_no_progress(
     );
     assert!(capped.is_err());
     assert_eq!(capped_attempts, MAX_STALE_SEED_RETRIES + 1);
+
+    // A concurrent stale error thrown DURING `on_stale` consumes from the same
+    // retry budget instead of aborting the seed prematurely.
+    let mut step_runs = 0_usize;
+    let mut refresh_runs = 0_usize;
+    let recovered = retry_on_stale_seed_state(
+        &mut (0_usize, 0_usize),
+        |(s, _)| {
+            *s += 1;
+            step_runs = *s;
+            if *s == 1 { Err(stale()) } else { Ok("done") }
+        },
+        |(_, r), _, _| {
+            *r += 1;
+            refresh_runs = *r;
+            if *r == 1 {
+                Err(conflict(Some("container_mutation_state_stale"), json!({})))
+            } else {
+                Ok(true)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(recovered, "done");
+    assert_eq!((step_runs, refresh_runs), (2, 2));
+
+    // Repeated stale errors inside `on_stale` stop at MAX_STALE_SEED_RETRIES.
+    let mut refresh_only = 0_usize;
+    let exhausted = retry_on_stale_seed_state(
+        &mut refresh_only,
+        |_| Err::<(), _>(stale()),
+        |r, _, _| {
+            *r += 1;
+            Err(conflict(Some("principal_policy_stale"), json!({})))
+        },
+    );
+    assert!(exhausted.is_err());
+    assert_eq!(refresh_only, MAX_STALE_SEED_RETRIES);
 }
 
 fn make_target(hash_ch: &str, epoch: u64, key_byte: u8) -> MemberEncryptionTarget {
@@ -182,7 +226,7 @@ fn resolve_delegated_user_grant_recipient_accepts_device_advance_and_rejects_dow
     assert!(resolve_delegated_user_grant_recipient("sam", &member, &targets).is_err());
 }
 
-struct FixedClock;
+pub(super) struct FixedClock;
 impl ClockPort for FixedClock {
     fn now_ms(&self) -> u64 {
         1_775_000_000_000
@@ -325,24 +369,24 @@ pub(crate) fn device_state_json(
     })
 }
 
-struct ThreeDeviceFixture {
-    derived: DerivedIdentity,
-    h1: String,
+pub(super) struct ThreeDeviceFixture {
+    pub(super) derived: DerivedIdentity,
+    pub(super) h1: String,
     h2: String,
     h3: String,
     d2_id: &'static str,
     d3_id: &'static str,
     d2_fp: String,
     d3_fp: String,
-    link1: Value,
+    pub(super) link1: Value,
     link2: Value,
     link3: Value,
-    envs1: Value,
+    pub(super) envs1: Value,
     envs2: Value,
     envs3: Value,
 }
 
-fn build_three_device_fixture() -> ThreeDeviceFixture {
+pub(super) fn build_three_device_fixture() -> ThreeDeviceFixture {
     let derived = make_test_derived([0x51; 32]);
     let root_sign_fp = derived.signing_fingerprint.clone();
     let root_rec_fp = hex_lower(&sha256_bytes(&derived.keys.encapsulation_public_key));
