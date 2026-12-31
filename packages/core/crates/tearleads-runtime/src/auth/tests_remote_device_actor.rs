@@ -31,22 +31,26 @@ const CHANGES: [&str; 4] = [
     "removeDevice",
 ];
 
-/// What the page offers to sign with if it holds no root key.
-fn no_root_key(_: &RootKeys) -> Value {
-    json!({ "kind": "enrolledDevice" })
+/// What the page offers to sign a device change with.
+#[derive(Clone, Copy)]
+enum Offer {
+    Root,
+    Enrolled,
 }
 
-fn root_key(keys: &RootKeys) -> Value {
-    json!({
-        "kind": "root",
-        "signingPublicKeyBase64": keys.verify,
-        "signingSecretKeyBase64": keys.sign,
-        "recoveryPublicKeyBase64": keys.encap,
-        "recoverySecretKeyBase64": keys.decap,
-    })
+impl Offer {
+    fn to_proto(
+        self,
+        host: &NativeCallbackHost,
+        state: &mut WasmEngineState,
+        keys: &RootKeys,
+    ) -> tearleads_proto::engine::v1::RemoteDeviceActor {
+        match self {
+            Self::Root => crate::test_host::root_device_actor(&keys.open_identity(host, state)),
+            Self::Enrolled => crate::test_host::enrolled_device_actor(),
+        }
+    }
 }
-
-type Offer = fn(&RootKeys) -> Value;
 
 struct Install {
     host: NativeCallbackHost,
@@ -81,45 +85,51 @@ impl Install {
             start_inspected_pairing(&new, &mut new_state, &self.host, &mut self.state, server)
         });
         let (v, e) = keys.pub_bytes();
-        let op = match operation {
+        let make = |op| crate::test_host::auth_device_req(op, TEST_USER_ID, (&v, &e));
+        let mut req = match operation {
             "renameDevice" => {
-                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RenameDevice
+                let mut r =
+                    make(tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RenameDevice);
+                r.target_device_id = Some(target.to_owned());
+                r.label = Some("Renamed".to_owned());
+                r
             }
             "updateDeviceDescriptor" => {
-                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::UpdateDeviceDescriptor
-            }
-            "approveDevicePairing" => {
-                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ApproveDevicePairing
-            }
-            "removeDevice" => {
-                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RemoveDevice
-            }
-            other => panic!("unexpected device actor operation: {other}"),
-        };
-        let mut req = crate::test_host::auth_device_req(op, TEST_USER_ID, (&v, &e));
-        req.actor = Some(if offer(keys)["kind"] == "root" {
-            let fp = keys.open_identity(&self.host, &mut self.state);
-            crate::test_host::root_device_actor(&fp)
-        } else {
-            crate::test_host::enrolled_device_actor()
-        });
-        match operation {
-            "renameDevice" => {
-                req.target_device_id = Some(target.to_owned());
-                req.label = Some("Renamed".to_owned());
-            }
-            "updateDeviceDescriptor" => {
-                req.target_device_id = Some(target.to_owned());
-                req.descriptor = Some(tearleads_proto::engine::v1::RemoteDeviceDescriptor {
+                let mut r = make(
+                    tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::UpdateDeviceDescriptor,
+                );
+                r.target_device_id = Some(target.to_owned());
+                r.descriptor = Some(tearleads_proto::engine::v1::RemoteDeviceDescriptor {
                     platform: tearleads_proto::engine::v1::RemoteDevicePlatform::Web as i32,
                     os: Some("Linux".to_owned()),
                 });
+                r
             }
-            "approveDevicePairing" => req.pairing_id = pairing_id,
-            "removeDevice" => req.target_device_id = Some(target.to_owned()),
-            _ => unreachable!(),
-        }
+            "approveDevicePairing" => {
+                let mut r = make(
+                    tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ApproveDevicePairing,
+                );
+                r.pairing_id = pairing_id;
+                r
+            }
+            "removeDevice" => {
+                let mut r =
+                    make(tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RemoveDevice);
+                r.target_device_id = Some(target.to_owned());
+                r
+            }
+            other => panic!("unexpected device actor operation: {other}"),
+        };
+        req.actor = Some(offer.to_proto(&self.host, &mut self.state, keys));
         let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        self.finish_workflow(server, started)
+    }
+
+    fn finish_workflow(
+        &mut self,
+        server: &mut MockAuthServer,
+        started: tearleads_proto::engine::v1::SyncStatus,
+    ) -> (bool, Value) {
         let is_sent = started.pending_http_request_id.is_some();
         let done = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
             &self.host,
@@ -163,7 +173,7 @@ impl Install {
         let mut taken = Vec::new();
         for operation in CHANGES {
             let before = server.links.len();
-            let (is_sent, result) = self.ask(server, keys, root_key, operation, target);
+            let (is_sent, result) = self.ask(server, keys, Offer::Root, operation, target);
             if server.links.len() != before {
                 taken.push(operation);
                 continue;
@@ -191,7 +201,7 @@ impl Install {
             let back = "INSERT OR REPLACE INTO \"user_device_enrollments\"";
             run_sql(&self.host, &format!("{back} SELECT * FROM \"unheard\""));
             let before = server.links.len();
-            let (is_sent, result) = self.ask(server, keys, root_key, operation, target);
+            let (is_sent, result) = self.ask(server, keys, Offer::Root, operation, target);
             if server.links.len() != before {
                 taken.push(*operation);
                 continue;
@@ -209,24 +219,17 @@ impl Install {
 
     /// Asks for the user's groups to get a new key, with the root key.
     fn rotate_groups(&mut self, server: &mut MockAuthServer, keys: &RootKeys) -> (bool, Value) {
-        let started = call_ok(
-            &self.host,
-            &mut self.state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "flushPersonalOrgRotation",
-                "organizationId": "org-personal",
-                "userId": TEST_USER_ID,
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "actor": root_key(keys),
-                "currentKeyEpoch": 2,
-            }),
+        let (v, e) = keys.pub_bytes();
+        let actor = Offer::Root.to_proto(&self.host, &mut self.state, keys);
+        let mut req = crate::test_host::org_flush_rotation_req(
+            "org-personal",
+            TEST_USER_ID,
+            (&v, &e),
+            Some(actor),
         );
-        let is_sent = !started["pendingHttpRequestId"].is_null();
-        let done = drive_workflow(&self.host, &mut self.state, server, started);
-        self.effects = done["effects"].clone();
-        (is_sent, done["lastWorkflowResult"].clone())
+        req.current_key_epoch = Some(2);
+        let started = crate::test_host::remote_org_proto(&self.host, &mut self.state, &req);
+        self.finish_workflow(server, started)
     }
 }
 
@@ -304,7 +307,7 @@ fn removed_before_it_knew(
     let mut phone = Install::from(enroll_root(server, keys));
     let mut install = Install::from(signed_in_install(server, keys));
     let device_id = leave_unanswered(&mut install, server, keys, true);
-    let (_, removed) = phone.ask(server, keys, no_root_key, "removeDevice", &device_id);
+    let (_, removed) = phone.ask(server, keys, Offer::Enrolled, "removeDevice", &device_id);
     assert_eq!(removed["ok"], true, "{removed}");
     (install, phone.host)
 }
@@ -347,7 +350,7 @@ fn an_unfinished_enrollment_after_a_removal_does_not_bring_the_root_key_back() {
 
     let Install { host, state, .. } = &mut install;
     enroll_device(host, state, &mut server, &keys);
-    install.expect_signed(&mut server, &keys, root_key, Some(&device_id), &phone_id);
+    install.expect_signed(&mut server, &keys, Offer::Root, Some(&device_id), &phone_id);
 }
 
 #[test]
@@ -377,12 +380,12 @@ fn nothing_is_signed_while_the_stored_device_cannot_be_read() {
         run_sql(&install.host, &repaired);
     }
     let own_id = enrollment(&install.host).device_id;
-    install.expect_signed(&mut server, &keys, root_key, Some(&own_id), &phone_id);
+    install.expect_signed(&mut server, &keys, Offer::Root, Some(&own_id), &phone_id);
 }
 
 #[test]
 fn an_enrolled_device_signs_whatever_the_page_offers() {
-    for offer in [root_key as Offer, no_root_key] {
+    for offer in [Offer::Root, Offer::Enrolled] {
         let (mut server, keys) = setup();
         let mut install = Install::from(enroll_root(&mut server, &keys));
         let (phone, _) = enroll_root(&mut server, &keys);
@@ -415,11 +418,11 @@ fn the_root_key_signs_where_no_device_was_ever_enrolled() {
         // An install without the root key has nothing to sign with.
         for operation in CHANGES {
             let (is_sent, refused) =
-                install.ask(&mut server, &keys, no_root_key, operation, &phone_id);
+                install.ask(&mut server, &keys, Offer::Enrolled, operation, &phone_id);
             assert_eq!(refused["errorCode"], "enrollment_required", "{refused}");
             assert!(!is_sent, "{operation}");
         }
-        install.expect_signed(&mut server, &keys, root_key, None, &phone_id);
+        install.expect_signed(&mut server, &keys, Offer::Root, None, &phone_id);
 
         let Install { host, state, .. } = &mut install;
         enroll_device(host, state, &mut server, &keys);
@@ -443,7 +446,13 @@ fn an_install_recovered_with_the_seed_phrase_signs_as_its_new_device() {
     assert_eq!(done["lastWorkflowResult"]["ok"], true, "{done}");
     assert_eq!(last_signer(&server), Value::Null);
     let new_id = enrollment(host).device_id;
-    install.expect_signed(&mut server, &keys, no_root_key, Some(&new_id), &phone_id);
+    install.expect_signed(
+        &mut server,
+        &keys,
+        Offer::Enrolled,
+        Some(&new_id),
+        &phone_id,
+    );
 }
 
 /// The groups of the user get their new key from this install as well.

@@ -32,8 +32,8 @@ use crate::remote::remote_operations::{
 #[cfg(feature = "billing")]
 use crate::remote::remote_operations::{BillingOperation, RootBillingOperation};
 use crate::remote::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
-use crate::sync::tests_http_slot_races::{identity_answer, import_user};
-use crate::sync::tests_http_slots::{Sync, sends_http};
+use crate::sync::tests_http_slot_races::identity_answer;
+use crate::sync::tests_http_slots::Sync;
 
 const NOW_ISO: &str = "2026-06-01T00:00:00.000Z";
 const CLAIM_TOKEN: &str = "claim-operations-0123456789";
@@ -317,7 +317,19 @@ fn local_workflows_never_wait() {
     };
     let (mut sync, _) = Sync::with_background_request();
     let (answer, _) = identity_answer("u-bob", 0x31);
-    let pin = first_http(&sync.call("remoteOrgWorkflow", &import_user("u-bob"))).0;
+    let import_bob = crate::test_host::org_import_user_req(
+        None,
+        "u-bob",
+        tearleads_proto::engine::v1::IdentityPinProvenance::Link,
+        true,
+    );
+    let pin = crate::test_host::find_proto_http(&crate::test_host::remote_org_proto(
+        &sync.host,
+        &mut sync.state,
+        &import_bob,
+    ))
+    .unwrap()
+    .0;
     sync.deliver(pin, 200, &answer);
     fill_every_slot(&mut sync);
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
@@ -336,9 +348,15 @@ fn local_workflows_never_wait() {
             assert!(!ended["lastWorkflowResult"].is_null(), "{name:?}");
         }
         // Neither does a read that finds its verified answer on this device.
-        let cached = sync.call("remoteOrgWorkflow", &import_user("u-bob"));
-        assert!(!sends_http(&cached), "{cached}");
-        assert_eq!(cached["lastWorkflowResult"]["ok"], true, "{cached}");
+        let cached = crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_bob);
+        assert!(
+            crate::test_host::find_proto_http(&cached).is_none(),
+            "{cached:?}"
+        );
+        assert!(
+            crate::test_host::last_remote_workflow_result(&cached).ok,
+            "{cached:?}"
+        );
     }
 }
 

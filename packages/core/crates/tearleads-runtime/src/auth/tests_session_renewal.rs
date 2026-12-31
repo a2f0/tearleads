@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tearleads_client::subsystems::containers::TreeCatchUpStatus;
 
 use crate::auth::tests_remote_auth_ops::{
-    call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
+    call_ok, deliver_json, enroll_signing_device, first_http,
 };
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
@@ -432,26 +432,31 @@ fn user_workflows_wait_for_a_due_renewal_but_logout_does_not() {
     let (challenge_id, _, _, _) = first_http(&challenge);
     sync.deliver(challenge_id, 503, &json!({ "error": "unavailable" }));
 
-    let auth_err = crate::test_host::remote_auth_res_proto(
-        &sync.host,
-        &mut sync.state,
-        &crate::test_host::auth_op_req(
-            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
-        ),
-    )
-    .unwrap_err();
-    crate::test_host::assert_proto_err_tag(
-        &auth_err,
-        tearleads_proto::v1::ErrorCode::InvalidArgument,
-        "sync_http_busy",
-    );
-    let waiting = call_raw(
-        &sync.host,
-        &mut sync.state,
-        "remoteOrgWorkflow",
-        &json!({ "operation": "listUserOrganizations" }),
-    );
-    assert_eq!(waiting["code"], "sync_http_busy", "{waiting}");
+    let blocked = [
+        crate::test_host::remote_auth_res_proto(
+            &sync.host,
+            &mut sync.state,
+            &crate::test_host::auth_op_req(
+                tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+            ),
+        )
+        .unwrap_err(),
+        crate::test_host::remote_org_res_proto(
+            &sync.host,
+            &mut sync.state,
+            &crate::test_host::org_op_req(
+                tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ListUserOrganizations,
+            ),
+        )
+        .unwrap_err(),
+    ];
+    for err in &blocked {
+        crate::test_host::assert_proto_err_tag(
+            err,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "sync_http_busy",
+        );
+    }
     let logout = crate::test_host::auth_op_proto(
         &sync.host,
         &mut sync.state,

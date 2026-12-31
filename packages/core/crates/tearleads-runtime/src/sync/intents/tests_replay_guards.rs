@@ -7,7 +7,6 @@ use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
 
-use crate::auth::tests_remote_auth_ops::{call_raw, first_http};
 use crate::host_bridge::HostStoragePort;
 use crate::org::tests_remote_org_mutations::gen_keys;
 use crate::sync::tests_http_slot_races::{import_user, open_replay, with_open_replay};
@@ -22,13 +21,28 @@ fn raising_a_pin_never_writes_under_an_open_replay() {
         gen_keys(seed).pin_as(&sync.host, user, IdentityPinProvenance::Observed);
     }
 
-    let local = sync.call("remoteOrgWorkflow", &import_user("u-bob"));
-    assert!(!sends_http(&local), "{local}");
-    assert_eq!(local["lastWorkflowResult"]["data"]["provenance"], "link");
+    let local =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_user("u-bob"));
+    assert!(
+        crate::test_host::find_proto_http(&local).is_none(),
+        "{local:?}"
+    );
+    assert_eq!(
+        crate::test_host::parse_workflow_data_json(crate::test_host::last_remote_workflow_result(
+            &local
+        ))["provenance"],
+        "link"
+    );
 
     let (mut sync, _) = open_replay(sync);
-    let held = sync.call("remoteOrgWorkflow", &import_user("u-eve"));
-    assert!(first_http(&held).2.ends_with("/auth/user-identity/u-eve"));
+    let held =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &import_user("u-eve"));
+    assert!(
+        crate::test_host::find_proto_http(&held)
+            .unwrap()
+            .2
+            .ends_with("/auth/user-identity/u-eve")
+    );
     let pin = get_trusted_user_identity_pin(
         &mut HostStoragePort::new(&sync.host),
         "https://api.example",
@@ -110,13 +124,14 @@ fn raising_a_pin_never_writes_while_signing_out() {
         tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::Logout,
     );
 
-    let refused = call_raw(
-        &sync.host,
-        &mut sync.state,
-        "remoteOrgWorkflow",
-        &import_user("u-bob"),
+    let refused =
+        crate::test_host::remote_org_res_proto(&sync.host, &mut sync.state, &import_user("u-bob"))
+            .unwrap_err();
+    crate::test_host::assert_proto_err_tag(
+        &refused,
+        tearleads_proto::v1::ErrorCode::InvalidArgument,
+        "sync_http_busy",
     );
-    assert_eq!(refused["code"], "sync_http_busy", "{refused}");
     let pin = get_trusted_user_identity_pin(
         &mut HostStoragePort::new(&sync.host),
         "https://api.example",

@@ -59,7 +59,7 @@ fn an_install_that_was_removed_unheard_is_paired_again() {
     let (_, gone) = phone.ask(
         &mut server,
         &keys,
-        no_root_key,
+        Offer::Enrolled,
         "removeDevice",
         &old.device_id,
     );

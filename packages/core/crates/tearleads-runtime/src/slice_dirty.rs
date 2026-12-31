@@ -113,15 +113,6 @@ pub(crate) fn dirty_slices_for_command(
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "remoteOrgWorkflow" => {
-            let mut slices = vec![
-                SliceId::Runtime,
-                SliceId::SyncQueues,
-                SliceId::SystemMonitor,
-            ];
-            push_effect_slices(result, &mut slices);
-            slices
-        }
         "syncStep" | "syncDeliverHttpResponse" => {
             let mut slices = Vec::new();
             push_effect_slices(result, &mut slices);

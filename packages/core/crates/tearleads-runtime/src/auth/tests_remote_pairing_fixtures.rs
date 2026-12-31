@@ -192,13 +192,16 @@ pub(crate) fn enroll_root(
     (host, state)
 }
 
-/// Starts the internal `EnrollDevice` auth workflow directly via `start_auth_spec_raw`.
+/// Starts the internal `EnrollDevice` auth workflow directly via `start_auth_spec_raw`
+/// (mirroring RPC lifecycle hooks `begin_command` and `finalize_sync_workflow_slices`,
+/// since `EnrollDevice` is intentionally omitted from the public Protobuf enum).
 pub(crate) fn start_enroll_device_proto<H: crate::host_bridge::EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
     keys: &RootKeys,
     label: &str,
 ) -> tearleads_proto::engine::v1::SyncStatus {
+    state.begin_command();
     let spec = crate::auth::commands_remote_auth_parse::AuthWorkflowSpec::EnrollDevice(Box::new(
         crate::auth::commands_remote_auth_parse::EnrollDeviceSpec {
             user_id: TEST_USER_ID.to_owned(),
@@ -210,6 +213,8 @@ pub(crate) fn start_enroll_device_proto<H: crate::host_bridge::EngineHostCallbac
     ));
     let (effects, wf) =
         crate::remote::commands_remote::start_auth_spec_raw(host, state, spec, None, None).unwrap();
+    let mut ctx = crate::proto_dispatch::EngineDispatchCtx { host, state };
+    crate::sync::proto_sync_helpers::finalize_sync_workflow_slices(&mut ctx, &effects, false);
     crate::sync::proto_sync_status::encode_sync_status_proto(
         state.sync.as_ref().unwrap(),
         &effects,

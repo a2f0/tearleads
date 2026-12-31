@@ -45,7 +45,7 @@ fn an_install_that_removes_its_own_unconfirmed_device_stops_as_any_other() {
     assert!(live.is_ok(), "{live:?}");
     let listed = install.listed_as_this_one(&mut server, &keys);
 
-    let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &own_id);
+    let (_, gone) = install.ask(&mut server, &keys, Offer::Root, "removeDevice", &own_id);
     assert_eq!(gone["data"]["removedDeviceId"], own_id, "{gone}");
     let row = enrollment(&install.host);
     let left = (
@@ -99,7 +99,7 @@ fn an_unconfirmed_device_is_still_enrolled_after_another_was_removed() {
     let phone_id = enrollment(&phone).device_id;
     let mut install = Install::from(signed_in_install(&mut server, &keys));
     let own_id = leave_unanswered(&mut install, &mut server, &keys, true);
-    let (_, gone) = install.ask(&mut server, &keys, root_key, "removeDevice", &phone_id);
+    let (_, gone) = install.ask(&mut server, &keys, Offer::Root, "removeDevice", &phone_id);
     assert_eq!(gone["data"]["removedCurrentDevice"], false, "{gone}");
     assert_eq!(
         enrollment(&install.host).status,
@@ -129,8 +129,13 @@ fn an_unanswered_enrollment_after_a_removal_adds_no_other_device() {
         let device_id = leave_unanswered(&mut install, &mut server, &keys, is_carried_out);
         assert!(enrollment(&install.host).chain_version > 0);
         if is_removed_again {
-            let (_, removed) =
-                phone.ask(&mut server, &keys, no_root_key, "removeDevice", &device_id);
+            let (_, removed) = phone.ask(
+                &mut server,
+                &keys,
+                Offer::Enrolled,
+                "removeDevice",
+                &device_id,
+            );
             assert_eq!(removed["ok"], true, "{removed}");
         }
 

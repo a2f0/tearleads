@@ -2,8 +2,6 @@
 //! author, unwrap keys, runtime peer seed, and trust maps into
 //! `WasmSyncRuntime`'s [`DefaultSyncLaneExecutor`].
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::repos::identity_pins::{
     TrustedUserIdentityPin, get_trusted_user_identity_pin,
@@ -26,10 +24,6 @@ use tearleads_engine::sync::mutations::{
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
-#[cfg(test)]
-use crate::commands::req_str;
-#[cfg(test)]
-use crate::containers::commands_remote_containers_parse::parse_author;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 use crate::sync::recovery::sync_loro_lifetime::apply_loro_lifetime_config_to_executor;
@@ -110,28 +104,6 @@ fn resolve_author_core(
             ))
         }
     }
-}
-
-#[cfg(test)]
-pub(crate) fn parse_author_input_json(
-    params: &Value,
-) -> Result<SyncAuthorInputCore, (&'static str, String)> {
-    let use_enrolled = params
-        .get("author")
-        .and_then(|a| a.get("useEnrolledDeviceSigner"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if !use_enrolled {
-        return parse_author(params).map(SyncAuthorInputCore::Explicit);
-    }
-    let obj = params
-        .get("author")
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'author' object"))?;
-    Ok(SyncAuthorInputCore::Enrolled {
-        organization_id: req_str(obj, "organizationId")?.to_owned(),
-        signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
-        device_id: crate::commands::opt_str(obj, "signerDeviceId")?.map(str::to_owned),
-    })
 }
 
 fn validate_sync_author(

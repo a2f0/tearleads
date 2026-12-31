@@ -12,7 +12,7 @@ use tearleads_client::repos::org_ops::{
 };
 use tearleads_core::keying::base64::decode_canonical_base64;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http};
+use crate::auth::tests_remote_auth_ops::deliver_json;
 use crate::auth::tests_remote_org_removed_device::{enrollment, remove_from_a_phone};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, enroll_root, start_sync,
@@ -101,17 +101,22 @@ fn list_devices(
     );
 }
 
+fn provision_req(
+    name: &str,
+    replaces: Option<&str>,
+) -> tearleads_proto::engine::v1::RemoteOrgWorkflowRequest {
+    let mut req = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ProvisionOrganization,
+    );
+    req.user_id = Some(TEST_USER_ID.to_owned());
+    req.organization_profile_name = Some(name.to_owned());
+    req.replaces_organization_id = replaces.map(str::to_owned);
+    req
+}
+
 fn start_provision(host: &NativeCallbackHost, state: &mut WasmEngineState, name: &str) -> Value {
-    call_ok(
-        host,
-        state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "provisionOrganization",
-            "userId": TEST_USER_ID,
-            "organizationProfileName": name,
-        }),
-    )
+    let status = crate::test_host::remote_org_proto(host, state, &provision_req(name, None));
+    crate::test_host::proto_status_to_test_json(&status)
 }
 
 /// Drives a `provisionOrganization` workflow until `POST /organizations` is in flight.
@@ -215,18 +220,16 @@ fn storage_failure_during_precommit_refuses_to_send_org_post() {
         locks_per_statement: Cell::new(false),
     };
 
-    let status = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "provisionOrganization",
-            "userId": TEST_USER_ID,
-            "organizationProfileName": "Book club",
-        }),
+    let status =
+        crate::test_host::remote_org_proto(&host, &mut state, &provision_req("Book club", None));
+    assert!(
+        crate::test_host::find_proto_http(&status).is_none(),
+        "POST must not leave: {status:?}"
     );
-    assert!(pending(&status).is_none(), "POST must not leave: {status}");
-    assert_eq!(status["lastWorkflowResult"]["ok"], false, "{status}");
+    assert!(
+        !crate::test_host::last_remote_workflow_result(&status).ok,
+        "{status:?}"
+    );
     assert_eq!(attempt_count(&host.inner), 0);
 }
 
@@ -349,14 +352,13 @@ fn list_user_organizations_clears_ordinary_attempt_and_preserves_replacement_att
 
     host.start_rng_at(7_777_777);
     let mut restarted = reopen(&host);
-    let list_started = call_ok(
+    let list_started = crate::test_host::org_op_proto(
         &host,
         &mut restarted,
-        "remoteOrgWorkflow",
-        &json!({ "operation": "listUserOrganizations" }),
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ListUserOrganizations,
     );
-    let (list_req_id, _, _, _) = first_http(&list_started);
-    let listed = deliver_json(
+    let (list_req_id, ..) = crate::test_host::find_proto_http(&list_started).unwrap();
+    let listed = crate::test_host::deliver_http_json_proto(
         &host,
         &mut restarted,
         list_req_id,
@@ -369,7 +371,10 @@ fn list_user_organizations_clears_ordinary_attempt_and_preserves_replacement_att
             "revision": "rev-after-create"
         }),
     );
-    assert_eq!(listed["lastWorkflowResult"]["ok"], true, "{listed}");
+    assert!(
+        crate::test_host::last_remote_workflow_result(&listed).ok,
+        "{listed:?}"
+    );
     assert!(!has_attempt(&host, TEST_USER_ID, &first_org_id));
     assert!(has_attempt_key(&host, "org-purged-old"));
 
@@ -385,17 +390,12 @@ fn a_replacement_is_kept_under_the_replaced_organization_and_sent_again() {
     let (host, mut state) = enroll_root(&mut server, &keys);
     let replaced = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let start = |state: &mut WasmEngineState| {
-        call_ok(
+        let status = crate::test_host::remote_org_proto(
             &host,
             state,
-            "remoteOrgWorkflow",
-            &json!({
-                "operation": "provisionOrganization",
-                "userId": TEST_USER_ID,
-                "organizationProfileName": "Book club",
-                "replacesOrganizationId": replaced,
-            }),
-        )
+            &provision_req("Book club", Some(replaced)),
+        );
+        crate::test_host::proto_status_to_test_json(&status)
     };
 
     let started = start(&mut state);

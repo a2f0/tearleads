@@ -91,15 +91,16 @@ fn forged_policies(groups: &Groups, eve: &TestKeys) -> NativeCallbackHost {
 /// knows who its own user is.
 fn ask_for_history(groups: &mut Groups, group_id: &str, listed: &Value) -> Value {
     pin_identity(&groups.host, USER_ID, &groups.fx.alice);
-    let request = json!({
-        "operation": "loadPolicyHistoryPage",
-        "organizationId": ORG_ID,
-        "principalType": "group",
-        "principalId": group_id,
-        "pinnedStateHash": listed,
-    });
+    let req = crate::test_host::org_load_history_page_req(
+        ORG_ID,
+        "group",
+        group_id,
+        listed.as_str().unwrap(),
+    );
     let Groups { host, state, .. } = groups;
-    call_ok(host, state, "remoteOrgWorkflow", &request)
+    crate::test_host::proto_status_to_test_json(&crate::test_host::remote_org_proto(
+        host, state, &req,
+    ))
 }
 
 /// Reads a group's history as the page does, at the state that `server` lists.

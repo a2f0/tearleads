@@ -20,8 +20,7 @@ use crate::test_host::{
     take_remote_data_proto,
 };
 pub(crate) use crate::test_host::{
-    call_state_ok_result as call_ok, call_state_raw as call_raw,
-    deliver_json_result as deliver_json,
+    call_state_ok_result as call_ok, deliver_json_result as deliver_json,
 };
 
 const CLAIM_TOKEN: &str = "claim-nonce-auth-ops-0123456789abcdef";

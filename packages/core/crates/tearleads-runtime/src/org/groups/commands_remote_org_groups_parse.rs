@@ -1,24 +1,13 @@
-//! Parameter types and test parsers for group commits (`createGroup`,
-//! `deleteGroup`, `addUserToGroup`, `removeUserFromGroup`, `setGrant`,
-//! `revokeGrant`).
+//! Parameter types for group commits (`createGroup`, `deleteGroup`,
+//! `addUserToGroup`, `removeUserFromGroup`, `setGrant`, `revokeGrant`).
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_engine::admin::group_commit::GroupCommitChange;
 use tearleads_engine::admin::policy_journal::PrincipalMutationJournalScope;
-#[cfg(test)]
-use tearleads_engine::admin::policy_mutations::PrincipalGrantEntry;
 use tearleads_engine::admin::policy_mutations::PrincipalSigner;
 use tearleads_engine::sync::mutations::CallerUnwrapKeys;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
 use zeroize::Zeroizing;
 
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
-#[cfg(test)]
-use crate::org::commands_remote_org_local::{OrgWorkflowSpec, parse_journal_scope};
-#[cfg(test)]
-use crate::remote::remote_tape::{req_b64_bytes, req_b64_secret};
 use crate::sync::commands_sync_creds::SyncAuthorInputCore;
 
 pub(crate) struct OwnedPrincipalSigner {
@@ -64,70 +53,4 @@ pub(crate) struct GroupCommitSpec {
     /// The user's keys that the enrolled device holds which signs, and its own key. The
     /// session has the others.
     pub(crate) caller_keys: CallerUnwrapKeys,
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn req_obj_field<'a>(
-    val: &'a Value,
-    field: &str,
-) -> Result<&'a Value, (&'static str, String)> {
-    val.get(field).filter(|v| v.is_object()).ok_or_else(|| {
-        (
-            "invalid_params",
-            format!("missing required JSON object '{field}'"),
-        )
-    })
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_owned_signer(
-    val: &Value,
-) -> Result<OwnedPrincipalSigner, (&'static str, String)> {
-    let s = req_obj_field(val, "signer")?;
-    Ok(OwnedPrincipalSigner {
-        user_id: req_str(s, "userId")?.to_owned(),
-        device_id: req_str(s, "deviceId")?.to_owned(),
-        signing_public_key: req_b64_bytes(s, "signingPublicKeyBase64")?,
-        signing_secret_key: req_b64_secret(s, "signingSecretKeyBase64")?,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn parse_group_commit_spec(
-    operation: &str,
-    params: &Value,
-) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let text = |field| req_str(params, field).map(str::to_owned);
-    let change = match operation {
-        "createGroup" => RequestedGroupChange::Create {
-            name: Zeroizing::new(text("name")?),
-        },
-        "deleteGroup" => RequestedGroupChange::Edit(GroupCommitChange::Delete),
-        "addUserToGroup" => RequestedGroupChange::AddUser {
-            user_id: text("userId")?,
-        },
-        "removeUserFromGroup" => RequestedGroupChange::Edit(GroupCommitChange::RemoveUser {
-            user_id: text("userId")?,
-        }),
-        "setGrant" => {
-            RequestedGroupChange::Edit(GroupCommitChange::SetGrant(PrincipalGrantEntry {
-                container_id: text("containerId")?,
-                access_level: text("accessLevel")?,
-            }))
-        }
-        _ => RequestedGroupChange::Edit(GroupCommitChange::RevokeGrant {
-            container_id: text("containerId")?,
-        }),
-    };
-    Ok(OrgWorkflowSpec::GroupCommit(Box::new(GroupCommitSpec {
-        scope: parse_journal_scope(params)?,
-        group_id: text("groupId")?,
-        read_model_cursor: opt_str(params, "readModelCursor")?.map(str::to_owned),
-        change,
-        chosen_group_name: opt_str(params, "chosenGroupName")?.map(str::to_owned),
-        author: crate::sync::commands_sync_creds::parse_author_input_json(params)?,
-        caller_keys: CallerUnwrapKeys::default(),
-    })))
 }

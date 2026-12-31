@@ -11,7 +11,6 @@ pub(crate) mod commands_remote_org_billing;
 pub(crate) mod commands_remote_org_identity;
 pub(crate) mod commands_remote_org_local;
 pub(crate) mod commands_remote_org_mutations;
-pub(crate) mod commands_remote_org_parse;
 pub(crate) mod commands_remote_org_policy_persist;
 pub(crate) mod commands_remote_org_stored_key;
 pub(crate) mod commands_remote_root;

@@ -17,10 +17,9 @@ use crate::auth::proto_remote_auth_shared::{
 };
 use crate::org::commands_remote_org_admission::FlushPersonalOrgRotationSpec;
 use crate::org::commands_remote_org_local::{
-    ImportVerifiedUserSpec, LeaveOrganizationSpec, OrgWorkflowSpec, PolicyJournalRecoverSpec,
-    ProvisionOrganizationSpec,
+    ImportVerifiedUserSpec, LeaveOrgPayload, LeaveOrganizationSpec, OrgWorkflowSpec,
+    PolicyJournalRecoverSpec, ProvisionOrganizationSpec,
 };
-use crate::org::commands_remote_org_parse::LeaveOrgPayload;
 use crate::org::groups::proto_remote_org_groups::decode_group_commit;
 use crate::org::proto_org_encode::{decode_journal_scope_proto, decode_pin_provenance};
 use crate::org::proto_remote_org_shared::decode_principal_signer_proto;

@@ -256,31 +256,33 @@ fn a_sign_out_from_before_a_restore_ends_the_session() {
 /// Whoever waits for the answer hears that it will not come.
 #[test]
 fn a_workflow_from_before_a_restore_ends_without_its_answer() {
-    let read = json!({
-        "operation": "syncReadModel",
-        "organizationId": ORG_ID,
-        "requesterUserId": "u-1",
-    });
-    let change = json!({
-        "operation": "leaveOrganization",
-        "organizationId": ORG_ID,
-        "withdraw": true,
-    });
+    let read = crate::test_host::org_sync_read_model_req(ORG_ID, "u-1");
+    let mut change = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::LeaveOrganization,
+    );
+    change.organization_id = Some(ORG_ID.to_owned());
+    change.withdraw = true;
     for (asked, code) in [
         (read, "replay_diverged"),
         // The server may have made the change.
         (change, "replay_diverged_outcome_unknown"),
     ] {
         let mut app = signed_in();
-        let sent = call_ok(&app.host, &mut app.state, "remoteOrgWorkflow", &asked);
-        let (id, ..) = first_http(&sent);
+        let sent = crate::test_host::remote_org_proto(&app.host, &mut app.state, &asked);
+        let (id, ..) = crate::test_host::find_proto_http(&sent).unwrap();
         restore_own_backup(&mut app);
 
-        let ended = deliver_json(&app.host, &mut app.state, id, 200, &json!({}));
-        let result = &ended["lastWorkflowResult"];
-        assert_eq!(result["ok"], false, "{ended}");
-        assert_eq!(result["errorCode"], code, "{ended}");
-        let may_have = result["serverMayHaveCommitted"] == true;
-        assert_eq!(may_have, code.ends_with("unknown"), "{ended}");
+        let ended = crate::test_host::deliver_http_json_proto(
+            &app.host,
+            &mut app.state,
+            id,
+            200,
+            &json!({}),
+        );
+        let result = crate::test_host::last_remote_workflow_result(&ended);
+        assert!(!result.ok, "{ended:?}");
+        assert_eq!(result.error_code.as_deref(), Some(code), "{ended:?}");
+        let may_have = result.server_may_have_committed == Some(true);
+        assert_eq!(may_have, code.ends_with("unknown"), "{ended:?}");
     }
 }

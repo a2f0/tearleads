@@ -285,7 +285,8 @@ function dirtySlicesForSessionEdit(
  * Computes canonical {@link EngineSliceId} keys (plus backward-compatible
  * coarse tokens `"containers"`, `"documents"`, `"blobs"`) invalidated by a
  * succeeded Rust engine command. Mirrors Rust's per-command slice attribution
- * (`dirty_slices_for_document_write` and `proto_slices`).
+ * (`dirty_slices_for_document_write`, `bump_slices` in `proto_*` handlers, and
+ * `finalize_sync_workflow_slices` in `sync/proto_sync_helpers.rs`).
  */
 export function dirtyEngineSlicesForMethod(
   method: string,

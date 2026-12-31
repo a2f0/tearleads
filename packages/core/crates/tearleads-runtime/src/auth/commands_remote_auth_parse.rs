@@ -1,9 +1,7 @@
-//! Parameter types and parsers for `remoteAuthWorkflow` (secrets zeroized on drop).
+//! Parameter types for `remoteAuthWorkflow` (secrets zeroized on drop).
 
 use std::fmt;
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_engine::auth::device_enrollment::RootKeyMaterial;
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{DeviceFieldUpdate, DeviceMutationActor};
@@ -11,11 +9,6 @@ use tearleads_engine::auth::device_pairing::InitiatorPairingSession;
 use tearleads_engine::auth::register::ProvisionedSystemContainerSpec;
 use tearleads_engine::auth::two_factor::TwoFactorMethod;
 use zeroize::Zeroizing;
-
-#[cfg(test)]
-use crate::commands::{opt_str, req_str};
-#[cfg(test)]
-use crate::remote::remote_tape::{req_b64_bytes, req_b64_secret};
 
 use crate::auth::commands_remote_auth_key::SignInOffer;
 
@@ -235,61 +228,4 @@ impl fmt::Debug for AuthWorkflowSpec {
             .field("operation", &self.operation_name())
             .finish()
     }
-}
-
-#[cfg(test)]
-pub(crate) fn parse_root_keys(params: &Value) -> Result<RootKeyMaterial, (&'static str, String)> {
-    let obj = params.get("rootKeys").unwrap_or(params);
-    Ok(RootKeyMaterial {
-        signing_public_key: req_b64_bytes(obj, "signingPublicKeyBase64")?,
-        signing_secret_key: req_b64_secret(obj, "signingSecretKeyBase64")?,
-        recovery_public_key: req_b64_bytes(obj, "recoveryPublicKeyBase64")?,
-        recovery_secret_key: req_b64_secret(obj, "recoverySecretKeyBase64")?,
-    })
-}
-
-#[cfg(test)]
-pub(crate) fn parse_device_actor(
-    params: &Value,
-) -> Result<OwnedDeviceActor, (&'static str, String)> {
-    let actor = params
-        .get("actor")
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'actor' object"))?;
-    match req_str(actor, "kind")? {
-        "root" => Ok(OwnedDeviceActor::Root(parse_root_keys(actor)?)),
-        "device" => Ok(OwnedDeviceActor::Device {
-            device_id: req_str(actor, "deviceId")?.to_owned(),
-            signing_secret_key: req_b64_secret(actor, "signingSecretKeyBase64")?,
-            encapsulation_secret_key: req_b64_secret(actor, "encapsulationSecretKeyBase64")?,
-        }),
-        "enrolledDevice" => Ok(OwnedDeviceActor::EnrolledDevice),
-        other => Err(("invalid_params", format!("unknown actor kind '{other}'"))),
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn parse_system_containers(
-    params: &Value,
-) -> Result<Vec<ProvisionedSystemContainerSpec>, (&'static str, String)> {
-    let Some(raw) = params.get("systemContainers") else {
-        return Ok(Vec::new());
-    };
-    if raw.is_null() {
-        return Ok(Vec::new());
-    }
-    let arr = raw.as_array().ok_or_else(|| {
-        (
-            "invalid_params",
-            "'systemContainers' must be an array".to_owned(),
-        )
-    })?;
-    let mut out = Vec::with_capacity(arr.len());
-    for item in arr {
-        out.push(ProvisionedSystemContainerSpec {
-            slot_namespace: req_str(item, "slotNamespace")?.to_owned(),
-            name: req_str(item, "name")?.to_owned(),
-            icon: opt_str(item, "icon")?.map(str::to_owned),
-        });
-    }
-    Ok(out)
 }

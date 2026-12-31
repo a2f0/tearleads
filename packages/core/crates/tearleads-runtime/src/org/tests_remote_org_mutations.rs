@@ -6,7 +6,6 @@ use tearleads_client::repos::org_ops::{
     OrganizationProvisioningAttempt, load_or_save_org_provisioning_attempt,
 };
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_kem1024_keygen};
 use tearleads_engine::admin::org_replacement::{
     OrganizationReplacementAuthorization, sign_organization_replacement_authorization,
@@ -21,10 +20,15 @@ use tearleads_engine::admin::policy_types::SignedPrincipalPolicyOutput;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
+use tearleads_proto::engine::v1::RemoteOrgWorkflowOperation;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::setup_sync;
 use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::org::tests_remote_org_history_page::hold_directory_with;
+use crate::test_host::{
+    deliver_http_json_proto, find_proto_http, last_remote_workflow_result, open_identity_proto,
+    org_load_history_page_req, org_op_req, parse_workflow_data_json, remote_org_proto,
+};
 
 #[path = "tests_remote_org_served_people.rs"]
 mod served_people;
@@ -50,6 +54,7 @@ pub(crate) struct TestKeys {
     pub(crate) decap_key: Vec<u8>,
     /// Belongs to the identity, with `verify_key`. Nothing is sealed to it for a device.
     pub(crate) recovery_key: Vec<u8>,
+    pub(crate) recovery_secret_key: Vec<u8>,
     pub(crate) signing_fp: String,
     pub(crate) device_hash: String,
     /// What an enrolled device keeps to derive the key pair that opens what was
@@ -57,12 +62,30 @@ pub(crate) struct TestKeys {
     pub(crate) epoch_secret: [u8; 32],
 }
 
+impl TestKeys {
+    pub(crate) fn open_identity(
+        &self,
+        host: &crate::test_host::NativeCallbackHost,
+        state: &mut crate::session_state::WasmEngineState,
+    ) -> String {
+        open_identity_proto(
+            host,
+            state,
+            &self.verify_key,
+            &self.sign_key,
+            &self.recovery_key,
+            &self.recovery_secret_key,
+        )
+        .signing_fingerprint
+    }
+}
+
 pub(crate) fn gen_keys(seed: u8) -> TestKeys {
     let (verify_key, sign_key) = ml_dsa87_keygen(&[seed; 32]).unwrap();
     let epoch_secret = [seed.wrapping_add(1); 32];
     let pair = derive_user_encryption_key_pair(&epoch_secret).unwrap();
     let (encap_key, decap_key) = (pair.public_key, pair.secret_key.to_vec());
-    let (recovery_key, _) = ml_kem1024_keygen(&[seed; 64]).unwrap();
+    let (recovery_key, recovery_secret_key) = ml_kem1024_keygen(&[seed; 64]).unwrap();
     let signing_fp = hex_lower(&sha256_bytes(&verify_key));
     let device_hash = hex_lower(&sha256_bytes(&encap_key));
     TestKeys {
@@ -71,6 +94,7 @@ pub(crate) fn gen_keys(seed: u8) -> TestKeys {
         encap_key,
         decap_key,
         recovery_key,
+        recovery_secret_key,
         signing_fp,
         device_hash,
         epoch_secret,
@@ -149,20 +173,16 @@ fn remote_org_finalizes_a_replacement() {
     let alice = gen_keys(0x61);
     let auth_obj = build_signed_replacement_auth(&host, &alice);
     seed_replacement_attempt(&host, &auth_obj);
-    let fin_start = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "createOrganization", "finalizeReplacement": true,
-            "replacesOrganizationId": OLD_ORG_ID, "userId": USER_ID,
-            "replacementSignerPublicKeyBase64": encode_canonical_base64(&alice.verify_key),
-        }),
-    );
-    let (fin_id, fin_method, _, fin_body) = first_http(&fin_start);
+    let mut fin_req = org_op_req(RemoteOrgWorkflowOperation::CreateOrganization);
+    fin_req.finalize_replacement = true;
+    fin_req.replaces_organization_id = Some(OLD_ORG_ID.to_owned());
+    fin_req.user_id = Some(USER_ID.to_owned());
+    fin_req.replacement_signer_public_key = Some(alice.verify_key.clone());
+    let fin_start = remote_org_proto(&host, &mut state, &fin_req);
+    let (fin_id, fin_method, _, fin_body) = find_proto_http(&fin_start).unwrap();
     assert_eq!(fin_method, "POST");
     assert_eq!(fin_body["finalizeReplacement"], true);
-    let fin_done = deliver_json(
+    let fin_done = deliver_http_json_proto(
         &host,
         &mut state,
         fin_id,
@@ -170,7 +190,7 @@ fn remote_org_finalizes_a_replacement() {
         &create_org_resp(NEW_ORG_ID, &auth_obj),
     );
     assert_eq!(
-        fin_done["lastWorkflowResult"]["data"]["outcome"],
+        parse_workflow_data_json(last_remote_workflow_result(&fin_done))["outcome"],
         "finalized"
     );
 }
@@ -178,17 +198,16 @@ fn remote_org_finalizes_a_replacement() {
 #[test]
 fn remote_org_update_roster_entry() {
     let (host, mut state) = setup_sync(true);
-    let ur = call_ok(
-        &host,
-        &mut state,
-        "remoteOrgWorkflow",
-        &json!({ "operation": "updateRosterEntry", "organizationId": ORG_ID, "userId": BOB_ID, "profileDocumentId": "doc-prof-bob" }),
-    );
-    let (ur_id, ur_method, ur_url, ur_body) = first_http(&ur);
+    let mut ur_req = org_op_req(RemoteOrgWorkflowOperation::UpdateRosterEntry);
+    ur_req.organization_id = Some(ORG_ID.to_owned());
+    ur_req.user_id = Some(BOB_ID.to_owned());
+    ur_req.profile_document_id = Some("doc-prof-bob".to_owned());
+    let ur = remote_org_proto(&host, &mut state, &ur_req);
+    let (ur_id, ur_method, ur_url, ur_body) = find_proto_http(&ur).unwrap();
     assert_eq!(ur_method, "PUT");
     assert!(ur_url.ends_with(&format!("/organizations/{ORG_ID}/roster/{BOB_ID}")));
     assert_eq!(ur_body["profileDocumentId"], "doc-prof-bob");
-    let ur_done = deliver_json(
+    let ur_done = deliver_http_json_proto(
         &host,
         &mut state,
         ur_id,
@@ -201,7 +220,7 @@ fn remote_org_update_roster_entry() {
         }),
     );
     assert_eq!(
-        ur_done["lastWorkflowResult"]["data"]["rosterUser"]["profileDocumentId"],
+        parse_workflow_data_json(last_remote_workflow_result(&ur_done))["rosterUser"]["profileDocumentId"],
         "doc-prof-bob"
     );
 }
@@ -334,21 +353,21 @@ fn a_page_of_a_history_records_how_far_it_was_verified() {
     let (alice, bob) = (gen_keys(0x65), gen_keys(0x75));
     let (g1, g2) = build_two_version_group_chain(&host, &alice, &bob);
     hold_directory_with(&host, &alice, &g2.head);
-    let read = json!({
-        "operation": "loadPolicyHistoryPage",
-        "organizationId": ORG_ID,
-        "principalType": "group",
-        "principalId": GROUP_ID,
-        "pinnedStateHash": g2.head.state_hash,
-    });
-    let started = call_ok(&host, &mut state, "remoteOrgWorkflow", &read);
-    let (request, method, ..) = first_http(&started);
+    let read = org_load_history_page_req(ORG_ID, "group", GROUP_ID, &g2.head.state_hash);
+    let started = remote_org_proto(&host, &mut state, &read);
+    let (request, method, ..) = find_proto_http(&started).unwrap();
     assert_eq!(method, "GET");
     let history = two_version_history(&g1, &g2);
-    let done = deliver_json(&host, &mut state, request, 200, &history);
-    let result = &done["lastWorkflowResult"];
-    assert_eq!(result["ok"], true, "{done}");
-    assert_eq!(result["data"]["entries"].as_array().unwrap().len(), 2);
+    let done = deliver_http_json_proto(&host, &mut state, request, 200, &history);
+    let result = last_remote_workflow_result(&done);
+    assert!(result.ok, "{done:?}");
+    assert_eq!(
+        parse_workflow_data_json(result)["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let mut storage = HostStoragePort::new(&host);
     let cp = get_principal_policy_checkpoint(&mut storage, "group", GROUP_ID)
         .unwrap()

@@ -4,15 +4,14 @@
 use serde_json::{Value, json};
 use tearleads_client::schema::{ensure_full_database_schema, run_local_repairs};
 
-pub(crate) use crate::commands_params::req_str;
 #[cfg(test)]
-pub(crate) use crate::commands_params::{err_json, opt_bool, opt_str};
+pub(crate) use crate::commands_params::err_json;
+pub(crate) use crate::commands_params::req_str;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::session_state::WasmEngineState;
 #[cfg(test)]
 use crate::{
     commands_slices::dirty_slices_for_command,
-    remote::commands_remote::cmd_remote_org_workflow,
     sync::commands_sync::{cmd_sync_http_response, cmd_sync_step},
 };
 
@@ -66,7 +65,6 @@ fn dispatch_method<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     match method {
-        "remoteOrgWorkflow" => cmd_remote_org_workflow(host, state, params),
         "syncStep" => cmd_sync_step(host, state),
         "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
         other => Err((

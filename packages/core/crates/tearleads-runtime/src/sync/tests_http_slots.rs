@@ -6,7 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::auth::tests_remote_auth_ops::{
-    call_ok, call_raw, deliver_json, enroll_signing_device, first_http,
+    call_ok, deliver_json, enroll_signing_device, first_http,
 };
 use crate::session_state::WasmEngineState;
 use crate::sync::sync_http_slots::READ_MODEL_BUSY_MESSAGE;
@@ -83,11 +83,22 @@ impl Sync {
         refused.message
     }
 
-    fn refuse(&mut self, method: &str, params: &Value) -> String {
-        let refused = call_raw(&self.host, &mut self.state, method, params);
-        assert_eq!(refused["ok"], false, "{refused}");
-        assert_eq!(refused["code"], "sync_http_busy", "{refused}");
-        refused["message"].as_str().unwrap_or_default().to_owned()
+    fn refuse_org(
+        &mut self,
+        req: &tearleads_proto::engine::v1::RemoteOrgWorkflowRequest,
+    ) -> String {
+        let refused = crate::test_host::remote_org_res_proto(&self.host, &mut self.state, req)
+            .expect_err("expected sync_http_busy");
+        crate::test_host::assert_proto_err_tag(
+            &refused,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "sync_http_busy",
+        );
+        refused
+            .message
+            .strip_prefix("[sync_http_busy] ")
+            .unwrap_or(&refused.message)
+            .to_owned()
     }
 
     pub(crate) fn try_exclusive(&mut self) -> Value {
@@ -240,25 +251,23 @@ fn a_caller_that_keeps_asking_outlasts_a_slow_background_request() {
 #[test]
 fn one_pass_at_a_time_reads_an_organization() {
     let (mut sync, _) = Sync::with_background_request();
-    let read_model = |org: &str| {
-        json!({
-            "operation": "syncReadModel",
-            "organizationId": org,
-            "requesterUserId": "u-1",
-        })
-    };
-    sync.call("remoteOrgWorkflow", &read_model("org-1"));
+    let read_model = |org: &str| crate::test_host::org_sync_read_model_req(org, "u-1");
+    let _ = crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &read_model("org-1"));
     // The refusal names its cause, since the status goes on saying reads can start.
-    let refused = sync.refuse("remoteOrgWorkflow", &read_model("org-1"));
-    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
-    let status = sync.call("remoteOrgWorkflow", &read_model("org-2"));
-    assert_eq!(status["canStartForegroundConcurrent"], true, "{status}");
+    assert_eq!(
+        sync.refuse_org(&read_model("org-1")),
+        READ_MODEL_BUSY_MESSAGE
+    );
+    let status =
+        crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &read_model("org-2"));
+    assert!(status.can_start_foreground_concurrent, "{status:?}");
 
     // The membership list is one read model too.
-    let memberships = json!({ "operation": "listUserOrganizations" });
-    sync.call("remoteOrgWorkflow", &memberships);
-    let refused = sync.refuse("remoteOrgWorkflow", &memberships);
-    assert_eq!(refused, READ_MODEL_BUSY_MESSAGE);
+    let memberships = crate::test_host::org_op_req(
+        tearleads_proto::engine::v1::RemoteOrgWorkflowOperation::ListUserOrganizations,
+    );
+    let _ = crate::test_host::remote_org_proto(&sync.host, &mut sync.state, &memberships);
+    assert_eq!(sync.refuse_org(&memberships), READ_MODEL_BUSY_MESSAGE);
 }
 
 #[test]

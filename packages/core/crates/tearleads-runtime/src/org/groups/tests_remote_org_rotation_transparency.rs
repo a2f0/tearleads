@@ -309,25 +309,16 @@ fn setup_shared_rotation_transparency_fixture() -> SharedRotationTransparencyFix
 #[test]
 fn flush_shared_org_rotation_persists_swallowed_member_violation_across_yield_and_commit() {
     let mut rt = setup_shared_rotation_transparency_fixture();
-    let mut step = call_ok(
-        &rt.host,
-        &mut rt.state,
-        "remoteOrgWorkflow",
-        &json!({
-            "operation": "flushPersonalOrgRotation",
-            "organizationId": ORG_ID,
-            "userId": ALICE_ID,
-            "rootSigningPublicKeyBase64": encode_canonical_base64(&rt.alice.verify_key),
-            "rootRecoveryPublicKeyBase64": encode_canonical_base64(&rt.alice.recovery_key),
-            "actor": {
-                "kind": "root",
-                "signingPublicKeyBase64": encode_canonical_base64(&rt.alice.verify_key),
-                "signingSecretKeyBase64": encode_canonical_base64(&rt.alice.sign_key),
-                "recoveryPublicKeyBase64": encode_canonical_base64(&rt.alice.recovery_key),
-                "recoverySecretKeyBase64": encode_canonical_base64(&rt.alice.decap_key),
-            },
-            "includeAllMembers": true,
-        }),
+    let fp = rt.alice.open_identity(&rt.host, &mut rt.state);
+    let mut req = crate::test_host::org_flush_rotation_req(
+        ORG_ID,
+        ALICE_ID,
+        (&rt.alice.verify_key, &rt.alice.recovery_key),
+        Some(crate::test_host::root_device_actor(&fp)),
+    );
+    req.include_all_members = true;
+    let mut step = crate::test_host::proto_status_to_test_json(
+        &crate::test_host::remote_org_proto(&rt.host, &mut rt.state, &req),
     );
 
     let (mut saw_bob_identity, mut saw_request_after_bob) = (false, false);

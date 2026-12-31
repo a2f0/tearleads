@@ -97,15 +97,20 @@ impl Installs {
     pub(super) fn read_eves_organization(&mut self) {
         let server = eves_organization(&self.device.fx.alice, &false_bob());
         gen_keys(0xa1).verify_as(&self.device.host, EVE_ID);
-        let read = json!({
-            "operation": "loadPolicyHistoryPage",
-            "organizationId": EVES_ORG,
-            "principalType": "group",
-            "principalId": EVES_MEMBERS,
-            "pinnedStateHash": served_policy(&server, EVES_MEMBERS)["currentState"]["stateHash"],
-        });
+        let pinned_hash = served_policy(&server, EVES_MEMBERS)["currentState"]["stateHash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let req = crate::test_host::org_load_history_page_req(
+            EVES_ORG,
+            "group",
+            EVES_MEMBERS,
+            &pinned_hash,
+        );
         let Groups { host, state, .. } = &mut self.device;
-        let mut next = call_ok(host, state, "remoteOrgWorkflow", &read);
+        let mut next = crate::test_host::proto_status_to_test_json(
+            &crate::test_host::remote_org_proto(host, state, &req),
+        );
         while next["activeHttpRequestIds"] != json!([]) {
             let (id, _, url, _) = first_http(&next);
             let mut ids = [EVES_ORG, EVES_ADMINS, EVES_MEMBERS].into_iter();
@@ -128,16 +133,17 @@ impl Installs {
     }
 
     pub(super) fn ask_for_bob(&mut self, organization: Option<&str>, listed: &str) -> Value {
-        let request = json!({
-            "operation": "importVerifiedUser",
-            "organizationId": organization,
-            "userId": BOB_ID,
-            "provenance": "observed",
-            "expectedSigningKeyFingerprint": listed,
-            "useCachedPin": true,
-        });
+        let mut req = crate::test_host::org_import_user_req(
+            organization,
+            BOB_ID,
+            tearleads_proto::engine::v1::IdentityPinProvenance::Observed,
+            true,
+        );
+        req.expected_signing_key_fingerprint = Some(listed.to_owned());
         let Groups { host, state, .. } = &mut self.device;
-        call_ok(host, state, "remoteOrgWorkflow", &request)
+        crate::test_host::proto_status_to_test_json(&crate::test_host::remote_org_proto(
+            host, state, &req,
+        ))
     }
 
     pub(super) fn import_bob(&mut self) -> Value {

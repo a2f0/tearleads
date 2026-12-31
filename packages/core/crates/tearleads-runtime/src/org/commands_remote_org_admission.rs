@@ -30,16 +30,8 @@ use tearleads_engine::sync::{OwnDeviceFault, SyncError};
 use zeroize::Zeroizing;
 
 use crate::auth::commands_remote_auth_parse::OwnedDeviceActor;
-#[cfg(test)]
-use crate::auth::commands_remote_auth_parse::parse_device_actor;
-#[cfg(test)]
-use crate::commands::req_str;
 use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostRng, HostStoragePort};
-#[cfg(test)]
-use crate::org::commands_remote_org_local::OrgWorkflowSpec;
 use crate::org::groups::commands_remote_org_group_keys::adopt_committed_groups;
-#[cfg(test)]
-use crate::remote::remote_tape::req_b64_bytes;
 use crate::sync::sync_effects::StepHttpPort;
 use crate::sync::sync_stored_device::DeviceChangeSigner;
 
@@ -51,42 +43,6 @@ pub(crate) struct FlushPersonalOrgRotationSpec {
     pub(crate) actor: OwnedDeviceActor,
     pub(crate) explicit_current_key_epoch: Option<u64>,
     pub(crate) include_all_members: bool,
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_flush_personal_org_rotation_spec(
-    params: &Value,
-) -> Result<OrgWorkflowSpec, (&'static str, String)> {
-    let actor = if params.get("actor").is_some_and(|v| !v.is_null()) {
-        parse_device_actor(params)?
-    } else {
-        OwnedDeviceActor::EnrolledDevice
-    };
-    let explicit_current_key_epoch = match params.get("currentKeyEpoch") {
-        None | Some(Value::Null) => None,
-        Some(val) => {
-            let epoch = val.as_u64().filter(|&n| n >= 1).ok_or_else(|| {
-                crate::cmd_errors::err_msg(
-                    "invalid_params",
-                    "'currentKeyEpoch' must be an integer >= 1",
-                )
-            })?;
-            Some(epoch)
-        }
-    };
-    let include_all_members = crate::commands::opt_bool(params, "includeAllMembers", false)?;
-    Ok(OrgWorkflowSpec::FlushPersonalOrgRotation(Box::new(
-        FlushPersonalOrgRotationSpec {
-            organization_id: req_str(params, "organizationId")?.to_owned(),
-            user_id: req_str(params, "userId")?.to_owned(),
-            root_signing_public_key: req_b64_bytes(params, "rootSigningPublicKeyBase64")?,
-            root_recovery_public_key: req_b64_bytes(params, "rootRecoveryPublicKeyBase64")?,
-            actor,
-            explicit_current_key_epoch,
-            include_all_members,
-        },
-    )))
 }
 
 fn keying_refusal_code(err: &SyncError) -> &'static str {

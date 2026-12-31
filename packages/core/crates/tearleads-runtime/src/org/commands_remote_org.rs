@@ -23,8 +23,6 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 pub(crate) use crate::org::commands_remote_org_local::OrgWorkflowSpec;
-#[cfg(test)]
-pub(crate) use crate::org::commands_remote_org_local::parse_org_workflow_spec;
 use crate::remote::remote_tape::{
     OrgReadModelSyncOpState, RemoteWorkflowOpState, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect,

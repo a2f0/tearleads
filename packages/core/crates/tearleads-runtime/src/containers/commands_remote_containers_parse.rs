@@ -1,16 +1,7 @@
-//! Parameter types and parsers for `remoteContainerMutation` (secrets zeroized on drop).
+//! Parameter types for `remoteContainerMutation` (secrets zeroized on drop).
 
 use std::fmt;
 
-#[cfg(test)]
-use serde_json::Value;
-#[cfg(test)]
-use tearleads_engine::sync::mutations::ContainerMutationAuthor;
-
-#[cfg(test)]
-use crate::commands::req_str;
-#[cfg(test)]
-use crate::remote::remote_tape::{req_b64_bytes, req_b64_secret};
 use crate::sync::commands_sync_creds::SyncAuthorInputCore;
 
 /// Specific container mutation operation parameters.
@@ -59,21 +50,4 @@ impl fmt::Debug for ContainerMutationSpec {
             .field("author", &self.author)
             .finish_non_exhaustive()
     }
-}
-
-#[cfg(test)]
-#[inline(never)]
-pub(crate) fn parse_author(
-    params: &Value,
-) -> Result<ContainerMutationAuthor, (&'static str, String)> {
-    let obj = params
-        .get("author")
-        .ok_or_else(|| crate::cmd_errors::err_msg("invalid_params", "missing 'author' object"))?;
-    Ok(ContainerMutationAuthor {
-        organization_id: req_str(obj, "organizationId")?.to_owned(),
-        signer_user_id: req_str(obj, "signerUserId")?.to_owned(),
-        signer_device_id: req_str(obj, "signerDeviceId")?.to_owned(),
-        signer_public_key: req_b64_bytes(obj, "signerPublicKeyBase64")?,
-        signer_secret_key: req_b64_secret(obj, "signerSecretKeyBase64")?,
-    })
 }
