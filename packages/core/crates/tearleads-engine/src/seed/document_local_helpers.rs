@@ -48,63 +48,96 @@ pub struct LocalSeedContainersReport {
     pub folder_ids_by_path: StringMap<String>,
 }
 
+/// Account and root context for [`create_seeded_containers_local`].
+pub struct LocalSeedContainersContext<'a> {
+    /// Owning organization UUID.
+    pub organization_id: &'a str,
+    /// Parent root container ID under which folders are seeded.
+    pub root_id: &'a str,
+    /// Root signing private key used for deterministic folder IDs and intents.
+    pub signing_private_key: &'a [u8],
+    /// Writer user ID stamped on container metadata edits.
+    pub writer_user_id: &'a str,
+    /// Optional per-device/per-run peer seed mixed into Loro metadata writes.
+    pub runtime_peer_seed: Option<&'a str>,
+}
+
+impl std::fmt::Debug for LocalSeedContainersContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalSeedContainersContext")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Row-identity options for [`apply_file_addition_to_doc_with_options`].
+pub struct FileAdditionApplyOptions<'a> {
+    /// Optional explicit symbolic row IDs aligned with `addition.rows`.
+    pub row_ids: &'a [Option<String>],
+    /// Relative-date row keys used to derive key-independent row IDs.
+    pub relative_row_keys: &'a [String],
+    /// Owner local document ID scoping deterministic row UUIDs.
+    pub local_id: &'a str,
+    /// Positional index of `addition` in the document's additions list.
+    pub addition_index: usize,
+    /// Signing private key used for deterministic row UUID derivation.
+    pub signing_private_key: &'a [u8],
+}
+
+impl std::fmt::Debug for FileAdditionApplyOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileAdditionApplyOptions")
+            .finish_non_exhaustive()
+    }
+}
+
+struct LocalFolderLevelCtx<'a> {
+    account: &'a LocalSeedContainersContext<'a>,
+    rt_seed: String,
+    defer_remote_sync: bool,
+    timestamp_iso: &'a str,
+}
+
 /// Idempotently creates or reuses the Continuity folder hierarchy in SQLite
-/// `containers` under `parent_id`, matching `resolveSeedFolder` semantics
+/// `containers` under `account.root_id`, matching `resolveSeedFolder` semantics
 /// (reuses existing in place, leaves moved folders & their subtrees untouched,
 /// disambiguates sibling display names with `unique_folder_name`).
 ///
 /// # Errors
 /// Returns [`SeedError`] on key derivation or SQLite error.
-#[allow(clippy::too_many_arguments)]
 pub fn create_seeded_containers_local<S: StoragePort + ?Sized>(
     storage: &mut S,
-    organization_id: &str,
-    root_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
+    account: &LocalSeedContainersContext<'_>,
     timestamp_iso: &str,
 ) -> Result<LocalSeedContainersReport, SeedError> {
     create_seeded_containers_local_with_sync_mode(
         storage,
-        organization_id,
-        root_id,
-        signing_private_key,
-        writer_user_id,
-        runtime_peer_seed,
         folders,
+        account,
         LocalSeedSyncMode::DeviceFirstSync,
         timestamp_iso,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn create_seeded_containers_local_with_sync_mode<S: StoragePort + ?Sized>(
     storage: &mut S,
-    organization_id: &str,
-    root_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
     folders: &[ContinuityFolder],
+    account: &LocalSeedContainersContext<'_>,
     sync_mode: LocalSeedSyncMode,
     timestamp_iso: &str,
 ) -> Result<LocalSeedContainersReport, SeedError> {
     let mut report = LocalSeedContainersReport::default();
-    create_seeded_containers_level(
-        storage,
-        organization_id,
-        root_id,
-        signing_private_key,
-        writer_user_id,
-        runtime_peer_seed,
-        folders,
-        "",
-        sync_mode,
+    let ctx = LocalFolderLevelCtx {
+        account,
+        rt_seed: effective_runtime_seed(
+            account.runtime_peer_seed,
+            account.signing_private_key,
+            account.writer_user_id,
+        ),
+        defer_remote_sync: sync_mode == LocalSeedSyncMode::OfflineOnly,
         timestamp_iso,
-        &mut report,
-    )?;
+    };
+    create_seeded_containers_level(storage, account.root_id, "", folders, &ctx, &mut report)?;
     Ok(report)
 }
 
@@ -153,52 +186,37 @@ pub(super) fn is_container_metadata_ready_for_seed_backfill<S: StoragePort + ?Si
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn create_seeded_containers_level<S: StoragePort + ?Sized>(
     storage: &mut S,
-    organization_id: &str,
     parent_id: &str,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    runtime_peer_seed: Option<&str>,
-    folders: &[ContinuityFolder],
     prefix: &str,
-    sync_mode: LocalSeedSyncMode,
-    timestamp_iso: &str,
+    folders: &[ContinuityFolder],
+    ctx: &LocalFolderLevelCtx<'_>,
     report: &mut LocalSeedContainersReport,
 ) -> Result<(), SeedError> {
-    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
-    let defer_remote_sync = sync_mode == LocalSeedSyncMode::OfflineOnly;
+    let account = ctx.account;
     for (idx, folder) in folders.iter().enumerate() {
         let path_key = format!("{prefix}folder/{idx}");
-        let folder_id = seed_folder_id(signing_private_key, parent_id, &folder.name)?;
+        let folder_id = seed_folder_id(account.signing_private_key, parent_id, &folder.name)?;
         if let Some(existing) = get_container(storage, &folder_id)? {
             if existing.parent_id.as_deref() != Some(parent_id) {
                 report.left += 1;
                 continue;
             }
-            if !defer_remote_sync {
+            if !ctx.defer_remote_sync {
                 ensure_local_container_create_intent(
                     storage,
                     &existing,
                     parent_id,
-                    signing_private_key,
-                    timestamp_iso,
+                    account.signing_private_key,
+                    ctx.timestamp_iso,
                 )?;
             }
             if existing.icon.is_none()
                 && folder.icon.is_some()
                 && is_container_metadata_ready_for_seed_backfill(storage, &existing)?
             {
-                backfill_seeded_folder_icon(
-                    storage,
-                    &folder_id,
-                    folder.icon.as_deref(),
-                    signing_private_key,
-                    writer_user_id,
-                    &rt_seed,
-                    timestamp_iso,
-                )?;
+                backfill_seeded_folder_icon(storage, &folder_id, folder.icon.as_deref(), ctx)?;
             }
             report.existing += 1;
         } else {
@@ -208,26 +226,26 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             );
             let display_name = unique_folder_name(&folder.name, &sibling_names);
             let mut rng = SeedDeterministicRng::new(
-                signing_private_key,
+                account.signing_private_key,
                 "folder-create",
                 &folder_id,
-                timestamp_iso,
+                ctx.timestamp_iso,
             );
             let _ = create_child_container(
                 storage,
                 &mut rng,
                 &CreateChildContainerInput {
                     parent_id,
-                    organization_id: Some(organization_id),
+                    organization_id: Some(account.organization_id),
                     name: &display_name,
                     icon: folder.icon.as_deref(),
                     system_slot: None,
                     container_id: Some(&folder_id),
-                    defer_remote_sync,
+                    defer_remote_sync: ctx.defer_remote_sync,
                     await_parent_listing: false,
-                    runtime_seed: &rt_seed,
-                    user_id: Some(writer_user_id),
-                    now_iso: timestamp_iso,
+                    runtime_seed: &ctx.rt_seed,
+                    user_id: Some(account.writer_user_id),
+                    now_iso: ctx.timestamp_iso,
                 },
             )
             .map_err(|err| {
@@ -240,15 +258,10 @@ fn create_seeded_containers_level<S: StoragePort + ?Sized>(
             .insert(path_key.clone(), folder_id.clone());
         create_seeded_containers_level(
             storage,
-            organization_id,
             &folder_id,
-            signing_private_key,
-            writer_user_id,
-            runtime_peer_seed,
-            &folder.folders,
             &format!("{path_key}/"),
-            sync_mode,
-            timestamp_iso,
+            &folder.folders,
+            ctx,
             report,
         )?;
     }
@@ -287,11 +300,13 @@ pub fn apply_file_addition_to_doc(
         doc,
         addition,
         later,
-        &[],
-        &[],
-        local_id,
-        addition_index,
-        signing_private_key,
+        &FileAdditionApplyOptions {
+            row_ids: &[],
+            relative_row_keys: &[],
+            local_id,
+            addition_index,
+            signing_private_key,
+        },
         attribution,
     )
 }
@@ -329,20 +344,16 @@ pub fn deterministic_addition_row_id(
 }
 
 /// Extended variant of [`apply_file_addition_to_doc`] supporting explicit
-/// symbolic row IDs (`row_ids`) and relative-date row keys (`relative_row_keys`).
+/// symbolic row IDs (`options.row_ids`) and relative-date row keys
+/// (`options.relative_row_keys`).
 ///
 /// # Errors
 /// Returns [`SeedError`] on Loro write or deterministic row UUID failure.
-#[allow(clippy::too_many_arguments)]
 pub fn apply_file_addition_to_doc_with_options(
     doc: &LoroDoc,
     addition: &SeedFileAddition,
     later: &[SeedFileAddition],
-    row_ids: &[Option<String>],
-    relative_row_keys: &[String],
-    local_id: &str,
-    addition_index: usize,
-    signing_private_key: &[u8],
+    options: &FileAdditionApplyOptions<'_>,
     attribution: &DocumentRowAttribution,
 ) -> Result<bool, SeedError> {
     let raw_fields = read_raw_structured_fields(doc);
@@ -364,12 +375,12 @@ pub fn apply_file_addition_to_doc_with_options(
         .enumerate()
         .map(|(source_idx, _)| {
             deterministic_addition_row_id(
-                local_id,
-                addition_index,
+                options.local_id,
+                options.addition_index,
                 source_idx,
-                row_ids.get(source_idx).and_then(Option::as_deref),
-                relative_row_keys,
-                signing_private_key,
+                options.row_ids.get(source_idx).and_then(Option::as_deref),
+                options.relative_row_keys,
+                options.signing_private_key,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -380,7 +391,7 @@ pub fn apply_file_addition_to_doc_with_options(
         &expected_row_ids,
         addition,
         later,
-        relative_row_keys,
+        options.relative_row_keys,
     ) else {
         return Ok(false);
     };
@@ -398,12 +409,12 @@ pub fn apply_file_addition_to_doc_with_options(
         let row_id = match expected_row_ids.get(source_idx) {
             Some(id) => id.clone(),
             None => deterministic_addition_row_id(
-                local_id,
-                addition_index,
+                options.local_id,
+                options.addition_index,
                 source_idx,
-                row_ids.get(source_idx).and_then(Option::as_deref),
-                relative_row_keys,
-                signing_private_key,
+                options.row_ids.get(source_idx).and_then(Option::as_deref),
+                options.relative_row_keys,
+                options.signing_private_key,
             )?,
         };
         if existing_row_ids.contains(row_id.as_str()) {
@@ -414,31 +425,39 @@ pub fn apply_file_addition_to_doc_with_options(
     Ok(true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn backfill_seeded_folder_icon<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder_id: &str,
     icon: Option<&str>,
-    signing_private_key: &[u8],
-    writer_user_id: &str,
-    rt_seed: &str,
-    timestamp_iso: &str,
+    ctx: &LocalFolderLevelCtx<'_>,
 ) -> Result<(), SeedError> {
-    let mut rng =
-        SeedDeterministicRng::new(signing_private_key, "folder-icon", folder_id, timestamp_iso);
+    let account = ctx.account;
+    let mut rng = SeedDeterministicRng::new(
+        account.signing_private_key,
+        "folder-icon",
+        folder_id,
+        ctx.timestamp_iso,
+    );
     let writer = resolve_record_writer(
         storage,
         &mut rng,
         CONTAINER_METADATA_APP_KIND,
         folder_id,
-        rt_seed,
-        Some(writer_user_id),
+        &ctx.rt_seed,
+        Some(account.writer_user_id),
     )?;
-    let _ = set_container_icon(storage, &mut rng, folder_id, icon, &writer, timestamp_iso)
-        .map_err(|err| {
-            SeedError::InvalidSpec(format!(
-                "failed to backfill folder icon for {folder_id}: {err}"
-            ))
-        })?;
+    let _ = set_container_icon(
+        storage,
+        &mut rng,
+        folder_id,
+        icon,
+        &writer,
+        ctx.timestamp_iso,
+    )
+    .map_err(|err| {
+        SeedError::InvalidSpec(format!(
+            "failed to backfill folder icon for {folder_id}: {err}"
+        ))
+    })?;
     Ok(())
 }

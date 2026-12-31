@@ -234,28 +234,7 @@
     "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_pairing_tests.rs": {
       "rustTooManyArguments": 3
     },
-    "packages/core/crates/tearleads-engine/src/seed/container_metadata.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/container_metadata_pull.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/container_metadata_retry.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/seed/document_create_plan.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/document_local_helpers.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/seed/document_online_recovery.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-engine/src/seed/external_shares.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/owner_merge.rs": {
       "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {

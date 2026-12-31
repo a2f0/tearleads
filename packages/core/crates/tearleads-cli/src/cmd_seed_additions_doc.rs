@@ -21,7 +21,7 @@ use tearleads_engine::crdt::{
 };
 use tearleads_engine::seed::deterministic::{derive_stable_document_id, seed_local_id};
 use tearleads_engine::seed::document_builder::{
-    apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
+    FileAdditionApplyOptions, apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
     deterministic_addition_row_id,
 };
 use tearleads_engine::seed::documents::{
@@ -133,11 +133,13 @@ pub(crate) fn apply_one_member_task<
             &recon.doc,
             addition,
             later,
-            row_ids,
-            relative_row_keys,
-            owner_local_id,
-            *addition_idx,
-            &derived.keys.signing_secret_key,
+            &FileAdditionApplyOptions {
+                row_ids,
+                relative_row_keys,
+                local_id: owner_local_id,
+                addition_index: *addition_idx,
+                signing_private_key: &derived.keys.signing_secret_key,
+            },
             &DocumentRowAttribution {
                 user_id: member_user_id.to_owned(),
                 at: now_iso.to_owned(),

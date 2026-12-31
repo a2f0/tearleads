@@ -21,7 +21,7 @@ use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
 use super::SeedError;
 use super::document_builder::{
-    apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
+    FileAdditionApplyOptions, apply_file_addition_to_doc_with_options, apply_note_addition_to_doc,
 };
 use super::document_local_persist::build_queued_history_row;
 use super::documents::resolve_file_addition_for_account;
@@ -141,11 +141,13 @@ pub(super) fn apply_local_file_additions<S: StoragePort + ?Sized>(
             &doc,
             add,
             later,
-            row_ids,
-            relative_row_keys,
-            local_id,
-            idx,
-            signing_private_key,
+            &FileAdditionApplyOptions {
+                row_ids,
+                relative_row_keys,
+                local_id,
+                addition_index: idx,
+                signing_private_key,
+            },
             &attr,
         )? {
             applied += 1;

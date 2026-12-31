@@ -14,6 +14,7 @@ use crate::blobs::BlobStorePort;
 use crate::crdt::encode_base64;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
+use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
 use crate::sync::http::SyncHttpClient;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -24,7 +25,9 @@ use super::document_builder::{
     BuiltSeedDocument, SeedDocumentBuildInput, build_seeded_document_create_plan,
     build_seeded_loro_document,
 };
-use super::document_online_recovery::{FoundingContentCheck, recover_409_online_document};
+use super::document_online_recovery::{
+    FoundingContentCheck, OnlineDocRecoveryTarget, recover_409_online_document,
+};
 use super::documents::{
     OWNER_SEED_DOCUMENT_KEY, PreparedAttachment, SeedDocument, continuity_seed_tag,
     prepare_continuity_attachments, with_continuity_avatar,
@@ -312,17 +315,16 @@ where
             prepared,
         }
     };
+    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
     let recovered = match recover_409_online_document(
-        storage,
-        sync_client,
-        crypto,
-        rng,
-        held_citations,
-        local_id,
-        document_id,
-        container_id,
-        Some(container_proj),
-        input.organization_id,
+        &mut lane,
+        &OnlineDocRecoveryTarget {
+            local_id,
+            document_id,
+            fallback_container_id: container_id,
+            container_projection: Some(container_proj),
+            organization_id: input.organization_id,
+        },
         &founding_check,
         &input.mutation_ctx,
         &mut input.known_keks,
