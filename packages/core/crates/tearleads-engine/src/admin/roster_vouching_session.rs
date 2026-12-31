@@ -8,7 +8,7 @@ use tearleads_core::canonical::StringSet;
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
-use super::policy_history::authority_states_of;
+use super::policy_history::{VerifiedPolicyAuthority, authority_state_of_entry};
 use super::policy_history_bundle::verify_and_build_current_bundle;
 use super::policy_history_persist::assert_no_checkpoint_rollback;
 use super::policy_history_walk::{
@@ -68,6 +68,10 @@ impl VerifiedPolicyEntry {
 
     pub(super) fn projection_opt(&self) -> Option<VerifiedPolicyProjectionRef<'_>> {
         self.0.get("projection").map(VerifiedPolicyProjectionRef)
+    }
+
+    pub(super) fn to_authority_state(&self) -> Option<Value> {
+        authority_state_of_entry(self.0.as_object()?)
     }
 }
 
@@ -202,24 +206,18 @@ impl<'a> VerifiedProjectionMember<'a> {
     }
 }
 
-/// Verified external authority JSON built strictly from a verified `Admins` staged policy.
+/// Verified external authority built strictly from a verified `Admins` staged policy.
 #[derive(Debug)]
 #[repr(transparent)]
-pub(super) struct VerifiedExternalAuthority(Value);
+pub(super) struct VerifiedExternalAuthority(VerifiedPolicyAuthority);
 
 impl VerifiedExternalAuthority {
-    pub(super) const fn as_value(&self) -> &Value {
+    pub(super) const fn as_policy_authority(&self) -> &VerifiedPolicyAuthority {
         &self.0
     }
 
     pub(super) fn projections(&self) -> impl Iterator<Item = VerifiedPolicyProjectionRef<'_>> {
-        self.0
-            .get("states")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|state| state.get("projection"))
-            .map(VerifiedPolicyProjectionRef)
+        self.0.projections().map(VerifiedPolicyProjectionRef)
     }
 
     pub(super) fn projection_for_head(
@@ -228,14 +226,7 @@ impl VerifiedExternalAuthority {
         version: u64,
     ) -> Option<VerifiedPolicyProjectionRef<'_>> {
         self.0
-            .get("states")?
-            .as_array()?
-            .iter()
-            .find(|candidate| {
-                candidate.pointer("/head/stateHash").and_then(Value::as_str) == Some(state_hash)
-                    && candidate.pointer("/head/version").and_then(Value::as_u64) == Some(version)
-            })
-            .and_then(|candidate| candidate.get("projection"))
+            .projection_for_head(state_hash, version)
             .map(VerifiedPolicyProjectionRef)
     }
 }
@@ -351,13 +342,8 @@ pub(super) struct VerifiedStagedPolicy {
 
 impl VerifiedStagedPolicy {
     pub(super) fn build_external_authority(&self) -> Result<VerifiedExternalAuthority, SyncError> {
-        let raw_entries: Vec<Value> = self.entries.iter().map(|e| e.0.clone()).collect();
-        let states = authority_states_of(&raw_entries)
-            .ok_or_else(|| SyncError::protocol("authority entry missing state or projection"))?;
-        Ok(VerifiedExternalAuthority(crate::json_obj! {
-            "currentHead": self.head.to_json(),
-            "states": states,
-        }))
+        VerifiedPolicyAuthority::from_verified_staged(&self.head, &self.entries)
+            .map(VerifiedExternalAuthority)
     }
 }
 
@@ -386,9 +372,9 @@ where
     let mut walk = HistoryWalkState::new();
     let mut after_version: u64 = 0;
     let mut active_pin = query.pinned_state_hash.map(str::to_owned);
-    let ext_val = query
+    let ext_auth = query
         .external_authority
-        .map(VerifiedExternalAuthority::as_value);
+        .map(VerifiedExternalAuthority::as_policy_authority);
 
     for _ in 0..MAX_ROSTER_HISTORY_PAGES {
         let mut path = format!(
@@ -417,12 +403,12 @@ where
         populate_staged_signers_for_entries(env, signers, &walk, &slice, query.external_authority)?;
         walk_and_verify_page(
             &mut walk,
-            &slice.entries,
+            &slice,
             &WalkPageContext {
                 principal_type: query.principal_type,
                 principal_id: query.principal_id,
                 signers,
-                external_authority: ext_val,
+                external_authority: ext_auth,
                 expected_references: &[],
                 checkpoint_json: cp_json.as_ref(),
                 more: slice.next_after_version.is_some(),

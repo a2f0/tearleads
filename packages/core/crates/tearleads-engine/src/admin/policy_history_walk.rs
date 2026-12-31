@@ -12,6 +12,7 @@ use tearleads_core::keying::{
     read_artifacts,
 };
 
+use super::policy_history::VerifiedPolicyAuthority;
 use super::policy_types::PrincipalHeadRef;
 use super::wire::{opt_u64, req_array, req_non_empty_str, req_obj, req_u64};
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
@@ -69,7 +70,7 @@ impl PrefixBase {
 
 pub(super) struct HistoryWalkState {
     pub(super) previous_entry: Option<Value>,
-    pub(super) latest_authority: Option<Value>,
+    pub(super) latest_authority: Option<PrincipalHeadRef>,
     pub(super) index: HistoryIndex,
     pub(super) leaf_entries: Vec<(String, Value)>,
     pub(super) prefix_base: PrefixBase,
@@ -118,11 +119,17 @@ pub(super) struct VerifiedPageSlice {
     pub(super) current_member_envelopes: Option<Value>,
 }
 
+impl VerifiedPageSlice {
+    pub(super) fn state_hash(&self) -> Result<String, SyncError> {
+        extract_state_hash(&self.current_state)
+    }
+}
+
 pub(super) struct WalkPageContext<'a> {
     pub(super) principal_type: &'a str,
     pub(super) principal_id: &'a str,
     pub(super) signers: &'a [PrincipalPolicySignerKey],
-    pub(super) external_authority: Option<&'a Value>,
+    pub(super) external_authority: Option<&'a VerifiedPolicyAuthority>,
     pub(super) expected_references: &'a [PrincipalHeadRef],
     pub(super) checkpoint_json: Option<&'a Value>,
     pub(super) more: bool,
@@ -130,24 +137,32 @@ pub(super) struct WalkPageContext<'a> {
 
 pub(super) fn walk_and_verify_page(
     walk: &mut HistoryWalkState,
-    entries: &[Value],
+    page: &VerifiedPageSlice,
     ctx: &WalkPageContext<'_>,
 ) -> Result<(), SyncError> {
+    let entries = &page.entries;
     if entries.is_empty() {
         return Err(SyncError::protocol(
             "principal history page contained zero entries",
         ));
     }
     let prev_art = opt_artifact(walk.previous_entry.as_ref())?;
-    let auth_art = opt_artifact(walk.latest_authority.as_ref())?;
-    let entries_art = artifact_from_json(&Value::Array(entries.to_vec()))?;
+    let latest_auth_json = walk
+        .latest_authority
+        .as_ref()
+        .map(PrincipalHeadRef::to_json);
+    let auth_art = opt_artifact(latest_auth_json.as_ref())?;
+    let entries_art = artifact_from_json(&Value::Array(entries.clone()))?;
     let signers_art = artifact_from_json(&Value::Array(
         ctx.signers
             .iter()
             .map(|s| crate::json_obj! { "userId": &s.user_id, "signingKeyFingerprint": &s.signing_key_fingerprint })
             .collect(),
     ))?;
-    let ext_art = opt_artifact(ctx.external_authority)?;
+    let ext_art = opt_artifact(
+        ctx.external_authority
+            .map(VerifiedPolicyAuthority::as_value),
+    )?;
     let refs_art = if ctx.expected_references.is_empty() {
         artifact_undefined()
     } else {
@@ -223,7 +238,7 @@ pub(super) fn walk_and_verify_page(
     verify_obligations(&obligations)?;
     record_verified_page_entries(
         walk,
-        entries,
+        page,
         accepted.walk.latest_authority_entry,
         accepted.index,
     )
@@ -231,11 +246,11 @@ pub(super) fn walk_and_verify_page(
 
 fn record_verified_page_entries(
     walk: &mut HistoryWalkState,
-    entries: &[Value],
+    page: &VerifiedPageSlice,
     latest_authority_entry: Option<usize>,
     next_index: Option<HistoryIndex>,
 ) -> Result<(), SyncError> {
-    for (idx, entry) in entries.iter().enumerate() {
+    for (idx, entry) in page.entries.iter().enumerate() {
         let state_val = entry
             .get("state")
             .ok_or_else(|| SyncError::protocol("verified history entry missing state"))?;
@@ -243,10 +258,16 @@ fn record_verified_page_entries(
         let leaf = read_artifact(Some(&state_art), "state", history_index_leaf)??;
         walk.leaf_entries.push((hex_lower(&leaf), entry.clone()));
         if latest_authority_entry == Some(idx) {
-            walk.latest_authority = state_val.get("externalAuthority").cloned();
+            let ea = state_val
+                .get("externalAuthority")
+                .filter(|v| v.is_object())
+                .ok_or_else(|| {
+                    SyncError::protocol("verified history entry missing externalAuthority")
+                })?;
+            walk.latest_authority = Some(PrincipalHeadRef::from_json(ea)?);
         }
     }
-    walk.previous_entry = entries.last().cloned();
+    walk.previous_entry = page.entries.last().cloned();
     if let Some(index) = next_index {
         walk.index = index;
     }

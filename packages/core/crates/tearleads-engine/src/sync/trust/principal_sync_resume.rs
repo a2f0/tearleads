@@ -152,14 +152,15 @@ fn try_verify_bundle_incrementally(
     if entries.len() > k {
         let delta = entries.get(k..)?;
         let prev_entry = &res.leaf_entries.get(k - 1)?.1;
+        let latest_auth_json = res.latest_authority.as_ref().map(PrincipalHeadRef::to_json);
         if let Err(err) = verify_delta_entries_for_bundle(
             &res.head.principal_type,
             &res.head.principal_id,
             prev_entry,
-            res.latest_authority.as_ref(),
+            latest_auth_json.as_ref(),
             delta,
             signers,
-            ext_auth,
+            ext_auth.map(crate::admin::policy_history::VerifiedPolicyAuthority::as_value),
             expected_reference,
             existing_cp,
         ) {

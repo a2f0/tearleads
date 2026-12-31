@@ -5,7 +5,6 @@ use tearleads_client::repos::org_read_model::{OrgDirectoryUserStatus, load_org_d
 
 use super::group_commit::GroupCommitInput;
 use super::policy_mutations::PrincipalSigner;
-use super::policy_signer_identities::projection_member;
 use super::policy_snapshot::CachedPolicy;
 use crate::sync::SyncError;
 
@@ -32,10 +31,7 @@ pub(super) fn check_enrolment<S: StoragePort + ?Sized>(
             input.group_id == members.snapshot.head.principal_id
         }
         // The signed history knows of a member who came and went unnoticed.
-        None => !members.summary.entries.iter().any(|state| {
-            let projection = state.get("projection");
-            projection.is_some_and(|it| projection_member(it, user_id).is_some())
-        }),
+        None => !members.summary.ever_named_member(user_id),
     };
     let checkpoints = &signer.checkpoints;
     if is_meant && checkpoints.has_proved(user_id, identity_bundle_fingerprint) {

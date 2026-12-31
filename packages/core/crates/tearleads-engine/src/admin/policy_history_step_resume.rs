@@ -16,7 +16,7 @@ use super::policy_history_resume::{
 };
 use super::policy_history_step::{PolicyHistoryRead, PolicyHistorySource};
 use super::policy_history_walk::{
-    HistoryWalkState, PrefixBase, VerifiedPageSlice, extract_state_hash, validate_principal_kind,
+    HistoryWalkState, PrefixBase, VerifiedPageSlice, validate_principal_kind,
 };
 use super::wire::push_query_param;
 use crate::sync::{SyncError, artifact_from_json, is_sha256_hex, validate_path_segment};
@@ -78,12 +78,12 @@ pub(super) fn build_history_page_path(
     }
 }
 
-/// Pins `active_pin` to `current_state.stateHash` or refuses a mismatch.
+/// Pins `active_pin` to `page.current_state.stateHash` or refuses a mismatch.
 pub(super) fn assert_or_pin_page_state_hash(
     active_pin: &mut Option<String>,
-    current_state: &Value,
+    page: &VerifiedPageSlice,
 ) -> Result<(), SyncError> {
-    let page_hash = extract_state_hash(current_state)?;
+    let page_hash = page.state_hash()?;
     match active_pin.as_deref() {
         Some(expected) if expected != page_hash => {
             Err(SyncError::Keying(KeyingRefusal::verification(
@@ -232,7 +232,7 @@ pub(super) fn apply_page_one_resume(
     state: &mut HistoryWalkState,
     after_version: &mut u64,
     resume_mode: &mut WalkResumeMode,
-    body: &Value,
+    has_history_page: bool,
     page: &mut VerifiedPageSlice,
 ) -> PageOneResumeAction {
     if state.pages_fetched > 0 {
@@ -241,7 +241,7 @@ pub(super) fn apply_page_one_resume(
     match std::mem::replace(resume_mode, WalkResumeMode::Fresh) {
         WalkResumeMode::Fresh => PageOneResumeAction::VerifyPage,
         WalkResumeMode::ResumedDelta { from_version } => {
-            if *after_version > 0 && body.get("historyPage").is_none_or(Value::is_null) {
+            if *after_version > 0 && !has_history_page {
                 let k = state.leaf_entries.len();
                 if page.entries.len() == k
                     && wire_prefix_matches_slice(&state.leaf_entries, &page.entries, k)

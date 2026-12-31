@@ -1,7 +1,8 @@
 //! Paged principal & projection policy history fetching and orchestration.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
+use tearleads_core::canonical::{StringMap, StringSet};
 use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificationCode};
 
 use super::http::AdminHttpClient;
@@ -14,10 +15,12 @@ pub use super::policy_history_step::{
     PolicyHistoryRead, PolicyHistoryReadStep, PolicyHistorySource,
 };
 use super::policy_history_walk::parse_head_from_state;
+use super::policy_signer_identities::ProjectionView;
 use super::policy_types::PrincipalHeadRef;
-use crate::sync::SyncError;
+use super::roster_vouching_session::VerifiedPolicyEntry;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::verified_read::run_verified_read;
+use crate::sync::{SyncError, VerifiedAdminsAuthorityToken};
 
 /// Canonical `principal_history_*` scope identifier (`"{principal_type}:{principal_id}"`).
 #[must_use]
@@ -38,8 +41,8 @@ pub struct PrincipalHistoryFetchRequest<'a> {
     pub pinned_state_hash: Option<&'a str>,
     /// Trusted signer ML-DSA-87 public keys.
     pub signers: &'a [PrincipalPolicySignerKey],
-    /// Optional external-authority anchor JSON.
-    pub external_authority: Option<&'a Value>,
+    /// Optional verified external-authority anchor.
+    pub external_authority: Option<&'a VerifiedPolicyAuthority>,
     /// Expected head references that must appear in the verified chain.
     pub expected_references: &'a [PrincipalHeadRef],
     /// Current ISO-8601 timestamp for checkpoint persistence.
@@ -80,26 +83,141 @@ pub struct VerifiedPrincipalHistorySummary {
     pub pages_fetched: usize,
 }
 
+/// Verified external-authority history anchor built strictly from a
+/// [`VerifiedPrincipalHistorySummary`] (or a verified staged `Admins` policy).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct VerifiedPolicyAuthority(Value);
+
+impl VerifiedPolicyAuthority {
+    pub(crate) const fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// Constructs from an `Admins` authority history verified by
+    /// `OrganizationAdmins::of_verified` (sealed by [`VerifiedAdminsAuthorityToken`]).
+    pub(crate) const fn from_verified_admins_history(
+        _token: VerifiedAdminsAuthorityToken,
+        value: Value,
+    ) -> Self {
+        Self(value)
+    }
+
+    pub(super) fn current_head(&self) -> Option<PrincipalHeadRef> {
+        PrincipalHeadRef::from_json(self.0.get("currentHead")?).ok()
+    }
+
+    pub(super) fn principal_id(&self) -> Option<&str> {
+        self.0
+            .pointer("/currentHead/principalId")
+            .and_then(Value::as_str)
+    }
+
+    pub(super) fn state_hashes(&self) -> StringSet {
+        self.0
+            .get("states")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                entry
+                    .pointer("/head/stateHash")?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect()
+    }
+
+    pub(super) fn states_by_version_and_hash(&self) -> StringMap<String> {
+        let mut allowed = StringMap::new();
+        if let Some(states) = self.0.get("states").and_then(Value::as_array) {
+            for item in states {
+                if let (Some(ver), Some(hash)) = (
+                    item.pointer("/head/version").and_then(Value::as_u64),
+                    item.pointer("/head/stateHash").and_then(Value::as_str),
+                ) {
+                    let _ = allowed.insert(format!("{ver}:{hash}"), hash.to_owned());
+                }
+            }
+        }
+        allowed
+    }
+
+    pub(super) fn projections(&self) -> impl Iterator<Item = &Value> {
+        self.0
+            .get("states")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|state| state.get("projection"))
+    }
+
+    pub(super) fn projection_for_head(&self, state_hash: &str, version: u64) -> Option<&Value> {
+        self.0
+            .get("states")?
+            .as_array()?
+            .iter()
+            .find(|candidate| {
+                candidate.pointer("/head/stateHash").and_then(Value::as_str) == Some(state_hash)
+                    && candidate.pointer("/head/version").and_then(Value::as_u64) == Some(version)
+            })
+            .and_then(|candidate| candidate.get("projection"))
+    }
+
+    pub(super) fn from_verified_staged(
+        head: &PrincipalHeadRef,
+        entries: &[VerifiedPolicyEntry],
+    ) -> Result<Self, SyncError> {
+        let states: Option<Vec<Value>> = entries
+            .iter()
+            .map(VerifiedPolicyEntry::to_authority_state)
+            .collect();
+        let states = states
+            .ok_or_else(|| SyncError::protocol("authority entry missing state or projection"))?;
+        Ok(Self(crate::json_obj! {
+            "currentHead": head.to_json(),
+            "states": states,
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn from_test_value(value: Value) -> Self {
+        Self(value)
+    }
+}
+
 impl VerifiedPrincipalHistorySummary {
-    /// This history as the authority that another principal's states cite.
+    /// This history as the verified authority that another principal's states cite.
     #[must_use]
-    pub fn external_authority(&self) -> Value {
-        crate::json_obj! {
+    pub fn external_authority(&self) -> VerifiedPolicyAuthority {
+        VerifiedPolicyAuthority(crate::json_obj! {
             "currentHead": self.head.to_json(),
             "states": &self.authority_states,
-        }
+        })
     }
+
+    /// Whether any verified projection in this history named `user_id`.
+    pub(super) fn ever_named_member(&self, user_id: &str) -> bool {
+        self.entries.iter().any(|entry| {
+            entry
+                .get("projection")
+                .is_some_and(|proj| ProjectionView(proj).has_member(user_id))
+        })
+    }
+}
+
+/// `{ head, projection }` of one verified history entry object.
+pub(super) fn authority_state_of_entry(entry: &Map<String, Value>) -> Option<Value> {
+    let head = parse_head_from_state(entry.get("state")?).ok()?;
+    let projection = entry.get("projection")?;
+    Some(crate::json_obj! { "head": head.to_json(), "projection": projection })
 }
 
 /// `{ head, projection }` of each history entry, or `None` if one is malformed.
 pub(super) fn authority_states_of(entries: &[Value]) -> Option<Vec<Value>> {
     entries
         .iter()
-        .map(|entry| {
-            let head = parse_head_from_state(entry.get("state")?).ok()?;
-            let projection = entry.get("projection")?;
-            Some(crate::json_obj! { "head": head.to_json(), "projection": projection })
-        })
+        .map(|entry| authority_state_of_entry(entry.as_object()?))
         .collect()
 }
 

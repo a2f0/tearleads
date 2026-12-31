@@ -12,6 +12,7 @@ use super::policy_history_org::{
     VerifiedOrganizationDirectoryPayload, bind_organization_directory_payload,
     diff_organization_group_heads, diff_principal_projection_members,
 };
+pub(super) use super::policy_history_proof::VerifiedPageEntry;
 use super::policy_snapshot::{parse_grant_entries, parse_projection_entries};
 use super::policy_types::PrincipalHeadRef;
 use super::wire::{req_field, req_non_empty_str, req_obj, req_u64};
@@ -21,7 +22,7 @@ use crate::sync::SyncError;
 const PAGE_SIZE: u64 = 32;
 
 /// Verified history entries by state hash.
-pub(super) type EntriesByHash = BTreeMap<String, Value>;
+pub(super) type EntriesByHash = BTreeMap<String, VerifiedPageEntry>;
 
 /// The versions one page shows.
 pub(super) struct PageWindow {
@@ -32,9 +33,9 @@ pub(super) struct PageWindow {
     /// Oldest version shown.
     pub(super) first_version: u64,
     /// Entry before the oldest one shown, which that one is compared with.
-    pub(super) predecessor: Option<Value>,
+    pub(super) predecessor: Option<VerifiedPageEntry>,
     /// Entries shown, oldest first.
-    pub(super) entries: Vec<Value>,
+    pub(super) entries: Vec<VerifiedPageEntry>,
 }
 
 /// Signed group directories of a page's organization versions.
@@ -94,20 +95,20 @@ enum GroupDetails<'a> {
 
 /// The newest page of a history the server gave no answer about.
 pub(super) fn encode_unavailable(principal_type: &str, principal_id: &str) -> Value {
-    encode_page(principal_type, principal_id, None, &Value::Null)
+    encode_page(principal_type, principal_id, None, None)
 }
 
 fn encode_page(
     principal_type: &str,
     principal_id: &str,
     next_before_version: Option<u64>,
-    entries: &Value,
+    entries: Option<Vec<Value>>,
 ) -> Value {
     crate::json_obj! {
         "principalType": principal_type,
         "principalId": principal_id,
         "nextBeforeVersion": next_before_version,
-        "entries": entries,
+        "entries": entries.map_or(Value::Null, Value::Array),
     }
 }
 
@@ -126,16 +127,7 @@ impl PageWindow {
             ));
         }
         let first_version = before_version.saturating_sub(PAGE_SIZE).max(1);
-        let entry_at = |version: u64| {
-            usize::try_from(version - 1)
-                .ok()
-                .and_then(|index| summary.entries.get(index))
-                .filter(|entry| {
-                    entry.pointer("/state/version").and_then(Value::as_u64) == Some(version)
-                })
-                .cloned()
-                .ok_or_else(|| SyncError::protocol("policy history is missing a version"))
-        };
+        let entry_at = |version: u64| VerifiedPageEntry::from_summary_version(summary, version);
         Ok(Self {
             head: summary.head.clone(),
             before_version,
@@ -157,7 +149,8 @@ impl PageWindow {
         cached_prefix: &[VerifiedOrganizationDirectoryPayload],
         delta_payloads: &[OrganizationDirectoryPayloadEvidence],
     ) -> Result<(PageDirectories, Vec<VerifiedOrganizationDirectoryPayload>), SyncError> {
-        let signed: Vec<&Value> = self.predecessor.iter().chain(&self.entries).collect();
+        let signed: Vec<&VerifiedPageEntry> =
+            self.predecessor.iter().chain(&self.entries).collect();
         if cached_prefix.len().saturating_add(delta_payloads.len()) != signed.len() {
             return Err(SyncError::protocol(
                 "organization policy history is missing a directory",
@@ -172,12 +165,10 @@ impl PageWindow {
         for (index, entry) in signed.into_iter().enumerate() {
             let bound = if let Some(cached) = cached_prefix.get(index) {
                 let expected_hash = entry
-                    .pointer("/state/stateHash")
-                    .and_then(Value::as_str)
+                    .state_hash()
                     .ok_or_else(|| SyncError::protocol("verified history entry missing state"))?;
                 let expected_version = entry
-                    .pointer("/state/version")
-                    .and_then(Value::as_u64)
+                    .version()
                     .ok_or_else(|| SyncError::protocol("verified history entry missing version"))?;
                 if cached.reference.state_hash != expected_hash
                     || cached.reference.version != expected_version
@@ -263,7 +254,7 @@ impl PageWindow {
     }
 
     /// Signed entries covered by this window (predecessor first, then oldest..newest).
-    pub(super) fn signed_entries(&self) -> impl Iterator<Item = &Value> {
+    pub(super) fn signed_entries(&self) -> impl Iterator<Item = &VerifiedPageEntry> {
         self.predecessor.iter().chain(&self.entries)
     }
 
@@ -310,18 +301,19 @@ impl PageWindow {
             &self.head.principal_type,
             &self.head.principal_id,
             (self.first_version > 1).then_some(self.first_version),
-            &Value::Array(entries),
+            Some(entries),
         ))
     }
 }
 
 fn describe_entry(
-    previous: Option<&Value>,
-    entry: &Value,
+    previous: Option<&VerifiedPageEntry>,
+    entry: &VerifiedPageEntry,
 ) -> Result<Map<String, Value>, SyncError> {
     let ctx = "policy_history_entry";
-    let state = req_obj(req_field(req_obj(entry, ctx)?, "state", ctx)?, ctx)?;
-    let members = parse_projection_entries(entry.get("projection"))?;
+    let obj = entry.as_object(ctx)?;
+    let state = req_obj(req_field(obj, "state", ctx)?, ctx)?;
+    let members = parse_projection_entries(obj, "projection")?;
     let signed_at = req_non_empty_str(state, "signedAt", ctx)?;
     let mut described = Map::new();
     let mut put = |key: &str, value: Value| {
@@ -350,12 +342,17 @@ fn describe_entry(
     Ok(described)
 }
 
-fn describe_member_changes(previous: Option<&Value>, entry: &Value) -> Result<Value, SyncError> {
+fn describe_member_changes(
+    previous: Option<&VerifiedPageEntry>,
+    entry: &VerifiedPageEntry,
+) -> Result<Value, SyncError> {
     let before = match previous {
-        Some(entry) => parse_projection_entries(entry.get("projection"))?,
+        Some(prev) => {
+            parse_projection_entries(prev.as_object("policy_history_entry")?, "projection")?
+        }
         None => Vec::new(),
     };
-    let after = parse_projection_entries(entry.get("projection"))?;
+    let after = parse_projection_entries(entry.as_object("policy_history_entry")?, "projection")?;
     let diff = diff_principal_projection_members(&before, &after);
     let mut changes = BTreeMap::new();
     let mut put = |user_id: &str, kind: &str, previous: Option<&str>, next: Option<&str>| {
@@ -379,16 +376,19 @@ fn describe_member_changes(previous: Option<&Value>, entry: &Value) -> Result<Va
     Ok(Value::Array(changes.into_values().collect()))
 }
 
-fn describe_grant_changes(previous: Option<&Value>, entry: &Value) -> Result<Value, SyncError> {
+fn describe_grant_changes(
+    previous: Option<&VerifiedPageEntry>,
+    entry: &VerifiedPageEntry,
+) -> Result<Value, SyncError> {
     let mut access: StringMap<(Option<String>, Option<String>)> = StringMap::new();
-    if let Some(previous) = previous {
-        for grant in parse_grant_entries(previous.get("grants"))? {
+    if let Some(prev) = previous {
+        for grant in parse_grant_entries(prev.as_object("policy_history_entry")?, "grants")? {
             if let Some(slot) = access.get_or_insert_default(&grant.container_id) {
                 slot.0 = Some(grant.access_level);
             }
         }
     }
-    for grant in parse_grant_entries(entry.get("grants"))? {
+    for grant in parse_grant_entries(entry.as_object("policy_history_entry")?, "grants")? {
         if let Some(slot) = access.get_or_insert_default(&grant.container_id) {
             slot.1 = Some(grant.access_level);
         }

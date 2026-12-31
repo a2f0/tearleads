@@ -30,28 +30,20 @@ pub type ParallelReadSlotId = u64;
 /// Progress returned by [`PolicyHistoryPageReadStep::step_parallel`].
 #[derive(Debug)]
 pub enum PolicyHistoryParallelProgress {
-    /// Dispatch zero or more new GET requests (`(slot_id, path)`) while waiting
-    /// for currently in-flight slots to answer.
+    /// Dispatch new GET requests while waiting for in-flight slots to answer.
     Waiting {
         /// New HTTP GET requests to start immediately.
         dispatch: Vec<(ParallelReadSlotId, String)>,
-        /// `true` whenever this step verified and persisted new history entries
-        /// or directories to SQLite (so the runtime can emit a progressive UI
-        /// slice invalidation).
+        /// `true` whenever this step verified and persisted new history data to SQLite.
         progressed: bool,
-        /// `true` when sync overtook `Admins` and restarted the workflow from
-        /// `Phase::Start`; the runtime must drop any older sibling HTTP ops
-        /// before dispatching `dispatch`.
+        /// `true` when sync overtook `Admins` and restarted from `Phase::Start`.
         reset_siblings: bool,
     },
     /// Completed reading the full page; any sibling slots should be dropped.
     Done {
         /// Encoded page JSON.
         page: Value,
-        /// `true` iff this step verified and persisted new history entries or
-        /// directories to SQLite (used to emit progressive UI notifications
-        /// without looping on 0-HTTP warm reads, unanswered fallbacks, or
-        /// withheld deleted-group responses).
+        /// `true` iff this step verified and persisted new history data to SQLite.
         progressed: bool,
     },
 }
@@ -244,9 +236,7 @@ impl PolicyHistoryPageReadStep {
                     api_origin,
                     now_iso,
                     Box::new(parallel),
-                    Vec::new(),
-                    true,
-                    max_new_slots,
+                    ParallelPumpState::fresh(true, max_new_slots),
                 )
             }
             Phase::ParallelGroups(parallel) => self.step_parallel_groups(
@@ -301,9 +291,7 @@ impl PolicyHistoryPageReadStep {
                 api_origin,
                 now_iso,
                 parallel,
-                Vec::new(),
-                false,
-                max_new_slots,
+                ParallelPumpState::fresh(false, max_new_slots),
             );
         };
         let Some(pos) = parallel.in_flight.iter().position(|(id, _)| *id == slot_id) else {
@@ -342,9 +330,7 @@ impl PolicyHistoryPageReadStep {
                 api_origin,
                 now_iso,
                 parallel,
-                Vec::new(),
-                false,
-                max_new_slots,
+                ParallelPumpState::fresh(false, max_new_slots),
             );
         }
         let mut dispatch = Vec::new();
@@ -386,22 +372,21 @@ impl PolicyHistoryPageReadStep {
             api_origin,
             now_iso,
             parallel,
-            dispatch,
-            progressed,
-            remaining_budget,
+            ParallelPumpState {
+                dispatch,
+                progressed,
+                remaining_budget,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn pump_parallel_groups<S: StoragePort + ?Sized>(
         &mut self,
         storage: &mut S,
         api_origin: &str,
         now_iso: &str,
         mut parallel: Box<ParallelGroupReads>,
-        mut dispatch: Vec<(ParallelReadSlotId, String)>,
-        mut progressed: bool,
-        mut remaining_budget: usize,
+        mut state: ParallelPumpState,
     ) -> Result<PolicyHistoryParallelProgress, SyncError> {
         loop {
             if parallel.reads.queue.is_empty() && parallel.in_flight.is_empty() {
@@ -409,7 +394,10 @@ impl PolicyHistoryPageReadStep {
                     .reads
                     .window
                     .encode_organization(Some(&parallel.reads.groups))
-                    .map(|page| PolicyHistoryParallelProgress::Done { page, progressed });
+                    .map(|page| PolicyHistoryParallelProgress::Done {
+                        page,
+                        progressed: state.progressed,
+                    });
             }
             if parallel.admins_in_flight.is_some()
                 || parallel.reads.queue.is_empty()
@@ -423,9 +411,9 @@ impl PolicyHistoryPageReadStep {
             }
             // Guarantee at least 1 continuation slot when nothing else is in flight
             // for this workflow so an already-admitted read never stalls on drain.
-            if remaining_budget == 0 {
+            if state.remaining_budget == 0 {
                 if parallel.in_flight.is_empty() {
-                    remaining_budget = 1;
+                    state.remaining_budget = 1;
                 } else {
                     break;
                 }
@@ -453,8 +441,8 @@ impl PolicyHistoryPageReadStep {
                     if is_admins {
                         parallel.admins_in_flight = Some(slot_id);
                     }
-                    dispatch.push((slot_id, path));
-                    remaining_budget = remaining_budget.saturating_sub(1);
+                    state.dispatch.push((slot_id, path));
+                    state.remaining_budget = state.remaining_budget.saturating_sub(1);
                     if is_admins {
                         break;
                     }
@@ -469,7 +457,7 @@ impl PolicyHistoryPageReadStep {
                         )
                     })?;
                     parallel.reads.groups.states.extend(found);
-                    progressed = true;
+                    state.progressed = true;
                 }
                 Err(_)
                     if self.restarts < MAX_VERIFIED_READ_RESTARTS
@@ -485,9 +473,25 @@ impl PolicyHistoryPageReadStep {
         }
         self.phase = Phase::ParallelGroups(parallel);
         Ok(PolicyHistoryParallelProgress::Waiting {
-            dispatch,
-            progressed,
+            dispatch: state.dispatch,
+            progressed: state.progressed,
             reset_siblings: false,
         })
+    }
+}
+
+struct ParallelPumpState {
+    dispatch: Vec<(ParallelReadSlotId, String)>,
+    progressed: bool,
+    remaining_budget: usize,
+}
+
+impl ParallelPumpState {
+    const fn fresh(progressed: bool, remaining_budget: usize) -> Self {
+        Self {
+            dispatch: Vec::new(),
+            progressed,
+            remaining_budget,
+        }
     }
 }
