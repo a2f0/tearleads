@@ -113,7 +113,7 @@ pub(crate) fn dirty_slices_for_command(
     sync_status_changed: bool,
 ) -> Vec<SliceId> {
     match method {
-        "remoteAuthWorkflow" | "remoteOrgWorkflow" => {
+        "remoteOrgWorkflow" => {
             let mut slices = vec![
                 SliceId::Runtime,
                 SliceId::SyncQueues,

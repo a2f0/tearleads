@@ -1,7 +1,6 @@
 //! Installing live sync credentials, by what the install has stored of its device.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::device_enrollments::DeviceEnrollmentStatus;
 use tearleads_core::keying::base64::decode_canonical_base64;
@@ -195,12 +194,10 @@ fn a_removed_install_that_is_paired_again_goes_live() {
     let (host, mut state) = removed_install(&mut server, &keys);
     let (approver, mut approver_state) = enroll_root(&mut server, &keys);
 
-    let actor = json!({ "kind": "enrolledDevice" });
     let spec = PairingApprovalSpec {
-        root_verify_b64: &keys.verify,
-        root_encap_b64: &keys.encap,
+        keys: &keys,
         label: "Paired again",
-        actor,
+        use_root_actor: false,
     };
     pair_device(
         &host,

@@ -15,10 +15,6 @@ use crate::test_host::{NativeCallbackHost, find_send_http_effect, sync_on_timer_
 /// Drain lease plus a margin.
 const PAST_LEASE_MS: u64 = 2_001;
 
-fn list_sessions() -> Value {
-    json!({ "operation": "listSessions" })
-}
-
 pub(crate) struct Sync {
     pub(crate) host: NativeCallbackHost,
     pub(crate) state: WasmEngineState,
@@ -65,11 +61,26 @@ impl Sync {
 
     /// Starts a read that keeps nothing, returning its request ID.
     pub(crate) fn start_read(&mut self) -> u64 {
-        first_http(&self.call("remoteAuthWorkflow", &list_sessions())).0
+        let status = crate::test_host::auth_op_proto(
+            &self.host,
+            &mut self.state,
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+        );
+        crate::test_host::find_proto_http(&status).unwrap().0
     }
 
     fn refuse_read(&mut self) -> String {
-        self.refuse("remoteAuthWorkflow", &list_sessions())
+        let req = crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::ListSessions,
+        );
+        let refused = crate::test_host::remote_auth_res_proto(&self.host, &mut self.state, &req)
+            .expect_err("expected sync_http_busy");
+        crate::test_host::assert_proto_err_tag(
+            &refused,
+            tearleads_proto::v1::ErrorCode::InvalidArgument,
+            "sync_http_busy",
+        );
+        refused.message
     }
 
     fn refuse(&mut self, method: &str, params: &Value) -> String {
@@ -80,12 +91,24 @@ impl Sync {
     }
 
     pub(crate) fn try_exclusive(&mut self) -> Value {
-        call_raw(
-            &self.host,
-            &mut self.state,
-            "remoteAuthWorkflow",
-            &json!({ "operation": "revokeSession", "sessionId": "a".repeat(64) }),
-        )
+        let mut req = crate::test_host::auth_op_req(
+            tearleads_proto::engine::v1::RemoteAuthWorkflowOperation::RevokeSession,
+        );
+        req.session_id = Some("a".repeat(64));
+        match crate::test_host::remote_auth_res_proto(&self.host, &mut self.state, &req) {
+            Ok(status) => json!({
+                "ok": true,
+                "result": crate::test_host::proto_status_to_test_json(&status),
+            }),
+            Err(err) => {
+                let code = err
+                    .message
+                    .strip_prefix('[')
+                    .and_then(|s| s.split(']').next())
+                    .unwrap_or("");
+                json!({ "ok": false, "code": code, "message": err.message })
+            }
+        }
     }
 
     fn refuse_exclusive(&mut self) {

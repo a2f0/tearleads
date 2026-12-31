@@ -512,19 +512,13 @@ fn refused_proof_on_committed_remove_device_arms_followup_rotation() {
         .unwrap()
         .set_transparency_manifest(Some(fx.manifest()));
 
-    let mut status = call_ok(
-        &laptop.host,
-        &mut laptop.state,
-        "remoteAuthWorkflow",
-        &json!({
-            "operation": "removeDevice",
-            "userId": TEST_USER_ID,
-            "rootSigningPublicKeyBase64": keys.verify,
-            "rootRecoveryPublicKeyBase64": keys.encap,
-            "targetDeviceId": phone_id,
-            "organizationId": PERSONAL_ORG,
-            "actor": { "kind": "enrolledDevice" },
-        }),
+    let remove_req = keys.remove_device_req(
+        &phone_id,
+        Some(PERSONAL_ORG),
+        crate::test_host::enrolled_device_actor(),
+    );
+    let mut status = crate::test_host::proto_status_to_test_json(
+        &crate::test_host::remote_auth_proto(&laptop.host, &mut laptop.state, &remove_req),
     );
 
     let device_leaves = build_device_states_leaves(&mut fx, &server);

@@ -24,9 +24,7 @@ use crate::org::commands_verified_read::VerifiedReadRequest;
 use crate::org::proto_remote_org::DecodedRemoteOrgWorkflow;
 use crate::remote::commands_remote_stepped_read::SteppedRead;
 #[cfg(test)]
-pub(crate) use crate::remote::commands_remote_test_json::{
-    cmd_remote_auth_workflow, cmd_remote_org_workflow,
-};
+pub(crate) use crate::remote::commands_remote_test_json::cmd_remote_org_workflow;
 use crate::remote::remote_secrets::{RemoteResultMeta, validate_claim_token_for_spec};
 use crate::remote::remote_tape::{
     RemoteStepOutcome, RemoteTapeSpec, RemoteWorkflowOpState, RemoteWorkflowStart, TapeRun,

@@ -54,69 +54,6 @@ fn author_from_change(default_alice: &LiveActor, change: &Value) -> pb::SyncAuth
     author
 }
 
-fn proto_status_to_test_json(status: &pb::SyncStatus) -> Value {
-    let effects: Vec<Value> = status
-        .effects
-        .iter()
-        .filter_map(|e| match &e.effect {
-            Some(pb::host_effect::Effect::SendHttp(http)) => {
-                let method = match http.method() {
-                    pb::SyncHttpMethod::Post => "POST",
-                    pb::SyncHttpMethod::Put => "PUT",
-                    pb::SyncHttpMethod::Patch => "PATCH",
-                    pb::SyncHttpMethod::Delete => "DELETE",
-                    pb::SyncHttpMethod::Get | pb::SyncHttpMethod::Unspecified => "GET",
-                };
-                let headers: Vec<Value> = http
-                    .headers
-                    .iter()
-                    .map(|h| json!({ "name": h.name, "value": h.value }))
-                    .collect();
-                let body_b64 = http
-                    .body
-                    .as_deref()
-                    .map(tearleads_core::keying::base64::encode_canonical_base64);
-                Some(json!({
-                    "type": "sendHttp",
-                    "requestId": http.request_id,
-                    "method": method,
-                    "url": http.url,
-                    "headers": headers,
-                    "bodyBase64": body_b64,
-                }))
-            }
-            _ => None,
-        })
-        .collect();
-    let last_wf = status
-        .last_workflow_result
-        .as_ref()
-        .and_then(|wf| {
-            let pb::sync_workflow_result::Result::RemoteWorkflow(rw) = wf.result.as_ref()?;
-            let mut obj = json!({
-                "requestId": rw.request_id,
-                "ok": rw.ok,
-                "operation": rw.operation,
-                "error": rw.error,
-                "errorCode": rw.error_code,
-                "status": rw.status,
-            });
-            if let Some(raw) = rw.data_json.as_deref()
-                && let Ok(parsed) = serde_json::from_str::<Value>(raw)
-            {
-                obj["data"] = parsed;
-            }
-            Some(obj)
-        })
-        .unwrap_or(Value::Null);
-    json!({
-        "effects": effects,
-        "activeHttpRequestIds": status.active_http_request_ids,
-        "pendingHttpRequestId": status.pending_http_request_id,
-        "lastWorkflowResult": last_wf,
-    })
-}
-
 impl Groups {
     /// Asks for a person to get or lose the container, as the page does. Alice signs that,
     /// unless `change` names somebody else.
@@ -144,7 +81,7 @@ impl Groups {
             .map(str::to_owned);
         let status =
             crate::test_host::remote_container_mutation_proto(&self.host, &mut self.state, &req);
-        proto_status_to_test_json(&status)
+        crate::test_host::proto_status_to_test_json(&status)
     }
 
     pub(super) fn serve_policies_proto(

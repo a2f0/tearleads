@@ -78,19 +78,19 @@ impl Install {
 
     /// Removes another device of the user.
     fn remove(&mut self, server: &mut MockAuthServer, keys: &RootKeys, device_id: &str) {
-        let started = self.call(
-            "remoteAuthWorkflow",
-            &json!({
-                "operation": "removeDevice",
-                "userId": TEST_USER_ID,
-                "targetDeviceId": device_id,
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "actor": { "kind": "enrolledDevice" },
-            }),
+        let req =
+            keys.remove_device_req(device_id, None, crate::test_host::enrolled_device_actor());
+        let started = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        let removed = crate::auth::tests_remote_pairing_fixtures::drive_workflow_proto(
+            &self.host,
+            &mut self.state,
+            server,
+            started,
         );
-        let removed = drive_workflow(&self.host, &mut self.state, server, started);
-        assert_eq!(removed["lastWorkflowResult"]["ok"], true, "{removed}");
+        assert!(
+            crate::test_host::last_remote_workflow_result(&removed).ok,
+            "{removed:?}"
+        );
     }
 
     /// Asks the enrolled device to sign a request to leave an organization.

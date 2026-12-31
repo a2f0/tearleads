@@ -108,19 +108,10 @@ impl Install {
     }
 
     pub(crate) fn start_removal(&mut self, keys: &RootKeys, device_id: &str) -> Value {
-        call_ok(
-            &self.host,
-            &mut self.state,
-            "remoteAuthWorkflow",
-            &json!({
-                "operation": "removeDevice",
-                "userId": TEST_USER_ID,
-                "rootSigningPublicKeyBase64": keys.verify,
-                "rootRecoveryPublicKeyBase64": keys.encap,
-                "targetDeviceId": device_id,
-                "actor": { "kind": "enrolledDevice" },
-            }),
-        )
+        let req =
+            keys.remove_device_req(device_id, None, crate::test_host::enrolled_device_actor());
+        let status = crate::test_host::remote_auth_proto(&self.host, &mut self.state, &req);
+        crate::test_host::proto_status_to_test_json(&status)
     }
 
     /// Answers requests until one of them is the removal itself, which stays open.
