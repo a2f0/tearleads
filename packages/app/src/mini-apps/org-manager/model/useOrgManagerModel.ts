@@ -262,7 +262,6 @@ function useOrgManagerModelControllers(
 ) {
   const { appData, dataState, derivedState, routeState } = base;
   const mutations = useOrgManagerMutations({
-    ...dataState,
     ...derivedState,
     ...interactive.dialogs,
     ...interactive.refreshers,
@@ -279,6 +278,12 @@ function useOrgManagerModelControllers(
     profileDisplayNamesByUserId:
       interactive.profileDisplayNames.profileDisplayNamesByUserId,
     setAddUserId: base.setAddUserId,
+    setError: dataState.setError,
+    setGrants: dataState.setGrants,
+    setGroupPolicyHistory: dataState.setGroupPolicyHistory,
+    setMembers: dataState.setMembers,
+    setMutating: dataState.setMutating,
+    setUserDetail: dataState.setUserDetail,
   });
   const orgSwitcher = useOrgSwitcher({
     activeContainerId: appData.state.containerId,
