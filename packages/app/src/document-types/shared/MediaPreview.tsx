@@ -2,7 +2,7 @@ import { classNames } from "../../components/shared/classNames";
 import type { BackgroundAudioTrack } from "../../host/BackgroundAudioPlayer";
 import { useOptionalAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import { BackgroundAudioControls } from "./BackgroundAudioControls";
-import type { FilePreviewKind } from "./filePreviewKind";
+import type { FilePreviewKind } from "./file/filePreviewKind";
 import "./MediaPreview.css";
 
 export type MediaPreviewKind = Extract<

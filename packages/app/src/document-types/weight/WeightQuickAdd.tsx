@@ -2,10 +2,10 @@ import {
   isValidWeightMeasurement,
   type WeightUnit,
 } from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
-import { TrackerInputField } from "../shared/TrackerFormControls";
-import { TrackerQuickAdd } from "../shared/TrackerQuickAdd";
-import { currentTrackerDateTime } from "../shared/trackerValues";
-import type { AddTrackerRow } from "../shared/useSavedTrackerRows";
+import { TrackerInputField } from "../shared/tracker/TrackerFormControls";
+import { TrackerQuickAdd } from "../shared/tracker/TrackerQuickAdd";
+import { currentTrackerDateTime } from "../shared/tracker/trackerValues";
+import type { AddTrackerRow } from "../shared/tracker/useSavedTrackerRows";
 
 export interface WeightQuickEntry {
   measuredAt: string;

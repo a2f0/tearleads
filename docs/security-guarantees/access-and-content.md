@@ -231,7 +231,7 @@ retained group container grant against the new current principal head:
   fresh recovery-key login recovers the container without another user's repair
   action. **Recoverable.**
 - **Group deleted:**
-  [`deleteOrganizationGroupRows`](../../packages/api/src/workflows/organizations/groupDeletion.ts)
+  [`deleteOrganizationGroupRows`](../../packages/api/src/workflows/organizations/groups/groupDeletion.ts)
   purges encrypted payloads and member envelopes while retaining signed public
   state and committed membership/grant projections for terminal purge proofs.
   **Permanently unrecoverable from server state**, by design (not a client-side

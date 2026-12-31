@@ -4,13 +4,13 @@ import {
   type EngineWasmSyncStatus,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import { reportPaymentRequired } from "./coLocatedRustPaymentRequired";
+import { reportPaymentRequired } from "./sync/coLocatedRustPaymentRequired";
 import {
   DEFAULT_SYNC_HTTP_TIMEOUT_MS,
   type EngineHttpMetricEvent,
   executeBoundedSyncHttpFetch,
   maxSyncHttpBodyBytesForRequest,
-} from "./coLocatedRustSyncHttp";
+} from "./sync/coLocatedRustSyncHttp";
 import {
   type ActiveRustSyncConfigKey,
   type CoLocatedRustSyncEngine,
@@ -20,7 +20,7 @@ import {
   formatWebSocketCloseTrace,
   type MaybePromise,
   WEBSOCKET_OPEN_FAILED_TRACE,
-} from "./coLocatedRustSyncTypes";
+} from "./sync/coLocatedRustSyncTypes";
 
 export type {
   ActiveRustSyncConfigKey,

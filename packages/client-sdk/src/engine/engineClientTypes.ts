@@ -14,9 +14,9 @@ import type {
 import type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
-} from "../sqlite/engine-worker/coLocatedRustCommandTypes";
-import type { CoLocatedRustEngineResultPayload } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
-import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
+} from "../sqlite/engine-worker/protocol/coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineResultPayload } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/sync/coLocatedRustSyncHttp";
 
 export type {
   EngineHttpMetricEvent,

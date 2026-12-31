@@ -16,11 +16,11 @@ import {
   type TrackerRow,
   trackerDetailFields,
   trackerRowMetadata,
-} from "../shared/trackerRows";
+} from "../shared/tracker/trackerRows";
 import {
   formatTrackerMeasuredAt,
   TRACKER_EMPTY_VALUE,
-} from "../shared/trackerValues";
+} from "../shared/tracker/trackerValues";
 
 export interface WeightEntryRow extends TrackerRow {
   weight: string;

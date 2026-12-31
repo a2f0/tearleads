@@ -12,8 +12,8 @@ import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
 import {
   StructuredDocument,
   useStructuredDocumentEditAction,
-} from "../shared/StructuredDocument";
-import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
+} from "../shared/structured/StructuredDocument";
+import { useAttachedStructuredDocument } from "../shared/structured/useAttachedStructuredDocument";
 import {
   VariantDocumentFields,
   type VariantDocumentTypeField,

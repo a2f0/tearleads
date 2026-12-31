@@ -7,7 +7,7 @@ import {
   requestPreviewRead,
   subscribePreviewReadHealth,
 } from "./attachmentPreviewReads";
-import { getFilePreviewKind } from "./filePreviewKind";
+import { getFilePreviewKind } from "./file/filePreviewKind";
 
 type AttachmentStorageKeyBySlotId = Readonly<Record<string, string>>;
 type AttachmentImageUrlBySlotId = Readonly<Record<string, string>>;

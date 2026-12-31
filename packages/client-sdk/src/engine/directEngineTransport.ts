@@ -2,13 +2,13 @@ import {
   diffEngineSliceRevisions,
   indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
-import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import type {
   CoLocatedRustSyncEffectRunner,
   CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncDispatch";
+import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/dispatch/coLocatedRustEngineMutationDispatch";
 import type {
   DirectEngineHost,
   EngineClientCommand,

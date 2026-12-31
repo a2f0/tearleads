@@ -10,8 +10,8 @@ import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "../coLocatedRustEngineWorker";
-import { validateLifecycleOrSyncPayload } from "../coLocatedRustWorkerValidators";
 import { isEngineLostError } from "../engineLostError";
+import { validateLifecycleOrSyncPayload } from "../protocol/coLocatedRustWorkerValidators";
 import {
   createPageLoroVisibility,
   loroMarkerScopeTag,

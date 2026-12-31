@@ -7,7 +7,7 @@ import {
   createBrowserLocalKeyringManifestStore,
   createLocalStorageLocalKeyringManifestStore,
   type LocalKeyringScope,
-} from "./index";
+} from ".";
 import { createPinCodeBrowserLocalKeyring } from "./localKeyringPinCode";
 
 const scope: LocalKeyringScope = {

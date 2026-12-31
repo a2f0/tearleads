@@ -11,7 +11,7 @@ import {
 import {
   resolveTrackerCellWriter,
   resolveTrackerRowWriter,
-} from "../shared/trackerRows";
+} from "../shared/tracker/trackerRows";
 
 const CALENDAR_EVENT_DETAIL_FIELDS: ReadonlyArray<{
   readonly format?: (event: CalendarEventRecord) => string;

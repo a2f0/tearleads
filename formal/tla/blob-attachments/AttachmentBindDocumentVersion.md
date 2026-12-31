@@ -12,7 +12,7 @@ stops refusing binds once the uploader has judged it.
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `Check` | [`reconcile_seed_doc_after_bind_refusal`](../../../packages/core/crates/tearleads-engine/src/seed/runner_online_attachments_reconcile.rs) and [`prepare_pending_upload_start`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_stage.rs) pull or reconstruct the document, re-check the slot, and return `VerifiedDocumentBindVersion`, or abandon/skip the bind |
+| `Check` | [`reconcile_seed_doc_after_bind_refusal`](../../../packages/core/crates/tearleads-engine/src/seed/runner/runner_online_attachments_reconcile.rs) and [`prepare_pending_upload_start`](../../../packages/core/crates/tearleads-engine/src/sync/steps/attach/step_attach_stage.rs) pull or reconstruct the document, re-check the slot, and return `VerifiedDocumentBindVersion`, or abandon/skip the bind |
 | `Check` | `prepare_pending_upload_start` reconstructs via `reconstruct_document_from_storage`, verifies `list_document_attachments`, and encodes `encode_version_vector` in the same step |
 | `Bind` | [`verifyAndLockBindSlot`](../../../packages/api/src/workflows/blobs/mutations/bind.ts) verifies the signed bind and keeps the existing binding-generation precondition |
 | `Bind` | [`assertAttachmentDocumentVersionCurrent`](../../../packages/api/src/workflows/blobs/mutations/documentVersionPrecondition.ts) then runs [`hasDocumentOpsBeyondVersion`](../../../packages/api/src/documents/documentUpdateStore.ts), still under the document head lock [`lockAttachmentAuthorizationForShare`](../../../packages/api/src/workflows/blobs/mutations/authorization.ts) took |
@@ -102,7 +102,7 @@ cursor, and accepts both once the cursor passes the overclaim. The
 [`falseSpanAttachment`](../../../packages/bob-and-alice/src/scenarios/attribution/falseSpanAttachment.test.ts)
 scenario has a real reader void a real false-span update and then bind an
 attachment to the document. The Rust online seed regressions in
-[`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests_online_races.rs)
+[`tests_online_races.rs`](../../../packages/core/crates/tearleads-engine/src/seed/tests/tests_online_races.rs)
 remove or rename the attachment slot while the seeder's bind is in flight (so
 the seeder pulls the concurrent edit and abandons the bind cleanly), and land
 an unrelated peer edit that refuses the first bind so the seeder pulls past it

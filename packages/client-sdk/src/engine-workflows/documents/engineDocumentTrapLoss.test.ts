@@ -2,11 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createEngineClient } from "../../engine/engineClient";
 import { rpcOk } from "../../engine/engineProtoWire.testUtils";
 import { createWorkerEngineTransport } from "../../engine/workerEngineTransport";
-import {
-  LocalBroadcastHub,
-  TestLockManager,
-  waitUntil,
-} from "../../sqlite/engine-worker/coLocatedEngine.testUtils";
 import { createCoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
 import { isEngineLostError } from "../../sqlite/engine-worker/engineLostError";
 import {
@@ -17,6 +12,11 @@ import {
   INSTALL_BLOB_KEY_OK,
   VERSION_OK,
 } from "../../sqlite/engine-worker/loro-lifetime/loroHostLifetimeIntegration.testUtils";
+import {
+  LocalBroadcastHub,
+  TestLockManager,
+  waitUntil,
+} from "../../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   findSavedDocumentUpgrade,
   runAcrossEngineLoss,

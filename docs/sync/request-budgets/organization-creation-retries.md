@@ -33,7 +33,7 @@ certifies non-commit and the SDK refreshes its device chain and rebuilds the
 request with the new user key epoch. Purge discards the retained bootstrap
 response, keeping its binding metadata for that refusal. See the API
 [terminal-binding
-regression](../../../packages/api/src/routes/organizations/createOrganization.terminalBinding.test.ts)
+regression](../../../packages/api/src/routes/organizations/creation/createOrganization.terminalBinding.test.ts)
 and Rust engine [org-create retry
 tests](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_org_create_tests.rs).
 
@@ -57,6 +57,6 @@ Prechange local tables and API databases require the greenfield reset; the
 `.tbu` backup format (version 19, rejecting all pre-v19 archives) refuses
 backups that could restore the obsolete provisioning table.
 See the API
-[replay regression](../../../packages/api/src/routes/organizations/createOrganization.replay.test.ts)
+[replay regression](../../../packages/api/src/routes/organizations/creation/createOrganization.replay.test.ts)
 and Rust engine
 [org-create retry tests](../../../packages/core/crates/tearleads-engine/src/admin/tests/admin_org_create_tests.rs).

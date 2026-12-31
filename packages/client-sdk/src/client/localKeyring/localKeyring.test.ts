@@ -15,7 +15,7 @@ import {
   localKeyringScopeKey,
   parseLocalKeyringManifest,
   serializeLocalKeyringManifest,
-} from "./index";
+} from ".";
 
 const scope: LocalKeyringScope = {
   accountId: "user-1",

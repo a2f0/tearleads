@@ -16,12 +16,12 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
+import { useInlineDocumentBlame } from "../shared/blame/useInlineDocumentBlame";
 import { DocumentFind } from "../shared/find/DocumentFind";
 import type { DocumentFindCloseReason } from "../shared/find/DocumentFindBar";
 import { readElementSelectionText } from "../shared/find/HighlightedTextContent";
 import type { TextMatchRange } from "../shared/find/textMatchRanges";
 import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
-import { useInlineDocumentBlame } from "../shared/useInlineDocumentBlame";
 import { NoteAttachmentOverlay } from "./NoteAttachmentPreview";
 import {
   type NoteAttachmentImageUrlBySlotId,

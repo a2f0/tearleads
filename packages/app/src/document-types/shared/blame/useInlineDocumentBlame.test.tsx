@@ -14,7 +14,7 @@ import {
   DocumentEngineSliceContext,
   DocumentLocalIdContext,
 } from "../../../stores/documents/DocumentsProvider";
-import { useInlineDocumentBlame } from "../useInlineDocumentBlame";
+import { useInlineDocumentBlame } from "./useInlineDocumentBlame";
 
 afterEach(cleanup);
 

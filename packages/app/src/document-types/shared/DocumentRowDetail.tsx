@@ -7,8 +7,8 @@ import {
 } from "../../components/mini-app/MiniAppTable";
 import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniAppDetailBackAction";
 import type { RowWriter } from "../../stores/documents/useDocumentRowWriters";
+import { formatRowByline, formatWriterLabel } from "./blame/rowAttribution";
 import { useDocumentRowPlace } from "./DocumentRowPlace";
-import { formatRowByline, formatWriterLabel } from "./rowAttribution";
 import "./DocumentRowDetail.css";
 
 const ROW_DETAIL_EMPTY_VALUE = "None";

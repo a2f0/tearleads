@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { noIdentityChange } from "../../../test/helpers/data/clientTestSupport";
-import { createIdentity } from "./index";
+import { createIdentity } from ".";
 
 function createTestIdentity() {
   return createIdentity({}, noIdentityChange, () => undefined, {

@@ -8,7 +8,7 @@ import type {
 import { isUuidV4String } from "@tearleads/validators/util";
 import { readProjectionAccessEvent } from "../../../keyingProjectionRecords";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import { loadCommittedReadModelDeltaInTransaction } from "../../organizations/readModelMutationDelta";
+import { loadCommittedReadModelDeltaInTransaction } from "../../organizations/readModel/readModelMutationDelta";
 import {
   CarriedRekeyStageError,
   loadStagedCarriedRekeyPrelockScope,

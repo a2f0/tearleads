@@ -7,7 +7,7 @@ import {
 import {
   TrackerInputField,
   TrackerRowActions,
-} from "../shared/TrackerFormControls";
+} from "../shared/tracker/TrackerFormControls";
 import type { WeightEntryRow } from "./weightEntries";
 
 export type WeightField =

@@ -1,7 +1,7 @@
 import { type ChangeEventHandler, useState } from "react";
 import { EyeIcon, EyeSlashIcon } from "../../components/icons/themedIcons";
 import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
-import { TrackerInputField } from "../shared/TrackerFormControls";
+import { TrackerInputField } from "../shared/tracker/TrackerFormControls";
 
 export function EnvFileValueField(params: {
   ariaLabel: string;

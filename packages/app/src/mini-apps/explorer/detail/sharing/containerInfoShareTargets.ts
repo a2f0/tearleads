@@ -55,7 +55,7 @@ export function findDirectContainerGrant(
 
 /**
  * The server marks only the reserved Admins group with `isBuiltin: true`
- * (`packages/api/src/workflows/organizations/groups.ts`), and refuses revoking
+ * (`packages/api/src/workflows/organizations/groups/groups.ts`), and refuses revoking
  * or changing its admin grant on an organization root container
  * (`builtinGrants.ts`). Child containers and non-builtin groups stay editable.
  */

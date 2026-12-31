@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import * as rootEntrypoint from "./index";
+import * as rootEntrypoint from ".";
 import {
   type BlobInfoInput,
   blobByteSourceInputLength,
@@ -26,7 +26,7 @@ import {
   localKeyringManifestScopeHash,
   readBlobByteSource,
   syncedContainerDocumentObjectSyncState,
-} from "./index";
+} from ".";
 
 test("root entrypoint exposes public facade symbols", () => {
   const upload: DocumentAttachmentUpload = {

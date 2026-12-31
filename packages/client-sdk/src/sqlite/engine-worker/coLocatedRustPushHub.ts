@@ -6,9 +6,9 @@ import {
 import type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
-} from "./coLocatedRustCommandTypes";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
-import type { EngineHttpMetricEvent } from "./coLocatedRustSyncHttp";
+} from "./protocol/coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
+import type { EngineHttpMetricEvent } from "./sync/coLocatedRustSyncHttp";
 
 function extractSessionDirtyHints(
   command: Extract<

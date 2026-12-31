@@ -27,7 +27,7 @@ import { classNames } from "../../components/shared/classNames";
 import "@tearleads/windowing/window/WindowTitleBar.css";
 import "@tearleads/windowing/window/WindowToolBar.css";
 import { getAttachmentFileType } from "../shared/attachmentFileType";
-import { getFilePreviewKind } from "../shared/filePreviewKind";
+import { getFilePreviewKind } from "../shared/file/filePreviewKind";
 import {
   NoteAttachmentPreviewStage,
   noteAttachmentPreviewFills,

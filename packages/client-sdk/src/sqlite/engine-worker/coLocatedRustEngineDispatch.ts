@@ -5,17 +5,17 @@ import {
   type EngineWasmWorkerHost,
 } from "@tearleads/core/engine-wasm";
 import type {
-  ClearableEngineBlobStore,
-  ClosableEngineBlobStore,
-  CoLocatedRustEngineWorkerState,
-} from "./coLocatedRustEngineProtocol";
-import type { CreateCoLocatedRustEngineWorkerHostOptions } from "./coLocatedRustWorkerTypes";
-import { deriveLocalEngineBlobKey } from "./localEngineBlobKey";
-import type {
   CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
   CoLocatedSqliteDatabase,
 } from "./protocol";
+import type {
+  ClearableEngineBlobStore,
+  ClosableEngineBlobStore,
+  CoLocatedRustEngineWorkerState,
+} from "./protocol/coLocatedRustEngineProtocol";
+import type { CreateCoLocatedRustEngineWorkerHostOptions } from "./protocol/coLocatedRustWorkerTypes";
+import { deriveLocalEngineBlobKey } from "./sqlite/localEngineBlobKey";
 
 /**
  * Creates an in-worker memory-backed {@link EngineWasmBlobStore} whose `clear()`

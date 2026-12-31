@@ -12,19 +12,19 @@ import {
   type EngineClient,
   type EngineClientCommand,
 } from "../../engine";
+import { createCoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
+import { createInMemoryEngineBlobStore } from "../../sqlite/engine-worker/coLocatedRustEngineWorker";
+import type { CoLocatedEngineOpenOptions } from "../../sqlite/engine-worker/protocol";
 import {
   LocalBroadcastHub,
   TestLockManager,
   waitUntil,
-} from "../../sqlite/engine-worker/coLocatedEngine.testUtils";
-import { createCoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
-import { createInMemoryEngineBlobStore } from "../../sqlite/engine-worker/coLocatedRustEngineWorker";
+} from "../../sqlite/engine-worker/tests/coLocatedEngine.testUtils";
 import {
   compileEngineWasm,
   createSharedDatabaseBackend,
   InProcessRustEngineWorker,
-} from "../../sqlite/engine-worker/inProcessRustEngineWorker.testUtils";
-import type { CoLocatedEngineOpenOptions } from "../../sqlite/engine-worker/protocol";
+} from "../../sqlite/engine-worker/tests/inProcessRustEngineWorker.testUtils";
 import {
   closeEngineRootIdentity,
   closeEngineRootIdentityIfOpen,

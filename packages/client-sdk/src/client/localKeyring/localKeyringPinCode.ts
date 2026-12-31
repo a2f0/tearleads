@@ -1,9 +1,5 @@
 import { base64ToBytes } from "@tearleads/encoding";
 import {
-  assertUnwrappableAesGcmEnvelope,
-  sealAesGcmEnvelope,
-} from "./aesGcmWrapping";
-import {
   assertEnvelopeContextMatches,
   assertNonEmptyString,
   type BrowserLocalKeyringOptions,
@@ -19,7 +15,11 @@ import {
   type WrappedLocalSecretEnvelope,
   type WrappingKeyHandle,
   type WrappingKeyKeystore,
-} from "./index";
+} from ".";
+import {
+  assertUnwrappableAesGcmEnvelope,
+  sealAesGcmEnvelope,
+} from "./aesGcmWrapping";
 import {
   createPinCodeWrappingKeyId,
   createPinCodeWrappingKeyMetadata,

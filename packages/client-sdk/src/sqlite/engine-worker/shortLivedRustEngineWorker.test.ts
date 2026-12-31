@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { deleteBrowserRustEngineDatabase } from "./browserRustEngineCoordinator";
-import { TestLockManager } from "./coLocatedEngine.testUtils";
 import {
   DEFAULT_RUST_COMMAND_TIMEOUT_MS,
   DEFAULT_RUST_OPEN_TIMEOUT_MS,
@@ -12,6 +11,7 @@ import {
   VISIBLE_MARKER_PREFIX,
 } from "./loro-lifetime/loroHostLifetimeStorage";
 import { askShortLivedRustEngineWorker } from "./shortLivedRustEngineWorker";
+import { TestLockManager } from "./tests/coLocatedEngine.testUtils";
 
 interface StubWorkerHooks {
   readonly emitError: (event: Event) => void;

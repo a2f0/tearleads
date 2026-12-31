@@ -5,7 +5,7 @@ import { cleanup, render } from "@testing-library/react";
 import { CalendarHeaderFields } from "./CalendarDocumentParts";
 
 const structuredDocumentCss = readFileSync(
-  join(import.meta.dir, "../shared/StructuredDocument.css"),
+  join(import.meta.dir, "../shared/structured/StructuredDocument.css"),
   "utf8",
 );
 const calendarDocumentCss = readFileSync(

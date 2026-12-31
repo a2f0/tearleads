@@ -6,7 +6,7 @@ import {
   type LocalKeyringManifestStore,
   type LocalKeyringScope,
   type WrappingKeyKeystore,
-} from "./index";
+} from ".";
 import { createPinCodeWrappingKeyKeystore } from "./localKeyringPinCode";
 
 const scope: LocalKeyringScope = {

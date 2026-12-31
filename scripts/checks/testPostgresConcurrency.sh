@@ -65,13 +65,13 @@ exec bun test \
   src/routes/auth/accountDeletionConcurrency.pg.test.ts \
   src/routes/auth/userDeviceStateConcurrency.pg.test.ts \
   src/workflows/transparency/provisionActiveLogConcurrency.pg.test.ts \
-  src/routes/containers/listingCommitOrder.pg.test.ts \
+  src/routes/containers/listing/listingCommitOrder.pg.test.ts \
   src/routes/containers/createConcurrency.pg.test.ts \
   src/routes/containers/reciteConcurrency.pg.test.ts \
-  src/routes/containers/rotationConcurrency.pg.test.ts \
-  src/routes/containers/carriedRekeyStageConcurrency.pg.test.ts \
+  src/routes/containers/rekey/rotationConcurrency.pg.test.ts \
+  src/routes/containers/rekey/carriedRekeyStageConcurrency.pg.test.ts \
   src/routes/containers/deleteScopeConcurrency.pg.test.ts \
-  src/routes/containers/mutations.entitlementBoundary.pg.test.ts \
+  src/routes/containers/mutations/mutations.entitlementBoundary.pg.test.ts \
   src/routes/principals/policyCommitEnrollmentConcurrency.pg.test.ts \
   src/routes/principals/principalHistoryProcessRecovery.test.ts \
   src/routes/documents/accessMutationConcurrency.pg.test.ts \
@@ -121,10 +121,10 @@ exec bun test \
   src/workflows/documents/mutations/purgeDocumentBlobRace.pg.test.ts \
   src/workflows/documents/mutations/syncInlineRekeyCommitConcurrency.pg.test.ts \
   src/routes/organizations/memberKeyEpochHint.pg.test.ts \
-  src/workflows/organizations/organizationProfilePurgeRace.pg.test.ts \
-  src/workflows/organizations/organizationProfileUnlinkRace.pg.test.ts \
-  src/workflows/organizations/rosterProfilePurgeRace.pg.test.ts \
-  src/workflows/organizations/rosterProfileUnlinkRace.pg.test.ts \
+  src/workflows/organizations/profiles/organizationProfilePurgeRace.pg.test.ts \
+  src/workflows/organizations/profiles/organizationProfileUnlinkRace.pg.test.ts \
+  src/workflows/organizations/profiles/rosterProfilePurgeRace.pg.test.ts \
+  src/workflows/organizations/profiles/rosterProfileUnlinkRace.pg.test.ts \
   src/workflows/principals/history/principalHistoryConcurrency.pg.test.ts \
   src/workflows/principals/history/principalHistoryPrefetch.test.ts \
   src/workflows/containers/deleteContainerTimestamp.pg.test.ts

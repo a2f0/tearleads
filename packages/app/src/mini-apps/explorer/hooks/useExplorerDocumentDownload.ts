@@ -1,6 +1,6 @@
 import type { BlobStore, DocumentInfo } from "@tearleads/client-sdk";
 import { useCallback } from "react";
-import { downloadResolvedAttachment } from "../../../document-types/shared/fileDownload";
+import { downloadResolvedAttachment } from "../../../document-types/shared/file/fileDownload";
 import { useFileSaver } from "../../../providers/file-saver/FileSaverProvider";
 import { isIgnorableDatabaseWorkerError } from "../../../stores/explorer/documentRuntime";
 

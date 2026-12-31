@@ -10,7 +10,7 @@ import {
 } from "../../../src/access/read/principalStateStore";
 import { replaceCurrentPrincipalMemberEnvelopesInTransaction } from "../../../src/access/write/principalMemberEnvelopes";
 import { routeApp } from "../../../src/routeApp";
-import type { loadAuthoritativeOrganizationGroupHeads } from "../../../src/workflows/organizations/organizationGroupDirectoryValidation";
+import type { loadAuthoritativeOrganizationGroupHeads } from "../../../src/workflows/organizations/groups/organizationGroupDirectoryValidation";
 import { schedulePrincipalHistoryPreparation } from "../../../src/workflows/principals/history/principalHistoryScheduler";
 import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
 import { createPrincipalMemberEnvelopes } from "../principalMemberEnvelopes";

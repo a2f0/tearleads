@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CoLocatedRustEngineCommand } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
-import type { CoLocatedRustEngineResultPayload } from "../../sqlite/engine-worker/coLocatedRustEngineProtocol";
+import type { CoLocatedRustEngineResultPayload } from "../../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import { createBlobByteSource } from "./blobContracts";
 import { createCoLocatedRustBlobStore } from "./coLocatedRustBlobStore";
 

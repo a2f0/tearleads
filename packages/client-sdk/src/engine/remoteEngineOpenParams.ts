@@ -1,6 +1,6 @@
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { DatabasePersistenceMode } from "@tearleads/sqlite-worker/types";
-import { deriveLocalEngineBlobKey } from "../sqlite/engine-worker/localEngineBlobKey";
+import { deriveLocalEngineBlobKey } from "../sqlite/engine-worker/sqlite/localEngineBlobKey";
 
 export interface RemoteEngineOpenOptions {
   /** The key of the stored files. Without it, one is derived from `key`. */

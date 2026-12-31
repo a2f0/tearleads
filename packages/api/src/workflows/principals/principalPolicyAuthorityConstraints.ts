@@ -3,15 +3,15 @@ import { groups, organizations, users } from "@tearleads/api-shared/schema";
 import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
 import { and, eq, or } from "drizzle-orm";
 import { listCurrentPrincipalProjectionMembers } from "../../access/read/principalStateStore";
+import {
+  assertOrganizationGroupDirectoryCurrent,
+  principalProjectionsEqual,
+} from "../organizations/groups/organizationGroupDirectoryValidation";
 import { parseOrganizationAuthorityDescriptor } from "../organizations/organizationAuthorityDescriptor";
 import {
   loadGroupOrganizationDescriptor,
   loadOrganizationDescriptor,
 } from "../organizations/organizationDescriptors";
-import {
-  assertOrganizationGroupDirectoryCurrent,
-  principalProjectionsEqual,
-} from "../organizations/organizationGroupDirectoryValidation";
 import { PrincipalPolicyError } from "./shared";
 
 interface PrincipalPolicyAuthorityConstraintInput

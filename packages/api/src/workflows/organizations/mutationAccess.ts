@@ -3,7 +3,7 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import { requireDirectOrganizationAccess } from "./access";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "./readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "./readModel/readModelChanges";
 
 export function withOrganizationAdminTransaction<T>(
   db: ApiDatabase,

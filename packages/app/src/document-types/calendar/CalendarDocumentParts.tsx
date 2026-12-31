@@ -25,7 +25,7 @@ import {
   StructuredDocumentField,
   StructuredDocumentFields,
   StructuredDocumentReadFields,
-} from "../shared/StructuredDocument";
+} from "../shared/structured/StructuredDocument";
 import { CalendarColorPicker } from "./CalendarColorPicker";
 
 export function CalendarHeaderFields(params: {

@@ -3,8 +3,8 @@ import {
   MiniAppButton,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
-import type { InlineBlameState } from "../shared/inlineBlameMachine";
-import { formatWriterLabel } from "../shared/rowAttribution";
+import type { InlineBlameState } from "../shared/blame/inlineBlameMachine";
+import { formatWriterLabel } from "../shared/blame/rowAttribution";
 import "./NoteInlineBlamePanel.css";
 
 const UNATTRIBUTED_LABEL = "Unattributed";

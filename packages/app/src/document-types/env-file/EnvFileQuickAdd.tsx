@@ -2,9 +2,9 @@ import {
   ENV_FILE_VARIABLE_NAME_PATTERN,
   isValidEnvFileVariableName,
 } from "@tearleads/client-sdk";
-import { TrackerInputField } from "../shared/TrackerFormControls";
-import { TrackerQuickAdd } from "../shared/TrackerQuickAdd";
-import type { AddTrackerRow } from "../shared/useSavedTrackerRows";
+import { TrackerInputField } from "../shared/tracker/TrackerFormControls";
+import { TrackerQuickAdd } from "../shared/tracker/TrackerQuickAdd";
+import type { AddTrackerRow } from "../shared/tracker/useSavedTrackerRows";
 import { EnvFileValueField } from "./EnvFileValueField";
 
 export interface EnvFileQuickVariable {

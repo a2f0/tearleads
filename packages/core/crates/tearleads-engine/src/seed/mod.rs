@@ -17,16 +17,20 @@ pub mod external_shares;
 /// Insertion-order-preserving JSON value and serializer for bit-exact `seedTag` parity.
 pub(crate) mod ordered_json;
 /// Deterministic local and remote `seed-sync-refusals` fixture generator.
+#[path = "refusals/refusals.rs"]
 pub mod refusals;
 /// Continuity roster, group, and folder-grant provisioning with pluggable [`roster::MemberRegistrar`].
+#[path = "roster/roster.rs"]
 pub mod roster;
 /// Local/demo and online API Continuity seeding orchestrators and founding-seed check.
+#[path = "runner/runner.rs"]
 pub mod runner;
 /// Continuity schema-v10 dataset model, manifest verification, and [`spec::SeedAssetSource`].
 pub mod spec;
 /// Strict Continuity schema-v10 specification validator.
 pub mod validate;
 /// `verify-seed` local and online content, placement, binding, and byte-level verifier.
+#[path = "verify/verify.rs"]
 pub mod verify;
 
 mod container_metadata;
@@ -42,30 +46,54 @@ mod documents_prepare;
 mod documents_v9;
 mod held_containers;
 pub(crate) mod owner_merge;
+#[path = "refusals/refusals_blocked.rs"]
 mod refusals_blocked;
+#[path = "refusals/refusals_local.rs"]
 mod refusals_local;
+#[path = "refusals/refusals_recovery.rs"]
 mod refusals_recovery;
+#[path = "refusals/refusals_remote.rs"]
 mod refusals_remote;
+#[path = "refusals/refusals_remote_helpers.rs"]
 mod refusals_remote_helpers;
 mod resilience;
+#[path = "roster/roster_admins.rs"]
 mod roster_admins;
+#[path = "roster/roster_commit.rs"]
 mod roster_commit;
+#[path = "roster/roster_grants.rs"]
 mod roster_grants;
+#[path = "roster/roster_profiles.rs"]
 mod roster_profiles;
+#[path = "roster/roster_rematerialize.rs"]
 mod roster_rematerialize;
+#[path = "runner/runner_local_additions.rs"]
 mod runner_local_additions;
+#[path = "runner/runner_local_containers.rs"]
 mod runner_local_containers;
+#[path = "runner/runner_local_docs.rs"]
 mod runner_local_docs;
+#[path = "runner/runner_local_links.rs"]
 mod runner_local_links;
+#[path = "runner/runner_local_owner.rs"]
 mod runner_local_owner;
+#[path = "runner/runner_local_v9.rs"]
 mod runner_local_v9;
+#[path = "runner/runner_online.rs"]
 mod runner_online;
+#[path = "runner/runner_online_attachments.rs"]
 mod runner_online_attachments;
+#[path = "runner/runner_online_attachments_reconcile.rs"]
 mod runner_online_attachments_reconcile;
+#[path = "runner/runner_online_docs.rs"]
 mod runner_online_docs;
+#[path = "runner/runner_online_folders.rs"]
 mod runner_online_folders;
+#[path = "runner/runner_online_owner.rs"]
 mod runner_online_owner;
+#[path = "runner/runner_online_purge.rs"]
 mod runner_online_purge;
+#[path = "runner/runner_online_steps.rs"]
 mod runner_online_steps;
 mod spec_decode;
 mod spec_decode_folders;
@@ -73,62 +101,92 @@ mod spec_load;
 mod todo_resolve;
 mod validate_calendar;
 mod validate_folders;
+#[path = "verify/verify_content.rs"]
 mod verify_content;
+#[path = "verify/verify_local_folders.rs"]
 mod verify_local_folders;
+#[path = "verify/verify_online.rs"]
 mod verify_online;
+#[path = "verify/verify_owner.rs"]
 mod verify_owner;
 
 #[cfg(test)]
+#[path = "tests/tests_builder.rs"]
 mod tests_builder;
 #[cfg(test)]
+#[path = "tests/tests_contacts_slot.rs"]
 mod tests_contacts_slot;
 #[cfg(test)]
+#[path = "tests/tests_deterministic.rs"]
 mod tests_deterministic;
 #[cfg(test)]
+#[path = "tests/tests_device_first_sync.rs"]
 mod tests_device_first_sync;
 #[cfg(test)]
+#[path = "tests/tests_doc_recovery.rs"]
 mod tests_doc_recovery;
 #[cfg(test)]
+#[path = "tests/tests_idempotency.rs"]
 mod tests_idempotency;
 #[cfg(test)]
+#[path = "tests/tests_metadata_guards.rs"]
 mod tests_metadata_guards;
 #[cfg(test)]
+#[path = "tests/tests_metadata_recovery.rs"]
 mod tests_metadata_recovery;
 #[cfg(test)]
+#[path = "tests/tests_online.rs"]
 mod tests_online;
 #[cfg(test)]
+#[path = "tests/tests_online_purge_founding.rs"]
 mod tests_online_purge_founding;
 #[cfg(test)]
+#[path = "tests/tests_online_race_harness.rs"]
 mod tests_online_race_harness;
 #[cfg(test)]
+#[path = "tests/tests_online_races.rs"]
 mod tests_online_races;
 #[cfg(test)]
+#[path = "tests/tests_online_resume.rs"]
 mod tests_online_resume;
 #[cfg(test)]
+#[path = "tests/tests_refusals.rs"]
 mod tests_refusals;
 #[cfg(test)]
+#[path = "tests/tests_roster_profiles.rs"]
 mod tests_roster_profiles;
 #[cfg(test)]
+#[path = "tests/tests_spec.rs"]
 mod tests_spec;
 #[cfg(test)]
+#[path = "tests/tests_v10.rs"]
 mod tests_v10;
 #[cfg(test)]
+#[path = "tests/tests_v9.rs"]
 mod tests_v9;
 #[cfg(test)]
+#[path = "tests/tests_v9_external_shares.rs"]
 mod tests_v9_external_shares;
 #[cfg(test)]
+#[path = "tests/tests_v9_folder_icons.rs"]
 mod tests_v9_folder_icons;
 #[cfg(test)]
+#[path = "tests/tests_v9_helpers.rs"]
 mod tests_v9_helpers;
 #[cfg(test)]
+#[path = "tests/tests_v9_hydration_guards.rs"]
 mod tests_v9_hydration_guards;
 #[cfg(test)]
+#[path = "tests/tests_v9_owner_merge.rs"]
 mod tests_v9_owner_merge;
 #[cfg(test)]
+#[path = "tests/tests_v9_repairs.rs"]
 mod tests_v9_repairs;
 #[cfg(test)]
+#[path = "tests/tests_v9_round2.rs"]
 mod tests_v9_round2;
 #[cfg(test)]
+#[path = "tests/tests_verify_local.rs"]
 mod tests_verify_local;
 
 pub use self::container_metadata::validate_online_epoch1_contacts_key;

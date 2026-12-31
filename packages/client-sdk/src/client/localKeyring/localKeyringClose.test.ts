@@ -6,7 +6,7 @@ import {
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
   type LocalKeyringManifestStore,
-} from "./index";
+} from ".";
 
 test("closing a browser keyring releases both IndexedDB connections", async () => {
   const closedDatabaseNames: string[] = [];

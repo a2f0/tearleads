@@ -8,7 +8,7 @@ import { createRegistrationRequestBody } from "../../../test/helpers/api/submitR
 import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../../../test/helpers/policyProjection";
 import { registerUser as registerTestUser } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { runCreateOrganizationWorkflow } from "../../workflows/organizations/createOrganization";
+import { runCreateOrganizationWorkflow } from "../../workflows/organizations/provision/createOrganization";
 import { registerUser } from "./registration";
 
 /**

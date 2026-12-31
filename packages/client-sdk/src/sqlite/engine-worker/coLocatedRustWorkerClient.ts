@@ -1,12 +1,3 @@
-import type {
-  CoLocatedRustEngineCommand,
-  CoLocatedRustWorkerPushHandlers,
-} from "./coLocatedRustCommandTypes";
-import {
-  type CoLocatedRustEnginePushEvent,
-  type CoLocatedRustEngineResultPayload,
-  isCoLocatedRustEnginePushEvent,
-} from "./coLocatedRustEngineProtocol";
 import {
   type CoLocatedRustWorkerCommandRunner,
   CoLocatedRustWorkerRequestTimeout,
@@ -29,13 +20,22 @@ import {
   type CoLocatedEngineOpenOptions,
   stripBlobKeyFromOpenOptions,
 } from "./protocol";
+import type {
+  CoLocatedRustEngineCommand,
+  CoLocatedRustWorkerPushHandlers,
+} from "./protocol/coLocatedRustCommandTypes";
+import {
+  type CoLocatedRustEnginePushEvent,
+  type CoLocatedRustEngineResultPayload,
+  isCoLocatedRustEnginePushEvent,
+} from "./protocol/coLocatedRustEngineProtocol";
 import { bulkRustCommandTimeoutMs } from "./rustCommandTimeout";
 
+export type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
 export type {
   CoLocatedRustEngineCommand,
   CoLocatedRustWorkerPushHandlers,
-} from "./coLocatedRustCommandTypes";
-export type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerProtocol";
+} from "./protocol/coLocatedRustCommandTypes";
 
 export type CoLocatedRustWorkerClientStatus =
   "idle" | "loading" | "opening" | "ready" | "deleting" | "stopping";

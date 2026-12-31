@@ -10,15 +10,15 @@ import type { getAttachmentFileType } from "../shared/attachmentFileType";
 import {
   FileDocumentPdfPreviewPanel,
   useFileDocumentPdfPreview,
-} from "../shared/FileDocumentPdfPreview";
+} from "../shared/file/FileDocumentPdfPreview";
 import {
   FileDocumentPreviewPanel,
   useFileDocumentPreview,
-} from "../shared/FileDocumentPreview";
+} from "../shared/file/FileDocumentPreview";
 import {
   filePreviewFillsPane,
   getFilePreviewKind,
-} from "../shared/filePreviewKind";
+} from "../shared/file/filePreviewKind";
 import { DocumentFindInBody } from "../shared/find/DocumentFindScope";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 

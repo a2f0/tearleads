@@ -1,7 +1,3 @@
-import type {
-  ClearableEngineBlobStore,
-  ClosableEngineBlobStore,
-} from "./coLocatedRustEngineProtocol";
 import {
   type BlobSlot,
   computeBytesCrc32,
@@ -17,6 +13,10 @@ import {
   utf8Encoder,
   writeAll,
 } from "./opfsSahPoolBlobFrame";
+import type {
+  ClearableEngineBlobStore,
+  ClosableEngineBlobStore,
+} from "./protocol/coLocatedRustEngineProtocol";
 
 export type { SyncAccessHandleLike } from "./opfsSahPoolBlobFrame";
 
