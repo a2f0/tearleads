@@ -140,13 +140,14 @@ pub(crate) fn find_send_http_effect(status: &pb::SyncStatus) -> Option<&pb::Send
     })
 }
 
-/// Delivers a JSON HTTP response to the sync runtime over Protobuf RPC.
-pub(crate) fn deliver_http_json_proto(
+/// Delivers an HTTP response with custom headers and raw body over Protobuf RPC.
+pub(crate) fn deliver_http_with_headers_proto(
     host: &dyn EngineHostCallbacks,
     state: &mut WasmEngineState,
     request_id: u64,
     status: u32,
-    body: &Value,
+    headers: &[(&str, &str)],
+    body: Vec<u8>,
 ) -> pb::SyncStatus {
     let resp: pb::SyncDeliverHttpResponseResponse = call_proto_ok(
         host,
@@ -155,14 +156,35 @@ pub(crate) fn deliver_http_json_proto(
         &pb::SyncDeliverHttpResponseRequest {
             request_id,
             status,
-            headers: vec![pb::SyncHttpHeader {
-                name: "content-type".to_owned(),
-                value: "application/json".to_owned(),
-            }],
-            body: serde_json::to_vec(body).expect("serialize test HTTP JSON body"),
+            headers: headers
+                .iter()
+                .map(|(name, value)| pb::SyncHttpHeader {
+                    name: (*name).to_owned(),
+                    value: (*value).to_owned(),
+                })
+                .collect(),
+            body,
         },
     );
     resp.status.expect("sync status")
+}
+
+/// Delivers a JSON HTTP response to the sync runtime over Protobuf RPC.
+pub(crate) fn deliver_http_json_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    request_id: u64,
+    status: u32,
+    body: &Value,
+) -> pb::SyncStatus {
+    deliver_http_with_headers_proto(
+        host,
+        state,
+        request_id,
+        status,
+        &[("content-type", "application/json")],
+        serde_json::to_vec(body).expect("serialize test HTTP JSON body"),
+    )
 }
 
 /// Extracts the settled `RemoteWorkflowResult` from `status.last_workflow_result`.

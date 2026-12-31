@@ -65,7 +65,7 @@
     "packages/core/crates/tearleads-engine/src/seed": 86,
     "packages/core/crates/tearleads-engine/src/sync/crawl": 62,
     "packages/core/crates/tearleads-engine/src/sync/trust": 68,
-    "packages/core/crates/tearleads-runtime/src/sync": 69,
+    "packages/core/crates/tearleads-runtime/src/sync": 68,
     "packages/core/crates/tearleads-sim/src": 72,
     "packages/core/src": 142,
     "packages/metrics/src": 99,

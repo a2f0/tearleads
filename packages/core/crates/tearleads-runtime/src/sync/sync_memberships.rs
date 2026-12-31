@@ -5,8 +5,6 @@
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use serde_json::Value;
-#[cfg(test)]
-use serde_json::json;
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::org_ops::{
@@ -126,16 +124,6 @@ pub(crate) fn reconcile_membership_pauses_in_storage<S: StoragePort + ?Sized>(
         Ok(applied) => Ok(applied),
         Err(repo_err) => Err(nonce_err.unwrap_or_else(|| SyncError::from(repo_err))),
     }
-}
-
-#[cfg(test)]
-pub(crate) fn encode_organization_membership(m: &OrganizationMembership) -> Value {
-    json!({
-        "organizationId": m.organization_id,
-        "isPersonalOrganizationOwner": m.is_personal_organization_owner,
-        "syncPaused": m.sync_paused,
-        "leaveRequestedAt": m.leave_requested_at,
-    })
 }
 
 pub(crate) fn parse_memberships_list_from_payload(

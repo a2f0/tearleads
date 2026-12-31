@@ -18,7 +18,7 @@ use tearleads_proto::engine::v1::{
 
 use crate::WasmEngineState;
 use crate::auth::commands_session_root::get_organization_root_core;
-use crate::auth::tests_remote_auth_ops::{call_ok, setup_sync};
+use crate::auth::tests_remote_auth_ops::{setup_sync, sync_step_json};
 use crate::auth::tests_remote_pairing_fixtures::RootKeys;
 use crate::auth::tests_session_root::{
     answer_projection, ask_root as ask_root_for, name_root, pin_identity, refused_batch,
@@ -356,10 +356,10 @@ fn a_check_without_a_verdict_is_repeated_by_itself() {
                 let failed = lose_connection(&host, &mut state, &step);
                 assert!(failed.last_lane_errors.is_empty(), "{fault:?}");
             }
-            let early = call_ok(&host, &mut state, "syncStep", &json!({}));
+            let early = sync_step_json(&host, &mut state);
             assert_eq!(find_http_effect(&early), None, "{fault:?}: it waits");
             host.advance_ms(60_000);
-            step = call_ok(&host, &mut state, "syncStep", &json!({}));
+            step = sync_step_json(&host, &mut state);
         }
         let _ = answer_projection(&host, &mut state, &step, 200, &batch);
         assert_eq!(root_of_bobs_org(&host, None).as_deref(), Some(SHARED));

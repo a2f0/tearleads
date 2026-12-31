@@ -1,8 +1,6 @@
 //! Deterministic per-command dirty [`SliceId`] attribution across all 10
 //! canonical `ViewModel` slices for `tearleads-engine-wasm`.
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
@@ -55,33 +53,6 @@ pub(crate) fn push_host_effect_slices(effects: &[HostEffect], out: &mut Vec<Slic
     }
 }
 
-#[cfg(test)]
-fn push_effect_slices(result: &Value, out: &mut Vec<SliceId>) {
-    let Some(effects) = result.get("effects").and_then(Value::as_array) else {
-        return;
-    };
-    for eff in effects {
-        if eff.get("type").and_then(Value::as_str) != Some("invalidateSlices") {
-            continue;
-        }
-        let Some(keys) = eff.get("sliceKeys").and_then(Value::as_array) else {
-            continue;
-        };
-        let mut has_canonical = false;
-        for raw_key in keys.iter().filter_map(Value::as_str) {
-            if let Some(slice) = SliceId::parse_key(raw_key) {
-                has_canonical = true;
-                out.push(slice);
-            }
-        }
-        if !has_canonical {
-            for raw_key in keys.iter().filter_map(Value::as_str) {
-                expand_legacy_key(raw_key, out);
-            }
-        }
-    }
-}
-
 pub(crate) fn dirty_slices_for_document_write(
     document_kind: Option<&str>,
     calendar_touched: bool,
@@ -102,29 +73,4 @@ pub(crate) fn dirty_slices_for_document_write(
         slices.push(SliceId::Calendar);
     }
     slices
-}
-
-/// Computes the exact set of [`SliceId`] values affected by a succeeded command.
-#[cfg(test)]
-#[must_use]
-pub(crate) fn dirty_slices_for_command(
-    method: &str,
-    result: &Value,
-    sync_status_changed: bool,
-) -> Vec<SliceId> {
-    match method {
-        "syncStep" | "syncDeliverHttpResponse" => {
-            let mut slices = Vec::new();
-            push_effect_slices(result, &mut slices);
-            if sync_status_changed || !slices.is_empty() {
-                slices.extend([
-                    SliceId::Runtime,
-                    SliceId::SyncQueues,
-                    SliceId::SystemMonitor,
-                ]);
-            }
-            slices
-        }
-        _ => Vec::new(),
-    }
 }

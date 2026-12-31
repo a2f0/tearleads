@@ -8,7 +8,7 @@ use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_proto::engine::v1 as pb;
 
 use crate::auth::enrollment_retry::EnrollmentRetry;
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_org_removed_device::{go_live, live_key_epoch};
 use crate::auth::tests_remote_pairing_fixtures::{
     MockAuthServer, RootKeys, TEST_USER_ID, answer_request, drive_workflow, new_install,
@@ -82,8 +82,8 @@ impl World {
         }
     }
 
-    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.laptop.host, &mut self.laptop.state, method, params)
+    pub(crate) fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.laptop.host, &mut self.laptop.state)
     }
 
     pub(crate) fn login_req(&mut self) -> pb::RemoteAuthWorkflowRequest {
@@ -225,7 +225,7 @@ impl World {
     /// Lets `ms` pass, and answers what the engine does by itself then.
     pub(crate) fn wait(&mut self, ms: u64, fault: Option<(&str, Fault)>) -> Ended {
         self.laptop.host.advance_ms(ms);
-        let status = self.call("syncStep", &json!({}));
+        let status = self.sync_step();
         self.run(status, fault)
     }
 
@@ -508,7 +508,7 @@ fn a_sign_out_ends_the_tries() {
         let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
         if is_sending {
             world.laptop.host.advance_ms(5_000);
-            let status = world.call("syncStep", &json!({}));
+            let status = world.sync_step();
             assert!(pending(&status).unwrap().url.contains(LIST));
         }
         let left = crate::test_host::sync_logout_proto(&world.laptop.host, &mut world.laptop.state);
@@ -523,7 +523,7 @@ fn a_lost_network_puts_the_try_off_until_it_is_back() {
     let mut world = World::new();
     let _ = world.sign_in(Some((LIST, Fault::Answer(503))));
     world.laptop.host.advance_ms(5_000);
-    let status = world.call("syncStep", &json!({}));
+    let status = world.sync_step();
     assert!(pending(&status).unwrap().url.contains(LIST));
 
     let offline =

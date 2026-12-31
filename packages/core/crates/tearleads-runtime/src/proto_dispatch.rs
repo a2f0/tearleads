@@ -167,7 +167,7 @@ pub(crate) fn validate_opt_limit(
 }
 
 /// Validates an optional Protobuf string field: `None` is permitted, while
-/// `Some("")` is rejected to match the JSON `opt_str` contract.
+/// `Some("")` is rejected as malformed.
 #[inline(never)]
 pub(crate) fn validate_opt_non_empty<'a>(
     value: Option<&'a str>,

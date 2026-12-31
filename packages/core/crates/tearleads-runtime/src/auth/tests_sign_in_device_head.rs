@@ -13,7 +13,7 @@ use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
 use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::mutations::UserEncryptionTarget;
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json};
+use crate::auth::tests_remote_auth_ops::{deliver_json, sync_step_json};
 use crate::auth::tests_remote_org_removed_device::{
     go_live, is_live, live_executor, live_key_epoch,
 };
@@ -301,7 +301,7 @@ fn a_session_that_the_engine_renews_by_itself_brings_the_key_too() {
     let (mut server, _keys, _laptop, mut tablet) = removed_elsewhere();
     go_live(&tablet.host, &mut tablet.state);
     let _ = crate::test_host::sync_request_crawl_proto(&tablet.host, &mut tablet.state, None, None);
-    let mut status = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
+    let mut status = sync_step_json(&tablet.host, &mut tablet.state);
     let first = pending(&status).expect("a request");
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
     status = deliver_json(&tablet.host, &mut tablet.state, first.id, 401, &expired);

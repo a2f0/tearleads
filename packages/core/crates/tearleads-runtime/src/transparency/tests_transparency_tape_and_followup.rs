@@ -51,7 +51,7 @@ use crate::sync::intents::tests_intent_replay_extra::upsert_synced_ctr;
 #[cfg(feature = "dev-services")]
 use crate::sync::tests_live_sync::RUNTIME_SEED;
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
-use crate::sync::tests_live_sync_fixtures::{call_ok, deliver_http_json, find_http_effect};
+use crate::sync::tests_live_sync_fixtures::{deliver_http_json, find_http_effect, sync_step_json};
 use crate::test_host::NativeCallbackHost;
 
 const CHILD_ID: &str = "20000000-0000-4000-8000-0000000000c1";
@@ -397,7 +397,7 @@ fn start_session_renewal_to_device_states_then_restore(
 
     // Trigger session expiry on a sync crawl HTTP request -> enters session_renewal.
     let _ = crate::test_host::sync_request_crawl_proto(&tablet.host, &mut tablet.state, None, None);
-    let step = call_ok(&tablet.host, &mut tablet.state, "syncStep", &json!({}));
+    let step = sync_step_json(&tablet.host, &mut tablet.state);
     let (first_req_id, _, _, _) =
         find_http_effect(&step).unwrap_or_else(|| panic!("expected crawl HTTP request: {step}"));
     let mut status = deliver_http_json(
@@ -714,7 +714,7 @@ fn container_create_intent_replay_records_metadata_transparency_coords() {
         RUNTIME_SEED,
     );
 
-    let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let step1 = sync_step_json(&host, &mut state);
     let (proj_req_id, _, proj_url, _) = find_http_effect(&step1).expect("writer-projections query");
     assert!(proj_url.contains("/containers/writer-projections/query"));
     let idx_root = fx.append(&ctr_manifest_leaf(ROOT_ID, &root_ctr.manifest_hash));

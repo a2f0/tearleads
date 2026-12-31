@@ -10,7 +10,7 @@ use crate::host_bridge::HostStoragePort;
 use crate::sync::tests_live_sync::{CTR_ID, DOC_ID, ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_attach::seed_doc_with_pending_attachment;
 use crate::sync::tests_live_sync_fixtures::{
-    build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 
 use super::mock_server::SeedSyncServer;
@@ -44,7 +44,7 @@ fn completed_document_sync_wakes_pending_attachments_unless_refused() {
         "blob-wake-1",
     );
 
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (r1, _, url1, _) = find_http_effect(&s1).expect("doc projection");
     assert!(url1.ends_with("/documents/writer-projections/query"));
     let s2 = deliver_http_json(&host, &mut state, r1, 200, &fixture.projection);
@@ -67,7 +67,7 @@ fn completed_document_sync_wakes_pending_attachments_unless_refused() {
     server.register_doc_from_batch(&fixture.projection);
     let mut initial_effects = super::collect_http_effects(&s3_done);
     if initial_effects.is_empty() {
-        let s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let s3 = sync_step_json(&host, &mut state);
         initial_effects = super::collect_http_effects(&s3);
     }
     assert!(
@@ -88,7 +88,7 @@ fn completed_document_sync_skips_attachment_wake_when_refused() {
     let (host, mut state, fix) = read_only_refused_device("read");
     clear_queued_updates(&host, LOCAL_ID);
     crate::test_host::queue_doc_sync_proto(&host, &mut state, LOCAL_ID, DOC_ID);
-    let r_s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let r_s1 = sync_step_json(&host, &mut state);
     let (r_id1, _, _, _) = find_http_effect(&r_s1).expect("refused doc projection");
     let r_s2 = deliver_http_json(&host, &mut state, r_id1, 200, &fix.projection);
     let (r_id2, _, _, _) = find_http_effect(&r_s2).expect("refused doc read-only pull");
@@ -119,7 +119,7 @@ fn completed_document_sync_skips_attachment_wake_when_refused() {
         find_http_effect(&r_done).is_none(),
         "write_access_denied doc must not immediately wake outbound AttachmentSync: {r_done}"
     );
-    let r_s3 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let r_s3 = sync_step_json(&host, &mut state);
     assert!(
         find_http_effect(&r_s3).is_none(),
         "write_access_denied doc must not wake outbound AttachmentSync: {r_s3}"
@@ -141,7 +141,7 @@ fn manual_sync_now_wakes_durable_pending_attachments() {
     state.sync = saved_sync;
     clear_queued_updates(&host, "local-manual-1");
 
-    assert!(find_http_effect(&call_ok(&host, &mut state, "syncStep", &json!({}))).is_none());
+    assert!(find_http_effect(&sync_step_json(&host, &mut state)).is_none());
 
     let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state);
     let mut server = SeedSyncServer::new();

@@ -117,7 +117,7 @@ impl Server {
 
     /// Answers until the device asks for nothing more.
     pub(super) fn serve(&mut self, host: &NativeCallbackHost, state: &mut WasmEngineState) {
-        let step = call_ok(host, state, "syncStep", &json!({}));
+        let step = sync_step_json(host, state);
         self.serve_from(host, state, step);
     }
 
@@ -130,7 +130,7 @@ impl Server {
     ) {
         for _ in 0..40 {
             if find_http_effect(&step).is_none() {
-                step = call_ok(host, state, "syncStep", &json!({}));
+                step = sync_step_json(host, state);
             }
             let Some((id, _, url, body)) = find_http_effect(&step) else {
                 return;

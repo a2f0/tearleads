@@ -16,7 +16,7 @@ use tearleads_proto::engine::v1::{
     get_slice_snapshot_response,
 };
 
-use crate::auth::tests_remote_auth_ops::{call_ok, deliver_json, first_http, setup_sync};
+use crate::auth::tests_remote_auth_ops::{deliver_json, first_http, setup_sync, sync_step_json};
 use crate::containers::tests_remote_purge::{
     CHILD, KEEP, ONLY, PARENT, SHARED, TRASH, drive_purge_tape, setup_trash_tree,
 };
@@ -118,7 +118,7 @@ fn sync_reads_listed_folders_that_are_not_shown() {
         };
         let mut step = deliver_json(&host, &mut state, id, 200, &answer);
         if !sends(&step) {
-            step = call_ok(&host, &mut state, "syncStep", &json!({}));
+            step = sync_step_json(&host, &mut state);
         }
         if !sends(&step) {
             break;

@@ -7,7 +7,6 @@
 
 use std::collections::VecDeque;
 
-use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, upsert_container, upsert_verified_session_root,
@@ -41,7 +40,7 @@ use crate::sync::intents::sync_intent_reconcile::tests::{QueueHttp, seed_create_
 use crate::sync::intents::sync_intent_roots::ReplayWorkItem;
 use crate::sync::tests_live_sync::{ORG_ID, RUNTIME_SEED, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -172,7 +171,7 @@ fn drive_reconcile_projection_fetch(
         .unwrap()
         .engine
         .request_local_intents_replay();
-    let st1 = call_ok(host, state, "syncStep", &json!({}));
+    let st1 = sync_step_json(host, state);
     let (req_id, method, url, _) = find_http_effect(&st1)
         .unwrap_or_else(|| panic!("case {label}: expected projection fetch, got {st1}"));
     assert_eq!(method, "POST", "case {label}");

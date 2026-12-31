@@ -2,8 +2,6 @@
 //! encryption key (installed once on open and zeroized on close/dispose) and
 //! the persistent step-driven [`WasmSyncRuntime`].
 
-#[cfg(test)]
-use serde_json::Value;
 use tearleads_core::canonical::StringMap;
 use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
 use tearleads_engine::editing::DocumentSessionManager;
@@ -332,14 +330,6 @@ impl WasmEngineState {
     #[must_use]
     pub(crate) fn all_slice_revisions(&self) -> [(SliceId, SliceRevision); SliceId::ALL.len()] {
         SliceId::ALL.map(|slice| (slice, self.slice_revision(slice)))
-    }
-
-    /// Snapshots observable sync-status fields (without transient effects) to
-    /// detect whether a sync step actually changed runtime/queue state.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn sync_status_fingerprint(&self) -> Option<Value> {
-        self.sync.as_ref().map(|s| s.status_json(&[]))
     }
 
     /// Protobuf snapshot of observable sync-status fields (without transient

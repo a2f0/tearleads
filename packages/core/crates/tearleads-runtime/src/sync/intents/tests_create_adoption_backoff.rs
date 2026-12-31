@@ -9,7 +9,6 @@ use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus, upsert_local_intent,
 };
 use tearleads_core::canonical::StringSet;
-use tearleads_core::keying::base64::encode_canonical_base64;
 
 use super::collect_widened_org_parents_for_deleted_creates;
 use super::tests::{make_ctr, seed_create_intent_only};
@@ -25,7 +24,7 @@ use crate::sync::intents::tests_intent_replay_extra::{
 };
 use crate::sync::tests_live_sync::{ORG_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
-    LiveActor, build_doc_projection_fixture, call_ok, deliver_http_json, find_http_effect,
+    LiveActor, build_doc_projection_fixture, deliver_http_json, find_http_effect, sync_step_json,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -69,7 +68,7 @@ pub(crate) fn drive_two_step_adoption(
     ctr_batch: &Value,
     doc_batch: &Value,
 ) -> Value {
-    let s1 = call_ok(host, state, "syncStep", &json!({}));
+    let s1 = sync_step_json(host, state);
     let (req1, _, url1, _) = find_http_effect(&s1).expect("folder_f container query");
     assert!(
         url1.contains("/containers/writer-projections/query")
@@ -281,22 +280,19 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
         build_adopted_child_projection_batch(&host, ORG_ID, ROOT_ID, &folder_f, &actor);
 
     // 1. Return a malformed JSON 200 body -> SyncError::Protocol -> Pending + RetryWithBackoff.
-    let s1 = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s1 = sync_step_json(&host, &mut state);
     let (req1, _, url1, _) = find_http_effect(&s1).expect("folder_f container query");
     assert!(
         url1.contains("/containers/writer-projections/query")
             && first_http_body_utf8(&s1).contains(&folder_f)
     );
-    let after_html = call_ok(
+    let after_html = crate::test_host::deliver_http_with_headers_json(
         &host,
         &mut state,
-        "syncDeliverHttpResponse",
-        &json!({
-            "requestId": req1,
-            "status": 200,
-            "headers": [{ "name": "content-type", "value": "application/json" }],
-            "bodyBase64": encode_canonical_base64(b"{truncated json"),
-        }),
+        req1,
+        200,
+        &[("content-type", "application/json")],
+        b"{truncated json".to_vec(),
     );
     assert_eq!(
         read_create(&host, &folder_f).sync_status,
@@ -313,7 +309,7 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
     // 2. Manual Retry (`syncNow` with resetBackoff) clears adoption cooldown immediately.
     let _ = crate::test_host::sync_reset_crawl_proto(&host, &mut state);
     // Drain the enqueued root crawl first, or step until folder_f's projection query is emitted.
-    let s_retry = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let s_retry = sync_step_json(&host, &mut state);
     let (first_retry_id, _, first_retry_url, _) =
         find_http_effect(&s_retry).expect("retry request");
     let step_ctr = if first_retry_url.contains("/containers/writer-projections/query") {
@@ -329,7 +325,7 @@ fn hydrated_adoption_malformed_200_backs_off_drains_sibling_and_recovers() {
         if find_http_effect(&after_root).is_some() {
             after_root
         } else {
-            call_ok(&host, &mut state, "syncStep", &json!({}))
+            sync_step_json(&host, &mut state)
         }
     };
     let (ctr_req, _, ctr_url, _) = find_http_effect(&step_ctr).expect("folder_f immediate retry");
@@ -448,7 +444,7 @@ fn unhydrated_create_denied_for_2fa_wakes_on_session_install_and_retry() {
         "Unhydrated2fa",
     );
     let deny_2fa = |host: &NativeCallbackHost, state: &mut WasmEngineState| {
-        let step = call_ok(host, state, "syncStep", &json!({}));
+        let step = sync_step_json(host, state);
         let (req, _, _, _) = find_http_effect(&step).expect("unhydrated create request");
         let _ = deliver_http_json(
             host,

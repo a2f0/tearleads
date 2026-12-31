@@ -19,9 +19,7 @@ use crate::test_host::{
     open_identity_proto, parse_workflow_data_json, remote_auth_proto, remote_auth_res_proto,
     take_remote_data_proto,
 };
-pub(crate) use crate::test_host::{
-    call_state_ok_result as call_ok, deliver_json_result as deliver_json,
-};
+pub(crate) use crate::test_host::{deliver_json_result as deliver_json, sync_step_json};
 
 const CLAIM_TOKEN: &str = "claim-nonce-auth-ops-0123456789abcdef";
 

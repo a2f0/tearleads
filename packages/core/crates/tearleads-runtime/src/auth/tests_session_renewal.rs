@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tearleads_client::subsystems::containers::TreeCatchUpStatus;
 
 use crate::auth::tests_remote_auth_ops::{
-    call_ok, deliver_json, enroll_signing_device, first_http,
+    deliver_json, enroll_signing_device, first_http, sync_step_json,
 };
 use crate::session_state::WasmEngineState;
 use crate::test_host::{
@@ -43,8 +43,8 @@ impl Sync {
         sync
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn set_session(
@@ -82,7 +82,7 @@ impl Sync {
 
     /// Starts sync and has the server refuse its first request (the ws ticket).
     fn refuse_first_request(&mut self) -> Value {
-        let step = self.call("syncStep", &json!({}));
+        let step = self.sync_step();
         let (request_id, _, url, _) = first_http(&step);
         assert!(url.ends_with("/auth/ws-ticket"), "{url}");
         self.expire(request_id)
@@ -199,7 +199,7 @@ fn interrupted_crawl_runs_again_after_the_renewal() {
         &json!({ "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 } }),
     );
     let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
-    let crawl = sync.call("syncStep", &json!({}));
+    let crawl = sync.sync_step();
     let (crawl_id, _, crawl_url, _) = first_http(&crawl);
     let challenge = sync.expire(crawl_id);
     assert!(challenge["primaryAttention"].is_null(), "{challenge}");
@@ -220,7 +220,7 @@ fn reconnect_catch_up_settles_after_an_interrupted_crawl() {
         "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
     }] });
     let _ = crate::test_host::sync_request_crawl_proto(&sync.host, &mut sync.state, None, None);
-    let first = sync.call("syncStep", &json!({}));
+    let first = sync.sync_step();
     let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
     let declared = sync.deliver(first_http(&first).0, 200, &empty_root);
     let frame = effect(&declared, "sendWebSocket").expect("known_containers");
@@ -324,7 +324,7 @@ fn temporary_failure_retries_after_backoff_without_other_requests() {
     assert!(effect(&failed, "sendHttp").is_none(), "{failed}");
     let timer = effect(&failed, "scheduleTimer").expect("retry timer");
     assert_eq!(timer["delayMs"], 2_000);
-    assert!(effect(&sync.call("syncStep", &json!({})), "sendHttp").is_none());
+    assert!(effect(&sync.sync_step(), "sendHttp").is_none());
 
     let timer_id = timer["timerId"].as_u64().expect("retry timerId");
     sync.host.advance_ms(2_000);
@@ -354,7 +354,7 @@ fn only_a_missing_answer_is_retried_without_limit() {
                 },
             );
             sync.host.advance_ms(60_000);
-            status = sync.call("syncStep", &json!({}));
+            status = sync.sync_step();
         }
         assert_eq!(status["sessionStanding"], standing, "{status}");
     }
@@ -376,17 +376,14 @@ fn refusals_the_engine_cannot_fix_ask_the_host_to_sign_in() {
         assert_eq!(refused["sessionStanding"], "sign_in_required", "{refused}");
         assert!(effect(&refused, "sendHttp").is_none());
         assert!(effect(&refused, "scheduleTimer").is_none());
-        assert!(effect(&sync.call("syncStep", &json!({})), "sendHttp").is_none());
+        assert!(effect(&sync.sync_step(), "sendHttp").is_none());
 
         let signed_in = sync.set_session(NEW_TOKEN, &json!({}));
         assert_eq!(
             signed_in.session_standing(),
             tearleads_proto::engine::v1::SessionStanding::Usable
         );
-        assert_eq!(
-            bearer(&sync.call("syncStep", &json!({}))),
-            format!("Bearer {NEW_TOKEN}")
-        );
+        assert_eq!(bearer(&sync.sync_step()), format!("Bearer {NEW_TOKEN}"));
     }
 
     let mut unenrolled = Sync::open(false, &json!({}));
@@ -476,12 +473,12 @@ fn server_closes_reconnect_instead_of_waiting_for_a_new_session() {
             true,
             &json!({ "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 } }),
         );
-        let step = sync.call("syncStep", &json!({}));
+        let step = sync.sync_step();
         assert!(effect(&step, "connectWebSocket").is_some(), "{step}");
         let _ = crate::test_host::sync_on_ws_open_proto(&sync.host, &mut sync.state);
         let _ = crate::test_host::sync_on_ws_close_proto(&sync.host, &mut sync.state, Some(code));
         sync.host.advance_ms(1_000);
-        let mut step = sync.call("syncStep", &json!({}));
+        let mut step = sync.sync_step();
         // Lanes may already hold the single request slot; let them finish.
         for _ in 0..8 {
             if step.to_string().contains("/auth/ws-ticket") {

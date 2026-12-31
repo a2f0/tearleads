@@ -25,8 +25,8 @@ use crate::sync::tests_live_sync::{
     setup_authed_engine,
 };
 use crate::sync::tests_live_sync_fixtures::{
-    DocProjectionFixture, LiveActor, build_doc_projection_for_container, call_ok,
-    deliver_http_json, find_http_effect, install_credentials_with_foreign_signer,
+    DocProjectionFixture, LiveActor, build_doc_projection_for_container, deliver_http_json,
+    find_http_effect, install_credentials_with_foreign_signer, sync_step_json,
 };
 use crate::test_host::{NativeCallbackHost, clear_remote_sync_state_proto};
 use crate::tests_proto_dispatch::call_proto;
@@ -81,8 +81,8 @@ impl Device {
         }
     }
 
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.host, &mut self.state, method, params)
+    fn sync_step(&mut self) -> Value {
+        sync_step_json(&self.host, &mut self.state)
     }
 
     fn row(&self) -> DocumentRecord {
@@ -124,7 +124,7 @@ impl Device {
     /// text of this device waits, since the user wrote it without knowing that Alice
     /// reads the folder.
     fn sync(&mut self, updates: &[Value], change: impl FnOnce(&mut Value)) {
-        let step = self.call("syncStep", &json!({}));
+        let step = self.sync_step();
         let (id, _, url, _) = find_http_effect(&step).expect("the query for the signed state");
         assert!(
             url.ends_with("/documents/writer-projections/query"),
@@ -157,7 +157,7 @@ impl Device {
             None,
             Some(CTR_ID),
         );
-        let mut step = self.call("syncStep", &json!({}));
+        let mut step = self.sync_step();
         for _ in 0..8 {
             let (id, _, url, body) = find_http_effect(&step).expect("the folder is not listed");
             let is_listing = body["lanes"].is_array();
@@ -272,7 +272,7 @@ fn a_note_made_here_has_no_commit_position_if_the_server_keeps_none() {
         upsert_root(&host, &mut state);
         seed_local_doc(&host, &mut state, "local", "Written on this device");
         let root = build_container_fixture(&mut HostRng::new(&host), ORG_ID, ROOT_ID, &actor);
-        let step = call_ok(&host, &mut state, "syncStep", &json!({}));
+        let step = sync_step_json(&host, &mut state);
         let (id, _, url, _) = find_http_effect(&step).expect("the query for the folder");
         assert!(
             url.ends_with("/containers/writer-projections/query"),

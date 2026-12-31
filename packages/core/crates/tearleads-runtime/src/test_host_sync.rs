@@ -9,8 +9,8 @@ use tearleads_proto::v1::{ErrorResponse, IdentityKeyPairs};
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host_proto::{
-    call_proto_ok, call_proto_result, deliver_http_json_proto, find_send_http_effect,
-    sync_step_proto,
+    call_proto_ok, call_proto_result, deliver_http_json_proto, deliver_http_with_headers_proto,
+    find_send_http_effect, sync_step_proto,
 };
 
 pub(crate) const SYNC_SVC: &str = "tearleads.engine.v1.EngineSyncService";
@@ -284,20 +284,7 @@ pub(crate) fn deliver_http_raw_proto(
     status: u32,
     body: Vec<u8>,
 ) -> pb::SyncStatus {
-    let req = pb::SyncDeliverHttpResponseRequest {
-        request_id,
-        status,
-        headers: Vec::new(),
-        body,
-    };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncDeliverHttpResponse",
-        &req,
-        |r: pb::SyncDeliverHttpResponseResponse| r.status,
-    )
+    deliver_http_with_headers_proto(host, state, request_id, status, &[], body)
 }
 
 pub(crate) fn sync_deliver_http_error_proto(
