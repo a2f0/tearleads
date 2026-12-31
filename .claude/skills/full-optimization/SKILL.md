@@ -282,10 +282,11 @@ For each planned PR:
      (`bun run agent:run --label metrics-build -- bun run build:metrics` and
      `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`;
      `packages/metrics` reads `packages/performance/results/` directly at build
-     time and `packages/metrics/src/epochs.test.ts` enforces descriptor parity,
-     so update `packages/metrics/src/epochDescriptors.ts`,
-     `probeMetricSpecs.ts`, `epochMetricHelpers.ts`, and `epochPairPickers.ts`
-     whenever a scorecard metric, threshold, or snapshot shape changes).
+     time and `packages/metrics/src/epochs/epochs.test.ts` enforces descriptor
+     parity, so update `packages/metrics/src/epochs/epochDescriptors.ts`,
+     `packages/metrics/src/probes/probeMetricSpecs.ts`, `epochMetricHelpers.ts`,
+     and `epochPairPickers.ts` whenever a scorecard metric, threshold, or
+     snapshot shape changes).
    - Review every row under **Regressions** and **Tradeoffs Detected**. Either
      eliminate an unintended regression or document the explicit tradeoff in
      the checkpoint's note and the PR body. A sweep taken while implementers
