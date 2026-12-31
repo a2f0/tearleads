@@ -435,18 +435,18 @@ impl DefaultSyncLaneExecutor {
             self.note_hinted_user_key_epoch(user_id, epoch);
         }
         super::executor_chains::carry_over_user_trust_maps(
-            &mut super::executor_chains::UserTrustMapsMut(
-                &mut self.trusted_chain_histories,
-                &mut self.trusted_user_chains,
-                &mut self.user_targets,
-                &mut self.signer_public_keys,
-            ),
-            super::executor_chains::UserTrustMapsRef(
-                &prev.trusted_chain_histories,
-                &prev.trusted_user_chains,
-                &prev.user_targets,
-                &prev.signer_public_keys,
-            ),
+            &mut super::executor_chains::UserTrustMapsMut {
+                histories: &mut self.trusted_chain_histories,
+                chains: &mut self.trusted_user_chains,
+                targets: &mut self.user_targets,
+                signers: &mut self.signer_public_keys,
+            },
+            super::executor_chains::UserTrustMapsRef {
+                histories: &prev.trusted_chain_histories,
+                chains: &prev.trusted_user_chains,
+                targets: &prev.user_targets,
+                signers: &prev.signer_public_keys,
+            },
             None,
         );
         self.carry_over_org_user_trust_from(prev);

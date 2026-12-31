@@ -14,11 +14,10 @@ use zeroize::Zeroizing;
 use crate::crdt::encode_base64;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::SyncError;
-use crate::sync::coordinator::SyncLanePorts;
 use crate::sync::document_write::{DocumentCreatePlanExpectation, create_document_on_server};
-use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, fetch_single_container_projection};
-use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::mutations::{
+    ContainerMutationContext, SyncLanePorts, fetch_single_container_projection,
+};
 
 use super::SeedError;
 use super::container_metadata::{
@@ -60,21 +59,21 @@ pub(super) fn find_trash_container_id<S: StoragePort + ?Sized>(
         })
 }
 
+/// Target folder metadata for [`ensure_remote_refusal_folder`].
+pub(super) struct RemoteRefusalFolderTarget<'a> {
+    pub(super) parent_projection: &'a Value,
+    pub(super) folder_id: &'a str,
+    pub(super) desired_name: &'a str,
+    pub(super) allow_moved_on_409: bool,
+}
+
 /// Ensures a deterministic remote refusal folder exists: reuses any existing
 /// local container (or recovers from a `409` conflict on a fresh DB) by
 /// fetching and cryptographically verifying its writer projection rather than
 /// unconditionally re-posting `/containers/with-metadata-document`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_remote_refusal_folder<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    parent_projection: &Value,
-    folder_id: &str,
-    desired_name: &str,
-    allow_moved_on_409: bool,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &RemoteRefusalFolderTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SeedError>
@@ -85,24 +84,24 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let display_name = if let Some(parent_id) = projection_leaf_container_id(parent_projection) {
-        unique_child_folder_name(storage, parent_id, desired_name)?
-    } else {
-        desired_name.to_owned()
-    };
-    let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
-    if let Some(existing) = get_container(lane.storage, folder_id)? {
+    let display_name =
+        if let Some(parent_id) = projection_leaf_container_id(target.parent_projection) {
+            unique_child_folder_name(lane.storage, parent_id, target.desired_name)?
+        } else {
+            target.desired_name.to_owned()
+        };
+    if let Some(existing) = get_container(lane.storage, target.folder_id)? {
         let proj = fetch_single_container_projection(
             lane.storage,
             lane.client,
             lane.held_citations,
-            folder_id,
+            target.folder_id,
             mutation_ctx,
         )?;
         let target_name = existing.display_name.as_deref().unwrap_or(&display_name);
         ensure_container_metadata_committed(
-            &mut lane,
-            folder_id,
+            lane,
+            target.folder_id,
             &proj,
             ContainerDisplayTarget {
                 display_name: target_name,
@@ -114,10 +113,10 @@ where
         return Ok(proj);
     }
     let proj = match create_or_fetch_named_container(
-        &mut lane,
-        parent_projection.clone(),
+        lane,
+        target.parent_projection.clone(),
         &NamedContainerTarget {
-            container_id: folder_id,
+            container_id: target.folder_id,
             system_slot: None,
             display: ContainerDisplayTarget {
                 display_name: &display_name,
@@ -128,10 +127,11 @@ where
         known_keks,
     )? {
         NamedContainerOutcome::Created(p) | NamedContainerOutcome::ExistingInPlace(p) => p,
-        NamedContainerOutcome::MovedElsewhere(p) if allow_moved_on_409 => p,
+        NamedContainerOutcome::MovedElsewhere(p) if target.allow_moved_on_409 => p,
         NamedContainerOutcome::MovedElsewhere(_) => {
             return Err(SeedError::InvalidSpec(format!(
-                "existing refusal folder {folder_id} ({desired_name}) was moved out of its expected parent"
+                "existing refusal folder {} ({}) was moved out of its expected parent",
+                target.folder_id, target.desired_name
             )));
         }
     };
@@ -158,21 +158,21 @@ fn projection_leaf_container_id(projection: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Target note metadata and signing inputs for [`ensure_remote_refusal_note`].
+pub(super) struct RemoteRefusalNoteTarget<'a> {
+    pub(super) container_projection: &'a Value,
+    pub(super) key: &'a str,
+    pub(super) text: &'a str,
+    pub(super) root_id: &'a str,
+    pub(super) signing_private_key: &'a [u8],
+    pub(super) ts: &'a str,
+}
+
 pub(super) fn ensure_remote_refusal_note<S, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held_citations: &mut HeldProjectionCitations,
-    container_projection: &Value,
-    key: &str,
-    text: &str,
-    root_id: &str,
-    signing_private_key: &[u8],
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    target: &RemoteRefusalNoteTarget<'_>,
     mutation_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    ts: &str,
 ) -> Result<String, SeedError>
 where
     S: StoragePort + ?Sized,
@@ -182,12 +182,12 @@ where
     R: RngPort + ?Sized,
 {
     let local_id = derive_seed_local_id(
-        signing_private_key,
+        target.signing_private_key,
         SYNC_REFUSALS_NAMESPACE,
-        &format!("{root_id}/note/{key}"),
+        &format!("{}/note/{}", target.root_id, target.key),
     )?;
     let document_id = derive_stable_document_id(&local_id);
-    if get_document(storage, "documents", &local_id)?
+    if get_document(lane.storage, "documents", &local_id)?
         .and_then(|d| d.document_id)
         .is_some()
     {
@@ -195,9 +195,9 @@ where
     }
     let doc_spec = SeedDocument {
         id: None,
-        key: format!("refusal-note/{key}"),
+        key: format!("refusal-note/{}", target.key),
         kind: "note".to_owned(),
-        text: Some(text.to_owned()),
+        text: Some(target.text.to_owned()),
         fields: None,
         rows: None,
         row_ids: Vec::new(),
@@ -210,24 +210,24 @@ where
         document: &doc_spec,
         attachments: &[],
         seed_tag: None,
-        signing_private_key,
+        signing_private_key: target.signing_private_key,
         writer_user_id: &mutation_ctx.author.signer_user_id,
-        timestamp_iso: ts,
+        timestamp_iso: target.ts,
         runtime_peer_seed: None,
         strict_validation: true,
     })?;
     let plan = build_seeded_document_create_plan(
-        crypto,
-        rng,
-        container_projection,
+        lane.crypto,
+        lane.rng,
+        target.container_projection,
         &document_id,
         &built,
         mutation_ctx.author,
-        ts,
+        target.ts,
     )?;
     match create_document_on_server(
-        storage,
-        sync_client,
+        lane.storage,
+        lane.client,
         &plan.request,
         &DocumentCreatePlanExpectation {
             expected_document_id: &plan.document_id,
@@ -242,39 +242,39 @@ where
     ) {
         Ok(ack) => {
             persist_remote_refusal_note(
-                storage,
-                &local_id,
-                &ack.id,
-                &ack.manifest_hash,
-                ack.seed_commit_lsn.as_deref(),
-                projection_leaf_container_id(container_projection),
-                mutation_ctx.author.organization_id.as_str(),
+                lane.storage,
+                &PersistedRefusalNoteMeta {
+                    local_id: &local_id,
+                    document_id: &ack.id,
+                    manifest_hash: &ack.manifest_hash,
+                    seed_commit_lsn: ack.seed_commit_lsn.as_deref(),
+                    container_id: projection_leaf_container_id(target.container_projection),
+                    organization_id: mutation_ctx.author.organization_id.as_str(),
+                    ts: target.ts,
+                },
                 &built,
-                ts,
             )?;
             Ok(document_id)
         }
         Err(SyncError::HttpStatus(http)) if http.status == 409 => {
-            let fallback_ctr =
-                projection_leaf_container_id(container_projection).unwrap_or(root_id);
-            let title_prefix = text.lines().next().unwrap_or("");
-            let founding_check = FoundingContentCheck::RefusalNote {
-                expected_title_prefix: title_prefix,
-            };
-            let mut lane = SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations);
             let _ = recover_409_online_document(
-                &mut lane,
+                lane,
                 &OnlineDocRecoveryTarget {
                     local_id: &local_id,
                     document_id: &document_id,
-                    fallback_container_id: fallback_ctr,
-                    container_projection: Some(container_projection),
+                    fallback_container_id: projection_leaf_container_id(
+                        target.container_projection,
+                    )
+                    .unwrap_or(target.root_id),
+                    container_projection: Some(target.container_projection),
                     organization_id: mutation_ctx.author.organization_id.as_str(),
                 },
-                &founding_check,
+                &FoundingContentCheck::RefusalNote {
+                    expected_title_prefix: target.text.lines().next().unwrap_or(""),
+                },
                 mutation_ctx,
                 known_keks,
-                ts,
+                target.ts,
             )?;
             Ok(document_id)
         }
@@ -283,17 +283,20 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+struct PersistedRefusalNoteMeta<'a> {
+    local_id: &'a str,
+    document_id: &'a str,
+    manifest_hash: &'a str,
+    seed_commit_lsn: Option<&'a str>,
+    container_id: Option<&'a str>,
+    organization_id: &'a str,
+    ts: &'a str,
+}
+
 fn persist_remote_refusal_note<S: StoragePort + ?Sized>(
     storage: &mut S,
-    local_id: &str,
-    document_id: &str,
-    manifest_hash: &str,
-    seed_commit_lsn: Option<&str>,
-    container_id: Option<&str>,
-    organization_id: &str,
+    meta: &PersistedRefusalNoteMeta<'_>,
     built: &super::document_builder::BuiltSeedDocument,
-    ts: &str,
 ) -> Result<(), SeedError> {
     let snapshot_b64 = encode_base64(&built.snapshot);
     run_in_savepoint(storage, "seed_refusal_note_persist", |tx| {
@@ -301,12 +304,12 @@ fn persist_remote_refusal_note<S: StoragePort + ?Sized>(
             tx,
             &DocumentRecord {
                 app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                document_id: Some(document_id.to_owned()),
+                local_id: meta.local_id.to_owned(),
+                document_id: Some(meta.document_id.to_owned()),
                 access_epoch: 1,
-                access_state_hash: Some(manifest_hash.to_owned()),
+                access_state_hash: Some(meta.manifest_hash.to_owned()),
                 effective_access_level: "admin".to_owned(),
-                last_commit_lsn: seed_commit_lsn.map(str::to_owned),
+                last_commit_lsn: meta.seed_commit_lsn.map(str::to_owned),
                 pending_base_version: Some(built.version_vector.clone()),
                 pull_continuation: None,
                 peer_salt: None,
@@ -316,39 +319,40 @@ fn persist_remote_refusal_note<S: StoragePort + ?Sized>(
                 snapshot_end_version: built.version_vector.clone(),
                 restored_from_backup: false,
                 sync_failure: DocumentSyncFailure::None,
-                updated_at: ts.to_owned(),
+                updated_at: meta.ts.to_owned(),
             },
         )?;
         let saved = save_history_checkpoint_cas(
             tx,
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
+                local_id: meta.local_id.to_owned(),
                 snapshot: snapshot_b64,
                 end_version_vector: built.version_vector.clone(),
-                revision: format!("remote-refusal-{document_id}"),
-                updated_at: ts.to_owned(),
+                revision: format!("remote-refusal-{}", meta.document_id),
+                updated_at: meta.ts.to_owned(),
             },
             None,
         )?;
         if !saved {
             return Err(RepoError::Conflict(format!(
-                "history checkpoint CAS conflict persisting remote refusal note {local_id}"
+                "history checkpoint CAS conflict persisting remote refusal note {}",
+                meta.local_id
             )));
         }
-        if let Some(cid) = container_id {
-            replace_document_container_links(tx, document_id, &[cid], ts)?;
+        if let Some(cid) = meta.container_id {
+            replace_document_container_links(tx, meta.document_id, &[cid], meta.ts)?;
         }
         let _ = materialize_document_projections(
             tx,
             &built.doc,
             &DocumentMaterializationInput {
-                local_id,
-                document_id: Some(document_id),
-                container_id,
-                organization_id: Some(organization_id),
+                local_id: meta.local_id,
+                document_id: Some(meta.document_id),
+                container_id: meta.container_id,
+                organization_id: Some(meta.organization_id),
                 icon: None,
-                updated_at: ts,
+                updated_at: meta.ts,
             },
         )?;
         Ok(())

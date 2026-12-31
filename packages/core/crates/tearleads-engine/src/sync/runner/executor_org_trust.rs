@@ -409,18 +409,18 @@ impl DefaultSyncLaneExecutor {
                 continue;
             };
             crate::sync::runner::executor_chains::carry_over_user_trust_maps(
-                &mut crate::sync::runner::executor_chains::UserTrustMapsMut(
-                    &mut cur.trusted_chain_histories,
-                    &mut cur.trusted_user_chains,
-                    &mut cur.user_targets,
-                    &mut cur.signer_public_keys,
-                ),
-                crate::sync::runner::executor_chains::UserTrustMapsRef(
-                    &prev_scope.trusted_chain_histories,
-                    &prev_scope.trusted_user_chains,
-                    &prev_scope.user_targets,
-                    &prev_scope.signer_public_keys,
-                ),
+                &mut crate::sync::runner::executor_chains::UserTrustMapsMut {
+                    histories: &mut cur.trusted_chain_histories,
+                    chains: &mut cur.trusted_user_chains,
+                    targets: &mut cur.user_targets,
+                    signers: &mut cur.signer_public_keys,
+                },
+                crate::sync::runner::executor_chains::UserTrustMapsRef {
+                    histories: &prev_scope.trusted_chain_histories,
+                    chains: &prev_scope.trusted_user_chains,
+                    targets: &prev_scope.user_targets,
+                    signers: &prev_scope.signer_public_keys,
+                },
                 Some(&self.trusted_chain_histories),
             );
         }

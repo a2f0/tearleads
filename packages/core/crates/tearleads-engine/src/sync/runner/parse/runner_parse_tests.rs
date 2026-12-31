@@ -338,6 +338,12 @@ fn visit_projection_bundles_covers_all_branches_and_keeps_signer_only_leaves_out
     });
     let proj = json!({
         "path": [bundle_with_signer_and_group("org-1", "u-path", "grp-path")],
+        "documentManifestHistory": [
+            bundle_with_signer_and_group("org-1", "u-doc-hist", "grp-doc-hist")
+        ],
+        "documentContainerManifestHistory": [
+            bundle_with_signer_and_group("org-1", "u-doc-ctr-hist", "grp-doc-ctr-hist")
+        ],
         "containerKeks": [{
             "containerManifestHistory": [
                 bundle_with_signer_and_group("org-1", "u-kek-hist", "grp-kek-hist")
@@ -349,6 +355,7 @@ fn visit_projection_bundles_covers_all_branches_and_keeps_signer_only_leaves_out
         "documentManifestContainerPaths": [[
             bundle_with_signer_and_group("org-1", "u-doc-ctr", "grp-doc-ctr")
         ]],
+        "documentManifest": bundle_with_signer_and_group("org-1", "u-doc-manifest", "grp-doc-manifest"),
         "authorizingContainerPaths": [{
             "path": [bundle_with_signer_and_group("org-1", "u-auth", "grp-auth")],
             "authorizingContainerPaths": [nested_auth]
@@ -380,9 +387,12 @@ fn visit_projection_bundles_covers_all_branches_and_keeps_signer_only_leaves_out
         signers,
         vec![
             "u-path",
+            "u-doc-hist",
+            "u-doc-ctr-hist",
             "u-kek-hist",
             "u-linked",
             "u-doc-ctr",
+            "u-doc-manifest",
             "u-deletion",
             "u-ckb",
             "u-auth",
@@ -399,9 +409,12 @@ fn visit_projection_bundles_covers_all_branches_and_keeps_signer_only_leaves_out
         group_ids,
         vec![
             "grp-path",
+            "grp-doc-hist",
+            "grp-doc-ctr-hist",
             "grp-kek-hist",
             "grp-linked",
             "grp-doc-ctr",
+            "grp-doc-manifest",
             "grp-auth",
             "grp-nested-auth",
         ]
