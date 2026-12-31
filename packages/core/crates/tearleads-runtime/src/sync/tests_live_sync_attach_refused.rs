@@ -1,7 +1,6 @@
 //! A file that waits on a note whose edits were refused: its user may only read the
 //! note, as far as the device knows.
 
-use serde_json::json;
 use tearleads_client::repos::attachments::list_pending_attachments;
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, WRITE_ACCESS_DENIED_REFUSAL_CODE, get_document, upsert_document,
@@ -20,7 +19,7 @@ use crate::sync::tests_live_sync::{
 };
 use crate::sync::tests_live_sync_fixtures::{
     DocProjectionFixture, LiveActor, build_doc_projection_fixture,
-    build_doc_projection_for_container, call_ok, install_credentials_with_foreign_signer,
+    build_doc_projection_for_container, install_credentials_with_foreign_signer,
 };
 use crate::test_host::NativeCallbackHost;
 
@@ -127,12 +126,7 @@ fn a_reader_gets_new_files_while_an_own_one_waits() {
 fn a_waiting_file_is_sent_once_its_user_may_write_again() {
     let (host, mut state, _actor, fixture) = refused_device();
     set_level(&host, "write");
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": LOCAL_ID, "documentId": DOC_ID }),
-    );
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, LOCAL_ID, DOC_ID);
     let (trace, _) = drive_attachment_sync_http(&host, &mut state, &fixture.projection);
     assert!(sends_a_file(&trace), "{:?}", trace.seen_steps);
     assert_eq!(waiting_files(&host), 0);

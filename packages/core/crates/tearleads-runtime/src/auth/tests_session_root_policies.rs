@@ -387,9 +387,9 @@ fn edits_of_a_known_note_go_out_while_the_users_own_root_keeps_failing() {
 
         assert_eq!(check.known_root(), None, "{text}");
         assert_eq!(check.note_on_server(), None, "{text}: the new note waits");
-        let status = call_ok(&check.host, &mut check.state, "syncStatus", &json!({}));
-        let failure = &status["lastLaneErrors"]["struct:intents"];
-        assert!(failure.to_string().contains("503"), "{text}: {status}");
+        let status = crate::test_host::sync_status_proto(&check.host, &mut check.state);
+        let failure = status.last_lane_errors.get("struct:intents").unwrap();
+        assert!(failure.contains("503"), "{text}: {status:?}");
         // The check is due again.
         check.host.advance_ms(60_000);
         step = call_ok(&check.host, &mut check.state, "syncStep", &json!({}));

@@ -159,14 +159,7 @@ pub(crate) fn sync_set_session_proto(
             issued_at_ms,
         }),
     };
-    status_rpc(
-        host,
-        state,
-        SYNC_SVC,
-        "SyncSetSession",
-        &req,
-        |r: pb::SyncSetSessionResponse| r.status,
-    )
+    crate::test_host_mutations::sync_set_session_req_proto(host, state, &req)
 }
 
 pub(crate) fn sync_status_proto(

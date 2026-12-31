@@ -323,9 +323,9 @@ fn local_workflows_never_wait() {
     let expired = json!({ "error": "Session expired", "code": "session_refresh_required" });
     for renewing in [false, true] {
         if renewing {
-            let read =
-                sync.call("syncStatus", &json!({}))["activeForegroundWorkflowIds"][0].clone();
-            let refused = sync.deliver(read.as_u64().unwrap(), 401, &expired);
+            let read = crate::test_host::sync_status_proto(&sync.host, &mut sync.state)
+                .active_foreground_workflow_ids[0];
+            let refused = sync.deliver(read, 401, &expired);
             assert_eq!(refused["sessionStanding"], "renewing");
         }
         for spec in local() {

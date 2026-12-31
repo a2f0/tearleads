@@ -68,14 +68,15 @@ impl Names {
 
     fn install_keys(&mut self, user_id: &str) {
         let keys = [&self.device.fx.alice, &self.device.fx.bob][usize::from(user_id == BOB_ID)];
-        let mut credentials = live_actor(keys, ORG_ID).credentials_json("seed");
-        credentials["author"]["signerDeviceId"] = json!("dev-1");
-        credentials["author"]["signerUserId"] = json!(user_id);
-        let _ = self.call("syncInstallCredentials", &credentials);
-    }
-
-    fn call(&mut self, method: &str, params: &Value) -> Value {
-        call_ok(&self.device.host, &mut self.device.state, method, params)
+        let mut req = live_actor(keys, ORG_ID).credentials_proto("seed");
+        let author = req.author.as_mut().unwrap();
+        author.signer_device_id = Some("dev-1".to_owned());
+        user_id.clone_into(&mut author.signer_user_id);
+        let _ = crate::test_host::sync_install_credentials_proto(
+            &self.device.host,
+            &mut self.device.state,
+            &req,
+        );
     }
 
     fn sql(&self, sql: &str, bindings: &[&str]) {

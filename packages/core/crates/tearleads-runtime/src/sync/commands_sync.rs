@@ -20,12 +20,6 @@ fn req_u64(params: &Value, field: &str) -> Result<u64, (&'static str, String)> {
     })
 }
 
-fn require_sync(
-    state: &mut WasmEngineState,
-) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
-    state.require_sync_mut()
-}
-
 fn split_sync(
     state: &mut WasmEngineState,
 ) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), (&'static str, String)> {
@@ -120,28 +114,4 @@ pub(crate) fn cmd_sync_set_online<H: EngineHostCallbacks>(
     let (runtime, mut sync_deps) = split_sync(state)?;
     let (effects, workflow) = runtime.set_online(host, &mut sync_deps, online);
     Ok(runtime.status_json_with_workflow(&effects, workflow.as_ref()))
-}
-
-pub(crate) fn cmd_sync_status(
-    state: &mut WasmEngineState,
-) -> Result<Value, (&'static str, String)> {
-    Ok(require_sync(state)?.status_json(&[]))
-}
-
-pub(crate) fn cmd_sync_request_document<H: EngineHostCallbacks>(
-    host: &H,
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let local_id = req_str(params, "localId")?.to_owned();
-    let document_id = req_str(params, "documentId")?.to_owned();
-    let if_needed = opt_bool(params, "ifNeeded", false)?;
-    let runtime = require_sync(state)?;
-    if if_needed {
-        let mut storage = crate::host_bridge::HostStoragePort::new(host);
-        runtime.request_document_sync_if_needed(&mut storage, local_id, document_id);
-    } else {
-        runtime.request_document_sync(local_id, document_id);
-    }
-    Ok(runtime.status_json(&[]))
 }

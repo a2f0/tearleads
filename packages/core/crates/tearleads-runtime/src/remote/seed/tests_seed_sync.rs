@@ -343,8 +343,8 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
 
     pump_until_idle(&host, &mut state, &mut server);
     assert!(server.purge_probes.is_empty(), "must never probe /purge");
-    let status = call_ok(&host, &mut state, "syncStatus", &json!({}));
-    assert!(status["primaryAttention"].is_null(), "{status}");
+    let status = crate::test_host::sync_status_proto(&host, &mut state);
+    assert_eq!(status.primary_attention, None, "{status:?}");
 
     let family_id = seed_folder_id(signing_sk, ROOT_ID, "Family").unwrap();
     let mom_id = seed_folder_id(signing_sk, &family_id, "Mom").unwrap();
@@ -373,12 +373,7 @@ fn seed_local_continuity_end_to_end_syncs_all_objects_and_attachments_without_40
 
     let note_local = seed_local_id(signing_sk, ROOT_ID, dataset_sha, "folder/0/note/0").unwrap();
     let note_doc_id = derive_stable_document_id(&note_local);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": note_local, "documentId": note_doc_id }),
-    );
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, &note_local, &note_doc_id);
     pump_until_idle(&host, &mut state, &mut server);
     assert_eq!(server.purge_probes.len(), 0);
     assert!(

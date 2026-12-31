@@ -64,8 +64,7 @@ pub(super) fn ask_for_sync(
     local_id: &str,
     doc_id: &str,
 ) {
-    let request = json!({ "localId": local_id, "documentId": doc_id });
-    let _ = call_ok(host, state, "syncRequestDocumentSync", &request);
+    crate::test_host::queue_doc_sync_proto(host, state, local_id, doc_id);
     let _ = crate::test_host::sync_request_attachment_proto(host, state, local_id, doc_id);
 }
 
@@ -284,8 +283,7 @@ fn a_reset_does_not_turn_somebody_elses_document_into_a_note_made_here() {
             bindings: vec![SqlValue::Text(doc_id.to_owned())],
         })
         .unwrap();
-    let again = json!({ "localId": doc_id, "documentId": doc_id });
-    let _ = call_ok(&host, &mut state, "syncRequestDocumentSync", &again);
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, doc_id, doc_id);
     server.serve(&host, &mut state);
     assert_syncs(&host, &server, doc_id);
 }

@@ -32,8 +32,9 @@ impl Harness {
     }
 
     fn reinstall_creds(&mut self) {
-        let creds = self.actor.credentials_json(RUNTIME_SEED);
-        let _ = self.call("syncInstallCredentials", &creds);
+        let _ = self
+            .actor
+            .install_creds(&self.host, &mut self.state, RUNTIME_SEED);
     }
 
     fn install_blob_key(&mut self) {
@@ -63,10 +64,19 @@ impl Harness {
         );
     }
 
-    pub(crate) fn req_doc(&mut self, local_id: &str, document_id: &str) -> Value {
-        self.call(
-            "syncRequestDocumentSync",
-            &json!({ "localId": local_id, "documentId": document_id }),
+    pub(crate) fn req_doc(
+        &mut self,
+        local_id: &str,
+        document_id: &str,
+    ) -> tearleads_proto::engine::v1::SyncStatus {
+        crate::test_host::sync_request_doc_proto(
+            &self.host,
+            &mut self.state,
+            &tearleads_proto::engine::v1::SyncRequestDocumentSyncRequest {
+                local_id: local_id.to_owned(),
+                document_id: document_id.to_owned(),
+                if_needed: false,
+            },
         )
     }
 
@@ -121,16 +131,13 @@ impl Harness {
         expected_docs: &[(&str, &str)],
         expected_atts: &[(&str, &str)],
     ) {
-        let status_json = self.call("syncStatus", &json!({}));
+        let status_rpc = crate::test_host::sync_status_proto(&self.host, &mut self.state);
         let status_proto = encode_sync_status_proto(self.state.sync.as_ref().unwrap(), &[], None);
         let want_docs = to_owned_pairs(expected_docs);
         let want_atts = to_owned_pairs(expected_atts);
-        assert_eq!(json_pairs(&status_json, "pendingDocumentSyncs"), want_docs);
+        assert_eq!(proto_pairs(&status_rpc.pending_document_syncs), want_docs);
         assert_eq!(proto_pairs(&status_proto.pending_document_syncs), want_docs);
-        assert_eq!(
-            json_pairs(&status_json, "pendingAttachmentSyncs"),
-            want_atts
-        );
+        assert_eq!(proto_pairs(&status_rpc.pending_attachment_syncs), want_atts);
         assert_eq!(
             proto_pairs(&status_proto.pending_attachment_syncs),
             want_atts
@@ -182,7 +189,7 @@ fn queued_doc_and_attachment_syncs_appear_before_step_in_json_and_proto() {
     // sits in SyncLaneScheduler (not in rt.pending_document_syncs or driver).
     let req_doc = h.req_doc("loc-1", DOC_ID);
     assert_eq!(
-        json_pairs(&req_doc, "pendingDocumentSyncs"),
+        proto_pairs(&req_doc.pending_document_syncs),
         to_owned_pairs(&[("loc-1", DOC_ID)])
     );
     h.assert_pending(&[("loc-1", DOC_ID)], &[]);

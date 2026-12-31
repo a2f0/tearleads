@@ -207,10 +207,9 @@ impl Groups {
     }
 
     pub(super) fn install_credentials(&mut self) {
-        let mut params = live_actor(&self.fx.alice, ORG_ID).credentials_json("seed");
-        params["author"]["signerDeviceId"] = json!("dev-1");
-        let method = "syncInstallCredentials";
-        let _ = call_ok(&self.host, &mut self.state, method, &params);
+        let mut req = live_actor(&self.fx.alice, ORG_ID).credentials_proto("seed");
+        req.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+        let _ = crate::test_host::sync_install_credentials_proto(&self.host, &mut self.state, &req);
     }
 
     /// The container that `projection` describes, shared with `recipient` too.

@@ -262,8 +262,7 @@ impl Device {
     /// Reads the note from the server.
     fn read(&mut self) {
         let reads = self.reads;
-        let note = json!({ "localId": NOTE, "documentId": DOC_ID });
-        let _ = self.call("syncRequestDocumentSync", &note);
+        crate::test_host::queue_doc_sync_proto(&self.host, &mut self.state, NOTE, DOC_ID);
         self.serve();
         assert!(self.reads > reads, "the note was read");
     }

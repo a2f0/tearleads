@@ -248,11 +248,10 @@ fn apply_rotation_effects_records_signed_access_and_wakes_refused_move() {
     use tearleads_engine::sync::executor::SignedAccessSideEffects;
 
     let (host, mut state, actor) = setup_authed_engine(false);
-    let _ = call_ok(
+    let _ = actor.install_creds(
         &host,
         &mut state,
-        "syncInstallCredentials",
-        &actor.credentials_json(crate::sync::tests_live_sync::RUNTIME_SEED),
+        crate::sync::tests_live_sync::RUNTIME_SEED,
     );
     let effects = PersonalOrgRotationEffects {
         signed_access: SignedAccessSideEffects {

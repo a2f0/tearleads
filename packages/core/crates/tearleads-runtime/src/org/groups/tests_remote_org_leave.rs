@@ -48,10 +48,9 @@ impl NewDevice {
         let mut bob = live_actor(&self.server.fx.bob, ORG_ID);
         BOB_ID.clone_into(&mut bob.author.signer_user_id);
         BOB_ID.clone_into(&mut bob.target.user_id);
-        let mut params = bob.credentials_json("seed");
-        params["author"]["signerDeviceId"] = json!("dev-1");
-        let method = "syncInstallCredentials";
-        let _ = call_ok(&self.host, &mut self.state, method, &params);
+        let mut req = bob.credentials_proto("seed");
+        req.author.as_mut().unwrap().signer_device_id = Some("dev-1".to_owned());
+        let _ = crate::test_host::sync_install_credentials_proto(&self.host, &mut self.state, &req);
     }
 
     /// Asks to leave. Returns what was read, and what the engine said last.

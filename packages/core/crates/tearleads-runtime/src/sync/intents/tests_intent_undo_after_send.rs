@@ -340,12 +340,7 @@ fn a_document_sync_while_a_cancelled_check_is_parked_keeps_local_links_intact() 
 
     // Trigger a DocumentSync pull whose verified head places the doc in F2.
     let f2_head = build_doc_projection_fixture(&host, ORG_ID, MOVE_F2, MOVE_DOC_ID, &actor);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncRequestDocumentSync",
-        &json!({ "localId": "doc-pl", "documentId": MOVE_DOC_ID }),
-    );
+    crate::test_host::queue_doc_sync_proto(&host, &mut state, "doc-pl", MOVE_DOC_ID);
     let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
     let mut pulled_head = false;
     for _ in 0..8 {

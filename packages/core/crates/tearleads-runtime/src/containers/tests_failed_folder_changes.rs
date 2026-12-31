@@ -359,8 +359,7 @@ fn a_folder_that_cannot_be_created_holds_back_no_answer_from_others() {
     assert_eq!(device.sync(), ["create folder"]);
 
     device.incoming = incoming;
-    let hint = json!({ "localId": NOTE, "documentId": DOC_ID });
-    let _ = device.call("syncRequestDocumentSync", &hint);
+    crate::test_host::queue_doc_sync_proto(&device.host, &mut device.state, NOTE, DOC_ID);
     assert_eq!(device.sync(), ["read"]);
     assert!(device.text().contains("from a peer"), "{}", device.text());
 }
