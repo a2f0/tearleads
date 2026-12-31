@@ -35,7 +35,7 @@ import { LEGAL_TERMS_AGREEMENT_LABEL } from "../components/identity/legal-terms/
 import {
   createLegalTermsAgreementStore,
   KEPT_LEGAL_TERMS_STORAGE_PREFIX,
-} from "./legalTermsAgreement";
+} from "./onboarding/legalTermsAgreement";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

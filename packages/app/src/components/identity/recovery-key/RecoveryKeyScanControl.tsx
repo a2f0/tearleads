@@ -1,4 +1,4 @@
-import { recoveryKeyScanPhrase } from "../../../identity/recoveryKeyScanPhrase";
+import { recoveryKeyScanPhrase } from "../../../identity/recovery/recoveryKeyScanPhrase";
 import { QrScanControl, type QrScanCopy } from "../../shared/QrScanControl";
 
 const RECOVERY_KEY_QR_COPY: QrScanCopy = {

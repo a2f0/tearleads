@@ -54,7 +54,6 @@
     "packages/app-web/e2e": 121,
     "packages/app-web/scripts": 64,
     "packages/app/src/document-types/shared": 122,
-    "packages/app/src/identity": 62,
     "packages/app/test/helpers": 108,
     "packages/bob-and-alice/src/scenarios": 118,
     "packages/client-sdk/src/sqlite/engine-worker": 106,

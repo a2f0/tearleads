@@ -1,6 +1,6 @@
 import { legalContactDetails } from "@tearleads/ui/legal";
 import { LEGAL_DOCUMENT_URLS } from "@tearleads/validators/legalTerms";
-import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/accountBootstrapPhase";
+import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/onboarding/accountBootstrapPhase";
 
 const DOCUMENTATION_URL = new URL(
   "/docs/",

@@ -5,8 +5,8 @@ import {
   cleanupIdentityManagerTestEnvironment,
   createIdentityManagerHostConfig,
   IdentityManagerTestRuntime,
-} from "../../test/helpers/identityManagerTestRuntime";
-import type { PasswordKeychainEntry } from "../host/PasswordKeychain";
+} from "../../../test/helpers/identityManagerTestRuntime";
+import type { PasswordKeychainEntry } from "../../host/PasswordKeychain";
 import type { OnboardingForm } from "./identityOnboardingMachine";
 import { useIdentityOnboarding } from "./useIdentityOnboarding";
 

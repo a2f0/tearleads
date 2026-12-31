@@ -16,8 +16,6 @@ import { useTearleads } from "../providers/sdk/TearleadsProvider";
 import { useTearleadsStoreSnapshot } from "../providers/sdk/useTearleadsSubscription";
 import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
 import { isSystemBootstrapHeld } from "../providers/system-bootstrap/systemBootstrapMachine";
-import { AccountNameContactSeeder } from "./AccountNameContactSeeder";
-import type { AccountNamingState } from "./accountNamingMachine";
 import {
   type AutoAuthenticationState,
   needsSystemBootstrap,
@@ -31,7 +29,12 @@ import {
   AutoProvisioningStatusContext,
   type AutoProvisioningStep,
 } from "./autoProvisioningStatus";
-import type { LegalTermsRequirement } from "./legalTermsRequirement";
+import { AccountNameContactSeeder } from "./onboarding/AccountNameContactSeeder";
+import type { AccountNamingState } from "./onboarding/accountNamingMachine";
+import type { LegalTermsRequirement } from "./onboarding/legalTermsRequirement";
+import { useAccountNaming } from "./onboarding/useAccountNaming";
+import { useIdentityOnboarding } from "./onboarding/useIdentityOnboarding";
+import { useLegalTermsRequirement } from "./onboarding/useLegalTermsRequirement";
 import {
   INITIAL_REGISTRATION_RUN,
   type RegistrationRun,
@@ -39,9 +42,6 @@ import {
   registrationStepFor,
   transitionRegistrationRun,
 } from "./registrationRunMachine";
-import { useAccountNaming } from "./useAccountNaming";
-import { useIdentityOnboarding } from "./useIdentityOnboarding";
-import { useLegalTermsRequirement } from "./useLegalTermsRequirement";
 import { useRegisterCurrentIdentity } from "./useRegisterCurrentIdentity";
 
 /**

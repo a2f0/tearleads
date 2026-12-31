@@ -25,8 +25,8 @@ import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import {
   createLegalTermsAgreementStore,
   LegalTermsAgreementContext,
-} from "../../identity/legalTermsAgreement";
-import { useLegalTermsRequirement } from "../../identity/useLegalTermsRequirement";
+} from "../../identity/onboarding/legalTermsAgreement";
+import { useLegalTermsRequirement } from "../../identity/onboarding/useLegalTermsRequirement";
 import { useRegisterCurrentIdentity } from "../../identity/useRegisterCurrentIdentity";
 import {
   type TwoFactorPanel,

@@ -1,7 +1,7 @@
 import type { SessionTwoFactorCode } from "@tearleads/client-sdk";
 import { useCallback, useState } from "react";
 import { useAutoProvisioningStatus } from "../../../identity/autoProvisioningStatus";
-import { registrationFailureMessage } from "../../../identity/registrationRecoveryError";
+import { registrationFailureMessage } from "../../../identity/recovery/registrationRecoveryError";
 import { useAuthenticateAction } from "../../../identity/useAuthenticateAction";
 import type { IdentityContextValue } from "../../../providers/identity/IdentityProvider";
 import type { useLog } from "../../../providers/logging/LogProvider";

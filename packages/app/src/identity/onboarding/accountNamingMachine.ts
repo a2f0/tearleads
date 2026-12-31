@@ -1,4 +1,4 @@
-import type { PersistedAccountNaming } from "../providers/identity/accountNamingPersistence";
+import type { PersistedAccountNaming } from "../../providers/identity/accountNamingPersistence";
 
 /**
  * The name given before key generation titles the personal organization and

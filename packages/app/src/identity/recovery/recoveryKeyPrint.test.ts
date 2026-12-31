@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
-import { installPrintFrameStub } from "../../test/helpers/printFrameTestKit";
+import { installPrintFrameStub } from "../../../test/helpers/printFrameTestKit";
 import { printRecoveryKey } from "./recoveryKeyPrint";
 
 const seedPhrase = createIdentitySeedPhraseFromEntropy(

@@ -1,17 +1,17 @@
-import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
-import { useDatabase } from "../providers/db/DatabaseProvider";
-import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
-import { useIdentity } from "../providers/identity/IdentityProvider";
-import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
-import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
+import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
+import { useDatabase } from "../../providers/db/DatabaseProvider";
+import { useAppHostConfig } from "../../providers/host/AppHostConfigProvider";
+import { useIdentity } from "../../providers/identity/IdentityProvider";
+import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
+import { useSystemBootstrap } from "../../providers/system-bootstrap/SystemBootstrapProvider";
+import { holdsDeviceKeyOnly } from "../autoAuthentication";
+import { useAutoProvisioningStatus } from "../autoProvisioningStatus";
 import {
   type AccountBootstrapCopy,
   type AccountBootstrapPhase,
   accountBootstrapCopy,
   resolveAccountBootstrapPhase,
 } from "./accountBootstrapPhase";
-import { holdsDeviceKeyOnly } from "./autoAuthentication";
-import { useAutoProvisioningStatus } from "./autoProvisioningStatus";
 
 /**
  * The current account's {@link AccountBootstrapPhase}, so a surface gated on

@@ -1,4 +1,4 @@
-import type { KnownAccount } from "../providers/crypto/useKnownAccount";
+import type { KnownAccount } from "../../providers/crypto/useKnownAccount";
 
 /**
  * Whether the current identity's registration waits for the person to agree

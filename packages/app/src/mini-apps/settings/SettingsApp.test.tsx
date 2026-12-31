@@ -5,7 +5,7 @@ import { MiniAppRouteSegmentsProvider } from "@tearleads/windowing";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
 import { TELEMETRY_CONSENT_STORAGE_KEY } from "../../host/telemetryConsent";
-import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/accountBootstrapPhase";
+import { LEGAL_TERMS_EFFECTIVE_DATE } from "../../identity/onboarding/accountBootstrapPhase";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import * as MiniAppBus from "../shared/bus/bus";
 import { SettingsApp } from "./SettingsApp";

@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
-import type { AccountBootstrapCopy } from "../../identity/accountBootstrapPhase";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
-import { useLegalTermsAgreement } from "../../identity/legalTermsAgreement";
-import { useRecoveryKeyPrivacy } from "../../identity/useRecoveryKeyPrivacy";
+import type { AccountBootstrapCopy } from "../../identity/onboarding/accountBootstrapPhase";
+import { useLegalTermsAgreement } from "../../identity/onboarding/legalTermsAgreement";
+import { useRecoveryKeyPrivacy } from "../../identity/recovery/useRecoveryKeyPrivacy";
 import {
   MiniAppButton,
   MiniAppInput,

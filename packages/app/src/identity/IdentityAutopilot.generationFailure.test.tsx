@@ -14,7 +14,7 @@ import { DeveloperModeProvider } from "../providers/developer-mode/DeveloperMode
 import { DualPaneProvider, PaneSideProvider } from "../shell/pane/dual-pane";
 import { PaneProvider } from "../shell/pane/runtime/PaneProvider";
 import { useAutoProvisioningStatus } from "./autoProvisioningStatus";
-import { useAccountBootstrapProgress } from "./useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "./onboarding/useAccountBootstrapProgress";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 

@@ -4,7 +4,7 @@ import {
 } from "@tearleads/ui/legal";
 import { LEGAL_DOCUMENT_URLS } from "@tearleads/validators/legalTerms";
 import { type FormEvent, useId, useState } from "react";
-import { accountBootstrapCopy } from "../../../identity/accountBootstrapPhase";
+import { accountBootstrapCopy } from "../../../identity/onboarding/accountBootstrapPhase";
 import {
   MiniAppButton,
   MiniAppCheckbox,

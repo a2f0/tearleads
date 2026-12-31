@@ -2,10 +2,10 @@ import { createContext, useContext } from "react";
 import {
   ACCOUNT_NAMING_IDLE,
   type AccountNamingState,
-} from "./accountNamingMachine";
+} from "./onboarding/accountNamingMachine";
 
-import type { LegalTermsRequirement } from "./legalTermsRequirement";
-import type { IdentityOnboarding } from "./useIdentityOnboarding";
+import type { LegalTermsRequirement } from "./onboarding/legalTermsRequirement";
+import type { IdentityOnboarding } from "./onboarding/useIdentityOnboarding";
 
 /**
  * Where one automatic provisioning step (key generation, or register-and-login)

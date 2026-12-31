@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
-import { accountBootstrapCopy } from "../../identity/accountBootstrapPhase";
-import { ACCOUNT_NAMING_IDLE } from "../../identity/accountNamingMachine";
 import {
   AUTO_PROVISIONING_IDLE,
   AutoProvisioningStatusContext,
 } from "../../identity/autoProvisioningStatus";
+import { accountBootstrapCopy } from "../../identity/onboarding/accountBootstrapPhase";
+import { ACCOUNT_NAMING_IDLE } from "../../identity/onboarding/accountNamingMachine";
 import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
 import { AccountBootstrapProgressPanel } from "./AccountBootstrapProgressPanel";
 

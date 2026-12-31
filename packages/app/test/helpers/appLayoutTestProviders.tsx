@@ -7,7 +7,7 @@ import { APP_KEYBOARD_SHORTCUTS } from "../../src/components/mini-app/keyboard/a
 import {
   LegalTermsAgreementContext,
   type LegalTermsAgreementStore,
-} from "../../src/identity/legalTermsAgreement";
+} from "../../src/identity/onboarding/legalTermsAgreement";
 import { DeveloperModeProvider } from "../../src/providers/developer-mode/DeveloperModeProvider";
 import { TRAY_APPS } from "../../src/tray-apps/registry";
 import { createPaneTestWindowingConfig } from "./paneWindowingTestProvider";

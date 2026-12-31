@@ -9,7 +9,7 @@ import {
   MiniAppStatePanel,
   MiniAppStatus,
 } from "../../components/mini-app/MiniAppLayout";
-import { useAccountBootstrapProgress } from "../../identity/useAccountBootstrapProgress";
+import { useAccountBootstrapProgress } from "../../identity/onboarding/useAccountBootstrapProgress";
 import { useMiniAppBusActions } from "../shared/bus/bus";
 import { createOpenExplorerFolderRequest } from "../shared/bus/openExplorerFolder";
 import { SharedWithMeContextMenu } from "./context-menu/SharedWithMeContextMenu";
