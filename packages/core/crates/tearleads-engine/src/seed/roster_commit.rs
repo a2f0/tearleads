@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
+use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
 use crate::admin::http::AdminHttpClient;
@@ -17,14 +18,20 @@ use crate::admin::policy_types::{
     PrincipalGrantEntry, PrincipalProjectionEntry, SignedPrincipalPolicyOutput,
 };
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{ContainerMutationContext, GroupPrincipalPolicyRef};
+use crate::sync::mutations::{
+    CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
+    ContainerMutationContext, ContainerProjectionWire, ContainerShareRecipient,
+    GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget,
+    fetch_single_container_projection, rekey_container, share_container,
+};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::validate_path_segment;
+use crate::sync::{SyncError, validate_path_segment};
 
 use super::SeedError;
 use super::roster::{
     RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport, admit_member_to_roster,
 };
+use super::roster_admins::projection_already_grants_user;
 use super::roster_grants::{
     build_next_org_authority_descriptor, collect_projection_targets,
     extract_encapsulation_public_key, extract_member_envelopes, folder_grant_already_held,
@@ -316,4 +323,114 @@ where
         granted += 1;
     }
     Ok(granted)
+}
+
+const MAX_SHARE_STALE_CONFLICTS: usize = 3;
+
+/// Shares `folder_id` directly with `recipient` at `access`, skipping the HTTP
+/// mutation if the verified projection already grants at least `access`.
+///
+/// Mirrors normal mobile/web recovery when concurrent activity intervenes:
+/// - On [`SyncError::ContainerKekRepairRequired`] (e.g. recipient rotated their
+///   user key epoch while already holding a grant), rekeys the named stale
+///   container with `recipient`'s current target, refreshes `folder_projection`,
+///   and retries.
+/// - On HTTP `409` `container_mutation_state_stale` or
+///   `container_ancestor_rekeys_required`, refetches `folder_projection`,
+///   re-checks idempotency, and retries up to [`MAX_SHARE_STALE_CONFLICTS`] times.
+pub(super) fn share_container_user_with_recovery<S, H, K, C, R>(
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
+    folder_id: &str,
+    folder_projection: &mut Value,
+    recipient: &UserEncryptionTarget,
+    access: SeedFolderAccess,
+    ctx: &ContainerMutationContext<'_>,
+    known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
+) -> Result<bool, SeedError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    let mut targets_with_recipient = ctx.user_targets.clone();
+    let _ = targets_with_recipient.insert(recipient.user_id.clone(), recipient.clone());
+    let effective_ctx = ContainerMutationContext {
+        user_targets: &targets_with_recipient,
+        ..*ctx
+    };
+    let share_recipient = ContainerShareRecipient::User {
+        target: recipient,
+        access_level: access.as_str(),
+    };
+    let mut repaired_kek_ids = StringSet::new();
+    for attempt in 0..=MAX_SHARE_STALE_CONFLICTS {
+        if projection_already_grants_user(folder_projection, &recipient.user_id, access) {
+            return Ok(false);
+        }
+        match share_container(
+            lane,
+            folder_id,
+            folder_projection.clone(),
+            &share_recipient,
+            None,
+            &effective_ctx,
+            known_keks,
+        ) {
+            Ok(_) => return Ok(true),
+            Err(SyncError::ContainerKekRepairRequired {
+                container_id: stale_cid,
+            }) if attempt < MAX_SHARE_STALE_CONFLICTS
+                && repaired_kek_ids.insert(stale_cid.clone()) =>
+            {
+                let stale_proj = if stale_cid == folder_id {
+                    folder_projection.clone()
+                } else {
+                    fetch_single_container_projection(
+                        lane.storage,
+                        lane.client,
+                        lane.held_citations,
+                        &stale_cid,
+                        &effective_ctx,
+                    )?
+                };
+                let _ = rekey_container(
+                    lane,
+                    ContainerProjectionWire::from_wire(&stale_proj),
+                    None,
+                    &effective_ctx,
+                    known_keks,
+                )?;
+                *folder_projection = fetch_single_container_projection(
+                    lane.storage,
+                    lane.client,
+                    lane.held_citations,
+                    folder_id,
+                    &effective_ctx,
+                )?;
+            }
+            Err(SyncError::HttpStatus(http))
+                if http.status == 409
+                    && matches!(
+                        http.code.as_deref(),
+                        Some(
+                            CODE_CONTAINER_MUTATION_STATE_STALE
+                                | CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED
+                        )
+                    )
+                    && attempt < MAX_SHARE_STALE_CONFLICTS =>
+            {
+                *folder_projection = fetch_single_container_projection(
+                    lane.storage,
+                    lane.client,
+                    lane.held_citations,
+                    folder_id,
+                    &effective_ctx,
+                )?;
+            }
+            Err(err) => return Err(SeedError::Sync(err)),
+        }
+    }
+    unreachable!("loop always returns on the final attempt")
 }

@@ -20,7 +20,7 @@ use tearleads_engine::admin::policy_types::{
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::seed::roster::{
     RosterProvisioningContext, grant_folder_group_with_policy_commit_online,
-    grant_folder_user_online, member_target_to_user_encryption_target,
+    grant_folder_user_online,
 };
 use tearleads_engine::seed::spec::SeedFolderGrantSubject;
 use tearleads_engine::sync::http::SyncHttpClient;
@@ -41,6 +41,10 @@ use crate::cmd_seed_roster::{
 use crate::error::CliError;
 use crate::io_ctx::{DerivedIdentity, HttpPortFactory};
 use crate::online_sync_keys::{CliSyncSession, mutation_context_for_scope};
+use crate::recovery::{
+    SessionRefreshContext, refresh_session_chains_and_policies,
+    resolve_delegated_user_grant_recipient, retry_on_stale_seed_state,
+};
 use crate::trace::{Tracer, TracingHttpPort};
 
 struct CoAdminOrgState {
@@ -96,8 +100,8 @@ struct CoAdminGrantState<'a> {
     mutation_ctx: &'a ContainerMutationContext<'a>,
     held_citations: &'a mut HeldProjectionCitations,
     container_projections: &'a mut BTreeMap<String, Value>,
-    known_keks: &'a mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    group_policies_by_name: &'a mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
+    known_keks: &'a mut StringMap<Zeroizing<[u8; 32]>>,
+    group_policies_by_name: &'a mut StringMap<GroupPrincipalPolicyRef>,
     existing_grants: &'a [OrgContainerGrantRow],
     roster_ctx: &'a mut RosterProvisioningContext<'a>,
 }
@@ -131,28 +135,42 @@ pub(crate) fn execute_co_admin_session<F: HttpPortFactory>(
         &input.auth.session,
         input.tracer,
         |admin_client| {
+            let mut report = DelegatedGrantsReport::default();
             let mut clients = CoAdminClients {
                 store,
                 client,
                 admin_client,
                 session: &mut session,
             };
-            let state = prepare_co_admin_org_state(
-                &mut clients,
-                input.scope,
-                admin.user_id,
-                input.tasks,
-                input.now_iso,
+            let mut retry_ctx = (&mut clients, rng, &mut report);
+            retry_on_stale_seed_state(
+                &mut retry_ctx,
+                |(clients, rng, rep)| {
+                    let state = prepare_co_admin_org_state(clients, input, admin.user_id)?;
+                    apply_co_admin_grant_tasks(clients, rng, input, admin, state, rep)
+                },
+                |(clients, _, _), recovery, attempt| {
+                    input.tracer.event(&format!(
+                        "recovering from {} during delegated grants (attempt {attempt})",
+                        recovery.reason
+                    ));
+                    let ctx = SessionRefreshContext {
+                        derived: admin.derived,
+                        own_user_id: admin.user_id,
+                        organization_id: input.scope.owner.org_id,
+                        resync_org_policy: true,
+                        now_iso: input.now_iso,
+                    };
+                    refresh_session_chains_and_policies(
+                        clients.session,
+                        clients.store.db_mut(),
+                        clients.client,
+                        &ctx,
+                        recovery,
+                    )
+                },
             )?;
-            apply_co_admin_grant_tasks(
-                &mut clients,
-                rng,
-                input.scope,
-                admin,
-                state,
-                input.tasks,
-                input.now_iso,
-            )
+            Ok(report)
         },
     )
 }
@@ -163,30 +181,24 @@ fn prepare_co_admin_org_state<
     K: ClockPort + ?Sized,
 >(
     clients: &mut CoAdminClients<'_, '_, '_, H, HA, K>,
-    scope: &DelegatedGrantsScope<'_>,
+    input: &CoAdminSessionInput<'_>,
     admin_user_id: &str,
-    tasks: &[PendingDelegatedGrant],
-    now_iso: &str,
 ) -> Result<CoAdminOrgState, CliError> {
+    let (scope, now_iso) = (input.scope, input.now_iso);
     let crypto = PureRustBulkCrypto;
     let org_id = scope.owner.org_id;
-    let (directory_users, group_members, existing_grants) = match reconcile_organization_read_model(
-        clients.store.db_mut(),
-        clients.admin_client,
-        org_id,
-        admin_user_id,
-        now_iso,
-    )? {
-        OrgReadModelReconcileOutcome::Reconciled { snapshot, .. } => (
-            snapshot.directory_users,
-            snapshot.group_members,
-            snapshot.grants,
-        ),
-        OrgReadModelReconcileOutcome::AccessDenied => {
-            return Err(CliError::Runtime(format!(
-                "Co-admin user {admin_user_id} was denied organization admin access on {org_id}."
-            )));
-        }
+    let OrgReadModelReconcileOutcome::Reconciled { snapshot, .. } =
+        reconcile_organization_read_model(
+            clients.store.db_mut(),
+            clients.admin_client,
+            org_id,
+            admin_user_id,
+            now_iso,
+        )?
+    else {
+        return Err(CliError::Runtime(format!(
+            "Co-admin user {admin_user_id} was denied organization admin access on {org_id}."
+        )));
     };
     let organization_policy = require_policy_snapshot(
         clients.session,
@@ -236,23 +248,17 @@ fn prepare_co_admin_org_state<
         &existing_custom_groups,
         now_iso,
     )?;
-    let container_projections = unwrap_co_admin_target_containers(
-        clients,
-        scope,
-        admin_user_id,
-        &existing_custom_groups,
-        tasks,
-        now_iso,
-    )?;
+    let container_projections =
+        unwrap_co_admin_target_containers(clients, input, admin_user_id, &existing_custom_groups)?;
     Ok(CoAdminOrgState {
         descriptor,
         organization_policy,
         admin_group_policy,
         member_group_policy,
         existing_custom_groups,
-        directory_users,
-        group_members,
-        existing_grants,
+        directory_users: snapshot.directory_users,
+        group_members: snapshot.group_members,
+        existing_grants: snapshot.grants,
         container_projections,
     })
 }
@@ -263,12 +269,11 @@ fn unwrap_co_admin_target_containers<
     K: ClockPort + ?Sized,
 >(
     clients: &mut CoAdminClients<'_, '_, '_, H, HA, K>,
-    scope: &DelegatedGrantsScope<'_>,
+    input: &CoAdminSessionInput<'_>,
     admin_user_id: &str,
     existing_custom_groups: &StringMap<CurrentPrincipalPolicySnapshot>,
-    tasks: &[PendingDelegatedGrant],
-    now_iso: &str,
 ) -> Result<BTreeMap<String, Value>, CliError> {
+    let (scope, tasks, now_iso) = (input.scope, input.tasks, input.now_iso);
     let crypto = PureRustBulkCrypto;
     let org_id = scope.owner.org_id;
     let mut containers_to_unwrap: BTreeSet<String> = BTreeSet::new();
@@ -318,12 +323,12 @@ fn apply_co_admin_grant_tasks<
 >(
     clients: &mut CoAdminClients<'_, '_, '_, H, HA, K>,
     rng: &mut NativeRng,
-    scope: &DelegatedGrantsScope<'_>,
+    input: &CoAdminSessionInput<'_>,
     admin: CoAdminIdentity<'_>,
     mut state: CoAdminOrgState,
-    tasks: &[PendingDelegatedGrant],
-    now_iso: &str,
-) -> Result<DelegatedGrantsReport, CliError> {
+    report: &mut DelegatedGrantsReport,
+) -> Result<(), CliError> {
+    let (scope, tasks, now_iso) = (input.scope, input.tasks, input.now_iso);
     let org_id = scope.owner.org_id;
     let admin_projection = build_projection_member(
         scope.api_origin,
@@ -378,8 +383,7 @@ fn apply_co_admin_grant_tasks<
     let mut group_policies_by_name = scope.group_policies_by_name.clone();
     let trust_scope = clients.session.executor.trust_scope_for_org(Some(org_id));
     let mutation_ctx = mutation_context_for_scope(&clients.session.executor, &trust_scope, now_iso);
-    let mut report = DelegatedGrantsReport::default();
-    {
+    let apply_res = {
         let mut ports = CoAdminGrantPorts {
             store: clients.store,
             client: clients.client,
@@ -395,13 +399,13 @@ fn apply_co_admin_grant_tasks<
             existing_grants: &state.existing_grants,
             roster_ctx: &mut roster_ctx,
         };
-        for task in tasks {
-            apply_one_co_admin_grant_task(&mut ports, scope, &mut grant_state, task, &mut report)?;
-        }
-    }
+        tasks.iter().try_for_each(|task| {
+            apply_one_co_admin_grant_task(&mut ports, scope, &mut grant_state, task, report)
+        })
+    };
     drop(trust_scope);
     clients.session.held_citations = held_citations;
-    Ok(report)
+    apply_res
 }
 
 fn apply_one_co_admin_grant_task<
@@ -458,17 +462,11 @@ fn apply_one_co_admin_grant_task<
                     "Delegated direct user grant recipient {contact_id} was not provisioned."
                 ))
             })?;
-            let expected = member.to_encryption_target();
-            if let Some(observed) = state.roster_ctx.known_member_targets.get(&member.user_id)
-                && (observed.public_key != expected.public_key
-                    || observed.user_device_state_hash != expected.user_device_state_hash
-                    || observed.user_key_epoch != expected.user_key_epoch)
-            {
-                return Err(CliError::Runtime(format!(
-                    "Server-observed encryption target for {contact_id} disagreed with provisioned member identity."
-                )));
-            }
-            let recipient = member_target_to_user_encryption_target(&expected)?;
+            let recipient = resolve_delegated_user_grant_recipient(
+                contact_id,
+                member,
+                &state.roster_ctx.known_member_targets,
+            )?;
             if grant_folder_user_online(
                 ports.store.db_mut(),
                 ports.client,

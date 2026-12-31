@@ -481,13 +481,12 @@ fn mock_http_seed_v9_retries_failed_pushes_on_persistent_store_and_preserves_lsn
 }
 
 #[test]
-fn retry_on_stale_user_retries_partial_work_and_enforces_retry_cap() {
+fn retry_on_stale_seed_state_retries_partial_work_and_enforces_retry_cap() {
     use tearleads_engine::seed::SeedError;
     use tearleads_engine::sync::SyncError;
     use tearleads_engine::sync::recipient_checkpoints::Recipient;
 
-    use crate::online_sync_policy::retry_on_stale_user;
-    use crate::sync_transfer::MAX_STALE_USER_RETRIES;
+    use crate::recovery::{MAX_STALE_SEED_RETRIES, retry_on_stale_seed_state};
 
     let stale = || {
         CliError::Seed(SeedError::Sync(SyncError::RecipientBehind(
@@ -497,7 +496,7 @@ fn retry_on_stale_user_retries_partial_work_and_enforces_retry_cap() {
 
     // Partial commit succeeds on retry without duplicating already-committed step 1.
     let mut ctx = (0_usize, 0_usize, Vec::<String>::new());
-    let done = retry_on_stale_user(
+    let done = retry_on_stale_seed_state(
         &mut ctx,
         |(step1_commits, step2_commits, refreshed)| {
             if *step1_commits == 0 {
@@ -509,9 +508,9 @@ fn retry_on_stale_user_retries_partial_work_and_enforces_retry_cap() {
             *step2_commits += 1;
             Ok((*step1_commits, *step2_commits))
         },
-        |(_, _, refreshed), uid, attempt| {
-            refreshed.push(format!("{uid}#{attempt}"));
-            Ok(())
+        |(_, _, refreshed), recovery, attempt| {
+            refreshed.push(format!("{}#{attempt}", recovery.user_ids.join(",")));
+            Ok(true)
         },
     );
     assert_eq!(done.ok(), Some((1, 1)));
@@ -519,20 +518,20 @@ fn retry_on_stale_user_retries_partial_work_and_enforces_retry_cap() {
 
     // Non-stale errors return immediately without triggering a refresh.
     let mut refreshes = 0_usize;
-    let non_stale = retry_on_stale_user(
+    let non_stale = retry_on_stale_seed_state(
         &mut refreshes,
         |_| Err::<(), _>(CliError::Runtime("boom".to_owned())),
         |r, _, _| {
             *r += 1;
-            Ok(())
+            Ok(true)
         },
     );
     assert!(non_stale.is_err());
     assert_eq!(refreshes, 0);
 
-    // Persistent stale-user errors stop strictly after MAX_STALE_USER_RETRIES refreshes.
+    // Persistent stale-user errors stop strictly after MAX_STALE_SEED_RETRIES refreshes.
     let mut counts = (0_usize, 0_usize);
-    let capped = retry_on_stale_user(
+    let capped = retry_on_stale_seed_state(
         &mut counts,
         |(attempts, _)| {
             *attempts += 1;
@@ -540,10 +539,10 @@ fn retry_on_stale_user_retries_partial_work_and_enforces_retry_cap() {
         },
         |(_, refresh_calls), _, _| {
             *refresh_calls += 1;
-            Ok(())
+            Ok(true)
         },
     );
     assert!(capped.is_err());
-    assert_eq!(counts.0, MAX_STALE_USER_RETRIES + 1);
-    assert_eq!(counts.1, MAX_STALE_USER_RETRIES);
+    assert_eq!(counts.0, MAX_STALE_SEED_RETRIES + 1);
+    assert_eq!(counts.1, MAX_STALE_SEED_RETRIES);
 }
