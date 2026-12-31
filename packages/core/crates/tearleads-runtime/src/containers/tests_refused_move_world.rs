@@ -207,8 +207,12 @@ impl World {
     }
 
     pub(crate) fn move_folder(&mut self, folder: &str, parent: &str) {
-        let params = json!({ "containerId": folder, "targetParentId": parent });
-        let _ = self.call("moveContainer", &params);
+        let _ = crate::test_host::move_container_proto(&self.host, &mut self.state, folder, parent)
+            .unwrap();
+    }
+
+    pub(crate) fn set_pause(&mut self, org_id: &str, paused: bool) {
+        crate::test_host::set_org_sync_pause_proto(&self.host, &mut self.state, org_id, paused);
     }
 
     /// What the app sends for "Retry sync" on one item.
@@ -249,7 +253,7 @@ impl World {
     /// The first half of a launch: nothing can be sent in a user's name yet.
     pub(crate) fn start(&mut self) {
         self.state = WasmEngineState::new();
-        let _ = self.call("migrateSchema", &json!({}));
+        crate::test_host::migrate_schema_proto(&self.host, &mut self.state);
         let init = json!({
             "apiOrigin": "https://api.example", "appKind": "documents",
             "userId": USER_ID, "deviceId": DEV_ID,
@@ -271,7 +275,7 @@ impl World {
     /// Launch ordering where credentials are installed before the first session.
     pub(crate) fn relaunch_credentials_first(&mut self) -> Vec<String> {
         self.state = WasmEngineState::new();
-        let _ = self.call("migrateSchema", &json!({}));
+        crate::test_host::migrate_schema_proto(&self.host, &mut self.state);
         let init = json!({
             "apiOrigin": "https://api.example", "appKind": "documents",
             "userId": USER_ID, "deviceId": DEV_ID,

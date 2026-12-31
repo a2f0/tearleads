@@ -115,37 +115,19 @@ fn move_and_cancel_enforce_cycle_guard() {
     let c_id = create_folder_id(&host, &mut state, ROOT_ID, "C");
 
     // SECURITY: moving A into itself or its descendant B must fail!
-    assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "moveContainer",
-            &json!({ "containerId": a_id, "targetParentId": a_id })
-        )["ok"],
-        false
-    );
-    assert_eq!(
-        call_cmd(
-            &host,
-            &mut state,
-            "moveContainer",
-            &json!({ "containerId": a_id, "targetParentId": b_id })
-        )["ok"],
-        false
-    );
+    assert!(crate::test_host::move_container_proto(&host, &mut state, &a_id, &a_id).is_err());
+    assert!(crate::test_host::move_container_proto(&host, &mut state, &a_id, &b_id).is_err());
 
     mark_container_synced(&host, &a_id, "meta-a");
     mark_container_synced(&host, &c_id, "meta-c");
-    let moved = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": a_id, "targetParentId": c_id }),
+    let moved = crate::test_host::move_container_proto(&host, &mut state, &a_id, &c_id).unwrap();
+    assert!(moved.moved);
+    assert!(moved.intent_enqueued);
+    assert_eq!(moved.previous_parent_id, ROOT_ID);
+    assert_eq!(
+        moved.container.as_ref().unwrap().parent_id.as_deref(),
+        Some(c_id.as_str())
     );
-    assert_eq!(moved["moved"], true);
-    assert_eq!(moved["intentEnqueued"], true);
-    assert_eq!(moved["previousParentId"], ROOT_ID);
-    assert_eq!(moved["container"]["parentId"], c_id);
 
     let cancelled = cancel_container_move_proto(&host, &mut state, &a_id).unwrap();
     assert!(cancelled.cancelled);

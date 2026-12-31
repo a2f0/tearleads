@@ -77,7 +77,7 @@ fn page(lane: &Value) -> Value {
 fn synced_device(hides_a_folder: bool) -> NativeCallbackHost {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(&host, &mut state);
     seed_synced_ctr(&host, &mut state, "org-root", None, "write", true, None);
     for index in 0..FOLDERS {
         let id = folder(index);
@@ -120,8 +120,8 @@ fn synced_device(hides_a_folder: bool) -> NativeCallbackHost {
 /// The requests of a start of the app, by path, until the sync has nothing to do.
 fn requests_of_a_start(host: &NativeCallbackHost) -> BTreeMap<String, usize> {
     let mut state = WasmEngineState::new();
+    crate::test_host::migrate_schema_proto(host, &mut state);
     for (method, params) in [
-        ("migrateSchema", json!({})),
         (
             "syncInit",
             json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "dev-1" }),

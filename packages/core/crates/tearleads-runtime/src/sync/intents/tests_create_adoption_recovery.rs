@@ -483,12 +483,7 @@ fn hydrate_then_rename_then_deleted_tombstone_retains_dormant_and_multi_move_kee
     // 2. Chained local moves keep source_container_id as a single remote parent ID (no CSV).
     let mv_cid = create_child_id(&host, &mut state, "drafts", "Hop");
     for target in ["work", "home"] {
-        let _ = call_ok(
-            &host,
-            &mut state,
-            "moveContainer",
-            &json!({ "containerId": mv_cid, "targetParentId": target }),
-        );
+        let _ = crate::test_host::move_container_proto(&host, &mut state, &mv_cid, target).unwrap();
     }
     let intent = get_local_intent(&mut storage, LocalIntentLane::ContainerCreate, &mv_cid)
         .unwrap()

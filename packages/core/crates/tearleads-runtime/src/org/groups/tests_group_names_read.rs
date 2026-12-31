@@ -464,11 +464,20 @@ fn a_policy_that_nobody_signed_names_no_group() {
 #[test]
 fn names_wait_for_a_connection_and_for_the_end_of_a_pause() {
     let mut names = Names::of(USER_ID);
-    let pause = |paused| json!({ "organizationId": ORG_ID, "paused": paused });
-    let _ = names.call("setOrgSyncPause", &pause(true));
+    crate::test_host::set_org_sync_pause_proto(
+        &names.device.host,
+        &mut names.device.state,
+        ORG_ID,
+        true,
+    );
     names.want();
     assert_eq!(names.step(), NOTHING, "it is paused");
-    let _ = names.call("setOrgSyncPause", &pause(false));
+    crate::test_host::set_org_sync_pause_proto(
+        &names.device.host,
+        &mut names.device.state,
+        ORG_ID,
+        false,
+    );
 
     // The connection goes while the first request is out.
     let mut next = names.call("syncStep", &json!({}));

@@ -8,6 +8,8 @@ use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
 use crate::test_host_sync::{CTR_SVC, DOC_SVC, rpc_res};
 
+const SYS_SVC: &str = "tearleads.engine.v1.EngineSystemService";
+
 #[derive(Clone, Debug)]
 pub(crate) enum PurgeRpc {
     EmptyTrash {
@@ -252,4 +254,41 @@ pub(crate) fn expect_local_empty_trash(
         pb::empty_trash_response::Outcome::Local,
         "local EmptyTrash result"
     )
+}
+
+pub(crate) fn migrate_schema_proto(host: &dyn EngineHostCallbacks, state: &mut WasmEngineState) {
+    let _: pb::MigrateSchemaResponse = rpc_res(
+        host,
+        state,
+        SYS_SVC,
+        "MigrateSchema",
+        &pb::MigrateSchemaRequest {},
+    )
+    .expect("migrate_schema_proto");
+}
+
+pub(crate) fn install_blob_key_res_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    blob_key: &[u8],
+    blob_namespace: &str,
+    allow_local_seeding: bool,
+) -> Result<pb::InstallBlobKeyResponse, ErrorResponse> {
+    let mut req = pb::InstallBlobKeyRequest::default();
+    req.blob_key = blob_key.to_vec();
+    blob_namespace.clone_into(&mut req.blob_namespace);
+    req.allow_local_seeding = allow_local_seeding;
+    rpc_res(host, state, SYS_SVC, "InstallBlobKey", &req)
+}
+
+pub(crate) fn move_container_proto(
+    host: &dyn EngineHostCallbacks,
+    state: &mut WasmEngineState,
+    container_id: &str,
+    target_parent_id: &str,
+) -> Result<pb::MoveContainerResponse, ErrorResponse> {
+    let mut req = pb::MoveContainerRequest::default();
+    container_id.clone_into(&mut req.container_id);
+    target_parent_id.clone_into(&mut req.target_parent_id);
+    rpc_res(host, state, CTR_SVC, "MoveContainer", &req)
 }

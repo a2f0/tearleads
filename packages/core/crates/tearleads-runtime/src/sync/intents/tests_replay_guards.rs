@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
-use tearleads_core::keying::base64::encode_canonical_base64;
 
 use crate::auth::tests_remote_auth_ops::{call_raw, first_http};
 use crate::host_bridge::HostStoragePort;
@@ -43,10 +42,7 @@ fn raising_a_pin_never_writes_under_an_open_replay() {
 
 /// Asks to recover one attachment whose file is not on this device.
 fn recover_attachment(sync: &mut Sync) -> Value {
-    sync.call(
-        "installBlobKey",
-        &json!({ "blobKeyBase64": encode_canonical_base64(&[0x11; 32]), "blobNamespace": "ns" }),
-    );
+    crate::test_host::install_blob_key_proto(&sync.host, &mut sync.state, &[0x11; 32], "ns");
     call_raw(
         &sync.host,
         &mut sync.state,

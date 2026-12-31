@@ -3,7 +3,6 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::watermarks::{ContainerSyncLane, get_container_sync_watermark};
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_proto::engine::v1::{
     ExportBackupRequest, ExportBackupResponse, RestoreBackupRequest, RestoreBackupResponse,
@@ -26,11 +25,7 @@ const READ_TO: &str = "folder-1";
 fn signed_in() -> ProtoHarness {
     let (host, state) = setup_sync(true);
     let mut app = ProtoHarness { host, state };
-    let key = json!({
-        "blobKeyBase64": encode_canonical_base64(&[0x42_u8; 32]),
-        "blobNamespace": "restore",
-    });
-    let _ = call_ok(&app.host, &mut app.state, "installBlobKey", &key);
+    crate::test_host::install_blob_key_proto(&app.host, &mut app.state, &[0x42_u8; 32], "restore");
     app
 }
 
@@ -57,8 +52,7 @@ fn restore_own_backup(app: &mut ProtoHarness) {
 }
 
 fn pause(app: &mut ProtoHarness, paused: bool) {
-    let params = json!({ "organizationId": ORG_ID, "paused": paused });
-    let _ = call_ok(&app.host, &mut app.state, "setOrgSyncPause", &params);
+    crate::test_host::set_org_sync_pause_proto(&app.host, &mut app.state, ORG_ID, paused);
 }
 
 /// Whether sync leaves the organization alone.

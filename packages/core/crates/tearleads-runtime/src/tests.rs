@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::schema::{LOCAL_SCHEMA_LATEST_VERSION, all_tables};
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_MAGIC;
 use tearleads_engine::crdt::{decode_version_vector, derive_peer_id};
 use tearleads_engine::sync::{derive_record_peer_id, hex_lower};
@@ -36,10 +35,6 @@ const QUERY_CAL: &str = "tearleads.engine.v1.EngineQueryService/QueryCalendar";
 const EXPORT_BACKUP: &str = "tearleads.engine.v1.EngineBackupService/ExportBackup";
 const INSPECT_BACKUP: &str = "tearleads.engine.v1.EngineBackupService/InspectBackup";
 const RESTORE_BACKUP: &str = "tearleads.engine.v1.EngineBackupService/RestoreBackup";
-
-pub(crate) fn test_blob_key_b64() -> String {
-    encode_canonical_base64(&[0x42_u8; 32])
-}
 
 fn test_blob_enc(key_byte: u8, ns: &str) -> BlobEncryptionOverride {
     BlobEncryptionOverride {

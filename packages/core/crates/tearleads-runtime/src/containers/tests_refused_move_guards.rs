@@ -448,10 +448,7 @@ fn a_paused_org_quarantined_woken_move_sends_no_http_requests() {
     // Quarantine FOLDER directly while its move is parked.
     world.remove(FOLDER, "deleted");
     assert_eq!(world.parent_of(FOLDER), None);
-    let _ = world.call(
-        "setOrgSyncPause",
-        &json!({ "organizationId": ORG_ID, "paused": true }),
-    );
+    world.set_pause(ORG_ID, true);
     // Waking via relaunch or explicit retry while paused must not leak any
     // writer-projections HTTP request for the quarantined folder.
     world.relaunch();
@@ -471,10 +468,7 @@ fn a_paused_org_quarantined_woken_move_sends_no_http_requests() {
     // not wake a parked refused move while the organization remains paused.
     let mut world2 = World::with_refused_move();
     world2.remove(FOLDER, "access_revoked");
-    let _ = world2.call(
-        "setOrgSyncPause",
-        &json!({ "organizationId": ORG_ID, "paused": true }),
-    );
+    world2.set_pause(ORG_ID, true);
     world2.server.listed = vec![restored(FOLDER)];
     let _ = world2.call("syncRequestCrawl", &json!({}));
     assert_eq!(world2.run(), NOTHING);

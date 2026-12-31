@@ -10,7 +10,6 @@ use super::*;
 use crate::queries::tests_query_ops::exec_sql;
 use crate::sync::intents::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
 use crate::sync::intents::sync_intent_lanes::ReplayWorkItem;
-use crate::tests::test_blob_key_b64;
 
 const INNER: &str = "20000000-0000-4000-8000-000000000079";
 
@@ -321,8 +320,12 @@ fn a_note_gets_a_second_folder_while_the_first_one_waits() {
 fn a_file_removed_before_a_move_is_asked_for_again_once_the_move_is_settled() {
     let mut device = Device::new();
     let _ = device.sync();
-    let key = json!({ "blobKeyBase64": test_blob_key_b64(), "blobNamespace": "ns-removed" });
-    let _ = device.call("installBlobKey", &key);
+    crate::test_host::install_blob_key_proto(
+        &device.host,
+        &mut device.state,
+        &[0x42_u8; 32],
+        "ns-removed",
+    );
     device.remove_a_file();
     let _ = crate::test_host::sync_request_attachment_proto(
         &device.host,

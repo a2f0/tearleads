@@ -259,12 +259,7 @@ fn container_move_structural_refusal_reverts_and_records_sync_notice() {
             }),
         );
     }
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": child_id, "targetParentId": dst_id }),
-    );
+    let _ = crate::test_host::move_container_proto(&host, &mut state, child_id, dst_id).unwrap();
     let step1 = call_ok(&host, &mut state, "syncStep", &json!({}));
     let (req1, method1, url1, _) = find_http_effect(&step1).expect("move projection fetch");
     assert_eq!(method1, "POST");

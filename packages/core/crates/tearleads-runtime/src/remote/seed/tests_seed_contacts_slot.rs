@@ -42,7 +42,7 @@ impl SeedSlotHarness {
     fn new() -> Self {
         let host = NativeCallbackHost::open_memory().unwrap();
         let mut state = WasmEngineState::new();
-        let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+        crate::test_host::migrate_schema_proto(&host, &mut state);
         install_blob_key(&host, &mut state, true);
         upsert_root(&host, &mut state);
         let actor = LiveActor::new(23, ORG_ID, USER_ID, "dev-seed-slot-1");

@@ -169,7 +169,7 @@ pub(crate) fn setup_host(
 ) -> (NativeCallbackHost, WasmEngineState) {
     let host = NativeCallbackHost::open_memory().unwrap();
     let mut state = WasmEngineState::new();
-    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    crate::test_host::migrate_schema_proto(&host, &mut state);
     start_sync(&host, &mut state, user_id, "dev-test", authenticated);
     (host, state)
 }

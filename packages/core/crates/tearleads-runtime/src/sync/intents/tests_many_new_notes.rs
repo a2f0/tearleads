@@ -36,8 +36,7 @@ fn device_with_old_notes_in(folder: &str) -> (NativeCallbackHost, WasmEngineStat
     });
     let _ = call_ok(&host, &mut state, "upsertContainer", &unpaid);
     for (organization, paused) in [(ORG_ID, false), ("org-unpaid", true)] {
-        let pause = json!({ "organizationId": organization, "paused": paused });
-        let _ = call_ok(&host, &mut state, "setOrgSyncPause", &pause);
+        crate::test_host::set_org_sync_pause_proto(&host, &mut state, organization, paused);
     }
     seed_local_doc(&host, &mut state, NEWEST, "text");
     for number in 0..OLD_NOTES {

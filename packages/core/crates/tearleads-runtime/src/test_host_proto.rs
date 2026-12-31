@@ -183,16 +183,14 @@ pub(crate) fn install_blob_key_proto(
     blob_key: &[u8],
     blob_namespace: &str,
 ) {
-    let _: pb::InstallBlobKeyResponse = call_proto_ok(
+    let _ = crate::test_host_mutations::install_blob_key_res_proto(
         host,
         state,
-        "tearleads.engine.v1.EngineSystemService/InstallBlobKey",
-        &pb::InstallBlobKeyRequest {
-            blob_key: blob_key.to_vec(),
-            blob_namespace: blob_namespace.to_owned(),
-            allow_local_seeding: false,
-        },
-    );
+        blob_key,
+        blob_namespace,
+        false,
+    )
+    .unwrap_or_else(|err| panic!("install_blob_key_proto({blob_namespace}) failed: {err:?}"));
 }
 
 pub(crate) fn write_blob_proto(

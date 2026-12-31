@@ -227,11 +227,11 @@ fn a_folder_read_never_answers_another_users_session() {
 fn a_folder_read_stops_if_its_organization_is_paused_meanwhile() {
     let mut shared = Shared::new();
     let asked = shared.ask_folder();
-    let _ = call_ok(
+    crate::test_host::set_org_sync_pause_proto(
         &shared.groups.host,
         &mut shared.groups.state,
-        "setOrgSyncPause",
-        &json!({ "organizationId": ORG_ID, "paused": true }),
+        ORG_ID,
+        true,
     );
     let folder = served(&shared.projection);
     let read = shared.serve(&folder, &asked);

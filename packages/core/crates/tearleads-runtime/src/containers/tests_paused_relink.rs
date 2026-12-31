@@ -49,8 +49,7 @@ fn starts_the_move(host: &NativeCallbackHost, state: &mut WasmEngineState) -> (b
 }
 
 fn pause(host: &NativeCallbackHost, state: &mut WasmEngineState, paused: bool) {
-    let params = json!({ "organizationId": ORG_ID, "paused": paused });
-    let _ = call_ok(host, state, "setOrgSyncPause", &params);
+    crate::test_host::set_org_sync_pause_proto(host, state, ORG_ID, paused);
 }
 
 #[test]

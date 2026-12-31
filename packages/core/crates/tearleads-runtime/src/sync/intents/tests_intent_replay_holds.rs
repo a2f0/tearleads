@@ -408,18 +408,8 @@ fn cancel_move_and_structural_revert_refuse_cycles() {
     upsert_synced_ctr(&host, &mut state, c_id, Some(ROOT_ID), "C", None);
 
     // Move A: P -> C, then move P: Root -> A (legal because A is under C).
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": a_id, "targetParentId": c_id }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": p_id, "targetParentId": a_id }),
-    );
+    let _ = crate::test_host::move_container_proto(&host, &mut state, a_id, c_id).unwrap();
+    let _ = crate::test_host::move_container_proto(&host, &mut state, p_id, a_id).unwrap();
 
     // Cancelling A's move would restore A.parent = P while P.parent = A -> cycle! Must refuse.
     let cancel_err = cancel_container_move_proto(&host, &mut state, a_id);

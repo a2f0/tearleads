@@ -36,13 +36,8 @@ fn listed_under_root(id: &str, meta_doc_id: &str) -> Value {
     })
 }
 
-fn move_to(host: &NativeCallbackHost, state: &mut WasmEngineState, target: &str) -> Value {
-    call_ok(
-        host,
-        state,
-        "moveContainer",
-        &json!({ "containerId": MOVED, "targetParentId": target }),
-    )
+fn move_to(host: &NativeCallbackHost, state: &mut WasmEngineState, target: &str) {
+    let _ = crate::test_host::move_container_proto(host, state, MOVED, target).unwrap();
 }
 
 fn cancel_moved(
@@ -113,7 +108,7 @@ fn folder_move_without_an_answer() -> (NativeCallbackHost, WasmEngineState) {
     let exec = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
     exec.prime_verified_container_projection(ROOT_ID.to_owned(), primed(&root, &[&root]));
     exec.prime_verified_container_projection(MOVED.to_owned(), primed(&moved, &[&root, &moved]));
-    let _ = move_to(&host, &mut state, TEAM);
+    move_to(&host, &mut state, TEAM);
     let mut step = call_ok(&host, &mut state, "syncStep", &json!({}));
     for _ in 0..8 {
         let (request, _, url, _) =
@@ -135,7 +130,7 @@ fn move_intent(host: &NativeCallbackHost) -> Option<LocalIntentRecord> {
 #[test]
 fn a_folder_move_without_an_answer_is_taken_back_on_the_server() {
     let (host, mut state) = folder_move_without_an_answer();
-    let _ = move_to(&host, &mut state, ROOT_ID);
+    move_to(&host, &mut state, ROOT_ID);
     let intent = move_intent(&host).expect("a move back to the root");
     assert_eq!(intent.target_container_id, ROOT_ID);
     // The shown access goes by where the server is known to have had it.
@@ -167,7 +162,7 @@ fn folder_that_the_server_has_in_team() -> (NativeCallbackHost, WasmEngineState,
     };
     let team = below((ROOT_ID, &root), TEAM);
     let moved = below((TEAM, &team), MOVED);
-    let _ = move_to(&host, &mut state, TEAM);
+    move_to(&host, &mut state, TEAM);
     let mut batch = projection_batch(ORG_ID, &[&root, &team, &moved]);
     let of_root = projection_batch(ORG_ID, &[&root]);
     batch["results"]
@@ -251,7 +246,7 @@ fn settle_cancelled_after_parent_crawl(
 #[test]
 fn a_folder_move_that_the_server_made_is_made_back_there() {
     let (host, mut state, batch) = folder_that_the_server_has_in_team();
-    let _ = move_to(&host, &mut state, ROOT_ID);
+    move_to(&host, &mut state, ROOT_ID);
     let (request, next) = answer_the_read(&host, &mut state, &batch).expect("the move back");
     assert!(
         next.ends_with(&format!("/containers/{MOVED}/move")),
@@ -337,8 +332,8 @@ fn a_refused_onward_folder_move_does_not_revert_to_stale_source_after_lost_answe
     let team = below((ROOT_ID, &root), TEAM);
     let moved = below((TEAM, &team), MOVED);
     let deep = below((ROOT_ID, &root), DEEP);
-    let _ = move_to(&host, &mut state, TEAM);
-    let _ = move_to(&host, &mut state, DEEP);
+    move_to(&host, &mut state, TEAM);
+    move_to(&host, &mut state, DEEP);
     let batch = merge_batches(
         projection_batch(ORG_ID, &[&root, &team, &moved]),
         &projection_batch(ORG_ID, &[&root, &deep]),
@@ -386,7 +381,7 @@ fn a_cancelled_folder_move_whose_server_parent_is_missing_locally_stays_parked_a
         |p, id| build_container_fixture_impl(&mut rng, ORG_ID, id, Some(p), None, &actor, None);
     let unknown = below((ROOT_ID, &root), UNKNOWN_PARENT);
     let moved = below((UNKNOWN_PARENT, &unknown), MOVED);
-    let _ = move_to(&host, &mut state, TEAM);
+    move_to(&host, &mut state, TEAM);
     let _ = cancel_moved(&host, &mut state);
     let batch = projection_batch(ORG_ID, &[&root, &unknown, &moved]);
     let (step, next) = answer_the_read_step(&host, &mut state, &batch);
@@ -426,12 +421,7 @@ fn a_cancelled_folder_move_is_settled_although_its_folder_was_listed_around_the_
 fn a_local_reparent_that_breaks_a_cycle_wakes_a_blocked_cancelled_folder_move() {
     let (host, mut state, mut batch) = folder_that_the_server_has_in_team();
     let _ = cancel_moved(&host, &mut state);
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "moveContainer",
-        &json!({ "containerId": TEAM, "targetParentId": MOVED }),
-    );
+    let _ = crate::test_host::move_container_proto(&host, &mut state, TEAM, MOVED).unwrap();
     batch["results"].as_array_mut().unwrap().truncate(1);
     let (_, next) = answer_the_read_step(&host, &mut state, &batch);
     assert_parked_for_crawl(&host, next, Some("container_cycle"));

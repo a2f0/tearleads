@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use tearleads_engine::editing::CreateChildContainerInput;
 
-use super::{create_child_container_core, move_container_core};
+use super::create_child_container_core;
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::documents::commands_doc_relink_restore::cmd_relink_document;
 use crate::documents::commands_projection::encode_projection_container_node;
@@ -21,20 +21,6 @@ pub(crate) fn dispatch_mutation_method<H: EngineHostCallbacks>(
 ) -> Option<Result<Value, (&'static str, String)>> {
     match method {
         "createChildContainer" => Some(cmd_create_child_container(host, state, params)),
-        "moveContainer" => Some(
-            req_str(params, "containerId")
-                .and_then(|cid| {
-                    move_container_core(host, state, cid, req_str(params, "targetParentId")?)
-                })
-                .map(|res| {
-                    json!({
-                        "container": encode_projection_container_node(&res.container),
-                        "previousParentId": res.previous_parent_id,
-                        "moved": res.moved,
-                        "intentEnqueued": res.intent_enqueued,
-                    })
-                }),
-        ),
         "relinkDocument" => Some(cmd_relink_document(host, state, params)),
         _ => None,
     }

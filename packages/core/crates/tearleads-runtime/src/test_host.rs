@@ -17,6 +17,7 @@ use crate::session_state::WasmEngineState;
 pub(crate) use crate::test_host_mutations::{
     PurgeRpc, decode_send_http_body, delete_container_proto, empty_trash_proto,
     expect_local_empty_trash, expect_local_purge_ctr, expect_local_purge_doc,
+    install_blob_key_res_proto, migrate_schema_proto, move_container_proto,
     purge_container_res_proto, purge_document_proto, start_purge_rpc_proto,
     start_purge_rpc_res_proto,
 };

@@ -1,14 +1,13 @@
-//! Legacy JSON command handlers for per-instance blob key installation and
-//! step-driven Sans-I/O sync (non-wasm32 only; wasm32 uses `proto_sync.rs`).
+//! Legacy JSON command handlers for step-driven Sans-I/O sync (test-only).
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::PortError;
 use tearleads_engine::sync::coordinator::SyncEngineConfig;
 use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
 
 use crate::commands::{opt_bool, opt_str, req_str};
 use crate::host_bridge::EngineHostCallbacks;
-use crate::session_state::{SyncHostDeps, WasmEngineState, decode_blob_key_params};
+use crate::session_state::{SyncHostDeps, WasmEngineState};
 use crate::sync::sync_effects::{
     MAX_SYNC_HTTP_BLOB_BODY_BYTES, MAX_SYNC_HTTP_BODY_BYTES, decode_http_response,
 };
@@ -33,17 +32,6 @@ fn split_sync(
     state: &mut WasmEngineState,
 ) -> Result<(&mut WasmSyncRuntime, SyncHostDeps<'_>), (&'static str, String)> {
     state.split_sync_mut()
-}
-
-pub(crate) fn cmd_install_blob_key(
-    state: &mut WasmEngineState,
-    params: &Value,
-) -> Result<Value, (&'static str, String)> {
-    let allow_local_seeding = opt_bool(params, "allowLocalSeeding", false)?;
-    let (key, namespace) = decode_blob_key_params(params)?;
-    state.latch_local_seeding_policy(allow_local_seeding)?;
-    state.install_blob_encryption(key, namespace);
-    Ok(json!({ "installed": true }))
 }
 
 pub(crate) fn cmd_sync_init(

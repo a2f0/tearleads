@@ -209,10 +209,7 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
     //    claiming `ELSEWHERE` while server keeps `ROOT_ID`) must neither drop
     //    the move, mutate its status, nor overwrite `source_container_id`.
     let mut dishonest = world_with_missing_dest_waiting_move("deleted");
-    let _ = dishonest.call(
-        "setOrgSyncPause",
-        &json!({ "organizationId": crate::sync::tests_live_sync::ORG_ID, "paused": true }),
-    );
+    dishonest.set_pause(crate::sync::tests_live_sync::ORG_ID, true);
     let mut dishonest_root = listed(FOLDER, ROOT_ID, "admin");
     dishonest_root["parentId"] = serde_json::Value::Null;
     dishonest.server.listed = vec![dishonest_root];
@@ -222,10 +219,7 @@ fn a_waiting_move_parked_for_missing_destination_clears_when_peer_moves_folder_e
         dishonest.server.listed.is_empty(),
         "paused-org root listing must reach apply_container_parent_page"
     );
-    let _ = dishonest.call(
-        "setOrgSyncPause",
-        &json!({ "organizationId": crate::sync::tests_live_sync::ORG_ID, "paused": false }),
-    );
+    dishonest.set_pause(crate::sync::tests_live_sync::ORG_ID, false);
     dishonest.server.listed = vec![listed(FOLDER, ELSEWHERE, "admin")];
     let _ = dishonest.call("syncRequestCrawl", &json!({ "parentId": ELSEWHERE }));
     assert_eq!(dishonest.run(), NOTHING);

@@ -43,8 +43,8 @@ fn start_after_a_kill(
     drop(killed);
     let mut state = WasmEngineState::new();
     let now = host.now_ms();
+    crate::test_host::migrate_schema_proto(host, &mut state);
     for (method, params) in [
-        ("migrateSchema", json!({})),
         (
             "syncInit",
             json!({
