@@ -14,8 +14,10 @@ use tearleads_engine::sync::mutations::{
 };
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::recipient_checkpoints::RecipientCheckpoints;
-use tearleads_engine::sync::warm_missing_projection_device_signers_for_org;
 use tearleads_engine::sync::{MutationPorts, SyncError};
+use tearleads_engine::sync::{
+    ProjectionSignerWarmup, warm_missing_projection_device_signers_for_org,
+};
 
 #[cfg(test)]
 pub(crate) use crate::containers::commands_remote_containers_parse::parse_container_mutation_spec;
@@ -187,12 +189,14 @@ pub(crate) fn attempt_container_mutation<H: EngineHostCallbacks>(
     warm_missing_projection_device_signers_for_org(
         *storage,
         client,
-        org_id,
+        ProjectionSignerWarmup {
+            organization_id: org_id,
+            only: None,
+            now_iso,
+        },
         &[folder],
-        None,
         &mut signers,
         Some(&mut warmed_chains),
-        now_iso,
     )?;
     for (scope_org, root_sig, synced) in &warmed_chains {
         let _ = match scope_org.as_deref() {

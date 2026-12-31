@@ -32,11 +32,12 @@ pub use crate::sync::transport::coordinator_lanes::{
     AdmittedLane, HELD_BIRTHS_FAILURE_KEY, SyncLaneKind, SyncLaneScheduler,
     claimed_roles_failure_key,
 };
-use crate::sync::transport::coordinator_types::{LaneFailure, OrganizationPauseGate};
 pub use crate::sync::transport::coordinator_types::{
-    SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor, SyncStepReport,
-    classify_sync_error, load_interest_nodes,
+    AttachmentSyncTarget, DocumentSyncTarget, SyncEngineConfig, SyncEngineDeps,
+    SyncEngineLifecycle, SyncLaneExecutor, SyncLanePorts, SyncStepReport, classify_sync_error,
+    load_interest_nodes,
 };
+use crate::sync::transport::coordinator_types::{LaneFailure, OrganizationPauseGate};
 use crate::sync::transport::http::SessionContext;
 use crate::sync::transport::realtime::RealtimeController;
 
