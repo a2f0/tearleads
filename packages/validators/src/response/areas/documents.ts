@@ -1,4 +1,32 @@
 export {
+  DOCUMENT_NOT_FOUND_ERROR_CODE,
+  DOCUMENT_PROJECTION_ERROR_CODES,
+  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
+  DOCUMENT_SYNC_ERROR_CODES,
+  type DocumentNotFoundErrorCode,
+  type DocumentNotFoundErrorResponse,
+  DocumentNotFoundErrorResponseSchema,
+  type DocumentPeerFrontier,
+  DocumentPeerFrontierSchema,
+  type DocumentPeerRebaseErrorCode,
+  type DocumentProjectionErrorCode,
+  DocumentProjectionErrorCodeSchema,
+  type DocumentSyncBadRequestErrorResponse,
+  DocumentSyncBadRequestErrorResponseSchema,
+  type DocumentSyncContentKeyEpochAheadErrorCode,
+  type DocumentSyncErrorCode,
+  DocumentSyncErrorCodeSchema,
+  type DocumentSyncErrorResponse,
+  DocumentSyncErrorResponseSchema,
+  type DocumentSyncStateStaleErrorResponse,
+  DocumentSyncStateStaleErrorResponseSchema,
+  isDocumentPeerRebaseErrorCode,
+  isDocumentSyncErrorCode,
+  isDocumentSyncErrorResponse,
+  isDocumentSyncStateStaleErrorResponse,
+  MAX_DOCUMENT_PEER_FRONTIERS,
+} from "../documentSyncError";
+export {
   type ContainerDocumentHead,
   ContainerDocumentHeadResponseSchema,
   type ContainerDocumentSummary,
@@ -7,7 +35,7 @@ export {
   ContainerDocumentSyncTombstoneResponseSchema,
   type ListContainerDocumentsResponse,
   ListContainerDocumentsResponseSchema,
-} from "../document";
+} from "../documents/document";
 export {
   type DocumentContentHeadResponse,
   DocumentContentHeadResponseSchema,
@@ -50,7 +78,7 @@ export {
   isDocumentWriterProjectionResponse,
   type PublicContainerManifestPathResponse,
   PublicContainerManifestPathResponseSchema,
-} from "../documentMutation";
+} from "../documents/documentMutation";
 export {
   DOCUMENT_MUTATION_ERROR_CODES,
   DocumentMutationBehaviorErrorCodeSchema,
@@ -58,7 +86,7 @@ export {
   DocumentMutationErrorCodeSchema,
   type DocumentMutationFailureResponse,
   DocumentMutationFailureResponseSchema,
-} from "../documentMutationError";
+} from "../documents/documentMutationError";
 export {
   type DocumentPullBatchFailure,
   DocumentPullBatchFailureSchema,
@@ -67,35 +95,7 @@ export {
   isQueryDocumentPullsResponse,
   type QueryDocumentPullsResponse,
   QueryDocumentPullsResponseSchema,
-} from "../documentPullQuery";
-export {
-  DOCUMENT_NOT_FOUND_ERROR_CODE,
-  DOCUMENT_PROJECTION_ERROR_CODES,
-  DOCUMENT_SYNC_CONTENT_KEY_EPOCH_AHEAD_ERROR_CODE,
-  DOCUMENT_SYNC_ERROR_CODES,
-  type DocumentNotFoundErrorCode,
-  type DocumentNotFoundErrorResponse,
-  DocumentNotFoundErrorResponseSchema,
-  type DocumentPeerFrontier,
-  DocumentPeerFrontierSchema,
-  type DocumentPeerRebaseErrorCode,
-  type DocumentProjectionErrorCode,
-  DocumentProjectionErrorCodeSchema,
-  type DocumentSyncBadRequestErrorResponse,
-  DocumentSyncBadRequestErrorResponseSchema,
-  type DocumentSyncContentKeyEpochAheadErrorCode,
-  type DocumentSyncErrorCode,
-  DocumentSyncErrorCodeSchema,
-  type DocumentSyncErrorResponse,
-  DocumentSyncErrorResponseSchema,
-  type DocumentSyncStateStaleErrorResponse,
-  DocumentSyncStateStaleErrorResponseSchema,
-  isDocumentPeerRebaseErrorCode,
-  isDocumentSyncErrorCode,
-  isDocumentSyncErrorResponse,
-  isDocumentSyncStateStaleErrorResponse,
-  MAX_DOCUMENT_PEER_FRONTIERS,
-} from "../documentSyncError";
+} from "../documents/documentPullQuery";
 export {
   isSyncWatermark,
   type SyncWatermark,

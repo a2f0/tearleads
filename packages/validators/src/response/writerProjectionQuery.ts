@@ -24,16 +24,16 @@ import {
 import {
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   ContainerKeyingPathWireResponseSchema,
-} from "./container";
-import { CONTAINER_NOT_FOUND_ERROR_CODE } from "./containerNotFoundError";
-import {
-  DocumentContentKeyBundleResponseSchema,
-  DocumentKekTargetsResponseSchema,
-} from "./documentMutation";
+} from "./containers/container";
+import { CONTAINER_NOT_FOUND_ERROR_CODE } from "./containers/containerNotFoundError";
 import {
   DOCUMENT_NOT_FOUND_ERROR_CODE,
   DocumentProjectionErrorCodeSchema,
 } from "./documentSyncError";
+import {
+  DocumentContentKeyBundleResponseSchema,
+  DocumentKekTargetsResponseSchema,
+} from "./documents/documentMutation";
 import {
   containerKeyingPathReferences,
   ManifestBundlesSchema,

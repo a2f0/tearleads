@@ -25,8 +25,8 @@ import {
   isGetDocumentDekLogOperationResponse,
   queryDocumentPullsOperation,
 } from "./documentSync";
-import { createOpenApiDocument } from "./openApi";
-import { createSignedDocumentContentKeyBundleFixture } from "./openApiTestFixtures";
+import { createOpenApiDocument } from "./openapi/openApi";
+import { createSignedDocumentContentKeyBundleFixture } from "./openapi/openApiTestFixtures";
 
 test("document sync operation owns its HTTP contract metadata", () => {
   expect(documentSyncOperation.id).toBe("documents.sync");

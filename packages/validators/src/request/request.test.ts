@@ -15,7 +15,7 @@ import {
   isVerifyRequest,
   OrganizationPrincipalPolicyRequestSchema,
   VerifyRequestSchema,
-} from "./index";
+} from ".";
 import {
   createPrincipalPolicyRequest,
   expectRejectedMutations,

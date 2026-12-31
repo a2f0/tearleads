@@ -291,7 +291,7 @@ the next projection carries the bundle):
 ### Container Mutation Conflict Codes (`TLP-03-R13`)
 
 Clients **MUST** replan or adopt solely on exact status plus code (from
-[`containerMutationError.ts`](../../packages/validators/src/response/containerMutationError.ts);
+[`containerMutationError.ts`](../../packages/validators/src/response/containers/containerMutationError.ts);
 compound creates also admit document-domain codes; missing, malformed, or
 unknown tags are terminal; conflict bodies **MUST NOT** carry database
 statement text):

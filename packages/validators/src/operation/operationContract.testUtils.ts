@@ -6,7 +6,7 @@ import {
   SessionFailureResponseSchema,
 } from "../response";
 import type { HttpOperationMediaType } from "./definition";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 
 type HttpMethod = "DELETE" | "GET" | "PATCH" | "POST" | "PUT";
 type OpenApiMethod = "delete" | "get" | "patch" | "post" | "put";

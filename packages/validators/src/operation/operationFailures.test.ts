@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
 import { SessionFailureResponseSchema } from "../response/auth/sessionFailure";
+import { PaymentRequiredErrorResponseSchema } from "../response/billing/organizationBilling";
 import { ErrorResponseSchema } from "../response/error";
-import { PaymentRequiredErrorResponseSchema } from "../response/organizationBilling";
 import { operationFailures } from "./definition";
-import { assertType, type IsEqual } from "./openApiTypeAssertions.testUtils";
+import {
+  assertType,
+  type IsEqual,
+} from "./openapi/openApiTypeAssertions.testUtils";
 
 test("maps each listed status to its conventional failure body", () => {
   const failures = operationFailures([400, 401, 402, 404, 500]);

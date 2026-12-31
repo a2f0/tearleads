@@ -10,7 +10,7 @@ import {
   isDocumentSyncRequest,
   isProvisionedDocumentRequest,
   isProvisionedSystemContainerRequest,
-} from "./index";
+} from ".";
 import {
   createContainerMutationRequest,
   createDocumentLinkRequestBase,

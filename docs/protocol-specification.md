@@ -50,7 +50,7 @@ duplicating every JSON schema by hand:
 
 For document sync,
 [`DocumentSyncRequestSchema`](../packages/validators/src/request/documentSyncSchema.ts),
-[`DocumentSyncResponseSchema`](../packages/validators/src/response/documentSyncSchema.ts),
+[`DocumentSyncResponseSchema`](../packages/validators/src/response/documents/documentSyncSchema.ts),
 and [`documentSyncOperation`](../packages/validators/src/operation/documentSync.ts)
 own the normative wire grammar and HTTP metadata. Auth challenge and
 verification follow the same path via
