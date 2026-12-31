@@ -436,7 +436,7 @@ pub(in crate::sync) fn build_updated_doc_projection(
     let ckb = merge_updated_content_key_bundle(document_id, prev_doc_proj, request_bundle);
     let kek_targets = build_updated_kek_targets(
         document_id,
-        spec.next_manifest_hash,
+        spec.next_manifest_hash.as_str(),
         spec.next_targets,
         request_bundle,
     );

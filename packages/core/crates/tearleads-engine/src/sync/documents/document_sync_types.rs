@@ -447,51 +447,12 @@ impl DocumentWriteAuthorizationEvidence {
             })],
             chains: vec![vec![0]],
             authorizing_container_paths: vec![0, 1],
+            historical: false,
             principal_policies: None,
-            historical: spec.historical,
             floor_manifest_hashes: Vec::new(),
             container_event_dependencies: tearleads_core::canonical::StringMap::new(),
         }
     }
 }
 
-pub(in crate::sync) fn serialize_authorization_json(
-    document_manifest: &Value,
-    document_kek_targets: &Value,
-    containers: &[Value],
-    chains: &[Vec<usize>],
-    authorizing_container_paths: &[usize],
-    principal_policies: Option<&Value>,
-) -> Value {
-    let mut obj = Map::new();
-    obj.insert("documentManifest".to_owned(), document_manifest.clone());
-    obj.insert(
-        "documentKekTargets".to_owned(),
-        document_kek_targets.clone(),
-    );
-    obj.insert("containers".to_owned(), Value::Array(containers.to_vec()));
-    obj.insert(
-        "chains".to_owned(),
-        Value::Array(
-            chains
-                .iter()
-                .map(|chain| {
-                    Value::Array(chain.iter().map(|&idx| Value::Number(idx.into())).collect())
-                })
-                .collect(),
-        ),
-    );
-    obj.insert(
-        "authorizingContainerPaths".to_owned(),
-        Value::Array(
-            authorizing_container_paths
-                .iter()
-                .map(|&n| Value::Number(n.into()))
-                .collect(),
-        ),
-    );
-    if let Some(policies) = principal_policies {
-        obj.insert("principalPolicies".to_owned(), policies.clone());
-    }
-    Value::Object(obj)
-}
+pub(in crate::sync) use super::document_sync_wire::serialize_authorization_json;

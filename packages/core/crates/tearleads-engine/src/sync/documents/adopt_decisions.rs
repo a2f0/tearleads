@@ -5,14 +5,18 @@
 //! against kernel-checked Lean 4 vector fixtures in
 //! `formal/lean/Tearleads/Sync/` (`lean_sync_vectors.rs`).
 
-use serde_json::Value;
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::document_runtime::IntentLinkOperation;
 use tearleads_core::canonical::compare_canonical_strings;
 
-use crate::sync::crawl::local_root_reconcile::{
-    collect_projection_bundles_by_hash, trace_create_manifest_bundle,
+use crate::sync::documents::adopt_parse::{
+    AdoptableContainerBirthView, AdoptableContainerHeadView, BirthManifestView,
+    ContainerStateScopeView,
 };
+pub use crate::sync::documents::adopt_parse::{
+    classify_birth_manifest_match, document_creator, verify_adoptable_container_identity,
+};
+use crate::sync::ids::{ContainerId, OrganizationId};
 
 /// Ownership classification of a conflicted server document's birth manifest
 /// relative to this device's current and previously attempted create targets.
@@ -33,96 +37,37 @@ pub enum BirthManifestMatch {
     },
 }
 
-fn is_birth_manifest(entry: &serde_json::Value) -> bool {
-    let is_create_event = entry
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("eventType"))
-        .and_then(serde_json::Value::as_str)
-        == Some("document.create");
-    let is_epoch_1 = entry
-        .get("state")
-        .and_then(|s| s.get("epoch"))
-        .and_then(serde_json::Value::as_i64)
-        .or_else(|| entry.get("epoch").and_then(serde_json::Value::as_i64))
-        == Some(1);
-    is_create_event || is_epoch_1
-}
-
-fn birth_manifest(doc_proj: &Value) -> Option<&Value> {
-    let current = doc_proj.get("documentManifest");
-    doc_proj
-        .get("documentManifestHistory")
-        .and_then(Value::as_array)
-        .and_then(|hist| hist.iter().find(|entry| is_birth_manifest(entry)))
-        .or_else(|| current.filter(|m| is_birth_manifest(m)))
-}
-
-fn birth_signer(birth: &Value) -> Option<&str> {
-    birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .and_then(|ev| ev.get("signerUserId"))
-        .and_then(Value::as_str)
-}
-
-/// The user who signed the creation of the document of a verified projection.
-#[must_use]
-pub fn document_creator(doc_proj: &Value) -> Option<&str> {
-    birth_manifest(doc_proj).and_then(birth_signer)
-}
-
-/// Classifies whether a verified document projection's birth manifest belongs
-/// to this device's pending create (either for `container_id` or for one of
-/// `prior_targets` recorded before a local move).
-#[inline(never)]
-#[must_use]
-pub fn classify_birth_manifest_match(
-    doc_proj: &serde_json::Value,
-    expected_org_id: &str,
-    container_id: &str,
+#[inline]
+pub(crate) fn classify_birth_manifest_view(
+    view: &BirthManifestView<'_>,
+    expected_org_id: OrganizationId<'_>,
+    container_id: ContainerId<'_>,
     prior_targets: &[String],
     author_user_id: &str,
 ) -> BirthManifestMatch {
-    let current = doc_proj.get("documentManifest");
-    let current_org = current
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    if current_org != Some(expected_org_id) {
-        return BirthManifestMatch::Foreign;
-    }
-    let Some(birth) = birth_manifest(doc_proj) else {
-        return BirthManifestMatch::Foreign;
-    };
-    let birth_state = birth.get("state");
-    let birth_org = birth_state
-        .and_then(|s| s.get("organizationId"))
-        .and_then(serde_json::Value::as_str);
-    if birth_org != Some(expected_org_id)
-        || birth_signer(birth).is_some_and(|uid| uid != author_user_id)
+    if view.current_org_id != Some(expected_org_id.as_str())
+        || view.birth_org_id != Some(expected_org_id.as_str())
+        || view
+            .birth_signer_user_id
+            .is_some_and(|uid| uid != author_user_id)
     {
         return BirthManifestMatch::Foreign;
     }
-    let Some(linked) = birth_state
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(serde_json::Value::as_array)
-    else {
+    let Some(linked) = view.birth_linked_container_ids.as_deref() else {
         return BirthManifestMatch::Foreign;
     };
-    let birth_linked_ids: Vec<String> = linked
-        .iter()
-        .filter_map(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .collect();
-    if birth_linked_ids.iter().any(|cid| cid == container_id) {
-        return BirthManifestMatch::CurrentTarget { birth_linked_ids };
+    if linked.iter().any(|&cid| cid == container_id.as_str()) {
+        return BirthManifestMatch::CurrentTarget {
+            birth_linked_ids: linked.iter().map(|&s| s.to_owned()).collect(),
+        };
     }
-    if birth_linked_ids
+    if linked
         .iter()
-        .any(|cid| prior_targets.iter().any(|prior| prior == cid))
+        .any(|&cid| prior_targets.iter().any(|prior| prior == cid))
     {
-        return BirthManifestMatch::PriorAttemptedTarget { birth_linked_ids };
+        return BirthManifestMatch::PriorAttemptedTarget {
+            birth_linked_ids: linked.iter().map(|&s| s.to_owned()).collect(),
+        };
     }
     BirthManifestMatch::Foreign
 }
@@ -296,71 +241,52 @@ const REFUSAL_FOREIGN: &str = "foreign_container_create";
 pub(crate) const REFUSAL_REVALIDATION: &str = "revalidation_refused";
 
 fn check_state_scope<'a>(
-    state: &'a Value,
+    scope: ContainerStateScopeView<'a>,
     expected_org_id: &str,
     expected_slot: Option<&str>,
 ) -> Result<&'a str, &'static str> {
-    if state.get("organizationId").and_then(Value::as_str) != Some(expected_org_id) {
+    if scope.organization_id != Some(expected_org_id) {
         return Err("remote projection belongs to a different organization");
     }
-    if state.get("systemSlot").and_then(Value::as_str) != expected_slot {
+    if scope.system_slot != expected_slot {
         return Err("remote projection systemSlot disagrees with local create intent");
     }
-    state
-        .get("parentContainerId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+    scope
+        .parent_container_id
         .ok_or("remote projection is a root container, not a child folder")
 }
 
-/// Verifies that `projection` belongs to `container` and its epoch-1 birth
-/// lineage was created by `expected_signer_user_id` in `expected_org_id` with
-/// matching `systemSlot` (and pinned `expected_parent_id` when slotted).
-///
-/// Returns `(metadata_document_id, birth_parent_id, head_parent_id)` on
-/// success, or `(refusal_code, diagnostic_message)` distinguishing
-/// `revalidation_refused` (incomplete/corrupt lineage) from
-/// `foreign_container_create` (proven foreign signer/org/slot/root mismatch).
-///
-/// # Errors
-/// Returns `(&'static str, String)` refusal code and diagnostic on mismatch.
-pub fn verify_adoptable_container_identity(
-    projection: &Value,
+#[inline]
+pub(crate) fn check_adoptable_head_scope<'a>(
+    head: &AdoptableContainerHeadView<'a>,
+    container: &ContainerRecord,
+    expected_org_id: &str,
+) -> Result<&'a str, (&'static str, String)> {
+    if head.container_id != Some(container.id.as_str()) {
+        return Err((
+            REFUSAL_REVALIDATION,
+            "remote projection containerId mismatch".to_owned(),
+        ));
+    }
+    check_state_scope(
+        head.scope,
+        expected_org_id,
+        container.system_slot.as_deref(),
+    )
+    .map_err(|msg| (REFUSAL_FOREIGN, msg.to_owned()))
+}
+
+#[inline]
+pub(crate) fn check_adoptable_birth_scope<'a>(
+    birth: &AdoptableContainerBirthView<'a>,
     container: &ContainerRecord,
     expected_org_id: &str,
     expected_parent_id: &str,
     expected_signer_user_id: &str,
-) -> Result<(String, String, String), (&'static str, String)> {
-    let malformed = |msg: &str| (REFUSAL_REVALIDATION, msg.to_owned());
+) -> Result<&'a str, (&'static str, String)> {
     let foreign = |msg: &str| (REFUSAL_FOREIGN, msg.to_owned());
-    if expected_org_id.is_empty() {
-        return Err(malformed(
-            "cannot verify remote projection without intended organizationId",
-        ));
-    }
-    let leaf = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.last())
-        .ok_or_else(|| malformed("container projection missing leaf bundle"))?;
-    let state = leaf
-        .get("state")
-        .ok_or_else(|| malformed("leaf bundle missing state"))?;
-    if state.get("containerId").and_then(Value::as_str) != Some(container.id.as_str()) {
-        return Err(malformed("remote projection containerId mismatch"));
-    }
-    let head_parent_id =
-        check_state_scope(state, expected_org_id, container.system_slot.as_deref())
-            .map_err(foreign)?;
-
-    let bundles_by_hash = collect_projection_bundles_by_hash(projection);
-    let birth = trace_create_manifest_bundle(leaf, &bundles_by_hash, &container.id)
-        .map_err(|err| (REFUSAL_REVALIDATION, err.to_string()))?;
-    let birth_state = birth
-        .get("state")
-        .ok_or_else(|| malformed("birth bundle missing state"))?;
     let birth_parent_id = check_state_scope(
-        birth_state,
+        birth.scope,
         expected_org_id,
         container.system_slot.as_deref(),
     )
@@ -370,28 +296,10 @@ pub fn verify_adoptable_container_identity(
             "remote systemSlot parentContainerId disagrees with local create",
         ));
     }
-    let birth_event = birth
-        .get("event")
-        .and_then(|e| e.get("event").or(Some(e)))
-        .ok_or_else(|| malformed("birth bundle missing signed event"))?;
-    if birth_event.get("signerUserId").and_then(Value::as_str) != Some(expected_signer_user_id) {
+    if birth.signer_user_id != Some(expected_signer_user_id) {
         return Err(foreign("container id was created by a different user"));
     }
-
-    let meta = projection.get("metadataDocument");
-    let meta_doc_id = meta
-        .and_then(|m| m.get("documentId"))
-        .and_then(Value::as_str)
-        .or_else(|| state.get("metadataDocumentId").and_then(Value::as_str))
-        .or_else(|| projection.get("metadataDocumentId").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| malformed("remote projection missing metadataDocumentId"))?
-        .to_owned();
-    Ok((
-        meta_doc_id,
-        birth_parent_id.to_owned(),
-        head_parent_id.to_owned(),
-    ))
+    Ok(birth_parent_id)
 }
 
 #[cfg(test)]

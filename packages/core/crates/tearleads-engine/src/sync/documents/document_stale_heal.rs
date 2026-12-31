@@ -25,7 +25,7 @@ use crate::sync::documents::document_stale_heal_support::{
 use crate::sync::documents::document_sync_wire::{DocumentPullFrontier, DocumentSyncConflictKind};
 use crate::sync::folders::folder_key_currency::assert_linked_folder_keys_current;
 use crate::sync::folders::folder_key_parse::parse_linked_folder_keys_check;
-use crate::sync::ids::{DocumentId, OrganizationId};
+use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, unwrap_document_dek_from_targets,
 };
@@ -84,7 +84,7 @@ impl fmt::Debug for ResolvedStaleHealMaterial {
 pub(in crate::sync) struct StaleHealTarget<'a> {
     pub(in crate::sync) document_id: DocumentId<'a>,
     pub(in crate::sync) organization_id: OrganizationId<'a>,
-    pub(in crate::sync) link_set_manifest_hash: &'a str,
+    pub(in crate::sync) link_set_manifest_hash: ManifestHash<'a>,
     pub(in crate::sync) expected_target_hash: &'a str,
     pub(in crate::sync) stale_epoch: u32,
     pub(in crate::sync) stale_commitment: &'a str,
@@ -98,7 +98,6 @@ pub(crate) struct StaleHealPushSpec<'a> {
     pub(crate) local_id: &'a str,
     pub(crate) document_id: DocumentId<'a>,
     pub(crate) base_frontier: &'a DocumentPullFrontier,
-    pub(crate) rekey_only_pass_count: u32,
 }
 
 impl<'a> StaleHealPushSpec<'a> {
@@ -114,7 +113,6 @@ impl<'a> StaleHealPushSpec<'a> {
             local_id,
             document_id,
             base_frontier,
-            rekey_only_pass_count: 0,
         }
     }
 }
@@ -184,7 +182,7 @@ fn plan_stale_document_content_key_heal_verified<
         &StaleHealTarget {
             document_id: DocumentId::new(&document_id),
             organization_id: OrganizationId::new(organization_id),
-            link_set_manifest_hash,
+            link_set_manifest_hash: ManifestHash::new(link_set_manifest_hash),
             expected_target_hash,
             stale_epoch,
             stale_commitment,
@@ -247,7 +245,7 @@ pub(in crate::sync) fn finish_stale_heal_with_prior_entries<
         SealHealedBundleSpec {
             document_id: document_id.to_owned(),
             organization_id: target.organization_id.as_str(),
-            link_set_manifest_hash: target.link_set_manifest_hash,
+            link_set_manifest_hash: target.link_set_manifest_hash.as_str(),
             stale_epoch: target.stale_epoch,
             stale_commitment: target.stale_commitment,
             prior_dek: &prior_dek,
@@ -344,7 +342,7 @@ pub(crate) fn push_queued_document_updates_with_heal<
                 peer_signer_keys: None,
                 // Matches `outgoingUpdateSettlement.ts`: `409` settles nothing so
                 // `rekey_only_pass_count` stays unchanged on the single bounded retry.
-                rekey_only_pass_count: spec.rekey_only_pass_count,
+                rekey_only_pass_count: 0,
                 now_iso: ctx.now_iso,
             },
         )?;

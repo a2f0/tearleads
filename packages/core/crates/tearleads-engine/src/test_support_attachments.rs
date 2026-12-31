@@ -230,7 +230,6 @@ pub(crate) struct DirectContainerAuthFixture<'a> {
     pub(crate) document_target_hash: &'a str,
     pub(crate) container_id: crate::sync::ids::ContainerId<'a>,
     pub(crate) container_manifest_hash: &'a str,
-    pub(crate) historical: bool,
 }
 
 impl<'a> DirectContainerAuthFixture<'a> {
@@ -250,7 +249,6 @@ impl<'a> DirectContainerAuthFixture<'a> {
             document_target_hash,
             container_id: crate::sync::ids::ContainerId::new(container_id),
             container_manifest_hash,
-            historical: false,
         }
     }
 }

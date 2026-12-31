@@ -1,6 +1,8 @@
 /// Pure decision functions for create adoption, link deltas, and system-slot folding.
 pub mod adopt_decisions;
+pub(in crate::sync) mod adopt_parse;
 pub mod current_folder;
+pub(in crate::sync) mod document_access_parse;
 /// Local-first verified attribution ledger settlement and offline synthesis.
 pub mod document_attribution;
 /// Document link-set mutations (`POST /documents/{id}/link` and `/unlink`) and placement replay.
@@ -37,6 +39,7 @@ pub(in crate::sync) mod document_sync_types;
 pub mod document_sync_wire;
 /// `WriteHeader` ML-DSA-87 signing and `POST /documents` creation ack validation.
 pub mod document_write;
+pub(in crate::sync) mod document_write_http;
 pub(in crate::sync) mod own_device_labels;
 /// Cryptographic peer-key binding (`PeerClaim`) and HKDF peer IDs.
 pub mod peer_claim;

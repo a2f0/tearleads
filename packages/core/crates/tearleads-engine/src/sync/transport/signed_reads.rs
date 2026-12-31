@@ -13,39 +13,10 @@ use crate::sync::crawl::container_restorations::{
     ContainerRestorationOutcome, ContainerRestorationStep,
 };
 use crate::sync::placements::held_placements::{HeldPlacementOutcome, HeldPlacementStep};
-use crate::sync::proj::projections_wire::HeldProjectionCitations;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::transport::coordinator::SyncEngine;
 use crate::sync::transport::coordinator_lanes::SyncLaneKind;
-use crate::sync::transport::coordinator_types::{SyncEngineDeps, SyncLaneExecutor, SyncLanePorts};
-use crate::sync::transport::http::SyncHttpClient;
-
-impl<'a, 'c, S, H, C, K, R> SyncLanePorts<'a, 'c, S, H, C, K, R>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    K: ClockPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    /// Bundles borrowed I/O and verification ports for one lane pass.
-    #[inline]
-    pub fn new(
-        storage: &'a mut S,
-        client: &'a mut SyncHttpClient<'c, H, K>,
-        crypto: &'a C,
-        rng: &'a mut R,
-        held_citations: &'a mut HeldProjectionCitations,
-    ) -> Self {
-        Self {
-            storage,
-            client,
-            crypto,
-            rng,
-            held_citations,
-        }
-    }
-}
+use crate::sync::transport::coordinator_types::{SyncEngineDeps, SyncLaneExecutor};
 
 /// One run of such a lane.
 #[derive(Debug)]
