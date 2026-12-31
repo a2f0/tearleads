@@ -6,7 +6,6 @@
 //! may hold text that only this device has.
 
 use loro::LoroDoc;
-use serde_json::Value;
 use tearleads_client::ports::{HttpResponse, PortError, StoragePort};
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::document_attribution::IncomingAttributionUpdate;
@@ -32,6 +31,7 @@ use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::{
     import_history_tail_updates, reconstruct_document_from_storage,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_doc_pull::{
     PeerRecoveryCommit, commit_peer_recovery_cas, sample_fresh_peer_salt_for_step,
 };
@@ -39,6 +39,7 @@ use crate::sync::steps::doc::step_doc::{
     DocSyncPhase, DocumentSyncStepMachine, PassEntry, PullFinishAction,
 };
 use crate::sync::steps::doc::step_doc_pull::DrainPullPagesStep;
+use crate::sync::steps::doc::step_doc_verify::VerifyScratchState;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 
 /// Whether a stored part of a history does not open. An error of the database does not say so.
@@ -199,8 +200,16 @@ impl DocumentSyncStepMachine {
 
     /// Fails if `newer`, a copy of the document from the middle of a sync, is not the name of
     /// this folder any more. To be asked before anything is decided from it.
-    pub(in crate::sync) fn require_own_name(&self, newer: &Value) -> Result<(), SyncError> {
-        require_signed_name(&self.app_kind, &self.local_id, &self.document_id, newer)
+    pub(in crate::sync) fn require_own_name(
+        &self,
+        newer: VerifiedDocumentHeadRef<'_>,
+    ) -> Result<(), SyncError> {
+        require_signed_name(
+            &self.app_kind,
+            &self.local_id,
+            &self.document_id,
+            newer.as_projection(),
+        )
     }
 
     /// Whether the document that is held is the one that the folder's signed head names.
@@ -211,6 +220,26 @@ impl DocumentSyncStepMachine {
     }
 
     /// Stores the name that was read again. `damage` is returned if it cannot be used.
+    pub(in crate::sync) fn build_verified_scratch_attribution<P: StepPorts>(
+        &self,
+        deps: &StepRuntimeDeps<'_, P>,
+        scratch: &VerifyScratchState,
+    ) -> Result<Vec<IncomingAttributionUpdate>, SyncError> {
+        let org_id = self
+            .doc_projection
+            .as_ref()
+            .and_then(crate::sync::runner::executor::projection_org_id);
+        let signers = scratch.held.effective_signers_for_org(deps.exec, org_id);
+        let verified_claims =
+            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
+                &scratch.signed,
+                &self.document_id,
+                &scratch.credited,
+                &signers,
+            );
+        build_verified_incoming_updates_from_credited(&scratch.credited, Some(&verified_claims))
+    }
+
     pub(in crate::sync) fn replace_damaged_name<P: StepPorts>(
         &mut self,
         deps: &mut StepRuntimeDeps<'_, P>,
@@ -229,20 +258,7 @@ impl DocumentSyncStepMachine {
         if read.is_incomplete() || !self.holds_signed_name() {
             return Err(damage);
         }
-        let org_id = self
-            .doc_projection
-            .as_ref()
-            .and_then(crate::sync::runner::executor::projection_org_id);
-        let signers = read.held.effective_signers_for_org(deps.exec, org_id);
-        let verified_claims =
-            crate::sync::documents::peer_claim::resolve_verified_peer_claims_for_credited(
-                &read.signed,
-                &self.document_id,
-                &read.credited,
-                &signers,
-            );
-        let incoming_attr =
-            build_verified_incoming_updates_from_credited(&read.credited, Some(&verified_claims))?;
+        let incoming_attr = self.build_verified_scratch_attribution(deps, &read)?;
         if !replace_stored_history(deps, name, &read.signed, &incoming_attr, &write_shown)? {
             return Err(damage);
         }

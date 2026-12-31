@@ -28,6 +28,7 @@ use crate::sync::documents::document_stale_heal_support::{
 };
 use crate::sync::documents::document_sync_wire::DocumentPullFrontier;
 use crate::sync::documents::peer_rebase::PeerRefusalKind;
+use crate::sync::held_placements::VerifiedDocumentHeadRef as HeadRef;
 use crate::sync::keys::crypto_dek::unwrap_document_dek_from_targets;
 use crate::sync::placements::held_placements::cached_head_for_sync;
 use crate::sync::runner::executor_doc_adopt_move::is_superseded_doc_row;
@@ -387,7 +388,12 @@ impl DocumentSyncStepMachine {
             )?;
         }
         if let Some(ref proj) = held
-            && self.should_drop_held_projection(deps, has_queued_local, from_prefetch, proj)?
+            && self.should_drop_held_projection(
+                deps,
+                has_queued_local,
+                from_prefetch,
+                HeadRef::from_verified(proj),
+            )?
         {
             held = None;
         }
@@ -455,16 +461,9 @@ impl DocumentSyncStepMachine {
                         prior_dek,
                     )?
                 {
-                    let (req, meta) = build_stale_heal_push_request(
-                        deps,
-                        &self.app_kind,
-                        &self.local_id,
-                        &self.document_id,
-                        &proj,
-                        self.budget.rekey_passes,
-                        *state,
-                        &inline,
-                    )?;
+                    let target = self.push_target(HeadRef::from_verified(&proj));
+                    let (req, meta) =
+                        build_stale_heal_push_request(deps, &target, *state, &inline)?;
                     self.phase = DocSyncPhase::AwaitPushResponse(Box::new(meta));
                     return Ok(Some(req));
                 }

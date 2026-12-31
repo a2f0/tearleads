@@ -177,7 +177,7 @@
     "packages/core/crates/tearleads-engine/src/sync/runner": 861,
     "packages/core/crates/tearleads-engine/src/sync/steps": 264,
     "packages/core/crates/tearleads-engine/src/sync/steps/attach": 340,
-    "packages/core/crates/tearleads-engine/src/sync/steps/doc": 370,
+    "packages/core/crates/tearleads-engine/src/sync/steps/doc": 354,
     "packages/core/crates/tearleads-engine/src/sync/steps/policy": 201,
     "packages/core/crates/tearleads-engine/src/sync/steps/repair": 194,
     "packages/core/crates/tearleads-engine/src/sync/tests": 3307,
