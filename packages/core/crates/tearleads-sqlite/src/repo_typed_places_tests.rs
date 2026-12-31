@@ -62,15 +62,15 @@ fn empty_kept_fails_closed_for_other_readers_and_passes_for_author_only() {
     let mut conn = open_migrated_db();
     let shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
     assert!(waits_for_place(&mut conn, DOCS, "note-1", &shared, "alice").unwrap());
-    assert!(has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
+    assert!(has_held_place(&mut conn, DOCS, "note-1").unwrap());
     // Read-only `would_wait_for_place` must never clear or overwrite a persisted `held_path`.
     let solo = signed_entry("plans", "plans/root//", &["user:alice"]);
     assert!(!would_wait_for_place(&mut conn, DOCS, "note-1", &solo, "alice").unwrap());
     assert!(would_wait_for_place(&mut conn, DOCS, "note-1", &shared, "alice").unwrap());
-    assert!(has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
+    assert!(has_held_place(&mut conn, DOCS, "note-1").unwrap());
 
     clear_held_place(&mut conn, DOCS, "note-1").unwrap();
-    assert!(!has_held_place(&mut conn, DOCS, "note-1", "").unwrap());
+    assert!(!has_held_place(&mut conn, DOCS, "note-1").unwrap());
     let leftover = conn
         .exec(&SqlQuery {
             sql: "SELECT 1 FROM document_typed_places WHERE local_id='note-1'".to_owned(),
@@ -258,10 +258,10 @@ fn choose_folders_choose_folder_place_and_partial_confirm_behave_accurately() {
     assert!(!confirm_held_place(&mut conn, DOCS, "note-multi", "sub/f1/wrong//").unwrap());
     // Confirming only `sub` leaves `f2` still held!
     assert!(confirm_held_place(&mut conn, DOCS, "note-multi", "sub/f1/shared//").unwrap());
-    assert!(has_held_place(&mut conn, DOCS, "note-multi", "").unwrap());
+    assert!(has_held_place(&mut conn, DOCS, "note-multi").unwrap());
     // Confirming `f2` clears the remaining hold and allows sending.
     assert!(confirm_held_place(&mut conn, DOCS, "note-multi", "f2/shared//").unwrap());
-    assert!(!has_held_place(&mut conn, DOCS, "note-multi", "").unwrap());
+    assert!(!has_held_place(&mut conn, DOCS, "note-multi").unwrap());
     assert!(!waits_for_place(&mut conn, DOCS, "note-multi", &both_shared, "alice").unwrap());
 
     // `choose_folder_place` updates paths below a user-moved folder; cycle fails closed.
@@ -331,55 +331,6 @@ fn abandon_container_move_advances_typed_places_only_when_user_chose_place() {
             "user_chose_place={user_chose_place}"
         );
     }
-}
-
-#[test]
-fn legacy_placement_intent_without_local_id_is_tracked_as_unsent_work() {
-    let mut conn = open_migrated_db();
-    add_folders(
-        &mut conn,
-        &[("root", None), ("shared", None), ("plans", Some("root"))],
-    );
-    insert_doc_in(&mut conn, "note-legacy", &["plans"]);
-    conn.exec(&SqlQuery {
-        sql: r#"UPDATE "documents" SET document_id = 'srv-note-legacy' WHERE local_id = 'note-legacy'"#.to_owned(),
-        bindings: Vec::new(),
-    })
-    .unwrap();
-    upsert_local_intent(
-        &mut conn,
-        &LocalIntentRecord {
-            lane: LocalIntentLane::DocumentPlacement,
-            intent_type: "document.move".to_owned(),
-            local_id: None,
-            ..new_container_move_intent(
-                "intent-legacy".to_owned(),
-                "srv-note-legacy",
-                "plans",
-                "root".to_owned(),
-                false,
-                NOW.to_owned(),
-                NOW,
-            )
-        },
-    )
-    .unwrap();
-
-    // `keep_places_of_all_unsent_work` must capture the legacy intent via `subject_id` -> `local_id`.
-    keep_places_of_all_unsent_work(&mut conn).unwrap();
-    let signed_priv = signed_entry("plans", "plans/root//", &["user:alice", "user:bob"]);
-    assert!(!waits_for_place(&mut conn, DOCS, "note-legacy", &signed_priv, "alice").unwrap());
-
-    // Even if `plans` is now listed under `shared`, `keep_typed_places` (`DEL_TYPED_PARTS`)
-    // must preserve the original `plans/root//` because the legacy placement intent is still unsent!
-    upsert_container(
-        &mut conn,
-        &sample_container("plans", Some("shared"), "admin", false),
-    )
-    .unwrap();
-    keep_typed_places(&mut conn, DOCS, "note-legacy").unwrap();
-    let signed_shared = signed_entry("plans", "plans/shared//", &["user:alice", "user:bob"]);
-    assert!(waits_for_place(&mut conn, DOCS, "note-legacy", &signed_shared, "alice").unwrap());
 }
 
 fn open_with_folders(entries: &[(&str, Option<&str>)]) -> NativeSqliteConnection {

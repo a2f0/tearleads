@@ -430,8 +430,8 @@ pub fn recheck_places_in<S: StoragePort + ?Sized>(
     })
 }
 
-/// Whether the unsent work of `(app_kind, local_id)` (or by server `server_doc_id` when
-/// `local_id` is empty) currently waits on a held signed place.
+/// Whether the unsent work of `(app_kind, local_id)` currently waits on a held
+/// signed place.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
@@ -440,12 +440,12 @@ pub fn has_held_place<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
-    server_doc_id: &str,
 ) -> Result<bool, RepoError> {
-    let bindings = with_arg(document(app_kind, local_id), server_doc_id);
-    Ok(!exec_sql(storage, HAS_HELD_PLACE_SQL, bindings)?
-        .rows
-        .is_empty())
+    Ok(
+        !exec_sql(storage, HAS_HELD_PLACE_SQL, document(app_kind, local_id))?
+            .rows
+            .is_empty(),
+    )
 }
 
 /// The user lets the work of a document go to the signed place `held_path`, which they were

@@ -139,12 +139,12 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       });
       expect(written.kind).toBe("blobWritten");
 
-      // Both tabs received invalidations for containers & documents.
+      // Both tabs received canonical slice invalidations for container & document writes.
       await waitUntil(() => tabBInvalidations.length >= 2);
-      expect(tabAInvalidations.flat()).toContain("containers");
-      expect(tabAInvalidations.flat()).toContain("documents");
-      expect(tabBInvalidations.flat()).toContain("containers");
-      expect(tabBInvalidations.flat()).toContain("documents");
+      expect(tabAInvalidations.flat()).toContain("explorer");
+      expect(tabAInvalidations.flat()).toContain("document-session");
+      expect(tabBInvalidations.flat()).toContain("explorer");
+      expect(tabBInvalidations.flat()).toContain("document-session");
 
       // Leader tab A closes -> follower tab B acquires Web Lock and promotes to leader!
       await tabA.close();

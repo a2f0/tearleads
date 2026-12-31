@@ -175,7 +175,7 @@ fn a_folder_shown_before_the_run_is_cut_short_still_has_its_folders_listed() {
         offline.effects.iter().any(|e| matches!(
             &e.effect,
             Some(pb::host_effect::Effect::InvalidateSlices(s))
-                if s.slice_keys.iter().any(|k| k == "containers")
+                if s.slice_keys.iter().any(|k| k == "explorer")
         )),
         "{offline:?}"
     );

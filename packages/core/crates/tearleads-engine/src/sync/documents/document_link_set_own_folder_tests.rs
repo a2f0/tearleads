@@ -1,5 +1,4 @@
-//! Waiting moves that only take a document out of a folder. Earlier versions could
-//! store one for the folder that the document is to be in.
+//! Waiting moves that only take a document out of a folder.
 
 use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
 
@@ -26,14 +25,6 @@ fn is_waiting(case: &mut Link) -> bool {
 fn in_one_folder() -> Link {
     let alice = World::new().alice;
     Link::new(make_root_plan(&mut TestRng(56), HOME, TARGET, &alice).writer_projection)
-}
-
-#[test]
-fn a_document_is_not_taken_out_of_the_folder_that_it_is_to_be_in() {
-    let mut case = in_one_folder();
-    assert!(leave(&mut case, FOLDER, FOLDER).unwrap());
-    assert_eq!((case.sent.len(), case.unlinks, case.reads), (0, 0, 0));
-    assert!(!is_waiting(&mut case));
 }
 
 #[test]

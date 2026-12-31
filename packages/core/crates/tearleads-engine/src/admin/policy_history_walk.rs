@@ -40,7 +40,7 @@ impl Restarts {
 pub(super) enum PrefixBase {
     /// Walking from genesis with no existing damaged prefix to overwrite.
     Fresh,
-    /// Walking from genesis to overwrite an existing damaged or legacy v1 prefix.
+    /// Walking from genesis to overwrite an existing damaged prefix.
     ReplaceRejected,
     /// Resumed from a cryptographically verified local format-v2 prefix holding `leaves` entries.
     Resumed { leaves: usize },

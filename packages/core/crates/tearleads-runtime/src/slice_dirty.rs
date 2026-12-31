@@ -4,50 +4,42 @@
 use tearleads_client::execution::HostEffect;
 use tearleads_viewmodels::slice::SliceId;
 
-/// The keys for documents whose access or folders changed, beside a canonical
-/// key. `documents` is not expanded there, and a contact shows its access too.
-pub(crate) const DOCUMENT_ACCESS_SLICES: [&str; 2] = ["documents", "contacts"];
+/// Canonical slice keys affected by container tree/access changes.
+pub(crate) const CONTAINER_SLICES: [&str; 4] =
+    ["explorer", "favorites", "org-manager", "system-monitor"];
 
-fn expand_legacy_key(raw_key: &str, out: &mut Vec<SliceId>) {
-    match raw_key {
-        "containers" => out.extend([
-            SliceId::Explorer,
-            SliceId::Favorites,
-            SliceId::OrgManager,
-            SliceId::SystemMonitor,
-        ]),
-        "documents" => out.extend([
-            SliceId::Explorer,
-            SliceId::DocumentSession,
-            SliceId::DocumentHistory,
-            SliceId::Calendar,
-            SliceId::Favorites,
-            SliceId::Contacts,
-            SliceId::SyncQueues,
-            SliceId::SystemMonitor,
-        ]),
-        "blobs" => out.extend([SliceId::DocumentSession, SliceId::SystemMonitor]),
-        _ => {}
-    }
-}
+/// Canonical slice keys affected by document content/projection changes.
+pub(crate) const DOCUMENT_SLICES: [&str; 8] = [
+    "explorer",
+    "document-session",
+    "document-history",
+    "calendar",
+    "favorites",
+    "contacts",
+    "sync-queues",
+    "system-monitor",
+];
 
-/// Extracts dirty [`SliceId`] values from [`HostEffect::InvalidateSlices`]
+/// Additional canonical slice keys affected by document content/projection changes
+/// beyond [`CONTAINER_SLICES`].
+pub(crate) const DOCUMENT_EXTRA_SLICES: [&str; 5] = [
+    "document-session",
+    "document-history",
+    "calendar",
+    "contacts",
+    "sync-queues",
+];
+
+/// Extracts dirty canonical [`SliceId`] values from [`HostEffect::InvalidateSlices`]
 /// items without allocating JSON.
 pub(crate) fn push_host_effect_slices(effects: &[HostEffect], out: &mut Vec<SliceId>) {
     for eff in effects {
         let HostEffect::InvalidateSlices { slice_keys } = eff else {
             continue;
         };
-        let mut has_canonical = false;
         for raw_key in slice_keys {
             if let Some(slice) = SliceId::parse_key(raw_key) {
-                has_canonical = true;
                 out.push(slice);
-            }
-        }
-        if !has_canonical {
-            for raw_key in slice_keys {
-                expand_legacy_key(raw_key, out);
             }
         }
     }

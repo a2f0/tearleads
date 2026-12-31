@@ -146,7 +146,7 @@ pub(crate) fn refusal_slices(
             SyncError::Keying(_)
             | SyncError::TransparencyProofRefused(_)
             | SyncError::TransparencySecurityViolation(_),
-        ) => vec!["containers"],
+        ) => crate::slice_dirty::CONTAINER_SLICES.to_vec(),
         (_, SyncError::OwnDevice(OwnDeviceFault::Removed { .. })) => vec!["runtime"],
         _ => Vec::new(),
     }

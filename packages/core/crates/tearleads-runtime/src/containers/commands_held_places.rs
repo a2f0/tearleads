@@ -77,7 +77,7 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
 ) -> Result<(Vec<HeldPlaceRow>, usize), (&'static str, String)> {
     let found = storage
         .exec(&SqlQuery {
-            sql: "SELECT t.app_kind,t.local_id,t.held_path,d.document_id,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo,(EXISTS(SELECT 1 FROM document_history_updates u WHERE u.app_kind=t.app_kind AND u.local_id=t.local_id AND u.update_id IS NOT NULL) OR EXISTS(SELECT 1 FROM document_pending_attachments a WHERE t.app_kind<>'container-metadata' AND a.local_id=t.local_id) OR EXISTS(SELECT 1 FROM local_intents i WHERE i.sync_status<>'synced' AND ((t.app_kind<>'container-metadata' AND i.lane='document.placement' AND (i.local_id=t.local_id OR (NULLIF(i.local_id,'') IS NULL AND d.document_id IS NOT NULL AND i.subject_id=d.document_id))) OR (t.app_kind='container-metadata' AND i.lane IN ('container.create','container.move') AND i.subject_id=t.local_id)))) hp FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND (?1 IS NULL OR t.local_id IN (SELECT value FROM json_each(?1))) AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
+            sql: "SELECT t.app_kind,t.local_id,t.held_path,(d.local_id IS NOT NULL AND d.document_id IS NULL) lo,(EXISTS(SELECT 1 FROM document_history_updates u WHERE u.app_kind=t.app_kind AND u.local_id=t.local_id AND u.update_id IS NOT NULL) OR EXISTS(SELECT 1 FROM document_pending_attachments a WHERE t.app_kind<>'container-metadata' AND a.local_id=t.local_id) OR EXISTS(SELECT 1 FROM local_intents i WHERE i.sync_status<>'synced' AND ((t.app_kind<>'container-metadata' AND i.lane='document.placement' AND i.local_id=t.local_id) OR (t.app_kind='container-metadata' AND i.lane IN ('container.create','container.move') AND i.subject_id=t.local_id)))) hp FROM document_typed_places t LEFT JOIN documents d ON d.app_kind=t.app_kind AND d.local_id=t.local_id WHERE t.held_path IS NOT NULL AND (?1 IS NULL OR t.local_id IN (SELECT value FROM json_each(?1))) AND t.container_id=(SELECT MIN(container_id) FROM document_typed_places WHERE app_kind=t.app_kind AND local_id=t.local_id AND held_path IS NOT NULL) ORDER BY t.app_kind,t.local_id".to_owned(),
             bindings: vec![opt_text(only)],
         })
         .map_err(crate::cmd_errors::repo_err)?;
@@ -95,7 +95,6 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
         ) else {
             continue;
         };
-        let doc_id = sql_str(row, "document_id");
         let is_local_only = sql_u64(row, "lo") != 0;
         let has_pending_in_db = sql_u64(row, "hp") != 0;
         let mut has_row = false;
@@ -125,15 +124,9 @@ pub(crate) fn name_held_places<H: EngineHostCallbacks>(
                 ) && intent.subject_id == local_id
             } else {
                 intent.lane == LocalIntentLane::DocumentPlacement
-                    && match intent.local_id.as_deref() {
-                        Some(lid) => lid == local_id,
-                        None => doc_id.as_deref() == Some(intent.subject_id.as_str()),
-                    }
+                    && intent.local_id.as_deref() == Some(local_id.as_str())
             };
             if intent_matches {
-                if app_kind != CONTAINER_METADATA_APP_KIND && intent.local_id.is_none() {
-                    intent.local_id = Some(local_id.clone());
-                }
                 has_row = true;
                 if matches!(
                     intent.sync_status,

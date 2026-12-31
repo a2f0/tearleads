@@ -191,20 +191,7 @@ where
         let matching = targets.iter().filter(|t| t.operation.is_wanted() == wanted);
         StringSet::from_iter(matching.map(|t| t.container_id.clone()))
     };
-    let (mut links, mut unlinks) = (folders(true), folders(false));
-    if links.is_empty() && unlinks.is_empty() {
-        links.insert(intent.target_container_id.clone());
-        if let Some(ref src) = intent.source_container_id
-            && src != &intent.target_container_id
-        {
-            unlinks.insert(src.clone());
-        }
-    }
-    // Earlier versions could store such an entry: the note is to leave the folder that
-    // it is to be in. Nothing is sent, so it also stays where others moved it since.
-    if links.is_empty() {
-        unlinks.remove(&intent.target_container_id);
-    }
+    let (links, mut unlinks) = (folders(true), folders(false));
     let chosen_roles = capture_destination_roles(ports.storage, &links)?;
     match leave_foreign_document_before_move(
         ports.exec,

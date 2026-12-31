@@ -374,7 +374,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       role: "follower",
     });
 
-    // Cross-tab writeBlob -> readBlob -> deleteBlob -> readBlob(null) + "blobs" slice invalidation.
+    // Cross-tab writeBlob -> readBlob -> deleteBlob -> readBlob(null) + canonical slice invalidations.
     const written = await tabB.execute({
       bytes: new Uint8Array([1, 2, 3]),
       method: "writeBlob",
@@ -399,7 +399,9 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       kind: "blobRead",
     });
     await waitUntil(
-      () => tabBInvalidations.flat().filter((s) => s === "blobs").length >= 2,
+      () =>
+        tabBInvalidations.flat().filter((s) => s === "document-session")
+          .length >= 2,
     );
 
     await tabA.close();

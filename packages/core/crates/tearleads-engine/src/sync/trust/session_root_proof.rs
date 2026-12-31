@@ -12,7 +12,6 @@
 
 use serde_json::Value;
 use tearleads_client::ports::StoragePort;
-use tearleads_client::repos::checkpoints::get_access_manifest_checkpoint;
 use tearleads_client::repos::containers::{
     PersonalRootProof, VerifiedSessionRoot, get_personal_root_proof,
     is_container_binding_superseded, upsert_personal_root_proof,
@@ -20,8 +19,7 @@ use tearleads_client::repos::containers::{
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, get_trusted_user_identity_pin,
 };
-use tearleads_client::repos::verified_manifests::list_object_manifest_bundles;
-use tearleads_core::canonical::{ArtifactSigner, StringMap, parse_artifact_signer};
+use tearleads_core::canonical::{ArtifactSigner, parse_artifact_signer};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
@@ -29,51 +27,10 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 use tearleads_core::pqc::ML_DSA87_PUBLIC_KEY_BYTES;
 
 use crate::sync::crawl::local_root_reconcile::is_personal_root;
-use crate::sync::proj::projections_wire::{
-    complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
-};
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 pub(crate) use crate::sync::trust::parse::root_proof_parse::CreateEventAndBodyWire;
 use crate::sync::trust::parse::root_proof_parse::extract_root_birth_from_projection;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
-
-const MAX_ROOT_HISTORY: i64 = 2_048;
-
-/// Loads this device's verified manifest bundles for `(organization_id, container_id)`
-/// alongside the pinned checkpoint head bundle, if present.
-pub(crate) fn load_verified_container_manifest_bundles<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    organization_id: &str,
-    container_id: &str,
-) -> Result<Option<(String, StringMap<Value>)>, SyncError> {
-    let Some(pinned) =
-        get_access_manifest_checkpoint(storage, "container", organization_id, container_id)?
-    else {
-        return Ok(None);
-    };
-    let rows = list_object_manifest_bundles(
-        storage,
-        organization_id,
-        "container",
-        container_id,
-        MAX_ROOT_HISTORY,
-    )?;
-    let mut bundles: StringMap<Value> = StringMap::new();
-    for row in rows {
-        if let Ok(served) = serde_json::from_str::<Value>(&row.bundle_json)
-            && compute_access_manifest_bundle_digest(&served)
-                .is_ok_and(|digest| digest == row.bundle_digest)
-            && let Ok(bundle) = complete_served_access_manifest_bundle(&served)
-            && bundle.get("manifestHash").and_then(Value::as_str)
-                == Some(row.manifest_hash.as_str())
-        {
-            let _ = bundles.insert(row.manifest_hash, bundle);
-        }
-    }
-    Ok(bundles
-        .contains_key(&pinned.manifest_hash)
-        .then_some((pinned.manifest_hash, bundles)))
-}
 
 /// Cryptographically verifies a [`PersonalRootProof`] against
 /// `root_signing_public_key`, returning the signed `signerUserId` on success.

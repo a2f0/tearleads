@@ -4,13 +4,12 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use serde_json::json;
-use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::container_roles::save_container_role_claim;
 use tearleads_client::repos::containers::{
     get_container, quarantine_containers_discovery, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    get_document, list_document_container_links, replace_document_container_links, upsert_document,
+    get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::intents::LocalIntentHold;
 use tearleads_client::repos::refuted_container_roles::{
@@ -193,25 +192,6 @@ fn coalesced_keep_intent_into_refuted_folder_is_withdrawn_and_revalidated() {
             .unwrap()
             .contains(&"looks-real".to_owned()),
         "Keep withdrawal must schedule document-lane revalidation"
-    );
-}
-
-#[test]
-fn legacy_targetless_pure_link_into_refuted_folder_removes_refuted_link() {
-    let mut db = open_db();
-    add_note(&mut db, Some("doc-note"), "notes");
-    relink_note(&mut db, &mut TestRng(17), Some("looks-real"), None);
-    let _ = db
-        .exec(&SqlQuery {
-            sql: r#"DELETE FROM "document_intent_link_targets""#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    read_head_of(&mut db, "looks-real", None);
-
-    assert_eq!(
-        list_document_container_links(&mut db, "doc-note").unwrap(),
-        ["notes"]
     );
 }
 

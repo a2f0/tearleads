@@ -321,6 +321,16 @@ fn a_link_without_write_access_is_parked_and_sends_nothing() {
         case.document = document.unwrap_or(case.document);
         let intent = placement();
         upsert_local_intent(&mut case.world.db, &intent).unwrap();
+        tearleads_client::repos::document_runtime::replace_intent_link_targets(
+            &mut case.world.db,
+            &intent.id,
+            &intent.id,
+            &[(
+                tearleads_client::repos::document_runtime::IntentLinkOperation::Link,
+                TARGET.to_owned(),
+            )],
+        )
+        .unwrap();
         assert!(!case.run(Some(&intent)).unwrap());
         // One of each: nothing was cached that could be out of date.
         assert_eq!((case.sent.len(), case.reads), (0, 2));

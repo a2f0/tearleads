@@ -140,6 +140,8 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
         let byte_length = u64::try_from(request.data.len()).unwrap_or(u64::MAX);
         write_blob_with_encryption(self.host, &enc, storage_key, &request.data)
             .map_err(EngineProtoError::from_cmd_err)?;
+        self.state
+            .bump_slices(&[SliceId::DocumentSession, SliceId::SystemMonitor]);
         Ok(WriteBlobResponse {
             storage_key: storage_key.to_owned(),
             byte_length,
@@ -171,6 +173,8 @@ impl<H: EngineHostCallbacks> EngineBlobServiceHandler for EngineDispatchCtx<'_, 
         )?;
         delete_blob_with_encryption(self.host, &enc, storage_key)
             .map_err(EngineProtoError::from_cmd_err)?;
+        self.state
+            .bump_slices(&[SliceId::DocumentSession, SliceId::SystemMonitor]);
         Ok(DeleteBlobResponse {
             storage_key: storage_key.to_owned(),
             deleted: true,

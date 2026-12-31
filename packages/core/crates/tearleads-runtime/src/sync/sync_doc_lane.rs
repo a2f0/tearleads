@@ -20,7 +20,6 @@ use tearleads_engine::sync::coordinator::{AdmittedLane, SyncLaneKind};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
-use crate::slice_dirty::DOCUMENT_ACCESS_SLICES;
 use crate::sync::sync_effects::{
     DocumentLaneAdmittedEntry, DocumentLanePageState, PendingHttpOp, StepHttpPort,
 };
@@ -255,9 +254,9 @@ impl WasmSyncRuntime {
         }
 
         if any_succeeded {
-            let mut slice_keys = vec!["explorer".to_owned()];
-            slice_keys.extend(DOCUMENT_ACCESS_SLICES.map(str::to_owned));
-            effects.push(HostEffect::InvalidateSlices { slice_keys });
+            effects.push(HostEffect::InvalidateSlices {
+                slice_keys: vec!["explorer".to_owned(), "contacts".to_owned()],
+            });
         }
         if !next_lanes.is_empty() {
             self.dispatch_next_document_lanes(host, now_ms, next_lanes, effects);

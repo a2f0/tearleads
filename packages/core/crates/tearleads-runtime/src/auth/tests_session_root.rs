@@ -5,7 +5,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, VerifiedSessionRoot, upsert_container, upsert_verified_session_root,
 };
@@ -14,9 +13,6 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_client::repos::incidents::{SecurityIncidentRecord, list_security_incidents};
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_engine::blobs::PureRustBulkCrypto;
-use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
-use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 use tearleads_engine::sync::session_root::accept_served_root;
 use tearleads_proto::engine::v1::{GetOrganizationRootRequest, GetOrganizationRootResponse};
 
@@ -26,10 +22,9 @@ use crate::documents::tests_child_projection_fixtures::{
     build_container_fixture, build_container_fixture_impl, projection_batch,
 };
 use crate::documents::tests_foreign_doc_create::install_credentials_with_extra_signer;
-use crate::host_bridge::{FixedClock, HostRng, HostStoragePort};
+use crate::host_bridge::{HostRng, HostStoragePort};
 use crate::remote::tests_mutations::ROOT_ID;
 use crate::sync::intents::sync_intent_eligible::{SelectedIntent, select_next_eligible_intent};
-use crate::sync::intents::sync_intent_reconcile::tests::{QueueHttp, json_http};
 use crate::sync::intents::sync_intent_roots::ReplayWorkItem::VerifyOrganizationRoot as Verify;
 use crate::sync::tests_live_sync::{ORG_ID, USER_ID, setup_authed_engine};
 use crate::sync::tests_live_sync_fixtures::{
@@ -346,115 +341,6 @@ fn a_row_by_another_signer_neither_counts_nor_blocks_the_users_root() {
     upsert_container(&mut storage, &remote_root_row(ROOT_ID, ORG_ID)).unwrap();
     let without_session = ask_root(&host, "", None).local_root_container_id;
     assert_eq!(without_session.as_deref(), Some(ROOT_ID));
-}
-
-/// An install of an earlier version: it opened the key of the root that
-/// `signer_id` made, as every sync does, but wrote no root row.
-fn engine_with_root_history(signer_id: &str) -> NativeCallbackHost {
-    sync_with_root_history(ORG_ID, ROOT_ID, signer_id).0
-}
-
-pub(crate) fn sync_with_root_history(
-    organization_id: &str,
-    root_id: &str,
-    signer_id: &str,
-) -> (NativeCallbackHost, WasmEngineState) {
-    let (host, mut state, actor) = setup_authed_engine(false);
-    let mut signer = LiveActor::new(92, ORG_ID, signer_id, "device-removed-since");
-    if signer_id == USER_ID {
-        // Another device of the same identity.
-        signer.target = actor.target.clone();
-    }
-    install_credentials_with_extra_signer(&host, &mut state, &actor, &signer);
-    if (organization_id, signer_id) != (ORG_ID, USER_ID) {
-        know_founder(&host, organization_id, signer_id);
-    }
-    pin_identity(&host, &actor, IdentityPinProvenance::SelfPin);
-    let root = build_container_fixture_impl(
-        &mut HostRng::new(&host),
-        organization_id,
-        root_id,
-        None,
-        None,
-        &signer,
-        Some(&actor),
-    );
-    let answer = json_http(200, &projection_batch(organization_id, &[&root]));
-    let (mut http, clock) = (QueueHttp([answer].into()), FixedClock(1_765_000_000_000));
-    let mut client = SyncHttpClient::new(ORIGIN, &mut http, &clock).unwrap();
-    client
-        .set_session(SessionContext {
-            user_id: USER_ID.to_owned(),
-            token: "token".to_owned(),
-            issued_at_ms: 1,
-            login_ws_ticket: None,
-        })
-        .unwrap();
-    let mut storage = HostStoragePort::new(&host);
-    let executor = state.sync.as_mut().unwrap().executor.as_mut().unwrap();
-    let _ = executor
-        .verify_and_unwrap_container(
-            &mut storage,
-            &mut client,
-            &PureRustBulkCrypto,
-            &mut HeldProjectionCitations::default(),
-            tearleads_engine::sync::ContainerUnwrapRequest::new(root_id, NOW),
-        )
-        .unwrap();
-    upsert_container(&mut storage, &remote_root_row(root_id, organization_id)).unwrap();
-    (host, state)
-}
-
-#[test]
-fn an_offline_start_finds_the_root_in_the_history_of_an_earlier_version() {
-    let host = engine_with_root_history(USER_ID);
-    assert_eq!(own_root(&host).as_deref(), Some(ROOT_ID));
-
-    // A damaged row proves nothing, so the server has to be asked again.
-    HostStoragePort::new(&host)
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "verified_access_manifest_bundles"
-                    SET bundle_json = replace(bundle_json, ?1, 'user-other')"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(USER_ID.to_owned())],
-        })
-        .unwrap();
-    assert_eq!(own_root(&host), None);
-}
-
-#[test]
-fn a_start_without_a_session_finds_the_users_own_root_again() {
-    let host = engine_with_root_history(USER_ID);
-    let answer = ask_root(&host, "", None);
-    assert_eq!(
-        answer.root_container_id, None,
-        "no organization was asked for"
-    );
-    assert_eq!(answer.local_root_container_id.as_deref(), Some(ROOT_ID));
-
-    let host = engine_with_root_history("user-stranger");
-    assert_eq!(ask_root(&host, "", None).local_root_container_id, None);
-}
-
-#[test]
-fn the_history_of_a_strangers_root_does_not_make_it_the_users() {
-    let host = engine_with_root_history("user-stranger");
-    assert_eq!(own_root(&host), None);
-    assert_eq!(
-        ask_root(&host, ORG_ID, None).root_container_id.as_deref(),
-        Some(ROOT_ID),
-        "the history is there, only its signer is wrong"
-    );
-    // Nor does a row that was changed to name the user.
-    HostStoragePort::new(&host)
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "verified_access_manifest_bundles"
-                    SET bundle_json = replace(bundle_json, 'user-stranger', ?1)"#
-                .to_owned(),
-            bindings: vec![SqlValue::Text(USER_ID.to_owned())],
-        })
-        .unwrap();
-    assert_eq!(own_root(&host), None);
 }
 
 #[test]

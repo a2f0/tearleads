@@ -21,8 +21,7 @@ pub use crate::sync::crawl::local_root_reconcile_fold::{
     reconcile_local_container, reconcile_local_container_in_tx,
 };
 pub(crate) use crate::sync::crawl::places::lineage_parse::{
-    ContainerLineageBundle, parse_container_lineage_bundle, parse_lineage_bundle_map,
-    parse_lineage_bundle_ref_map,
+    ContainerLineageBundle, parse_container_lineage_bundle, parse_lineage_bundle_ref_map,
 };
 pub use crate::sync::crawl::places::lineage_parse::{
     ParsedContainerProjectionLineage, parse_container_projection_lineage,
@@ -242,23 +241,6 @@ pub(in crate::sync) fn require_personal_root(
     Err(SyncError::Crypto(format!(
         "root {root_id} does not belong to a personal organization"
     )))
-}
-
-/// Who signed the epoch-1 `container.create` of the root that `head` belongs
-/// to, read from manifests that this install verified before.
-pub(in crate::sync) fn root_creator_in_history(
-    head: ContainerLineageBundle<'_>,
-    bundles: &StringMap<ContainerLineageBundle<'_>>,
-    root_id: &str,
-    organization_id: &str,
-) -> Result<String, SyncError> {
-    validate_root_bundle_state(
-        head,
-        root_id,
-        organization_id,
-        "stored manifest is not the organization's root",
-    )?;
-    trace_create_manifest_signer(head, bundles, root_id)
 }
 
 /// Validates that an already-verified `ContainerWriterProjection` describes a

@@ -82,12 +82,6 @@ async function executeDirectCommand(
     )) {
       collected.add(slice);
     }
-    if (
-      collected.size === 0 &&
-      (command.method === "writeBlob" || command.method === "deleteBlob")
-    ) {
-      collected.add("blobs");
-    }
   }
   if (!isClosed() && collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));

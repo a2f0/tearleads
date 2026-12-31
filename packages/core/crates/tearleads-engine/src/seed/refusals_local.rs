@@ -1,6 +1,7 @@
 //! Local SQLite sync-refusal and recovery fixture seeder (`seedSyncRefusalsLocal.ts` parity).
 
 use tearleads_client::ports::{ClockPort, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::repos::document_runtime::{IntentLinkOperation, replace_intent_link_targets};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
 };
@@ -217,23 +218,25 @@ fn seed_refused_document_moves<S: StoragePort + ?Sized>(
             key,
             ts,
         )?;
+        let intent_id = derive_seed_uuid(
+            key,
+            SYNC_REFUSALS_NAMESPACE,
+            &format!("intent/{}", spec.key),
+        )?;
+        let target_container_id = derive_seed_uuid(
+            key,
+            SYNC_REFUSALS_NAMESPACE,
+            &format!("move-target/{}", spec.key),
+        )?;
         upsert_local_intent(
             storage,
             &LocalIntentRecord {
-                id: derive_seed_uuid(
-                    key,
-                    SYNC_REFUSALS_NAMESPACE,
-                    &format!("intent/{}", spec.key),
-                )?,
+                id: intent_id.clone(),
                 lane: LocalIntentLane::DocumentPlacement,
                 intent_type: "document.move".to_owned(),
                 subject_id: remote_doc_id,
                 local_id: Some(local_id.clone()),
-                target_container_id: derive_seed_uuid(
-                    key,
-                    SYNC_REFUSALS_NAMESPACE,
-                    &format!("move-target/{}", spec.key),
-                )?,
+                target_container_id: target_container_id.clone(),
                 source_container_id: Some(input.target_folder_id.to_owned()),
                 replace_linked_containers: true,
                 remote_container_id: None,
@@ -247,6 +250,18 @@ fn seed_refused_document_moves<S: StoragePort + ?Sized>(
                 created_at: ts.to_owned(),
                 updated_at: ts.to_owned(),
             },
+        )?;
+        replace_intent_link_targets(
+            storage,
+            &intent_id,
+            &intent_id,
+            &[
+                (IntentLinkOperation::Link, target_container_id),
+                (
+                    IntentLinkOperation::Unlink,
+                    input.target_folder_id.to_owned(),
+                ),
+            ],
         )?;
         let _ = move_ids.insert(spec.failure_code.to_owned(), local_id);
     }

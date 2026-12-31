@@ -4,7 +4,7 @@ use serde_json::json;
 use tearleads_core::canonical::StringMap;
 
 use super::lineage_parse::{
-    parse_container_lineage_bundle, parse_container_projection_lineage, parse_lineage_bundle_map,
+    parse_container_lineage_bundle, parse_container_projection_lineage,
     parse_lineage_bundle_ref_map,
 };
 
@@ -39,14 +39,8 @@ fn parses_projection_lineage_and_bundle_maps() {
     assert!(lineage.bundles_by_hash.contains_key("mh-1"));
     assert!(lineage.bundles_by_hash.contains_key("mh-0"));
 
-    let mut raw_map = StringMap::new();
-    let _ = raw_map.insert("mh-1".to_owned(), ctr_proj["path"][0].clone());
-    let parsed_map = parse_lineage_bundle_map(&raw_map);
     let direct = parse_container_lineage_bundle(&ctr_proj["path"][0]);
-    assert_eq!(
-        direct.manifest_hash,
-        parsed_map.get("mh-1").and_then(|b| b.manifest_hash)
-    );
+    assert_eq!(direct.manifest_hash, Some("mh-1"));
 
     let mut ref_map = StringMap::new();
     let _ = ref_map.insert("mh-1".to_owned(), &ctr_proj["path"][0]);

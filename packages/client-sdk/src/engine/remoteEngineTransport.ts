@@ -108,7 +108,6 @@ async function drainQueueWithTimeout(
 
 async function collectRemoteInvalidations(
   engine: AsyncEngineHost,
-  method: EngineClientCommand["method"],
   before: ReadonlyMap<EngineSliceId, number> | null,
   collected: Set<string>,
 ): Promise<void> {
@@ -118,12 +117,6 @@ async function collectRemoteInvalidations(
     await engine.listSliceRevisions(),
   )) {
     collected.add(slice);
-  }
-  if (
-    collected.size === 0 &&
-    (method === "writeBlob" || method === "deleteBlob")
-  ) {
-    collected.add("blobs");
   }
 }
 
@@ -156,7 +149,7 @@ async function executeRemoteCommand(
   if (isClosed()) {
     return result;
   }
-  await collectRemoteInvalidations(engine, command.method, before, collected);
+  await collectRemoteInvalidations(engine, before, collected);
   if (!isClosed() && collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));
   }
