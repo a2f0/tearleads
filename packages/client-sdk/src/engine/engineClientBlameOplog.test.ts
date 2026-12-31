@@ -3,7 +3,7 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngineProtocol";
+import { isCoLocatedRustEngineRequest } from "../sqlite/engine-worker/protocol/coLocatedRustEngineProtocol";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import { createEngineClient } from "./engineClient";
 import { ENGINE_READ_ONLY_METHODS } from "./engineReadOnlyMethods";

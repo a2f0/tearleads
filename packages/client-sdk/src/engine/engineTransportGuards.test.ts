@@ -4,12 +4,12 @@ import type {
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
-import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
-import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
-import { dispatchEngineRequest } from "../sqlite/engine-worker/coLocatedRustEngine.testUtils";
-import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
 import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncDispatch";
+import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncSyncDispatch";
+import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/dispatch/coLocatedRustEngineMutationDispatch";
 import { registerCoLocatedRustEngineWorker } from "../sqlite/engine-worker/engineWorkerEntrypoint";
+import { dispatchEngineRequest } from "../sqlite/engine-worker/tests/coLocatedRustEngine.testUtils";
 import { createDirectEngineTransport } from "./directEngineTransport";
 import type { DirectEngineHost } from "./engineClientTypes";
 import {

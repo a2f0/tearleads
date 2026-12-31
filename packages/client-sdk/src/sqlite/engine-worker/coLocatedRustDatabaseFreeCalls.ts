@@ -1,6 +1,6 @@
 import { createEngineWasmWorkerHost } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustWorkerResultPayload } from "./coLocatedRustWorkerProtocol";
-import type { CreateCoLocatedRustEngineWorkerHostOptions } from "./coLocatedRustWorkerTypes";
+import type { CreateCoLocatedRustEngineWorkerHostOptions } from "./protocol/coLocatedRustWorkerTypes";
 
 function refuseStorage(): never {
   throw new Error("This engine call runs without a database or stored files.");

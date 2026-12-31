@@ -4,7 +4,6 @@ import {
   hasRustLeaderChanged,
 } from "./coLocatedRustCoordinatorTypes";
 import type { OtherEngineLeader } from "./coLocatedRustCrossTabMessages";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
 import { coordinatorFailed, EngineLostError } from "./engineLostError";
 import type {
@@ -12,6 +11,7 @@ import type {
   EngineWorkerLeaderEvent,
   EngineWorkerLeaderState,
 } from "./engineWorkerLeaderMachine";
+import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
 
 interface QueuedCommand {
   readonly command: CoLocatedRustEngineCommand;

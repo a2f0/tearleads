@@ -3,15 +3,15 @@ import {
   type EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import { base64ToBytes } from "@tearleads/encoding";
-import type { NativeSyncDispatchHooks } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
 import type { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
-import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/coLocatedRustSyncHttp";
 import {
   CoLocatedRustSyncEffectRunner,
   type CoLocatedRustSyncEngine,
   type CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import type { NativeSyncDispatchHooks } from "../sqlite/engine-worker/dispatch/coLocatedRustDispatchSync";
 import { isNativeLockPoisonedError } from "../sqlite/engine-worker/loro-lifetime/loroHostLifetime";
+import type { EngineHttpMetricEvent } from "../sqlite/engine-worker/sync/coLocatedRustSyncHttp";
 import type {
   EngineClientCommand,
   EngineClientCommandResult,

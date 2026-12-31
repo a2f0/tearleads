@@ -1,5 +1,4 @@
 import type { CoLocatedRustBroadcastChannel } from "./coLocatedRustCrossTabMessages";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
@@ -11,6 +10,7 @@ import type {
   CoLocatedEngineOpenOptions,
   CoLocatedLockManager,
 } from "./protocol";
+import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
 
 export const DEFAULT_RUST_COMMAND_TIMEOUT_MS = 15_000;
 export const DEFAULT_RUST_OPEN_TIMEOUT_MS = 45_000;

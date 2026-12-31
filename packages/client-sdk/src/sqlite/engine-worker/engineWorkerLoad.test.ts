@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { rpcOk } from "../../engine/engineProtoWire.testUtils";
-import { TestLockManager, waitUntil } from "./coLocatedEngine.testUtils";
 import type { CoLocatedRustEngineCoordinator } from "./coLocatedRustCoordinatorTypes";
 import { createCoLocatedRustEngineCoordinator } from "./coLocatedRustEngineCoordinator";
 import type { CoLocatedRustDedicatedWorker } from "./coLocatedRustWorkerClient";
 import { registerCoLocatedRustEngineWorker } from "./engineWorkerEntrypoint";
+import { TestLockManager, waitUntil } from "./tests/coLocatedEngine.testUtils";
 
 const LOAD_LIMIT_MS = 40;
 const OPENED = {

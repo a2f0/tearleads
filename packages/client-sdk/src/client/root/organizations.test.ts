@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createRoot, type Root, type RootRuntime } from "./index";
+import { createRoot, type Root, type RootRuntime } from ".";
 
 function createRuntime() {
   let isRoot = true;

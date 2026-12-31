@@ -6,11 +6,11 @@ import {
   isRustCrossTabMessage,
   type OtherEngineLeader,
 } from "./coLocatedRustCrossTabMessages";
-import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
 import { EngineLobby } from "./engineLobby";
 import { EngineLostError, isEngineLostError } from "./engineLostError";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
+import type { CoLocatedRustEngineResultPayload } from "./protocol/coLocatedRustEngineProtocol";
 import {
   bulkRustCommandTimeoutMs,
   isBulkRustCommand,

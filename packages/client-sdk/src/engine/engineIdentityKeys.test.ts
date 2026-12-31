@@ -12,7 +12,7 @@ import {
   compileEngineWasm,
   createSharedDatabaseBackend,
   InProcessRustEngineWorker,
-} from "../sqlite/engine-worker/inProcessRustEngineWorker.testUtils";
+} from "../sqlite/engine-worker/tests/inProcessRustEngineWorker.testUtils";
 import {
   createBrowserEngineIdentityKeys,
   createNativeEngineIdentityKeys,

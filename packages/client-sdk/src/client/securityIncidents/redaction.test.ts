@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { Database } from "../runtime/database";
-import { createSecurityIncidentService } from "./index";
+import { createSecurityIncidentService } from ".";
 
 test("security incident identifiers are bounded before persistence", async () => {
   const { close, execSql } = await createTestExecSql(

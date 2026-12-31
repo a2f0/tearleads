@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bytesToBase64 } from "@tearleads/encoding";
+import { createRemoteEngineTransport, type NativeSyncPushEvent } from ".";
 import { pbVarintField, rpcOk } from "./engineProtoWire.testUtils";
-import { createRemoteEngineTransport, type NativeSyncPushEvent } from "./index";
 
 describe("createRemoteEngineTransport nativeSyncTransport mode", () => {
   test("rejects configuring both syncNetwork and nativeSyncTransport", () => {

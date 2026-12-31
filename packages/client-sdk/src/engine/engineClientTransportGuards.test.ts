@@ -8,21 +8,21 @@ import {
   isNativeLibraryAvailable,
   openNativeMemoryEngine,
 } from "@tearleads/core/native";
-import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustAsyncDispatch";
-import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/coLocatedRustAsyncSyncDispatch";
-import { createRunnerDispatchSync } from "../sqlite/engine-worker/coLocatedRustDispatchSync";
+import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { dispatchAsyncRustEngineCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncDispatch";
+import { dispatchAsyncSyncCommand } from "../sqlite/engine-worker/dispatch/coLocatedRustAsyncSyncDispatch";
+import { createRunnerDispatchSync } from "../sqlite/engine-worker/dispatch/coLocatedRustDispatchSync";
 import {
   MAX_SYNC_HTTP_BLOB_BODY_BYTES,
   MAX_SYNC_HTTP_BODY_BYTES,
   maxSyncHttpBodyBytesForRequest,
-} from "../sqlite/engine-worker/coLocatedRustSyncHttp";
-import { CoLocatedRustSyncEffectRunner } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
-import type { DirectEngineHost } from "./engineClientTypes";
+} from "../sqlite/engine-worker/sync/coLocatedRustSyncHttp";
 import {
   createDirectEngineTransport,
   createEngineClient,
   createRemoteEngineTransport,
-} from "./index";
+} from ".";
+import type { DirectEngineHost } from "./engineClientTypes";
 
 function activeSyncStatus(): EngineWasmSyncStatus {
   return {

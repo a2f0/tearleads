@@ -1,6 +1,6 @@
 import { createBrowserRustEngineCoordinator } from "../sqlite/engine-worker/browserRustEngineCoordinator";
 import type { CoLocatedRustEngineCoordinator } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
-import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/coLocatedRustEngineMutationDispatch";
+import { assertLocalSeedingAllowed } from "../sqlite/engine-worker/dispatch/coLocatedRustEngineMutationDispatch";
 import type { EngineWaitReason } from "../sqlite/engine-worker/engineWaitNotice";
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
 import { createEngineClient } from "./engineClient";

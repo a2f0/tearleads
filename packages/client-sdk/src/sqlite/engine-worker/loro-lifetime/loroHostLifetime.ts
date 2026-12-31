@@ -9,7 +9,7 @@
  */
 
 import type { EngineWasmSyncLoroLifetimeConfig } from "@tearleads/core/engine-wasm";
-import type { CoLocatedRustEngineCommand } from "../coLocatedRustCommandTypes";
+import type { CoLocatedRustEngineCommand } from "../protocol/coLocatedRustCommandTypes";
 import {
   type LoroHostLifetimeEffect,
   type LoroHostLifetimeEvent,

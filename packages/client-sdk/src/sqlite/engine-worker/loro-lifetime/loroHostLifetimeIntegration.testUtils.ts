@@ -9,11 +9,6 @@ import type {
   CoLocatedRustBroadcastChannel,
   CoLocatedRustCrossTabMessage,
 } from "../coLocatedRustCrossTabMessages";
-import {
-  buildScriptedTrappingEngineWasm,
-  createFakeDb,
-  postedCopy,
-} from "../coLocatedRustEngine.testUtils";
 import type { CoLocatedRustDedicatedWorker } from "../coLocatedRustEngineCoordinator";
 import {
   createCoLocatedRustEngineWorkerHost,
@@ -27,6 +22,11 @@ import type {
   CoLocatedDatabaseBackend,
   CoLocatedLockManager,
 } from "../protocol";
+import {
+  buildScriptedTrappingEngineWasm,
+  createFakeDb,
+  postedCopy,
+} from "../tests/coLocatedRustEngine.testUtils";
 import type {
   LoroHostMarkerStorage,
   LoroHostVisibilityPage,
