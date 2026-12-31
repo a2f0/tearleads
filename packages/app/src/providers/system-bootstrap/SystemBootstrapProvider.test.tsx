@@ -15,7 +15,7 @@ import {
   type EngineClient,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render } from "@testing-library/react";
-import { createFakeEngineClient } from "../../../test/helpers/fakeEngineClient";
+import { createFakeEngineClient } from "../../../test/helpers/engine/fakeEngineClient";
 import * as ContactsStoreForContainer from "../../stores/contacts/useContactsStoreForContainer";
 import * as DeviceFirstProvider from "../../stores/device-first/DeviceFirstProvider";
 import * as UseEngineDeviceEnrollment from "../engine/useEngineDeviceEnrollment";
