@@ -14,13 +14,13 @@ import {
   createDocument,
   registeredRoot,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
-import { loadVerifiedPrincipalPolicy } from "../../../../test/helpers/principalPolicy";
-import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRootKek";
-import { registeredUser } from "../../../../test/helpers/registerUser";
+import { loadVerifiedPrincipalPolicy } from "../../../../test/helpers/principals/principalPolicy";
 import {
   grantRootThroughRotatedReadGroup,
   rotateRootGroupMembership,
-} from "../../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../../test/helpers/principals/rotatedReadGroupGrant";
+import { recoverRegisteredRootKek } from "../../../../test/helpers/registeredRootKek";
+import { registeredUser } from "../../../../test/helpers/registerUser";
 
 test.skipIf(getDefaultApiDatabaseKind() !== "postgres")(
   "a group membership rotation queued ahead of its writer rejects the stale write",

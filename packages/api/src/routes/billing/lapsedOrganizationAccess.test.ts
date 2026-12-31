@@ -22,14 +22,14 @@ import {
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
-import { signWithDocumentEnvelope } from "../../../test/helpers/documentEnvelopeFixture";
+import { signWithDocumentEnvelope } from "../../../test/helpers/documents/documentEnvelopeFixture";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
   createDocument,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,

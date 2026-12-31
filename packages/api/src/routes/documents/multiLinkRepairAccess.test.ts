@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
 import {
   rekeyPureApiContainer,
   sharePureApiContainer,
-} from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/containers/pureApiContainerOps";
 import {
   createPureApiDocument,
   linkPureApiDocument,
   syncPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+} from "../../../test/helpers/documents/pureApiDocumentOps";
 
 for (const accessLevel of ["write", "read"] as const) {
   test(`a ${accessLevel} member handles repair of a read-only linked target`, async () => {

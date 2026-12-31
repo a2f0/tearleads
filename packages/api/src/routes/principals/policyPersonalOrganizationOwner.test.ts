@@ -13,15 +13,15 @@ import { authenticate } from "../../../test/helpers/authenticate";
 import {
   addUserToAdminGroup,
   getCurrentOrganizationAdminAuthority,
-} from "../../../test/helpers/organizationAdmin";
-import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
+} from "../../../test/helpers/organizations/organizationAdmin";
+import { removeMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import {
   createSignedPrincipalState,
   getDefaultOrganizationId,
   runGetCurrentPrincipalPolicyWorkflow,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/principals/principalPolicy";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 

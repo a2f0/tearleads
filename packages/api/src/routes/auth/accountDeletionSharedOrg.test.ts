@@ -25,7 +25,7 @@ import {
   seedPendingStripeCheckoutAttempt,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { reconcileOrganizationBillingSeats } from "../../workflows/billing/organizationSeats";

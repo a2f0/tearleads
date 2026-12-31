@@ -1,25 +1,25 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
 import { QueryDocumentWriterProjectionsWireResponseSchema } from "@tearleads/validators/response";
-import { grantContainerThroughReadGroup } from "../../../test/helpers/containerGroupGrant";
+import { grantContainerThroughReadGroup } from "../../../test/helpers/containers/containerGroupGrant";
+import {
+  createPureApiDocument,
+  fetchDocumentProjection,
+  linkPureApiDocument,
+  syncPureApiDocument,
+} from "../../../test/helpers/documents/pureApiDocumentOps";
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getPolicy,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
-import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/projectionPolicyEvidenceAssertions";
-import {
-  createPureApiDocument,
-  fetchDocumentProjection,
-  linkPureApiDocument,
-  syncPureApiDocument,
-} from "../../../test/helpers/pureApiDocumentOps";
+import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/principals/projectionPolicyEvidenceAssertions";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   decodeServedContainerProjectionItem,

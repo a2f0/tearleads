@@ -8,11 +8,11 @@ import {
   registerLocalPersonalOrg,
   seedPurgedPersonalOrgReplacement,
   seedStripeBillingAndSeats,
-} from "../../../../test/helpers/billingWorkflowFixtures";
+} from "../../../../test/helpers/billing/billingWorkflowFixtures";
 import {
   revenuecatPurchaseEvent,
   THIRTY_DAYS_MS,
-} from "../../../../test/helpers/revenuecatWebhook";
+} from "../../../../test/helpers/billing/revenuecatWebhook";
 import { workersFetch } from "../../../../test/helpers/workersFetch";
 import { fetchRevenueCatManagementUrl } from "../../../billing/revenueCatApi";
 import {

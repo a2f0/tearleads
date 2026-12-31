@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { InitiateMultipartBlobStageResponseSchema } from "@tearleads/validators/response";
 import { authenticate } from "../../test/helpers/authenticate";
-import { buildBind } from "../../test/helpers/blobAttachmentKit";
-import { createBlobEnvelopeFixture } from "../../test/helpers/blobEnvelope";
+import { buildBind } from "../../test/helpers/blobs/blobAttachmentKit";
+import { createBlobEnvelopeFixture } from "../../test/helpers/blobs/blobEnvelope";
 import { type FakeS3, startFakeS3 } from "../../test/helpers/fakeS3";
 import {
   bootstrapRoot,
@@ -21,7 +21,7 @@ import {
   START_TIMEOUT_MS,
   startLocalWorker,
 } from "../../test/helpers/localWorker";
-import { getDefaultOrganizationId } from "../../test/helpers/organizationMembership";
+import { getDefaultOrganizationId } from "../../test/helpers/organizations/organizationMembership";
 import { registerUser } from "../../test/helpers/registerUser";
 import { sha256Hex } from "../utils/sha256";
 

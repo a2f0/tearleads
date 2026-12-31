@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { blobAuditObjects } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { readBlobObjectText } from "../../../test/helpers/blobObjectStore";
+import { readBlobObjectText } from "../../../test/helpers/blobs/blobObjectStore";
 import {
   cleanupBlobMaintenanceRows,
   createFailingDeleteRuntime,

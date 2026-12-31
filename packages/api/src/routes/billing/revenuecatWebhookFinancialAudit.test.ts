@@ -3,13 +3,13 @@ import { db } from "@tearleads/api-shared/postgres";
 import { revenuecatWebhookEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import {
   postRevenueCatWebhook,
   REVENUECAT_WEBHOOK_SECRET,
   revenuecatWebhookBody,
-} from "../../../test/helpers/revenuecatWebhook";
+} from "../../../test/helpers/billing/revenuecatWebhook";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 
 const AUTH_ENV_KEY = "REVENUECAT_WEBHOOK_AUTH_HEADER";
 

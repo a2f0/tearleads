@@ -4,9 +4,9 @@ import { rootAuditEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { RootOpsHealthReportResponseSchema } from "@tearleads/validators/response";
 import { and, eq } from "drizzle-orm";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 

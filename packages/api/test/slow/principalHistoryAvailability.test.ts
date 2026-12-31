@@ -1,5 +1,5 @@
 import { test } from "bun:test";
-import { assertPrincipalHistoryAvailability } from "../helpers/principalHistoryAvailability";
+import { assertPrincipalHistoryAvailability } from "../helpers/principals/principalHistoryAvailability";
 
 const diagnosticHistoryLengthKey = "PRINCIPAL_HISTORY_THROUGH_VERSION";
 const throughVersion = Number(

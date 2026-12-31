@@ -11,7 +11,7 @@ import {
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
+import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principals/principalSnapshotVerificationCache";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import { createApiErrorHandler } from "../../diagnostics/errorHandler";
 import { createRouteApp } from "../../routeApp";

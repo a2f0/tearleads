@@ -15,17 +15,17 @@ import {
   getCarriedRekeyStageRequest,
   rekeyContainerWithStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../../test/helpers/carriedRekeyStages";
-import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
+} from "../../../../test/helpers/containers/carriedRekeyStages";
+import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import {
   createOwnedTree,
   isPathCurrent,
-} from "../../../../test/helpers/ownedContainerTree";
+} from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   buildBareRekeyMutation,
   deriveRotatedContainerState,
   fetchContainerProjection,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import { getCurrentContainerKeyEpoch } from "../../../access/read/containerKekStore";
 import { routeApp } from "../../../routeApp";
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { accessManifests } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { createOwnedTree } from "../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../test/helpers/containers/ownedContainerTree";
 import { clearProcessVerificationMarkers } from "../workflows/containers/writerProjection/verificationMarkers";
 import { authorizeContainerAccessWithWorkflow } from "./containerInterestAccess";
 

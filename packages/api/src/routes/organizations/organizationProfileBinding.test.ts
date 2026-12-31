@@ -9,18 +9,18 @@ import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { currentDocumentLinkRows } from "../../../test/helpers/currentDocumentLinks";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import { currentDocumentLinkRows } from "../../../test/helpers/documents/currentDocumentLinks";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
+import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizationMetadataContainer";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import { loadOrganizationMetadataContainerId } from "../../../test/helpers/organizations/organizationMetadataContainer";
+import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 

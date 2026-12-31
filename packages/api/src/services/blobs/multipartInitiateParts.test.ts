@@ -2,7 +2,7 @@ import { afterEach, expect, mock, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { blobStages } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { sha256Hex } from "../../utils/sha256";
 import type { ApiServiceRuntime } from "../runtime";

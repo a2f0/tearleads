@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   STRIPE_PAYLOAD_ENV as ENV,
   recordingStripeFetch as fakeFetch,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import {
   cancelSubscriptionAtPeriodEnd,
   findLiveOrgSubscription,

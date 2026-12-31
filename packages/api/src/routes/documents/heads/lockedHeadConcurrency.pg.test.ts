@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
-import { documentHeadGuardFixture } from "../../../../test/helpers/documentHeadGuardFixture";
+import { documentHeadGuardFixture } from "../../../../test/helpers/documents/documentHeadGuardFixture";
 import {
   holdPostgresLock,
   waitForPostgresLockWait,

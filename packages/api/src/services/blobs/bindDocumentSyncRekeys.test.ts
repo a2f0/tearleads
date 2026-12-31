@@ -1,13 +1,16 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import invariant from "invariant";
-import { documentWithRoot } from "../../../test/helpers/attachmentDocumentVersionKit";
-import { buildBind, stageBlob } from "../../../test/helpers/blobAttachmentKit";
+import { documentWithRoot } from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   bindAttachmentForSession,
   loadDocumentBindingsAndUpdates,
 } from "../../../test/helpers/blobs/bindTestFixtures";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import {
+  buildBind,
+  stageBlob,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createDocumentRequest } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildSignedDocumentContentKeyBundleArtifacts } from "../../../test/helpers/signedDocumentContentKeyBundleFixture";

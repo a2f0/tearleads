@@ -8,8 +8,8 @@ import {
 import { CONTENT_RECORD_ENCRYPTION_SUITE } from "@tearleads/crypto";
 import { MAX_BLOB_ENCRYPTED_BYTES } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
-import { declaredFirstPart } from "../../../test/helpers/blobStageParts";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
+import { declaredFirstPart } from "../../../test/helpers/blobs/blobStageParts";
 import { blobStageStorageKey } from "../../../test/helpers/blobs/maintenanceFixtures";
 import {
   createMultipartRouteApp,

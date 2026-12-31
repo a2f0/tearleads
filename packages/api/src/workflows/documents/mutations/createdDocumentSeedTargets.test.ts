@@ -8,8 +8,8 @@ import {
   createVerifiedDocumentLinkSetManifest,
   insertContainerKeyEpoch,
 } from "../../../../test/helpers/documentContentKeyStoreFixtures";
-import { documentHeadGuardFixture } from "../../../../test/helpers/documentHeadGuardFixture";
-import { staleLink } from "../../../../test/helpers/documentKekTargetFixtures";
+import { documentHeadGuardFixture } from "../../../../test/helpers/documents/documentHeadGuardFixture";
+import { staleLink } from "../../../../test/helpers/documents/documentKekTargetFixtures";
 import { lockAccessManifestHeadRows } from "../../../access/read/accessManifestStore";
 import {
   assertDocumentKekTargetsCurrent,

@@ -7,19 +7,19 @@ import { eq, sql } from "drizzle-orm";
 import {
   type DocumentVersionFixture,
   documentWithRoot,
-} from "../../../test/helpers/attachmentDocumentVersionKit";
-import {
-  bindForTest,
-  buildBind,
-  stageBlob,
-} from "../../../test/helpers/blobAttachmentKit";
+} from "../../../test/helpers/blobs/attachmentDocumentVersionKit";
 import {
   createStagedBindWithSync,
   loadDocumentBindingsAndUpdates,
 } from "../../../test/helpers/blobs/bindTestFixtures";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import {
+  bindForTest,
+  buildBind,
+  stageBlob,
+} from "../../../test/helpers/blobs/blobAttachmentKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { contentKeyEnvelopeFixture } from "../../../test/helpers/contentKeyEnvelope";
-import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
+import { buildDocumentLinkRequest } from "../../../test/helpers/documents/documentLinkMutation";
 import { createSignedDocumentSyncRequest } from "../../../test/helpers/documentUpdateRequests";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import { kekStateFromContainerResponse } from "../../../test/helpers/keyingWriterProjectionKit";

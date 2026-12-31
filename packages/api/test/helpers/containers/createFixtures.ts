@@ -9,21 +9,21 @@ import {
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import {
-  buildCreateRequest,
-  withMetadataDocumentForCreate,
-} from "../containerCreateRequests";
-import { asVerifiedContainerManifest } from "../containerEventWire";
-import { postJson } from "../containerMutationRoutes";
-import {
   bootstrapRoot,
   type StoredRootFixture,
 } from "../keyingWriterProjectionKit";
-import { principalPolicyRefs } from "../principalPolicyRefs";
+import { principalPolicyRefs } from "../principals/principalPolicyRefs";
 import { registeredUser } from "../registerUser";
+import {
+  buildCreateRequest,
+  withMetadataDocumentForCreate,
+} from "./containerCreateRequests";
+import { asVerifiedContainerManifest } from "./containerEventWire";
+import { postJson } from "./containerMutationRoutes";
 import {
   type StoredContainerMutation,
   withStoredContainerMutation,
-} from "../storedContainerMutation";
+} from "./storedContainerMutation";
 
 export interface OwnerRootFixture {
   readonly organizationId: string;

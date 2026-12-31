@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { deleteContainerAs } from "../../../test/helpers/containerDelete";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { deleteContainerAs } from "../../../test/helpers/containers/containerDelete";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { removeMemberGroupUser } from "../../../test/helpers/organizationMember";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizationMembership";
+import { removeMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { routeApp } from "../../routeApp";
 

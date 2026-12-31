@@ -6,9 +6,9 @@ import { createTestUser } from "@tearleads/test-utils";
 import { isRootIdentityDetailResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
+import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
-import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { routeApp } from "../../routeApp";
 
 const root = createTestUser();

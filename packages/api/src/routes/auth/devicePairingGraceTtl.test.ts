@@ -6,8 +6,8 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import { devicePairingWireHeaderNames } from "@tearleads/validators/operation";
+import { commitDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
-import { commitDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { get, set } from "../../adapters/keyValueStore";
 import { routeApp } from "../../routeApp";
 

@@ -17,7 +17,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
-import { uploadBlobObject } from "../../../test/helpers/blobObjectStore";
+import { uploadBlobObject } from "../../../test/helpers/blobs/blobObjectStore";
 import {
   deleteTestBlob,
   insertDereferencedBlob,

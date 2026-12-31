@@ -13,18 +13,18 @@ import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { commitUserDeviceState } from "../../../test/helpers/api";
 import {
+  authorDeviceChange,
+  commitDeviceChange,
+} from "../../../test/helpers/auth/userDeviceChain";
+import {
   addMemberGroupUser,
   removeMemberGroupUser,
-} from "../../../test/helpers/organizationMember";
+} from "../../../test/helpers/organizations/organizationMember";
 import {
   loadOrganizationReadModelDelta as loadDelta,
   loadOrganizationReadModelSnapshot,
-} from "../../../test/helpers/organizationReadModel";
+} from "../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import {
-  authorDeviceChange,
-  commitDeviceChange,
-} from "../../../test/helpers/userDeviceChain";
 import { createRouteApp } from "../../routeApp";
 import { resolveUserKeyEpochHintAudience } from "../../workflows/organizations/memberKeyEpochChange";
 

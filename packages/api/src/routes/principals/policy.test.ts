@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
-import {
-  putGroupPolicy,
-  readCommittedGroupPolicy,
-} from "../../../test/helpers/principalPolicy";
 import { createProjectionWithAdminSigner } from "../../../test/helpers/principalState";
 import {
   getGroupPolicyBundle,
   seedGroupPolicy,
   signGroupPolicyForActor,
 } from "../../../test/helpers/principals/policyFixtures";
+import {
+  putGroupPolicy,
+  readCommittedGroupPolicy,
+} from "../../../test/helpers/principals/principalPolicy";
 import { registeredUser } from "../../../test/helpers/registerUser";
 
 test("PUT /principals/:principalType/:principalId/policy atomically stores and returns the current bundle", async () => {

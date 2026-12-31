@@ -3,11 +3,11 @@ import { db } from "@tearleads/api-shared/postgres";
 import { computePrincipalStateHash } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
-import { buildRootGrantRequest } from "../../../test/helpers/containerGrantMutation";
+import { buildRootGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import {
   containerManifestRef,
   containerManifestRefs,
-} from "../../../test/helpers/containerManifestRefs";
+} from "../../../test/helpers/containers/containerManifestRefs";
 import {
   accessManifestFromContainerResponse,
   asVerifiedContainerManifest,
@@ -18,18 +18,18 @@ import {
   loadPrincipalPoliciesForContainerPath,
   userRecipientKeysFromKekTargets,
 } from "../../../test/helpers/keyingWriterProjectionKit";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
 import {
   runGetCurrentPrincipalPolicyWorkflow,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { principalPolicyRefs } from "../../../test/helpers/principalPolicyRefs";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+} from "../../../test/helpers/principals/principalPolicy";
+import { principalPolicyRefs } from "../../../test/helpers/principals/principalPolicyRefs";
 import {
   createManagedPrincipalWrap,
   grantRootThroughRotatedReadGroup,
-} from "../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../test/helpers/principals/rotatedReadGroupGrant";
+import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,

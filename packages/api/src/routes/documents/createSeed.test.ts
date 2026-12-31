@@ -15,13 +15,13 @@ import {
 import type { DocumentCreateResponse } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_REQUEST_BYTES } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
-import { buildChildCreateRequest } from "../../../test/helpers/containerMutationArtifactKit";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
-import { signWithDocumentEnvelope } from "../../../test/helpers/documentEnvelopeFixture";
+import { buildChildCreateRequest } from "../../../test/helpers/containers/containerMutationArtifactKit";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import {
   createPlannedMetadataDocumentSeed,
   createSeededDocumentRequest,
 } from "../../../test/helpers/documents/createDocumentFixtures";
+import { signWithDocumentEnvelope } from "../../../test/helpers/documents/documentEnvelopeFixture";
 import {
   expectDocumentRowAbsent,
   listStoredDocumentUpdateIds,
@@ -33,7 +33,7 @@ import {
   createDocumentRequest,
   registeredRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizationBilling";
+import { setTestOrganizationBillingLocal } from "../../../test/helpers/organizations/organizationBilling";
 import { OrganizationSyncDisabledError } from "../../workflows/billing/organizationSyncEligibility";
 import {
   commitDocumentCreateSeedInTransaction,

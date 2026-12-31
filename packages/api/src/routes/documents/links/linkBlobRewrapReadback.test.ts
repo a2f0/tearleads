@@ -10,7 +10,7 @@ import {
   expectBlobRewrapUnchanged,
   postBlobRewrap,
   snapshotBlobRewrap,
-} from "../../../../test/helpers/blobRewrapReadbackKit";
+} from "../../../../test/helpers/blobs/blobRewrapReadbackKit";
 import { buildLinkRequestWithBlobRewrap } from "../../../../test/helpers/documents/blobRewrapFixtures";
 import { createServiceTestRuntime } from "../../../../test/helpers/serviceRuntime";
 import { probeTransactions } from "../../../../test/helpers/transactionProgress";

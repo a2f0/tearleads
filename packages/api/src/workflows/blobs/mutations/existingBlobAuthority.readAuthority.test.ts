@@ -6,13 +6,13 @@ import {
   bindForTest,
   buildBind,
   stageBlob,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import {
   asContainerDestination,
   createSharedAuthorityActors,
   postContainerMutationJson,
 } from "../../../../test/helpers/blobWorkflows/mutationFixtures";
-import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
+import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
 import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
 import { createDocument } from "../../../../test/helpers/keyingWriterProjectionKit";
 import { getLatestBlobContentKeyBundle } from "../../../access/read/blobContentKeyStore";

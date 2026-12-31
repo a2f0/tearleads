@@ -11,18 +11,18 @@ import invariant from "invariant";
 import {
   createGroupRequest,
   deleteGroupRequest,
-} from "../../../../test/helpers/organizationGroup";
-import { joinOrg } from "../../../../test/helpers/organizationMembership";
-import { withGroupMembershipContainerMutations } from "../../../../test/helpers/organizationMembershipGrants";
-import { registeredProjection } from "../../../../test/helpers/policyProjection";
+} from "../../../../test/helpers/organizations/organizationGroup";
+import { joinOrg } from "../../../../test/helpers/organizations/organizationMembership";
+import { withGroupMembershipContainerMutations } from "../../../../test/helpers/organizations/organizationMembershipGrants";
+import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+import { registeredProjection } from "../../../../test/helpers/principals/policyProjection";
 import {
   getDefaultOrganizationId,
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
-} from "../../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
-import { requestAfterPrincipalPreparation } from "../../../../test/helpers/principalPreparationRequest";
-import { signGroupSuccessor } from "../../../../test/helpers/rotatedReadGroupGrant";
+} from "../../../../test/helpers/principals/principalPolicy";
+import { requestAfterPrincipalPreparation } from "../../../../test/helpers/principals/principalPreparationRequest";
+import { signGroupSuccessor } from "../../../../test/helpers/principals/rotatedReadGroupGrant";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 
 async function createGroup(owner: TestUser, additionalMembers: TestUser[]) {

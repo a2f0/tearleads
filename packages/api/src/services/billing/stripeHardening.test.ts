@@ -8,17 +8,17 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { getSyncBillingTier } from "@tearleads/validators/billing";
 import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { activeStripePrice } from "../../../test/helpers/stripeCatalog";
+import { activeStripePrice } from "../../../test/helpers/billing/stripeCatalog";
 import {
   PERIOD_START,
   readPlanState,
   subscribedOrganization,
-} from "../../../test/helpers/stripePlanChangeFixtures";
+} from "../../../test/helpers/billing/stripePlanChangeFixtures";
 import {
   REVENUECAT_WEBHOOK_ENV as RC_ENV,
   STRIPE_WEBHOOK_ENV as STRIPE_ENV,
-} from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripeWebhook";
+import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { workersFetch } from "../../../test/helpers/workersFetch";
 import {
   runAcquireStripeCheckoutAttemptWorkflow,

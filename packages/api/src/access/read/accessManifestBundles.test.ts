@@ -5,7 +5,7 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { accessEvents, accessManifests } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
-import { registerServiceUser } from "../../../test/helpers/registerServiceUser";
+import { registerServiceUser } from "../../../test/helpers/auth/registerServiceUser";
 import {
   forgetTransactionAccessManifestBundles,
   updateAccessManifestVerificationMacs,

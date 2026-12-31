@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
-import { buildDocumentPurgeRequest } from "../../../../test/helpers/documentPurge";
+import { buildDocumentPurgeRequest } from "../../../../test/helpers/documents/documentPurge";
 import { expectDocumentRowAbsent } from "../../../../test/helpers/documents/routeFixtures";
 import {
   type RaceOutcome,

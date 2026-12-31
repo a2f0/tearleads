@@ -12,9 +12,9 @@ import {
   createOrganizationRequestBody,
   submitCreateOrganization,
 } from "../../../../test/helpers/api";
+import { testOperatorOrganization } from "../../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../../test/helpers/authenticate";
 import { registerUser } from "../../../../test/helpers/registerUser";
-import { testOperatorOrganization } from "../../../../test/helpers/rootOperator";
 
 async function defaultOrganizationIdOf(userId: string): Promise<string> {
   const [user] = await db

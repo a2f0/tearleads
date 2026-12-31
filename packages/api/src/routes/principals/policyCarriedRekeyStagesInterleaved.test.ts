@@ -10,27 +10,27 @@ import {
   expectCarriedRekeyStageStatus,
   openCarriedRekeyStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../test/helpers/carriedRekeyStages";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { buildRekeyRequest } from "../../../test/helpers/containerMutationRotations";
-import { buildGroupGrantRequestWithBundle } from "../../../test/helpers/containerShareRequests";
-import { putGroupPrincipalPolicy } from "../../../test/helpers/groupPolicyContainerCommits";
+} from "../../../test/helpers/containers/carriedRekeyStages";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
+import { buildGroupGrantRequestWithBundle } from "../../../test/helpers/containers/containerShareRequests";
+import { deriveRotatedContainerState } from "../../../test/helpers/containers/pureApiContainerOps";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { putGroupPrincipalPolicy } from "../../../test/helpers/principals/groupPolicyContainerCommits";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   createSignedPrincipalState,
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { deriveVerifiedSuccessorPolicy } from "../../../test/helpers/principalPolicyFixture";
-import { deriveRotatedContainerState } from "../../../test/helpers/pureApiContainerOps";
+} from "../../../test/helpers/principals/principalPolicy";
+import { deriveVerifiedSuccessorPolicy } from "../../../test/helpers/principals/principalPolicyFixture";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
 import { routeApp } from "../../routeApp";
 

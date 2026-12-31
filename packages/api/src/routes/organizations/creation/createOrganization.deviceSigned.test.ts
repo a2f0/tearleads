@@ -10,10 +10,10 @@ import {
   createOrganizationRequestBody,
   createRegistrationRequestBody,
 } from "../../../../test/helpers/api";
+import { identityBoundRouteApp as routeApp } from "../../../../test/helpers/auth/identityBoundRouteApp";
+import { commitDeviceChange } from "../../../../test/helpers/auth/userDeviceChain";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { identityBoundRouteApp as routeApp } from "../../../../test/helpers/identityBoundRouteApp";
 import { registerUser } from "../../../../test/helpers/registerUser";
-import { commitDeviceChange } from "../../../../test/helpers/userDeviceChain";
 
 function postOrganizations(token: string, body: unknown): Request {
   return new Request("http://localhost/organizations", {

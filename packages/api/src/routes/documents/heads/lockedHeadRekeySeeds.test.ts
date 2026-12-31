@@ -6,8 +6,8 @@ import { isDocumentCreateResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containerRekey";
-import type { CreatedDocumentFixture } from "../../../../test/helpers/documentAcknowledgementFixture";
+import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
+import type { CreatedDocumentFixture } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "../../../../test/helpers/documentUpdateRequests";
 import {
   bootstrapRoot,

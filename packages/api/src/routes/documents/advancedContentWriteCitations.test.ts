@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { isDocumentWriterProjectionResponse } from "@tearleads/validators/response";
-import { buildRootContainerRekeyMutation } from "../../../test/helpers/containerRekey";
+import { buildRootContainerRekeyMutation } from "../../../test/helpers/containers/containerRekey";
 import { buildRotatedRootSyncRequest } from "../../../test/helpers/documents/createDocumentFixtures";
 import { postDocumentRoute } from "../../../test/helpers/documents/routeFixtures";
 import { registeredRootDocument } from "../../../test/helpers/keyingWriterProjectionKit";

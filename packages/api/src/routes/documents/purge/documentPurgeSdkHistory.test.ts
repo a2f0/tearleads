@@ -1,14 +1,14 @@
 import { expect, spyOn, test } from "bun:test";
 import { ApiClient } from "@tearleads/api-client";
 import { isDocumentPurgeProofResponse } from "@tearleads/validators/response";
-import { grantContainerThroughReadGroup } from "../../../../test/helpers/containerGroupGrant";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
+import { grantContainerThroughReadGroup } from "../../../../test/helpers/containers/containerGroupGrant";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
-} from "../../../../test/helpers/documentLinkMutation";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
+} from "../../../../test/helpers/documents/documentLinkMutation";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import { buildDocumentPullSyncRequest } from "../../../../test/helpers/documents/pullQueryFixtures";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import { createChildContainerFixture } from "../../../../test/helpers/keyingWriterProjectionChild";

@@ -4,12 +4,12 @@ import { organizationRosterEntries } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import type { MiddlewareHandler } from "hono";
 import invariant from "invariant";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
 import {
   createOrganizationGroupAndAssert,
   postOrganizationGroup,
   putOrganizationProfile,
 } from "../../../../test/helpers/organizations/groupRouteFixtures";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import type { SessionEnv } from "../../../middleware/session";
 import { createRouteApp } from "../../../routeApp";

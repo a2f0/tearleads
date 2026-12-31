@@ -12,9 +12,9 @@ import {
   RootRevenuecatEventsReportResponseSchema,
 } from "@tearleads/validators/response";
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { createRouteApp, routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 

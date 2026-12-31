@@ -6,13 +6,13 @@ import { eq } from "drizzle-orm";
 import {
   uploadBlobObject,
   uploadSignedPart,
-} from "../../../test/helpers/blobObjectStore";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
+} from "../../../test/helpers/blobs/blobObjectStore";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
 import {
   completeStageAsBind,
   declaredFirstPart,
   firstPartOf,
-} from "../../../test/helpers/blobStageParts";
+} from "../../../test/helpers/blobs/blobStageParts";
 import { blobStageStorageKey } from "../../../test/helpers/blobs/maintenanceFixtures";
 import {
   clearStageCompletedAt,

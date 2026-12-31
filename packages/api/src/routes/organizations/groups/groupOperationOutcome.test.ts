@@ -15,13 +15,13 @@ import {
   isDeleteOrganizationGroupResponse,
 } from "@tearleads/validators/response";
 import { and, eq, isNull } from "drizzle-orm";
-import { identityBoundRouteApp as routeApp } from "../../../../test/helpers/identityBoundRouteApp";
-import { createGroupRequest } from "../../../../test/helpers/organizationGroup";
+import { identityBoundRouteApp as routeApp } from "../../../../test/helpers/auth/identityBoundRouteApp";
+import { createGroupRequest } from "../../../../test/helpers/organizations/organizationGroup";
+import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
 import {
   buildOrganizationGroupDeletionRequest,
   getDefaultOrganizationId,
-} from "../../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../../test/helpers/principalPolicyReadFixtures";
+} from "../../../../test/helpers/principals/principalPolicy";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 import { createRequestLifetimeBindings } from "../../../middleware/requestLifetime";
 

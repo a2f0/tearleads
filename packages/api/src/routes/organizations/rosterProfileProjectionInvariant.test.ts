@@ -3,18 +3,18 @@ import { db } from "@tearleads/api-shared/postgres";
 import { documents } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { postJson } from "../../../test/helpers/containerMutationRoutes";
+import { postJson } from "../../../test/helpers/containers/containerMutationRoutes";
 import { createCurrentDocumentProjection } from "../../../test/helpers/currentProtocolProjection";
-import { postDocumentPurge } from "../../../test/helpers/documentPurge";
+import { postDocumentPurge } from "../../../test/helpers/documents/documentPurge";
 import {
   bootstrapRoot,
   createDocumentRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
+import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
 import {
   insertRosterProfileContainer,
   storeRosterProfileDocumentId,
-} from "../../../test/helpers/organizationRosterProfile";
+} from "../../../test/helpers/organizations/organizationRosterProfile";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 
 const invalidPointerCases: ReadonlyArray<

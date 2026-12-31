@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { registerBillingOrg } from "../../../../test/helpers/billing/billingRouteFixtures";
+import { seedStripeBillingAndSeats } from "../../../../test/helpers/billing/billingWorkflowFixtures";
+import { THIRTY_DAYS_MS } from "../../../../test/helpers/billing/revenuecatWebhook";
 import {
   expectRevenueCatErrorAlert,
   readOrganizationBillingColumns,
 } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
-import { seedStripeBillingAndSeats } from "../../../../test/helpers/billingWorkflowFixtures";
-import { THIRTY_DAYS_MS } from "../../../../test/helpers/revenuecatWebhook";
 
 test("a rotated Stripe price renews at its locked fixed-tier capacity", async () => {
   const { organizationId, user: admin } = await registerBillingOrg();

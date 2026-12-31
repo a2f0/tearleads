@@ -20,8 +20,8 @@ import type {
   CreateOrganizationGroupRequest,
 } from "@tearleads/validators/request";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
-import { parentKekRef } from "../containerKeying";
-import { containerManifestRefs } from "../containerManifestRefs";
+import { parentKekRef } from "../containers/containerKeying";
+import { containerManifestRefs } from "../containers/containerManifestRefs";
 import { wrapRootContainerKeyForManagedPrincipal } from "./containerKeyWraps";
 import {
   principalHeadFromInitialGroupPolicy,

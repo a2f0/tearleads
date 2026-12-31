@@ -6,12 +6,12 @@ import {
   readBlobObjectBytes,
   readBlobObjectText,
   uploadBlobObject,
-} from "../../../test/helpers/blobObjectStore";
+} from "../../../test/helpers/blobs/blobObjectStore";
 import {
   completeStageAsBind,
   firstPartOf,
   uploadStagePart,
-} from "../../../test/helpers/blobStageParts";
+} from "../../../test/helpers/blobs/blobStageParts";
 import {
   clearStageCompletedAt,
   createStageOwnerRuntime,

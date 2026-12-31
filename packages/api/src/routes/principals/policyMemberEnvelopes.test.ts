@@ -5,9 +5,9 @@ import { computePrincipalMemberEnvelopesRoot } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { getPrincipalMemberEnvelopesOperation } from "@tearleads/validators/operation";
 import { and, eq } from "drizzle-orm";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
 import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyReadFixtures";
-import { requestAfterPrincipalPreparation } from "../../../test/helpers/principalPreparationRequest";
+import { requestAfterPrincipalPreparation } from "../../../test/helpers/principals/principalPreparationRequest";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 

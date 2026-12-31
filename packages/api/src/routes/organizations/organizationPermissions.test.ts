@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { createTestUser } from "@tearleads/test-utils";
-import { createGroupRequest } from "../../../test/helpers/organizationGroup";
-import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizationReadModel";
-import {
-  createOrganizationWithMember,
-  putRosterProfile,
-} from "../../../test/helpers/organizationRosterProfile";
 import {
   postOrganizationGroup,
   putOrganizationProfile,
 } from "../../../test/helpers/organizations/groupRouteFixtures";
+import { createGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
+import { loadOrganizationReadModelSnapshot } from "../../../test/helpers/organizations/organizationReadModel";
+import {
+  createOrganizationWithMember,
+  putRosterProfile,
+} from "../../../test/helpers/organizations/organizationRosterProfile";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 

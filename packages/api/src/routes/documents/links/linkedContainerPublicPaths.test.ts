@@ -7,16 +7,16 @@ import {
   isQueryDocumentWriterProjectionsWireResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import { postJson } from "../../../../test/helpers/containerMutationRoutes";
-import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
+import { postJson } from "../../../../test/helpers/containers/containerMutationRoutes";
+import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
 import {
   rekeyPureApiContainer,
   sharePureApiContainer,
-} from "../../../../test/helpers/pureApiContainerOps";
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import {
   createPureApiDocument,
   linkPureApiDocument,
-} from "../../../../test/helpers/pureApiDocumentOps";
+} from "../../../../test/helpers/documents/pureApiDocumentOps";
 
 async function querySingleDocumentProjection(
   token: string,

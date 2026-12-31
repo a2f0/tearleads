@@ -13,7 +13,7 @@ import invariant from "invariant";
 import {
   type CreatedDocumentFixture,
   withDocumentMutationArtifacts,
-} from "../documentAcknowledgementFixture";
+} from "../documents/documentAcknowledgementFixture";
 import {
   postDocumentCreate,
   postDocumentRoute,

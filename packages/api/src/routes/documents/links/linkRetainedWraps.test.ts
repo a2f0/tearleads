@@ -10,13 +10,13 @@ import { eq } from "drizzle-orm";
 import {
   bindForTest,
   buildBind,
-} from "../../../../test/helpers/blobAttachmentKit";
+} from "../../../../test/helpers/blobs/blobAttachmentKit";
 import { contentKeyEnvelopeFixture } from "../../../../test/helpers/contentKeyEnvelope";
+import { stageAndBindDocumentBlob } from "../../../../test/helpers/documents/blobRewrapFixtures";
 import {
   buildDocumentLinkRequest,
   rootDocumentWithChild,
-} from "../../../../test/helpers/documentLinkMutation";
-import { stageAndBindDocumentBlob } from "../../../../test/helpers/documents/blobRewrapFixtures";
+} from "../../../../test/helpers/documents/documentLinkMutation";
 import { postDocumentRoute } from "../../../../test/helpers/documents/routeFixtures";
 import {
   createDocument,

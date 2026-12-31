@@ -6,9 +6,9 @@ import {
   QueryContainerWriterProjectionsWireResponseSchema,
 } from "@tearleads/validators/response";
 import { createCitingDevice } from "../../../test/helpers/citingDevice";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
+import { buildBareRekeyMutation } from "../../../test/helpers/containers/pureApiContainerOps";
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { buildBareRekeyMutation } from "../../../test/helpers/pureApiContainerOps";
 import {
   decodeServedContainerProjectionItem,
   queryContainerWriterProjectionRequest,

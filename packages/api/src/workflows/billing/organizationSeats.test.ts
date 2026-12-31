@@ -12,7 +12,7 @@ import {
   readOrganizationSeatCount,
   seedAndReconcileMemberGroup,
   seedSyntheticGroupState,
-} from "../../../test/helpers/billingWorkflowFixtures";
+} from "../../../test/helpers/billing/billingWorkflowFixtures";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
 import { loadOrganizationBillingSeatUsage } from "./organizationSeatUsage";
 import { assertOrganizationCanSync } from "./organizationSyncEligibility";

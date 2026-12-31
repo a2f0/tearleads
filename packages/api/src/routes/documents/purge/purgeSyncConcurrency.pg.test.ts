@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { DOCUMENT_SYNC_ERROR_CODES } from "@tearleads/validators/response";
-import { buildDocumentPurgeRequest } from "../../../../test/helpers/documentPurge";
 import { DOCUMENT_CONCURRENCY_TIMEOUT_MS } from "../../../../test/helpers/documents/concurrencyFixtures";
+import { buildDocumentPurgeRequest } from "../../../../test/helpers/documents/documentPurge";
 import {
   expectDocumentRowAbsent,
   expectStoredUpdateAbsent,

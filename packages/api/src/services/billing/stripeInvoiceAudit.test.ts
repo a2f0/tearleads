@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { withMutedConsoleError } from "../../../test/helpers/billing/revenuecatWebhook";
 import {
   DEFAULT_INVOICE_PERIOD_END,
   DEFAULT_INVOICE_PERIOD_START,
@@ -7,11 +8,10 @@ import {
   readInvoiceEventsByInvoice,
   seedStripeInvoiceAuditOrg,
 } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
-import { withMutedConsoleError } from "../../../test/helpers/revenuecatWebhook";
 import {
   paidInvoiceEvent,
   stripeSubscriptionBody,
-} from "../../../test/helpers/stripeWebhook";
+} from "../../../test/helpers/billing/stripeWebhook";
 
 test("duplicate delivery records one exact financial snapshot", async () => {
   const periodStart = DEFAULT_INVOICE_PERIOD_START;

@@ -2,19 +2,19 @@ import { expect } from "bun:test";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
 import { routeApp } from "../../src/routeApp";
-import { asVerifiedContainerManifest } from "./containerEventWire";
+import { asVerifiedContainerManifest } from "./containers/containerEventWire";
 import {
   assembleContainerMoveMutation,
   type ContainerMoveRequestInput,
-} from "./containerMutationRotations";
+} from "./containers/containerMutationRotations";
+import {
+  type StoredContainerMutation,
+  withStoredContainerMutation,
+} from "./containers/storedContainerMutation";
 import {
   createContainerKeyWrap,
   createSignedAccessEvent,
 } from "./keyingWriterProjectionKit";
-import {
-  type StoredContainerMutation,
-  withStoredContainerMutation,
-} from "./storedContainerMutation";
 
 export async function buildContainerMoveRequest(
   input: ContainerMoveRequestInput,

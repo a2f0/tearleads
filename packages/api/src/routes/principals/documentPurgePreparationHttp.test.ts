@@ -10,8 +10,8 @@ import {
 import { clearPrincipalPolicySignatureCaches } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { DocumentPurgeRequestSchema } from "@tearleads/validators/request";
 import { and, eq } from "drizzle-orm";
-import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principalHistoryHttpProbe";
-import { createLongPurgeHistoryFixture } from "../../../test/helpers/principalPurgeHistory";
+import { startPrincipalHistoryHttpProbe } from "../../../test/helpers/principals/principalHistoryHttpProbe";
+import { createLongPurgeHistoryFixture } from "../../../test/helpers/principals/principalPurgeHistory";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 

@@ -8,13 +8,13 @@ import type {
   UserDeviceKeysResponse,
 } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
+import { authorDeviceChange } from "../../../test/helpers/auth/userDeviceChain";
 import {
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
-import { authorDeviceChange } from "../../../test/helpers/userDeviceChain";
 import { createRouteApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { witnessCurrentFrontierForTest } from "../../workflows/transparency/sequencerWitness.testFixtures";

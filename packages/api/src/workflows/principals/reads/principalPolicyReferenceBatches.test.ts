@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { principalPolicyMatchesReference } from "@tearleads/crypto";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import { getCurrentPrincipalState } from "../../../access/read/principalStateStore";
 import { loadPrincipalPolicyReferenceBatches } from "./principalPolicyReferenceBatches";
 

@@ -8,7 +8,7 @@ import {
   createProfilePurgeRaceFixture,
   expectProfileDocumentKept,
   purgeBehindBinding,
-} from "../../../../test/helpers/profilePurgeRace";
+} from "../../../../test/helpers/organizations/profilePurgeRace";
 import { runUpdateOrganizationProfileWorkflow } from "./profileMutation";
 
 // The organization profile twin of rosterProfilePurgeRace.

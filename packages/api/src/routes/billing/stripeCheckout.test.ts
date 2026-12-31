@@ -10,7 +10,7 @@ import {
   addEffectiveOrganizationMember,
   addSyntheticEffectiveOrganizationMembers,
   withMutedConsoleError,
-} from "../../../test/helpers/revenuecatWebhook";
+} from "../../../test/helpers/billing/revenuecatWebhook";
 import { createRouteApp } from "../../routeApp";
 
 const routeApp = createRouteApp(

@@ -6,13 +6,14 @@ import {
   type DocumentDekLogResponse,
   isDocumentDekLogResponse,
 } from "@tearleads/validators/response";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { withDocumentMutationArtifacts } from "../../../test/helpers/documentAcknowledgementFixture";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
+import { withDocumentMutationArtifacts } from "../../../test/helpers/documents/documentAcknowledgementFixture";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
   commitDocumentLinkSet,
-} from "../../../test/helpers/documentLinkMutation";
+} from "../../../test/helpers/documents/documentLinkMutation";
 import {
   getAuthedRoute,
   postContainerRoute,
@@ -30,7 +31,6 @@ import {
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registeredUser } from "../../../test/helpers/registerUser";
-import { withStoredContainerMutation } from "../../../test/helpers/storedContainerMutation";
 
 function getDekLog(token: string, documentId: string, query = "") {
   return getAuthedRoute(

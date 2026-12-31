@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizationMembershipGrants";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { withGroupMembershipContainerMutations } from "../../../test/helpers/organizations/organizationMembershipGrants";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
   getDefaultOrganizationId,
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+} from "../../../test/helpers/principals/principalPolicy";
 
 test("compound outcome replay checks the requester's current organization authority", async () => {
   const actor = createTestUser();

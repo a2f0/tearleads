@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { documentInlineRekeyCommits } from "@tearleads/api-shared/schema";
 import { isDocumentCreateResponse } from "@tearleads/validators/response";
+import { postDocumentSync } from "../../test/helpers/blobs/staleBundleHealKit";
 import {
   appendUnexpectedUserWrapToRekey,
   buildRootContainerRekeyMutation,
-} from "../../test/helpers/containerRekey";
-import { withDocumentMutationArtifacts } from "../../test/helpers/documentAcknowledgementFixture";
+} from "../../test/helpers/containers/containerRekey";
+import { withDocumentMutationArtifacts } from "../../test/helpers/documents/documentAcknowledgementFixture";
 import { createSignedDocumentSyncRequest } from "../../test/helpers/documentUpdateRequests";
 import {
   registeredRoot,
@@ -19,7 +20,6 @@ import {
   prepareDocumentCreateWithInlineRootRekeys,
 } from "../../test/helpers/routes/writerProjectionFixtures";
 import { expectServedContainerProjection } from "../../test/helpers/servedWriterProjection";
-import { postDocumentSync } from "../../test/helpers/staleBundleHealKit";
 
 async function prepareRootRekeySync(inlineRekeyCommitId: string) {
   const { created, owner, root } = await registeredRootDocument();

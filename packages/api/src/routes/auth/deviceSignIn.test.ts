@@ -10,6 +10,7 @@ import {
   commitUserDeviceState,
   fetchUserDeviceChain,
 } from "../../../test/helpers/api";
+import { registeredDeviceChain } from "../../../test/helpers/auth/userDeviceChain";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
 import {
   deviceSignIn,
@@ -17,7 +18,6 @@ import {
   listSessions as sessions,
   signIn,
 } from "../../../test/helpers/signIn";
-import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 
 const alice = createTestUser();
 let chain: UserDeviceChainFixture;

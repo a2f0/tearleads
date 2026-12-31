@@ -13,7 +13,7 @@ import {
 import type { ReferencedPrincipalHead } from "@tearleads/crypto";
 import { createPolicySigner } from "@tearleads/crypto/principal-policy-test-fixtures";
 import { and, eq, sql } from "drizzle-orm";
-import { principalHistoryPreparationFixture } from "../../../../test/helpers/principalHistoryPreparation";
+import { principalHistoryPreparationFixture } from "../../../../test/helpers/principals/principalHistoryPreparation";
 import { loadPrincipalPolicySelections } from "../reads/principalPolicySelections";
 import {
   preparePrincipalHistory,

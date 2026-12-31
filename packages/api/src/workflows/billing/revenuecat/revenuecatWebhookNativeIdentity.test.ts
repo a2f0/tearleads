@@ -4,12 +4,7 @@ import {
   registerBillingOrg,
   updateOrganizationBillingRow,
 } from "../../../../test/helpers/billing/billingRouteFixtures";
-import {
-  applyNativePlayPurchase,
-  seedMinimalStripeSeatRow,
-} from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
-import { readStripeSeatRow } from "../../../../test/helpers/billing/stripeInvoiceAuditFixtures";
-import { playReplacementApiDeps } from "../../../../test/helpers/revenuecatPlayReplacement";
+import { playReplacementApiDeps } from "../../../../test/helpers/billing/revenuecatPlayReplacement";
 import {
   expectRevenueCatApplied,
   expectUnclaimedRetry,
@@ -17,7 +12,12 @@ import {
   nativePlayEvent,
   readOrganizationBilling,
   withMutedConsoleError,
-} from "../../../../test/helpers/revenuecatWebhook";
+} from "../../../../test/helpers/billing/revenuecatWebhook";
+import {
+  applyNativePlayPurchase,
+  seedMinimalStripeSeatRow,
+} from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import { runNativePurchaseEligibilityWorkflow } from "../nativePurchaseEligibility";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 

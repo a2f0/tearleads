@@ -5,8 +5,8 @@ import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { currentDocumentLinkRows } from "../../../../test/helpers/currentDocumentLinks";
-import { buildDocumentLinkRequest } from "../../../../test/helpers/documentLinkMutation";
+import { currentDocumentLinkRows } from "../../../../test/helpers/documents/currentDocumentLinks";
+import { buildDocumentLinkRequest } from "../../../../test/helpers/documents/documentLinkMutation";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   asVerifiedContainerManifest,

@@ -6,8 +6,8 @@ import {
 } from "@tearleads/api-shared/postgres";
 import { documentManifestObservations } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
-import { createOwnedTree } from "../../../test/helpers/ownedContainerTree";
-import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
+import { createOwnedTree } from "../../../test/helpers/containers/ownedContainerTree";
+import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
 import { getCurrentDocumentHeadsWithObservations } from "../../access/read/accessManifestStore";
 import {
   getDocumentWithCurrentHeadAndLinks,

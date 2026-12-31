@@ -1,20 +1,20 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
-import { groupPolicyPayload } from "../../../test/helpers/groupPolicyPayload";
 import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
+import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
+import { groupPolicyPayload } from "../../../test/helpers/principals/groupPolicyPayload";
 import {
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
-import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
+} from "../../../test/helpers/principals/principalPolicy";
+import { grantRootThroughRotatedReadGroup } from "../../../test/helpers/principals/rotatedReadGroupGrant";
 import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { grantRootThroughRotatedReadGroup } from "../../../test/helpers/rotatedReadGroupGrant";
 import { listCurrentPrincipalMemberEnvelopes } from "../../access/read/principalMemberEnvelopes";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 

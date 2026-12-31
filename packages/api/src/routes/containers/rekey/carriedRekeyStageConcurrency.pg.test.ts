@@ -13,17 +13,17 @@ import {
   expectCarriedRekeyStageStatus,
   openCarriedRekeyStage,
   uploadCarriedRekeyStageChunkRequest,
-} from "../../../../test/helpers/carriedRekeyStages";
-import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
-import { createOwnedTree } from "../../../../test/helpers/ownedContainerTree";
+} from "../../../../test/helpers/containers/carriedRekeyStages";
+import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
+import { createOwnedTree } from "../../../../test/helpers/containers/ownedContainerTree";
+import {
+  buildBareRekeyMutation,
+  fetchContainerProjection,
+} from "../../../../test/helpers/containers/pureApiContainerOps";
 import {
   holdAccessManifestHeadForUpdate,
   waitForPostgresLockWait,
 } from "../../../../test/helpers/postgresConcurrency";
-import {
-  buildBareRekeyMutation,
-  fetchContainerProjection,
-} from "../../../../test/helpers/pureApiContainerOps";
 import { routeApp } from "../../../routeApp";
 import { cleanupExpiredCarriedRekeyStagesWorkflow } from "../../../workflows/containers/carriedRekeyStages";
 

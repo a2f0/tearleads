@@ -6,15 +6,15 @@ import {
   isPrincipalPolicyBundleResponse,
 } from "@tearleads/validators/response";
 import invariant from "invariant";
+import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
 import {
   addUserToAdminGroup,
   getCurrentOrganizationAdminAuthority,
-} from "../../../test/helpers/organizationAdmin";
-import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principalHistoryRequest";
-import { submitOrganizationGroupPolicyCommit } from "../../../test/helpers/principalPolicy";
+} from "../../../test/helpers/organizations/organizationAdmin";
 import { toPrincipalStateExternalAuthority } from "../../../test/helpers/principalState";
 import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
+import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
+import { submitOrganizationGroupPolicyCommit } from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,

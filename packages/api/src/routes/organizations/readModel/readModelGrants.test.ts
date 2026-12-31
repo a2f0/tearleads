@@ -4,7 +4,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import {
   loadOrganizationReadModelDelta,
   loadOrganizationReadModelSnapshot,
-} from "../../../../test/helpers/organizationReadModel";
+} from "../../../../test/helpers/organizations/organizationReadModel";
 import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
 import { appendOrganizationReadModelChangeInTransaction } from "../../../workflows/organizations/readModel/readModelChanges";
 

@@ -4,7 +4,7 @@ import {
   withDatabaseStatementCounter,
 } from "@tearleads/api-shared/postgres";
 import type { ServerWebSocket } from "bun";
-import { createOwnedTree } from "../../test/helpers/ownedContainerTree";
+import { createOwnedTree } from "../../test/helpers/containers/ownedContainerTree";
 import { readOrganizationMembershipsRevision } from "../services/organizations/memberships";
 import type { VerifiedContainerInterest } from "./containerInterestTypes";
 import { createRealtimeGateway } from "./realtimeGateway";

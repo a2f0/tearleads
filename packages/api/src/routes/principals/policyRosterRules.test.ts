@@ -11,13 +11,13 @@ import {
   bootstrapRoot,
   buildRootGrantRequest,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { addOrganizationMember } from "../../../test/helpers/organizationMembership";
-import { putGroupPolicy } from "../../../test/helpers/principalPolicy";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import {
   putReservedGroupSuccessor,
   signGroupPolicyForActor,
 } from "../../../test/helpers/principals/policyFixtures";
+import { putGroupPolicy } from "../../../test/helpers/principals/principalPolicy";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,

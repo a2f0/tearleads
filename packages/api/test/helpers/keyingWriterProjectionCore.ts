@@ -13,7 +13,7 @@ import type { AccessManifestBundleWire } from "@tearleads/validators/request";
 import {
   asVerifiedContainerManifest,
   signAccessEventForTest,
-} from "./containerEventWire";
+} from "./containers/containerEventWire";
 
 export { asVerifiedContainerManifest };
 

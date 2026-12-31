@@ -11,7 +11,8 @@ import {
 import {
   buildPairingRequest,
   createPairingRequest,
-} from "../../../test/helpers/devicePairing";
+} from "../../../test/helpers/auth/devicePairing";
+import { registeredDeviceChain } from "../../../test/helpers/auth/userDeviceChain";
 import { registerUser } from "../../../test/helpers/registerUser";
 import {
   answerChallenge,
@@ -20,7 +21,6 @@ import {
   sessionDevice,
   tokenOf,
 } from "../../../test/helpers/signIn";
-import { registeredDeviceChain } from "../../../test/helpers/userDeviceChain";
 import { updateLiveSession } from "../../middleware/liveSessionUpdate";
 import { sessionKey } from "../../middleware/session";
 import { createRouteApp } from "../../routeApp";

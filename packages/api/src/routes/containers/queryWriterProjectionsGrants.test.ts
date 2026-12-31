@@ -3,8 +3,8 @@ import { db } from "@tearleads/api-shared/postgres";
 import { containers, principalStates } from "@tearleads/api-shared/schema";
 import { and, eq } from "drizzle-orm";
 import invariant from "invariant";
-import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
-import { postMutation } from "../../../test/helpers/containerMutationRoutes";
+import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
+import { postMutation } from "../../../test/helpers/containers/containerMutationRoutes";
 import { arrangeOwnerRoot } from "../../../test/helpers/containers/createFixtures";
 import {
   createDocumentInChildContainer,

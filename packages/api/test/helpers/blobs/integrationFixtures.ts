@@ -8,7 +8,7 @@ import {
   asVerifiedContainerManifest,
   bootstrapRoot,
 } from "../keyingWriterProjectionKit";
-import { addOrganizationMember } from "../organizationMembership";
+import { addOrganizationMember } from "../organizations/organizationMembership";
 import { registerUser } from "../registerUser";
 
 export async function bootstrapOrganizationUsers(

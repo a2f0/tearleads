@@ -4,26 +4,26 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import type { TestUser } from "@tearleads/test-utils";
 import { isPrincipalPolicyBundleResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { listContainerDocumentPage } from "../../test/helpers/containerDocumentLaneQuery";
-import { postJson } from "../../test/helpers/containerMutationRoutes";
+import { listContainerDocumentPage } from "../../test/helpers/containers/containerDocumentLaneQuery";
+import { postJson } from "../../test/helpers/containers/containerMutationRoutes";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
-} from "../../test/helpers/containerParentLaneQuery";
+} from "../../test/helpers/containers/containerParentLaneQuery";
+import {
+  createPureApiDocument,
+  syncPureApiDocument,
+} from "../../test/helpers/documents/pureApiDocumentOps";
 import {
   bootstrapRoot,
   buildRootGrantRequest,
 } from "../../test/helpers/keyingWriterProjectionKit";
-import {
-  createPureApiDocument,
-  syncPureApiDocument,
-} from "../../test/helpers/pureApiDocumentOps";
+import { grantRootThroughRotatedReadGroup } from "../../test/helpers/principals/rotatedReadGroupGrant";
 import {
   type DecryptableStoredRootFixture,
   recoverRegisteredRootKek,
 } from "../../test/helpers/registeredRootKek";
 import { registeredUser } from "../../test/helpers/registerUser";
-import { grantRootThroughRotatedReadGroup } from "../../test/helpers/rotatedReadGroupGrant";
 import {
   expectDocumentSyncResponse,
   postReadOnlyDocumentSync,

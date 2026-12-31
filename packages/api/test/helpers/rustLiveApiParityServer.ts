@@ -25,7 +25,7 @@ import {
 } from "../../src/workflows/transparency/sequencerWitness.testFixtures";
 import { RFC6962_EMPTY_TREE_HASH } from "../../src/workflows/transparency/tileEngine";
 import { fetchUserDeviceChain } from "./api";
-import { submitAddOrganizationMember } from "./organizationGroupPolicyCommit";
+import { submitAddOrganizationMember } from "./organizations/organizationGroupPolicyCommit";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";
 
 interface WsSocketData {

@@ -3,8 +3,8 @@ import { db, getDefaultApiDatabaseKind } from "@tearleads/api-shared/postgres";
 import { organizationBilling } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
-import { createBlobStageOwner } from "../../../test/helpers/blobStageOwner";
-import { declaredFirstPart } from "../../../test/helpers/blobStageParts";
+import { createBlobStageOwner } from "../../../test/helpers/blobs/blobStageOwner";
+import { declaredFirstPart } from "../../../test/helpers/blobs/blobStageParts";
 import {
   expectTransactionBlockedBy,
   listOrganizationStages,

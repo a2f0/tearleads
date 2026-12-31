@@ -6,7 +6,7 @@ import {
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
 import { and, eq } from "drizzle-orm";
-import { testOperatorOrganization } from "../../../test/helpers/rootOperator";
+import { testOperatorOrganization } from "../../../test/helpers/auth/rootOperator";
 import { OPERATOR_ORGANIZATION_BILLING_REASON } from "./operatorOrganizationBilling";
 import { runRevenueCatWebhookWorkflow } from "./revenuecat/revenuecatWebhook";
 import { runBindOrganizationStripeSeatsWorkflow } from "./stripe/stripeSeatState";

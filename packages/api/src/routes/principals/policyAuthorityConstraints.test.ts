@@ -8,19 +8,19 @@ import type {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
 import { createOrganizationGroupAndAssert } from "../../../test/helpers/organizations/groupRouteFixtures";
-import { registeredProjection } from "../../../test/helpers/policyProjection";
-import {
-  getDefaultOrganizationId,
-  submitOrganizationGroupPolicyCommit,
-} from "../../../test/helpers/principalPolicy";
-import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import { expectPrincipalStateHashes } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import {
   putOrganizationPolicyCommit,
   signPolicySuccessorBundle,
 } from "../../../test/helpers/principals/policyFixtures";
+import { registeredProjection } from "../../../test/helpers/principals/policyProjection";
+import {
+  getDefaultOrganizationId,
+  submitOrganizationGroupPolicyCommit,
+} from "../../../test/helpers/principals/principalPolicy";
+import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,

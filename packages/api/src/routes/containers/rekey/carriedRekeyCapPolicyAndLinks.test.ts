@@ -12,28 +12,28 @@ import {
   expectCarriedRekeyLimitReached,
   manifestHeadHash,
   seedCarryNodes,
-} from "../../../../test/helpers/carriedRekeyCapSeed";
+} from "../../../../test/helpers/containers/carriedRekeyCapSeed";
 import {
   accessManifestFromResponse,
   createChild,
   kekStateFromResponse,
-} from "../../../../test/helpers/containerMutationRoutes";
-import { buildGroupGrantRequest } from "../../../../test/helpers/containerShareRequests";
+} from "../../../../test/helpers/containers/containerMutationRoutes";
+import { buildGroupGrantRequest } from "../../../../test/helpers/containers/containerShareRequests";
 import {
   buildDocumentLinkRequest,
   buildDocumentUnlinkRequest,
-} from "../../../../test/helpers/documentLinkMutation";
-import { postDocumentPurge } from "../../../../test/helpers/documentPurge";
-import { putGroupPrincipalPolicy } from "../../../../test/helpers/groupPolicyContainerCommits";
+} from "../../../../test/helpers/documents/documentLinkMutation";
+import { postDocumentPurge } from "../../../../test/helpers/documents/documentPurge";
 import {
   bootstrapRoot,
   createDocument,
 } from "../../../../test/helpers/keyingWriterProjectionKit";
+import { putGroupPrincipalPolicy } from "../../../../test/helpers/principals/groupPolicyContainerCommits";
 import {
   createSignedPrincipalState,
   loadVerifiedPrincipalPolicy,
   submitOrganizationGroupPolicyCommit,
-} from "../../../../test/helpers/principalPolicy";
+} from "../../../../test/helpers/principals/principalPolicy";
 import { registerAndAuthenticate } from "../../../../test/helpers/registerUser";
 import { routeApp } from "../../../routeApp";
 

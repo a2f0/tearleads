@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import {
   createIdentityBoundPolicy,
   identityTrustDomain,
-} from "../../../test/helpers/identityBoundPolicy";
+} from "../../../test/helpers/auth/identityBoundPolicy";
 import { signPrincipalStateBundle } from "../../../test/helpers/principalState";
 import {
   getCurrentPrincipalState,

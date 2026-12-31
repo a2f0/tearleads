@@ -6,14 +6,14 @@ import {
 import { isDocumentCreateResponse } from "@tearleads/validators/response";
 import { MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES } from "@tearleads/validators/util";
 import invariant from "invariant";
-import { withDocumentMutationArtifacts } from "../../../../test/helpers/documentAcknowledgementFixture";
 import {
   seedTouchCounts,
   traceDocumentCreate,
   unseededTouchCount,
 } from "../../../../test/helpers/documentCreateTouchFixture";
-import { peerSpan } from "../../../../test/helpers/documentPeerOwnership";
 import { createSeededDocumentRequest } from "../../../../test/helpers/documents/createDocumentFixtures";
+import { withDocumentMutationArtifacts } from "../../../../test/helpers/documents/documentAcknowledgementFixture";
+import { peerSpan } from "../../../../test/helpers/documents/documentPeerOwnership";
 import {
   postDocumentCreate,
   postDocumentRoute,

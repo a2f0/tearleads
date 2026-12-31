@@ -11,16 +11,16 @@ import { authenticate } from "../../test/helpers/authenticate";
 import {
   organizationIdForContainer,
   storeChildContainerAccessManifest,
-} from "../../test/helpers/containerManifests";
+} from "../../test/helpers/containers/containerManifests";
 import {
   readContainerParentLanePage,
   requestContainerParentLanes,
-} from "../../test/helpers/containerParentLaneQuery";
-import { addUserToAdminGroup } from "../../test/helpers/organizationAdmin";
+} from "../../test/helpers/containers/containerParentLaneQuery";
+import { addUserToAdminGroup } from "../../test/helpers/organizations/organizationAdmin";
 import {
   addOrganizationMember,
   getDefaultOrganizationId,
-} from "../../test/helpers/organizationMembership";
+} from "../../test/helpers/organizations/organizationMembership";
 import { registerUser } from "../../test/helpers/registerUser";
 import { pruneRegainedAccessTombstones } from "./regainedAccessTombstones";
 

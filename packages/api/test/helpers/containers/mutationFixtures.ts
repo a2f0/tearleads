@@ -14,13 +14,16 @@ import type {
   ContainerMutationRequest,
 } from "@tearleads/validators/request";
 import { commitUserDeviceState } from "../api";
-import { asVerifiedContainerManifest } from "../containerEventWire";
-import { buildContainerGrantRequest } from "../containerGrantMutation";
+import { registeredDeviceChain } from "../auth/userDeviceChain";
+import type { StoredRootFixture } from "../keyingWriterProjectionKit";
+import { putGroupPrincipalPolicy } from "../principals/groupPolicyContainerCommits";
+import { asVerifiedContainerManifest } from "./containerEventWire";
+import { buildContainerGrantRequest } from "./containerGrantMutation";
 import {
   buildMoveRequest,
   buildRekeyRequest,
   buildRevokeRequest,
-} from "../containerMutationRotations";
+} from "./containerMutationRotations";
 import {
   accessManifestFromResponse,
   type ContainerHead,
@@ -29,11 +32,8 @@ import {
   headRequestBase,
   kekStateFromResponse,
   postMutation,
-} from "../containerMutationRoutes";
-import { putGroupPrincipalPolicy } from "../groupPolicyContainerCommits";
-import type { StoredRootFixture } from "../keyingWriterProjectionKit";
-import type { StoredContainerMutation } from "../storedContainerMutation";
-import { registeredDeviceChain } from "../userDeviceChain";
+} from "./containerMutationRoutes";
+import type { StoredContainerMutation } from "./storedContainerMutation";
 
 async function submitHeadMutation(
   containerId: string,

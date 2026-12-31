@@ -34,9 +34,9 @@ import {
   seedMultipartBlobStage,
   submitDeleteAccount,
 } from "../../../test/helpers/auth/accountDeletionFixtures";
+import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
-import { grantTestRootAccess } from "../../../test/helpers/rootOperator";
 import { routeApp } from "../../routeApp";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
 import { loadStoredAccessEventSigner } from "../../workflows/signerPublicKey";

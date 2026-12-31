@@ -6,7 +6,7 @@ import {
   STRIPE_PAYLOAD_PRICE as PRICE,
   queuedStripeFetch as queuedFetch,
   stripeSearchPage as searchPage,
-} from "../../test/helpers/stripePayloadFetch";
+} from "../../test/helpers/billing/stripePayloadFetch";
 import {
   createSyncSubscription,
   hasOpenOrgSubscription,

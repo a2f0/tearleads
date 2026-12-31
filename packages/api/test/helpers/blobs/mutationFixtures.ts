@@ -6,6 +6,10 @@ import type { BlobAttachmentBindRequest } from "@tearleads/validators/request";
 import { bindBlobAttachment } from "../../../src/services/blobs/blobMutations";
 import type { ApiServiceRuntime } from "../../../src/services/runtime";
 import { sha256Hex } from "../../../src/utils/sha256";
+import { registerServiceUser } from "../auth/registerServiceUser";
+import { buildRootContainerRekeyMutation } from "../containers/containerRekey";
+import { createCurrentDocumentProjection } from "../currentProtocolProjection";
+import { createServiceTestRuntime } from "../serviceRuntime";
 import {
   bootstrapRoot,
   buildBindRequest,
@@ -13,12 +17,8 @@ import {
   runtime as defaultMutationRuntime,
   registerOnly,
   stageEncryptedBlob,
-} from "../blobMutationFixtures";
-import { uploadBlobObject } from "../blobObjectStore";
-import { buildRootContainerRekeyMutation } from "../containerRekey";
-import { createCurrentDocumentProjection } from "../currentProtocolProjection";
-import { registerServiceUser } from "../registerServiceUser";
-import { createServiceTestRuntime } from "../serviceRuntime";
+} from "./blobMutationFixtures";
+import { uploadBlobObject } from "./blobObjectStore";
 import { blobStageStorageKey } from "./maintenanceFixtures";
 
 export async function createMutationOwnerDocumentFixture() {

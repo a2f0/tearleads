@@ -3,8 +3,8 @@ import { createTestUser } from "@tearleads/test-utils";
 import type { ContainerMutationRequest } from "@tearleads/validators/request";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
 import { authenticate } from "../../../../test/helpers/authenticate";
-import { buildRekeyRequest } from "../../../../test/helpers/containerMutationRotations";
-import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containerRekey";
+import { buildRekeyRequest } from "../../../../test/helpers/containers/containerMutationRotations";
+import { buildRootContainerRekeyMutation } from "../../../../test/helpers/containers/containerRekey";
 import { createChildContainer } from "../../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,

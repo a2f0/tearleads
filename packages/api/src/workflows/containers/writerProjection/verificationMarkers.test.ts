@@ -6,7 +6,7 @@ import {
 import { accessManifests } from "@tearleads/api-shared/schema";
 import type { AnyVerifiedPrincipalPolicy } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
-import { registerServiceUser } from "../../../../test/helpers/registerServiceUser";
+import { registerServiceUser } from "../../../../test/helpers/auth/registerServiceUser";
 import { updateAccessManifestVerificationMacs } from "../../../access/write/accessManifestStore";
 import { createContainerWriterProjectionContext } from "./context";
 import {

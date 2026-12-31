@@ -2,14 +2,14 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import { PendingBlobDeletionsResponseSchema } from "@tearleads/validators/response";
-import { addUserToAdminGroup } from "../../../test/helpers/organizationAdmin";
-import { addMemberGroupUser } from "../../../test/helpers/organizationMember";
+import { seedPendingBlobDeletion } from "../../../test/helpers/blobs/pendingBlobDeletion";
 import {
   deleteCurrentGroupPolicyState,
   injectTamperedGroupProjectionMember,
 } from "../../../test/helpers/organizations/groupRouteFixtures";
-import { seedPendingBlobDeletion } from "../../../test/helpers/pendingBlobDeletion";
-import { loadOrganizationGroups } from "../../../test/helpers/principalPolicyFixture";
+import { addUserToAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
+import { addMemberGroupUser } from "../../../test/helpers/organizations/organizationMember";
+import { loadOrganizationGroups } from "../../../test/helpers/principals/principalPolicyFixture";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { routeApp } from "../../routeApp";
 

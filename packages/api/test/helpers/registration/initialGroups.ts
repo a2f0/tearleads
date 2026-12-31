@@ -10,7 +10,7 @@ import {
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import type { CreateOrganizationGroupRequest } from "@tearleads/validators/request";
-import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../policyProjection";
+import { API_TEST_IDENTITY_TRUST_DOMAIN } from "../principals/policyProjection";
 import { createSignerDeviceId, REGISTER_SIGNED_AT } from "./signing";
 
 interface InitialGroupInput {
