@@ -10,9 +10,9 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { peerSeedScopeForNamespace } from "../engine/appRuntimeEngineEffects";
 import type { EngineHostSnapshot } from "../engine/engineProviderTeardown";
 import type { EngineHostContextValue } from "../engine/engineProviderTypes";
+import { peerSeedScopeForNamespace } from "../engine/runtime/appRuntimeEngineEffects";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useOptionalLogActions } from "../logging/LogProvider";
 import { useOptionalTearleads } from "../sdk/TearleadsProvider";

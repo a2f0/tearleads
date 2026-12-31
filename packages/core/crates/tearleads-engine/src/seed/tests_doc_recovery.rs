@@ -12,6 +12,7 @@ use tearleads_client::repos::history::get_history_checkpoint;
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::{
     encode_container_query_response, encode_document_query_response,
@@ -253,15 +254,12 @@ pub(super) fn run_recovery_online<H: tearleads_client::ports::HttpPort>(
     let user_targets = StringMap::from([("user-alice".to_owned(), run.actor.alice.target.clone())]);
     let empty_groups = StringMap::new();
     let signers = signer_keys_for(&[run.actor.alice]);
+    let mut lane = SyncLanePorts::new(db, run.sync_client, &crypto, run.rng, run.held);
     seed_continuity_online(
-        db,
+        &mut lane,
         blobs,
-        run.sync_client,
-        &crypto,
-        run.rng,
         run.actor.clock,
         run.source,
-        run.held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",

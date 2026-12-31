@@ -23,7 +23,7 @@ import {
 } from "../../../test/helpers/pureApiContainerOps";
 import { createPureApiDocument } from "../../../test/helpers/pureApiDocumentOps";
 import { routeApp } from "../../routeApp";
-import { deleteOrganizationRemoteRows } from "../../workflows/billing/organizationPurgeRows";
+import { deleteOrganizationRemoteRows } from "../../workflows/billing/purge/organizationPurgeRows";
 import { DEFAULT_BLOB_GC_GRACE_PERIOD_MS } from "../../workflows/blobs/gc/gracePeriod";
 import { recordBlobObjectDeleted } from "../../workflows/blobs/gc/pendingBlobObjectDeletion";
 import { runReclaimDereferencedBlobsWorkflow } from "../../workflows/blobs/gc/reclaimDereferencedBlobs";

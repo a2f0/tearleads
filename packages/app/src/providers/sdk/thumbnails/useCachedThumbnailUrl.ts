@@ -1,6 +1,6 @@
 import type { BlobThumbnailSize, Thumbnails } from "@tearleads/client-sdk";
 import { useEffect, useState } from "react";
-import { getOrCreateEngineThumbnails } from "../../engine/engineThumbnails";
+import { getOrCreateEngineThumbnails } from "../../engine/thumbnails/engineThumbnails";
 import { useIdentityEngineClient } from "../../engine/useIdentityEngineClient";
 import { useOptionalTearleads } from "../TearleadsProvider";
 

@@ -3,7 +3,7 @@ import { createDomainScope, type DomainScope } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { createMockEngineClient } from "../../../test/helpers/mockEngineClient";
-import * as EngineThumbnails from "../../providers/engine/engineThumbnails";
+import * as EngineThumbnails from "../../providers/engine/thumbnails/engineThumbnails";
 import * as UseIdentityEngineClient from "../../providers/engine/useIdentityEngineClient";
 import type * as TearleadsProvider from "../../providers/sdk/TearleadsProvider";
 import { useExplorerBlobInfoLoader } from "./blobInfo";

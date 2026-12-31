@@ -8,7 +8,7 @@ import {
   revenuecatWebhookEvents,
 } from "@tearleads/api-shared/schema";
 import { and, desc, eq, inArray, type SQLWrapper, sql } from "drizzle-orm";
-import { selectDueStripeSeatSync } from "./stripeSeatSyncClaim";
+import { selectDueStripeSeatSync } from "./stripe/stripeSeatSyncClaim";
 
 const ROWS = 2_000;
 const NOW = new Date("2026-08-01T00:00:00.000Z");

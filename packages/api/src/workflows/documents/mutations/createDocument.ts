@@ -21,7 +21,7 @@ import { storeDocumentContentKeyBundleInTransaction } from "../../../access/writ
 import { recordDocumentManifestObservationInTransaction } from "../../../access/write/documentManifestObservationStore";
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import { releasePurgedObjectReservation } from "../../billing/purgedObjectReservations";
+import { releasePurgedObjectReservation } from "../../billing/purge/purgedObjectReservations";
 import {
   type AppliedContainerRekey,
   applyContainerRekeys,

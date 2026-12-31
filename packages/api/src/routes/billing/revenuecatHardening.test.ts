@@ -22,7 +22,7 @@ import { workersFetch } from "../../../test/helpers/workersFetch";
 import { classifyRevenueCatEvent } from "../../billing/revenuecatWebhook";
 import { processRevenueCatWebhook } from "../../services/billing/revenuecatWebhook";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecatWebhook";
+import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecat/revenuecatWebhook";
 import { createRevenueCatWebhookRoute } from "./revenuecatWebhook";
 
 const TEST_AUTH = "Bearer test-rc-hardening-secret";

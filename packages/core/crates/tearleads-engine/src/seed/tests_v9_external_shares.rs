@@ -11,7 +11,7 @@ use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse};
 use tearleads_core::canonical::StringMap;
 
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
-use crate::sync::mutations::UserEncryptionTarget;
+use crate::sync::mutations::{SyncLanePorts, UserEncryptionTarget};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -25,7 +25,7 @@ use super::document_builder::{SeedDocumentBuildInput, build_seeded_loro_document
 use super::documents::{
     continuity_folders, continuity_seed_tag, resolve_seed_document_for_account,
 };
-use super::external_shares::seed_external_share_folders_online;
+use super::external_shares::{ExternalShareOnlineTarget, seed_external_share_folders_online};
 use super::runner::{SeedContinuityOnlineInput, founding_seed_matches};
 use super::spec::{
     SeedExternalShare, SeedExternalShareFolder, SeedFolderAccess, SeedNote, load_continuity_assets,
@@ -259,19 +259,26 @@ impl ExternalShareTestEnv {
             owner_self_contact_local_id: None,
             owner_encapsulation_public_key_b64: None,
         };
-        seed_external_share_folders_online(
+        let mut lane = SyncLanePorts::new(
             &mut self.db,
-            &mut self.blobs,
             &mut sync_client,
             &crypto,
             &mut self.rng,
-            &mut source,
             &mut held,
-            &assets,
-            &sample_external_share(access),
-            0,
+        );
+        let share = sample_external_share(access);
+        let target = ExternalShareOnlineTarget {
+            assets: &assets,
+            share: &share,
+            share_index: 0,
             recipient,
-            "2026-04-01",
+            reference_date: "2026-04-01",
+        };
+        seed_external_share_folders_online(
+            &mut lane,
+            &mut self.blobs,
+            &mut source,
+            &target,
             &mut input,
         )
         .unwrap()

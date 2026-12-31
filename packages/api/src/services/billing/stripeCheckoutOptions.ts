@@ -6,7 +6,7 @@ import {
 import {
   runRequireCheckoutEligibleWorkflow,
   runResolveOrgSubscriptionForAdminWorkflow,
-} from "../../workflows/billing/stripeCheckout";
+} from "../../workflows/billing/stripe/stripeCheckout";
 import type { ApiServiceRuntime } from "../runtime";
 import {
   isDirectCheckoutFullyConfigured,

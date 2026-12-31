@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { routeApp } from "../../src/routeApp";
 import { runGetOrganizationBillingWorkflow } from "../../src/workflows/billing/organizationBilling";
-import { runRevenueCatWebhookWorkflow } from "../../src/workflows/billing/revenuecatWebhook";
+import { runRevenueCatWebhookWorkflow } from "../../src/workflows/billing/revenuecat/revenuecatWebhook";
 import { expectWebhookEventUnclaimed } from "./billingWorkflowFixtures";
 import { addMemberGroupUser, addMemberGroupUsers } from "./organizationMember";
 import { registerAndAuthenticateWithOrganization } from "./registerUser";

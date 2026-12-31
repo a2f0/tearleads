@@ -41,20 +41,16 @@
   "directoryFileCounts": {
     "formal/tla/document-sync": 71,
     "formal/tla/local-trust": 79,
-    "packages/api-client/src": 129,
     "packages/api/src/access/shared/internal": 84,
     "packages/api/src/routes/containers": 77,
     "packages/api/src/routes/documents": 95,
     "packages/api/src/routes/organizations": 69,
-    "packages/api/src/workflows/billing": 90,
     "packages/api/src/workflows/organizations": 71,
     "packages/api/src/workflows/principals": 101,
     "packages/api/test/helpers": 174,
     "packages/app-electrobun/scripts": 89,
     "packages/app-web/e2e": 121,
-    "packages/app-web/scripts": 64,
     "packages/app/src/document-types/shared": 122,
-    "packages/app/src/providers/engine": 76,
     "packages/app/test/helpers": 108,
     "packages/bob-and-alice/src/scenarios": 118,
     "packages/client-sdk/src/sqlite/engine-worker": 106,
@@ -144,24 +140,6 @@
     },
     "packages/app/src/providers/sdk/useRuntimeScopedMemo.ts": {
       "biomeIgnore": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/external_shares.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_admins.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_commit.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/seed/runner_online.rs": {
-      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-native/src/core_abi.rs": {
       "rustTooManyArguments": 2

@@ -194,7 +194,7 @@ before any command that was waiting reaches the new engine:
 
 - **Views** are read again.
 - **Live sync** starts again with the current session and credentials
-  ([`restartLiveSync`](../../../packages/app/src/providers/engine/engineLiveSyncEffects.ts)).
+  ([`restartLiveSync`](../../../packages/app/src/providers/engine/sync/engineLiveSyncEffects.ts)).
 - **Open documents** are opened again, and never created again: a document that
   was deleted meanwhile stays deleted.
 - **Edits** that were waiting are refused instead of being sent to an engine that
@@ -478,7 +478,7 @@ bun run perf:engine-worker -- \
 ```
 
 The harness
-([`benchmarkEngineWorker.ts`](../../../packages/app-web/scripts/benchmarkEngineWorker.ts))
+([`benchmarkEngineWorker.ts`](../../../packages/app-web/scripts/benchmark/benchmarkEngineWorker.ts))
 measures fresh-profile cold-init (`open` + schema migration), warm reads
 (`getContainer`, `listDocuments`, `searchDocuments`, `readDocument`),
 multi-statement document save transactions, post-workload WASM linear memory

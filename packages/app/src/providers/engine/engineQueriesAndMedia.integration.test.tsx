@@ -15,16 +15,16 @@ import {
 import { projectFavoritesEngineSlice } from "../../mini-apps/favorites/hooks/projectFavoritesEngineSlice";
 import { loadCurrentSelfContactIdentityFromEngine } from "../../stores/contacts/currentSelfContactIdentity";
 import { mapEngineSecurityIncident } from "../../stores/security-incidents/useSecurityIncidentsLedger";
-import { searchEngineCalendarItems } from "./engineCalendarSearch";
-import { getOrCreateEngineDocumentIndexes } from "./engineDocumentIndexes";
+import { searchEngineCalendarItems } from "./search/engineCalendarSearch";
+import { getOrCreateEngineDocumentIndexes } from "./search/engineDocumentIndexes";
 import {
   queryEngineCalendarData,
   searchEngineDocuments,
-} from "./engineSearchAndCalendar";
+} from "./search/engineSearchAndCalendar";
 import {
   getOrCreateEngineBlobStore,
   getOrCreateEngineThumbnails,
-} from "./engineThumbnails";
+} from "./thumbnails/engineThumbnails";
 
 afterEach(cleanup);
 

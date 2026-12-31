@@ -15,7 +15,7 @@ import {
   readStripeCheckoutAttemptId,
   stripeCheckoutInProgress,
   stripeCheckoutPlanUnavailable,
-} from "../../workflows/billing/stripeCheckout";
+} from "../../workflows/billing/stripe/stripeCheckout";
 
 /**
  * The plan the buyer chose, from the Price they saw. Stripe charges whatever

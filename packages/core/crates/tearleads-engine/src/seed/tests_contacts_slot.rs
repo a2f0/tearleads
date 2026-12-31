@@ -18,6 +18,7 @@ use tearleads_core::canonical::StringMap;
 use crate::admin::group_metadata::GroupMetadataKey;
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
@@ -92,15 +93,18 @@ impl ContactsSlotFixture {
         let user_targets = StringMap::from([("user-alice".to_owned(), self.alice.target.clone())]);
         let empty_groups = StringMap::new();
         let signers = signer_keys_for(&[&self.alice]);
-        seed_continuity_online(
+        let mut lane = SyncLanePorts::new(
             db,
-            &mut blobs,
             &mut sync_client,
             &PureRustBulkCrypto,
             &mut self.rng,
+            &mut held,
+        );
+        seed_continuity_online(
+            &mut lane,
+            &mut blobs,
             &self.clock,
             &mut source,
-            &mut held,
             SeedContinuityOnlineInput {
                 organization_id: "org-1",
                 root_id: "ctr-root",

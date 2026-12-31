@@ -18,7 +18,7 @@ import {
   resolveStripeBindingOwnershipState,
   type StripeBindingOwnershipState,
 } from "../../billing/organizationSubscriptionSource";
-import { hasStripeBindingIdentity } from "../../billing/stripeBindingPolicy";
+import { hasStripeBindingIdentity } from "../../billing/stripe/stripeBindingPolicy";
 import { listUsersReachableFromCurrentGroup } from "../../organizations/principalReachability";
 import type {
   AccountDeletionStripeCheckoutState,

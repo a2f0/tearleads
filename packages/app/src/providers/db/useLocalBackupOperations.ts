@@ -15,7 +15,7 @@ import {
   type EngineHostContextValue,
   useOptionalEngineHost,
 } from "../engine/EngineProvider";
-import { resolveCanonicalApiOrigin } from "../engine/useEngineLiveSync";
+import { resolveCanonicalApiOrigin } from "../engine/sync/useEngineLiveSync";
 import { useOptionalAppHostConfig } from "../host/AppHostConfigProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import { type DatabaseContextValue, useDatabase } from "./DatabaseProvider";

@@ -10,6 +10,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::admin::group_metadata::GroupMetadataKey;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
+use crate::sync::mutations::SyncLanePorts;
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_test_helpers::{
     DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
@@ -317,15 +318,12 @@ pub(super) fn run_online_roster_seed_harness(
     };
     let mut held = HeldProjectionCitations::default();
 
+    let mut lane = SyncLanePorts::new(&mut db, &mut sync_client, &crypto, &mut rng, &mut held);
     let report = seed_continuity_online(
-        &mut db,
+        &mut lane,
         &mut blobs,
-        &mut sync_client,
-        &crypto,
-        &mut rng,
         &clock,
         &mut source,
-        &mut held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",

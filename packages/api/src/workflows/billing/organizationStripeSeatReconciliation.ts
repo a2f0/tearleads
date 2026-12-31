@@ -1,6 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { getSyncBillingTierForNativeProduct } from "@tearleads/validators/billing";
-import { requestOrganizationStripeSeatSync } from "./stripeSeatState";
+import { requestOrganizationStripeSeatSync } from "./stripe/stripeSeatState";
 
 /**
  * Reconciles the provider-specific seat outbox after local seat accounting.

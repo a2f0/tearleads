@@ -53,7 +53,7 @@ pre-link cache on unlink and violates `MovePreservesCommittedEnvelopes`.
 Envelope bytes and random generation are abstracted as a conflict when a
 retained destination is missing from that cache. Mutation response failures and
 late attachment read completions are covered by
-[`ApiClient.attachmentInvalidation.test.ts`](../../../packages/api-client/src/ApiClient.attachmentInvalidation.test.ts);
+[`ApiClient.attachmentInvalidation.test.ts`](../../../packages/api-client/src/tests/blobs/ApiClient.attachmentInvalidation.test.ts);
 the model abstracts cache eviction and the next fresh read as one transition.
 
 In addition to safety, a fair unlink action must remain enabled when one blob is

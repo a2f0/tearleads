@@ -1,6 +1,6 @@
 import type { BlobInfoInput, BlobInfoList } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
+import { listEngineBlobInfo } from "../../providers/engine/thumbnails/engineThumbnails";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import type { RuntimeSnapshot } from "../../providers/sdk/TearleadsProvider";
 

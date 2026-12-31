@@ -3,7 +3,7 @@ import { engineKindOf } from "../src/servers/engineFile";
 import { prepareBundledIconsAsset } from "./bundledIconsAsset";
 import { prepareEngineAsset } from "./engineAsset";
 import { preparePageCoreAsset } from "./pageCoreAsset";
-import { assertSentryBuildOutput } from "./sentryBuild";
+import { assertSentryBuildOutput } from "./sentry/sentryBuild";
 
 const appDir = new URL("../", import.meta.url);
 const distDir = fileURLToPath(new URL("dist/", appDir));

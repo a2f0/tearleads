@@ -12,7 +12,7 @@ use tearleads_core::canonical::{
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
 use crate::sync::hex_lower;
-use crate::sync::mutations::derive_document_link_set_manifest_from_state;
+use crate::sync::mutations::{SyncLanePorts, derive_document_link_set_manifest_from_state};
 use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
     to_served_access_manifest_bundle,
@@ -207,15 +207,12 @@ fn run_online_pass<H: HttpPort>(
     let signers = signer_keys_for(&[run.actor.alice]);
     let mut initial_projs = BTreeMap::new();
     initial_projs.insert("ctr-root".to_owned(), run.actor.root_proj.clone());
+    let mut lane = SyncLanePorts::new(db, run.sync_client, &crypto, run.rng, run.held);
     seed_continuity_online(
-        db,
+        &mut lane,
         blobs,
-        run.sync_client,
-        &crypto,
-        run.rng,
         run.actor.clock,
         run.source,
-        run.held,
         SeedContinuityOnlineInput {
             organization_id: "org-1",
             root_id: "ctr-root",

@@ -10,8 +10,7 @@ use tearleads_client::repos::containers::list_child_containers;
 
 use crate::admin::http::AdminHttpClient;
 use crate::blobs::BlobStorePort;
-use crate::sync::http::SyncHttpClient;
-use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::mutations::SyncLanePorts;
 
 use super::SeedError;
 use super::calendar_resolve::{format_utc_iso_date, format_utc_iso_timestamp};
@@ -40,16 +39,11 @@ use super::spec::{LoadedContinuityAssets, SeedAssetSource, load_continuity_asset
 ///
 /// # Errors
 /// Returns [`SeedError`] on asset validation, HTTP/protocol, crypto, or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn seed_continuity_online<S, B, H, HA, C, R, K, A, M>(
-    storage: &mut S,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
     clock: &K,
     asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
     input: SeedContinuityOnlineInput<'_>,
     roster_opt: Option<(
         &mut AdminHttpClient<'_, HA, K>,
@@ -69,14 +63,10 @@ where
     M: MemberRegistrar + ?Sized,
 {
     seed_continuity_online_with_progress(
-        storage,
+        lane,
         blob_store,
-        sync_client,
-        crypto,
-        rng,
         clock,
         asset_source,
-        held_citations,
         input,
         roster_opt,
         &mut |_| {},

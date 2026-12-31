@@ -11,7 +11,7 @@ import {
   parseSyncRefusalCode,
 } from "@tearleads/client-sdk/engine-workflows";
 import { useCallback } from "react";
-import { listEngineBlobInfo } from "../../providers/engine/engineThumbnails";
+import { listEngineBlobInfo } from "../../providers/engine/thumbnails/engineThumbnails";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 
 type DocumentInfoAttachment = DocumentInfo["attachments"][number];

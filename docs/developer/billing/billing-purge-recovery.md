@@ -187,7 +187,7 @@ stream immediately contains the latest pre-purge history.
 
 In the same transaction that deletes a purged personal organization's rows, the
 purge
-([`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/organizationPurgeRows.ts))
+([`deleteOrganizationRemoteRows`](../../../packages/api/src/workflows/billing/purge/organizationPurgeRows.ts))
 records every container id and every document id the organization's rows named
 in `purged_object_reservations`. Each row names the user whose default
 (personal) organization was purged: the only user

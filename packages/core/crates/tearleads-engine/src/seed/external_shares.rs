@@ -7,9 +7,7 @@ use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, Stor
 use tearleads_client::repos::containers::get_container;
 
 use crate::blobs::BlobStorePort;
-use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{SyncLanePorts, UserEncryptionTarget};
-use crate::sync::projections_wire::HeldProjectionCitations;
 
 use super::SeedError;
 use super::calendar_resolve::resolve_seed_calendar_document;
@@ -27,12 +25,6 @@ use super::runner_online::{
 use super::runner_online_docs::seed_one_document_online;
 use super::spec::{LoadedContinuityAssets, SeedAssetSource, SeedExternalShare};
 
-struct PeerFolderTarget<'a> {
-    share_index: usize,
-    folder_index: usize,
-    container_id: &'a str,
-}
-
 /// Summary returned by [`seed_external_share_folders_online`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ExternalShareSeedReport {
@@ -46,25 +38,38 @@ pub struct ExternalShareSeedReport {
     pub grants_created: usize,
 }
 
-/// Seeds all folders, documents, and direct user grants declared in `share`
-/// inside the peer owner's authenticated personal organization.
+struct PeerFolderTarget<'a> {
+    share_index: usize,
+    folder_index: usize,
+    container_id: &'a str,
+}
+
+/// Target external-share specification, loaded assets, and recipient for
+/// [`seed_external_share_folders_online`].
+#[derive(Debug, Clone, Copy)]
+pub struct ExternalShareOnlineTarget<'a> {
+    /// Zero-based index of `share` within `spec.external_shares`.
+    pub share_index: usize,
+    /// Loaded and verified Continuity assets bundle.
+    pub assets: &'a LoadedContinuityAssets,
+    /// Peer-organization external share entry to provision.
+    pub share: &'a SeedExternalShare,
+    /// Primary owner encryption target receiving direct folder grants.
+    pub recipient: &'a UserEncryptionTarget,
+    /// Explicit `YYYY-MM-DD` anchor date for relative calendar events.
+    pub reference_date: &'a str,
+}
+
+/// Seeds all folders, documents, and direct user grants declared in
+/// `target.share` inside the peer owner's authenticated personal organization.
 ///
 /// # Errors
 /// Returns [`SeedError`] on container creation, document upload, or share error.
-#[allow(clippy::too_many_arguments)]
 pub fn seed_external_share_folders_online<S, B, H, C, R, K, A>(
-    storage: &mut S,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     blob_store: &mut B,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
     asset_source: &mut A,
-    held_citations: &mut HeldProjectionCitations,
-    assets: &LoadedContinuityAssets,
-    share: &SeedExternalShare,
-    share_index: usize,
-    recipient: &UserEncryptionTarget,
-    reference_date: &str,
+    target: &ExternalShareOnlineTarget<'_>,
     input: &mut SeedContinuityOnlineInput<'_>,
 ) -> Result<ExternalShareSeedReport, SeedError>
 where
@@ -86,16 +91,16 @@ where
     let mut doc_report = SeedContinuityOnlineReport::default();
     let mut ctx = OnlineSeedCtx {
         exec: OnlineDocExec {
-            lane: SyncLanePorts::new(storage, sync_client, crypto, rng, held_citations),
+            lane: lane.reborrow(),
             blob_store,
             input,
             timestamp_iso: &timestamp_iso,
         },
         asset_source,
-        assets,
+        assets: target.assets,
     };
 
-    for (folder_idx, share_folder) in share.folders.iter().enumerate() {
+    for (folder_idx, share_folder) in target.share.folders.iter().enumerate() {
         let folder_id = seed_folder_id(
             ctx.exec.input.signing_private_key,
             ctx.exec.input.root_id,
@@ -121,18 +126,18 @@ where
             &mut ctx,
             share_folder,
             &PeerFolderTarget {
-                share_index,
+                share_index: target.share_index,
                 folder_index: folder_idx,
                 container_id: &folder_id,
             },
-            reference_date,
+            target.reference_date,
             &mut doc_report,
         )?;
         if share_container_user_with_recovery(
             &mut ctx.exec.lane,
             &folder_id,
             &mut folder_proj,
-            recipient,
+            target.recipient,
             share_folder.access,
             &ctx.exec.input.mutation_ctx,
             &mut ctx.exec.input.known_keks,

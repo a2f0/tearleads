@@ -9,7 +9,7 @@ import { isEngineSyncRetrying } from "@tearleads/client-sdk/engine-workflows";
 import {
   countBackgroundHttpInFlight,
   hasBackgroundHttpInFlight,
-} from "../engine/engineSyncWork";
+} from "../engine/sync/engineSyncWork";
 
 const LANE_ACTION_BY_STATUS: Record<SyncLaneStatus, SyncLaneLastAction> = {
   complete: "completed",

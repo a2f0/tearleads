@@ -16,18 +16,18 @@ import {
   getSubscriptionBinding,
   type StripeSubscriptionBinding,
 } from "../../billing/stripeSubscriptionBinding";
-import { runResolveOrgSubscriptionForAdminWorkflow } from "../../workflows/billing/stripeCheckout";
+import { runResolveOrgSubscriptionForAdminWorkflow } from "../../workflows/billing/stripe/stripeCheckout";
 import {
   type BegunStripePlanChange,
   runBeginStripePlanChangeWorkflow,
   runReadStripePlanSubscriptionWorkflow,
   stripePlanChangeUnavailable,
-} from "../../workflows/billing/stripePlanChange";
+} from "../../workflows/billing/stripe/stripePlanChange";
 import {
   runAbandonStripePlanChangeWorkflow,
   runFinishStripePlanUpgradeWorkflow,
   runFinishStripeRenewalChangeWorkflow,
-} from "../../workflows/billing/stripePlanUpgradeSettlement";
+} from "../../workflows/billing/stripe/stripePlanUpgradeSettlement";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";
 import type { ApiServiceRuntime } from "../runtime";
 import type { StripeCheckoutServiceDeps } from "./stripeCheckoutConfiguration";
@@ -47,7 +47,7 @@ interface UpgradeInput {
 /**
  * Changes an organization's active Stripe subscription from the plan at
  * `currentSeatCount` (the one the admin saw) to the plan with `priceId`
- * (workflows/billing/stripePlanChange.ts has the rules). A larger plan is
+ * (workflows/billing/stripe/stripePlanChange.ts has the rules). A larger plan is
  * charged its prorated difference now and granted only once paid; a smaller
  * one is scheduled for renewal; the current plan cancels a scheduled change.
  * Null when Stripe is unconfigured.

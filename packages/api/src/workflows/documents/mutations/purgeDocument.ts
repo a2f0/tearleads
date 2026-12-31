@@ -17,7 +17,7 @@ import { listCurrentDocumentContainerIds } from "../../../access/read/currentDoc
 import { storeVerifiedAccessEventInTransaction } from "../../../access/write/accessManifestStore";
 import { projectionVerifiedAccessEventRecord } from "../../../keyingProjectionRecords";
 import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibility";
-import { discardPurgedDocumentReservation } from "../../billing/purgedObjectReservations";
+import { discardPurgedDocumentReservation } from "../../billing/purge/purgedObjectReservations";
 import { lockBlobMutationRows } from "../../blobs/mutations/blobMutationLocks";
 import {
   ContainerWriterProjectionError,

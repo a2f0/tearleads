@@ -15,8 +15,8 @@ import {
   probeTransactions,
   queryGate,
 } from "../../../test/helpers/transactionProgress";
-import { purgeClaimedOrganizationRemoteData } from "../../workflows/billing/organizationPurge";
-import { claimOrganizationForPurge } from "../../workflows/billing/organizationPurgeCandidates";
+import { purgeClaimedOrganizationRemoteData } from "../../workflows/billing/purge/organizationPurge";
+import { claimOrganizationForPurge } from "../../workflows/billing/purge/organizationPurgeCandidates";
 import { initiateMultipartBlobStage } from "./multipartStage";
 
 const postgresTest = test.skipIf(getDefaultApiDatabaseKind() !== "postgres");

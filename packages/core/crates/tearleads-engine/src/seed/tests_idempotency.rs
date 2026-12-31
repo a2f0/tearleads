@@ -11,7 +11,7 @@ use tearleads_core::canonical::StringMap;
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::derive_container_manifest_from_state;
+use crate::sync::mutations::{SyncLanePorts, derive_container_manifest_from_state};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
@@ -23,7 +23,8 @@ use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed
 use super::SeedError;
 use super::deterministic::{SYNC_REFUSALS_NAMESPACE, derive_seed_local_id};
 use super::refusals::{
-    SeedReadOnlyCollaboratorResult, SeedSyncRefusalsOwnerRemoteResult, SeedSyncRefusalsRemoteInput,
+    SeedReadOnlyCollaboratorInput, SeedReadOnlyCollaboratorResult,
+    SeedSyncRefusalsOwnerRemoteResult, SeedSyncRefusalsRemoteInput,
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_owner_remote,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
@@ -409,19 +410,20 @@ impl<S: StoragePort> IdemRefusalStores<'_, S> {
             &collab_signers,
         );
         let mut collaborator_known_keks = StringMap::new();
+        let mut collab_lane =
+            SyncLanePorts::new(self.collab_db, client, &crypto, rng, self.collab_held);
+        let collab_input = SeedReadOnlyCollaboratorInput {
+            owner_signing_private_key: &[21_u8; 32],
+            owner_target: &actors.owner.target,
+            collab_root_id: "ctr-collab-root",
+            collab_root_projection: actors.collab_root_proj,
+            collab_signing_private_key: &[22_u8; 32],
+            collab_mutation_ctx: &collab_ctx,
+        };
         let collab_res = seed_read_only_collaborator_refusal_share(
-            self.collab_db,
-            client,
-            &crypto,
-            rng,
+            &mut collab_lane,
             registrar,
-            self.collab_held,
-            &[21_u8; 32],
-            &actors.owner.target,
-            "ctr-collab-root",
-            actors.collab_root_proj,
-            &[22_u8; 32],
-            &collab_ctx,
+            &collab_input,
             &mut collaborator_known_keks,
         )
         .unwrap();

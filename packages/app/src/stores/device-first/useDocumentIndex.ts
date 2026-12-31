@@ -4,7 +4,7 @@ import type {
   DocumentIndexSnapshot,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo } from "react";
-import { getOrCreateEngineDocumentIndexes } from "../../providers/engine/engineDocumentIndexes";
+import { getOrCreateEngineDocumentIndexes } from "../../providers/engine/search/engineDocumentIndexes";
 import { useIdentityEngineClient } from "../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,
