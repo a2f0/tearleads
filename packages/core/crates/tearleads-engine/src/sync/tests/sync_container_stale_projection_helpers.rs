@@ -335,13 +335,11 @@ pub(crate) fn run(
         Op::RepairForDocument(id) => {
             let ids = [id.to_owned()];
             let document = json!({ "authorizingContainerPaths": [] });
+            let mut lane_ports =
+                crate::sync::mutations::SyncLanePorts::new(db, client, aes, rng, held);
             repair_document_ancestors_standalone(
-                db,
-                client,
-                aes,
-                rng,
-                held,
-                &document,
+                &mut lane_ports,
+                crate::sync::mutations::DocumentProjectionWire::from_wire(&document),
                 Some(&ids),
                 &ctx,
                 known,

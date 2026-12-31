@@ -16,11 +16,11 @@ use tearleads_client::repos::intents::{
 
 use super::super::SyncError;
 use super::super::executor::DefaultSyncLaneExecutor;
-use super::super::http::SyncHttpClient;
 use super::super::step_projection_checkpoints::container_projection_is_current;
 #[cfg(test)]
 use super::create_adoption_verify::verify_adoptable_self_authored_create;
 use super::create_adoption_verify::{park_create_intent_cas, try_adopt_existing_container_create};
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{
     CODE_CONTAINER_MANIFEST_ALREADY_EXISTS, CODE_CONTAINER_PATH_TOO_DEEP, is_outdated_state_error,
     park_or_propagate_intent_http_error,
@@ -29,8 +29,6 @@ use super::workflows::{CreatedContainerResult, create_container};
 use crate::sync::crawl::places::places_parse::parse_signed_child_projection_places;
 use crate::sync::crawl::refuted_roles::fetch_and_verify_destination;
 use crate::sync::crawl::signed_places::would_wait_for_signed_child_place;
-use crate::sync::documents::document_stale_heal_support::req_field;
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_recipient_refresh::MutationPorts;
 
 const CODE_CONTAINER_ALREADY_EXISTS: &str = "container_already_exists";
@@ -178,7 +176,7 @@ fn submit_container_create<S, H, K, C, R>(
     ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     parent_org_id: &str,
     container: &ContainerRecord,
-    parent_proj: &Value,
+    parent_proj: ContainerProjectionWire<'_>,
     now_iso: &str,
 ) -> Result<CreatedContainerResult, SyncError>
 where
@@ -191,11 +189,11 @@ where
     let author = ports.exec.author_for_organization(parent_org_id);
     ports.retry_with_current_in(Some(parent_org_id), now_iso, |ports| {
         // The attempt before may have shown that the parent has changed.
-        let parent_ref = crate::sync::ServedProjectionRef::from_wire(parent_proj);
+        let parent_ref = crate::sync::ServedProjectionRef::from_wire(parent_proj.as_raw());
         let parent_proj = if container_projection_is_current(ports.storage, parent_ref)? {
-            parent_proj.clone()
+            parent_proj.as_raw().clone()
         } else {
-            let id = req_field(parent_proj, "containerId", "parent projection")?;
+            let id = parent_proj.require_container_id("parent projection")?;
             fetch_or_prime_parent_projection(ports, id, false, None, now_iso)?.0
         };
         let parent_proj = ports.folder_for_child_place(&container.id, parent_proj, now_iso)?;
@@ -261,14 +259,8 @@ fn settle_created_container<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
-#[allow(clippy::too_many_arguments)]
 pub fn replay_container_create_intent<S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,
     adopt_hydrated: bool,
     now_iso: &str,
@@ -281,28 +273,18 @@ where
     R: RngPort + ?Sized,
 {
     let (container, parent_org_id) =
-        match prepare_create_replay(storage, intent, adopt_hydrated, now_iso)? {
+        match prepare_create_replay(ports.storage, intent, adopt_hydrated, now_iso)? {
             CreateReplayPrep::Outcome(outcome) => return Ok(outcome),
             CreateReplayPrep::AdoptHydrated { container } => {
-                return try_adopt_existing_container_create(
-                    exec, storage, client, rng, held, &container, intent, now_iso,
-                );
+                return try_adopt_existing_container_create(ports, &container, intent, now_iso);
             }
             CreateReplayPrep::Ready {
                 container,
                 parent_org_id,
             } => (*container, parent_org_id),
         };
-    let mut ports = MutationPorts {
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-    };
     let (parent_proj, used_primed_parent) = match fetch_or_prime_parent_projection(
-        &mut ports,
+        ports,
         &intent.target_container_id,
         true,
         Some(&container.id),
@@ -312,10 +294,10 @@ where
         Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
     };
     let mut create_res = submit_container_create(
-        &mut ports,
+        ports,
         &parent_org_id,
         &container,
-        &parent_proj,
+        ContainerProjectionWire::from_wire(&parent_proj),
         now_iso,
     );
     // Without a copy of its own, a lane has just read the parent, and only a change
@@ -329,7 +311,7 @@ where
             .exec
             .remove_verified_container_projection(&intent.target_container_id);
         let (fresh_parent, _) = match fetch_or_prime_parent_projection(
-            &mut ports,
+            ports,
             &intent.target_container_id,
             false,
             None,
@@ -339,10 +321,10 @@ where
             Err(err) => return park_or_propagate_create_error(ports.storage, intent, err, now_iso),
         };
         create_res = submit_container_create(
-            &mut ports,
+            ports,
             &parent_org_id,
             &container,
-            &fresh_parent,
+            ContainerProjectionWire::from_wire(&fresh_parent),
             now_iso,
         );
     }
@@ -355,27 +337,12 @@ where
             created,
             now_iso,
         ),
-        Err(err) => handle_create_replay_error(
-            ports.exec,
-            ports.storage,
-            ports.client,
-            ports.rng,
-            ports.held,
-            &container,
-            intent,
-            err,
-            now_iso,
-        ),
+        Err(err) => handle_create_replay_error(ports, &container, intent, err, now_iso),
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_create_replay_error<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+fn handle_create_replay_error<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     container: &ContainerRecord,
     intent: &LocalIntentRecord,
     err: SyncError,
@@ -385,6 +352,7 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
     match err {
@@ -402,7 +370,7 @@ where
                     )) =>
         {
             let _ = record_local_intent_hold_cas(
-                storage,
+                ports.storage,
                 LocalIntentLane::ContainerCreate,
                 &intent.subject_id,
                 &intent.id,
@@ -417,11 +385,13 @@ where
                 parent_container_id: intent.target_container_id.clone(),
             })
         }
-        SyncError::ContainerPathTooDeep => park_path_too_deep_create(storage, intent, now_iso),
+        SyncError::ContainerPathTooDeep => {
+            park_path_too_deep_create(ports.storage, intent, now_iso)
+        }
         SyncError::HttpStatus(ref http)
             if http.status == 409 && http.code.as_deref() == Some(CODE_CONTAINER_PATH_TOO_DEEP) =>
         {
-            park_path_too_deep_create(storage, intent, now_iso)
+            park_path_too_deep_create(ports.storage, intent, now_iso)
         }
         SyncError::HttpStatus(ref http)
             if http.status == 409
@@ -430,12 +400,10 @@ where
                     Some(CODE_CONTAINER_MANIFEST_ALREADY_EXISTS | CODE_CONTAINER_ALREADY_EXISTS)
                 ) =>
         {
-            try_adopt_existing_container_create(
-                exec, storage, client, rng, held, container, intent, now_iso,
-            )
+            try_adopt_existing_container_create(ports, container, intent, now_iso)
         }
         SyncError::HeldByPlace => Ok(ContainerCreateReplayOutcome::Parked),
-        other => park_or_propagate_create_error(storage, intent, other, now_iso),
+        other => park_or_propagate_create_error(ports.storage, intent, other, now_iso),
     }
 }
 

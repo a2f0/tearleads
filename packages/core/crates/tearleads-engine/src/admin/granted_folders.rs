@@ -197,7 +197,13 @@ pub fn report_returned_folders<'f, S: StoragePort + ?Sized>(
     };
     let known = groups.iter().map(epoch_before).collect();
     for folder in served {
-        report_older_group_keys(storage, folder.as_value(), &known, api_origin, now_iso);
+        report_older_group_keys(
+            storage,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(folder.as_value()),
+            &known,
+            api_origin,
+            now_iso,
+        );
     }
 }
 
@@ -277,9 +283,13 @@ where
     let (Some(id), Some(target)) = (path.get(index), ancestor_projection(raw, index)) else {
         return Ok(false);
     };
-    if StaleLevels::of(ports.storage, &target, before_ctx.group_policies)?
-        .container_ids
-        .is_empty()
+    if StaleLevels::of(
+        ports.storage,
+        crate::sync::mutations::ContainerProjectionWire::from_wire(&target),
+        before_ctx.group_policies,
+    )?
+    .container_ids
+    .is_empty()
     {
         return Ok(false);
     }
@@ -288,12 +298,15 @@ where
         let accepted = before_ctx
             .accept_held(ports.storage, ports.client, ports.held, Cow::Owned(target))?
             .into_owned();
-        repair_held_projection(
+        let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
             ports.storage,
             ports.client,
             ports.crypto,
             ports.rng,
             ports.held,
+        );
+        repair_held_projection(
+            &mut lane_ports,
             id,
             accepted,
             RepairPurpose::RenewAncestor,

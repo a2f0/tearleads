@@ -28,6 +28,7 @@ use crate::sync::keys::crypto_dek::{
 use crate::sync::keys::crypto_dek_wrap::{self, compute_document_content_key_target_hash};
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::wraps::unwrap_container_kek_path_for_mutation;
+use crate::sync::mutations::{ContainerProjectionWire, DocumentProjectionWire};
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::transport::http::SyncHttpClient;
 
@@ -266,13 +267,13 @@ pub(in crate::sync::documents) fn collect_keks_for_link_set<C: BulkCryptoPort + 
 ) -> Result<tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>, SyncError> {
     let mut collected = collect_document_container_keks(
         crypto,
-        doc_proj.as_raw(),
+        DocumentProjectionWire::from_wire(doc_proj.as_raw()),
         exec.caller_keys(),
         exec.known_container_keks(),
     )?;
     if let Ok(target_keks) = unwrap_container_kek_path_for_mutation(
         crypto,
-        target_proj.as_raw(),
+        ContainerProjectionWire::from_wire(target_proj.as_raw()),
         exec.caller_keys(),
         exec.known_container_keks(),
     ) {

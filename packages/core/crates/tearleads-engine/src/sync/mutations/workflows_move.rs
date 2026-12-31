@@ -21,6 +21,7 @@ use super::workflows::{
 };
 use crate::sync::crawl::places::places_parse::parse_signed_child_projection_places;
 use crate::sync::crawl::signed_places::assert_signed_child_place_is_known;
+use crate::sync::transport::lane_ports::SyncLanePorts;
 
 /// Outcome of [`move_container`] or [`replay_move_container`].
 #[derive(Debug)]
@@ -158,12 +159,8 @@ where
     }
     if !is_applied
         && let Some(renewed) = projection_for_wrapping(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            &dest_projection,
+            &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+            ContainerProjectionWire::from_wire(&dest_projection),
             ctx,
             known_keks,
         )?
@@ -175,17 +172,13 @@ where
     if !is_applied
         && StaleLevels::leaf_has_newer_group_key(
             storage,
-            &source_projection,
+            ContainerProjectionWire::from_wire(&source_projection),
             ctx.group_policies,
             None,
         )?
         && let Some(renewed) = projection_for_wrapping(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
-            &source_projection,
+            &mut SyncLanePorts::new(storage, client, crypto, rng, held),
+            ContainerProjectionWire::from_wire(&source_projection),
             ctx,
             known_keks,
         )?
@@ -193,10 +186,14 @@ where
         source_projection = Cow::Owned(renewed);
         let refreshed = ctx.accept_held(storage, client, held, dest_projection)?;
         if matches!(refreshed, Cow::Owned(_))
-            && let Some(container_id) = StaleLevels::of(storage, &refreshed, ctx.group_policies)?
-                .container_ids
-                .into_iter()
-                .next()
+            && let Some(container_id) = StaleLevels::of(
+                storage,
+                ContainerProjectionWire::from_wire(&refreshed),
+                ctx.group_policies,
+            )?
+            .container_ids
+            .into_iter()
+            .next()
         {
             return Err(SyncError::ContainerKekRepairRequired { container_id });
         }

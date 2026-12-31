@@ -29,8 +29,8 @@ use super::wire_types::{ContainerMutationPlanHead, MAX_CONTAINER_PATH_LENGTH};
 #[cfg(test)]
 use super::wraps::build_container_user_wrap;
 use super::wraps::{
-    CallerUnwrapKeys, assert_parent_public_key_matches_held_kek, build_container_group_wrap,
-    build_container_parent_wrap, resolve_author_access_on_projection,
+    CallerUnwrapKeys, ParentContainerWrapTarget, assert_parent_public_key_matches_held_kek,
+    build_container_group_wrap, build_container_parent_wrap, resolve_author_access_on_projection,
     unwrap_container_kek_path_for_mutation,
 };
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
@@ -222,8 +222,9 @@ fn validate_child_create_parent<C: BulkCryptoPort + ?Sized>(
     };
     let all_policies: Vec<GroupPrincipalPolicyRef> =
         input.group_policies.values().cloned().collect();
+    let parent_wire = ContainerProjectionWire::from_wire(input.parent_projection);
     let author_access = resolve_author_access_on_projection(
-        input.parent_projection,
+        parent_wire,
         &input.author.signer_user_id,
         &input.author.organization_id,
         min_access,
@@ -231,7 +232,7 @@ fn validate_child_create_parent<C: BulkCryptoPort + ?Sized>(
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
-        input.parent_projection,
+        parent_wire,
         input.caller_keys,
         input.known_keks,
     )?;
@@ -265,10 +266,12 @@ fn build_child_create_wraps<R: RngPort + ?Sized>(
         rng,
         spec.epoch_id,
         spec.manifest_hash,
-        spec.parent.container_id,
-        spec.parent.key_epoch_id,
-        parent_ep_hash,
-        parent_pk,
+        &ParentContainerWrapTarget {
+            container_id: spec.parent.container_id,
+            key_epoch_id: spec.parent.key_epoch_id,
+            key_epoch_hash: parent_ep_hash,
+            public_key_b64: parent_pk,
+        },
         spec.container_kek,
     )?;
     let mut wraps = vec![parent_wrap];

@@ -2,7 +2,7 @@
 //! for `container.create` local-intent replay.
 
 use serde_json::Value;
-use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::{ContainerRecord, get_container};
 use tearleads_client::repos::intent_ops::{
     AdoptionPlacementInput, RecordIntentErrorCas, SettleContainerCreateInput,
@@ -17,18 +17,17 @@ use super::super::adopt_decisions::{
     REFUSAL_REVALIDATION, needs_owed_container_move, verify_adoptable_container_identity,
 };
 use super::super::document_write::random_uuid_v4;
-use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
     fetch_and_verify_container_projection, fetch_and_verify_document_projection,
 };
-use super::super::http::SyncHttpClient;
 use super::super::step_projection_checkpoints::record_keying_security_incident;
 use super::create_adoption::ContainerCreateReplayOutcome;
+use super::projection_verify::ContainerProjectionWire;
 use super::wire_types::{
     classify_parkable_intent_http_error, is_already_deleted_container_error,
     is_already_purged_or_missing_doc_error,
 };
-use crate::sync::proj::projections_citations::HeldProjectionCitations;
+use crate::sync::step_recipient_refresh::MutationPorts;
 
 /// Verified remote container identity and lineage facts extracted from a
 /// cryptographically verified `ContainerWriterProjection`.
@@ -42,29 +41,12 @@ pub(super) struct VerifiedAdoptableContainerCreate {
 }
 
 fn build_verified_adoptable_create(
-    projection: &Value,
+    projection: ContainerProjectionWire<'_>,
     metadata_document_id: String,
     birth_parent_id: String,
     head_parent_id: String,
 ) -> Result<VerifiedAdoptableContainerCreate, &'static str> {
-    let meta = projection.get("metadataDocument");
-    let metadata_manifest_hash = meta
-        .and_then(|m| m.get("documentManifest"))
-        .and_then(|m| m.get("manifestHash"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or("remote projection missing metadataDocument.documentManifest.manifestHash")?
-        .to_owned();
-    let server_created_at = projection
-        .get("createdAt")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            meta.and_then(|m| m.get("createdAt"))
-                .and_then(Value::as_str)
-        })
-        .filter(|s| !s.is_empty())
-        .unwrap_or_default()
-        .to_owned();
+    let (metadata_manifest_hash, server_created_at) = projection.parse_adoptable_metadata()?;
     Ok(VerifiedAdoptableContainerCreate {
         metadata_document_id,
         metadata_manifest_hash,
@@ -92,7 +74,7 @@ pub(super) fn verify_adoptable_self_authored_create(
         )
         .map_err(|(code, msg)| format!("{code}: {msg}"))?;
     build_verified_adoptable_create(
-        projection,
+        ContainerProjectionWire::from_wire(projection),
         metadata_document_id,
         birth_parent_id,
         head_parent_id,
@@ -207,24 +189,30 @@ fn record_adoption_read_error_and_retry<S: StoragePort + ?Sized>(
     Err(err)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    rng: &mut R,
+fn settle_verified_adopted_container_create<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     container_id: &str,
     intent: &LocalIntentRecord,
     remote_proj: Value,
     verified: VerifiedAdoptableContainerCreate,
     now_iso: &str,
-) -> Result<ContainerCreateReplayOutcome, SyncError> {
-    exec.insert_verified_container_projection(container_id.to_owned(), remote_proj);
+) -> Result<ContainerCreateReplayOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    ports
+        .exec
+        .insert_verified_container_projection(container_id.to_owned(), remote_proj);
     let owed_move_id = if needs_owed_container_move(
         &verified.birth_parent_id,
         &verified.head_parent_id,
         &intent.target_container_id,
     ) {
-        Some(random_uuid_v4(rng)?)
+        Some(random_uuid_v4(ports.rng)?)
     } else {
         None
     };
@@ -234,7 +222,7 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
         verified.server_created_at.as_str()
     };
     let settled = match settle_container_create_intent_cas(
-        storage,
+        ports.storage,
         &SettleContainerCreateInput {
             container_id,
             expected_id: &intent.id,
@@ -257,7 +245,7 @@ fn settle_verified_adopted_container_create<S: StoragePort + ?Sized, R: RngPort 
             if msg == tearleads_client::repos::container_hierarchy::ADOPTED_PLACEMENT_CYCLE_ERR =>
         {
             park_create_intent_cas(
-                storage,
+                ports.storage,
                 intent,
                 LocalIntentSyncStatus::Pending,
                 "container_cycle",
@@ -298,13 +286,8 @@ fn park_adoption_refusal<S: StoragePort + ?Sized>(
     Ok(ContainerCreateReplayOutcome::Parked)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn try_adopt_existing_container_create<S, H, K, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+pub(super) fn try_adopt_existing_container_create<S, H, K, C, R>(
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     container: &ContainerRecord,
     intent: &LocalIntentRecord,
     now_iso: &str,
@@ -313,34 +296,35 @@ where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
     let expected_org_id = if container.organization_id.is_empty() {
-        get_container(storage, &intent.target_container_id)?
+        get_container(ports.storage, &intent.target_container_id)?
             .map(|p| p.organization_id)
             .unwrap_or_default()
     } else {
         container.organization_id.clone()
     };
     if expected_org_id.is_empty() {
-        return super::create_adoption::park_missing_parent_create(storage, intent, now_iso);
+        return super::create_adoption::park_missing_parent_create(ports.storage, intent, now_iso);
     }
     let mut remote_proj = match fetch_and_verify_container_projection(
-        exec,
-        storage,
-        client,
-        held,
+        ports.exec,
+        ports.storage,
+        ports.client,
+        ports.held,
         &container.id,
         now_iso,
     ) {
         Ok(proj) => proj,
         Err(err) if is_already_deleted_container_error(&err) => {
-            return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
+            return park_deleted_create_for_parent_crawl(ports.storage, intent, &err, now_iso);
         }
         Err(err) => {
             return record_adoption_read_error_and_retry(
-                storage,
-                client.api_origin(),
+                ports.storage,
+                ports.client.api_origin(),
                 &expected_org_id,
                 intent,
                 err,
@@ -348,7 +332,7 @@ where
             );
         }
     };
-    let signer_uid = exec.author().signer_user_id.clone();
+    let signer_uid = ports.exec.author().signer_user_id.clone();
     let identity = verify_adoptable_container_identity(
         &remote_proj,
         container,
@@ -358,14 +342,16 @@ where
     );
     let (meta_doc_id, birth_parent_id, head_parent_id) = match identity {
         Ok(ids) => ids,
-        Err((code, msg)) => return park_adoption_refusal(storage, intent, code, &msg, now_iso),
+        Err((code, msg)) => {
+            return park_adoption_refusal(ports.storage, intent, code, &msg, now_iso);
+        }
     };
     if remote_proj.get("metadataDocument").is_none() {
         let doc_proj = match fetch_and_verify_document_projection(
-            exec,
-            storage,
-            client,
-            held,
+            ports.exec,
+            ports.storage,
+            ports.client,
+            ports.held,
             &meta_doc_id,
             now_iso,
         ) {
@@ -374,12 +360,12 @@ where
                 if is_already_deleted_container_error(&err)
                     || is_already_purged_or_missing_doc_error(&err) =>
             {
-                return park_deleted_create_for_parent_crawl(storage, intent, &err, now_iso);
+                return park_deleted_create_for_parent_crawl(ports.storage, intent, &err, now_iso);
             }
             Err(err) => {
                 return record_adoption_read_error_and_retry(
-                    storage,
-                    client.api_origin(),
+                    ports.storage,
+                    ports.client.api_origin(),
                     &expected_org_id,
                     intent,
                     err,
@@ -392,15 +378,13 @@ where
         }
     }
     match build_verified_adoptable_create(
-        &remote_proj,
+        ContainerProjectionWire::from_wire(&remote_proj),
         meta_doc_id,
         birth_parent_id,
         head_parent_id,
     ) {
         Ok(verified) => settle_verified_adopted_container_create(
-            exec,
-            storage,
-            rng,
+            ports,
             &container.id,
             intent,
             remote_proj,
@@ -408,7 +392,7 @@ where
             now_iso,
         ),
         Err(reason) => {
-            park_adoption_refusal(storage, intent, REFUSAL_REVALIDATION, reason, now_iso)
+            park_adoption_refusal(ports.storage, intent, REFUSAL_REVALIDATION, reason, now_iso)
         }
     }
 }

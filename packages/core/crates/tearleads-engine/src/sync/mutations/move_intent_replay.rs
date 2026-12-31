@@ -15,7 +15,6 @@ use super::super::executor::DefaultSyncLaneExecutor;
 use super::super::executor_trust::{
     cache_verified_container_projection, fetch_and_verify_container_projections_pair,
 };
-use super::super::http::SyncHttpClient;
 use super::super::refused_moves::{
     fetch_superseded_source_projection, is_moved_since, is_woken, park_or_defer_missing_local,
     park_unsendable, set_status,
@@ -341,14 +340,8 @@ fn settle_move_outcome<S: StoragePort + ?Sized>(
 ///
 /// # Errors
 /// Returns [`SyncError`] only on transient network/5xx/storage failures.
-#[allow(clippy::too_many_arguments)]
 pub fn replay_container_move_intent<S, H, K, C, R>(
-    exec: &mut DefaultSyncLaneExecutor,
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
+    ports: &mut MutationPorts<'_, '_, S, H, K, C, R>,
     intent: &LocalIntentRecord,
     now_iso: &str,
 ) -> Result<ContainerMoveReplayOutcome, SyncError>
@@ -359,14 +352,6 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let mut ports = MutationPorts {
-        exec,
-        storage,
-        client,
-        crypto,
-        rng,
-        held,
-    };
     if is_woken(intent) {
         let (ctr, dst) = (
             get_container(ports.storage, &intent.subject_id)?,
@@ -379,7 +364,7 @@ where
             ports
                 .exec
                 .remove_verified_container_projection(&intent.target_container_id);
-            return match fetch_superseded_source_projection(&mut ports, intent, now_iso) {
+            return match fetch_superseded_source_projection(ports, intent, now_iso) {
                 Ok(Some(proj)) => {
                     let summary = parse_verified_parent_path_summary(&proj)?;
                     drop_superseded_move(ports.exec, ports.storage, intent, &summary, now_iso)
@@ -400,15 +385,15 @@ where
         MoveReplayPrep::Ready { organization_id } => organization_id,
     };
     if is_cancelled(intent) {
-        return match settle_cancelled_container_move(&mut ports, intent, now_iso) {
+        return match settle_cancelled_container_move(ports, intent, now_iso) {
             Ok(outcome) => Ok(outcome),
             Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
         };
     }
-    match execute_move_with_primed_retry(&mut ports, &organization_id, intent, now_iso) {
+    match execute_move_with_primed_retry(ports, &organization_id, intent, now_iso) {
         Ok(MoveAttempt::Done(outcome)) => {
             if let MovedContainerOutcome::Moved(ref rotated) = outcome {
-                recite_moved_descendants(&mut ports, &organization_id, &rotated.ack, now_iso)?;
+                recite_moved_descendants(ports, &organization_id, &rotated.ack, now_iso)?;
             }
             settle_move_outcome(ports.exec, ports.storage, ports.held, intent, outcome)
         }
@@ -417,8 +402,7 @@ where
             drop_superseded_move(ports.exec, ports.storage, intent, &summary, now_iso)
         }
         Ok(MoveAttempt::Circular(source_proj)) => {
-            match revert_circular_move(&mut ports, &organization_id, intent, *source_proj, now_iso)
-            {
+            match revert_circular_move(ports, &organization_id, intent, *source_proj, now_iso) {
                 Ok(outcome) => Ok(outcome),
                 Err(err) => park_or_propagate_move_error(ports.storage, intent, err, now_iso),
             }

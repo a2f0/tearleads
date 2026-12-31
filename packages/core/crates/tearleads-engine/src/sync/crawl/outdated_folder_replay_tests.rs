@@ -147,16 +147,13 @@ fn replay(lane: LocalIntentLane, has_copy: bool, code: Option<&str>) -> Replayed
         &mut HeldProjectionCitations::default(),
     );
     let lane_exec = &mut exec;
+    let mut ports = crate::sync::MutationPorts::new(lane_exec, storage, client, crypto, rng, held);
     let result = if lane == LocalIntentLane::ContainerMove {
-        replay_container_move_intent(lane_exec, storage, client, crypto, rng, held, &intent, NOW)
-            .map(drop)
+        replay_container_move_intent(&mut ports, &intent, NOW).map(drop)
     } else {
-        replay_container_create_intent(
-            lane_exec, storage, client, crypto, rng, held, &intent, false, NOW,
-        )
-        .map(drop)
+        replay_container_create_intent(&mut ports, &intent, false, NOW).map(drop)
     };
-    let left = get_local_intent(storage, lane, &intent.subject_id).unwrap();
+    let left = get_local_intent(ports.storage, lane, &intent.subject_id).unwrap();
     Replayed {
         requests: http.requests,
         result,

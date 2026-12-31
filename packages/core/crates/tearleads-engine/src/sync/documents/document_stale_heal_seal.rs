@@ -25,9 +25,10 @@ use crate::sync::keys::crypto_dek_wrap::{
     compute_document_content_key_target_hash, wrap_document_dek_for_container,
 };
 use crate::sync::keys::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::ancestor_repair::repair_document_ancestors_standalone;
 use crate::sync::mutations::author::ContainerMutationAuthor;
-use crate::sync::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
+use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::stale_levels::report_older_group_keys;
 use crate::sync::mutations::workflows::ContainerMutationContext;
 use crate::sync::proj::projections_wire::{DecodedDocumentProjectionItem, HeldProjectionCitations};
@@ -271,8 +272,11 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
     known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
 ) -> Result<Value, SyncError> {
     let document_id = document_id.as_str();
-    let mut stale =
-        StaleDocumentFolders::of(ports.storage, &current_projection, ctx.group_policies)?;
+    let mut stale = StaleDocumentFolders::of(
+        ports.storage,
+        DocumentProjectionWire::from_wire(&current_projection),
+        ctx.group_policies,
+    )?;
     if !stale.newer_group_keys.is_empty() {
         // The copy held here may be from before the group's key change.
         current_projection = fetch_single_document_projection(
@@ -283,19 +287,16 @@ pub(in crate::sync) fn repair_and_refresh_document_projection<
             ctx,
         )?;
         let (origin, known) = (ports.client.api_origin(), &stale.newer_group_keys);
-        for path in linked_paths(&current_projection) {
+        let cur_wire = DocumentProjectionWire::from_wire(&current_projection);
+        for path in cur_wire.linked_container_paths() {
             report_older_group_keys(ports.storage, path, known, origin, ctx.now_iso);
         }
-        stale = StaleDocumentFolders::of(ports.storage, &current_projection, ctx.group_policies)?;
+        stale = StaleDocumentFolders::of(ports.storage, cur_wire, ctx.group_policies)?;
     }
     let was_stale = !stale.linked.is_empty();
     let newly = repair_document_ancestors_standalone(
-        ports.storage,
-        ports.client,
-        ports.crypto,
-        ports.rng,
-        ports.held_citations,
-        &current_projection,
+        ports,
+        DocumentProjectionWire::from_wire(&current_projection),
         None,
         ctx,
         known_keks,

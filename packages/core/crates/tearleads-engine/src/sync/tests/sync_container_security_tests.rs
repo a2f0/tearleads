@@ -271,8 +271,9 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     let clock = FixedClock(9_000);
     let forged_root = forge_container_public_key(&root.writer_projection);
 
+    let forged_wire = crate::sync::mutations::ContainerProjectionWire::from_wire(&forged_root);
     assert!(matches!(
-        unwrap_container_kek_path_for_mutation(&crypto, &forged_root, &caller_keys, &known_keks),
+        unwrap_container_kek_path_for_mutation(&crypto, forged_wire, &caller_keys, &known_keks),
         Err(SyncError::Crypto(_))
     ));
     assert!(matches!(

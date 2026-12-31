@@ -148,10 +148,7 @@ pub fn match_acknowledged_mutations_by_container_id(
         }
     }
     let mut matched: Vec<Option<ContainerMutationAck>> = vec![None; heads.len()];
-    for item_idx in 0..ack_items.len() {
-        let Some(ack_wire) = ack_items.get(item_idx) else {
-            continue;
-        };
+    for ack_wire in ack_items.iter() {
         let ack_cid = ack_wire.container_id().ok_or_else(|| {
             SyncError::Protocol(format!("{context} ack missing non-empty containerId"))
         })?;
@@ -201,8 +198,9 @@ pub fn parse_and_verify_container_create_ack(
     metadata_expected: &DocumentCreatePlanExpectation<'_>,
     resp: ContainerMutationAckWire<'_>,
 ) -> Result<ContainerCreateWithMetadataAck, SyncError> {
-    let (ctr_resp, meta) = resp.parse_create_parts()?;
+    let (ctr_resp, meta_wire) = resp.parse_create_parts()?;
     let container = parse_and_verify_container_mutation_ack(container_plan, ctr_resp)?;
+    let meta = meta_wire.parse()?;
     if meta.id != metadata_expected.expected_document_id
         || meta.id != container_plan.metadata_document_id
         || meta.content_key_epoch != metadata_expected.expected_content_key_epoch

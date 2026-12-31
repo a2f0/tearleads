@@ -32,6 +32,7 @@ use crate::sync::ids::{DocumentId, ManifestHash, OrganizationId};
 use crate::sync::keys::crypto_dek::{
     derive_document_content_key_commitment, unwrap_document_dek_from_parsed_targets,
 };
+use crate::sync::mutations::DocumentProjectionWire;
 use crate::sync::mutations::author::ContainerMutationAuthor;
 use crate::sync::mutations::stale_document_folders::StaleDocumentFolders;
 use crate::sync::mutations::workflows::ContainerMutationContext;
@@ -160,8 +161,12 @@ fn plan_stale_document_content_key_heal_verified<
 ) -> Result<ResolvedStaleHealMaterial, SyncError> {
     let raw = doc_projection.as_value();
     let parsed = parse_stale_heal_input(raw)?;
-    let collected_keks =
-        collect_document_container_keks(ports.crypto, raw, caller_keys, known_container_keks)?;
+    let collected_keks = collect_document_container_keks(
+        ports.crypto,
+        DocumentProjectionWire::from_wire(raw),
+        caller_keys,
+        known_container_keks,
+    )?;
     let prior_entries = recover_prior_document_deks(
         ports.storage,
         ports.client,
@@ -285,8 +290,11 @@ pub(crate) fn push_queued_document_updates_with_heal<
     let mut pass = PushHealPass::Initial;
 
     loop {
-        let stale =
-            StaleDocumentFolders::of(ports.storage, doc_projection.as_value(), ctx.group_policies)?;
+        let stale = StaleDocumentFolders::of(
+            ports.storage,
+            DocumentProjectionWire::from_wire(doc_projection.as_value()),
+            ctx.group_policies,
+        )?;
         if !stale.linked.is_empty() {
             let refreshed = repair_and_refresh_document_projection(
                 ports,
@@ -301,8 +309,11 @@ pub(crate) fn push_queued_document_updates_with_heal<
             doc_projection = VerifiedStaleHealProjection(refreshed);
         }
 
-        let stale =
-            StaleDocumentFolders::of(ports.storage, doc_projection.as_value(), ctx.group_policies)?;
+        let stale = StaleDocumentFolders::of(
+            ports.storage,
+            DocumentProjectionWire::from_wire(doc_projection.as_value()),
+            ctx.group_policies,
+        )?;
         let linked_check = parse_linked_folder_keys_check(doc_projection.as_value())?;
         assert_linked_folder_keys_current(&linked_check, stale)?;
         let active = resolve_active_push_material(
@@ -409,8 +420,12 @@ fn resolve_active_push_material<
             healed: Some(healed),
         });
     }
-    let collected =
-        collect_document_container_keks(ports.crypto, raw, ctx.caller_keys, known_keks)?;
+    let collected = collect_document_container_keks(
+        ports.crypto,
+        DocumentProjectionWire::from_wire(raw),
+        ctx.caller_keys,
+        known_keks,
+    )?;
     let active = parse_active_bundle(raw)?;
     let dek = unwrap_document_dek_from_parsed_targets(
         document_id,

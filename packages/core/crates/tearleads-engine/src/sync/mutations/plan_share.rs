@@ -126,18 +126,17 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     rng: &mut R,
     input: &ContainerSharePlanInput<'_>,
 ) -> Result<ContainerSharePlan, SyncError> {
-    let raw_projection = input.projection.as_raw();
     let leaf = read_projection_leaf_wire(input.projection)?;
     let all_policies: Vec<GroupPrincipalPolicyRef> =
         input.group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        raw_projection,
+        input.projection,
         &input.author.signer_user_id,
         &input.author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
-    let stale = StaleLevels::compared_with(raw_projection, input.group_policies)?;
+    let stale = StaleLevels::compared_with(input.projection, input.group_policies)?;
     if !stale.newer_group_keys.is_empty() {
         return Err(SyncError::Protocol(format!(
             "container {} or one above it needs a new key before it can be shared",
@@ -153,7 +152,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     }
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
-        raw_projection,
+        input.projection,
         input.caller_keys,
         input.known_keks,
     )?;
@@ -164,7 +163,7 @@ pub fn build_container_share_plan<C: BulkCryptoPort + ?Sized, R: RngPort + ?Size
     })?;
     // Whoever gets the first grant here could never rekey a folder above. Later
     // grants find the path current, as no rotation may leave it outdated.
-    if !carries_direct_grant(raw_projection) {
+    if !carries_direct_grant(input.projection) {
         let _ = leaf.as_parent()?.public_key.for_wrapping()?;
     }
 

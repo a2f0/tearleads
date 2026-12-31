@@ -88,7 +88,7 @@ pub(super) fn unwrap_pull_keks<C: BulkCryptoPort + ?Sized>(
     if let Some(ctr_proj) = extra_container_projection {
         let keks = unwrap_container_kek_path_for_mutation(
             crypto,
-            ctr_proj,
+            crate::sync::mutations::ContainerProjectionWire::from_wire(ctr_proj),
             mutation_ctx.caller_keys,
             &unwrapped_keks,
         )?;
@@ -105,7 +105,7 @@ pub(super) fn unwrap_pull_keks<C: BulkCryptoPort + ?Sized>(
         for auth in paths {
             if let Ok(keks) = unwrap_container_kek_path_for_mutation(
                 crypto,
-                auth,
+                crate::sync::mutations::ContainerProjectionWire::from_wire(auth),
                 mutation_ctx.caller_keys,
                 &unwrapped_keks,
             ) {

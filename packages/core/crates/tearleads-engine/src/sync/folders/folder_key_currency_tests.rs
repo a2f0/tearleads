@@ -158,19 +158,16 @@ fn bob_gets_no_key_of_a_document_that_is_linked() {
         let document = case.document_in(&case.world.other.writer_projection);
         let server = Server::of(&[&case.served(answer)], Some(&document));
         let sent = case.run(case.lane(), &server, |l| {
-            mutate_document_link_set(
+            let mut ports = crate::sync::MutationPorts::new(
                 l.exec,
                 l.db,
                 l.client,
                 &PureRustBulkCrypto,
                 l.rng,
                 l.held,
-                DOCUMENT,
-                SUB,
-                DocumentLinkSetOp::Link,
-                NOW,
-            )
-            .map(drop)
+            );
+            mutate_document_link_set(&mut ports, DOCUMENT, SUB, DocumentLinkSetOp::Link, NOW)
+                .map(drop)
         });
         for link in sent.bodies("/link") {
             let opened = case.bob_opens(DOCUMENT, &link["contentKeyBundle"]);

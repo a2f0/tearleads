@@ -43,6 +43,17 @@ pub(in crate::sync) struct SignedLevel {
     pub(in crate::sync) kek_json: Value,
 }
 
+impl SignedLevel {
+    fn as_parent_wrap_target(&self) -> crate::sync::mutations::ParentContainerWrapTarget<'_> {
+        crate::sync::mutations::ParentContainerWrapTarget {
+            container_id: &self.id,
+            key_epoch_id: &self.key_epoch_id,
+            key_epoch_hash: &self.key_pk_fp,
+            public_key_b64: &self.key_pk_b64,
+        }
+    }
+}
+
 pub(in crate::sync) struct SignedLevelSpec<'a> {
     pub(in crate::sync) org_id: &'a str,
     pub(in crate::sync) cid: &'a str,
@@ -125,17 +136,10 @@ pub(in crate::sync) fn build_signed_level(
     let mut wraps = Vec::new();
     let mut targets = Vec::new();
     if let Some(pw) = parent {
-        let (w, t) = build_container_parent_wrap(
-            rng,
-            &key_epoch_id,
-            &derived.manifest_hash,
-            &pw.id,
-            &pw.key_epoch_id,
-            &pw.key_pk_fp,
-            &pw.key_pk_b64,
-            &kek,
-        )
-        .unwrap();
+        let target = pw.as_parent_wrap_target();
+        let (w, t) =
+            build_container_parent_wrap(rng, &key_epoch_id, &derived.manifest_hash, &target, &kek)
+                .unwrap();
         wraps.push(w);
         targets.push(t);
     }

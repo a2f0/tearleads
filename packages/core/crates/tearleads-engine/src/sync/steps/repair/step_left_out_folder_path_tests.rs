@@ -18,7 +18,6 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::test_support::TestRng;
 
 use crate::sync::SyncError;
-use crate::sync::documents::document_link_set::{DocumentLinkSetOp, mutate_document_link_set};
 use crate::sync::mutations::stale_levels::StaleLevels;
 use crate::sync::mutations::{
     ContainerProjectionWire, ContainerSharePlanInput, ContainerShareRecipient,
@@ -92,12 +91,15 @@ pub(in crate::sync) fn write(left_out: &mut LeftOut, need: Need) -> Result<(), S
             return create_document_in_container(&mut team.lane, storage, client, rng, held, input)
                 .map(drop);
         }
-        projection_with_current_ancestors(
+        let mut lane_ports = crate::sync::mutations::SyncLanePorts::new(
             storage,
             client,
             &PureRustBulkCrypto,
             rng,
             held,
+        );
+        projection_with_current_ancestors(
+            &mut lane_ports,
             FOLDER,
             old,
             &team.lane.mutation_context(SIGNED_AT),
@@ -151,7 +153,9 @@ fn the_folders_of_a_path_get_one_new_key_each_from_the_top_down() {
             );
             let groups = left_out.team.lane.group_policies();
             for folder in left_out.folders.borrow().iter() {
-                let stale = StaleLevels::compared_with(folder, groups).unwrap();
+                let stale =
+                    StaleLevels::compared_with(ContainerProjectionWire::from_wire(folder), groups)
+                        .unwrap();
                 assert_eq!(stale, StaleLevels::default(), "{label}");
             }
         }
@@ -228,20 +232,7 @@ fn a_link_that_is_refused_renews_no_folder_for_its_group() {
         let lane = &mut left_out.team.lane;
         lane.register_trusted_signer_key(identity, key).unwrap();
     }
-    let refused = left_out.run(|team, http| {
-        mutate_document_link_set(
-            &mut team.lane,
-            &mut team.here.storage,
-            &mut authed_mock_client(http, &CLOCK),
-            &PureRustBulkCrypto,
-            &mut SplitMixRng(0xF0DE),
-            &mut HeldProjectionCitations::default(),
-            &id,
-            FOLDER,
-            DocumentLinkSetOp::Link,
-            SIGNED_AT,
-        )
-    });
+    let refused = left_out.link_document(&id, FOLDER);
     assert!(
         matches!(refused, Err(SyncError::ContainerAuthorAccess(_))),
         "{refused:?}"

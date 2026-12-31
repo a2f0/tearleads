@@ -49,18 +49,18 @@ fn relink(
     let mut http = DynamicMockHttp::new(|request: &HttpRequest| {
         policy_answer(&served[groups.get()], request).unwrap_or_else(|| answer(request))
     });
-    let result = mutate_document_link_set(
+    let mut client = authed_mock_client(&mut http, &CLOCK);
+    let mut rng = SplitMixRng(0x6209);
+    let mut held = HeldProjectionCitations::default();
+    let mut ports = crate::sync::MutationPorts::new(
         lane,
         db,
-        &mut authed_mock_client(&mut http, &CLOCK),
+        &mut client,
         &PureRustBulkCrypto,
-        &mut SplitMixRng(0x6209),
-        &mut HeldProjectionCitations::default(),
-        DOC,
-        BELOW,
-        op,
-        SIGNED_AT,
+        &mut rng,
+        &mut held,
     );
+    let result = mutate_document_link_set(&mut ports, DOC, BELOW, op, SIGNED_AT);
     (http.requests, result.map(drop))
 }
 

@@ -40,10 +40,15 @@ pub(super) fn relinked(
     std::mem::swap(&mut case.world.db, &mut before);
     let mut linked = None;
     let sent = case.run(lane, &server, |l| {
-        let aes = &PureRustBulkCrypto;
-        mutate_document_link_set(
-            l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, target, op, NOW,
-        )?;
+        let mut ports = crate::sync::MutationPorts::new(
+            l.exec,
+            l.db,
+            l.client,
+            &PureRustBulkCrypto,
+            l.rng,
+            l.held,
+        );
+        mutate_document_link_set(&mut ports, DOCUMENT, target, op, NOW)?;
         linked = l
             .exec
             .get_verified_doc_projection_for_reconcile(DOCUMENT)

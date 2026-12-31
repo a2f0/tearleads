@@ -255,11 +255,15 @@ fn a_link_renews_the_folders_that_the_document_is_in_already() {
     let nested = Nested::new(&case, &BELOW_SUB, |folder| folder);
     let server = nested.server(&[&case.world.other.writer_projection]);
     let sent = case.run(case.lane(), &server, |l| {
-        let (aes, op) = (&PureRustBulkCrypto, DocumentLinkSetOp::Link);
-        mutate_document_link_set(
-            l.exec, l.db, l.client, aes, l.rng, l.held, DOCUMENT, HOME, op, NOW,
-        )
-        .map(drop)
+        let mut ports = crate::sync::MutationPorts::new(
+            l.exec,
+            l.db,
+            l.client,
+            &PureRustBulkCrypto,
+            l.rng,
+            l.held,
+        );
+        mutate_document_link_set(&mut ports, DOCUMENT, HOME, DocumentLinkSetOp::Link, NOW).map(drop)
     });
     let renewed = [SUB, BELOW_SUB[0], BELOW_SUB[1]].map(|id| format!("/containers/{id}/rekey"));
     sent.result.as_ref().unwrap();

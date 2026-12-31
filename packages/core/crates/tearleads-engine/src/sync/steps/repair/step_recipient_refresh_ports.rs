@@ -162,3 +162,27 @@ where
         Ok(true)
     }
 }
+
+impl<'p, 'c, S: ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized, C: ?Sized, R: ?Sized>
+    MutationPorts<'p, 'c, S, H, K, C, R>
+{
+    /// Bundles borrowed executor, storage, HTTP, crypto, RNG, and citation ports.
+    #[inline]
+    pub const fn new(
+        exec: &'p mut DefaultSyncLaneExecutor,
+        storage: &'p mut S,
+        client: &'p mut SyncHttpClient<'c, H, K>,
+        crypto: &'p C,
+        rng: &'p mut R,
+        held: &'p mut HeldProjectionCitations,
+    ) -> Self {
+        Self {
+            exec,
+            storage,
+            client,
+            crypto,
+            rng,
+            held,
+        }
+    }
+}

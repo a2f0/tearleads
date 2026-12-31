@@ -375,7 +375,7 @@ where
 {
     let keks = unwrap_container_kek_path_for_mutation(
         crypto,
-        container.as_value(),
+        crate::sync::mutations::ContainerProjectionWire::from_wire(container.as_value()),
         caller_keys,
         &StringMap::new(),
     )?;

@@ -17,7 +17,7 @@ use super::codec::plan_wire::DirectGrantsWire;
 use super::plan_helpers::{ProjectionLeaf, read_projection_leaf_wire, sort_grants_and_heads};
 use super::plan_kek_rotate::{mint_and_seal_rotated_kek, refresh_user_device_heads_for_input};
 use super::plan_rekey::{
-    ContainerRotationPlan, ContainerRotationPlanInput, RotationFinalizeInput,
+    ContainerRotationPlan, ContainerRotationPlanInput, MoveDestination, RotationFinalizeInput,
     finalize_rotation_plan,
 };
 use super::projection_verify::ContainerProjectionWire;
@@ -90,14 +90,14 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
     let all_policies: Vec<GroupPrincipalPolicyRef> =
         input.group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        input.projection,
+        source_wire,
         &input.author.signer_user_id,
         &input.author.organization_id,
         ContainerAccessLevel::Admin,
         &all_policies,
     )?;
     assert_author_access_on_projection(
-        dest_projection.as_raw(),
+        dest_projection,
         &input.author.signer_user_id,
         &input.author.organization_id,
         ContainerAccessLevel::Write,
@@ -105,13 +105,13 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
     )?;
     let unwrapped = unwrap_container_kek_path_for_mutation(
         crypto,
-        input.projection,
+        source_wire,
         input.caller_keys,
         input.known_keks,
     )?;
     let unwrapped_all = unwrap_container_kek_path_for_mutation(
         crypto,
-        dest_projection.as_raw(),
+        dest_projection,
         input.caller_keys,
         &unwrapped,
     )?;
@@ -157,8 +157,10 @@ pub(crate) fn build_container_move_plan<C: BulkCryptoPort + ?Sized, R: RngPort +
             new_parent_manifest_hash: Some(dest.manifest_hash),
             parent_target: Some(dest.as_parent()?),
             unwrapped_keks: &unwrapped_all,
-            dest_leaf: Some(&dest),
-            dest_projection: Some(dest_projection),
+            destination: Some(MoveDestination {
+                leaf: &dest,
+                projection: dest_projection,
+            }),
             direct_grants,
             referenced_principal_heads,
             referenced_user_device_heads,
@@ -191,7 +193,7 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
     }
     let all_policies: Vec<GroupPrincipalPolicyRef> = group_policies.values().cloned().collect();
     assert_author_access_on_projection(
-        projection.as_raw(),
+        projection,
         &author.signer_user_id,
         &author.organization_id,
         ContainerAccessLevel::Admin,
@@ -236,9 +238,9 @@ pub(super) fn build_container_recite_plan<R: RngPort + ?Sized>(
         "systemSlot": leaf.system_slot,
         "containerKeyEpochId": leaf.key_epoch_id,
         "containerKeyPublicKey": leaf.key_public_key,
-        "directGrants": leaf.direct_grants_json(),
-        "referencedPrincipalHeads": leaf.referenced_principal_heads_json(),
-        "referencedUserDeviceHeads": leaf.referenced_user_device_heads_json(),
+        "directGrants": leaf.state_array_or_raw("directGrants"),
+        "referencedPrincipalHeads": leaf.state_array_or_raw("referencedPrincipalHeads"),
+        "referencedUserDeviceHeads": leaf.state_array_or_raw("referencedUserDeviceHeads"),
     })?;
     let request = crate::json_obj! {
         "body": &body,
