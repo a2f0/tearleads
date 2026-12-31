@@ -6,10 +6,11 @@ use tearleads_client::ports::StoragePort;
 #[path = "org/served_folder_parse.rs"]
 mod parse;
 
-pub(super) use self::parse::{RekeyedFolderProjectionRef, UnverifiedServedFolderWire};
+use self::parse::RekeyedFolderProjectionRef;
+pub(super) use self::parse::UnverifiedServedFolderWire;
 use super::member_key_look::WrappedMember;
 use crate::sync::SyncError;
-use crate::sync::mutations::ContainerMutationContext;
+use crate::sync::mutations::{ContainerMutationContext, RotatedContainerResult};
 
 /// Container projection that has passed organization scope validation and
 /// [`ContainerMutationContext::accept`], preventing unverified server answers
@@ -43,21 +44,27 @@ impl VerifiedFolderProjection {
 
     /// Whom the key of the verified folder is wrapped for by name, and for which key.
     pub(super) fn wrapped_people(&self) -> Result<Vec<WrappedMember>, SyncError> {
-        RekeyedFolderProjectionRef::from_rekeyed(&self.0).wrapped_people()
+        RekeyedFolderProjectionRef::from_verified(&self.0).wrapped_people()
     }
 
     /// User IDs named in this verified folder's direct-share heads.
     pub(super) fn named_people(&self) -> Vec<String> {
-        RekeyedFolderProjectionRef::from_rekeyed(&self.0).named_people()
+        RekeyedFolderProjectionRef::from_verified(&self.0).named_people()
     }
 
     pub(super) fn folders_above(&self) -> Vec<String> {
-        RekeyedFolderProjectionRef::from_rekeyed(&self.0).folders_above()
+        RekeyedFolderProjectionRef::from_verified(&self.0).folders_above()
     }
 
-    /// The folders above `self` that have changed in `after`, a later verified copy of the same folder.
-    pub(super) fn changed_above(&self, after: RekeyedFolderProjectionRef<'_>) -> Vec<String> {
-        RekeyedFolderProjectionRef::from_rekeyed(&self.0).changed_above(after)
+    /// The folders above `self` that have changed in `after`, a verified rekey of the same folder.
+    pub(super) fn changed_above(&self, after: &RotatedContainerResult) -> Vec<String> {
+        self.changed_above_ref(RekeyedFolderProjectionRef::from_verified(
+            &after.writer_projection,
+        ))
+    }
+
+    fn changed_above_ref(&self, after: RekeyedFolderProjectionRef<'_>) -> Vec<String> {
+        RekeyedFolderProjectionRef::from_verified(&self.0).changed_above(after)
     }
 }
 
@@ -84,14 +91,14 @@ mod tests {
         let after_mid = folder(["a", "e", "d"]);
         let after_both = folder(["f", "e", "d"]);
         assert_eq!(
-            before.changed_above(RekeyedFolderProjectionRef::from_rekeyed(&after_leaf)),
+            before.changed_above_ref(RekeyedFolderProjectionRef::from_verified(&after_leaf)),
             [""; 0]
         );
         assert_eq!(
-            before.changed_above(RekeyedFolderProjectionRef::from_rekeyed(&after_mid)),
+            before.changed_above_ref(RekeyedFolderProjectionRef::from_verified(&after_mid)),
             ["folder-1"]
         );
-        let both = before.changed_above(RekeyedFolderProjectionRef::from_rekeyed(&after_both));
+        let both = before.changed_above_ref(RekeyedFolderProjectionRef::from_verified(&after_both));
         assert_eq!(both, ["folder-0", "folder-1"]);
         assert_eq!(before.folders_above(), ["folder-0", "folder-1"]);
     }

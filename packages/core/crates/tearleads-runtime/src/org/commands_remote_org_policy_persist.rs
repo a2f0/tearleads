@@ -10,7 +10,9 @@ use tearleads_client::repos::principal_policy::{
     PrincipalPolicyBundle, get_current_principal_policy_bundle,
     save_current_principal_policy_bundle,
 };
-use tearleads_engine::admin::granted_folders::record_folders_without_new_key;
+use tearleads_engine::admin::granted_folders::{
+    CommittedGroupMutationRequestRef, record_folders_without_new_key,
+};
 use tearleads_engine::admin::policy_history::{
     PersistPolicyHistoryIndexInput, persist_verified_policy_history_index,
     prune_superseded_policy_bundles_for_org,
@@ -271,7 +273,12 @@ pub(crate) fn persist_committed_policy_bundles<S: StoragePort + ?Sized>(
     match stored {
         Ok(groups) => {
             // The commit stands, whether or not its notice can be stored.
-            let _ = record_folders_without_new_key(storage, organization_id, request, now_iso);
+            let _ = record_folders_without_new_key(
+                storage,
+                organization_id,
+                CommittedGroupMutationRequestRef::from_request(request),
+                now_iso,
+            );
             groups
         }
         Err(_) => Vec::new(),

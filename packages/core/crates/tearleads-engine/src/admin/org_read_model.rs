@@ -21,7 +21,7 @@ pub use super::org_read_model_apply::{
 use super::org_read_model_machine::{
     ReconcileEvent, ReconcileState, ReconcileStep, RecoveryBudget, transition_reconcile,
 };
-pub use super::org_read_model_parse::parse_org_read_model_page;
+pub use super::org_read_model_parse::{OrgReadModelPageWire, parse_org_read_model_page};
 use super::wire::push_query_param;
 use crate::sync::{SyncError, validate_path_segment};
 
