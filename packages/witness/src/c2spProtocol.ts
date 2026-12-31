@@ -39,6 +39,20 @@ export interface ParsedAddCheckpointRequest {
   readonly treeSize: number;
 }
 
+function decodeCanonicalBase64MinLength(
+  input: string,
+  minLength: number,
+): Uint8Array | null {
+  if (input.length === 0 || input.length % 4 !== 0) {
+    return null;
+  }
+  const decoded = Buffer.from(input, "base64");
+  if (decoded.length < minLength || decoded.toString("base64") !== input) {
+    return null;
+  }
+  return new Uint8Array(decoded);
+}
+
 function parseNoteSignatureLine(line: string): ParsedNoteSignature {
   if (!line.startsWith(C2SP_NOTE_SIG_PREFIX)) {
     throw new Error("Signature line must start with em-dash prefix");
@@ -53,13 +67,14 @@ function parseNoteSignatureLine(line: string): ParsedNoteSignature {
     throw new Error("Signature key name is invalid");
   }
   const encoded = rest.slice(spaceIndex + 1);
-  const decoded = decodeCanonicalBase64ExactLength(
-    encoded,
-    C2SP_KEY_ID_BYTES + ED25519_SIGNATURE_BYTES,
-  );
+  // C2SP signed-note signature payloads carry a 4-byte key ID plus a
+  // key-type-specific signature (e.g. 64 bytes for Ed25519 0x01 or 72 bytes
+  // for cosignature/v1 0x04). Accept any canonical >=4-byte payload here so
+  // unknown keys with non-68-byte payloads are ignored rather than rejected.
+  const decoded = decodeCanonicalBase64MinLength(encoded, C2SP_KEY_ID_BYTES);
   if (decoded === null) {
     throw new Error(
-      "Signature payload must be canonical base64 of 68 bytes (keyId || sig)",
+      "Signature payload must be canonical base64 of at least 4 bytes",
     );
   }
   return {
@@ -214,7 +229,8 @@ export function verifyLogNoteSignature(
   for (const sig of parsed.signatures) {
     if (
       sig.keyName !== expectedLogVkey.keyName ||
-      !keyIdsEqual(sig.keyId, expectedLogVkey.keyId)
+      !keyIdsEqual(sig.keyId, expectedLogVkey.keyId) ||
+      sig.signature.byteLength !== ED25519_SIGNATURE_BYTES
     ) {
       continue;
     }

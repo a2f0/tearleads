@@ -87,6 +87,16 @@ export class WitnessLogState extends DurableObject<WitnessEnvRecord> {
         status: 409,
       };
     }
+    if (
+      input.treeSize === stored.treeSize &&
+      input.rootHashHex !== stored.rootHashHex
+    ) {
+      return {
+        body: "Conflicting root hash for known tree size\n",
+        contentType: "text/plain; charset=utf-8",
+        status: 409,
+      };
+    }
 
     const consistency = verifyRfc9162ConsistencyProof({
       firstRoot: new Uint8Array(Buffer.from(stored.rootHashHex, "hex")),

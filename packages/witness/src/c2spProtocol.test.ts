@@ -98,6 +98,28 @@ describe("c2spProtocol", () => {
       formatC2spVkey(origin, C2SP_ED25519_SIG_TYPE, otherKeys.publicKey),
     );
     expect(verifyLogNoteSignature(parsed, otherVkey)).toBe(false);
+
+    // Extra 76-byte cosignature/v1 line from an unknown witness key must be
+    // ignored per C2SP signed-note rather than rejecting the whole note.
+    const witnessKeys = deriveEd25519KeyPairFromSeed(
+      new Uint8Array(32).fill(0x33),
+    );
+    const cosigLine = signC2spCosignatureV1Line({
+      keyId: computeC2spKeyId(
+        "other-witness.example/w1",
+        C2SP_COSIGNATURE_V1_SIG_TYPE,
+        witnessKeys.publicKey,
+      ),
+      noteBody,
+      privateKey: witnessKeys.privateKey,
+      timestampUnixSeconds: 1_760_000_000,
+      witnessId: "other-witness.example/w1",
+    });
+    const parsedWithCosig = parseAddCheckpointRequest(
+      `${requestBody}${cosigLine}`,
+    );
+    expect(parsedWithCosig.signatures).toHaveLength(2);
+    expect(verifyLogNoteSignature(parsedWithCosig, logVkey)).toBe(true);
   });
 
   test("rejects malformed add-checkpoint bodies", () => {

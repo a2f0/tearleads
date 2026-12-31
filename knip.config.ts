@@ -225,6 +225,7 @@ const baseConfig = {
     "packages/witness": {
       entry: [
         "src/**/*.test.ts",
+        "scripts/**/*.test.ts",
         "scripts/generateWitnessEnv.ts",
         "scripts/validateWitnessEnv.ts",
       ],
@@ -467,7 +468,11 @@ const productionConfig = {
         "scripts/generateWitnessEnv.ts!",
         "scripts/validateWitnessEnv.ts!",
       ],
-      project: [...productionProject, "scripts/**/*.ts!"],
+      project: [
+        ...productionProject,
+        "scripts/**/*.ts!",
+        "!scripts/**/*.test.ts",
+      ],
       ignoreDependencies: ["cloudflare"],
     },
   },

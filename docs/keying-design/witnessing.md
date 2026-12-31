@@ -21,7 +21,8 @@ plaintext, tenant IDs, or object metadata:
 - Witnesses receive only `(logId, treeSize, 32-byte logRoot)` plus an RFC 9162
   consistency proof from the previous tree size they cosigned.
 - Once a witness cosigns tree size `n + k`, it refuses to cosign a smaller size
-  `n` or any conflicting root at the same size (`422 Unprocessable Entity`).
+  `n` or any conflicting root at the same size (`409 Conflict` / `422
+  Unprocessable Entity`).
 - Clients verify a pinned witness quorum (`2M - N > f`) alongside the log's
   authoritative post-quantum **ML-DSA-87** signature before unwrapping keys,
   decrypting content, wrapping recipients, or publishing mutations.
@@ -114,8 +115,10 @@ Key implementation details:
   single-row `log_head` table (`origin`, `tree_size`, `root_hash_hex`,
   `last_cosigned_at`). Concurrent requests serialize atomically, stale
   `oldSize` values answer `409 Conflict` with `Content-Type: text/x.tlog.size`,
-  forks and bad consistency proofs answer `422 Unprocessable Entity`, and the
-  monotonic head commits to SQLite **before** signing the cosignature.
+  unknown origins answer `404 Not Found`, equal-size root conflicts answer
+  `409 Conflict` (`text/plain`), invalid consistency proofs answer `422
+  Unprocessable Entity`, and the monotonic head commits to SQLite **before**
+  signing the cosignature.
 - **Secret isolation:** witness signing seeds live in
   `.secrets/<tier>/witness.env` (`WITNESS_SLOTS_JSON`,
   `WITNESS_ALLOWED_LOGS_JSON`), separate from `.secrets/<tier>/worker.env`. The

@@ -99,6 +99,7 @@
       "inputs": [
         "scripts/deploy/softReset/**",
         "packages/api-shared/drizzle/**",
+        "packages/api-shared/src/c2sp.ts",
         "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
         "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
         "packages/core/crates/tearleads-client/src/schema/tables/**",

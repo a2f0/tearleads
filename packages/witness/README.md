@@ -13,7 +13,7 @@ config-only cutover runbook to independent third-party C2SP witness networks.
 
 | Route | Purpose |
 | --- | --- |
-| `POST /<slotId>/add-checkpoint` | Standard `c2sp.org/tlog-witness` submission endpoint (`403` unknown log/bad sig, `409` `text/x.tlog.size` stale size, `422` fork or invalid RFC 9162 proof, `200` `cosignature/v1`) |
+| `POST /<slotId>/add-checkpoint` | Standard `c2sp.org/tlog-witness` submission endpoint (`404` unknown origin, `403` bad log sig, `409` `text/x.tlog.size` stale size or `text/plain` equal-size root conflict, `422` invalid RFC 9162 proof, `200` `cosignature/v1`) |
 | `GET /health` | Non-secret health check returning `{ ok, slotCount, slots }` |
 | `GET /<slotId>/vkey` | Public C2SP `cosignature/v1` (`0x04`) verifier key for `<slotId>` |
 

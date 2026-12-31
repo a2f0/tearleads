@@ -269,7 +269,8 @@ describe("Cloudflare C2SP Witness Worker", () => {
       Math.floor(Date.parse("2026-12-31T12:02:00.000Z") / 1000),
     );
 
-    // 6. Fork at equal tree size (6 -> 6 with conflicting root) -> 422.
+    // 6. Fork at equal tree size (6 -> 6 with conflicting root) -> 409 without
+    //    text/x.tlog.size per c2sp.org/tlog-witness.
     const forgedRoot = new Uint8Array(32).fill(0xfe);
     const equalFork = await handleWitnessFetch(
       new Request(url, {
@@ -285,7 +286,10 @@ describe("Cloudflare C2SP Witness Worker", () => {
       }),
       env,
     );
-    expect(equalFork.status).toBe(422);
+    expect(equalFork.status).toBe(409);
+    expect(equalFork.headers.get("content-type")).toBe(
+      "text/plain; charset=utf-8",
+    );
 
     // 7. Forked extension (6 -> 7 with forged proof) -> 422.
     const badProof = consistencyProof(leaves, 6, 7).map(
@@ -367,7 +371,7 @@ describe("Cloudflare C2SP Witness Worker", () => {
       }),
       env,
     );
-    expect(unknownLog.status).toBe(403);
+    expect(unknownLog.status).toBe(404);
 
     const tooLarge = await handleWitnessFetch(
       new Request("https://witness.tearleads.com/w1/add-checkpoint", {

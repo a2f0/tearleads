@@ -240,6 +240,34 @@ function findMatchingLogSigningSeed(
   return null;
 }
 
+function resolveApiWitnessTargetKey(
+  target: Record<string, unknown>,
+): { readonly publicKeyHex: string; readonly witnessId: string } | null {
+  const rawVkey = readProp(target, "vkey");
+  if (typeof rawVkey === "string") {
+    const parsedTarget = parseC2spVkey(rawVkey);
+    return {
+      publicKeyHex: Buffer.from(parsedTarget.publicKey).toString("hex"),
+      witnessId: parsedTarget.keyName,
+    };
+  }
+  const rawWitnessId = readProp(target, "witnessId");
+  const rawPubKey = readProp(target, "ed25519PublicKeyBase64");
+  if (typeof rawWitnessId === "string" && typeof rawPubKey === "string") {
+    const decoded = decodeCanonicalBase64ExactLength(rawPubKey, 32);
+    if (decoded === null) {
+      throw new Error(
+        `TRANSPARENCY_WITNESS_CONFIG_JSON ed25519PublicKeyBase64 for '${rawWitnessId}' must decode to 32 canonical bytes`,
+      );
+    }
+    return {
+      publicKeyHex: Buffer.from(decoded).toString("hex"),
+      witnessId: rawWitnessId,
+    };
+  }
+  return null;
+}
+
 function assertWitnessTargetMatchesLocalSlot(
   target: unknown,
   slotByWitnessId: ReadonlyMap<string, WitnessSlotConfig>,
@@ -247,19 +275,17 @@ function assertWitnessTargetMatchesLocalSlot(
   if (!isPlainObject(target)) {
     return;
   }
-  const rawVkey = readProp(target, "vkey");
-  if (typeof rawVkey !== "string") {
+  const resolved = resolveApiWitnessTargetKey(target);
+  if (resolved === null) {
     return;
   }
-  const parsedTarget = parseC2spVkey(rawVkey);
-  const localSlot = slotByWitnessId.get(parsedTarget.keyName);
+  const localSlot = slotByWitnessId.get(resolved.witnessId);
   if (localSlot === undefined) {
     return;
   }
-  const targetHex = Buffer.from(parsedTarget.publicKey).toString("hex");
-  if (targetHex !== localSlot.publicKeyHex) {
+  if (resolved.publicKeyHex !== localSlot.publicKeyHex) {
     throw new Error(
-      `TRANSPARENCY_WITNESS_CONFIG_JSON vkey for '${localSlot.witnessId}' does not match WITNESS_SLOTS_JSON slot '${localSlot.slotId}'`,
+      `TRANSPARENCY_WITNESS_CONFIG_JSON key for '${localSlot.witnessId}' does not match WITNESS_SLOTS_JSON slot '${localSlot.slotId}'`,
     );
   }
 }

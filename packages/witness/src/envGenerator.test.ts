@@ -115,7 +115,11 @@ describe("generateCloudflareWitnessEnv", () => {
     expect(bundle.transparencyLogSigningConfigJson).toBeUndefined();
     expect(bundle.slotCount).toBe(6);
     expect(bundle.requiredWitnesses).toBe(4);
-    expect(formatGeneratedWitnessEnv(bundle, "worker-env")).not.toContain(
+    const renderedWorker = formatGeneratedWitnessEnv(bundle, "worker-env");
+    expect(renderedWorker).toContain(
+      `export TRANSPARENCY_ACTIVE_LOG_ID='${existingLogId}'`,
+    );
+    expect(renderedWorker).not.toContain(
       "TRANSPARENCY_LOG_SIGNING_CONFIG_JSON",
     );
   });
@@ -190,6 +194,28 @@ describe("generateCloudflareWitnessEnv", () => {
         TRANSPARENCY_ACTIVE_LOG_ID: bundle.activeLogId,
         TRANSPARENCY_WITNESS_CONFIG_JSON:
           otherBundle.transparencyWitnessConfigJson,
+      }),
+    ).toThrow("does not match WITNESS_SLOTS_JSON");
+
+    expect(() =>
+      validateWitnessAgainstApiTransparencyEnv(config, {
+        TRANSPARENCY_ACTIVE_LOG_ID: bundle.activeLogId,
+        TRANSPARENCY_WITNESS_CONFIG_JSON: JSON.stringify([
+          {
+            logId: bundle.activeLogId,
+            maxColludingFaults: 1,
+            requiredWitnesses: 3,
+            witnesses: [
+              {
+                ed25519PublicKeyBase64: Buffer.alloc(32, 0xaa).toString(
+                  "base64",
+                ),
+                submissionUrl: "https://witness.tearleads.com/w1",
+                witnessId: "witness.tearleads.com/w1",
+              },
+            ],
+          },
+        ]),
       }),
     ).toThrow("does not match WITNESS_SLOTS_JSON");
   });

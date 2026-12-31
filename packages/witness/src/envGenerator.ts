@@ -314,14 +314,16 @@ export function formatGeneratedWitnessEnv(
 
   const workerLines = [
     `# .secrets/${bundle.tier}/worker.env (${bundle.requiredWitnesses}-of-${bundle.slotCount}, f=${bundle.maxColludingFaults})`,
-    ...(bundle.transparencyLogSigningConfigJson === undefined
-      ? []
-      : [
-          `export TRANSPARENCY_ACTIVE_LOG_ID=${shellSingleQuote(bundle.activeLogId)}`,
-          `export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON=${shellSingleQuote(bundle.transparencyLogSigningConfigJson)}`,
-        ]),
-    `export TRANSPARENCY_WITNESS_CONFIG_JSON=${shellSingleQuote(bundle.transparencyWitnessConfigJson)}`,
+    `export TRANSPARENCY_ACTIVE_LOG_ID=${shellSingleQuote(bundle.activeLogId)}`,
   ];
+  if (bundle.transparencyLogSigningConfigJson !== undefined) {
+    workerLines.push(
+      `export TRANSPARENCY_LOG_SIGNING_CONFIG_JSON=${shellSingleQuote(bundle.transparencyLogSigningConfigJson)}`,
+    );
+  }
+  workerLines.push(
+    `export TRANSPARENCY_WITNESS_CONFIG_JSON=${shellSingleQuote(bundle.transparencyWitnessConfigJson)}`,
+  );
 
   if (target === "witness-env") {
     return `${witnessLines.join("\n")}\n`;

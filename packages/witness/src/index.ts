@@ -102,7 +102,7 @@ async function handleAddCheckpoint(
 
   const allowedLog = config.allowedLogsByOrigin.get(parsed.origin);
   if (allowedLog === undefined) {
-    return textResponse("Unknown log origin\n", 403);
+    return textResponse("Unknown log origin\n", 404);
   }
   if (!verifyLogNoteSignature(parsed, allowedLog.vkey)) {
     return textResponse("Invalid log note signature\n", 403);
