@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { clearStaleLocalState, restoreBackupArtifact } from "./backupRestore";
-import { openHeaderGetInfo } from "./explorerGetInfo";
+import { openHeaderGetInfo } from "./explorer/explorerGetInfo";
 
 let artifactPath: string;
 let folderId: string;
