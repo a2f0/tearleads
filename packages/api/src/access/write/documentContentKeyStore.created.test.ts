@@ -36,8 +36,8 @@ import {
   assertDocumentKekTargetsCurrent,
   resolveCurrentDocumentKekTargets,
 } from "../read/documentKekTargets";
-import { getCurrentDocumentHeadWithLinks } from "../shared/internal/accessManifestHeadReads";
-import { storedDocumentHeadWithLinks } from "../shared/internal/accessManifestStore";
+import { getCurrentDocumentHeadWithLinks } from "../shared/internal/manifests/accessManifestHeadReads";
+import { storedDocumentHeadWithLinks } from "../shared/internal/manifests/accessManifestStore";
 import {
   storeVerifiedAccessManifest,
   storeVerifiedAccessManifestInTransaction,

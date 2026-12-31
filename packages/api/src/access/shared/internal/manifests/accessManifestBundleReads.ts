@@ -7,7 +7,7 @@ import type {
 } from "@tearleads/crypto";
 import { readKeyingCanonicalJson } from "@tearleads/crypto";
 import { eq, inArray, type SQL } from "drizzle-orm";
-import { uniqueSortedStrings as unique } from "../../../utils/array";
+import { uniqueSortedStrings as unique } from "../../../../utils/array";
 import { toStoredAccessEvent } from "./accessEventLookup";
 import {
   type StoredAccessManifestBundle,

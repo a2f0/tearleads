@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import {
   principalStatePayloadSelect,
   principalStateSelect,
-} from "./principalStateRecords";
+} from "./principals/principalStateRecords";
 
 // Writers verify the stored representation from an insert's RETURNING row
 // instead of selecting it back. That is sound only while RETURNING yields what

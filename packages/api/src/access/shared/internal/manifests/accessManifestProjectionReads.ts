@@ -8,7 +8,7 @@ import type {
   ReferencedPrincipalHead,
 } from "@tearleads/crypto";
 import { asc, eq, inArray } from "drizzle-orm";
-import { uniqueSortedStrings as unique } from "../../../utils/array";
+import { uniqueSortedStrings as unique } from "../../../../utils/array";
 
 /**
  * access projection tables are derived cache only.

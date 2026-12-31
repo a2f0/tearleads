@@ -2,12 +2,12 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { accessManifestHeads } from "@tearleads/api-shared/schema";
 import type { AccessObjectKind } from "@tearleads/crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
-import { uniqueSortedStrings as unique } from "../../../utils/array";
+import { uniqueSortedStrings as unique } from "../../../../utils/array";
 import {
   type HeldLockMode,
   recordTransactionLock,
   transactionHoldsLock,
-} from "../../../utils/transactionLocks";
+} from "../../../../utils/transactionLocks";
 
 export interface StoredAccessManifestHead {
   readonly objectKind: AccessObjectKind;

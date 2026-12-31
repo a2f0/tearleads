@@ -41,7 +41,6 @@
   "directoryFileCounts": {
     "formal/tla/document-sync": 71,
     "formal/tla/local-trust": 79,
-    "packages/api/src/access/shared/internal": 84,
     "packages/app-web/e2e": 121
   },
   "fileSizes": {

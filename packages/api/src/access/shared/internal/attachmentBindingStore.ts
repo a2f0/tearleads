@@ -9,8 +9,8 @@ import type {
   VerifiedAttachmentDetach,
 } from "@tearleads/crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
-import { storeVerifiedAccessEventInTransaction } from "./accessManifestStore";
 import { assertCanonicalStoredUuid } from "./canonicalStoredUuid";
+import { storeVerifiedAccessEventInTransaction } from "./manifests/accessManifestStore";
 
 class AttachmentBindingProjectionError extends Error {
   constructor(

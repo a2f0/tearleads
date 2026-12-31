@@ -4,13 +4,13 @@ import { blobContentWriteHeaders } from "@tearleads/api-shared/schema";
 import type { WriteHeader } from "@tearleads/crypto";
 import { eq, inArray } from "drizzle-orm";
 import {
+  createContentWriteHeaderStore,
+  writeHeaderColumns,
+} from "../contentKeyStore";
+import {
   BlobContentKeyBundleError,
   ensurePositiveContentKeyEpoch,
 } from "./blobContentKeyTargets";
-import {
-  createContentWriteHeaderStore,
-  writeHeaderColumns,
-} from "./contentKeyStore";
 
 interface StoreBlobContentWriteHeaderInput {
   readonly authorization: BlobWriteAuthorization;
