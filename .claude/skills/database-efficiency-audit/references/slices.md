@@ -16,7 +16,7 @@ it.
 | `api-policy-reads` | `routes/principals`, `services/principals`, `workflows/principals`, `access/read/principal*` |
 | `api-access-and-projections` | `access/`, `workflows/keyingReadAccess.ts`, `workflows/containers/writerProjection*`, `workflows/documents/writerProjection*`, `services/containers/writerProjection.ts`, `services/containers/kekLog.ts`, `realtime/containerInterest*` |
 | `api-write-transactions` | `services/documents`, `workflows/documents`, `workflows/containers/mutations`, `services/blobs`, `workflows/blobs` (not `gc`), `access/write`, principal policy commits in `workflows/principals` |
-| `api-listings-and-sync-reads` | `services/containers` listing and paging, document sync pull and pagination in `services/documents`, `workflows/organizations/readmodel/readModel*`, principal history pages, data usage |
+| `api-listings-and-sync-reads` | `services/containers` listing and paging, document sync pull and pagination in `services/documents`, `workflows/organizations/readModel/readModel*`, principal history pages, data usage |
 | `api-background` | `workflows/blobs/gc`, `packages/api/scripts/blobGc.ts`, stage and session cleanup, retention and purge sweeps |
 | `api-indexes` | every API PostgreSQL index, collating the other API slices |
 | `client-sync-persistence` | `packages/core/crates/tearleads-client/src/{repos,schema,sync}`, `packages/core/crates/tearleads-engine/src/sync`, `packages/core/crates/tearleads-sqlite/src`, `data/sqlite`, `data/documents`, `data/blobs`, `workflows/container-contents`, the `local_intents` outbox |
