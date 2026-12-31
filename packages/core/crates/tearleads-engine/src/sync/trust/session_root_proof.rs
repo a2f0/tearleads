@@ -34,23 +34,10 @@ use crate::sync::proj::projections_wire::{
 };
 use crate::sync::steps::repair::step_repair_parse::VerifiedContainerProjectionRef;
 pub(crate) use crate::sync::trust::parse::root_proof_parse::CreateEventAndBodyWire;
-use crate::sync::trust::parse::root_proof_parse::{
-    extract_root_birth_from_projection, extract_root_birth_from_stored_bundles,
-};
+use crate::sync::trust::parse::root_proof_parse::extract_root_birth_from_projection;
 use crate::sync::{SyncError, artifact_from_json, hex_lower, verify_obligations};
 
 const MAX_ROOT_HISTORY: i64 = 2_048;
-
-/// Outcome of trying to backfill `personal_root_proofs` from local manifests.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PersonalRootProofBackfill {
-    /// A verifiable proof is stored (already present or extracted locally).
-    Stored,
-    /// The birth event is on record and was not signed by the user's root key.
-    NotRootKeySigned,
-    /// Stored manifest history does not reach epoch-1 `container.create`.
-    BirthEventMissing,
-}
 
 /// Loads this device's verified manifest bundles for `(organization_id, container_id)`
 /// alongside the pinned checkpoint head bundle, if present.
@@ -403,48 +390,6 @@ pub(in crate::sync) fn extract_personal_root_proof_if_root<S: StoragePort + ?Siz
         owner_user_id,
         now_iso,
     )
-}
-
-/// Attempts to backfill `personal_root_proofs` from this device's stored
-/// `verified_access_manifest_bundles` without making a network request.
-///
-/// # Errors
-/// Returns [`SyncError`] on SQLite failure.
-pub fn backfill_personal_root_proof_from_stored_manifests<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    trust_domain: &str,
-    organization_id: &str,
-    root_id: &str,
-    owner_user_id: &str,
-    now_iso: &str,
-) -> Result<PersonalRootProofBackfill, SyncError> {
-    if !is_personal_root(organization_id, root_id) {
-        return Ok(PersonalRootProofBackfill::NotRootKeySigned);
-    }
-    if verified_personal_root_proof_creator(storage, trust_domain, organization_id, root_id, None)?
-        .as_deref()
-        == Some(owner_user_id)
-    {
-        return Ok(PersonalRootProofBackfill::Stored);
-    }
-    let Some(pk) = load_own_root_signing_public_key(storage, trust_domain, owner_user_id)? else {
-        return Ok(PersonalRootProofBackfill::BirthEventMissing);
-    };
-    let Some((head_hash, bundles)) =
-        load_verified_container_manifest_bundles(storage, organization_id, root_id)?
-    else {
-        return Ok(PersonalRootProofBackfill::BirthEventMissing);
-    };
-    let Some(wire) = extract_root_birth_from_stored_bundles(&head_hash, &bundles, root_id) else {
-        return Ok(PersonalRootProofBackfill::BirthEventMissing);
-    };
-    let Some(proof) =
-        build_verified_personal_root_proof(organization_id, root_id, &pk, wire, now_iso)?
-    else {
-        return Ok(PersonalRootProofBackfill::NotRootKeySigned);
-    };
-    upsert_personal_root_proof(storage, &proof)?;
-    Ok(PersonalRootProofBackfill::Stored)
 }
 
 #[cfg(test)]

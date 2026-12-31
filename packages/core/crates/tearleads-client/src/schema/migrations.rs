@@ -205,7 +205,7 @@ fn read_non_negative_count(row: &SqlRow, column: &str) -> i64 {
 }
 
 /// Reads `sqlite_master` and (when present) `local_schema_migrations` to inspect
-/// whether the database is fresh, legacy, behind, current, ahead, or diverged.
+/// whether the database is fresh, behind, current, ahead, or diverged.
 ///
 /// # Errors
 /// Returns [`SchemaError::Storage`] on SQLite query failure.
@@ -284,11 +284,10 @@ fn record_steps<S: StoragePort + ?Sized>(
 }
 
 /// Validates that ledger rows from a `.tbu` backup can be opened by this build
-/// (not ahead and not diverged). Empty rows indicate a pre-ledger backup that
-/// restores at baseline.
+/// (non-empty prefix of canonical migrations, neither ahead nor diverged).
 ///
 /// # Errors
-/// Returns [`SchemaError::Refused`] when the backup ledger is ahead or diverged.
+/// Returns [`SchemaError::Refused`] when the backup ledger is empty, ahead, or diverged.
 pub fn assert_restorable_local_schema_ledger(rows: &[SqlRow]) -> Result<(), SchemaError> {
     let catalog = LocalSchemaCatalogRead {
         ledger: parse_local_schema_ledger_rows(rows),
@@ -392,18 +391,6 @@ fn migrate_local_schema_subset_dyn<S: StoragePort + ?Sized>(
             with_savepoint(storage, MIGRATION_SAVEPOINT, |tx| {
                 exec_plain(tx, LOCAL_SCHEMA_MIGRATIONS_DDL)?;
                 record_steps(tx, record, now_ms)?;
-                verify(tx)
-            })?;
-            Ok(state)
-        }
-        LocalSchemaState::Legacy {
-            record,
-            pending_versions,
-        } => {
-            with_savepoint(storage, MIGRATION_SAVEPOINT, |tx| {
-                exec_plain(tx, LOCAL_SCHEMA_MIGRATIONS_DDL)?;
-                record_steps(tx, record, now_ms)?;
-                run_pending_versions(tx, specs, pending_versions, now_ms)?;
                 verify(tx)
             })?;
             Ok(state)

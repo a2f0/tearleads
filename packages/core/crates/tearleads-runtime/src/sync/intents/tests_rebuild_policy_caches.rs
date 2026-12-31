@@ -18,13 +18,12 @@ const ORG_B: &str = "88888888-8888-4888-8888-888888888888";
 const GROUP_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const GROUP_B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
-const DERIVED_TABLES: [&str; 8] = [
+const DERIVED_TABLES: [&str; 7] = [
     "organization_policy_directories",
     "principal_history_entries",
     "principal_history_nodes",
     "principal_history_prefixes",
     "principal_history_stages",
-    "principal_key_envelope_archive",
     "principal_policy_bundles",
     "principal_policy_bundle_references",
 ];
@@ -127,11 +126,6 @@ fn seed_org_policy_caches(engine: &ProtoHarness, org: &str, grp: &str) {
             r#"INSERT INTO "principal_history_stages"
                  (id, organization_id, scope_id, identity_bundle_format, current_json, after_version, complete, touched_at, progress, root_hash)
                VALUES ('stg-{org}', '{org}', 's-{org}', 1, '{{}}', 1, 1, 100, 'sp-{org}', NULL)"#
-        ),
-        format!(
-            r#"INSERT INTO "principal_key_envelope_archive"
-                 (organization_id, principal_type, principal_id, key_fingerprint, version, envelopes_json)
-               VALUES ('{org}', 'group', '{grp}', 'fp-{grp}', 1, '[]')"#
         ),
         format!(
             r#"INSERT INTO "organization_policy_directories"
@@ -392,7 +386,7 @@ fn sync_refresh_root_lane_refuses_policy_clear_when_offline_or_logged_out() {
             "expected {expected_tag} refusal, got {err:?}"
         );
         assert_eq!(count_rows(&engine, "principal_policy_bundles"), 2);
-        assert_eq!(count_rows(&engine, "principal_key_envelope_archive"), 1);
+        assert_eq!(count_rows(&engine, "principal_history_entries"), 1);
         if expect_live_policy {
             let sync = engine.state.sync.as_ref().unwrap();
             assert_eq!(sync.executor.as_ref().unwrap().group_policies().len(), 1);

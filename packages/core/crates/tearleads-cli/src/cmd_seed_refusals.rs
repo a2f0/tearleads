@@ -21,7 +21,8 @@ use crate::cmd_backup_io::{
     resolve_backup_destination,
 };
 use crate::cmd_seed_refusals_remote::{
-    RefusalsSeedTarget, resolve_skipped_remote_target, seed_remote_refusal_fixtures,
+    RefusalsSeedTarget, RemoteRefusalFixturesParams, resolve_skipped_remote_target,
+    seed_remote_refusal_fixtures,
 };
 use crate::error::CliError;
 use crate::io_ctx::{
@@ -30,7 +31,7 @@ use crate::io_ctx::{
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
 use crate::seed_registrar::with_factory_session;
-use crate::sync_transfer::resolve_personal_account;
+use crate::sync_transfer::{ResolvePersonalAccountParams, resolve_personal_account};
 use crate::trace::Tracer;
 
 /// Whether remote refusal fixtures should be seeded before exporting the local archive.
@@ -94,12 +95,14 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     let local_target = match run_refusals_online_phase(
         &mut store,
         &env.http_factory,
-        global,
-        opts.remote,
-        &cred.derived,
-        expected_uid.as_deref(),
-        &api_origin,
-        &now_iso,
+        &RefusalsOnlinePhaseParams {
+            global,
+            remote: opts.remote,
+            derived: &cred.derived,
+            expected_uid: expected_uid.as_deref(),
+            api_origin: &api_origin,
+            now_iso: &now_iso,
+        },
         tracer,
         io,
     ) {
@@ -114,10 +117,12 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
         &mut store,
         env.clock,
         &mut env.rng,
-        &local_target,
-        &cred.derived,
-        password.as_deref().map(String::as_str),
-        &now_iso,
+        &RefusalsLocalExportParams {
+            local_target: &local_target,
+            derived: &cred.derived,
+            password: password.as_deref().map(String::as_str),
+            now_iso: &now_iso,
+        },
         &mut sink,
         tracer,
     )?;
@@ -136,26 +141,29 @@ pub(crate) fn run_seed_sync_refusals<K: KeychainBackend, F: HttpPortFactory, I: 
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RefusalsOnlinePhaseParams<'a> {
+    global: &'a GlobalOptions,
+    remote: RefusalsRemoteMode,
+    derived: &'a DerivedIdentity,
+    expected_uid: Option<&'a str>,
+    api_origin: &'a str,
+    now_iso: &'a str,
+}
+
 fn run_refusals_online_phase<F: HttpPortFactory, I: CliIo>(
     store: &mut NativeAccountStore,
     http_factory: &F,
-    global: &GlobalOptions,
-    remote: RefusalsRemoteMode,
-    derived: &DerivedIdentity,
-    expected_uid: Option<&str>,
-    api_origin: &str,
-    now_iso: &str,
+    params: &RefusalsOnlinePhaseParams<'_>,
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<RefusalsSeedTarget, CliError> {
-    let target_env = global.target;
-    let requested_org = global.org.as_deref();
+    let target_env = params.global.target;
+    let requested_org = params.global.org.as_deref();
     with_factory_session(
         http_factory,
-        api_origin,
-        derived,
-        expected_uid,
+        params.api_origin,
+        params.derived,
+        params.expected_uid,
         tracer,
         io,
         |client, auth, rng, inner_io| {
@@ -163,29 +171,34 @@ fn run_refusals_online_phase<F: HttpPortFactory, I: CliIo>(
                 store,
                 client,
                 rng,
-                auth,
-                derived,
-                requested_org,
-                "seed-sync-refusals",
-                now_iso,
+                ResolvePersonalAccountParams::new(
+                    auth,
+                    params.derived,
+                    requested_org,
+                    "seed-sync-refusals",
+                    params.now_iso,
+                ),
                 tracer,
             )?;
-            let local_target = match remote {
-                RefusalsRemoteMode::Skip => {
-                    resolve_skipped_remote_target(&account, &derived.keys.signing_secret_key)?
-                }
+            let local_target = match params.remote {
+                RefusalsRemoteMode::Skip => resolve_skipped_remote_target(
+                    &account,
+                    &params.derived.keys.signing_secret_key,
+                )?,
                 RefusalsRemoteMode::Seed { accept_terms } => seed_remote_refusal_fixtures(
                     store,
                     client,
                     rng,
                     http_factory,
-                    target_env,
-                    api_origin,
                     &mut account,
-                    derived,
-                    accept_terms,
-                    now_iso,
-                    tracer,
+                    &RemoteRefusalFixturesParams {
+                        target_env,
+                        api_origin: params.api_origin,
+                        derived: params.derived,
+                        accept_terms,
+                        now_iso: params.now_iso,
+                        tracer,
+                    },
                     inner_io,
                 )?,
             };
@@ -195,12 +208,12 @@ fn run_refusals_online_phase<F: HttpPortFactory, I: CliIo>(
                 rng,
                 &OnlineSyncParams {
                     user_id: &auth.session.user_id,
-                    derived,
+                    derived: params.derived,
                     requested_org_id: requested_org,
                     mode: OnlineSyncMode::FullBackup {
                         include_blobs: false,
                     },
-                    now_iso,
+                    now_iso: params.now_iso,
                 },
                 tracer,
             )?;
@@ -209,15 +222,18 @@ fn run_refusals_online_phase<F: HttpPortFactory, I: CliIo>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct RefusalsLocalExportParams<'a> {
+    local_target: &'a RefusalsSeedTarget,
+    derived: &'a DerivedIdentity,
+    password: Option<&'a str>,
+    now_iso: &'a str,
+}
+
 fn seed_local_and_export_refusals(
     store: &mut NativeAccountStore,
     clock: NativeClock,
     rng: &mut NativeRng,
-    local_target: &RefusalsSeedTarget,
-    derived: &DerivedIdentity,
-    password: Option<&str>,
-    now_iso: &str,
+    params: &RefusalsLocalExportParams<'_>,
     sink: &mut FileBackupSink,
     tracer: &Tracer,
 ) -> Result<(usize, ExportLocalBackupStreamResult), CliError> {
@@ -226,10 +242,10 @@ fn seed_local_and_export_refusals(
             store.db_mut(),
             &clock,
             &SeedSyncRefusalsLocalInput {
-                organization_id: &local_target.organization_id,
-                root_id: &local_target.root_id,
-                target_folder_id: &local_target.target_folder_id,
-                signing_private_key: &derived.keys.signing_secret_key,
+                organization_id: &params.local_target.organization_id,
+                root_id: &params.local_target.root_id,
+                target_folder_id: &params.local_target.target_folder_id,
+                signing_private_key: &params.derived.keys.signing_secret_key,
                 include_local_sync_notice: false,
             },
         )
@@ -245,13 +261,13 @@ fn seed_local_and_export_refusals(
 
     let crypto = PureRustBulkCrypto;
     let export_opts = ExportLocalBackupOptions {
-        password,
+        password: params.password,
         kdf_iterations: None,
         include_blobs: false,
-        created_at: now_iso,
+        created_at: params.now_iso,
         source: BackupSourceMetadata {
             database_id: None,
-            signing_fingerprint: Some(derived.signing_fingerprint.clone()),
+            signing_fingerprint: Some(params.derived.signing_fingerprint.clone()),
             user_agent: Some(format!("tearleads-cli/{}", env!("CARGO_PKG_VERSION"))),
         },
     };

@@ -60,6 +60,25 @@ fn served_policy(host: &NativeCallbackHost, id: &str) -> Value {
     envelopes["stateHash"] = served["currentState"]["stateHash"].clone();
     envelopes["envelopes"] = parse(&held.current_member_envelopes_json);
     served["currentMemberEnvelopes"] = envelopes;
+    served["historyPage"] = json!({ "afterVersion": 0, "nextAfterVersion": null });
+    served
+}
+
+/// Paginated policy response respecting `?afterVersion=<n>` on `url`.
+pub(super) fn served_policy_for_url(host: &NativeCallbackHost, id: &str, url: &str) -> Value {
+    let mut served = served_policy(host, id);
+    let after = url
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("afterVersion="))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    if let Some(prev) = served
+        .get_mut("previousStates")
+        .and_then(Value::as_array_mut)
+    {
+        prev.retain(|entry| entry["state"]["version"].as_u64().unwrap_or(0) > after);
+    }
+    served["historyPage"] = json!({ "afterVersion": after, "nextAfterVersion": null });
     served
 }
 
@@ -315,6 +334,11 @@ impl Groups {
 /// The server's answer to a request for a policy that this device has cached.
 pub(super) fn policy_of(host: &NativeCallbackHost, id: &str) -> Value {
     served_policy(host, id)
+}
+
+/// The server's paginated answer to a policy request URL with optional `?afterVersion=`.
+pub(super) fn policy_of_url(host: &NativeCallbackHost, id: &str, url: &str) -> Value {
+    served_policy_for_url(host, id, url)
 }
 
 /// The version of the group that a container request cites.

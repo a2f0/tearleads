@@ -109,10 +109,10 @@ by anybody who gets hold of it.
    ML-DSA-87-signed root creation statement (`personal_root_proofs`), so a new
    device that has unlocked the same identity verifies the personal root offline
    and opens Explorer directly on the restored folders before its first sign-in.
-   If the backup lacks a verifiable personal-root proof (for example, an older
-   file or a personal organization this device has already replaced), Explorer
-   opens on a new, empty folder until sign-in, and the app says so after the
-   restore. A device that has already recorded a replacement keeps that fence
+   If the backup lacks a verifiable personal-root proof (for example, a personal
+   organization this device has already replaced), Explorer opens on a new,
+   empty folder until sign-in, and the app says so after the restore. A device
+   that has already recorded a replacement keeps that fence
    (`superseded_container_bindings`) when restoring an older backup; a
    brand-new device restoring a pre-replacement backup cannot know about the
    replacement until its first sign-in.
@@ -150,11 +150,9 @@ it:
   signed in, an older or tampered file never removes a valid proof this device
   already holds (before first sign-in, an existing proof is kept whenever the
   file lacks one). The engine cryptographically verifies each proof offline
-  against the unlocked local identity's own root signing public key. Upgraded
-  installs backfill `personal_root_proofs` from stored verified manifests or one
-  background root check. If no valid proof matches (or the file lacks the
-  personal root folder), a new device opens a new local folder until the next
-  sign-in verifies the root from the server.
+  against the unlocked local identity's own root signing public key. If no valid
+  proof matches (or the file lacks the personal root folder), a new device opens
+  a new local folder until the next sign-in verifies the root from the server.
   The content then moves to the real one. A note in it is sent when the user has
   confirmed its new place.
 - **Whom the user has checked:** a file can bring the identities of other people,

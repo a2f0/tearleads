@@ -315,9 +315,9 @@ mod tests {
 
     #[test]
     fn evaluate_capabilities_checks_webview_key_material_storage() {
-        // Capacitor with unspecified key material defaults to RawBytes (no warning
-        // when reuse_database_worker=true); explicitly requesting NonExtractableCryptoKey
-        // warns about WKWebView structured-clone compatibility.
+        // Capacitor with unspecified key material defaults to NativeKeychain
+        // (no warning when reuse_database_worker=true), and NonExtractableCryptoKey
+        // is also accepted without raw-bytes warnings (e.g. headless Linux CEF).
         let capacitor_default: EvaluateCapabilitiesResponse = call_rpc(
             "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
             &EvaluateCapabilitiesRequest {
@@ -343,8 +343,7 @@ mod tests {
             },
         );
         assert!(capacitor_crypto_key.valid);
-        assert_eq!(capacitor_crypto_key.warnings.len(), 1);
-        assert!(capacitor_crypto_key.warnings[0].contains("WKWebView"));
+        assert_eq!(capacitor_crypto_key.warnings.len(), 0);
     }
 
     #[test]

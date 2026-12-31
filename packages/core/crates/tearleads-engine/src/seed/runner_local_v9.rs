@@ -27,6 +27,7 @@ use crate::sync::{hex_lower, resolve_record_writer};
 use super::SeedError;
 use super::deterministic::derive_stable_document_id;
 use super::document_local_persist::build_queued_history_row;
+use super::runner::SeedContinuityLocalInput;
 
 /// Deterministic counter-mode SHA-256 [`RngPort`] scoped to a local seed edit
 /// so offline unit tests stay reproducible while producing valid RFC-4122 UUIDs.
@@ -135,13 +136,9 @@ pub fn prepare_org_profile_rename_delta(
 /// If `org-profile:{org_id}` is not stored locally yet, this skips silently:
 /// `Organization Metadata` is server-provisioned at organization creation and
 /// must never be created device-first (`systemBootstrapRun.ts`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     storage: &mut S,
-    organization_id: &str,
-    writer_user_id: &str,
-    signing_private_key: &[u8],
-    runtime_peer_seed: Option<&str>,
+    input: &SeedContinuityLocalInput<'_>,
     organization_name: &str,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
@@ -149,7 +146,7 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     if trimmed.is_empty() {
         return Ok(());
     }
-    let preferred_local_id = format!("org-profile:{organization_id}");
+    let preferred_local_id = format!("org-profile:{}", input.organization_id);
     let profile_doc_id = derive_stable_document_id(&preferred_local_id);
     let existing =
         if let Some(doc) = find_document_by_server_id(storage, "documents", &profile_doc_id)? {
@@ -167,16 +164,24 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     ) {
         return Ok(());
     }
-    let rt_seed = effective_runtime_seed(runtime_peer_seed, signing_private_key, writer_user_id);
-    let mut rng =
-        SeedDeterministicRng::new(signing_private_key, "org-profile", &local_id, timestamp_iso);
+    let rt_seed = effective_runtime_seed(
+        input.runtime_peer_seed,
+        input.signing_private_key,
+        input.writer_user_id,
+    );
+    let mut rng = SeedDeterministicRng::new(
+        input.signing_private_key,
+        "org-profile",
+        &local_id,
+        timestamp_iso,
+    );
     let writer = resolve_record_writer(
         storage,
         &mut rng,
         "documents",
         &local_id,
         &rt_seed,
-        Some(writer_user_id),
+        Some(input.writer_user_id),
     )?;
     let recon = reconstruct_document_from_storage(storage, "documents", &local_id, writer.peer_id)?;
     if recon.checkpoint.is_none() && recon.tail_rows.is_empty() {
@@ -193,34 +198,38 @@ pub(super) fn ensure_local_org_profile_name<S: StoragePort + ?Sized>(
     persist_local_org_profile_rename(
         storage,
         &existing,
-        &local_id,
-        organization_id,
+        input.organization_id,
         container_id.as_deref(),
-        &recon.doc,
-        &snapshot,
-        &end_vv,
-        recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+        &OrgProfilePersistSnapshot {
+            doc: &recon.doc,
+            snapshot: &snapshot,
+            end_vv: &end_vv,
+            expected_rev: recon.checkpoint.as_ref().map(|c| c.revision.as_str()),
+        },
         &queued_row,
         timestamp_iso,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct OrgProfilePersistSnapshot<'a> {
+    doc: &'a loro::LoroDoc,
+    snapshot: &'a [u8],
+    end_vv: &'a str,
+    expected_rev: Option<&'a str>,
+}
+
 fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
     storage: &mut S,
     existing: &tearleads_client::repos::documents::DocumentRecord,
-    local_id: &str,
     organization_id: &str,
     container_id: Option<&str>,
-    doc: &loro::LoroDoc,
-    snapshot: &[u8],
-    end_vv: &str,
-    expected_rev: Option<&str>,
+    snap: &OrgProfilePersistSnapshot<'_>,
     queued_row: &DocumentHistoryUpdate,
     timestamp_iso: &str,
 ) -> Result<(), SeedError> {
+    let local_id = existing.local_id.as_str();
     let doc_id_owned = existing.document_id.clone();
-    let next_rev = match expected_rev {
+    let next_rev = match snap.expected_rev {
         Some(prev) => format!("{prev}+org-name"),
         None => "seed-org-profile".to_owned(),
     };
@@ -230,12 +239,12 @@ fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
             &DocumentHistoryCheckpoint {
                 app_kind: "documents".to_owned(),
                 local_id: local_id.to_owned(),
-                snapshot: encode_base64(snapshot),
-                end_version_vector: end_vv.to_owned(),
+                snapshot: encode_base64(snap.snapshot),
+                end_version_vector: snap.end_vv.to_owned(),
                 revision: next_rev.clone(),
                 updated_at: timestamp_iso.to_owned(),
             },
-            expected_rev,
+            snap.expected_rev,
         )?;
         if !saved {
             return Err(RepoError::Conflict(format!(
@@ -244,13 +253,13 @@ fn persist_local_org_profile_rename<S: StoragePort + ?Sized>(
         }
         append_history_updates(tx, std::slice::from_ref(queued_row))?;
         let mut next_row = existing.clone();
-        end_vv.clone_into(&mut next_row.snapshot_end_version);
-        next_row.pending_base_version = Some(end_vv.to_owned());
+        snap.end_vv.clone_into(&mut next_row.snapshot_end_version);
+        next_row.pending_base_version = Some(snap.end_vv.to_owned());
         timestamp_iso.clone_into(&mut next_row.updated_at);
         upsert_document(tx, &next_row)?;
         let _ = materialize_document_projections(
             tx,
-            doc,
+            snap.doc,
             &DocumentMaterializationInput {
                 local_id,
                 document_id: doc_id_owned.as_deref(),

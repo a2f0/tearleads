@@ -256,3 +256,16 @@ pub(super) fn step_41_drop_attribution_baseline_version<S: StoragePort + ?Sized>
         "attribution_baseline_version",
     )
 }
+
+pub(super) fn step_42_drop_legacy_archive_and_projection_index<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<(), SchemaError> {
+    exec_plain(
+        storage,
+        r#"DROP TABLE IF EXISTS "principal_key_envelope_archive""#,
+    )?;
+    exec_plain(
+        storage,
+        r#"DROP INDEX IF EXISTS "document_projection_text_missing_names_idx""#,
+    )
+}

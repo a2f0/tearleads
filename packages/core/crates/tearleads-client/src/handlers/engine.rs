@@ -84,7 +84,6 @@ impl ClientEngineServiceHandler for ClientEngineHandler {
                 Ok(ProtoKeyMaterialStorage::NonExtractableCryptoKey) => {
                     Some(KeyMaterialStorage::NonExtractableCryptoKey)
                 }
-                Ok(ProtoKeyMaterialStorage::RawBytes) => Some(KeyMaterialStorage::RawBytes),
                 Ok(ProtoKeyMaterialStorage::NativeKeychain) => {
                     Some(KeyMaterialStorage::NativeKeychain)
                 }

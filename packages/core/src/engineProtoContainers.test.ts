@@ -17,6 +17,7 @@ import {
 } from "./engineWasm";
 import {
   captureCoreErrorCode,
+  deriveOrganizationTrashSystemSlot,
   openMemoryEngineWasmHost,
 } from "./engineWasm.testUtils";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
@@ -77,7 +78,7 @@ describe("EngineContainerService Protobuf parity and SyncStatus mapping", () => 
           name: "Trash",
           organizationId: "org-c1",
           parentId: "root-c1",
-          systemSlot: "trash",
+          systemSlot: deriveOrganizationTrashSystemSlot("org-c1"),
         });
         expect(trash.created).toBe(true);
 

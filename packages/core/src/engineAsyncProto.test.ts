@@ -4,7 +4,10 @@ import {
   createAsyncEngineHost,
   createAsyncEngineProtoClients,
 } from "./engineWasm";
-import { runProtocGenTearleads } from "./engineWasm.testUtils";
+import {
+  deriveOrganizationTrashSystemSlot,
+  runProtocGenTearleads,
+} from "./engineWasm.testUtils";
 import {
   ErrorCode,
   RpcResponseSchema,
@@ -45,8 +48,8 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         "async-proto-seed",
       );
 
-      expect((await asyncHost.version()).tableCount).toBe(95);
-      expect((await asyncHost.migrateSchema()).schemaVersion).toBe(41);
+      expect((await asyncHost.version()).tableCount).toBe(94);
+      expect((await asyncHost.migrateSchema()).schemaVersion).toBe(42);
       expect((await asyncHost.getDatabaseCharacteristics()).tableCount).toBe(
         native.getDatabaseCharacteristics().tableCount,
       );
@@ -170,7 +173,7 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
         name: "Trash",
         organizationId: "org-async",
         parentId: "async-root",
-        systemSlot: "trash",
+        systemSlot: deriveOrganizationTrashSystemSlot("org-async"),
       });
       expect(sysTrash.created).toBe(true);
       await asyncHost.upsertContainer({
@@ -483,17 +486,15 @@ describe("async engine Protobuf transport (CoreAsyncTransport)", () => {
     const content = runProtocGenTearleads(
       file_tearleads_engine_v1_system.proto,
     );
-    expect(content).toContain(
+    for (const snippet of [
       "export interface AsyncEngineSystemServiceClient",
-    );
-    expect(content).toContain(
       "export function createAsyncEngineSystemServiceClient(transport: CoreAsyncTransport)",
-    );
-    expect(content).toContain("Promise<GetVersionResponse>");
-    expect(content).toContain("callCoreRpcAsync(");
-    // Guarded method emits `async` so assertWellFormedString rejects instead of throwing synchronously.
-    expect(content).toContain("async installBlobKey(request) {");
-    // Unguarded method returns the callCoreRpcAsync Promise directly without redundant `async`.
+      "Promise<GetVersionResponse>",
+      "callCoreRpcAsync(",
+      "async installBlobKey(request) {",
+    ]) {
+      expect(content).toContain(snippet);
+    }
     expect(content).not.toContain("async getVersion(request)");
   });
 });

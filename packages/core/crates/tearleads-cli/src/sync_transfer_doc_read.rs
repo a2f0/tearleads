@@ -23,6 +23,7 @@ use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 use tearleads_host::account_store::NativeAccountStore;
 
 use crate::error::CliError;
+use crate::online_sync_doc_lanes::{CliStorePorts, DocumentBatchRun};
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::online_sync_lanes::DocumentBatchSyncOptions;
 use crate::sync_transfer::PersonalAccountContext;
@@ -63,7 +64,6 @@ impl fmt::Debug for PulledDocumentSnapshot {
 /// Discovers and pulls every document across `subtree`, returning projected
 /// snapshots keyed by container ID (deduplicating repeated listings per folder
 /// and pulling each unique document once without fetching blobs).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn read_subtree_documents<H, K, R>(
     account: &mut PersonalAccountContext,
     store: &mut NativeAccountStore,
@@ -146,7 +146,6 @@ where
     Ok((folder_doc_ids, unique_docs))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn pull_unique_documents<H, K, R>(
     account: &mut PersonalAccountContext,
     store: &mut NativeAccountStore,
@@ -170,22 +169,21 @@ where
         .map(|(doc_id, local_id)| (local_id.clone(), doc_id.clone()))
         .collect();
     let crypto = PureRustBulkCrypto;
+    let run = DocumentBatchRun {
+        options: DocumentBatchSyncOptions {
+            attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
+            ignore_missing: false,
+            pull_only: true,
+        },
+        now_iso,
+        deadline: None,
+        tracer,
+    };
     let _ = tracer.span("read documents", || {
-        account.sync.sync_documents_batch(
-            store,
-            client,
-            &crypto,
-            rng,
-            &targets,
-            DocumentBatchSyncOptions {
-                attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
-                ignore_missing: false,
-                pull_only: true,
-            },
-            now_iso,
-            None,
-            tracer,
-        )
+        let mut ports = CliStorePorts::new(store, client, &crypto, rng);
+        account
+            .sync
+            .sync_documents_batch(&mut ports, &targets, &run)
     })?;
     for (doc_id, local_id) in unique_docs {
         if get_document_purge_checkpoint(store.db_mut(), doc_id)?.is_some() {

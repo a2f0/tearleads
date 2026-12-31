@@ -11,8 +11,7 @@ service ClientPersistenceService {
   rpc ValidateLocalSchemaMigrations(ValidateLocalSchemaMigrationsRequest) returns (ValidateLocalSchemaMigrationsResponse);
 
   // Classifies a local SQLite database's migration ledger against this build's
-  // declared migrations (`fresh`, `legacy`, `behind`, `current`, `ahead`, or
-  // `diverged`).
+  // declared migrations (`fresh`, `behind`, `current`, `ahead`, or `diverged`).
   rpc ClassifyLocalSchema(ClassifyLocalSchemaRequest) returns (ClassifyLocalSchemaResponse);
 
   // Classifies an error-message cause chain into `busy`, `unavailable`, or
@@ -68,7 +67,8 @@ message ValidateLocalSchemaMigrationsResponse {
 enum LocalSchemaStatus {
   LOCAL_SCHEMA_STATUS_UNSPECIFIED = 0;
   LOCAL_SCHEMA_STATUS_FRESH = 1;
-  LOCAL_SCHEMA_STATUS_LEGACY = 2;
+  reserved 2;
+  reserved "LOCAL_SCHEMA_STATUS_LEGACY";
   LOCAL_SCHEMA_STATUS_BEHIND = 3;
   LOCAL_SCHEMA_STATUS_CURRENT = 4;
   LOCAL_SCHEMA_STATUS_AHEAD = 5;

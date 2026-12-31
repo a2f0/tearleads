@@ -99,17 +99,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 record_steps: to_steps(record),
                 pending_versions: Vec::new(),
             },
-            LocalSchemaState::Legacy {
-                record,
-                pending_versions,
-            } => ClassifyLocalSchemaResponse {
-                status: LocalSchemaStatus::Legacy.into(),
-                version: 0,
-                supported: 0,
-                diverged_reason: String::new(),
-                record_steps: to_steps(record),
-                pending_versions,
-            },
             LocalSchemaState::Behind {
                 version,
                 pending_versions,

@@ -339,10 +339,7 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
             keys.resolve_signer_key(
                 store.db_mut(),
                 &mut client,
-                TEST_ORG_ID,
-                PEER_UID,
-                &did,
-                fp,
+                crate::online_sync_keys::SignerKeyQuery::new(TEST_ORG_ID, PEER_UID, &did, fp),
                 NOW_ISO,
             )
             .unwrap(),
@@ -378,10 +375,7 @@ fn resolve_signer_key_enforces_canonical_device_history_and_root_separation() {
             .resolve_signer_key(
                 store.db_mut(),
                 &mut client,
-                TEST_ORG_ID,
-                PEER_UID,
-                &device_id,
-                fp,
+                crate::online_sync_keys::SignerKeyQuery::new(TEST_ORG_ID, PEER_UID, &device_id, fp),
                 NOW_ISO,
             )
             .expect_err(&format!("{label} MUST be refused"));
@@ -416,10 +410,12 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             keys.resolve_signer_key(
                 store.db_mut(),
                 &mut client,
-                TEST_ORG_ID,
-                PEER_UID,
-                &fx.signer(D1_ID, 0),
-                &fx.d1_fp,
+                crate::online_sync_keys::SignerKeyQuery::new(
+                    TEST_ORG_ID,
+                    PEER_UID,
+                    &fx.signer(D1_ID, 0),
+                    &fx.d1_fp,
+                ),
                 NOW_ISO,
             )
             .unwrap(),
@@ -439,10 +435,12 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             .resolve_signer_key(
                 store.db_mut(),
                 &mut client,
-                TEST_ORG_ID,
-                PEER_UID,
-                &fx.signer(D2_ID, 1),
-                &fx.d2_fp,
+                crate::online_sync_keys::SignerKeyQuery::new(
+                    TEST_ORG_ID,
+                    PEER_UID,
+                    &fx.signer(D2_ID, 1),
+                    &fx.d2_fp,
+                ),
                 NOW_ISO,
             )
             .expect_err("transient 503 must propagate");
@@ -460,10 +458,12 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             keys.resolve_signer_key(
                 store.db_mut(),
                 &mut client,
-                TEST_ORG_ID,
-                PEER_UID,
-                &fx.signer(D2_ID, 1),
-                &fx.d2_fp,
+                crate::online_sync_keys::SignerKeyQuery::new(
+                    TEST_ORG_ID,
+                    PEER_UID,
+                    &fx.signer(D2_ID, 1),
+                    &fx.d2_fp,
+                ),
                 NOW_ISO,
             )
             .unwrap(),
@@ -484,10 +484,12 @@ fn resolve_signer_key_refreshes_cached_chain_once_for_newly_enrolled_device_stat
             .resolve_signer_key(
                 store.db_mut(),
                 &mut client,
-                TEST_ORG_ID,
-                PEER_UID,
-                &forged,
-                &fx.d2_fp,
+                crate::online_sync_keys::SignerKeyQuery::new(
+                    TEST_ORG_ID,
+                    PEER_UID,
+                    &forged,
+                    &fx.d2_fp,
+                ),
                 NOW_ISO,
             )
             .expect_err("forged state hash MUST be refused");

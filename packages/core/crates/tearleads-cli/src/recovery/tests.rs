@@ -482,10 +482,12 @@ fn assert_forged_and_stranger_fail_closed(
         sync.resolve_signer_key(
             store.db_mut(),
             client,
-            ORG_PERSONAL,
-            USER_ID,
-            &forged_did,
-            &fx.d3_fp,
+            crate::online_sync_keys::SignerKeyQuery::new(
+                ORG_PERSONAL,
+                USER_ID,
+                &forged_did,
+                &fx.d3_fp,
+            ),
             NOW,
         )
         .is_err()
@@ -496,10 +498,12 @@ fn assert_forged_and_stranger_fail_closed(
         sync.resolve_signer_key(
             store.db_mut(),
             client,
-            ORG_PERSONAL,
-            USER_ID,
-            &forged_did,
-            &fx.d3_fp,
+            crate::online_sync_keys::SignerKeyQuery::new(
+                ORG_PERSONAL,
+                USER_ID,
+                &forged_did,
+                &fx.d3_fp,
+            ),
             NOW,
         )
         .is_err()
@@ -557,10 +561,7 @@ fn resolve_device_signer(
     sync.resolve_signer_key(
         store.db_mut(),
         client,
-        ORG_PERSONAL,
-        USER_ID,
-        &signer,
-        fp,
+        crate::online_sync_keys::SignerKeyQuery::new(ORG_PERSONAL, USER_ID, &signer, fp),
         NOW,
     )
 }
@@ -607,11 +608,13 @@ fn cli_session_refreshes_sequential_new_devices_and_rejects_stranger_or_forged_r
         store.db_mut(),
         &mut client,
         &crypto,
-        &fx.derived,
-        USER_ID,
-        ORG_PERSONAL,
-        101,
-        NOW,
+        crate::online_sync_keys::BootstrapSessionParams {
+            derived: &fx.derived,
+            own_user_id: USER_ID,
+            organization_id: ORG_PERSONAL,
+            own_peer_id: 101,
+            now_iso: NOW,
+        },
     )
     .unwrap();
 

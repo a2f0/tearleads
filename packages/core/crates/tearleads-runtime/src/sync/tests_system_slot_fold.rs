@@ -483,9 +483,6 @@ fn kept_root_does_not_fold_other_org_or_subfolder_system_copies() {
             upsert_verified_session_root(&mut storage, &root).unwrap();
         }
         let sync = state.sync.as_mut().unwrap();
-        sync.attempted_root_proof_backfills
-            .get_mut()
-            .insert(format!("{ORG_ID}\0{ROOT_ID}"));
         let selected = select_next_eligible_intent(sync, &host).unwrap();
         assert!(
             matches!(selected, SelectedIntent::None),

@@ -95,10 +95,12 @@ pub(crate) fn apply_one_member_task<
     let local_id = document_id;
     if matches!(
         member.session.pull_single_document(
-            member.store.db_mut(),
-            member.client,
-            &crypto,
-            member.rng,
+            &mut crate::online_sync_lanes::CliSyncPorts::new(
+                member.store.db_mut(),
+                member.client,
+                &crypto,
+                member.rng,
+            ),
             local_id,
             document_id,
             now_iso,
@@ -193,10 +195,12 @@ fn queue_and_push_member_delta<H: HttpPort + ?Sized, K: ClockPort + ?Sized, R: R
         }],
     )?;
     let _ = member.session.sync_single_document(
-        member.store.db_mut(),
-        member.client,
-        &crypto,
-        member.rng,
+        &mut crate::online_sync_lanes::CliSyncPorts::new(
+            member.store.db_mut(),
+            member.client,
+            &crypto,
+            member.rng,
+        ),
         local_id,
         document_id,
         now_iso,
@@ -234,21 +238,23 @@ pub(crate) fn refresh_owner_collaborative_docs<
         .map(|(doc_id, (_, local_id))| (local_id.clone(), doc_id.clone()))
         .collect();
     let crypto = PureRustBulkCrypto;
-    let _ = owner.sync.sync_documents_batch(
+    let mut ports = crate::online_sync_doc_lanes::CliStorePorts::new(
         owner.store,
         owner.client,
         &crypto,
         owner.rng,
-        &pairs,
-        DocumentBatchSyncOptions {
+    );
+    let run = crate::online_sync_doc_lanes::DocumentBatchRun {
+        options: DocumentBatchSyncOptions {
             attachments: crate::online_sync_lanes::BatchAttachmentMode::None,
             ignore_missing: true,
             pull_only: true,
         },
         now_iso,
-        None,
+        deadline: None,
         tracer,
-    )?;
+    };
+    let _ = owner.sync.sync_documents_batch(&mut ports, &pairs, &run)?;
     Ok(())
 }
 
