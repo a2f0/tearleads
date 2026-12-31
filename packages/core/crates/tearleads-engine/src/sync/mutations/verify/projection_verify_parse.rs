@@ -56,8 +56,7 @@ mod event_parse;
 
 pub(in crate::sync) use self::event_parse::SignedArtifactWire;
 pub(in crate::sync::mutations) use self::event_parse::{
-    AccessEventBodyWire, KekLevelWire, KekLevelsWire, ManifestStateWire, ParsedKekLevelWire,
-    RawManifestWire,
+    AccessEventBodyWire, KekLevelWire, KekLevelsWire, ManifestStateWire, RawManifestWire,
 };
 
 #[cfg(test)]

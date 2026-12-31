@@ -13,7 +13,7 @@ use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::{VerificationMemo, path_entry_json};
 use super::projection_verify::parse::doc_parse::{
-    PublicPathEntryWire, VerifiedDocumentMapRef, authorizing_entry_wire, bundle_document_id,
+    OwnedVerifiedDocumentMap, PublicPathEntryWire, authorizing_entry_wire, bundle_document_id,
     require_signed_bundle,
 };
 use super::projection_verify::parse::{
@@ -84,7 +84,7 @@ pub(super) fn verify_document_writer_projection_with_memo(
     )?;
     assert_served_folders_are_linked(doc_projection, header.doc_manifest)?;
     assert_document_head_matches_targets(doc_projection, header.doc_manifest)?;
-    let documents = VerifiedDocumentMapRef::from_verified_map(StringMap::from_pairs(
+    let documents = OwnedVerifiedDocumentMap::from_verified(StringMap::from_pairs(
         std::iter::once(header.doc_manifest.as_raw())
             .chain(header.doc_history.as_slice())
             .filter_map(|manifest| {
@@ -266,7 +266,7 @@ fn verify_key_bundle_signature(
     bundle: ContentKeyBundleWire<'_>,
     document_id: &str,
     organization_id: &str,
-    documents: &VerifiedDocumentMapRef<'_>,
+    documents: &OwnedVerifiedDocumentMap<'_>,
     signer_public_keys: &super::super::WriterKeyMap,
 ) -> Result<(), SyncError> {
     if bundle_document_id(bundle)? != document_id {

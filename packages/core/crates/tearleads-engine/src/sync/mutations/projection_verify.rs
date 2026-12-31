@@ -16,14 +16,10 @@ pub(crate) use self::parse::ContainerProjectionWire;
 pub use self::parse::DocumentProjectionWire;
 use self::parse::{
     AccessEventBodyWire, BundleMapWire, KekLevelWire, ManifestBundleSliceWire, ManifestBundleWire,
-    ManifestStateWire, ParsedKekLevelWire, ProjectionVerifyTrust, RawManifestWire,
-    SignedArtifactWire,
-};
-use super::super::crypto_kek_wrap::{
-    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+    ManifestStateWire, ProjectionVerifyTrust, RawManifestWire, SignedArtifactWire,
 };
 use super::super::{SyncError, artifact_from_json, hex_lower, verify_obligations};
-use super::ack_verify::{expected_targets_json, req_str};
+use super::ack_verify::req_str;
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_citations::assert_served_ancestors_descend_from_citations;
 use super::projection_replay::{
@@ -217,7 +213,7 @@ fn verify_kek_level_against_bundle(
     let cid = verified.container_id.as_str();
     let ep_id = req_str(&verified.state, "containerKeyEpochId", "container state")?;
     let expected_ep = u64::from(verified.key_epoch);
-    let parsed = level.parse_for_verify(cid)?;
+    let parsed = level.parse_identity()?;
     if parsed.container_id != cid
         || parsed.key_epoch_id != ep_id
         || parsed.key_epoch_num != Some(expected_ep)
@@ -226,7 +222,7 @@ fn verify_kek_level_against_bundle(
             "containerKek level for {cid} disagrees with verified manifest state"
         )));
     }
-    if compute_container_key_epoch_hash(parsed.key_epoch)? != parsed.claimed_key_epoch_hash {
+    if level.compute_key_epoch_hash()? != parsed.claimed_key_epoch_hash {
         return Err(SyncError::Crypto(format!(
             "containerKek keyEpochHash mismatch for {cid}"
         )));
@@ -240,36 +236,39 @@ fn verify_kek_level_against_bundle(
             "containerKek keyEpoch identity or parentContainerKeyEpochId mismatch for {cid}"
         )));
     }
-    verify_kek_level_wraps_and_targets(verified, &parsed, cid, ep_id)
+    verify_kek_level_wraps_and_targets(
+        verified,
+        level,
+        cid,
+        ep_id,
+        parsed.ke_parent,
+        parsed.claimed_target_hash,
+    )
 }
 
 fn verify_kek_level_wraps_and_targets(
     verified: &VerifiedContainerNode,
-    parsed: &ParsedKekLevelWire<'_>,
+    level: KekLevelWire<'_>,
     cid: &str,
     ep_id: &str,
+    ke_parent: Option<&str>,
+    claimed_target_hash: &str,
 ) -> Result<(), SyncError> {
     let mut actual_recipients: StringSet = StringSet::new();
-    for wrap in parsed.wraps {
-        if req_str(wrap, "containerKeyEpochId", "containerKek wrap")? != ep_id {
+    for wrap in level.parse_wraps(cid)? {
+        if wrap.container_key_epoch_id != ep_id {
             return Err(SyncError::Crypto(format!(
                 "containerKek wrap for {cid} cites wrong containerKeyEpochId"
             )));
         }
-        let kind = req_str(wrap, "recipientKind", "containerKek wrap")?;
-        let rid = req_str(wrap, "recipientId", "containerKek wrap")?;
-        if kind == "container"
-            && wrap.get("recipientKeyEpochId").and_then(Value::as_str) != parsed.ke_parent
-        {
+        if wrap.recipient_kind == "container" && wrap.recipient_key_epoch_id != ke_parent {
             return Err(SyncError::Crypto(format!(
                 "containerKek parent wrap for {cid} disagrees with parentContainerKeyEpochId"
             )));
         }
-        let _ = actual_recipients.insert(format!("{kind}\0{rid}"));
+        let _ = actual_recipients.insert(format!("{}\0{}", wrap.recipient_kind, wrap.recipient_id));
     }
-    let targets = expected_targets_json(parsed.wraps)?;
-    let computed_target_hash = compute_container_kek_recipient_target_hash(&Value::Array(targets))?;
-    if computed_target_hash != parsed.claimed_target_hash {
+    if level.compute_wraps_target_hash(cid)? != claimed_target_hash {
         return Err(SyncError::Keying(
             tearleads_core::keying::KeyingRefusal::verification(
                 tearleads_core::keying::KeyingVerificationCode::InvalidShape,
@@ -279,9 +278,8 @@ fn verify_kek_level_wraps_and_targets(
             ),
         ));
     }
-    if let Some(served_targets) = parsed.served_targets
-        && compute_container_kek_recipient_target_hash(served_targets)?
-            != parsed.claimed_target_hash
+    if let Some(served_hash) = level.compute_served_targets_hash()?
+        && served_hash != claimed_target_hash
     {
         return Err(SyncError::Keying(
             tearleads_core::keying::KeyingRefusal::verification(

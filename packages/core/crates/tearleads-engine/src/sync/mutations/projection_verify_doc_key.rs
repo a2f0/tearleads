@@ -19,8 +19,9 @@ use super::super::cited_paths::{
 };
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_verify::parse::doc_parse::{
-    ContentKeyTargetsWire, VerifiedDocumentMapRef, VerifiedFolderEntriesRef, bundle_link_set_hash,
-    parse_document_link_step, require_signed_bundle,
+    ContentKeyTargetsWire, DocumentLinkStepWire, OwnedVerifiedDocumentMap,
+    VerifiedFolderEntriesRef, bundle_link_set_hash, parse_document_link_step,
+    require_signed_bundle,
 };
 use super::projection_verify::parse::{ManifestBundleWire, SignedArtifactWire};
 use crate::sync::crawl::cited_paths_floors::assert_container_heads_descend_from_floors;
@@ -38,7 +39,7 @@ fn refusal(code: KeyingVerificationCode, what: impl AsRef<str>) -> SyncError {
 /// The verified manifests that a bundle's citations are looked up in.
 pub(in crate::sync) struct KeyBundleEvidence<'a> {
     /// The document's manifests by hash.
-    pub(super) documents: VerifiedDocumentMapRef<'a>,
+    pub(super) documents: OwnedVerifiedDocumentMap<'a>,
     /// The folder states by manifest hash, as entries of a container path.
     pub(super) folders: StringMap<Value>,
     /// The manifests that each folder state's own event cites.
@@ -63,7 +64,7 @@ impl<'a> KeyBundleEvidence<'a> {
             let _ = folders.insert(hash.clone(), container_path_entry_from_bundle(bundle)?);
         }
         Ok(Self {
-            documents: VerifiedDocumentMapRef::from_verified_map(documents),
+            documents: OwnedVerifiedDocumentMap::from_verified(documents),
             folders,
             citations: collect_container_event_dependencies(&bundles),
             organization_id,
@@ -74,7 +75,7 @@ impl<'a> KeyBundleEvidence<'a> {
 /// The document manifest whose folders `signed` was made for.
 pub(super) fn opening_document<'a>(
     signed: SignedArtifactWire<'_>,
-    documents: &VerifiedDocumentMapRef<'a>,
+    documents: &OwnedVerifiedDocumentMap<'a>,
 ) -> Result<ManifestBundleWire<'a>, SyncError> {
     let hash = signed.link_set_manifest_hash()?;
     documents.get(hash).ok_or_else(|| {
@@ -90,7 +91,7 @@ pub(super) fn opening_document<'a>(
 /// newer one than this projection knows is no integrity failure.
 pub(super) fn current_document<'a>(
     bundle: ContentKeyBundleWire<'_>,
-    documents: &VerifiedDocumentMapRef<'a>,
+    documents: &OwnedVerifiedDocumentMap<'a>,
 ) -> Result<ManifestBundleWire<'a>, SyncError> {
     let hash = bundle_link_set_hash(bundle)?;
     documents.get(hash).ok_or_else(|| {
@@ -230,22 +231,25 @@ pub(super) fn linked_folders(document: ManifestBundleWire<'_>) -> Result<Vec<&st
 fn links_since<'a>(
     opening: ManifestBundleWire<'_>,
     current: ManifestBundleWire<'a>,
-    documents: &VerifiedDocumentMapRef<'a>,
+    documents: &OwnedVerifiedDocumentMap<'a>,
 ) -> Result<StringMap<&'a str>, SyncError> {
     let opening_hash = opening.req_manifest_hash("document manifest")?;
     let mut links = StringMap::new();
     let mut at = current;
     while at.req_manifest_hash("document manifest")? != opening_hash {
-        let step = parse_document_link_step(at)?;
-        if step.event_type != "document.link" {
+        let DocumentLinkStepWire::Link {
+            container_id,
+            container_manifest_hash,
+            previous_manifest_hash,
+        } = parse_document_link_step(at)?
+        else {
             return Err(refusal(
                 KeyingVerificationCode::ObjectMismatch,
                 "carries its key over an unlink",
             ));
-        }
-        let _ = links.get_or_insert_with(step.container_id, || step.container_manifest_hash);
-        at = step
-            .previous_manifest_hash
+        };
+        let _ = links.get_or_insert_with(container_id, || container_manifest_hash);
+        at = previous_manifest_hash
             .and_then(|previous| documents.get(previous))
             .ok_or_else(|| {
                 refusal(
@@ -269,11 +273,9 @@ fn assert_targets_match(
     entries: &VerifiedFolderEntriesRef<'_>,
 ) -> Result<(), SyncError> {
     let mut by_folder = StringMap::new();
-    for target in targets.parse_entries()? {
-        if by_folder
-            .insert(target.container_id.to_owned(), target)
-            .is_some()
-        {
+    for target in targets.targets() {
+        let folder = target.container_id()?;
+        if by_folder.insert(folder.to_owned(), target).is_some() {
             return Err(refusal(
                 KeyingVerificationCode::DuplicateEntry,
                 "repeats a container target",
@@ -300,10 +302,11 @@ fn assert_targets_match(
             .or_else(linked_at)
             .ok_or_else(|| mismatch("is for a container with no signed state"))?;
         let key = signed.state_str("containerKeyEpochId")?;
-        if target.key_epoch_id != key {
+        if target.key_epoch_id()? != key {
             return Err(mismatch("has another key than its signed manifest"));
         }
-        let served = entries.get(target.manifest_hash).ok_or_else(|| {
+        let hash = target.manifest_hash()?;
+        let served = entries.get(hash).ok_or_else(|| {
             refusal(
                 KeyingVerificationCode::MissingDependency,
                 format!("target for container {folder} cites an unverified manifest"),

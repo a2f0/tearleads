@@ -18,12 +18,13 @@ use crate::sync::steps::policy::step_projection_checkpoints::{
 #[path = "projection_verify_key_parse.rs"]
 mod key_parse;
 
-pub(in crate::sync) use self::key_parse::VerifiedDocumentMapRef;
+pub(in crate::sync) use self::key_parse::BorrowedVerifiedDocMap;
 pub(in crate::sync::mutations) use self::key_parse::{
-    ContentKeyTargetsWire, VerifiedContainerStateRef, VerifiedFolderEntriesRef, bundle_document_id,
-    bundle_link_set_hash, collect_named_in_verified_document,
-    collect_verified_doc_cited_folder_hashes, document_state_signer_and_folder_deps, list_in,
-    parse_document_link_step, require_signed_bundle, signed_bundle_or_null,
+    ContentKeyTargetsWire, DocumentLinkStepWire, OwnedVerifiedDocumentMap,
+    VerifiedContainerStateRef, VerifiedFolderEntriesRef, bundle_document_id, bundle_link_set_hash,
+    document_state_folder_deps_and_prev, document_state_signer_and_folder_deps,
+    index_verified_projection_manifests, list_in, parse_document_link_step, require_signed_bundle,
+    signed_bundle_or_null, verified_doc_head_parts,
 };
 
 /// Where a document names the present states of its folders.

@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::doc_parse::{
-    ContentKeyTargetsWire, PublicPathEntryWire, PurgeHistoryWire, parse_document_link_step,
+    ContentKeyTargetsWire, DocumentLinkStepWire, PublicPathEntryWire, PurgeHistoryWire,
+    parse_document_link_step,
 };
 use super::{
     BundleMapWire, ContainerProjectionWire, DeletionProjectionWire, DocumentProjectionWire,
@@ -117,17 +118,40 @@ fn document_and_public_path_wire_parsers_reject_missing_fields() {
     assert_eq!(doc.kek_targets_link_set_hash().unwrap(), Some("dm-1"));
 
     let step = parse_document_link_step(header.doc_manifest).unwrap();
-    assert_eq!(step.event_type, "document.link");
-    assert_eq!(step.container_id, "ctr-1");
-    assert_eq!(step.container_manifest_hash, "cm-1");
-    assert_eq!(step.previous_manifest_hash, Some("dm-0"));
+    assert!(matches!(
+        step,
+        DocumentLinkStepWire::Link {
+            container_id: "ctr-1",
+            container_manifest_hash: "cm-1",
+            previous_manifest_hash: Some("dm-0"),
+        }
+    ));
+    let unlink_manifest = json!({ "event": { "body": { "eventType": "document.unlink" } } });
+    assert!(matches!(
+        parse_document_link_step(ManifestBundleWire::from_wire(&unlink_manifest)).unwrap(),
+        DocumentLinkStepWire::Other
+    ));
 
     let targets = ContentKeyTargetsWire::from_bundle(ContentKeyBundleWire::from_wire(
         &doc_wire["contentKeyBundle"],
     ))
     .unwrap();
     assert_eq!(targets.manifest_hashes().unwrap(), vec!["cm-1"]);
-    assert_eq!(targets.parse_entries().unwrap().len(), 1);
+    let lazy_targets = targets.targets();
+    assert_eq!(lazy_targets.len(), 1);
+    assert_eq!(lazy_targets[0].container_id().unwrap(), "ctr-1");
+    assert_eq!(lazy_targets[0].key_epoch_id().unwrap(), "ke-1");
+
+    // Lazy target handles allow callers to read `containerId` without failing eagerly on missing fields.
+    let partial_bundle =
+        json!({ "targets": [{ "containerId": "ctr-dup" }, { "containerId": "ctr-dup" }] });
+    let partial =
+        ContentKeyTargetsWire::from_bundle(ContentKeyBundleWire::from_wire(&partial_bundle))
+            .unwrap();
+    let handles = partial.targets();
+    assert_eq!(handles[0].container_id().unwrap(), "ctr-dup");
+    assert_eq!(handles[1].container_id().unwrap(), "ctr-dup");
+    assert!(handles[0].key_epoch_id().is_err());
 
     let zero_epoch = json!({
         "containerId": "ctr-1",
@@ -137,9 +161,10 @@ fn document_and_public_path_wire_parsers_reject_missing_fields() {
     assert!(PublicPathEntryWire::from_wire(&zero_epoch).parse().is_err());
 
     let bad_kek = json!({ "containerId": "ctr-1" });
+    assert!(KekLevelWire::from_wire(&bad_kek).parse_identity().is_err());
     assert!(
         KekLevelWire::from_wire(&bad_kek)
-            .parse_for_verify("ctr-1")
+            .parse_wraps("ctr-1")
             .is_err()
     );
 }

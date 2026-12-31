@@ -11,9 +11,9 @@ use super::super::{SyncError, WriterKeyMap};
 use super::author::GroupPrincipalPolicyRef;
 use super::projection_replay::VerificationMemo;
 use super::projection_verify::parse::doc_parse::{
-    VerifiedContainerStateRef, VerifiedDocumentMapRef, collect_named_in_verified_document,
-    collect_verified_doc_cited_folder_hashes, document_state_signer_and_folder_deps, list_in,
-    signed_bundle_or_null,
+    BorrowedVerifiedDocMap, VerifiedContainerStateRef, document_state_folder_deps_and_prev,
+    document_state_signer_and_folder_deps, index_verified_projection_manifests, list_in,
+    signed_bundle_or_null, verified_doc_head_parts,
 };
 use super::projection_verify::parse::{
     ContainerProjectionWire, DeletionProjectionWire, DocumentProjectionWire,
@@ -201,8 +201,12 @@ impl Signatures {
         let folders = self.folders.iter().map(|(_, folder)| folder);
         let mut named = Vec::new();
         for folder in folders.filter(|folder| allow_signer(&folder.signer_user_id)) {
-            VerifiedContainerStateRef::from_verified(&folder.state)
-                .collect_named_for(user_id, groups, &mut named);
+            collect_named_from_state(
+                VerifiedContainerStateRef::from_verified(&folder.state),
+                user_id,
+                groups,
+                &mut named,
+            );
         }
         named
     }
@@ -218,13 +222,44 @@ impl Signatures {
     }
 }
 
+fn collect_named_from_state<'s>(
+    state: VerifiedContainerStateRef<'s>,
+    user_id: &str,
+    groups: &'s StringMap<GroupPrincipalPolicyRef>,
+    named: &mut Vec<Named<'s>>,
+) {
+    for device_state in state.device_state_hashes_for(user_id) {
+        named.push(Named::Devices(device_state));
+    }
+    for identity in state.group_identities_for(user_id, groups) {
+        named.push(Named::Identity(identity));
+    }
+}
+
 /// Folder manifest hashes cited directly by an already-verified document's
 /// `contentKeyBundle` and committed `documentManifest` -> `previousManifestHash` chain.
 pub(in crate::sync) fn collect_document_cited_folder_hashes<'s>(
     document: VerifiedDocumentHeadRef<'s>,
-    docs: &VerifiedDocumentMapRef<'s>,
+    docs: BorrowedVerifiedDocMap<'_, 's>,
 ) -> Vec<&'s str> {
-    collect_verified_doc_cited_folder_hashes(document, docs)
+    let (head_hash, bundle) = verified_doc_head_parts(document);
+    let mut hashes = Vec::new();
+    if let Some(bundle) = bundle
+        && let Ok(cited) = cited_folder_hashes(bundle)
+    {
+        hashes.extend(cited);
+    }
+    let mut doc_seen = StringSet::new();
+    let mut next_doc = head_hash;
+    while let Some(mh) = next_doc.filter(|mh| doc_seen.insert_str(mh)) {
+        let Some(doc_state) = docs.get(mh) else {
+            break;
+        };
+        let (deps, prev) = document_state_folder_deps_and_prev(doc_state);
+        hashes.extend(deps);
+        next_doc = prev;
+    }
+    hashes
 }
 
 /// What the verified folder states that an already-verified document projection
@@ -236,7 +271,37 @@ pub(in crate::sync) fn named_in_verified_document<'s>(
     user_id: &str,
     groups: &'s StringMap<GroupPrincipalPolicyRef>,
 ) -> Vec<Named<'s>> {
-    collect_named_in_verified_document(document, organization_id, user_id, groups)
+    let (docs, ctrs) = index_verified_projection_manifests(document);
+    let mut stack =
+        DocumentProjectionWire::from_wire(document.as_projection()).present_folder_hashes();
+    stack.extend(collect_document_cited_folder_hashes(
+        document,
+        docs.as_ref(),
+    ));
+    let mut visited = StringSet::new();
+    let mut named = Vec::new();
+    while let Some(mh) = stack.pop() {
+        if !visited.insert_str(mh) {
+            continue;
+        }
+        let Some(bundle) = ctrs.get(mh) else {
+            continue;
+        };
+        if bundle.organization_id() != Some(organization_id) {
+            continue;
+        }
+        if bundle.signer_user_id().is_some_and(|s| s != user_id)
+            && let Some(state) = bundle.state()
+        {
+            collect_named_from_state(state, user_id, groups, &mut named);
+        }
+        for dep in bundle.commitment_and_dependency_edges() {
+            if !visited.contains(dep) {
+                stack.push(dep);
+            }
+        }
+    }
+    named
 }
 
 fn mark_reachable(start: &str, memo: &VerificationMemo, used: &mut StringSet) {

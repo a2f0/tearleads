@@ -27,6 +27,9 @@ use crate::sync::deletions::purge_wire::{
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::ids::{DocumentId, OrganizationId};
+use crate::sync::mutations::projection_verify::parse::doc_parse::{
+    ExtraFolderHistoryWire, PurgeHistoryWire,
+};
 use crate::sync::mutations::projection_verify_doc_changes::verify_purge_history;
 use crate::sync::runner::executor_authz::build_optional_policies;
 use crate::sync::transport::http::SyncHttpClient;
@@ -149,13 +152,9 @@ impl PurgeClaim {
                 .as_ref()
                 .map_or_else(Vec::new, VerifiedCurrentFolder::history_bundle_refs);
             verify_purge_history(
-                crate::sync::mutations::projection_verify::parse::doc_parse::PurgeHistoryWire::from_wire(
-                    self.evidence.as_value(),
-                ),
+                PurgeHistoryWire::from_wire(self.evidence.as_value()),
                 since,
-                crate::sync::mutations::projection_verify::parse::doc_parse::ExtraFolderHistoryWire::from_refs(
-                    &extra_history,
-                ),
+                ExtraFolderHistoryWire::from_refs(&extra_history),
                 ctx.signers,
                 ctx.groups,
             )?;

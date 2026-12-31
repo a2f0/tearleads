@@ -6,7 +6,10 @@ use tearleads_core::canonical::StringMap;
 
 use super::ManifestBundleSliceWire;
 use crate::sync::SyncError;
-use crate::sync::mutations::ack_verify::req_str;
+use crate::sync::crypto_kek_wrap::{
+    compute_container_kek_recipient_target_hash, compute_container_key_epoch_hash,
+};
+use crate::sync::mutations::ack_verify::{expected_targets_json, req_str};
 use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 
 wire_value_newtype!(pub(in crate::sync) struct SignedArtifactWire; as_raw: pub(in crate::sync));
@@ -184,21 +187,26 @@ wire_slice_newtype!(pub(in crate::sync::mutations) struct KekLevelsWire);
 #[repr(transparent)]
 pub(in crate::sync::mutations) struct KekLevelWire<'a>(&'a Value);
 
-/// Parsed fields of a `containerKeks` level object for cryptographic verification.
+/// Parsed scalar identity fields of one `containerKeks` level object.
 pub(in crate::sync::mutations) struct ParsedKekLevelWire<'a> {
     pub(in crate::sync::mutations) container_id: &'a str,
     pub(in crate::sync::mutations) key_epoch_id: &'a str,
     pub(in crate::sync::mutations) key_epoch_num: Option<u64>,
-    pub(in crate::sync::mutations) key_epoch: &'a Value,
     pub(in crate::sync::mutations) claimed_key_epoch_hash: &'a str,
     pub(in crate::sync::mutations) level_parent: Option<&'a str>,
     pub(in crate::sync::mutations) ke_container_id: &'a str,
     pub(in crate::sync::mutations) ke_id: &'a str,
     pub(in crate::sync::mutations) ke_epoch_num: Option<u64>,
     pub(in crate::sync::mutations) ke_parent: Option<&'a str>,
-    pub(in crate::sync::mutations) wraps: &'a [Value],
     pub(in crate::sync::mutations) claimed_target_hash: &'a str,
-    pub(in crate::sync::mutations) served_targets: Option<&'a Value>,
+}
+
+/// Parsed fields of one `containerKeks[*].wraps[*]` entry.
+pub(in crate::sync::mutations) struct ParsedKekWrapWire<'a> {
+    pub(in crate::sync::mutations) container_key_epoch_id: &'a str,
+    pub(in crate::sync::mutations) recipient_kind: &'a str,
+    pub(in crate::sync::mutations) recipient_id: &'a str,
+    pub(in crate::sync::mutations) recipient_key_epoch_id: Option<&'a str>,
 }
 
 impl<'a> KekLevelWire<'a> {
@@ -227,27 +235,19 @@ impl<'a> KekLevelWire<'a> {
             .and_then(Value::as_str)
     }
 
-    /// Parses all identity, keyEpoch, and wrap fields required for KEK level verification.
+    /// Parses scalar identity fields required for KEK level verification.
     #[inline(never)]
-    pub(in crate::sync::mutations) fn parse_for_verify(
+    pub(in crate::sync::mutations) fn parse_identity(
         self,
-        cid: &str,
     ) -> Result<ParsedKekLevelWire<'a>, SyncError> {
         let key_epoch = self
             .0
             .get("keyEpoch")
             .ok_or_else(|| SyncError::protocol("containerKek missing keyEpoch"))?;
-        let wraps = self
-            .0
-            .get("wraps")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .ok_or_else(|| SyncError::Protocol(format!("containerKek for {cid} missing wraps")))?;
         Ok(ParsedKekLevelWire {
             container_id: req_str(self.0, "containerId", "containerKek")?,
             key_epoch_id: req_str(self.0, "containerKeyEpochId", "containerKek")?,
             key_epoch_num: self.0.get("containerKeyEpoch").and_then(Value::as_u64),
-            key_epoch,
             claimed_key_epoch_hash: req_str(self.0, "keyEpochHash", "containerKek")?,
             level_parent: self.parent_key_epoch_id(),
             ke_container_id: req_str(key_epoch, "containerId", "keyEpoch")?,
@@ -256,9 +256,66 @@ impl<'a> KekLevelWire<'a> {
             ke_parent: key_epoch
                 .get("parentContainerKeyEpochId")
                 .and_then(Value::as_str),
-            wraps,
             claimed_target_hash: req_str(self.0, "keyTargetHash", "containerKek")?,
-            served_targets: self.0.get("recipientTargets").filter(|v| !v.is_null()),
         })
+    }
+
+    /// Computes the canonical hash of this level's `keyEpoch` object.
+    #[inline(never)]
+    pub(in crate::sync::mutations) fn compute_key_epoch_hash(self) -> Result<String, SyncError> {
+        let key_epoch = self
+            .0
+            .get("keyEpoch")
+            .ok_or_else(|| SyncError::protocol("containerKek missing keyEpoch"))?;
+        compute_container_key_epoch_hash(key_epoch)
+    }
+
+    /// Parses every `wraps[*]` entry into typed [`ParsedKekWrapWire`] values.
+    #[inline(never)]
+    pub(in crate::sync::mutations) fn parse_wraps(
+        self,
+        cid: &str,
+    ) -> Result<Vec<ParsedKekWrapWire<'a>>, SyncError> {
+        let wraps = self.require_wraps_slice(cid)?;
+        let mut out = Vec::with_capacity(wraps.len());
+        for wrap in wraps {
+            out.push(ParsedKekWrapWire {
+                container_key_epoch_id: req_str(wrap, "containerKeyEpochId", "containerKek wrap")?,
+                recipient_kind: req_str(wrap, "recipientKind", "containerKek wrap")?,
+                recipient_id: req_str(wrap, "recipientId", "containerKek wrap")?,
+                recipient_key_epoch_id: wrap.get("recipientKeyEpochId").and_then(Value::as_str),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Computes the recipient-target hash derived from `wraps`.
+    #[inline(never)]
+    pub(in crate::sync::mutations) fn compute_wraps_target_hash(
+        self,
+        cid: &str,
+    ) -> Result<String, SyncError> {
+        let targets = expected_targets_json(self.require_wraps_slice(cid)?)?;
+        compute_container_kek_recipient_target_hash(&Value::Array(targets))
+    }
+
+    /// Computes the recipient-target hash of optional non-null `recipientTargets`.
+    #[inline(never)]
+    pub(in crate::sync::mutations) fn compute_served_targets_hash(
+        self,
+    ) -> Result<Option<String>, SyncError> {
+        self.0
+            .get("recipientTargets")
+            .filter(|v| !v.is_null())
+            .map(compute_container_kek_recipient_target_hash)
+            .transpose()
+    }
+
+    fn require_wraps_slice(self, cid: &str) -> Result<&'a [Value], SyncError> {
+        self.0
+            .get("wraps")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or_else(|| SyncError::Protocol(format!("containerKek for {cid} missing wraps")))
     }
 }
