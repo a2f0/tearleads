@@ -49,10 +49,6 @@
       "lines": 538,
       "bytes": 18791
     },
-    "dependency-cruiser.config.ts": {
-      "lines": 534,
-      "bytes": 16474
-    },
     "docs/limits-hard.md": {
       "lines": 308,
       "bytes": 51529
@@ -92,10 +88,6 @@
     "packages/crypto/src/index.ts": {
       "lines": 586,
       "bytes": 19056
-    },
-    "scripts/architecture/subsystems.ts": {
-      "lines": 645,
-      "bytes": 25139
     }
   },
   "rustNonWireValueParams": {},
