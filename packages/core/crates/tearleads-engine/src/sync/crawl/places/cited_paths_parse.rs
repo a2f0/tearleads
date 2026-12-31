@@ -287,38 +287,34 @@ impl<'a> CitedDocumentBundleRef<'a> {
     /// `event.event.previousManifestHash` (for document floor collection).
     #[must_use]
     pub(crate) fn previous_manifest_hash_state_first(self) -> Option<&'a str> {
-        self.0
-            .get("state")
-            .and_then(|s| s.get("previousManifestHash"))
-            .or_else(|| event_inner(self.0).and_then(|e| e.get("previousManifestHash")))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        non_empty_str(state_prev(self.0).or_else(|| event_prev(self.0)))
     }
 
     /// Extracts non-empty `event.event.previousManifestHash` (for primary
     /// document chain ordering).
     #[must_use]
     pub(crate) fn previous_manifest_hash_event_only(self) -> Option<&'a str> {
-        event_inner(self.0)
-            .and_then(|e| e.get("previousManifestHash"))
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        non_empty_str(event_prev(self.0))
     }
 
     /// Extracts non-empty `event.event.previousManifestHash`, falling back to
     /// `state.previousManifestHash` (for accounting pre-`since` history tails).
     #[must_use]
     pub(crate) fn previous_manifest_hash_event_first(self) -> Option<&'a str> {
-        event_inner(self.0)
-            .and_then(|e| e.get("previousManifestHash"))
-            .or_else(|| {
-                self.0
-                    .get("state")
-                    .and_then(|s| s.get("previousManifestHash"))
-            })
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+        non_empty_str(event_prev(self.0).or_else(|| state_prev(self.0)))
     }
+}
+
+fn state_prev(bundle: &Value) -> Option<&Value> {
+    bundle.get("state")?.get("previousManifestHash")
+}
+
+fn event_prev(bundle: &Value) -> Option<&Value> {
+    event_inner(bundle)?.get("previousManifestHash")
+}
+
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
 /// Zero-cost borrowed view over an indexed `manifestHash -> document bundle` map.

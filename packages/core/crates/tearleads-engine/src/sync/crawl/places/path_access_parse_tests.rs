@@ -87,29 +87,15 @@ fn filters_projection_access_paths_by_signature_set() {
         "authorizingContainerPaths": [{ "path": [bundle.clone()] }]
     });
     let ctr_proj = json!({ "path": [bundle] });
-    assert_eq!(
-        VerifiedAccessProjectionRef::from_verified(&doc_proj)
-            .access_paths(None)
-            .len(),
-        1
-    );
-    assert_eq!(
-        VerifiedAccessProjectionRef::from_verified(&ctr_proj)
-            .access_paths(None)
-            .len(),
-        1
-    );
+    let count = |proj: &serde_json::Value, only: Option<&Signatures>| {
+        let view = VerifiedAccessProjectionRef::from_verified(proj);
+        (0..view.path_count())
+            .filter(|&idx| view.verified_path_at(idx, only).is_some())
+            .count()
+    };
+    assert_eq!(count(&doc_proj, None), 1);
+    assert_eq!(count(&ctr_proj, None), 1);
     let empty_sigs = Signatures::of_no_folder();
-    assert_eq!(
-        VerifiedAccessProjectionRef::from_verified(&doc_proj)
-            .access_paths(Some(&empty_sigs))
-            .len(),
-        0
-    );
-    assert_eq!(
-        VerifiedAccessProjectionRef::from_verified(&ctr_proj)
-            .access_paths(Some(&empty_sigs))
-            .len(),
-        0
-    );
+    assert_eq!(count(&doc_proj, Some(&empty_sigs)), 0);
+    assert_eq!(count(&ctr_proj, Some(&empty_sigs)), 0);
 }

@@ -182,14 +182,16 @@ pub(in crate::sync) fn confirm_signed_projection_access<S: StoragePort + ?Sized>
     if caller_user_id.is_empty() {
         return Ok(effects);
     }
-    for path in projection.access_paths(only_folders) {
-        effects.merge(confirm_signed_container_path_access(
-            storage,
-            path,
-            caller_user_id,
-            group_policies,
-            now_iso,
-        )?);
+    for idx in 0..projection.path_count() {
+        if let Some(path) = projection.verified_path_at(idx, only_folders) {
+            effects.merge(confirm_signed_container_path_access(
+                storage,
+                path,
+                caller_user_id,
+                group_policies,
+                now_iso,
+            )?);
+        }
     }
     Ok(effects)
 }

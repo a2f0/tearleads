@@ -31,37 +31,45 @@ impl<'a> VerifiedAccessProjectionRef<'a> {
         Self(projection)
     }
 
-    /// Collects every readable signed container path carried by verified `self`
-    /// (`authorizingContainerPaths[*].path` for document projections, or `path`
-    /// for container projections) that satisfies `only_folders` if supplied.
+    /// Returns the `idx`-th readable signed container path carried by verified
+    /// `self` if it satisfies `only_folders`.
     #[inline(never)]
     #[must_use]
-    pub(in crate::sync) fn access_paths(
+    pub(in crate::sync) fn verified_path_at(
         self,
+        idx: usize,
         only_folders: Option<&Signatures>,
-    ) -> Vec<VerifiedContainerPathSlice<'a>> {
-        let raw = self.0;
-        let mut out = Vec::new();
-        if raw.get("documentManifest").is_some() {
-            if let Some(paths) = raw
-                .get("authorizingContainerPaths")
-                .and_then(Value::as_array)
-            {
-                for entry in paths {
-                    if let Some(path) = entry.get("path").and_then(Value::as_array)
-                        && path_verified_by_signatures(path, only_folders)
-                    {
-                        out.push(VerifiedContainerPathSlice::from_verified(path.as_slice()));
-                    }
-                }
-            }
-        } else if let Some(path) = raw.get("path").and_then(Value::as_array)
-            && path_verified_by_signatures(path, only_folders)
-        {
-            out.push(VerifiedContainerPathSlice::from_verified(path.as_slice()));
-        }
-        out
+    ) -> Option<VerifiedContainerPathSlice<'a>> {
+        let path = if self.0.get("documentManifest").is_some() {
+            let entry = array_field(self.0, "authorizingContainerPaths")?.get(idx)?;
+            array_field(entry, "path")?
+        } else if idx == 0 {
+            array_field(self.0, "path")?
+        } else {
+            return None;
+        };
+        path_verified_by_signatures(path, only_folders)
+            .then_some(VerifiedContainerPathSlice::from_verified(path))
     }
+
+    /// Returns the number of candidate container paths carried by `self`
+    /// (`authorizingContainerPaths.len()` for document projections, or `1`/`0`
+    /// for container projections).
+    #[must_use]
+    pub(in crate::sync) fn path_count(self) -> usize {
+        if self.0.get("documentManifest").is_some() {
+            array_field(self.0, "authorizingContainerPaths").map_or(0, <[Value]>::len)
+        } else {
+            usize::from(array_field(self.0, "path").is_some())
+        }
+    }
+}
+
+fn array_field<'a>(value: &'a Value, field: &str) -> Option<&'a [Value]> {
+    value
+        .get(field)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
 }
 
 /// Zero-cost borrowed slice over a verified container path (`[root, ..., leaf]`)
@@ -180,6 +188,15 @@ pub(in crate::sync) fn build_current_group_path_evidence<'a>(
         let is_member = pol.member_user_ids.iter().any(|u| u == user_id);
         let _ = member_by_group.insert(pol.principal_id.clone(), is_member);
     }
+    build_path_evidence_with_membership(path, required_org_id, &member_by_group)
+}
+
+#[inline(never)]
+fn build_path_evidence_with_membership(
+    path: &[Value],
+    required_org_id: Option<&str>,
+    member_by_group: &StringMap<bool>,
+) -> Result<Vec<Value>, SyncError> {
     let mut path_evidence = Vec::with_capacity(path.len());
     for bundle in path {
         let state = bundle
@@ -197,21 +214,18 @@ pub(in crate::sync) fn build_current_group_path_evidence<'a>(
                 "Container author organization differs from the verified path",
             )));
         }
-        let principals: Vec<Value> = state
-            .get("referencedPrincipalHeads")
-            .and_then(Value::as_array)
-            .map(|heads| {
-                heads
-                    .iter()
-                    .filter_map(|h| {
-                        let ptype = h.get("principalType")?.as_str()?;
-                        let pid = h.get("principalId")?.as_str()?;
-                        let is_mem = member_by_group.get(pid).copied().unwrap_or(false);
-                        Some(crate::json_arr![ptype, pid, is_mem])
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut principals = Vec::new();
+        if let Some(heads) = array_field(state, "referencedPrincipalHeads") {
+            for h in heads {
+                if let (Some(ptype), Some(pid)) = (
+                    h.get("principalType").and_then(Value::as_str),
+                    h.get("principalId").and_then(Value::as_str),
+                ) {
+                    let is_mem = member_by_group.get(pid).copied().unwrap_or(false);
+                    principals.push(crate::json_arr![ptype, pid, is_mem]);
+                }
+            }
+        }
         path_evidence.push(crate::json_obj! {
             "manifestHash": mh,
             "state": state,
@@ -241,38 +255,33 @@ fn node_has_unloaded_granted_group(
     let Some(state) = bundle.get("state") else {
         return false;
     };
-    let cited_heads = state
-        .get("referencedPrincipalHeads")
-        .and_then(Value::as_array);
-    state
-        .get("directGrants")
-        .and_then(Value::as_array)
-        .is_some_and(|grants| {
-            grants.iter().any(|grant| {
-                if grant.get("subjectType").and_then(Value::as_str) != Some("group") {
-                    return false;
-                }
-                let Some(gid) = grant.get("subjectId").and_then(Value::as_str) else {
-                    return false;
-                };
-                let Some(policy) = group_policies.get(gid) else {
-                    return true;
-                };
-                cited_heads.into_iter().flatten().any(|head| {
-                    head.get("principalType").and_then(Value::as_str) == Some("group")
-                        && head.get("principalId").and_then(Value::as_str) == Some(gid)
-                        && match (
-                            head.get("version").and_then(Value::as_u64),
-                            head.get("stateHash").and_then(Value::as_str),
-                        ) {
-                            (Some(version), Some(state_hash)) => {
-                                !policy_covers_cited_group_head(policy, version, state_hash)
-                            }
-                            _ => false,
+    let cited_heads = array_field(state, "referencedPrincipalHeads").unwrap_or(&[]);
+    array_field(state, "directGrants").is_some_and(|grants| {
+        grants.iter().any(|grant| {
+            if grant.get("subjectType").and_then(Value::as_str) != Some("group") {
+                return false;
+            }
+            let Some(gid) = grant.get("subjectId").and_then(Value::as_str) else {
+                return false;
+            };
+            let Some(policy) = group_policies.get(gid) else {
+                return true;
+            };
+            cited_heads.iter().any(|head| {
+                head.get("principalType").and_then(Value::as_str) == Some("group")
+                    && head.get("principalId").and_then(Value::as_str) == Some(gid)
+                    && match (
+                        head.get("version").and_then(Value::as_u64),
+                        head.get("stateHash").and_then(Value::as_str),
+                    ) {
+                        (Some(version), Some(state_hash)) => {
+                            !policy_covers_cited_group_head(policy, version, state_hash)
                         }
-                })
+                        _ => false,
+                    }
             })
         })
+    })
 }
 
 fn path_verified_by_signatures(path: &[Value], only_folders: Option<&Signatures>) -> bool {
