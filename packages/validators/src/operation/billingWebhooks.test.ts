@@ -19,7 +19,7 @@ import {
   StripeWebhookHeadersSchema,
 } from "./billingWebhooks";
 import type { HttpOperation, RuntimeRefinement } from "./definition";
-import { openApiDocument } from "./openApi";
+import { openApiDocument } from "./openapi/openApi";
 
 test("billing webhook operations own their complete wire contracts", () => {
   expect(receiveRevenueCatWebhookOperation).toMatchObject({

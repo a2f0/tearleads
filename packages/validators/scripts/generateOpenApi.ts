@@ -1,5 +1,5 @@
 import openapiTS, { astToString } from "@tearleads/openapi-types";
-import { renderOpenApi } from "../src/operation/openApi";
+import { renderOpenApi } from "../src/operation/openapi/openApi";
 
 interface GeneratedArtifact {
   readonly expected: string;

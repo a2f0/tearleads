@@ -45,14 +45,11 @@
     "packages/api/src/routes/containers": 77,
     "packages/api/src/routes/organizations": 69,
     "packages/api/src/workflows/organizations": 71,
-    "packages/api/src/workflows/principals": 101,
     "packages/api/test/helpers": 174,
     "packages/app-web/e2e": 121,
     "packages/app/test/helpers": 108,
     "packages/client-sdk/src/sqlite/engine-worker": 106,
-    "packages/core/crates/tearleads-engine/src/seed": 86,
-    "packages/validators/src/operation": 99,
-    "packages/validators/src/response": 95
+    "packages/core/crates/tearleads-engine/src/seed": 86
   },
   "fileSizes": {
     "agent-tool.json": {
@@ -65,7 +62,7 @@
     },
     "docs/limits-hard.md": {
       "lines": 308,
-      "bytes": 51532
+      "bytes": 51529
     },
     "docs/subsystems.md": {
       "lines": 154,

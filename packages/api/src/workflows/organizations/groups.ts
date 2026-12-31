@@ -11,8 +11,8 @@ import type {
 } from "@tearleads/validators/response";
 import { assertOrganizationCanSync } from "../billing/organizationSyncEligibility";
 import { lockGroupReferenceExclusiveInTransaction } from "../principals/groupReferenceLock";
-import { PrincipalHistoryPreparationUnavailable } from "../principals/principalHistoryPreparationUnavailable";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
+import { PrincipalHistoryPreparationUnavailable } from "../principals/history/principalHistoryPreparationUnavailable";
+import { runPrincipalHistoryTransaction } from "../principals/history/principalHistoryTransaction";
 import { lockOrganizationGroupMutationInTransaction } from "../principals/principalMutationLock";
 import {
   assertPutPrincipalPolicyRouteBinding,

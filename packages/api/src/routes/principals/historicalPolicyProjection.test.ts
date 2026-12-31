@@ -36,7 +36,7 @@ import {
   queryDocumentWriterProjectionRequest,
 } from "../../../test/helpers/servedWriterProjection";
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
-import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
+import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 
 test("container and document projections preserve deleted-group evidence and reject tampered historical directories", async () => {
   const owner = createTestUser();

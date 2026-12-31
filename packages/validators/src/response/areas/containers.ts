@@ -59,18 +59,18 @@ export {
   isListContainersResponse,
   type ListContainersResponse,
   ListContainersResponseSchema,
-} from "../container";
+} from "../containers/container";
 export {
   CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE,
   type ContainerCarriedRekeyLimitReachedErrorCode,
-} from "../containerCarriedRekeyLimitError";
-export type { ContainerDeletionProof } from "../containerDeletionProofWire";
-export type { ListContainerDocumentLanesResponse } from "../containerDocumentLanes";
+} from "../containers/containerCarriedRekeyLimitError";
+export type { ContainerDeletionProof } from "../containers/containerDeletionProofWire";
+export type { ListContainerDocumentLanesResponse } from "../containers/containerDocumentLanes";
 export {
   type ContainerCreateWithMetadataDocumentResponse,
   ContainerCreateWithMetadataDocumentResponseSchema,
   isContainerCreateWithMetadataDocumentResponse,
-} from "../containerMetadata";
+} from "../containers/containerMetadata";
 export {
   CONTAINER_MUTATION_ERROR_CODES,
   ContainerMutationBehaviorErrorCodeSchema,
@@ -80,22 +80,22 @@ export {
   ContainerMutationFailureResponseSchema,
   type ContainerRotationFailureResponse,
   ContainerRotationFailureResponseSchema,
-} from "../containerMutationError";
+} from "../containers/containerMutationError";
 export {
   CONTAINER_NOT_FOUND_ERROR_CODE,
   type ContainerNotFoundErrorResponse,
   ContainerNotFoundErrorResponseSchema,
-} from "../containerNotFoundError";
+} from "../containers/containerNotFoundError";
 export {
   type ContainerParentLaneIdsPage,
   isListContainerParentLanesResponse,
   type ListContainerParentLanesResponse,
   ListContainerParentLanesResponseSchema,
-} from "../containerParentLanes";
+} from "../containers/containerParentLanes";
 export {
   CONTAINER_UNAVAILABLE_ERROR_CODE,
   type ContainerUnavailableErrorCode,
-} from "../containerUnavailableError";
+} from "../containers/containerUnavailableError";
 export {
   type ContainerWriterProjectionBatchItemInput,
   type DecodedContainerWriterProjectionBatchItem,

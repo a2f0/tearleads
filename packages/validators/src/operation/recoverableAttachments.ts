@@ -11,9 +11,9 @@ import {
   uuidStringSchema,
 } from "../schema";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
-import { DocumentAttachmentsPathParamsSchema } from "./attachments";
-import { blobBytesOperationCommon } from "./blobBytes";
-import { BlobDownloadResponseSchema } from "./blobDownloads";
+import { DocumentAttachmentsPathParamsSchema } from "./blobs/attachments";
+import { blobBytesOperationCommon } from "./blobs/blobBytes";
+import { BlobDownloadResponseSchema } from "./blobs/blobDownloads";
 import {
   defineHttpOperation,
   defineJsonOperation,

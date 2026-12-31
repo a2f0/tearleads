@@ -28,7 +28,7 @@ import { readProjectionAccessEvent } from "../../../../keyingProjectionRecords";
 import { createContainerWriterProjectionContext } from "../../../containers/writerProjection/context";
 import { toManifestBundleResponse } from "../../../containers/writerProjection/records";
 import type { ContainerWriterProjectionContext } from "../../../containers/writerProjection/types";
-import { loadPrincipalPoliciesForContainerPaths } from "../../../principals/principalPolicyProjection";
+import { loadPrincipalPoliciesForContainerPaths } from "../../../principals/reads/principalPolicyProjection";
 import { loadArtifactSignerPublicKey } from "../../../signerPublicKey";
 import {
   StoredDocumentManifestError,

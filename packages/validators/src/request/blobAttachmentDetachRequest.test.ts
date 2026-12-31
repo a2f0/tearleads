@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isBlobAttachmentDetachRequest } from "./index";
+import { isBlobAttachmentDetachRequest } from ".";
 import {
   createContainerMutationRequest,
   DEFAULT_CONTAINER_MANIFEST_REF,

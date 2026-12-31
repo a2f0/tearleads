@@ -16,12 +16,12 @@ import {
 } from "../containers/writerProjection";
 import { prefetchVerifiedContainerKeyingPaths } from "../containers/writerProjection/keyingPrefetch";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
+import { runPrincipalHistoryTransaction } from "../principals/history/principalHistoryTransaction";
 import {
   type BatchOrgEvidenceAcc,
   loadBatchOrgPolicyEvidence,
   recordBatchOrgBundles,
-} from "../principals/batchOrgPolicyEvidence";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
+} from "../principals/projection/batchOrgPolicyEvidence";
 import { toDocumentBatchFailure } from "./documentBatchFailure";
 import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
 import {

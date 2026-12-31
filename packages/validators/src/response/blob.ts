@@ -13,7 +13,7 @@ import {
   MAX_BLOB_ENCRYPTED_BYTES,
 } from "../util";
 import { MultipartBlobPartUploadSchema } from "../util/blobTransferSchemas";
-import { DocumentCreateSeedResponseSchema } from "./documentMutation";
+import { DocumentCreateSeedResponseSchema } from "./documents/documentMutation";
 import { TransparencyProofEnvelopeSchema } from "./transparencyProofEnvelope";
 
 export const MultipartBlobStagePartSchema = loosePlainObject({

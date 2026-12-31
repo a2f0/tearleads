@@ -5,7 +5,7 @@ import type {
   ProjectionPolicyEvidenceWireResponse,
   TransparencyProofEnvelope,
 } from "@tearleads/validators/response";
-import { projectionPolicyReferences } from "../../workflows/principals/projectionPolicyReferences";
+import { projectionPolicyReferences } from "../../workflows/principals/projection/projectionPolicyReferences";
 import type { CanonicalTransparencyLeaf } from "../../workflows/transparency/leafTypes";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
 import type { ApiServiceRuntime } from "../runtime";

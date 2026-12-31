@@ -19,7 +19,7 @@ Document write routes:
     `authorizingContainerPathRefs`, optional signed `containerRekeys[]`,
     required `contentKeyBundle`, and optional `initialSync` (no predecessor)
   - response shape:
-    [`DocumentCreateResponse`](../../../packages/validators/src/response/documentMutation.ts)
+    [`DocumentCreateResponse`](../../../packages/validators/src/response/documents/documentMutation.ts)
 - `POST /documents/:documentId/link`
 - `POST /documents/:documentId/unlink`
   - advances the signed document link-set manifest
@@ -45,7 +45,8 @@ Document write routes:
     start, end, and dependency version vectors, required `plaintextHash`, and a
     signed `writeHeader`; its metadata hash commits the vectors and the
     record-key-derived plaintext HMAC
-  - response shape: [`DocumentSyncResponse`](../../../packages/validators/src/response/documentSyncSchema.ts)
+  - response shape:
+    [`DocumentSyncResponse`](../../../packages/validators/src/response/documents/documentSyncSchema.ts)
   - response fields: `acceptedOutgoingUpdateIds[]`, `commitLsn | null`,
     `commitLsnMode`, `contentKeyBundles[]`, `documentId`, encrypted `updates[]`,
     and `pullPage: {hasMore, nextCursor, throughUpdateCount, throughUpdateId}`

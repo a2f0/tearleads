@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
-import { createContainerMutation } from "../operation/openApiTestFixtures";
+import { createContainerMutation } from "../operation/openapi/openApiTestFixtures";
 import {
   DocumentSyncResponseSchema,
   isDocumentSyncResponse,
 } from "../response";
 import { MAX_DOCUMENT_SYNC_OUTGOING_UPDATES } from "../util/documentSyncLimits";
-import { DocumentSyncRequestSchema, isDocumentSyncRequest } from "./index";
+import { DocumentSyncRequestSchema, isDocumentSyncRequest } from ".";
 import {
   createDocumentContentKeyBundle,
   createDocumentContentKeyTarget,

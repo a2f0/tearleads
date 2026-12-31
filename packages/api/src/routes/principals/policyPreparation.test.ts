@@ -20,7 +20,7 @@ import {
 import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalSnapshotVerificationCache";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
-import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
+import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 
 test("GET policy prepares outside the transaction and eventually succeeds", async () => {
   const owner = createTestUser();

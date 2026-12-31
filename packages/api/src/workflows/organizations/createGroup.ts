@@ -7,9 +7,9 @@ import type { CreateOrganizationGroupWithPolicyRequest } from "@tearleads/valida
 import type { CreateOrganizationGroupResponse } from "@tearleads/validators/response";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { assertOrganizationCanSync } from "../billing/organizationSyncEligibility";
+import { PrincipalHistoryPreparationUnavailable } from "../principals/history/principalHistoryPreparationUnavailable";
+import { runPrincipalHistoryTransaction } from "../principals/history/principalHistoryTransaction";
 import { assertManagedPrincipalRosterMembership } from "../principals/managedPrincipalRosterMembership";
-import { PrincipalHistoryPreparationUnavailable } from "../principals/principalHistoryPreparationUnavailable";
-import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
 import { lockOrganizationGroupMutationInTransaction } from "../principals/principalMutationLock";
 import {
   assertPutPrincipalPolicyRouteBinding,

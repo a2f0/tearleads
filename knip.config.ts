@@ -422,10 +422,10 @@ const productionConfig = {
       // OpenAPI generator implementation/output is checked by the default pass.
       project: [
         ...productionProject,
-        "!src/operation/openApi.ts",
-        "!src/operation/openApiComponents.ts",
-        "!src/operation/openApiPresentation.ts",
-        "!src/operation/openApiResponseMetadata.ts",
+        "!src/operation/openapi/openApi.ts",
+        "!src/operation/openapi/openApiComponents.ts",
+        "!src/operation/openapi/openApiPresentation.ts",
+        "!src/operation/openapi/openApiResponseMetadata.ts",
         "!src/operation/generatedOpenApi.ts",
         "!src/schemaDescriptions.ts",
         "!src/schemaDescriptions/**",

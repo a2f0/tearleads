@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { registerJsonSchemaView } from "../jsonSchema";
 import { loosePlainObject } from "../schema";
-import { ContainerMutationResponseShape } from "./container";
+import { ContainerMutationResponseShape } from "./containers/container";
 import { OrganizationGroupSummaryResponseSchema } from "./organization";
 import {
   type OrganizationReadModelDeltaResponse,

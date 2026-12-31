@@ -11,9 +11,9 @@ import {
   getCurrentPrincipalStates,
   type StoredPrincipalState,
 } from "../../../../access/read/principalStateStore";
-import { getVerifiedPrincipalPolicyForStateWithExecutor } from "../../../principals/getCurrentPrincipalPolicy";
-import { assertPrincipalPolicyReadable } from "../../../principals/principalPolicyReadAuthorization";
-import { loadPrincipalPolicyReferenceBatches } from "../../../principals/principalPolicyReferenceBatches";
+import { getVerifiedPrincipalPolicyForStateWithExecutor } from "../../../principals/reads/getCurrentPrincipalPolicy";
+import { assertPrincipalPolicyReadable } from "../../../principals/reads/principalPolicyReadAuthorization";
+import { loadPrincipalPolicyReferenceBatches } from "../../../principals/reads/principalPolicyReferenceBatches";
 import { PrincipalPolicyError } from "../../../principals/shared";
 import { createContainerWriterProjectionContext } from "../../writerProjection";
 import { mutationStateStale } from "../errors";

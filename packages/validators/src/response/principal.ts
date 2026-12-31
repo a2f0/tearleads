@@ -2,12 +2,12 @@ import { z } from "zod";
 import { arraySchema, loosePlainObject, nonEmptyStringSchema } from "../schema";
 import { MAX_STAGED_CARRIED_REKEYS } from "../util";
 import { PRINCIPAL_POLICY_REPAIR_HEAD_LIMIT } from "../util/principalHistoryWire";
+import { BillingErrorResponseSchema } from "./billing/organizationBilling";
 import { CarriedRekeyStageConflictErrorResponseSchema } from "./carriedRekeyStage";
-import { ContainerMutationResponseSchema } from "./container";
-import { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "./containerCarriedRekeyLimitError";
-import { CONTAINER_MUTATION_STATE_STALE_ERROR_CODE } from "./containerMutationStateStaleError";
-import { CONTAINER_DESCENDANT_REKEYS_REQUIRED_ERROR_CODE } from "./descendantRekeysRequiredError";
-import { BillingErrorResponseSchema } from "./organizationBilling";
+import { ContainerMutationResponseSchema } from "./containers/container";
+import { CONTAINER_CARRIED_REKEY_LIMIT_REACHED_ERROR_CODE } from "./containers/containerCarriedRekeyLimitError";
+import { CONTAINER_MUTATION_STATE_STALE_ERROR_CODE } from "./containers/containerMutationStateStaleError";
+import { CONTAINER_DESCENDANT_REKEYS_REQUIRED_ERROR_CODE } from "./containers/descendantRekeysRequiredError";
 import { ReferencedPrincipalStateResponseSchema } from "./principalReference";
 import {
   CurrentPrincipalMemberEnvelopesResponseSchema,

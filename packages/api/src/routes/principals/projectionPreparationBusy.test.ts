@@ -15,8 +15,8 @@ import { clearStoredPolicySnapshotCache } from "../../../test/helpers/principalS
 import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/verificationMarkers";
 import { createApiErrorHandler } from "../../diagnostics/errorHandler";
 import { createRouteApp } from "../../routeApp";
-import { schedulePrincipalHistoryPreparation } from "../../workflows/principals/principalHistoryScheduler";
-import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projectionDirectoryBindings";
+import { schedulePrincipalHistoryPreparation } from "../../workflows/principals/history/principalHistoryScheduler";
+import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 
 test.each(["container", "document"] as const)(
   "%s projection preserves preparation saturation as 503 without an error capture",

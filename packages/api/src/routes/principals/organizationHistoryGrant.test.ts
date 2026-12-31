@@ -9,8 +9,8 @@ import { getDefaultOrganizationId } from "../../../test/helpers/organizationMemb
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { routeApp } from "../../routeApp";
-import { principalHistoryHead } from "../../workflows/principals/principalHistoryRecords";
-import { issueProjectionPolicyHistoryGrant } from "../../workflows/principals/projectionPolicyHistoryGrant";
+import { principalHistoryHead } from "../../workflows/principals/history/principalHistoryRecords";
+import { issueProjectionPolicyHistoryGrant } from "../../workflows/principals/projection/projectionPolicyHistoryGrant";
 
 function readPage(actor: TestUser, grant: string) {
   return routeApp.request(

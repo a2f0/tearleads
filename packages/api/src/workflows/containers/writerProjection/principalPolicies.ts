@@ -10,7 +10,7 @@ import {
   loadPrincipalAuthorizationPoliciesForContainerPaths,
   loadPrincipalPoliciesForReferences,
   PrincipalPolicyProjectionError,
-} from "../../principals/principalPolicyProjection";
+} from "../../principals/reads/principalPolicyProjection";
 import {
   ContainerWriterProjectionError,
   type PrincipalPolicyReferenceCache,

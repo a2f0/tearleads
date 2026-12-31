@@ -16,20 +16,20 @@ import {
   QueryDocumentPullsRequestSchema,
 } from "../request/documentPullQuery";
 import {
-  DocumentDekLogResponseSchema,
-  DocumentSyncResponseSchema,
-  isDocumentDekLogResponse,
-  isDocumentSyncResponse,
-} from "../response/documentMutation";
-import {
-  isQueryDocumentPullsResponse,
-  QueryDocumentPullsResponseSchema,
-} from "../response/documentPullQuery";
-import {
   DocumentNotFoundErrorResponseSchema,
   DocumentSyncBadRequestErrorResponseSchema,
   DocumentSyncErrorResponseSchema,
 } from "../response/documentSyncError";
+import {
+  DocumentDekLogResponseSchema,
+  DocumentSyncResponseSchema,
+  isDocumentDekLogResponse,
+  isDocumentSyncResponse,
+} from "../response/documents/documentMutation";
+import {
+  isQueryDocumentPullsResponse,
+  QueryDocumentPullsResponseSchema,
+} from "../response/documents/documentPullQuery";
 import { loosePlainObject } from "../schema";
 import { transparencyProofOperationRefinements } from "../transparencyRefinements";
 import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "../util/documentContentKeyWire";

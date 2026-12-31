@@ -15,7 +15,7 @@ import {
 } from "@tearleads/validators/response";
 import { getCurrentPrincipalState } from "../../../src/access/read/principalStateStore";
 import { routeApp } from "../../../src/routeApp";
-import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/getCurrentPrincipalPolicy";
+import { getPrincipalPolicyForStateWithExecutor } from "../../../src/workflows/principals/reads/getCurrentPrincipalPolicy";
 import {
   createPolicyTestGroup,
   createSignedPrincipalState,
