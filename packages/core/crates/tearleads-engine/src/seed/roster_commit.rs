@@ -17,13 +17,11 @@ use crate::admin::policy_mutations_ops::{
 use crate::admin::policy_types::{
     PrincipalGrantEntry, PrincipalProjectionEntry, SignedPrincipalPolicyOutput,
 };
-use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::{
     CODE_CONTAINER_ANCESTOR_REKEYS_REQUIRED, CODE_CONTAINER_MUTATION_STATE_STALE,
     ContainerMutationContext, ContainerProjectionWire, ContainerShareRecipient,
     GroupPrincipalPolicyRef, SyncLanePorts, UserEncryptionTarget, rekey_container, share_container,
 };
-use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::{SyncError, validate_path_segment};
 
 use super::SeedError;
@@ -41,7 +39,7 @@ use super::roster_grants::{
     projection_already_grants_group,
 };
 use super::roster_rematerialize::{
-    RosterRematContext, commit_group_policy_with_rematerialization,
+    GroupPolicyRematCommit, RosterRematContext, commit_group_policy_with_rematerialization,
     merge_group_policies_with_named, snapshot_to_policy_ref,
 };
 use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
@@ -106,23 +104,50 @@ where
     Ok(resp)
 }
 
+/// Verified container mutation context and mutable projection/KEK caches
+/// shared across online roster policy commits.
+pub struct RosterOnlineMutationState<'a> {
+    /// Verified container mutation context.
+    pub mutation_ctx: &'a ContainerMutationContext<'a>,
+    /// Verified container projections indexed by container ID.
+    pub container_projections: &'a mut BTreeMap<String, Value>,
+    /// Known container KEKs indexed by `containerKeyEpochId`.
+    pub known_keks: &'a mut StringMap<Zeroizing<[u8; 32]>>,
+}
+
+impl std::fmt::Debug for RosterOnlineMutationState<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RosterOnlineMutationState")
+            .field("mutation_ctx", &self.mutation_ctx)
+            .field("container_projections", &self.container_projections.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Target folder and group grant parameters for
+/// [`grant_folder_group_with_policy_commit_online`].
+#[derive(Debug, Clone, Copy)]
+pub struct FolderGroupPolicyCommitRequest<'a> {
+    /// Target folder container ID.
+    pub folder_id: &'a str,
+    /// Custom group display name.
+    pub group_name: &'a str,
+    /// Desired folder access level.
+    pub access: SeedFolderAccess,
+    /// Existing organization container grants used for idempotency checks.
+    pub existing_grants: &'a [OrgContainerGrantRow],
+}
+
 /// Idempotently admits an already-registered user onto an organization's
 /// reserved Members group (rematerializing any stale container grants such as
 /// Organization Metadata atomically). Returns `true` if newly added.
 ///
 /// # Errors
 /// Returns [`SeedError`] on invalid IDs, policy signing failure, or HTTP error.
-#[allow(clippy::too_many_arguments)]
 pub fn admit_member_to_roster_online<S, HS, H, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, HS, K>,
+    lane: &mut SyncLanePorts<'_, '_, S, HS, C, K, R>,
     admin_client: &mut AdminHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    mutation_ctx: &ContainerMutationContext<'_>,
-    container_projections: &mut BTreeMap<String, Value>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
+    state: &mut RosterOnlineMutationState<'_>,
     member: &RegisteredSeedMember,
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<bool, SeedError>
@@ -135,22 +160,22 @@ where
     R: RngPort + ?Sized,
 {
     validate_path_segment(ctx.organization_id, "organizationId")?;
-    let mut group_policies = mutation_ctx.group_policies.clone();
+    let mut group_policies = state.mutation_ctx.group_policies.clone();
     let mut remat = RosterRematContext::new(
-        storage,
-        sync_client,
-        held,
-        mutation_ctx,
+        lane.storage,
+        lane.client,
+        lane.held_citations,
+        state.mutation_ctx,
         &mut group_policies,
-        container_projections,
-        known_keks,
+        state.container_projections,
+        state.known_keks,
     );
     let mut report = RosterSeedReport::default();
     admit_member_to_roster(
         admin_client,
         Some(&mut remat),
-        crypto,
-        rng,
+        lane.crypto,
+        lane.rng,
         member,
         ctx,
         &mut report,
@@ -158,30 +183,20 @@ where
     Ok(report.member_group_additions > 0)
 }
 
-/// Idempotently grants one named custom group `access` on `folder_id` via a
-/// signed group policy commit carrying rematerialized `containerMutations`.
-/// Suitable for both owner and co-admin actors. Returns `true` if a new or
-/// upgraded grant was committed.
+/// Idempotently grants one named custom group `request.access` on
+/// `request.folder_id` via a signed group policy commit carrying rematerialized
+/// `containerMutations`. Suitable for both owner and co-admin actors. Returns
+/// `true` if a new or upgraded grant was committed.
 ///
 /// # Errors
 /// Returns [`SeedError`] if the group is missing or the policy commit fails.
-#[allow(clippy::too_many_arguments)]
 pub fn grant_folder_group_with_policy_commit_online<S, H, HA, K, C, R>(
-    storage: &mut S,
-    sync_client: &mut SyncHttpClient<'_, H, K>,
+    lane: &mut SyncLanePorts<'_, '_, S, H, C, K, R>,
     admin_client: &mut AdminHttpClient<'_, HA, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    mutation_ctx: &ContainerMutationContext<'_>,
-    container_projections: &mut BTreeMap<String, Value>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-    folder_id: &str,
+    state: &mut RosterOnlineMutationState<'_>,
+    request: &FolderGroupPolicyCommitRequest<'_>,
     folder_projection: &mut Value,
-    group_name: &str,
-    access: SeedFolderAccess,
-    group_policies_by_name: &mut tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    existing_grants: &[OrgContainerGrantRow],
+    group_policies_by_name: &mut StringMap<GroupPrincipalPolicyRef>,
     roster_ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<bool, SeedError>
 where
@@ -193,27 +208,27 @@ where
     R: RngPort + ?Sized,
 {
     let mut group_policies =
-        merge_group_policies_with_named(mutation_ctx.group_policies, group_policies_by_name);
+        merge_group_policies_with_named(state.mutation_ctx.group_policies, group_policies_by_name);
     let mut remat = RosterRematContext::new(
-        storage,
-        sync_client,
-        held,
-        mutation_ctx,
+        lane.storage,
+        lane.client,
+        lane.held_citations,
+        state.mutation_ctx,
         &mut group_policies,
-        container_projections,
-        known_keks,
+        state.container_projections,
+        state.known_keks,
     );
-    let grant = SeedFolderGrant::group(group_name, access);
+    let grant = SeedFolderGrant::group(request.group_name, request.access);
     let added = grant_folder_groups_with_policy_commit(
         admin_client,
         &mut remat,
-        crypto,
-        rng,
-        folder_id,
+        lane.crypto,
+        lane.rng,
+        request.folder_id,
         folder_projection,
         &[grant],
         group_policies_by_name,
-        existing_grants,
+        request.existing_grants,
         roster_ctx,
     )?;
     Ok(added > 0)
@@ -303,11 +318,13 @@ where
             Some(remat),
             crypto,
             rng,
-            &group_id,
-            prev_key_epoch,
-            &next_policy_ref,
-            &next_grants,
-            None,
+            &GroupPolicyRematCommit {
+                group_id: &group_id,
+                prev_key_epoch,
+                next_policy_ref: &next_policy_ref,
+                grants: &next_grants,
+                next_admin_projection: None,
+            },
             &mut signed,
             roster_ctx,
         )?;

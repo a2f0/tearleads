@@ -61,9 +61,7 @@
     "packages/client-sdk/src/sqlite/engine-worker": 106,
     "packages/core/crates/tearleads-cli/src": 89,
     "packages/core/crates/tearleads-client/src/repos": 94,
-    "packages/core/crates/tearleads-engine/src/admin": 92,
     "packages/core/crates/tearleads-engine/src/seed": 86,
-    "packages/core/crates/tearleads-sim/src": 72,
     "packages/core/src": 142,
     "packages/metrics/src": 99,
     "packages/validators/src/operation": 99,
@@ -157,25 +155,13 @@
       "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/refusals_remote.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/refusals_remote_helpers.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster.rs": {
-      "rustTooManyArguments": 2
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/roster_admins.rs": {
-      "rustTooManyArguments": 4
+      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/roster_commit.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_grants.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/seed/roster_rematerialize.rs": {
-      "rustTooManyArguments": 3
+      "rustTooManyArguments": 1
     },
     "packages/core/crates/tearleads-engine/src/seed/runner.rs": {
       "rustTooManyArguments": 1

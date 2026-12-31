@@ -5,7 +5,6 @@ use tearleads_core::canonical::{StringMap, StringSet};
 use serde_json::{Value, json};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::org_read_model::OrgContainerGrantRow;
-use zeroize::Zeroizing;
 
 use crate::admin::group_metadata::encrypt_group_metadata;
 use crate::admin::http::AdminHttpClient;
@@ -18,33 +17,30 @@ use crate::admin::policy_types::{
     PrincipalHeadRef, PrincipalMemberEnvelope, PrincipalProjectionEntry,
     encode_organization_authority_descriptor, parse_organization_authority_descriptor,
 };
-use crate::sync::http::SyncHttpClient;
-use crate::sync::mutations::{
-    ContainerMutationContext, ContainerShareRecipient, GroupPrincipalPolicyRef, share_container,
-};
-use crate::sync::projections_wire::HeldProjectionCitations;
+use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::validate_path_segment;
 
 use super::SeedError;
 use super::deterministic::{CONTINUITY_NAMESPACE, derive_seed_uuid};
-use super::resilience::{
-    fetch_container_projection_warming_into, normalize_policy_commit_error, with_warmed_signers,
-};
+use super::resilience::normalize_policy_commit_error;
 use super::roster::{RegisteredSeedMember, RosterProvisioningContext, RosterSeedReport};
-use super::roster_admins::add_member_to_group_policy;
-use super::roster_rematerialize::{
-    RosterRematContext, merge_group_policies_with_named, snapshot_to_policy_ref,
-};
-use super::spec::{SeedFolderAccess, SeedFolderGrant, SeedFolderGrantSubject};
+use super::roster_admins::{AddGroupMemberTarget, add_member_to_group_policy};
+use super::roster_rematerialize::{RosterRematContext, snapshot_to_policy_ref};
+use super::spec::SeedFolderAccess;
 
-#[allow(clippy::too_many_arguments)]
+/// Target custom group display name and members for [`ensure_custom_group_with_members`].
+#[derive(Clone, Copy)]
+pub(super) struct CustomGroupTarget<'a> {
+    pub(super) group_name: &'a str,
+    pub(super) members: &'a [RegisteredSeedMember],
+}
+
 pub(super) fn ensure_custom_group_with_members<S, HS, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
-    group_name: &str,
-    members: &[RegisteredSeedMember],
+    target: CustomGroupTarget<'_>,
     ctx: &mut RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
 ) -> Result<GroupPrincipalPolicyRef, SeedError>
@@ -56,19 +52,19 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let Some(mut snapshot) = ctx.existing_custom_groups.get(group_name).cloned() else {
+    let Some(mut snapshot) = ctx.existing_custom_groups.get(target.group_name).cloned() else {
         return create_new_custom_group(
             remat_opt.as_deref_mut().map(|r| &mut *r.storage),
             client,
             crypto,
             rng,
-            (group_name, members),
+            target,
             ctx,
             report,
         );
     };
 
-    for m in members {
+    for m in target.members {
         if snapshot.projection.iter().any(|p| p.user_id == m.user_id) {
             continue;
         }
@@ -81,17 +77,19 @@ where
             remat_opt.as_deref_mut(),
             crypto,
             rng,
-            &snapshot,
-            Some(&external_authority),
-            &target_proj,
-            &target_enc,
-            false,
+            &AddGroupMemberTarget {
+                current: &snapshot,
+                external_authority: Some(&external_authority),
+                target_proj: &target_proj,
+                target_enc: &target_enc,
+                mirror_in_org_policy: false,
+            },
             ctx,
         )?;
         report.custom_group_additions += 1;
     }
     ctx.existing_custom_groups
-        .insert(group_name.to_owned(), snapshot.clone());
+        .insert(target.group_name.to_owned(), snapshot.clone());
     Ok(snapshot_to_policy_ref(&snapshot))
 }
 
@@ -100,7 +98,7 @@ fn create_new_custom_group<S, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    (group_name, members): (&str, &[RegisteredSeedMember]),
+    target: CustomGroupTarget<'_>,
     ctx: &mut RosterProvisioningContext<'_>,
     report: &mut RosterSeedReport,
 ) -> Result<GroupPrincipalPolicyRef, SeedError>
@@ -111,6 +109,10 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let CustomGroupTarget {
+        group_name,
+        members,
+    } = target;
     let meta_key = ctx.group_metadata_key.ok_or_else(|| {
         SeedError::InvalidSpec("Group metadata encryption context is unavailable".to_owned())
     })?;
@@ -344,95 +346,6 @@ pub(super) fn folder_subject_grant_already_held(
                 _ => false,
             }
     })
-}
-
-/// Applies declared folder group grants idempotently via
-/// [`crate::sync::mutations::share_container`], returning the count of newly
-/// created grants (`grantFolder` parity). Refreshes `folder_projection` from
-/// the server after each share so subsequent grants, documents, and child
-/// folders cite the latest verified container manifest.
-///
-/// # Errors
-/// Returns [`SeedError`] if a referenced group is missing or `share_container` fails.
-#[allow(clippy::too_many_arguments)]
-pub fn grant_folder_groups<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    folder_id: &str,
-    folder_projection: &mut Value,
-    grants: &[SeedFolderGrant],
-    group_policies_by_name: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
-    existing_grants: &[OrgContainerGrantRow],
-    mutation_ctx: &ContainerMutationContext<'_>,
-    known_keks: &mut tearleads_core::canonical::StringMap<Zeroizing<[u8; 32]>>,
-) -> Result<usize, SeedError>
-where
-    S: StoragePort + ?Sized,
-    H: HttpPort + ?Sized,
-    K: ClockPort + ?Sized,
-    C: BulkCryptoPort + ?Sized,
-    R: RngPort + ?Sized,
-{
-    let merged_policies =
-        merge_group_policies_with_named(mutation_ctx.group_policies, group_policies_by_name);
-    let effective_ctx = ContainerMutationContext {
-        group_policies: &merged_policies,
-        unread_groups: None,
-        ..*mutation_ctx
-    };
-
-    let mut warmed_signers = None;
-    let mut granted = 0_usize;
-    for grant in grants {
-        let SeedFolderGrantSubject::Group(ref group_name) = grant.subject else {
-            continue;
-        };
-        let Some(policy_ref) = group_policies_by_name.get(group_name) else {
-            return Err(SeedError::InvalidSpec(format!(
-                "The group {group_name} does not exist."
-            )));
-        };
-        if folder_grant_already_held(
-            existing_grants,
-            folder_id,
-            &policy_ref.principal_id,
-            grant.access,
-        ) || projection_already_grants_group(
-            folder_projection,
-            &policy_ref.principal_id,
-            grant.access,
-        ) {
-            continue;
-        }
-        let recipient = ContainerShareRecipient::Group {
-            policy: policy_ref,
-            access_level: grant.access.as_str(),
-        };
-        let share_ctx = with_warmed_signers(&effective_ctx, warmed_signers.as_ref());
-        let _ = share_container(
-            &mut crate::sync::mutations::SyncLanePorts::new(storage, client, crypto, rng, held),
-            folder_id,
-            folder_projection.clone(),
-            &recipient,
-            None,
-            &share_ctx,
-            known_keks,
-        )?;
-        *folder_projection = fetch_container_projection_warming_into(
-            storage,
-            client,
-            held,
-            folder_id,
-            &effective_ctx,
-            &mut warmed_signers,
-        )?
-        .into_value();
-        granted += 1;
-    }
-    Ok(granted)
 }
 
 pub(super) fn projection_already_grants_subject(

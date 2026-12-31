@@ -42,8 +42,9 @@ use super::roster_grants::{
     folder_subject_grant_already_held, projection_already_grants_subject,
 };
 use super::roster_rematerialize::{
-    RosterRematContext, build_remat_verify_ctx, commit_group_policy_with_rematerialization,
-    merge_group_policies_for_ctx, pin_roster_group_owners, snapshot_to_policy_ref,
+    GroupPolicyRematCommit, RosterRematContext, build_remat_verify_ctx,
+    commit_group_policy_with_rematerialization, merge_group_policies_for_ctx,
+    pin_roster_group_owners, snapshot_to_policy_ref,
 };
 use super::spec::{SeedFolder, SeedFolderAccess, SeedFolderGrantSubject, SeedSpec};
 
@@ -198,11 +199,13 @@ where
             remat_opt.as_deref_mut(),
             crypto,
             rng,
-            &current_snap,
-            None,
-            &target_proj,
-            &target_enc,
-            true,
+            &AddGroupMemberTarget {
+                current: &current_snap,
+                external_authority: None,
+                target_proj: &target_proj,
+                target_enc: &target_enc,
+                mirror_in_org_policy: true,
+            },
             ctx,
         )?;
         let next_state_hash = next_snap.head.state_hash.clone();
@@ -222,20 +225,24 @@ where
     Ok(refreshed_container_ids)
 }
 
+/// Target group snapshot and member details for [`add_member_to_group_policy`].
+pub(super) struct AddGroupMemberTarget<'a> {
+    pub(super) current: &'a CurrentPrincipalPolicySnapshot,
+    pub(super) external_authority: Option<&'a PrincipalHeadRef>,
+    pub(super) target_proj: &'a PrincipalProjectionEntry,
+    pub(super) target_enc: &'a MemberEncryptionTarget,
+    pub(super) mirror_in_org_policy: bool,
+}
+
 /// Signs an add-member group policy successor, rematerializes all grants held
-/// by `current`, commits `{ groupPolicy, organizationPolicy }`, and returns
-/// the updated [`CurrentPrincipalPolicySnapshot`].
-#[allow(clippy::too_many_arguments)]
+/// by `target.current`, commits `{ groupPolicy, organizationPolicy }`, and
+/// returns the updated [`CurrentPrincipalPolicySnapshot`].
 pub(super) fn add_member_to_group_policy<S, HS, H, K, C, R>(
     client: &mut AdminHttpClient<'_, H, K>,
     remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, HS, K>>,
     crypto: &C,
     rng: &mut R,
-    current: &CurrentPrincipalPolicySnapshot,
-    external_authority: Option<&PrincipalHeadRef>,
-    target_proj: &PrincipalProjectionEntry,
-    target_enc: &MemberEncryptionTarget,
-    mirror_in_org_policy: bool,
+    target: &AddGroupMemberTarget<'_>,
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<CurrentPrincipalPolicySnapshot, SeedError>
 where
@@ -247,44 +254,48 @@ where
     R: RngPort + ?Sized,
 {
     let current_targets = collect_projection_targets(
-        &current.projection,
+        &target.current.projection,
         &ctx.known_member_targets,
         ctx.owner_encryption_target,
     )?;
-    let prev_key_epoch = current.head.key_epoch;
+    let prev_key_epoch = target.current.head.key_epoch;
     let mut signed = build_add_group_member_policy(
         rng,
         &ctx.signer,
         &AddGroupMemberInput {
             context: GroupPolicyUpdateContext {
-                current,
-                external_authority,
+                current: target.current,
+                external_authority: target.external_authority,
                 signed_at: ctx.signed_at,
                 container_mutations: None,
             },
-            target_member: target_proj,
-            target_encryption: target_enc,
+            target_member: target.target_proj,
+            target_encryption: target.target_enc,
             current_member_targets: &current_targets,
             signer_encryption_secret_key: ctx.owner_encryption_secret_key,
         },
     )?;
-    let mut next_snap = current.clone();
+    let mut next_snap = target.current.clone();
     next_snap.head = signed.head.clone();
     next_snap.encapsulation_public_key = extract_encapsulation_public_key(&signed.request_json)?;
     next_snap.member_envelopes = extract_member_envelopes(&signed.request_json)?;
-    next_snap.projection.push(target_proj.clone());
+    next_snap.projection.push(target.target_proj.clone());
     let next_ref = snapshot_to_policy_ref(&next_snap);
-    let org_proj = mirror_in_org_policy.then_some(next_snap.projection.as_slice());
+    let org_proj = target
+        .mirror_in_org_policy
+        .then_some(next_snap.projection.as_slice());
     let _ = commit_group_policy_with_rematerialization(
         client,
         remat_opt,
         crypto,
         rng,
-        &current.head.principal_id,
-        prev_key_epoch,
-        &next_ref,
-        &current.grants,
-        org_proj,
+        &GroupPolicyRematCommit {
+            group_id: &target.current.head.principal_id,
+            prev_key_epoch,
+            next_policy_ref: &next_ref,
+            grants: &target.current.grants,
+            next_admin_projection: org_proj,
+        },
         &mut signed,
         ctx,
     )?;

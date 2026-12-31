@@ -54,7 +54,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         storage: &'a mut S,
         sync_client: &'a mut SyncHttpClient<'b, H, K>,
@@ -123,21 +122,25 @@ pub(super) fn pin_roster_group_owners<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// Builds `containerMutations` for every grant in `grants` (if any), attaches
+/// Group policy commit payload for [`commit_group_policy_with_rematerialization`].
+pub(super) struct GroupPolicyRematCommit<'a> {
+    pub(super) group_id: &'a str,
+    pub(super) prev_key_epoch: u64,
+    pub(super) next_policy_ref: &'a GroupPrincipalPolicyRef,
+    pub(super) grants: &'a [PrincipalGrantEntry],
+    pub(super) next_admin_projection: Option<&'a [PrincipalProjectionEntry]>,
+}
+
+/// Builds `containerMutations` for every grant in `commit.grants` (if any), attaches
 /// them to `signed_group.request_json`, commits `{ groupPolicy, organizationPolicy }`
 /// via `PUT /organizations/{org}/groups/{group_id}/policy-commit`, verifies &
 /// persists container acknowledgements, and refreshes `container_projections`.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn commit_group_policy_with_rematerialization<S, H, HA, K, C, R>(
     admin_client: &mut AdminHttpClient<'_, HA, K>,
     mut remat_opt: Option<&mut RosterRematContext<'_, '_, '_, S, H, K>>,
     crypto: &C,
     rng: &mut R,
-    group_id: &str,
-    prev_key_epoch: u64,
-    next_policy_ref: &GroupPrincipalPolicyRef,
-    grants: &[PrincipalGrantEntry],
-    next_admin_projection: Option<&[PrincipalProjectionEntry]>,
+    commit: &GroupPolicyRematCommit<'_>,
     signed_group: &mut SignedPrincipalPolicyOutput,
     ctx: &mut RosterProvisioningContext<'_>,
 ) -> Result<Value, SeedError>
@@ -149,23 +152,15 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let (planned, merged_policies) = if !grants.is_empty()
+    let (planned, merged_policies) = if !commit.grants.is_empty()
         && let Some(remat) = remat_opt.as_deref_mut()
     {
-        let merged = merge_group_policies(remat.group_policies, ctx, next_policy_ref);
+        let merged = merge_group_policies(remat.group_policies, ctx, commit.next_policy_ref);
         let merged_users =
             merge_user_targets(remat.mutation_ctx.user_targets, &ctx.known_member_targets)?;
         pin_roster_group_owners(remat.storage, ctx)?;
-        let (planned, requests) = plan_rematerialization_batch(
-            remat,
-            crypto,
-            rng,
-            prev_key_epoch,
-            next_policy_ref,
-            grants,
-            &merged,
-            &merged_users,
-        )?;
+        let (planned, requests) =
+            plan_rematerialization_batch(remat, crypto, rng, commit, &merged, &merged_users)?;
         if let Some(obj) = signed_group.request_json.as_object_mut() {
             let _ = obj.insert("containerMutations".to_owned(), Value::Array(requests));
         }
@@ -178,15 +173,16 @@ where
         remat_opt.as_deref_mut().map(|r| &mut *r.storage),
         admin_client,
         rng,
-        group_id,
-        next_admin_projection,
+        commit.group_id,
+        commit.next_admin_projection,
         signed_group,
         ctx,
     )?;
 
     if let Some(remat) = remat_opt {
-        let merged = merged_policies
-            .unwrap_or_else(|| merge_group_policies(remat.group_policies, ctx, next_policy_ref));
+        let merged = merged_policies.unwrap_or_else(|| {
+            merge_group_policies(remat.group_policies, ctx, commit.next_policy_ref)
+        });
         *remat.group_policies = merged;
         if !planned.is_empty() {
             let merged_users =
@@ -270,14 +266,11 @@ pub(super) fn build_remat_verify_ctx<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn plan_rematerialization_batch<S, H, K, C, R>(
     remat: &mut RosterRematContext<'_, '_, '_, S, H, K>,
     crypto: &C,
     rng: &mut R,
-    prev_key_epoch: u64,
-    next_policy_ref: &GroupPrincipalPolicyRef,
-    grants: &[PrincipalGrantEntry],
+    commit: &GroupPolicyRematCommit<'_>,
     merged_policies: &tearleads_core::canonical::StringMap<GroupPrincipalPolicyRef>,
     merged_users: &tearleads_core::canonical::StringMap<
         crate::sync::mutations::UserEncryptionTarget,
@@ -292,8 +285,8 @@ where
 {
     let verify_ctx = build_remat_verify_ctx(remat.mutation_ctx, merged_users, merged_policies);
     let mut targets: Vec<(usize, String, String, VerifiedWriterProjection)> =
-        Vec::with_capacity(grants.len());
-    for grant in grants {
+        Vec::with_capacity(commit.grants.len());
+    for grant in commit.grants {
         let proj = current_container_projection(
             remat.storage,
             remat.sync_client,
@@ -322,9 +315,9 @@ where
 
     for (_, cid, access_level, served_proj) in targets {
         let proj = served_proj.rebased_on(&authored_paths);
-        if next_policy_ref.key_epoch == prev_key_epoch {
+        if commit.next_policy_ref.key_epoch == commit.prev_key_epoch {
             let recipient = ContainerShareRecipient::Group {
-                policy: next_policy_ref,
+                policy: commit.next_policy_ref,
                 access_level: &access_level,
             };
             let plan = build_container_share_plan(

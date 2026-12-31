@@ -30,41 +30,61 @@ pub mod metadata_container;
 /// Organization billing workflows (status, history, management URL, trial, native
 /// eligibility/claim, Stripe checkout/portal/cancel/plan change, presentation view).
 #[cfg(feature = "billing")]
+#[path = "org/org_billing.rs"]
 pub mod org_billing;
 #[cfg(feature = "billing")]
+#[path = "org/org_billing_parse.rs"]
 mod org_billing_parse;
 /// Typed models for organization billing snapshots, history, eligibility, and Stripe plans.
 #[cfg(feature = "billing")]
+#[path = "org/org_billing_types.rs"]
 pub mod org_billing_types;
 /// Organization creation (`POST /organizations`), durable provisioning attempts,
 /// and purged-organization replacement recovery.
+#[path = "org/org_create.rs"]
 pub mod org_create;
 /// On-device SQLite organization data-usage measurement.
+#[path = "org/org_device_usage.rs"]
 pub(crate) mod org_device_usage;
 /// Organization container share/revoke, profile & roster management, 2FA toggle,
 /// and user memberships.
+#[path = "org/org_grants.rs"]
 pub mod org_grants;
 /// Signed organization leave requests (authoring, verification, filing, withdrawal).
+#[path = "org/org_leave.rs"]
 pub mod org_leave;
 /// Organization read-model v6 reconciler, committed-delta application, and snapshot reads.
+#[path = "org/org_read_model.rs"]
 pub mod org_read_model;
+#[path = "org/org_read_model_apply.rs"]
 mod org_read_model_apply;
+#[path = "org/org_read_model_machine.rs"]
 mod org_read_model_machine;
+#[path = "org/org_read_model_parse.rs"]
 mod org_read_model_parse;
 /// Purged personal-organization replacement authorization signing, verification, and pinning.
+#[path = "org/org_replacement.rs"]
 pub mod org_replacement;
 /// Organization data-usage snapshot sync, local snapshot reads, and pending blob deletions.
+#[path = "org/org_usage.rs"]
 pub mod org_usage;
 /// Pending blob deletions wire parser and organization listing.
 pub mod pending_blobs;
 /// Personal-organization key rotation after device removal and surviving-device auto-flush.
+#[path = "rotation/personal_org_rotation.rs"]
 pub mod personal_org_rotation;
+#[path = "rotation/personal_org_rotation_acks.rs"]
 mod personal_org_rotation_acks;
+#[path = "rotation/personal_org_rotation_rekey.rs"]
 mod personal_org_rotation_rekey;
 #[cfg(test)]
+#[path = "rotation/personal_org_rotation_rekey_tests.rs"]
 mod personal_org_rotation_rekey_tests;
+#[path = "rotation/personal_org_rotation_remat.rs"]
 mod personal_org_rotation_remat;
+#[path = "rotation/personal_org_rotation_staged.rs"]
 mod personal_org_rotation_staged;
+#[path = "rotation/personal_org_rotation_trust.rs"]
 mod personal_org_rotation_trust;
 /// Paged principal & projection policy history verification and Merkle index persistence.
 pub mod policy_history;
@@ -116,14 +136,20 @@ pub mod policy_snapshot;
 pub mod policy_types;
 /// Authenticated Root Admin API client covering all 18 `/root/*` endpoints with
 /// fail-closed [`root::RootAdminContext`] gating.
+#[path = "root/root.rs"]
 pub mod root;
 /// Root Admin endpoints for ops-health, scheduled jobs/runs, RevenueCat, and audit trail.
+#[path = "root/root_ops.rs"]
 pub(crate) mod root_ops;
+#[path = "root/root_ops_parse.rs"]
 mod root_ops_parse;
 /// Typed models for root admin ops-health reports and scheduled job/run inspection.
+#[path = "root/root_ops_types.rs"]
 pub mod root_ops_types;
+#[path = "root/root_parse.rs"]
 mod root_parse;
 /// Typed models for root admin identities, organizations, usage, RevenueCat, and audit trail.
+#[path = "root/root_types.rs"]
 pub mod root_types;
 /// Transitive signed-roster vouching for unpinned share and group recipients.
 pub mod roster_vouching;
@@ -131,14 +157,23 @@ mod roster_vouching_cache;
 mod roster_vouching_history;
 mod roster_vouching_session;
 /// Shared-organization automatic stale group key-epoch rotation.
+#[path = "rotation/shared_org_rotation.rs"]
 pub mod shared_org_rotation;
+#[path = "rotation/shared_org_rotation_current_groups.rs"]
 mod shared_org_rotation_current_groups;
+#[path = "rotation/shared_org_rotation_direct.rs"]
 mod shared_org_rotation_direct;
+#[path = "rotation/shared_org_rotation_direct_renewal.rs"]
 mod shared_org_rotation_direct_renewal;
+#[path = "rotation/shared_org_rotation_groups.rs"]
 mod shared_org_rotation_groups;
+#[path = "rotation/shared_org_rotation_members.rs"]
 pub(crate) mod shared_org_rotation_members;
+#[path = "rotation/shared_org_rotation_policies.rs"]
 mod shared_org_rotation_policies;
+#[path = "rotation/shared_org_rotation_refusals.rs"]
 pub mod shared_org_rotation_refusals;
+#[path = "rotation/shared_org_rotation_served_folder.rs"]
 mod shared_org_rotation_served_folder;
 pub(crate) mod wire;
 
