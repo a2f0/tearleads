@@ -8,22 +8,19 @@
 //! log pins advance in one savepoint (or roll back together while retaining
 //! durable security incidents / monotonic anti-rollback pins).
 
-use serde_json::Value;
 use tearleads_client::ports::{
     HttpHeader, HttpMethod, HttpRequest, StoragePort, TransparencyStepTape,
     TransparencyTapeSnapshot, TransparencyTapeStepState,
 };
-use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 use tearleads_core::transparency::{
-    TransparencyLeaf, TransparencyProofEnvelope, TransparencyTrustManifest,
-    TransparencyVerificationPolicy, VerifiedRootIdentityPop, encode_known_checkpoints_json,
-    parse_transparency_proof_envelope,
+    TransparencyLeaf, TransparencyTrustManifest, TransparencyVerificationPolicy,
+    VerifiedRootIdentityPop, encode_known_checkpoints_json,
 };
 
+use crate::sync::SyncError;
 use crate::sync::crawl::containers_types::parse_iso8601_utc_nanos;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::steps::step_http::{StepPorts, StepRuntimeDeps};
-use crate::sync::{SyncError, artifact_from_json};
 use crate::transparency::{
     CapturedTransparencyPins, TransparencyEnforcementContext, TransparencyEnforcementError,
     TransparencyEnforcementOutcome, TransparencyLogScope, capture_expected_transparency_pins,
@@ -33,7 +30,10 @@ use crate::transparency::{
 
 #[path = "transparency_gate_tape.rs"]
 mod tape_support;
+#[path = "transparency_gate_wire.rs"]
+mod wire;
 pub use tape_support::recorded_violation_to_sync_error;
+pub use wire::{TransparencyResponseWire, parse_response_transparency_proof};
 
 /// Canonical HTTP request header carrying client-known transparency checkpoints.
 pub const KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER: &str = "X-Tearleads-Known-Checkpoints";
@@ -90,37 +90,6 @@ pub fn build_known_checkpoints_header(
         name: KNOWN_TRANSPARENCY_CHECKPOINTS_HEADER.to_owned(),
         value,
     })
-}
-
-/// Parses and validates the required `transparencyProof` JSON object on an
-/// online API response. Fails closed when missing, `null`, or malformed.
-///
-/// # Errors
-/// Returns [`SyncError::TransparencyProofRefused`] on missing or invalid
-/// `transparencyProof`.
-pub fn parse_response_transparency_proof(
-    resp: &Value,
-    operation: &str,
-) -> Result<TransparencyProofEnvelope, SyncError> {
-    let Some(proof_val) = resp.get("transparencyProof") else {
-        return Err(SyncError::TransparencyProofRefused(Box::new(
-            KeyingRefusal::verification(
-                KeyingVerificationCode::MissingDependency,
-                format!("{operation} response missing required transparencyProof"),
-            ),
-        )));
-    };
-    if !proof_val.is_object() {
-        return Err(SyncError::TransparencyProofRefused(Box::new(
-            KeyingRefusal::verification(
-                KeyingVerificationCode::InvalidShape,
-                format!("{operation} transparencyProof must be a JSON object"),
-            ),
-        )));
-    }
-    let canonical = artifact_from_json(proof_val)?;
-    parse_transparency_proof_envelope(&canonical.json)
-        .map_err(|refusal| SyncError::TransparencyProofRefused(Box::new(refusal)))
 }
 
 /// Parses a UTC ISO-8601 timestamp into Unix epoch seconds for witness
@@ -206,14 +175,14 @@ pub struct RootIdentityTransparencyCheck<'a> {
 pub fn enforce_response_transparency_with_commit<S, T, F>(
     storage: &mut S,
     check: &ResponseTransparencyCheck<'_>,
-    resp: &Value,
+    resp: TransparencyResponseWire<'_>,
     on_verified: F,
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
 where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut dyn StoragePort) -> Result<T, SyncError>,
 {
-    let envelope = parse_response_transparency_proof(resp, check.audit.operation)?;
+    let envelope = resp.parse_proof(check.audit.operation)?;
     let now_unix_seconds = parse_now_unix_seconds(check.audit.now_iso)?;
     let ctx = TransparencyEnforcementContext {
         manifest: check.manifest,
@@ -242,7 +211,7 @@ pub fn enforce_root_identity_transparency_with_commit<S, T, F>(
     storage: &mut S,
     captured: &CapturedTransparencyPins,
     check: &RootIdentityTransparencyCheck<'_>,
-    resp: &Value,
+    resp: TransparencyResponseWire<'_>,
     on_verified: F,
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
 where
@@ -379,7 +348,7 @@ pub fn enforce_root_identity_transparency_with_tape<S, T, F>(
     captured: &TapeCapturedTransparency,
     tape: Option<&mut TransparencyStepTape>,
     check: &RootIdentityTransparencyCheck<'_>,
-    resp: &Value,
+    resp: TransparencyResponseWire<'_>,
     on_verified: F,
 ) -> Result<TransparencyEnforcementOutcome<T>, SyncError>
 where

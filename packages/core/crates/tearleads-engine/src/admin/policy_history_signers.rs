@@ -28,8 +28,9 @@ use crate::sync::device_chain_step::{DeviceChainPager, DeviceChainSyncStep};
 use crate::sync::named_identity::UnstoredIdentity;
 use crate::sync::principal_sync::PrincipalPolicySignerKey;
 use crate::sync::transparency_gate::{
-    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
-    capture_global_transparency_request_with_tape, enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
+    advance_concurrent_pin_retry, capture_global_transparency_request_with_tape,
+    enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::verified_read::{
     VerifiedReadCall, VerifiedReadProgress, VerifiedReadStep, as_certain_contradiction,
@@ -256,7 +257,7 @@ impl SignerWarmup {
                     &captured,
                     tape.as_deref_mut(),
                     &check,
-                    &body,
+                    TransparencyResponseWire::from_response(&body),
                     |_| Ok(()),
                 )? {
                     TransparencyEnforcementOutcome::Committed { .. } => {

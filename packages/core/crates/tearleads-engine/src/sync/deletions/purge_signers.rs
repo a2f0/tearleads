@@ -38,8 +38,9 @@ use crate::sync::trust::auth::{
 use crate::sync::trust::device_chain::{SyncUserDeviceChainParams, verify_chain_links};
 use crate::sync::trust::device_chain_step::DeviceChainPager;
 use crate::sync::trust::transparency_gate::{
-    RootIdentityTransparencyCheck, TapeCapturedTransparency, advance_concurrent_pin_retry,
-    build_identity_transparency_request, enforce_root_identity_transparency_with_tape,
+    RootIdentityTransparencyCheck, TapeCapturedTransparency, TransparencyResponseWire,
+    advance_concurrent_pin_retry, build_identity_transparency_request,
+    enforce_root_identity_transparency_with_tape,
 };
 use crate::sync::{SyncError, hex_lower, validate_path_segment};
 use crate::transparency::TransparencyEnforcementOutcome;
@@ -295,7 +296,7 @@ impl VouchForSignersStep {
                 captured,
                 deps.exec.transparency_tape_mut(),
                 &check,
-                &served,
+                TransparencyResponseWire::from_response(&served),
                 |tx| {
                     if will_pin_now {
                         let _ = upsert_org_observed_identity_pin(tx, &self.organization_id, &pin)?;

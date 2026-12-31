@@ -26,6 +26,7 @@ use crate::sync::attachments::{
     intact_file_length, prepare_blob_encryption, repair_attempted_binding_key,
 };
 use crate::sync::documents::document_write::random_uuid_v4;
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_keys::build_attachment_access_material;
 use crate::sync::steps::attach::step_attach::{AttachPhase, AttachmentSyncStepMachine, FolderKeys};
 use crate::sync::steps::attach::step_attach_hydrate_download::HydratedAttachmentDownload;
@@ -351,8 +352,12 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
         folders: FolderKeys,
     ) -> Result<bool, SyncError> {
-        let outgoing =
-            outgoing_attachments(deps, &self.local_id, &self.document_id, &doc_projection)?;
+        let outgoing = outgoing_attachments(
+            deps,
+            &self.local_id,
+            &self.document_id,
+            VerifiedDocumentHeadRef::from_verified(&doc_projection),
+        )?;
         if outgoing != OutgoingWrites::Send {
             self.outgoing = outgoing;
             self.pending_repairs.clear();

@@ -14,6 +14,7 @@ use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentAccessMaterial, MAX_DOCUMENT_VERSION_REFRESHES, MultipartStageStatusWire,
 };
+use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::runner::executor_keys::build_attachment_access_material;
 use crate::sync::steps::attach::step_attach_bind::{
     BindPostOutcome, StageActivation, activate_stage_for_upload, settle_bind_post_response,
@@ -207,7 +208,7 @@ impl UploadPendingAttachmentsStep {
                         deps,
                         &self.local_id,
                         &self.document_id,
-                        &refreshed_proj,
+                        VerifiedDocumentHeadRef::from_verified(&refreshed_proj),
                     )?;
                     if outgoing != OutgoingWrites::Send {
                         self.doc_projection = refreshed_proj;

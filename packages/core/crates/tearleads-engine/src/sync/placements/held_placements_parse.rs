@@ -80,7 +80,7 @@ impl<'a> VerifiedDocumentHeadRef<'a> {
 
     /// Returns the underlying verified projection JSON for downstream storage/checkpoint helpers.
     #[must_use]
-    pub(super) const fn as_projection(self) -> &'a Value {
+    pub(in crate::sync) const fn as_projection(self) -> &'a Value {
         self.0
     }
 

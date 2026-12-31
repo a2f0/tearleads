@@ -29,7 +29,8 @@ use crate::sync::mutations::{
 };
 use crate::sync::proj::projections_wire::to_served_access_manifest_bundle;
 use crate::sync::steps::step_machine_repair_fixture_levels::{
-    SignedLevel, build_signed_level, rekey_signed_level, serve_container_batch, serve_level,
+    SignedLevel, SignedLevelSpec, build_signed_level, rekey_signed_level, serve_container_batch,
+    serve_level,
 };
 
 pub(in crate::sync) struct TestActor {
@@ -105,29 +106,35 @@ pub(in crate::sync) fn build_stale_ancestor_repair_sequence(
     let root_v1 = build_signed_level(
         rng,
         actor,
-        org_id,
-        "ctr-root",
-        "00000000-0000-4000-8000-000000000101",
-        None,
-        0x31,
+        &SignedLevelSpec {
+            org_id,
+            cid: "ctr-root",
+            event_id: "00000000-0000-4000-8000-000000000101",
+            parent: None,
+            kek_byte: 0x31,
+        },
     );
     let mid_older = build_signed_level(
         rng,
         actor,
-        org_id,
-        "ctr-mid",
-        "00000000-0000-4000-8000-000000000102",
-        Some(&root_v1),
-        0x32,
+        &SignedLevelSpec {
+            org_id,
+            cid: "ctr-mid",
+            event_id: "00000000-0000-4000-8000-000000000102",
+            parent: Some(&root_v1),
+            kek_byte: 0x32,
+        },
     );
     let leaf = build_signed_level(
         rng,
         actor,
-        org_id,
-        "ctr-leaf-direct",
-        "00000000-0000-4000-8000-000000000103",
-        Some(&mid_older),
-        0x33,
+        &SignedLevelSpec {
+            org_id,
+            cid: "ctr-leaf-direct",
+            event_id: "00000000-0000-4000-8000-000000000103",
+            parent: Some(&mid_older),
+            kek_byte: 0x33,
+        },
     );
     let mid_v1 = rekey_signed_level(
         rng,

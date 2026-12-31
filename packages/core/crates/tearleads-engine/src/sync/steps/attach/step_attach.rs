@@ -3,13 +3,12 @@
 //! pending upload/bind, removed-slot detach reconciliation, and verified
 //! Loro-driven attachment hydration.
 
-use std::fmt;
-use tearleads_core::canonical::StringSet;
-
 use serde_json::Value;
+use std::fmt;
 use tearleads_client::ports::{HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::waiting_moves::OutgoingWrites;
+use tearleads_core::canonical::StringSet;
 
 use super::step_attach_detach::{DetachRemovedSlotsStep, DetachStepOutcome};
 use super::step_attach_hydrate::HydrateAttachmentsStep;
@@ -21,6 +20,7 @@ use super::step_attach_upload::{UploadPendingAttachmentsStep, UploadPendingOutco
 use crate::sync::SyncError;
 use crate::sync::crawl::places::places_parse::parse_signed_projection_places;
 use crate::sync::crawl::signed_places::CachedDocPlaceCheck;
+use crate::sync::held_placements::VerifiedDocumentHeadRef as HeadRef;
 use crate::sync::ids::DocumentId;
 use crate::sync::mutations::wire_types::is_forbidden_error;
 use crate::sync::runner::executor_doc_adopt_cleanup::{HeldNote, leave_foreign_document_in_pass};
@@ -240,7 +240,7 @@ impl AttachmentSyncStepMachine {
     pub(in crate::sync) fn leave_foreign_if_needed<P: StepPorts>(
         &self,
         deps: &mut StepRuntimeDeps<'_, P>,
-        doc_projection: &Value,
+        doc_projection: HeadRef<'_>,
     ) -> Result<bool, SyncError> {
         let app_kind = deps.exec.default_app_kind().to_owned();
         let held = HeldNote {
@@ -248,7 +248,7 @@ impl AttachmentSyncStepMachine {
             local_id: &self.local_id,
             document_id: &self.document_id,
         };
-        leave_foreign_document_in_pass(deps, held, doc_projection)
+        leave_foreign_document_in_pass(deps, held, doc_projection.as_projection())
     }
 
     /// Goes on with the keys of the document's folders. A note held for somebody
@@ -259,7 +259,7 @@ impl AttachmentSyncStepMachine {
         doc_projection: Value,
         from_cache: bool,
     ) -> Result<(), SyncError> {
-        if self.leave_foreign_if_needed(deps, &doc_projection)? {
+        if self.leave_foreign_if_needed(deps, HeadRef::from_verified(&doc_projection))? {
             return Ok(());
         }
         self.phase = AttachPhase::hydrate_keks(doc_projection, FolderKeys::AsServed, from_cache);
