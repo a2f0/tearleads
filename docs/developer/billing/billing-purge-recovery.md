@@ -191,7 +191,7 @@ purge
 records every container id and every document id the organization's rows named
 in `purged_object_reservations`. Each row names the user whose default
 (personal) organization was purged: the only user
-[`assertReplacementReady`](../../../packages/api/src/workflows/organizations/createOrganization.ts)
+[`assertReplacementReady`](../../../packages/api/src/workflows/organizations/provision/createOrganization.ts)
 lets replace it. A shared organization has no such user and cannot be recovered,
 so its purge reserves nothing. While replacement recovery now derives fresh
 replacement ids per replacement organization, keeping

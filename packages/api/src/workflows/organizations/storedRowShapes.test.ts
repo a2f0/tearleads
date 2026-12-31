@@ -3,7 +3,7 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { DocumentCreateRequest } from "@tearleads/validators/request";
 import { loadOrganizationsDataUsage } from "./dataUsage";
 import { listUsersReachableFromCurrentPrincipal } from "./principalReachability";
-import { readDocumentCreateRequestId } from "./provisionOrganizationProfiles";
+import { readDocumentCreateRequestId } from "./provision/provisionOrganizationProfiles";
 
 function executorReturning(
   ...results: readonly (readonly unknown[])[]

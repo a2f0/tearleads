@@ -8,7 +8,7 @@ import { ACCOUNT_DELETE_ERROR_CODES } from "@tearleads/validators/response";
 import { eq, or } from "drizzle-orm";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
 import { listActiveRosterOrganizationIds } from "../../organizations/memberKeyEpochChange";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModelChanges";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModel/readModelChanges";
 import { holdsRootSql } from "../../root/operatorOrganization";
 import { lockUserDeviceChain } from "../userDevices/store";
 import {

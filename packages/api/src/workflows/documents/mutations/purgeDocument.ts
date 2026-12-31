@@ -23,9 +23,9 @@ import {
   ContainerWriterProjectionError,
   resolveContainerAccessProjection,
 } from "../../containers/writerProjection";
-import { assertOrganizationProfileDocumentUnbound } from "../../organizations/organizationProfileBindingInvariant";
-import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModelChanges";
-import { assertRosterProfileDocumentUnbound } from "../../organizations/rosterProfileBindingInvariant";
+import { assertOrganizationProfileDocumentUnbound } from "../../organizations/profiles/organizationProfileBindingInvariant";
+import { assertRosterProfileDocumentUnbound } from "../../organizations/profiles/rosterProfileBindingInvariant";
+import { lockOrganizationReadModelHeadForUpdateInTransaction } from "../../organizations/readModel/readModelChanges";
 import { runPrincipalHistoryTransaction } from "../../principals/history/principalHistoryTransaction";
 import { loadPurgePolicyEvidence } from "../../principals/projection/purgePolicyEvidence";
 import { enqueueDocumentPurgeProofLeaf } from "../../transparency/activeLog";

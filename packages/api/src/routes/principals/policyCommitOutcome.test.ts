@@ -15,7 +15,7 @@ import {
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { createRequestLifetimeBindings } from "../../middleware/requestLifetime";
-import { deleteOrganizationGroupRows } from "../../workflows/organizations/groupDeletion";
+import { deleteOrganizationGroupRows } from "../../workflows/organizations/groups/groupDeletion";
 
 test("a lost compound commit response remains recoverable after a later policy update", async () => {
   const actor = createTestUser();

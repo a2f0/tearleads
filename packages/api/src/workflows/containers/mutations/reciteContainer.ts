@@ -9,7 +9,7 @@ import { assertOrganizationCanSync } from "../../billing/organizationSyncEligibi
 import {
   appendOrganizationReadModelChangeInTransaction,
   lockOrganizationReadModelHeadForUpdateInTransaction,
-} from "../../organizations/readModelChanges";
+} from "../../organizations/readModel/readModelChanges";
 import { enqueueContainerManifestTransparencyLeaf } from "../../transparency/activeLog";
 import { createContainerWriterProjectionContext } from "../writerProjection";
 import { markStoredContainerManifest } from "../writerProjection/markStoredManifest";

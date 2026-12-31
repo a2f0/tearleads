@@ -12,7 +12,7 @@ import {
   type RevenueCatWebhookOutcome,
   runRevenueCatWebhookWorkflow,
 } from "../../../src/workflows/billing/revenuecat/revenuecatWebhook";
-import { runCreateOrganizationWorkflow } from "../../../src/workflows/organizations/createOrganization";
+import { runCreateOrganizationWorkflow } from "../../../src/workflows/organizations/provision/createOrganization";
 import { createOrganizationRequestBody } from "../api";
 import {
   laterRevenueCatEvent,

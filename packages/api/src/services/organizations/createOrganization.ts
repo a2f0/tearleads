@@ -5,8 +5,8 @@ import type {
 import type { CreateOrganizationResponse } from "@tearleads/validators/response";
 import { resolveApiIdentityTrustDomain } from "../../apiIdentityTrustDomain";
 import { publishBestEffort } from "../../utils/publishBestEffort";
-import { runCreateOrganizationWorkflow } from "../../workflows/organizations/createOrganization";
-import { OrganizationProvisioningError } from "../../workflows/organizations/provisionOrganizationError";
+import { runCreateOrganizationWorkflow } from "../../workflows/organizations/provision/createOrganization";
+import { OrganizationProvisioningError } from "../../workflows/organizations/provision/provisionOrganizationError";
 import type { ApiServiceRuntime } from "../runtime";
 import { resolveProvisioningTransparencyProof } from "../transparency/objectProofAttachment";
 
