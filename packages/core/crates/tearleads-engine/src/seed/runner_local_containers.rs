@@ -5,6 +5,8 @@ use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{
     ContainerRecord, get_container, list_all_containers, list_child_containers, upsert_container,
 };
+use tearleads_client::repos::intent_ops::get_local_intent;
+use tearleads_client::repos::intents::LocalIntentLane;
 
 use crate::auth::derive_system_container_id;
 use crate::editing::{CreateChildContainerInput, create_child_container};
@@ -155,15 +157,20 @@ fn resolve_local_contacts_slots_and_existing<S: StoragePort + ?Sized>(
     Ok((existing, active_slot, has_v2))
 }
 
-fn should_upgrade_local_contacts_slot(
+fn should_upgrade_local_contacts_slot<S: StoragePort + ?Sized>(
+    storage: &mut S,
     container: &ContainerRecord,
     active_slot: &str,
     has_v2: bool,
-) -> bool {
-    has_v2
-        && container.server_created_at.is_none()
-        && container.metadata_document_id.is_none()
-        && container.system_slot.as_deref() != Some(active_slot)
+) -> Result<bool, SeedError> {
+    if !has_v2
+        || container.server_created_at.is_some()
+        || container.metadata_document_id.is_some()
+        || container.system_slot.as_deref() == Some(active_slot)
+    {
+        return Ok(false);
+    }
+    Ok(get_local_intent(storage, LocalIntentLane::ContainerCreate, &container.id)?.is_none())
 }
 
 pub(super) fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
@@ -183,7 +190,7 @@ pub(super) fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
     let queue_remote_create = input.sync_mode == LocalSeedSyncMode::DeviceFirstSync && has_v2;
     if let Some(id) = existing {
         if let Some(mut ctr) = get_container(storage, &id)? {
-            if should_upgrade_local_contacts_slot(&ctr, &active_slot, has_v2) {
+            if should_upgrade_local_contacts_slot(storage, &ctr, &active_slot, has_v2)? {
                 ctr.system_slot = Some(active_slot);
                 timestamp_iso.clone_into(&mut ctr.local_updated_at);
                 upsert_container(storage, &ctr)?;
@@ -204,7 +211,7 @@ pub(super) fn ensure_contacts_container_local<S: StoragePort + ?Sized>(
         seed_system_container_id(input.signing_private_key, input.root_id, "contacts")?;
     if let Some(mut existing_by_id) = get_container(storage, &container_id)? {
         if existing_by_id.system_slot.is_none()
-            || should_upgrade_local_contacts_slot(&existing_by_id, &active_slot, has_v2)
+            || should_upgrade_local_contacts_slot(storage, &existing_by_id, &active_slot, has_v2)?
         {
             existing_by_id.system_slot = Some(active_slot);
             timestamp_iso.clone_into(&mut existing_by_id.local_updated_at);

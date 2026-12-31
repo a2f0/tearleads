@@ -298,6 +298,9 @@ fn seed_discard_intent_fixtures(
         sql: r#"INSERT INTO "local_intents"
                 (id, lane, intent_type, subject_id, local_id, target_container_id, sync_status, failure_code, created_at, updated_at)
                 VALUES
+                  ('intent-self-create', 'container.create', 'container_create', 'c-dormant', NULL, 'c-live', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-child-create', 'container.create', 'container_create', 'c-child', NULL, 'c-dormant', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
+                  ('intent-other-move', 'container.move', 'container_move', 'c-mover', NULL, 'c-dormant', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
                   ('intent-discarded-target', 'document.placement', 'document_link_set', 'doc-a', 'local-a', 'c-live', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
                   ('intent-multi-target', 'document.placement', 'document_link_set', 'doc-m', 'local-m', 'c-dormant', 'pending', NULL, '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z'),
                   ('intent-reconciled-other', 'document.placement', 'document_link_set', 'doc-b', 'local-b', 'c-other', 'blocked', 'placement_reconciled', '2026-04-01T00:05:00Z', '2026-04-01T00:05:00Z')"#
@@ -427,7 +430,9 @@ fn recovery_folders_and_pending_downloads_work_end_to_end() -> Result<(), Box<dy
     assert_eq!(
         remaining_intent_targets(&mut conn)?,
         vec![
+            ("intent-child-create".to_owned(), Some("c-dormant".to_owned())),
             ("intent-multi-target".to_owned(), Some("c-live".to_owned())),
+            ("intent-other-move".to_owned(), Some("c-dormant".to_owned())),
             (
                 "intent-reconciled-other".to_owned(),
                 Some("c-other".to_owned()),

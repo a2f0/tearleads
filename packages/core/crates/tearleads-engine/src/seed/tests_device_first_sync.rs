@@ -15,7 +15,9 @@ use tearleads_client::repos::document_runtime::{IntentLinkOperation, list_intent
 use tearleads_client::repos::documents::{get_document, list_document_container_links};
 use tearleads_client::repos::history::list_queued_history_updates;
 use tearleads_client::repos::intent_ops::get_local_intent;
-use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
+use tearleads_client::repos::intents::{
+    LocalIntentLane, LocalIntentSyncStatus, upsert_local_intent,
+};
 
 use crate::blobs::MemoryBlobStore;
 use crate::crdt::document_shape::{read_raw_structured_fields, read_seed_tag};
@@ -320,40 +322,59 @@ fn device_first_sync_queues_container_creates_unsynced_docs_pending_attachments_
 }
 
 #[test]
-fn device_first_sync_upgrades_local_v1_contacts_copy_to_v2_before_queueing_create() {
-    let (mut h, key) = V9LocalHarness::root_only("seed-upgrade-v1", "upgrade-v1.db", 108, 65);
-    let v1_slot = derive_contacts_system_slot_v1(&key).unwrap();
-    let epoch1_key = [0x88_u8; 32];
-    let v2_slot = derive_contacts_system_slot_v2(&epoch1_key).unwrap();
+fn device_first_sync_upgrades_unqueued_v1_contacts_copy_and_preserves_queued_v1_slot() {
+    for pre_queued in [false, true] {
+        let tag = if pre_queued { "queued" } else { "unqueued" };
+        let (mut h, key) = V9LocalHarness::root_only(
+            &format!("seed-{tag}-v1"),
+            &format!("{tag}-v1.db"),
+            if pre_queued { 110 } else { 108 },
+            if pre_queued { 67 } else { 65 },
+        );
+        let v1_slot = derive_contacts_system_slot_v1(&key).unwrap();
+        let epoch1_key = [0x88_u8; 32];
+        let v2_slot = derive_contacts_system_slot_v2(&epoch1_key).unwrap();
 
-    // Seed an existing local-only pre-enrollment v1 Contacts copy without a create intent.
-    let v1_copy_id = "local-v1-contacts-copy";
-    seed_offline_container(&mut h.db, v1_copy_id, "org-1", Some("root-1"), "Contacts");
-    let _ = h
-        .db
-        .exec(&SqlQuery {
-            sql: r#"UPDATE "containers" SET system_slot = ?2 WHERE id = ?1"#.to_owned(),
-            bindings: vec![
-                SqlValue::Text(v1_copy_id.to_owned()),
-                SqlValue::Text(v1_slot),
-            ],
-        })
-        .unwrap();
+        let copy_id = format!("local-{tag}-v1-contacts");
+        seed_offline_container(&mut h.db, &copy_id, "org-1", Some("root-1"), "Contacts");
+        let _ = h
+            .db
+            .exec(&SqlQuery {
+                sql: r#"UPDATE "containers" SET system_slot = ?2 WHERE id = ?1"#.to_owned(),
+                bindings: vec![
+                    SqlValue::Text(copy_id.clone()),
+                    SqlValue::Text(v1_slot.clone()),
+                ],
+            })
+            .unwrap();
+        if pre_queued {
+            let queued = crate::editing::container_move::build_create_intent(
+                "existing-v1-create".to_owned(),
+                &copy_id,
+                "root-1",
+                false,
+                "2026-04-01T00:00:00.000Z",
+            );
+            upsert_local_intent(&mut h.db, &queued).unwrap();
+        }
 
-    let mut src = minimal_file_with_attachment_source();
-    let mut input = v9_local_input(&key, "dev-upgrade-v1");
-    input.epoch1_user_encryption_secret_key = Some(&epoch1_key);
-    let report = h.seed(&mut src, &input);
-    assert_eq!(report.contacts_container_id, v1_copy_id);
+        let mut src = minimal_file_with_attachment_source();
+        let peer_seed = format!("dev-{tag}-v1");
+        let mut input = v9_local_input(&key, &peer_seed);
+        input.epoch1_user_encryption_secret_key = Some(&epoch1_key);
+        let report = h.seed(&mut src, &input);
+        assert_eq!(report.contacts_container_id, copy_id);
 
-    let contacts = get_container(&mut h.db, v1_copy_id)
-        .unwrap()
-        .expect("upgraded Contacts container");
-    assert_eq!(contacts.system_slot.as_deref(), Some(v2_slot.as_str()));
-    let intent = get_local_intent(&mut h.db, LocalIntentLane::ContainerCreate, v1_copy_id)
-        .unwrap()
-        .expect("upgraded v2 Contacts must queue a container.create intent");
-    assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
+        let contacts = get_container(&mut h.db, &copy_id)
+            .unwrap()
+            .expect("Contacts container");
+        let expected_slot = if pre_queued { &v1_slot } else { &v2_slot };
+        assert_eq!(contacts.system_slot.as_deref(), Some(expected_slot.as_str()));
+        let intent = get_local_intent(&mut h.db, LocalIntentLane::ContainerCreate, &copy_id)
+            .unwrap()
+            .expect("Contacts must have a pending container.create intent");
+        assert_eq!(intent.sync_status, LocalIntentSyncStatus::Pending);
+    }
 }
 
 #[test]
