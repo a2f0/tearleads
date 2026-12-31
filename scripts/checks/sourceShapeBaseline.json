@@ -38,9 +38,7 @@
       "./areas/service"
     ]
   },
-  "directoryFileCounts": {
-    "packages/app-web/e2e": 121
-  },
+  "directoryFileCounts": {},
   "fileSizes": {
     "agent-tool.json": {
       "lines": 538,

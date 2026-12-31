@@ -65,10 +65,15 @@ test("assertNoPositionalFilters rejects spec paths alongside --shard while allow
 test("buildPlaywrightArgs places shard regexes before flags like --project", () => {
   expect(
     buildPlaywrightArgs({
-      shardFiles: ["app.spec.ts"],
+      shardFiles: ["app.spec.ts", "explorer/explorer-outgoing.spec.ts"],
       rest: ["--project", "chromium"],
     }),
-  ).toEqual(["[\\\\/]e2e[\\\\/]app\\.spec\\.ts$", "--project", "chromium"]);
+  ).toEqual([
+    "[\\\\/]e2e[\\\\/]app\\.spec\\.ts$",
+    "[\\\\/]e2e[\\\\/]explorer[\\\\/]explorer-outgoing\\.spec\\.ts$",
+    "--project",
+    "chromium",
+  ]);
   expect(buildPlaywrightArgs({ rest: ["e2e/app.spec.ts"] })).toEqual([
     "e2e/app.spec.ts",
   ]);

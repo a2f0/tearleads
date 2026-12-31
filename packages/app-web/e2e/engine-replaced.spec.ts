@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectSynced, withPairedPhone } from "./auth/pairedDevice";
 import { createFirstIdentity } from "./createFirstIdentity";
-import { expectSynced, withPairedPhone } from "./pairedDevice";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 
 /*

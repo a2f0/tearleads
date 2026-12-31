@@ -287,7 +287,7 @@ export function partitionE2eShards(input: {
 export function specFileRegex(file: string): string {
   const normalized = file.replaceAll("\\", "/");
   const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return `[\\\\/]e2e[\\\\/]${escaped}$`;
+  return `[\\\\/]e2e[\\\\/]${escaped.replaceAll("/", "[\\\\/]")}$`;
 }
 
 export function loadE2eTimings(packageRoot: string): Record<string, number> {

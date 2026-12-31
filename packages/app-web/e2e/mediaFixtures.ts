@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { AttachedFile } from "./noteAttachments";
+import type { AttachedFile } from "./notes/noteAttachments";
 
 const SOUND_SECONDS = 10;
 
