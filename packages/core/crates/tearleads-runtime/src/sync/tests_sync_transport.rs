@@ -177,8 +177,8 @@ fn response_the_host_rejected_still_needs_attention() {
     );
 }
 
-/// The app delivers over the protobuf service, so it must type the failure the
-/// same way as the JSON command.
+/// `SyncDeliverHttpError` must distinguish transient transport failures from
+/// host-rejected responses via `response_rejected`.
 #[test]
 fn protobuf_delivery_separates_transport_failures_from_rejected_responses() {
     for (response_rejected, attention) in [(false, None), (true, Some("server_rejected"))] {

@@ -89,7 +89,8 @@ fn realtime_state_str(state: pb::RealtimeState) -> &'static str {
         pb::RealtimeState::DeclaringInitial => "declaring_initial",
         pb::RealtimeState::Acknowledged => "acknowledged",
         pb::RealtimeState::Closed => "closed",
-        pb::RealtimeState::Disconnected | pb::RealtimeState::Unspecified => "disconnected",
+        pb::RealtimeState::Disconnected => "disconnected",
+        pb::RealtimeState::Unspecified => "unspecified",
     }
 }
 
@@ -134,11 +135,13 @@ pub(crate) fn proto_status_to_test_json(status: &pb::SyncStatus) -> Value {
     let standing = match status.session_standing() {
         pb::SessionStanding::Renewing => "renewing",
         pb::SessionStanding::SignInRequired => "sign_in_required",
-        pb::SessionStanding::Usable | pb::SessionStanding::Unspecified => "usable",
+        pb::SessionStanding::Usable => "usable",
+        pb::SessionStanding::Unspecified => "unspecified",
     };
     let lifecycle = match status.lifecycle() {
-        pb::SyncLifecycle::Active | pb::SyncLifecycle::Unspecified => "active",
+        pb::SyncLifecycle::Active => "active",
         pb::SyncLifecycle::LoggedOut => "logged_out",
+        pb::SyncLifecycle::Unspecified => "unspecified",
     };
     let fields = [
         ("lifecycle", json!(lifecycle)),
