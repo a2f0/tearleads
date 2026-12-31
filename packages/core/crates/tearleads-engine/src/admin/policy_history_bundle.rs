@@ -13,7 +13,7 @@ use tearleads_core::keying::principal::{
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode, read_artifact};
 
 use super::policy_history::parse::{
-    CurrentBundlePartsWire, CurrentBundleRef, VerifiedHistoryEntriesRef, parse_head_from_state,
+    CurrentBundlePartsWire, CurrentBundleRef, HistoryEntriesRef, parse_head_from_state,
 };
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
@@ -23,6 +23,29 @@ use super::policy_signer_identities::ProjectionView;
 use super::policy_snapshot::check_covered_by_state;
 use super::wire::{req_non_empty_str, req_obj, req_str};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
+
+/// Current policy bundle whose `currentPayload.ciphertext` hash and
+/// `currentMemberEnvelopes` root have been cryptographically verified against
+/// the signed `currentState`.
+///
+/// Can only be constructed by [`verify_and_build_current_bundle`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(transparent)]
+pub(crate) struct VerifiedCurrentBundle(Value);
+
+impl VerifiedCurrentBundle {
+    /// Borrows this verified bundle for prefix metadata encoding.
+    #[must_use]
+    pub(super) const fn as_bundle_ref(&self) -> CurrentBundleRef<'_> {
+        CurrentBundleRef::from_persisted_input(&self.0)
+    }
+
+    /// Consumes the verified wrapper to populate public summary JSON fields.
+    #[must_use]
+    pub(crate) fn into_value(self) -> Value {
+        self.0
+    }
+}
 
 fn load_cached_previous_entries(
     previous_states_json: &str,
@@ -85,7 +108,6 @@ pub(crate) fn whole_history_of(
         "projection": &current_projection,
         "grants": &current_grants,
     });
-    let authority_states = authority_states_of(VerifiedHistoryEntriesRef::from_verified(&entries))?;
     let current_member_envelopes = if raw_envelopes.is_array() {
         crate::json_obj! {
             "principalType": &stored.principal_type,
@@ -104,7 +126,9 @@ pub(crate) fn whole_history_of(
         payload: Some(&current_payload),
         member_envelopes: Some(&current_member_envelopes),
     })
-    .ok()?;
+    .ok()?
+    .map(VerifiedCurrentBundle::into_value);
+    let authority_states = authority_states_of(HistoryEntriesRef::from_entries(&entries))?;
     let encapsulation_public_key = current_state
         .get("encapsulationPublicKey")
         .and_then(Value::as_str)
@@ -128,9 +152,10 @@ pub(crate) fn whole_history_of(
 }
 
 /// The current policy of these parts, if its state covers the payload and the envelopes.
+#[inline(never)]
 pub(crate) fn verify_and_build_current_bundle(
     parts: CurrentBundlePartsWire<'_>,
-) -> Result<Option<Value>, SyncError> {
+) -> Result<Option<VerifiedCurrentBundle>, SyncError> {
     let (Some(payload), Some(member_envelopes)) = (parts.payload, parts.member_envelopes) else {
         return Ok(None);
     };
@@ -172,13 +197,13 @@ pub(crate) fn verify_and_build_current_bundle(
             "currentMemberEnvelopes root does not match signed currentState.memberEnvelopesRoot",
         )));
     }
-    Ok(Some(crate::json_obj! {
+    Ok(Some(VerifiedCurrentBundle(crate::json_obj! {
         "currentState": parts.state,
         "currentProjection": parts.projection,
         "currentGrants": parts.grants,
         "currentPayload": payload,
         "currentMemberEnvelopes": member_envelopes,
-    }))
+    })))
 }
 
 /// Encodes `principal_history_prefixes.current_json` in the canonical format

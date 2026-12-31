@@ -21,13 +21,13 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_core::keying::{KeyingRefusal, KeyingVerificationCode};
 
 use super::policy_history::parse::{
-    CurrentBundlePartsWire, CurrentBundleRef, VerifiedHistoryEntriesRef, parse_head_from_state,
+    CurrentBundlePartsWire, HistoryEntriesRef, parse_head_from_state,
 };
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
 use super::policy_history_bundle::{
-    encode_prefix_current_json, prune_superseded_policy_bundles_for_org,
+    VerifiedCurrentBundle, encode_prefix_current_json, prune_superseded_policy_bundles_for_org,
     verify_and_build_current_bundle, whole_history_of,
 };
 use super::policy_history_directory::directory_in;
@@ -320,7 +320,9 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
     })?;
     let prefix_current_json = encode_prefix_current_json(
         &head,
-        current_bundle.as_ref().map(CurrentBundleRef::from_verified),
+        current_bundle
+            .as_ref()
+            .map(VerifiedCurrentBundle::as_bundle_ref),
     )?;
     let (stage, prefix) = build_stage_and_prefix(
         ctx,
@@ -364,7 +366,7 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         .iter()
         .map(|(_, entry)| entry.clone())
         .collect();
-    let authority_states = authority_states_of(VerifiedHistoryEntriesRef::from_verified(&entries))
+    let authority_states = authority_states_of(HistoryEntriesRef::from_entries(&entries))
         .ok_or_else(|| SyncError::protocol("verified principal history entry is malformed"))?;
 
     Ok(VerifiedPrincipalHistorySummary {
@@ -372,7 +374,7 @@ pub(super) fn finalize_verified_history<S: StoragePort + ?Sized>(
         head,
         encapsulation_public_key,
         member_user_ids,
-        current_bundle,
+        current_bundle: current_bundle.map(VerifiedCurrentBundle::into_value),
         entries,
         authority_states,
         index_root_hash: root_hex,

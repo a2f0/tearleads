@@ -10,7 +10,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{PrincipalPolicyPin, get_principal_policy_checkpoint};
 use tearleads_core::canonical::StringSet;
 
-use super::policy_history::parse::{VerifiedHistoryEntriesRef, parse_head_from_state};
+use super::policy_history::parse::{HistoryEntriesRef, parse_head_from_state};
 use super::policy_history::{
     VerifiedPrincipalHistorySummary, authority_states_of, principal_history_scope_id,
 };
@@ -80,7 +80,7 @@ fn build_verified_summary(
     head: super::policy_types::PrincipalHeadRef,
     entries: Vec<Value>,
 ) -> Option<VerifiedPrincipalHistorySummary> {
-    let authority_states = authority_states_of(VerifiedHistoryEntriesRef::from_verified(&entries))?;
+    let authority_states = authority_states_of(HistoryEntriesRef::from_entries(&entries))?;
     let last_entry = entries.last();
     let member_user_ids = last_entry
         .and_then(|e| e.get("projection"))

@@ -13,7 +13,9 @@ use super::admin_group_commit_fixtures::{ORG, TEAM};
 use super::admin_policy_history_page_fixtures::{World, new_device};
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
 use crate::admin::policy_history::parse::CurrentBundlePartsWire;
-use crate::admin::policy_history_bundle::{verify_and_build_current_bundle, whole_history_of};
+use crate::admin::policy_history_bundle::{
+    VerifiedCurrentBundle, verify_and_build_current_bundle, whole_history_of,
+};
 use crate::admin::policy_history_directory::organization_names;
 use crate::admin::policy_history_persist::store_verified_policy;
 use crate::admin::policy_snapshot::check_covered_by_state;
@@ -147,7 +149,7 @@ fn every_part_of_a_stored_policy_is_checked() {
         });
         let checked = rebuilt.and_then(|current_bundle| {
             check_covered_by_state(&VerifiedPrincipalHistorySummary {
-                current_bundle,
+                current_bundle: current_bundle.map(VerifiedCurrentBundle::into_value),
                 ..whole.clone()
             })
         });

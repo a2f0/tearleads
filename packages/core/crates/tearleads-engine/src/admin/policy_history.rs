@@ -8,7 +8,7 @@ use tearleads_core::keying::{KeyingRefusal, KeyingRefusalKind, KeyingVerificatio
 #[path = "history/policy_history_parse.rs"]
 pub(crate) mod parse;
 
-use self::parse::{VerifiedHistoryEntriesRef, parse_head_from_state};
+use self::parse::{HistoryEntriesRef, parse_head_from_state};
 use super::http::AdminHttpClient;
 pub use super::policy_history_bundle::prune_superseded_policy_bundles_for_org;
 pub use super::policy_history_index_write::{
@@ -217,7 +217,7 @@ pub(super) fn authority_state_of_entry(entry: &Map<String, Value>) -> Option<Val
 }
 
 /// `{ head, projection }` of each history entry, or `None` if one is malformed.
-pub(super) fn authority_states_of(entries: VerifiedHistoryEntriesRef<'_>) -> Option<Vec<Value>> {
+pub(super) fn authority_states_of(entries: HistoryEntriesRef<'_>) -> Option<Vec<Value>> {
     entries
         .as_slice()
         .iter()

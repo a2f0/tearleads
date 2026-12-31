@@ -19,9 +19,7 @@ use tearleads_core::keying::principal::{
 use tearleads_core::keying::read_artifact;
 use tearleads_core::transparency::digest_from_hex;
 
-use super::policy_history::parse::{
-    CurrentBundleRef, VerifiedHistoryEntryRef, parse_head_from_state,
-};
+use super::policy_history::parse::{CurrentBundleRef, HistoryEntryRef, parse_head_from_state};
 use super::policy_history::principal_history_scope_id;
 use super::policy_history_bundle::encode_prefix_current_json;
 use super::policy_history_resume::{
@@ -88,7 +86,9 @@ pub fn persist_verified_policy_history_index<S: StoragePort + ?Sized>(
         .map_err(|e| SyncError::Protocol(format!("serialize head failed: {e}")))?;
     let prefix_current_json = encode_prefix_current_json(
         &head,
-        input.current_bundle.map(CurrentBundleRef::from_verified),
+        input
+            .current_bundle
+            .map(CurrentBundleRef::from_persisted_input),
     )?;
 
     let existing = get_principal_history_prefix(tx, &scope_id)?;
@@ -166,7 +166,7 @@ fn append_history_index_rows<S: StoragePort + ?Sized>(
     let mut entry_rows = Vec::with_capacity(input.entries.len().saturating_sub(plan.start_idx));
     let mut last_leaf_hex = String::new();
     for entry in input.entries.iter().skip(plan.start_idx) {
-        let leaf = compute_entry_leaf(VerifiedHistoryEntryRef::from_verified(entry))?;
+        let leaf = compute_entry_leaf(HistoryEntryRef::from_entry(entry))?;
         plan.index.append(leaf);
         last_leaf_hex = hex_lower(&leaf);
         entry_rows.push(PrincipalHistoryEntry {
@@ -319,7 +319,7 @@ fn select_incremental_index_base(
         // Same version with richer current_json (e.g., upgrading Projection -> Principal):
         // update only the prefix row when the existing tail leaf matches.
         if let Some(last_entry) = input.entries.last()
-            && let Ok(leaf) = compute_entry_leaf(VerifiedHistoryEntryRef::from_verified(last_entry))
+            && let Ok(leaf) = compute_entry_leaf(HistoryEntryRef::from_entry(last_entry))
             && hex_lower(&leaf) == parsed.last_leaf_hash
         {
             return Ok(IndexWritePlan::UpdatePrefixMetadataOnly {
@@ -335,8 +335,7 @@ fn select_incremental_index_base(
     let prev_idx = usize::try_from(parsed.version)
         .map_err(|_| SyncError::protocol("previous prefix version exceeds usize"))?;
     if let Some(prev_last_entry) = input.entries.get(prev_idx - 1)
-        && let Ok(leaf) =
-            compute_entry_leaf(VerifiedHistoryEntryRef::from_verified(prev_last_entry))
+        && let Ok(leaf) = compute_entry_leaf(HistoryEntryRef::from_entry(prev_last_entry))
         && hex_lower(&leaf) == parsed.last_leaf_hash
     {
         return Ok(IndexWritePlan::Append {
@@ -348,7 +347,7 @@ fn select_incremental_index_base(
     Ok(full_rewrite(true))
 }
 
-fn compute_entry_leaf(entry: VerifiedHistoryEntryRef<'_>) -> Result<[u8; 32], SyncError> {
+fn compute_entry_leaf(entry: HistoryEntryRef<'_>) -> Result<[u8; 32], SyncError> {
     let state = entry.state()?;
     let state_art = artifact_from_json(state)?;
     Ok(read_artifact(

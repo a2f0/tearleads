@@ -112,6 +112,38 @@ fn org_history_page_wire_validates_window_and_rejects_bad_cursor() {
         .parse_page("org-1", &hash, Some(5), None)
         .expect_err("non-decreasing cursor");
     assert!(err.to_string().contains("nextBeforeVersion"));
+
+    let wrong_pin = OrgHistoryPageWire::from_wire(&body)
+        .parse_page("org-1", &"f".repeat(64), Some(5), None)
+        .expect_err("mismatched stateHash pin");
+    assert!(wrong_pin.to_string().contains("stateHash"));
+
+    let make_payload_page = |org_id: &str, version: u64| {
+        let mut p = body.clone();
+        p["evidence"]["organizationPayloads"] = json!([{
+            "reference": {
+                "principalType": "organization",
+                "principalId": org_id,
+                "version": version,
+                "keyEpoch": 1,
+                "stateHash": "c".repeat(64),
+                "keyFingerprint": "b".repeat(64),
+            },
+            "payload": { "ciphertext": "{}" }
+        }]);
+        p
+    };
+    for (org_id, version, expected_after) in [
+        ("org-1", 5, None),
+        ("org-1", 2, Some(2)),
+        ("org-other", 4, None),
+    ] {
+        let payload_page = make_payload_page(org_id, version);
+        let err = OrgHistoryPageWire::from_wire(&payload_page)
+            .parse_page("org-1", &hash, Some(5), expected_after)
+            .expect_err("out-of-window or wrong-org payload");
+        assert!(err.to_string().contains("outside target organization"));
+    }
 }
 
 #[test]
@@ -130,6 +162,13 @@ fn state_hash_and_head_parsers_reject_non_hex_and_missing_fields() {
             .to_string()
             .contains("64-hex")
     );
+
+    for missing in ["stateHash", "keyFingerprint"] {
+        let mut stripped = state.clone();
+        stripped.as_object_mut().expect("obj").remove(missing);
+        let err = parse_head_from_state(&stripped).expect_err("missing field");
+        assert!(err.to_string().contains(missing), "{missing}: {err}");
+    }
 }
 
 #[test]

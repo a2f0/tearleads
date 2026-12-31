@@ -278,60 +278,66 @@ pub(crate) struct CurrentBundlePartsWire<'a> {
     pub(crate) member_envelopes: Option<&'a Value>,
 }
 
-/// Borrowed verified `currentBundle` JSON ready for prefix metadata encoding.
+/// Borrowed current bundle JSON ready for `principal_history_prefixes.current_json`
+/// encoding, obtained either from [`crate::admin::policy_history_bundle::VerifiedCurrentBundle::as_bundle_ref`]
+/// or from a caller-supplied [`crate::admin::policy_history_index_write::PersistPolicyHistoryIndexInput`].
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
 pub(in crate::admin) struct CurrentBundleRef<'a>(&'a Value);
 
 impl<'a> CurrentBundleRef<'a> {
-    /// Exposes the underlying verified bundle JSON value.
+    /// Exposes the underlying bundle JSON value for canonical encoding.
     #[must_use]
     pub(in crate::admin) const fn as_value(self) -> &'a Value {
         self.0
     }
 
-    /// Wraps an already-verified current bundle JSON value.
+    /// Wraps a `current_bundle` reference at the `PersistPolicyHistoryIndexInput`
+    /// or `VerifiedCurrentBundle` boundary.
     #[must_use]
-    pub(in crate::admin) const fn from_verified(bundle: &'a Value) -> Self {
+    pub(in crate::admin) const fn from_persisted_input(bundle: &'a Value) -> Self {
         Self(bundle)
     }
 }
 
-/// Borrowed slice of verified `{ state, projection, grants }` history entries.
+/// Borrowed slice of `{ state, projection, grants }` principal history entries
+/// (either walked from verified pages or parsed from local storage prior to
+/// `check_covered_by_state`).
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::admin) struct VerifiedHistoryEntriesRef<'a>(&'a [Value]);
+pub(in crate::admin) struct HistoryEntriesRef<'a>(&'a [Value]);
 
-impl<'a> VerifiedHistoryEntriesRef<'a> {
-    /// Exposes the underlying verified entry slice.
+impl<'a> HistoryEntriesRef<'a> {
+    /// Exposes the underlying entry slice.
     #[must_use]
     pub(in crate::admin) const fn as_slice(self) -> &'a [Value] {
         self.0
     }
 
-    /// Wraps verified history entries from a completed walk or checked cache.
+    /// Wraps a slice of `{ state, projection, grants }` history entries.
     #[must_use]
-    pub(in crate::admin) const fn from_verified(entries: &'a [Value]) -> Self {
+    pub(in crate::admin) const fn from_entries(entries: &'a [Value]) -> Self {
         Self(entries)
     }
 }
 
-/// Borrowed single verified `{ state, projection, grants }` history entry.
+/// Borrowed single `{ state, projection, grants }` history entry for leaf-hash
+/// indexing inside [`crate::admin::policy_history_index_write`].
 #[derive(Debug, Clone, Copy)]
 #[repr(transparent)]
-pub(in crate::admin) struct VerifiedHistoryEntryRef<'a>(&'a Value);
+pub(in crate::admin) struct HistoryEntryRef<'a>(&'a Value);
 
-impl<'a> VerifiedHistoryEntryRef<'a> {
-    /// Extracts the signed `state` JSON object of this verified entry.
+impl<'a> HistoryEntryRef<'a> {
+    /// Extracts the `state` JSON object of this entry.
     pub(in crate::admin) fn state(self) -> Result<&'a Value, SyncError> {
         self.0
             .get("state")
             .ok_or_else(|| SyncError::protocol("verified history entry missing state"))
     }
 
-    /// Wraps a verified history entry for leaf-hash indexing.
+    /// Wraps one `{ state, projection, grants }` entry.
     #[must_use]
-    pub(in crate::admin) const fn from_verified(entry: &'a Value) -> Self {
+    pub(in crate::admin) const fn from_entry(entry: &'a Value) -> Self {
         Self(entry)
     }
 }
@@ -425,9 +431,7 @@ impl<'a> WireHistoryEntryRef<'a> {
     }
 }
 
-/// Parses and validates `stateHash` (64-hex) from a principal policy `state` JSON object.
-pub(in crate::admin) fn extract_state_hash(state: &Value) -> Result<String, SyncError> {
-    let obj = req_obj(state, "principal_state")?;
+fn state_hash_from_obj(obj: &serde_json::Map<String, Value>) -> Result<String, SyncError> {
     let hash = req_non_empty_str(obj, "stateHash", "principal_state")?;
     if !is_sha256_hex(&hash) {
         return Err(SyncError::protocol(
@@ -437,7 +441,13 @@ pub(in crate::admin) fn extract_state_hash(state: &Value) -> Result<String, Sync
     Ok(hash)
 }
 
+/// Parses and validates `stateHash` (64-hex) from a principal policy `state` JSON object.
+pub(in crate::admin) fn extract_state_hash(state: &Value) -> Result<String, SyncError> {
+    state_hash_from_obj(req_obj(state, "principal_state")?)
+}
+
 /// Parses a [`PrincipalHeadRef`] from a principal policy `state` JSON object.
+#[inline(never)]
 pub(in crate::admin) fn parse_head_from_state(
     state: &Value,
 ) -> Result<PrincipalHeadRef, SyncError> {
@@ -448,7 +458,7 @@ pub(in crate::admin) fn parse_head_from_state(
         principal_id: req_non_empty_str(obj, "principalId", ctx)?,
         version: req_u64(obj, "version", ctx)?,
         key_epoch: req_u64(obj, "keyEpoch", ctx)?,
-        state_hash: extract_state_hash(state)?,
+        state_hash: state_hash_from_obj(obj)?,
         key_fingerprint: req_non_empty_str(obj, "keyFingerprint", ctx)?,
     })
 }
