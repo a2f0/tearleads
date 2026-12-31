@@ -1,6 +1,6 @@
 import type { BlobStore } from "@tearleads/client-sdk";
 import { useMemo } from "react";
-import { getOrCreateEngineBlobStore } from "../../../providers/engine/engineThumbnails";
+import { getOrCreateEngineBlobStore } from "../../../providers/engine/thumbnails/engineThumbnails";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalTearleadsRuntime } from "../../../providers/sdk/TearleadsProvider";
 import type { DocumentAvatarRef } from "./documentAvatarRef";

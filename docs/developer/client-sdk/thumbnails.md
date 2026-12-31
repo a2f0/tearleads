@@ -48,7 +48,7 @@ their own keys, so they last as long as the attachments beside them.
 ([`Thumbnails`](../../../packages/client-sdk/src/client/blobs/thumbnails.ts))
 holds the per-device setting and binds to the active Rust engine thumbnail
 backend
-([`engineThumbnailBackfill.ts`](../../../packages/app/src/providers/engine/engineThumbnailBackfill.ts)).
+([`engineThumbnailBackfill.ts`](../../../packages/app/src/providers/engine/thumbnails/engineThumbnailBackfill.ts)).
 The host persists the user's choice, passes it as `thumbnailsEnabled` (on by
 default) when it creates the client, so nothing is drawn before it is applied,
 and applies changes with `setEnabled(enabled)`. While it is on and a renderer

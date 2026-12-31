@@ -26,7 +26,7 @@ import {
 } from "./operatorOrganizationBilling";
 import { reconcileOrganizationBillingSeats } from "./organizationSeats";
 import { isPurgedPersonalOrganizationReplacement } from "./personalOrganizationTarget";
-import type { VerifiedPlayReplacement } from "./revenuecatPlayReplacement";
+import type { VerifiedPlayReplacement } from "./revenuecat/revenuecatPlayReplacement";
 
 async function lockBilling(executor: DatabaseSession, organizationId: string) {
   const query = executor

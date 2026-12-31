@@ -13,7 +13,7 @@ import {
   hasActiveStripeBinding,
   hasAppliedStripeExpiration,
   hasStripeBindingIdentity,
-} from "./stripeBindingPolicy";
+} from "./stripe/stripeBindingPolicy";
 
 /** Closed classification of an organization's durable Stripe seat row. */
 export type StripeBindingOwnershipState =

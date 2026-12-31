@@ -41,7 +41,7 @@ import {
   freeTrialLifecycleSourceId,
   recordFreeTrialInitialized,
 } from "./organizationTrialLifecycle";
-import { resolvePendingStripeSeatCount } from "./stripePlanChange";
+import { resolvePendingStripeSeatCount } from "./stripe/stripePlanChange";
 
 /**
  * Starts an organization's free sync trial. Admin-only. A `local` organization

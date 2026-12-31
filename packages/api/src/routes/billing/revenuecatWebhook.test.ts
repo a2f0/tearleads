@@ -23,7 +23,7 @@ import {
   REVENUECAT_WEBHOOK_SECRET as WEBHOOK_SECRET,
   revenuecatWebhookBody as webhookBody,
 } from "../../../test/helpers/revenuecatWebhook";
-import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecatWebhook";
+import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecat/revenuecatWebhook";
 
 const AUTH_ENV_KEY = "REVENUECAT_WEBHOOK_AUTH_HEADER";
 

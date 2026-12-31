@@ -17,8 +17,8 @@ import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/r
 import { destroyUserSession, listUserSessions } from "../../middleware/session";
 import { deleteAccount } from "../../services/auth/accountDeletion";
 import { getDefaultApiServiceRuntime } from "../../services/runtime";
-import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecatWebhook";
-import { DELETED_PERSONAL_ORGANIZATION_BILLING_REASON } from "../../workflows/billing/revenuecatWebhookApplication";
+import { runRevenueCatWebhookWorkflow } from "../../workflows/billing/revenuecat/revenuecatWebhook";
+import { DELETED_PERSONAL_ORGANIZATION_BILLING_REASON } from "../../workflows/billing/revenuecat/revenuecatWebhookApplication";
 
 test("retires open Stripe checkout and cancels pre-webhook live subscription before tombstoning, failing closed on Stripe outage or unconfigured Stripe", async () => {
   const user = createTestUser();

@@ -25,12 +25,12 @@ import { runNativePurchaseEligibilityWorkflow } from "../../workflows/billing/na
 import {
   claimOrganizationForPurge,
   listOrganizationPurgeCandidates,
-} from "../../workflows/billing/organizationPurgeCandidates";
-import { loadOrganizationRemotePurgeScope } from "../../workflows/billing/organizationPurgeScope";
+} from "../../workflows/billing/purge/organizationPurgeCandidates";
+import { loadOrganizationRemotePurgeScope } from "../../workflows/billing/purge/organizationPurgeScope";
 import {
   runAcquireStripeCheckoutAttemptWorkflow,
   runRequireCheckoutEligibleWorkflow,
-} from "../../workflows/billing/stripeCheckout";
+} from "../../workflows/billing/stripe/stripeCheckout";
 import { listRootOrganizations } from "../../workflows/root/organizations";
 import { startOrganizationTrial } from "./organizationBilling";
 import { runOrganizationPurgeMaintenance } from "./organizationPurge";

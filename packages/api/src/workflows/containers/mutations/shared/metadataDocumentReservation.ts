@@ -11,7 +11,7 @@ import {
   PURGED_CONTAINER_ID_RESERVED,
   PURGED_DOCUMENT_ID_RESERVED,
   releasePurgedObjectReservation,
-} from "../../../billing/purgedObjectReservations";
+} from "../../../billing/purge/purgedObjectReservations";
 import { lockDocumentLifecycleInTransaction } from "../../../documents/mutations/documentLifecycleLock";
 import { ContainerMutationError } from "../errors";
 import type { VerifiedContainerAccessState } from "../types";

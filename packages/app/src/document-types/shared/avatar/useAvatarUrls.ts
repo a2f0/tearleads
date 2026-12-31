@@ -9,7 +9,7 @@ import {
   type Thumbnails,
 } from "@tearleads/client-sdk";
 import { useEffect, useRef, useState } from "react";
-import { getOrCreateEngineThumbnails } from "../../../providers/engine/engineThumbnails";
+import { getOrCreateEngineThumbnails } from "../../../providers/engine/thumbnails/engineThumbnails";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import { useOptionalTearleads } from "../../../providers/sdk/TearleadsProvider";
 import {

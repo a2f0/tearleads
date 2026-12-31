@@ -3,7 +3,7 @@ import { DatabaseContext } from "../db/databaseContext";
 import { useRustEngineDatabaseBridge } from "../db/rustEngineDatabaseBridge";
 import { TearleadsRuntimeInfraOverlay } from "../sdk/TearleadsProvider";
 import type { EngineHostContextValue } from "./engineProviderTypes";
-import { getOrCreateEngineBlobStore } from "./engineThumbnails";
+import { getOrCreateEngineBlobStore } from "./thumbnails/engineThumbnails";
 
 export function RustEngineDatabaseOverlay({
   children,

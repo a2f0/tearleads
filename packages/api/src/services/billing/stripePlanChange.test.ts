@@ -12,7 +12,7 @@ import {
   readPlanState as readState,
   subscribedOrganization,
 } from "../../../test/helpers/stripePlanChangeFixtures";
-import { resolvePendingStripeSeatCount } from "../../workflows/billing/stripePlanChange";
+import { resolvePendingStripeSeatCount } from "../../workflows/billing/stripe/stripePlanChange";
 
 test("an upgrade is charged now and its capacity applies once paid", async () => {
   const { change, organizationId, stripe } = await subscribedOrganization({

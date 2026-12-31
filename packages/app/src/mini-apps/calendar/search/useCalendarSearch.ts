@@ -13,7 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { searchEngineCalendarItems } from "../../../providers/engine/engineCalendarSearch";
+import { searchEngineCalendarItems } from "../../../providers/engine/search/engineCalendarSearch";
 import { useIdentityEngineClient } from "../../../providers/engine/useIdentityEngineClient";
 import {
   useTearleads,

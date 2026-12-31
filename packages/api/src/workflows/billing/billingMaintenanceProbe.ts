@@ -1,14 +1,14 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { sql } from "drizzle-orm";
 import {
-  normalizeOrganizationPurgeLimit,
-  selectOrganizationPurgeCandidates,
-} from "./organizationPurgeCandidates";
-import {
   normalizeTrialExpiryLimit,
   selectDueOrganizationTrials,
 } from "./organizationTrialCandidates";
-import { selectDueStripeSeatSync } from "./stripeSeatSyncClaim";
+import {
+  normalizeOrganizationPurgeLimit,
+  selectOrganizationPurgeCandidates,
+} from "./purge/organizationPurgeCandidates";
+import { selectDueStripeSeatSync } from "./stripe/stripeSeatSyncClaim";
 
 type BillingWorkKind = "purge" | "seat" | "trial";
 

@@ -30,15 +30,15 @@ import { sha256Hex } from "../../utils/sha256";
 import {
   finalizeOrganizationPurge,
   purgeClaimedOrganizationRemoteData,
-} from "../../workflows/billing/organizationPurge";
+} from "../../workflows/billing/purge/organizationPurge";
 import {
   ORGANIZATION_PURGE_BATCH_SIZE,
   organizationPurgeBatches,
-} from "../../workflows/billing/organizationPurgeBatches";
+} from "../../workflows/billing/purge/organizationPurgeBatches";
 import {
   claimOrganizationForPurge,
   renewOrganizationPurgeClaim,
-} from "../../workflows/billing/organizationPurgeCandidates";
+} from "../../workflows/billing/purge/organizationPurgeCandidates";
 import { runOrganizationPurgeMaintenance } from "./organizationPurge";
 
 test("organization purge removes one organization's remote state and retains its control plane", async () => {

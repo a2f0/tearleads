@@ -12,7 +12,7 @@ import { runExpireOrganizationTrialsWorkflow } from "../../workflows/billing/org
 import {
   claimOrganizationStripeSeatSync,
   failOrganizationStripeSeatSync,
-} from "../../workflows/billing/stripeSeatSyncClaim";
+} from "../../workflows/billing/stripe/stripeSeatSyncClaim";
 import { loadRootOpsHealthReport } from "../../workflows/root/opsHealth";
 import { loadRootOrganizationDetail } from "../../workflows/root/organizationDetail";
 import { runStripeSeatSynchronization } from "./stripeSeatSync";

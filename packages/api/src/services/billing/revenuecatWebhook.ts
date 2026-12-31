@@ -23,12 +23,12 @@ import {
   runClaimNativeSubscriptionWorkflow,
 } from "../../workflows/billing/nativeSubscriptionClaim";
 import { resolveNativeSubscriptionOrganizationForUser } from "../../workflows/billing/nativeSubscriptionResolution";
-import { runRecordIgnoredRevenueCatTransferWorkflow } from "../../workflows/billing/revenuecatTransferAudit";
+import { runRecordIgnoredRevenueCatTransferWorkflow } from "../../workflows/billing/revenuecat/revenuecatTransferAudit";
 import {
   isRevenueCatEventClaimed,
   type RevenueCatWebhookOutcome,
   runRevenueCatWebhookWorkflow,
-} from "../../workflows/billing/revenuecatWebhook";
+} from "../../workflows/billing/revenuecat/revenuecatWebhook";
 import { OrganizationManagerError } from "../../workflows/organizations/errors";
 import type { ApiServiceRuntime } from "../runtime";
 

@@ -15,8 +15,8 @@ import {
   insertDereferencedBlob,
   registerOrganization,
 } from "../../../test/helpers/organizationPurge";
-import { purgeClaimedOrganizationRemoteData } from "../../workflows/billing/organizationPurge";
-import { claimOrganizationForPurge } from "../../workflows/billing/organizationPurgeCandidates";
+import { purgeClaimedOrganizationRemoteData } from "../../workflows/billing/purge/organizationPurge";
+import { claimOrganizationForPurge } from "../../workflows/billing/purge/organizationPurgeCandidates";
 import { runReclaimDereferencedBlobsWorkflow } from "../../workflows/blobs/gc/reclaimDereferencedBlobs";
 
 // Far enough ahead that wall-clock GC sweeps in other test files never select

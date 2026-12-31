@@ -27,7 +27,7 @@ import {
 } from "../../../../test/helpers/paneTestUtils";
 import { writersInAttribution } from "../../../../test/helpers/rowWriters";
 import { waitForPersonalBootstrap } from "../../../../test/helpers/waitForPersonalBootstrap";
-import { peerSeedScopeForNamespace } from "../../../providers/engine/appRuntimeEngineEffects";
+import { peerSeedScopeForNamespace } from "../../../providers/engine/runtime/appRuntimeEngineEffects";
 
 const NOT_VERIFIED = ", writer not verified";
 const WAIT_OPTIONS = { timeout: DUAL_PANE_TEST_TIMEOUT_MS };

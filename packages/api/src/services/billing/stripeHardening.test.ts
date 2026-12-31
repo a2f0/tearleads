@@ -23,11 +23,11 @@ import { workersFetch } from "../../../test/helpers/workersFetch";
 import {
   runAcquireStripeCheckoutAttemptWorkflow,
   runRequireCheckoutEligibleWorkflow,
-} from "../../workflows/billing/stripeCheckout";
-import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripePlanChange";
-import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripePlanUpgradeSettlement";
-import { resolveStripeSeatBindingOrder } from "../../workflows/billing/stripeSeatBindingOrder";
-import { runBindOrganizationStripeSeatsWorkflow } from "../../workflows/billing/stripeSeatState";
+} from "../../workflows/billing/stripe/stripeCheckout";
+import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripe/stripePlanChange";
+import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripe/stripePlanUpgradeSettlement";
+import { resolveStripeSeatBindingOrder } from "../../workflows/billing/stripe/stripeSeatBindingOrder";
+import { runBindOrganizationStripeSeatsWorkflow } from "../../workflows/billing/stripe/stripeSeatState";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { createStripeCheckoutSession } from "./stripeHostedCheckout";
 import { changeStripePlan } from "./stripePlanChange";
