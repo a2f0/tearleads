@@ -3,18 +3,18 @@
 //! What the server says about one of them must not decide about another, so each
 //! one is verified from its own part, as if it had been asked for alone.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
 use crate::sync::crawl::containers_types::ParentLaneCrawlOutcome;
+pub(in crate::sync) use crate::sync::crawl::places::restore_parse::answer_about;
 use crate::sync::executor_trust::{
     cache_verified_container_projection, cache_verified_document_projection,
 };
-use crate::sync::proj::projections_bundle_parse::parse_batch_failure;
-use crate::sync::proj::projections_citations::{HeldProjectionCitations, ProjectionBatchFailure};
+use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::step_http::{StepPorts, StepRuntimeDeps, SyncStepProgress};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 
@@ -79,51 +79,12 @@ impl Queried {
         request.url.ends_with(self.path())
     }
 
-    fn id_of(self, item: &Value) -> Option<&str> {
-        let field = match self {
+    pub(in crate::sync) const fn id_field(self) -> &'static str {
+        match self {
             Self::Folders => "containerId",
             Self::Documents => "documentId",
-        };
-        item.get(field).and_then(Value::as_str)
+        }
     }
-}
-
-/// The part of `answer` about `id`, as the answer to a query for that one alone.
-///
-/// # Errors
-/// Returns the server's refusal of it as [`SyncError::HttpStatus`], and
-/// [`SyncError::Protocol`] if the answer does not say one thing about it.
-pub(in crate::sync) fn answer_about(
-    answer: &Value,
-    queried: Queried,
-    id: &str,
-) -> Result<HttpResponse, SyncError> {
-    let mut items = answer
-        .get("results")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|item| queried.id_of(item) == Some(id));
-    let (Some(item), None) = (items.next(), items.next()) else {
-        return Err(SyncError::protocol(
-            "the answer does not name what was asked for exactly once",
-        ));
-    };
-    if let Some(failure) = item.get("failure") {
-        let ProjectionBatchFailure {
-            status,
-            code,
-            error,
-        } = parse_batch_failure(failure, "projection")?;
-        return Err(SyncError::http_status(status, code, error, None, None));
-    }
-    let body = serde_json::to_vec(&Value::Object(part_of(answer, item)))
-        .map_err(|err| SyncError::Protocol(format!("part of a projection answer: {err}")))?;
-    Ok(HttpResponse {
-        status: 200,
-        headers: Vec::new(),
-        body,
-    })
 }
 
 /// Why a read stays owed.
@@ -383,46 +344,6 @@ pub(in crate::sync) const fn is_local_database_error(err: &SyncError) -> bool {
                 | RepoError::SavepointRollbackFailed(_)
         )
     )
-}
-
-/// `answer` with `item` as its only result and only the bundles that it names.
-fn part_of(answer: &Value, item: &Value) -> Map<String, Value> {
-    let mut named = tearleads_core::canonical::StringSet::new();
-    collect_strings(item, &mut named);
-    let mut part = Map::new();
-    for (field, value) in answer.as_object().into_iter().flatten() {
-        let own = match (field.as_str(), value) {
-            ("results", _) => Value::Array(vec![item.clone()]),
-            // The query sent no knownCitations, so the omitted hashes of another
-            // one must not reach this part.
-            ("omittedBundles", Value::Array(_)) => Value::Array(Vec::new()),
-            ("bundles", Value::Object(bundles)) => {
-                let mut own = Map::new();
-                for (hash, bundle) in bundles {
-                    if named.contains(hash.as_str()) {
-                        let _ = own.insert(hash.clone(), bundle.clone());
-                    }
-                }
-                Value::Object(own)
-            }
-            _ => value.clone(),
-        };
-        let _ = part.insert(field.clone(), own);
-    }
-    part
-}
-
-fn collect_strings(value: &Value, found: &mut tearleads_core::canonical::StringSet) {
-    match value {
-        Value::String(text) => {
-            let _ = found.insert_str(text);
-        }
-        Value::Array(items) => items.iter().for_each(|item| collect_strings(item, found)),
-        Value::Object(fields) => fields
-            .values()
-            .for_each(|field| collect_strings(field, found)),
-        _ => {}
-    }
 }
 
 #[cfg(test)]

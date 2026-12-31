@@ -46,7 +46,7 @@ pub(crate) fn resolve_policy_signers_for_bundle(
     let mut high_water_by_user: StringMap<u64> = StringMap::new();
     let mut resolved: StringMap<PrincipalPolicySignerKey> = StringMap::new();
 
-    for signer in ordered_signers {
+    for (_ver, signer) in ordered_signers {
         let (uid, device_id, fp) = (signer.user_id, signer.device_id, signer.key_fingerprint);
 
         let pk = match parse_artifact_signer(device_id) {

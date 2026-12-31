@@ -31,7 +31,19 @@ pub(in crate::sync) struct ParsedContainerKekLevels<'a> {
     pub(in crate::sync) leaf_epoch_id: &'a str,
     pub(in crate::sync) leaf_epoch: u32,
     pub(in crate::sync) leaf_keyring: Option<ContainerKekKeyringWire>,
-    pub(in crate::sync) ancestor_refs: Vec<(&'a str, &'a str)>,
+    ancestors: &'a [Value],
+}
+
+impl ParsedContainerKekLevels<'_> {
+    /// Iterates `(container_id, key_epoch_id)` pairs for ancestor KEK levels.
+    pub(in crate::sync) fn ancestor_refs(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.ancestors.iter().filter_map(|anc| {
+            Some((
+                anc.get("containerId").and_then(Value::as_str)?,
+                anc.get("containerKeyEpochId").and_then(Value::as_str)?,
+            ))
+        })
+    }
 }
 
 /// Extracts `(leaf_manifest_hash, leaf_key_epoch_id)` from a verified container projection.
@@ -77,23 +89,14 @@ pub(in crate::sync) fn parse_container_kek_levels(
         .ok_or_else(|| SyncError::protocol("leaf containerKek missing containerKeyEpoch"))?;
     let leaf_epoch = u32::try_from(leaf_ep_u64)
         .map_err(|_| SyncError::protocol("containerKeyEpoch exceeds u32"))?;
-    let ancestor_refs = keks_arr
-        .iter()
-        .take(keks_arr.len().saturating_sub(1))
-        .filter_map(|anc| {
-            Some((
-                anc.get("containerId").and_then(Value::as_str)?,
-                anc.get("containerKeyEpochId").and_then(Value::as_str)?,
-            ))
-        })
-        .collect();
+    let ancestors = keks_arr.split_last().map_or(&[][..], |(_, rest)| rest);
     let leaf_keyring = parse_optional_container_kek_keyring(leaf_kek_level.get("keyring"));
     Ok(ParsedContainerKekLevels {
         leaf_container_id,
         leaf_epoch_id,
         leaf_epoch,
         leaf_keyring,
-        ancestor_refs,
+        ancestors,
     })
 }
 

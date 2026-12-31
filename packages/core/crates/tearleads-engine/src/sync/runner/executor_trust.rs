@@ -35,6 +35,33 @@ impl RngPort for NoopRng {
     }
 }
 
+/// Normalizes `P::Rng` to [`NoopRng`] while keeping `P::Storage` and `P::Crypto`
+/// unchanged so read-only sub-machines share one monomorphization across callers.
+pub(in crate::sync) fn with_noop_rng_deps<P: crate::sync::steps::step_http::StepPorts, R>(
+    deps: &mut crate::sync::steps::step_http::StepRuntimeDeps<'_, P>,
+    f: impl FnOnce(
+        &mut crate::sync::steps::step_http::StepRuntimeDeps<
+            '_,
+            crate::sync::steps::step_http::ConcreteStepPorts<P::Storage, P::Crypto, NoopRng>,
+        >,
+    ) -> R,
+) -> R {
+    let mut rng = NoopRng;
+    let mut normalized = crate::sync::steps::step_http::StepRuntimeDeps::<
+        crate::sync::steps::step_http::ConcreteStepPorts<P::Storage, P::Crypto, NoopRng>,
+    > {
+        exec: deps.exec,
+        storage: deps.storage,
+        blob_store: None,
+        crypto: deps.crypto,
+        rng: &mut rng,
+        held_citations: deps.held_citations,
+        editing_sessions: None,
+        env: deps.env,
+    };
+    f(&mut normalized)
+}
+
 /// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies (plus caller group ML-KEM unwrap keys), and cryptographically
 /// verifies a single `ContainerWriterProjection`, retrying once after evicting

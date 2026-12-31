@@ -21,7 +21,8 @@ use tearleads_core::canonical::StringMap;
 
 use crate::sync::SyncError;
 use crate::sync::crawl::local_root_reconcile::{
-    is_personal_root, organization_root, require_personal_root, root_creator_in_history,
+    is_personal_root, organization_root, parse_container_projection_lineage,
+    parse_lineage_bundle_map, require_personal_root, root_creator_in_history,
     verify_root_projection, verify_root_reconciliation_target,
 };
 use crate::sync::ids::{ContainerId, OrganizationId};
@@ -250,8 +251,9 @@ fn root_creator_on_record<S: StoragePort + ?Sized>(
         return Ok(None);
     };
     // A missing or damaged row only means that the server has to be asked.
-    Ok(bundles.get(&head_hash).and_then(|head| {
-        root_creator_in_history(head, &bundles, container_id, organization_id).ok()
+    let parsed_bundles = parse_lineage_bundle_map(&bundles);
+    Ok(parsed_bundles.get(&head_hash).copied().and_then(|head| {
+        root_creator_in_history(head, &parsed_bundles, container_id, organization_id).ok()
     }))
 }
 
@@ -399,14 +401,13 @@ where
     else {
         return Ok(RootCheck::Unavailable);
     };
+    let lineage = parse_container_projection_lineage(&projection);
     let verified = match authority {
         RootAuthority::Owner(user_id) => {
             require_personal_root(organization_id, root_id)?;
-            verify_root_reconciliation_target(&projection, root_id, organization_id, user_id)?
+            verify_root_reconciliation_target(&lineage, root_id, organization_id, user_id)?
         }
-        RootAuthority::FirstVerified => {
-            verify_root_projection(&projection, root_id, organization_id)?
-        }
+        RootAuthority::FirstVerified => verify_root_projection(&lineage, root_id, organization_id)?,
     };
     upsert_verified_session_root(storage, &verified)?;
     if let RootAuthority::Owner(user_id) = authority {

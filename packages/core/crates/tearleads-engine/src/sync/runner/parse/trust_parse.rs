@@ -65,21 +65,71 @@ pub(crate) fn projection_org_id(projection: ServedProjectionRef<'_>) -> Option<&
         .or_else(|| container_projection_org_id(projection))
 }
 
+enum BundleVisitor<'a, 'b> {
+    Signers(&'b mut dyn FnMut(SignerTripletRef<'a>)),
+    Groups(&'b mut Vec<ReferencedGroupTarget>),
+}
+
+impl<'a> BundleVisitor<'a, '_> {
+    fn visit_bundle(&mut self, bundle: &'a Value) {
+        match self {
+            Self::Signers(f) => {
+                if let Some(ev) = bundle.get("event").and_then(|e| e.get("event"))
+                    && let Some(triplet) = parse_signer_triplet(
+                        ev,
+                        "signerUserId",
+                        "signerDeviceId",
+                        "signerKeyFingerprint",
+                    )
+                {
+                    f(triplet);
+                }
+            }
+            Self::Groups(out) => collect_bundle_group_refs_raw(bundle, out),
+        }
+    }
+
+    fn visit_projection_extras(&mut self, projection: &'a Value) {
+        let Self::Signers(f) = self else {
+            return;
+        };
+        if let Some(ev) = projection
+            .get("deletion")
+            .and_then(|d| d.get("event"))
+            .and_then(|e| e.get("event"))
+            && let Some(triplet) =
+                parse_signer_triplet(ev, "signerUserId", "signerDeviceId", "signerKeyFingerprint")
+        {
+            f(triplet);
+        }
+        if let Some(sb) = projection
+            .get("contentKeyBundle")
+            .and_then(|b| b.get("signedBundle"))
+            && let Some(triplet) =
+                parse_signer_triplet(sb, "signerUserId", "signerDeviceId", "signerKeyFingerprint")
+        {
+            f(triplet);
+        }
+    }
+}
+
 /// Walks every manifest bundle cited inside a served `ContainerWriterProjection`
 /// or `DocumentWriterProjection` (including recursive `authorizingContainerPaths`).
 #[inline(never)]
-fn visit_projection_bundles<'a>(projection: &'a Value, visit: &mut dyn FnMut(&'a Value)) {
-    let mut visit_array = |arr: Option<&'a Vec<Value>>| {
-        for bundle in arr.into_iter().flatten() {
-            visit(bundle);
-        }
-    };
+fn visit_projection_bundles<'a>(projection: &'a Value, visitor: &mut BundleVisitor<'a, '_>) {
     for field in [
         "path",
         "documentManifestHistory",
         "documentContainerManifestHistory",
     ] {
-        visit_array(projection.get(field).and_then(Value::as_array));
+        for bundle in projection
+            .get(field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            visitor.visit_bundle(bundle);
+        }
     }
     for level in projection
         .get("containerKeks")
@@ -87,11 +137,14 @@ fn visit_projection_bundles<'a>(projection: &'a Value, visit: &mut dyn FnMut(&'a
         .into_iter()
         .flatten()
     {
-        visit_array(
-            level
-                .get("containerManifestHistory")
-                .and_then(Value::as_array),
-        );
+        for bundle in level
+            .get("containerManifestHistory")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            visitor.visit_bundle(bundle);
+        }
     }
     for p in projection
         .get("linkedContainerPublicPaths")
@@ -99,7 +152,14 @@ fn visit_projection_bundles<'a>(projection: &'a Value, visit: &mut dyn FnMut(&'a
         .into_iter()
         .flatten()
     {
-        visit_array(p.get("path").and_then(Value::as_array));
+        for bundle in p
+            .get("path")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            visitor.visit_bundle(bundle);
+        }
     }
     for p in projection
         .get("documentManifestContainerPaths")
@@ -107,22 +167,24 @@ fn visit_projection_bundles<'a>(projection: &'a Value, visit: &mut dyn FnMut(&'a
         .into_iter()
         .flatten()
     {
-        visit_array(p.as_array());
+        for bundle in p.as_array().into_iter().flatten() {
+            visitor.visit_bundle(bundle);
+        }
     }
     if let Some(m) = projection.get("documentManifest") {
-        visit(m);
+        visitor.visit_bundle(m);
     }
+    visitor.visit_projection_extras(projection);
     for p in projection
         .get("authorizingContainerPaths")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        visit_projection_bundles(p, visit);
+        visit_projection_bundles(p, visitor);
     }
 }
 
-#[inline(never)]
 fn parse_signer_triplet<'a>(
     obj: &'a Value,
     user_field: &str,
@@ -136,61 +198,20 @@ fn parse_signer_triplet<'a>(
     })
 }
 
-fn visit_projection_extra_signers<'a>(
-    projection: &'a Value,
-    visit: &mut dyn FnMut(SignerTripletRef<'a>),
-) {
-    if let Some(ev) = projection
-        .get("deletion")
-        .and_then(|d| d.get("event"))
-        .and_then(|e| e.get("event"))
-        && let Some(triplet) =
-            parse_signer_triplet(ev, "signerUserId", "signerDeviceId", "signerKeyFingerprint")
-    {
-        visit(triplet);
-    }
-    if let Some(sb) = projection
-        .get("contentKeyBundle")
-        .and_then(|b| b.get("signedBundle"))
-        && let Some(triplet) =
-            parse_signer_triplet(sb, "signerUserId", "signerDeviceId", "signerKeyFingerprint")
-    {
-        visit(triplet);
-    }
-    for p in projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        visit_projection_extra_signers(p, visit);
-    }
-}
-
 /// Visits every signer identity triplet cited inside a served projection.
-#[inline(never)]
 pub(in crate::sync) fn for_each_projection_signer<'a>(
     projection: ServedProjectionRef<'a>,
     visit: &mut dyn FnMut(SignerTripletRef<'a>),
 ) {
-    let raw = projection.as_value();
-    visit_projection_bundles(raw, &mut |bundle| {
-        if let Some(ev) = bundle.get("event").and_then(|e| e.get("event"))
-            && let Some(triplet) =
-                parse_signer_triplet(ev, "signerUserId", "signerDeviceId", "signerKeyFingerprint")
-        {
-            visit(triplet);
-        }
-    });
-    visit_projection_extra_signers(raw, visit);
+    let mut visitor = BundleVisitor::Signers(visit);
+    visit_projection_bundles(projection.as_value(), &mut visitor);
 }
 
 /// Visits every signer identity triplet cited across `previousStates` and
 /// `currentState` of a wire principal policy bundle.
-#[inline(never)]
 pub(in crate::sync) fn for_each_policy_bundle_signer<'a>(
     bundle: PolicyBundleWire<'a>,
-    visit: &mut dyn FnMut(SignerTripletRef<'a>),
+    mut visit: impl FnMut(SignerTripletRef<'a>),
 ) {
     let raw = bundle.as_value();
     let mut emit = |state: &'a Value| {
@@ -219,7 +240,7 @@ pub(in crate::sync) fn for_each_policy_bundle_signer<'a>(
 pub(in crate::sync) fn for_each_update_and_bundle_signer<'a>(
     updates: &'a [DocumentSyncUpdateWire],
     bundles: HistoricalContentKeyBundlesRef<'a>,
-    visit: &mut dyn FnMut(SignerTripletRef<'a>),
+    mut visit: impl FnMut(SignerTripletRef<'a>),
 ) {
     for update in updates {
         if let Some(triplet) = parse_signer_triplet(
@@ -244,7 +265,7 @@ pub(in crate::sync) fn for_each_update_and_bundle_signer<'a>(
 /// Visits both event and write-header signer triplets on one attachment binding summary.
 pub(in crate::sync) fn for_each_attachment_binding_signer<'a>(
     binding: &'a BlobAttachmentSummaryWire,
-    visit: &mut dyn FnMut(SignerTripletRef<'a>),
+    mut visit: impl FnMut(SignerTripletRef<'a>),
 ) {
     if let Some(ev) = binding.binding_event.get("event")
         && let Some(triplet) =
@@ -341,9 +362,8 @@ pub(crate) fn collect_projection_group_refs(
     projection: ServedProjectionRef<'_>,
     out: &mut Vec<ReferencedGroupTarget>,
 ) {
-    visit_projection_bundles(projection.as_value(), &mut |bundle| {
-        collect_bundle_group_refs_raw(bundle, out);
-    });
+    let mut visitor = BundleVisitor::Groups(out);
+    visit_projection_bundles(projection.as_value(), &mut visitor);
 }
 
 /// Collects every referenced `group` principal head cited inside one served manifest bundle.

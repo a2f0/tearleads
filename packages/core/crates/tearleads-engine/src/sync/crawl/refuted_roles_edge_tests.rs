@@ -259,15 +259,17 @@ fn wrong_parent_real_folder_not_marked_decoy_while_cross_org_decoy_is() {
 
     // (1) Cross-org folder listed under org-1 claiming ROLE MUST be suppressed for org-1.
     save_container_role_claim(&mut db, "foreign-decoy", Some(ROLE)).unwrap();
+    let foreign_state = json!({
+        "containerId": "foreign-decoy",
+        "organizationId": "org-2",
+        "parentContainerId": "root",
+        "metadataDocumentId": "meta-foreign-decoy",
+        "systemSlot": ROLE,
+    });
     confirm_signed_container(
         &mut db,
-        &json!({
-            "containerId": "foreign-decoy",
-            "organizationId": "org-2",
-            "parentContainerId": "root",
-            "metadataDocumentId": "meta-foreign-decoy",
-            "systemSlot": ROLE,
-        }),
+        &crate::sync::crawl::places::roles_parse::parse_signed_container_state(&foreign_state)
+            .unwrap(),
         LATER,
     )
     .unwrap();

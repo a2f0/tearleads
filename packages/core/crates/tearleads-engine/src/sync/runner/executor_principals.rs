@@ -26,7 +26,7 @@ use crate::sync::mutations::author::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::CallerUnwrapKeys;
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
 use crate::sync::runner::parse::policy_parse::{
-    MemberEnvelopeEntry, parse_current_member_envelopes, parse_member_envelope_entries,
+    MemberEnvelopeIter, parse_current_member_envelopes, parse_member_envelope_entries,
 };
 pub(in crate::sync) use crate::sync::runner::parse::policy_parse::{
     extract_projection_user_ids, parse_verified_group_policy_ref,
@@ -298,12 +298,11 @@ pub(in crate::sync) fn unwrap_current_group_kem_key(
     {
         return Ok(());
     }
-    let envs = parse_current_member_envelopes(bundle);
-    if envs.is_empty() {
+    let Some(envs) = parse_current_member_envelopes(bundle) else {
         return Ok(());
-    }
+    };
     if let Some(sk) = unwrap_matching_member_envelope_entries(
-        &envs,
+        envs,
         author_user_id,
         &policy.encapsulation_public_key_b64,
         caller_keys,
@@ -321,17 +320,17 @@ pub(in crate::sync) fn unwrap_matching_member_envelope(
     expected_public_key_b64: &str,
     caller_keys: &CallerUnwrapKeys,
 ) -> Result<Option<Zeroizing<Vec<u8>>>, SyncError> {
-    let entries = parse_member_envelope_entries(envelopes);
     unwrap_matching_member_envelope_entries(
-        &entries,
+        parse_member_envelope_entries(envelopes),
         author_user_id,
         expected_public_key_b64,
         caller_keys,
     )
 }
 
+#[inline(never)]
 fn unwrap_matching_member_envelope_entries(
-    envelopes: &[MemberEnvelopeEntry<'_>],
+    envelopes: MemberEnvelopeIter<'_>,
     author_user_id: &str,
     expected_public_key_b64: &str,
     caller_keys: &CallerUnwrapKeys,

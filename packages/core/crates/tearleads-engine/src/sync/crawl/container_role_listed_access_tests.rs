@@ -13,7 +13,7 @@ use super::super::container_roles_tests::{
 };
 use super::super::{
     accept_held_name, confirm_signed_container, confirm_signed_container_path_access,
-    confirm_signed_projection_access,
+    confirm_signed_projection_access, parse_signed_container_state,
 };
 use super::container_role_listed_place_tests::{NAME, open_signed_db, owes_read};
 use crate::editing::CONTAINER_METADATA_APP_KIND;
@@ -263,7 +263,12 @@ fn ids_sweep_fallback_and_cold_start_correction_verify_listed_access() {
     // First verified signed path corrects a cold-start lying "read" listing to "write".
     let root_bundle = signed_path_bundle("root", None, &[("alice", "read")], &[]);
     let write_bundle = signed_path_bundle("folder", Some("root"), &[("alice", "write")], &[]);
-    confirm_signed_container(&mut db, &write_bundle["state"], NOW).unwrap();
+    confirm_signed_container(
+        &mut db,
+        &parse_signed_container_state(&write_bundle["state"]).unwrap(),
+        NOW,
+    )
+    .unwrap();
     let _ = confirm_signed_container_path_access(
         &mut db,
         &[root_bundle, write_bundle],

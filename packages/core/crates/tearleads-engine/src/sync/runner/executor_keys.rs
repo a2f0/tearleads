@@ -119,12 +119,10 @@ where
     if recover_history_from_log && leaf_ep > 1 {
         let mut parent_keks: tearleads_core::canonical::StringMap<(String, Zeroizing<[u8; 32]>)> =
             tearleads_core::canonical::StringMap::new();
-        for (anc_cid, anc_ep_id) in &levels.ancestor_refs {
+        for (anc_cid, anc_ep_id) in levels.ancestor_refs() {
             if let Some(anc_kek) = known_keks.get(anc_ep_id) {
-                let _ = parent_keks.insert(
-                    (*anc_ep_id).to_owned(),
-                    ((*anc_cid).to_owned(), anc_kek.clone()),
-                );
+                let _ =
+                    parent_keks.insert(anc_ep_id.to_owned(), (anc_cid.to_owned(), anc_kek.clone()));
             }
         }
         let log_epochs = fetch_container_kek_log(storage, client, cid, None, Some(leaf_ep))?;

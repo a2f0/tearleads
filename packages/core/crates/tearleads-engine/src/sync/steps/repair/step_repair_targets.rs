@@ -6,7 +6,9 @@ use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_core::canonical::{StringMap, StringSet};
 
 use crate::sync::SyncError;
-use crate::sync::crawl::containers::container_roles::require_signed_name;
+use crate::sync::crawl::containers::container_roles::{
+    parse_signed_name_status, require_signed_name,
+};
 use crate::sync::held_placements::VerifiedDocumentHeadRef;
 use crate::sync::mutations::ancestor_repair::is_fetch_inaccessible_error;
 use crate::sync::mutations::stale_document_folders::{StaleDocumentFolders, linked_paths};
@@ -227,7 +229,14 @@ impl RepairDocumentAncestorsStep {
         else {
             return Ok(());
         };
-        require_signed_name(app_kind, local_id, document_id, newer.as_projection())
+        if app_kind != crate::editing::CONTAINER_METADATA_APP_KIND {
+            return Ok(());
+        }
+        require_signed_name(parse_signed_name_status(
+            newer.as_projection(),
+            local_id,
+            document_id,
+        ))
     }
 
     /// Finds the folders to repair. Reads the document again first if one of them lacks

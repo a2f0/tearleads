@@ -1,7 +1,6 @@
 //! Judges the signed state of a removed folder that a listing has named again,
 //! and shows the folder if its user can reach it.
 
-use serde_json::Value;
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::container_restorations::{
     ContainerRestoration, settle_container_restoration,
@@ -24,12 +23,11 @@ use crate::sync::crawl::containers_apply::{
     ParentLanePageApplyOptions, ParentLanePageBuffer, apply_listed_containers_in_tx,
 };
 use crate::sync::crawl::containers_types::{ContainerSummaryWire, ParentLaneCrawlOutcome};
+use crate::sync::crawl::places::restore_parse::ParsedRestoredFolder;
 use crate::sync::executor::DefaultSyncLaneExecutor;
 use crate::sync::mutations::GroupPrincipalPolicyRef;
 use crate::sync::mutations::wraps::resolve_author_access_on_projection;
-use crate::sync::runner::executor_principal_signers::{
-    ReferencedGroupTarget, collect_bundle_group_refs,
-};
+use crate::sync::runner::executor_principal_signers::ReferencedGroupTarget;
 
 /// What the signed state of a removed folder says.
 #[derive(Debug)]
@@ -42,33 +40,27 @@ pub(in crate::sync) enum RestorationVerdict {
     Contradicted(&'static str),
 }
 
-/// Compares what a listing said about a folder with its verified `projection`. Only
+/// Compares what a listing said about a folder with its verified `folder`. Only
 /// a group that is `true` in `groups_read` gives access. A state that was read
 /// earlier may still have a user in it who was removed since.
 pub(in crate::sync) fn judge_listed_container(
     exec: &DefaultSyncLaneExecutor,
     listed: ContainerSummaryWire,
-    projection: &Value,
+    folder: ParsedRestoredFolder<'_>,
     groups_read: &StringMap<bool>,
 ) -> Result<RestorationVerdict, SyncError> {
-    let state = projection
-        .get("path")
-        .and_then(Value::as_array)
-        .and_then(|path| path.last())
-        .and_then(|bundle| bundle.get("state"))
-        .ok_or_else(|| SyncError::protocol("verified folder has no state"))?;
-    let signed = |name| state.get(name).and_then(Value::as_str);
-    if signed("containerId") != Some(listed.id.as_str()) {
+    let leaf = folder.leaf;
+    if leaf.container_id != Some(listed.id.as_str()) {
         return Ok(RestorationVerdict::Contradicted(
             "the signed state is of another folder",
         ));
     }
-    if signed("organizationId") != Some(listed.organization_id.as_str()) {
+    if leaf.organization_id != Some(listed.organization_id.as_str()) {
         return Ok(RestorationVerdict::Contradicted(
             "the folder belongs to another organization than listed",
         ));
     }
-    if signed("parentContainerId") != listed.parent_id.as_deref() {
+    if leaf.parent_id != listed.parent_id.as_deref() {
         return Ok(RestorationVerdict::Contradicted(
             "the folder is in another folder than listed",
         ));
@@ -80,7 +72,7 @@ pub(in crate::sync) fn judge_listed_container(
         .cloned()
         .collect();
     let access = resolve_author_access_on_projection(
-        projection,
+        folder.raw(),
         &exec.author().signer_user_id,
         &listed.organization_id,
         ContainerAccessLevel::Read,
@@ -89,9 +81,10 @@ pub(in crate::sync) fn judge_listed_container(
     match access {
         Ok(level) => Ok(RestorationVerdict::Reachable(ContainerSummaryWire {
             effective_access_level: access_level_name(level).to_owned(),
-            metadata_document_id: signed("metadataDocumentId")
+            metadata_document_id: leaf
+                .metadata_document_id
                 .map_or(listed.metadata_document_id, str::to_owned),
-            system_slot: signed("systemSlot").map(str::to_owned),
+            system_slot: leaf.system_slot.map(str::to_owned),
             // The listing can be older than a folder created in this one since.
             has_child_containers: true,
             ..listed
@@ -109,20 +102,11 @@ const fn access_level_name(level: ContainerAccessLevel) -> &'static str {
     }
 }
 
-/// The groups that the path of `projection` is shared with, each as last cited.
-pub(in crate::sync) fn groups_on_path(projection: &Value) -> Vec<ReferencedGroupTarget> {
-    let mut cited = Vec::new();
-    for bundle in projection
-        .get("path")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        collect_bundle_group_refs(
-            crate::sync::runner::parse::ServedManifestBundleRef::from_wire(bundle),
-            &mut cited,
-        );
-    }
+/// Deduplicates group targets referenced along a path, keeping the newest state
+/// (by `(version, state_hash)`) for each group deterministically.
+pub(in crate::sync) fn groups_on_path(
+    cited: Vec<ReferencedGroupTarget>,
+) -> Vec<ReferencedGroupTarget> {
     // Of two states with one number always the same is taken, whichever comes first.
     let mut newest: Vec<ReferencedGroupTarget> = Vec::new();
     for group in cited {
@@ -264,10 +248,14 @@ mod tests {
                 })
             })
             .collect();
-        groups_on_path(&json!({ "path": folders }))
-            .into_iter()
-            .map(|group| (group.head.version, group.head.state_hash))
-            .collect()
+        groups_on_path(
+            crate::sync::crawl::places::restore_parse::parse_path_group_refs(
+                &json!({ "path": folders }),
+            ),
+        )
+        .into_iter()
+        .map(|group| (group.head.version, group.head.state_hash))
+        .collect()
     }
 
     #[test]

@@ -23,7 +23,8 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::test_support::TestRng;
 
 use crate::sync::crawl::local_root_reconcile::{
-    verify_root_reconciliation_target, verify_system_reconciliation_target,
+    parse_container_projection_lineage, verify_root_reconciliation_target,
+    verify_system_reconciliation_target,
 };
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
 use crate::sync::mutations::projection_verify::{
@@ -195,13 +196,14 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
         &"b".repeat(64),
     );
     let root_proj = json!({ "path": [root_b.clone()], "containerKeks": [] });
+    let root_lineage = parse_container_projection_lineage(&root_proj);
     let verified_root =
-        verify_root_reconciliation_target(&root_proj, "root-1", org_id, alice).unwrap();
+        verify_root_reconciliation_target(&root_lineage, "root-1", org_id, alice).unwrap();
     assert_eq!(verified_root.create_signer_user_id, alice);
 
     // Foreign creator MUST be refused for both root and system targets.
     let err_foreign_root =
-        verify_root_reconciliation_target(&root_proj, "root-1", org_id, bob).unwrap_err();
+        verify_root_reconciliation_target(&root_lineage, "root-1", org_id, bob).unwrap_err();
     assert!(
         err_foreign_root
             .to_string()
@@ -215,14 +217,15 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
         (json!([nested]), "identity or topology mismatch"),
     ] {
         let projection = json!({ "path": path, "containerKeks": [] });
-        let err =
-            verify_root_reconciliation_target(&projection, "nested", org_id, alice).unwrap_err();
+        let lineage = parse_container_projection_lineage(&projection);
+        let err = verify_root_reconciliation_target(&lineage, "nested", org_id, alice).unwrap_err();
         assert!(err.to_string().contains(reason), "{err}");
     }
 
     let sys_proj = json!({ "path": [root_b.clone(), sys_b], "containerKeks": [] });
+    let sys_lineage = parse_container_projection_lineage(&sys_proj);
     let verified_sys = verify_system_reconciliation_target(
-        &sys_proj,
+        &sys_lineage,
         "sys-contacts",
         "root-1",
         org_id,
@@ -235,7 +238,7 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
     // Wrong systemSlot, wrong path length, or foreign leaf creator MUST be refused.
     assert!(
         verify_system_reconciliation_target(
-            &sys_proj,
+            &sys_lineage,
             "sys-contacts",
             "root-1",
             org_id,
@@ -246,7 +249,7 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
     );
     assert!(
         verify_system_reconciliation_target(
-            &root_proj,
+            &root_lineage,
             "sys-contacts",
             "root-1",
             org_id,
@@ -262,8 +265,9 @@ fn local_root_reconcile_enforces_creator_and_topology_gates() {
         ],
         "containerKeks": [],
     });
+    let foreign_lineage = parse_container_projection_lineage(&foreign_sys);
     let err_foreign_sys = verify_system_reconciliation_target(
-        &foreign_sys,
+        &foreign_lineage,
         "sys-contacts",
         "root-1",
         org_id,

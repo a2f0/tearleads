@@ -43,6 +43,37 @@ pub(in crate::sync) struct MemberEnvelopeEntry<'a> {
     pub(in crate::sync) wrapped_key_b64: &'a str,
 }
 
+/// Zero-allocation iterator over parsed [`MemberEnvelopeEntry`] items from a slice.
+pub(in crate::sync) struct MemberEnvelopeIter<'a>(std::slice::Iter<'a, Value>);
+
+impl<'a> Iterator for MemberEnvelopeIter<'a> {
+    type Item = MemberEnvelopeEntry<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for env in self.0.by_ref() {
+            if let (
+                Some(user_id),
+                Some(member_key_fingerprint),
+                Some(kem_ciphertext_b64),
+                Some(wrapped_key_b64),
+            ) = (
+                env.get("userId").and_then(Value::as_str),
+                env.get("memberKeyFingerprint").and_then(Value::as_str),
+                env.get("kemCipherText").and_then(Value::as_str),
+                env.get("wrappedKey").and_then(Value::as_str),
+            ) {
+                return Some(MemberEnvelopeEntry {
+                    user_id,
+                    member_key_fingerprint,
+                    kem_ciphertext_b64,
+                    wrapped_key_b64,
+                });
+            }
+        }
+        None
+    }
+}
+
 fn req_state_version(state: &Value) -> Result<u64, SyncError> {
     state
         .get("version")
@@ -58,36 +89,38 @@ fn req_state_str<'a>(state: &'a Value, field: &str) -> Result<&'a str, SyncError
         .ok_or_else(|| SyncError::Protocol(format!("policy state missing {field}")))
 }
 
+fn parse_policy_state_entry(state: &Value) -> Result<(u64, SignerTripletRef<'_>), SyncError> {
+    Ok((
+        req_state_version(state)?,
+        SignerTripletRef {
+            user_id: req_state_str(state, "signerUserId")?,
+            device_id: req_state_str(state, "signerDeviceId")?,
+            key_fingerprint: req_state_str(state, "signerUserKeyFingerprint")?,
+        },
+    ))
+}
+
 /// Parses and orders (`version` ascending) every state's signer triplet from a
 /// wire principal policy bundle (`previousStates` + `currentState`).
 pub(in crate::sync) fn parse_ordered_policy_signers(
     bundle: PolicyBundleWire<'_>,
-) -> Result<Vec<SignerTripletRef<'_>>, SyncError> {
+) -> Result<Vec<(u64, SignerTripletRef<'_>)>, SyncError> {
     let raw = bundle.as_value();
-    let mut ordered_states: Vec<(u64, &Value)> = Vec::new();
+    let mut ordered_states: Vec<(u64, SignerTripletRef<'_>)> = Vec::new();
     if let Some(prev_arr) = raw.get("previousStates").and_then(Value::as_array) {
         for entry in prev_arr {
             let state = entry
                 .get("state")
                 .ok_or_else(|| SyncError::protocol("policy previousStates entry missing state"))?;
-            ordered_states.push((req_state_version(state)?, state));
+            ordered_states.push(parse_policy_state_entry(state)?);
         }
     }
     let cur_state = raw
         .get("currentState")
         .ok_or_else(|| SyncError::protocol("policy bundle missing currentState"))?;
-    ordered_states.push((req_state_version(cur_state)?, cur_state));
+    ordered_states.push(parse_policy_state_entry(cur_state)?);
     tearleads_core::canonical::sort_stable_by_key(&mut ordered_states, |(ver, _)| *ver);
-
-    let mut signers = Vec::with_capacity(ordered_states.len());
-    for (_ver, state) in ordered_states {
-        signers.push(SignerTripletRef {
-            user_id: req_state_str(state, "signerUserId")?,
-            device_id: req_state_str(state, "signerDeviceId")?,
-            key_fingerprint: req_state_str(state, "signerUserKeyFingerprint")?,
-        });
-    }
-    Ok(signers)
+    Ok(ordered_states)
 }
 
 /// Extracts `userId` strings from a policy state's projection array.
@@ -158,43 +191,26 @@ pub(in crate::sync) fn parse_verified_group_policy_ref(
     })
 }
 
-fn parse_member_envelope_slice(envelopes: &[Value]) -> Vec<MemberEnvelopeEntry<'_>> {
-    envelopes
-        .iter()
-        .filter_map(|env| {
-            Some(MemberEnvelopeEntry {
-                user_id: env.get("userId").and_then(Value::as_str)?,
-                member_key_fingerprint: env.get("memberKeyFingerprint").and_then(Value::as_str)?,
-                kem_ciphertext_b64: env.get("kemCipherText").and_then(Value::as_str)?,
-                wrapped_key_b64: env.get("wrappedKey").and_then(Value::as_str)?,
-            })
-        })
-        .collect()
-}
-
-/// Parses `currentMemberEnvelopes` entries from a verified group policy bundle.
+/// Iterates `currentMemberEnvelopes` entries from a verified group policy bundle.
 #[must_use]
 pub(in crate::sync) fn parse_current_member_envelopes(
     bundle: VerifiedPolicyBundleRef<'_>,
-) -> Vec<MemberEnvelopeEntry<'_>> {
-    let Some(envs) = bundle
+) -> Option<MemberEnvelopeIter<'_>> {
+    let envs = bundle
         .as_value()
         .get("currentMemberEnvelopes")
         .and_then(|v| {
             v.get("envelopes")
                 .and_then(Value::as_array)
                 .or_else(|| v.as_array())
-        })
-    else {
-        return Vec::new();
-    };
-    parse_member_envelope_slice(envs)
+        })?;
+    Some(MemberEnvelopeIter(envs.iter()))
 }
 
-/// Parses typed member envelope entries from a wire [`MemberEnvelopesWire`] slice.
+/// Iterates typed member envelope entries from a wire [`MemberEnvelopesWire`] slice.
 #[must_use]
 pub(in crate::sync) fn parse_member_envelope_entries(
     envelopes: MemberEnvelopesWire<'_>,
-) -> Vec<MemberEnvelopeEntry<'_>> {
-    parse_member_envelope_slice(envelopes.0)
+) -> MemberEnvelopeIter<'_> {
+    MemberEnvelopeIter(envelopes.0.iter())
 }

@@ -25,7 +25,9 @@ use crate::editing::CONTAINER_METADATA_APP_KIND;
 use crate::editing::local_projection_queries::write_shown_metadata;
 
 use crate::sync::SyncError;
-use crate::sync::crawl::containers::container_roles::{is_signed_name_of, require_signed_name};
+use crate::sync::crawl::containers::container_roles::{
+    is_signed_name_of, parse_signed_name_status, require_signed_name,
+};
 use crate::sync::documents::document_attribution::build_verified_incoming_updates_from_credited;
 use crate::sync::documents::document_write::random_uuid_v4;
 use crate::sync::documents::tail_settlement::{
@@ -204,19 +206,23 @@ impl DocumentSyncStepMachine {
         &self,
         newer: VerifiedDocumentHeadRef<'_>,
     ) -> Result<(), SyncError> {
-        require_signed_name(
-            &self.app_kind,
-            &self.local_id,
-            &self.document_id,
-            newer.as_projection(),
-        )
+        if self.app_kind != CONTAINER_METADATA_APP_KIND {
+            return Ok(());
+        }
+        let status =
+            parse_signed_name_status(newer.as_projection(), &self.local_id, &self.document_id);
+        require_signed_name(status)
     }
 
     /// Whether the document that is held is the one that the folder's signed head names.
     fn holds_signed_name(&self) -> bool {
-        self.doc_projection
-            .as_ref()
-            .is_some_and(|held| is_signed_name_of(held, &self.local_id, &self.document_id))
+        self.doc_projection.as_ref().is_some_and(|held| {
+            is_signed_name_of(parse_signed_name_status(
+                held,
+                &self.local_id,
+                &self.document_id,
+            ))
+        })
     }
 
     /// Builds verified attribution updates from a completed scratch read.

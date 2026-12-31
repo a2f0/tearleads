@@ -185,7 +185,10 @@ fn keys_parse_validates_kek_levels_checkpoints_and_keyring() {
     assert_eq!(levels.leaf_container_id, "ctr-l");
     assert_eq!(levels.leaf_epoch_id, "ep-l2");
     assert_eq!(levels.leaf_epoch, 2);
-    assert_eq!(levels.ancestor_refs, vec![("ctr-r", "ep-r1")]);
+    assert_eq!(
+        levels.ancestor_refs().collect::<Vec<_>>(),
+        vec![("ctr-r", "ep-r1")]
+    );
 
     let mut bad_ep = ctr.clone();
     bad_ep["containerKeks"][1]["containerKeyEpoch"] = json!(u64::from(u32::MAX) + 1);
@@ -283,13 +286,15 @@ fn trust_parse_extracts_org_ids_signers_groups_and_policies() {
     });
     let ordered = parse_ordered_policy_signers(PolicyBundleWire::from_wire(&policy))
         .expect("ordered policy signers");
-    assert_eq!(ordered[0].user_id, "u1");
-    assert_eq!(ordered[1].user_id, "u2");
+    assert_eq!(ordered[0].1.user_id, "u1");
+    assert_eq!(ordered[1].1.user_id, "u2");
 
     let verified_policy = VerifiedPolicyBundleRef::from_verified_json(&policy);
     let grp_ref = parse_verified_group_policy_ref(verified_policy, "grp-1").expect("group ref");
     assert_eq!(grp_ref.member_user_ids, vec!["u1"]);
-    let envs = parse_current_member_envelopes(verified_policy);
+    let envs: Vec<_> = parse_current_member_envelopes(verified_policy)
+        .expect("envelopes")
+        .collect();
     assert_eq!(envs.len(), 1);
     assert_eq!(envs[0].member_key_fingerprint, "mkf");
 

@@ -24,11 +24,9 @@ pub(crate) fn collect_missing_projection_signer_users(
     projection: ServedProjectionRef<'_>,
     signers: &crate::sync::WriterKeyMap,
 ) -> Vec<String> {
-    let mut missing = StringSet::new();
-    for_each_projection_signer(projection, &mut |triplet| {
-        record_missing_signer_triplet_filtered(triplet, signers, false, &mut missing);
-    });
-    missing.into_iter().collect()
+    collect_missing_projection_signer_users_set(projection, signers, false)
+        .into_iter()
+        .collect()
 }
 
 /// Subset of [`collect_missing_projection_signer_users`] whose missing signers
@@ -38,9 +36,18 @@ pub(in crate::sync) fn collect_missing_projection_device_chain_users(
     projection: ServedProjectionRef<'_>,
     signers: &crate::sync::WriterKeyMap,
 ) -> StringSet {
+    collect_missing_projection_signer_users_set(projection, signers, true)
+}
+
+#[inline(never)]
+fn collect_missing_projection_signer_users_set(
+    projection: ServedProjectionRef<'_>,
+    signers: &crate::sync::WriterKeyMap,
+    device_only: bool,
+) -> StringSet {
     let mut missing = StringSet::new();
     for_each_projection_signer(projection, &mut |triplet| {
-        record_missing_signer_triplet_filtered(triplet, signers, true, &mut missing);
+        record_missing_signer_triplet_filtered(triplet, signers, device_only, &mut missing);
     });
     missing
 }
@@ -55,7 +62,7 @@ pub(in crate::sync) fn collect_missing_policy_bundle_signer_users(
     histories: &StringMap<TrustedUserChainHistory>,
 ) -> Vec<String> {
     let mut missing = StringSet::new();
-    for_each_policy_bundle_signer(bundle, &mut |triplet| {
+    for_each_policy_bundle_signer(bundle, |triplet| {
         let (uid, did, fp) = (triplet.user_id, triplet.device_id, triplet.key_fingerprint);
         if validate_path_segment(uid, "userId").is_err() {
             return;
@@ -95,7 +102,7 @@ pub(in crate::sync) fn collect_missing_update_signer_users(
     signers: &crate::sync::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = StringSet::new();
-    for_each_update_and_bundle_signer(updates, bundles, &mut |triplet| {
+    for_each_update_and_bundle_signer(updates, bundles, |triplet| {
         record_missing_signer_triplet_filtered(triplet, signers, false, &mut missing);
     });
     missing.into_iter().collect()
@@ -108,7 +115,7 @@ pub(in crate::sync) fn collect_missing_attachment_signer_users(
     signers: &crate::sync::WriterKeyMap,
 ) -> Vec<String> {
     let mut missing = StringSet::new();
-    for_each_attachment_binding_signer(binding, &mut |triplet| {
+    for_each_attachment_binding_signer(binding, |triplet| {
         record_missing_signer_triplet_filtered(triplet, signers, false, &mut missing);
     });
     missing.into_iter().collect()
