@@ -41,9 +41,7 @@ use crate::sync::mutations::author::{
 };
 use crate::sync::proj::projections_citations::HeldProjectionCitations;
 use crate::sync::runner::executor::{CreatedDocumentResult, DefaultSyncLaneExecutor};
-use crate::sync::runner::parse::doc_parse::{
-    CreatePlanAssemblyInput, assemble_create_plan_request,
-};
+use crate::sync::runner::parse::doc_wire::{CreatePlanAssemblyInput, assemble_create_plan_request};
 use crate::sync::transport::http::SyncHttpClient;
 
 pub(in crate::sync) struct SignedDocumentCreatePlan {

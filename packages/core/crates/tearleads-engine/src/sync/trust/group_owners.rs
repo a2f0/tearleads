@@ -103,7 +103,7 @@ fn check_owners<S: StoragePort + ?Sized>(
     may_be_unknown: impl Fn(&str) -> bool,
 ) -> Result<(), SyncError> {
     let mut targets = Vec::new();
-    collect_projection_group_refs(projection.as_value(), &mut targets);
+    collect_projection_group_refs(projection, &mut targets);
     let nobody = GroupClaims::default();
     let mut checked: StringMap<StringSet> = StringMap::new();
     for target in &targets {

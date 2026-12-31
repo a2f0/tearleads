@@ -41,13 +41,18 @@ pub(in crate::sync) fn read_missing_signers<P: StepPorts>(
     warmed_users: &StringSet,
 ) -> Result<PeerChainWarmupStep, SyncError> {
     let mut scoped_missing = Vec::new();
-    for one in std::iter::once(projection.as_value()).chain(extras.iter().map(|(_, extra)| extra)) {
-        let org = projection_org_id(one);
+    for served in std::iter::once(projection).chain(
+        extras
+            .iter()
+            .map(|(_, extra)| ServedProjectionRef::from_wire(extra)),
+    ) {
+        let org = projection_org_id(served);
         let mut missing =
-            collect_missing_projection_signer_users(one, &deps.exec.signers_for_org(org));
+            collect_missing_projection_signer_users(served, &deps.exec.signers_for_org(org));
         if !missing.is_empty() {
             warm_pinned_root_signers_from_storage(deps, org, &missing)?;
-            missing = collect_missing_projection_signer_users(one, &deps.exec.signers_for_org(org));
+            missing =
+                collect_missing_projection_signer_users(served, &deps.exec.signers_for_org(org));
         }
         let org_owned = org.map(str::to_owned);
         scoped_missing.extend(missing.into_iter().map(|uid| (org_owned.clone(), uid)));
@@ -140,21 +145,33 @@ pub(in crate::sync) fn cache_accepted_projections<P: StepPorts>(
     match target {
         ProjectionTarget::DeletedContainer(_) => {}
         ProjectionTarget::Container(_) | ProjectionTarget::ContainerBatch { .. } => {
-            cache_verified_container_projection(held, projection);
+            cache_verified_container_projection(
+                held,
+                crate::sync::executor::VerifiedContainerProjectionRef::from_verified(projection),
+            );
         }
         ProjectionTarget::Document(_)
         | ProjectionTarget::DocumentBatch { .. }
         | ProjectionTarget::ContainerMetadata { .. } => {
-            cache_verified_document_projection(held, projection);
+            cache_verified_document_projection(
+                held,
+                crate::sync::executor::VerifiedDocumentHeadRef::from_verified(projection),
+            );
         }
     }
     for (id, mut extra) in extras {
         note_known_holds(&mut extra, known);
         if is_served_document(target, true, ServedProjectionRef::from_wire(&extra)) {
-            cache_verified_document_projection(held, &extra);
+            cache_verified_document_projection(
+                held,
+                crate::sync::executor::VerifiedDocumentHeadRef::from_verified(&extra),
+            );
             exec.insert_prefetched_doc_projection(id, extra);
         } else {
-            cache_verified_container_projection(held, &extra);
+            cache_verified_container_projection(
+                held,
+                crate::sync::executor::VerifiedContainerProjectionRef::from_verified(&extra),
+            );
             exec.prime_verified_container_projection(id, extra);
         }
     }

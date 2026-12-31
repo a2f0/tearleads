@@ -11,9 +11,12 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::held_placements as held;
 use crate::sync::proj::projections_citations::{
     DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
-    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations, to_served_access_manifest_bundle,
+    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,
 };
 use crate::sync::runner::executor::DefaultSyncLaneExecutor;
+pub(crate) use crate::sync::runner::parse::keys_parse::{
+    cache_verified_container_projection, cache_verified_document_projection,
+};
 use crate::sync::steps::policy::step_projection::FetchVerifiedProjectionStep;
 use crate::sync::steps::policy::step_projection_checkpoints::{
     container_projection_is_current, document_projection_is_current,
@@ -30,6 +33,33 @@ impl RngPort for NoopRng {
             "RNG not used during verified projection fetch".to_owned(),
         ))
     }
+}
+
+/// Normalizes `P::Rng` to [`NoopRng`] while keeping `P::Storage` and `P::Crypto`
+/// unchanged so read-only sub-machines share one monomorphization across callers.
+pub(in crate::sync) fn with_noop_rng_deps<P: crate::sync::steps::step_http::StepPorts, R>(
+    deps: &mut crate::sync::steps::step_http::StepRuntimeDeps<'_, P>,
+    f: impl FnOnce(
+        &mut crate::sync::steps::step_http::StepRuntimeDeps<
+            '_,
+            crate::sync::steps::step_http::ConcreteStepPorts<P::Storage, P::Crypto, NoopRng>,
+        >,
+    ) -> R,
+) -> R {
+    let mut rng = NoopRng;
+    let mut normalized = crate::sync::steps::step_http::StepRuntimeDeps::<
+        crate::sync::steps::step_http::ConcreteStepPorts<P::Storage, P::Crypto, NoopRng>,
+    > {
+        exec: deps.exec,
+        storage: deps.storage,
+        blob_store: None,
+        crypto: deps.crypto,
+        rng: &mut rng,
+        held_citations: deps.held_citations,
+        editing_sessions: None,
+        env: deps.env,
+    };
+    f(&mut normalized)
 }
 
 /// Fetches, warms any unknown peer chains and referenced `group` principal
@@ -88,18 +118,20 @@ pub(in crate::sync) fn fetch_and_verify_available_container_projection<
     }
 }
 
-/// Runs `step` to completion and sets `answer_status` to the HTTP status of the
-/// last answer when provided.
-#[allow(clippy::too_many_arguments)]
+struct ProjectionStepRun<'a> {
+    step: &'a mut FetchVerifiedProjectionStep,
+    warmed_users: &'a mut StringSet,
+    now_iso: &'a str,
+    answer_status: Option<&'a mut u16>,
+}
+
+/// Runs `run.step` to completion and records the HTTP status of the last answer when provided.
 fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     exec: &mut DefaultSyncLaneExecutor,
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     held: &mut HeldProjectionCitations,
-    step: &mut FetchVerifiedProjectionStep,
-    warmed_users: &mut StringSet,
-    now_iso: &str,
-    mut answer_status: Option<&mut u16>,
+    mut run: ProjectionStepRun<'_>,
 ) -> Result<Value, SyncError> {
     let mut rng = NoopRng;
     run_step_machine_blocking(
@@ -109,12 +141,12 @@ fn run_projection_step<S: StoragePort + ?Sized, H: HttpPort + ?Sized, K: ClockPo
         &PureRustBulkCrypto,
         &mut rng,
         held,
-        now_iso,
+        run.now_iso,
         |deps, incoming| {
-            if let (Some(slot), Some(Ok(answer))) = (answer_status.as_deref_mut(), &incoming) {
+            if let (Some(slot), Some(Ok(answer))) = (run.answer_status.as_deref_mut(), &incoming) {
                 *slot = answer.status;
             }
-            step.step(deps, incoming, warmed_users)
+            run.step.step(deps, incoming, run.warmed_users)
         },
     )
 }
@@ -140,10 +172,12 @@ fn read_container_projection<
         storage,
         client,
         held,
-        &mut step,
-        &mut warmed_users,
-        now_iso,
-        Some(answer_status),
+        ProjectionStepRun {
+            step: &mut step,
+            warmed_users: &mut warmed_users,
+            now_iso,
+            answer_status: Some(answer_status),
+        },
     )
 }
 
@@ -184,10 +218,12 @@ pub(in crate::sync) fn fetch_and_verify_container_projections_batch<
             storage,
             client,
             held,
-            &mut step,
-            &mut warmed_users,
-            now_iso,
-            None,
+            ProjectionStepRun {
+                step: &mut step,
+                warmed_users: &mut warmed_users,
+                now_iso,
+                answer_status: None,
+            },
         )?;
         exec.prime_verified_container_projection(primary_id.clone(), primary);
         for eid in extra_ids {
@@ -205,7 +241,6 @@ pub(in crate::sync) fn fetch_and_verify_container_projections_batch<
 /// Fetches, warms any unknown peer chains and referenced `group` principal
 /// policies, and cryptographically verifies two `ContainerWriterProjection`s
 /// in one batched `POST /containers/writer-projections/query` round trip.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::sync) fn fetch_and_verify_container_projections_pair<
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
@@ -233,10 +268,12 @@ pub(in crate::sync) fn fetch_and_verify_container_projections_pair<
         storage,
         client,
         held,
-        &mut step,
-        &mut warmed_users,
-        now_iso,
-        None,
+        ProjectionStepRun {
+            step: &mut step,
+            warmed_users: &mut warmed_users,
+            now_iso,
+            answer_status: None,
+        },
     )?;
     let cached = if step.verified_extra_ids.contains(secondary_id) {
         exec.cached_container_projection(storage, secondary_id)?
@@ -280,10 +317,12 @@ pub(in crate::sync) fn fetch_and_verify_document_projection<
         storage,
         client,
         held,
-        &mut step,
-        &mut warmed_users,
-        now_iso,
-        None,
+        ProjectionStepRun {
+            step: &mut step,
+            warmed_users: &mut warmed_users,
+            now_iso,
+            answer_status: None,
+        },
     )
 }
 
@@ -343,27 +382,6 @@ pub(in crate::sync) fn extract_document_projection_item(
     )))
 }
 
-fn cache_policy_evidence_directories(held: &mut HeldProjectionCitations, projection: &Value) {
-    let Some(payloads) = projection
-        .get("policyEvidence")
-        .and_then(|pe| pe.get("organizationPayloads"))
-        .and_then(Value::as_array)
-    else {
-        return;
-    };
-    for entry in payloads {
-        if let (Some(sh), Some(payload)) = (
-            entry
-                .get("reference")
-                .and_then(|r| r.get("stateHash"))
-                .and_then(Value::as_str),
-            entry.get("payload").filter(|v| !v.is_null()),
-        ) {
-            held.insert_directory_payload(sh.to_owned(), payload.clone());
-        }
-    }
-}
-
 impl DefaultSyncLaneExecutor {
     /// The cached projection of a container, unless this device has verified a
     /// newer state since: its keys may belong to someone who has left.
@@ -416,84 +434,5 @@ impl DefaultSyncLaneExecutor {
         let is_usable = !held::is_hidden_since(storage, document_id, head)?
             && held::is_held_head_current(storage, &self.default_app_kind, document_id, head)?;
         Ok(is_usable.then_some(prefetched))
-    }
-}
-
-/// Caches verified manifest bundles and KEK levels from a verified
-/// `ContainerWriterProjection` into `held`.
-pub(crate) fn cache_verified_container_projection(
-    held: &mut HeldProjectionCitations,
-    projection: &Value,
-) {
-    cache_policy_evidence_directories(held, projection);
-    if let Some(path) = projection.get("path").and_then(Value::as_array) {
-        for bundle in path {
-            if let Ok(served) = to_served_access_manifest_bundle(bundle) {
-                held.insert_served_bundle(served);
-            }
-        }
-    }
-    if let Some(keks) = projection.get("containerKeks").and_then(Value::as_array) {
-        for level in keks {
-            if let Some(hist) = level
-                .get("containerManifestHistory")
-                .and_then(Value::as_array)
-            {
-                for bundle in hist {
-                    if let Ok(served) = to_served_access_manifest_bundle(bundle) {
-                        held.insert_served_bundle(served);
-                    }
-                }
-            }
-            let _ = held.insert_kek_level(level.clone());
-        }
-    }
-}
-
-/// Caches verified manifest bundles and KEK levels from a verified
-/// `DocumentWriterProjection` into `held`.
-pub(crate) fn cache_verified_document_projection(
-    held: &mut HeldProjectionCitations,
-    doc_projection: &Value,
-) {
-    cache_policy_evidence_directories(held, doc_projection);
-    if let Some(m) = doc_projection.get("documentManifest")
-        && let Ok(served) = to_served_access_manifest_bundle(m)
-    {
-        held.insert_served_bundle(served);
-    }
-    for field in [
-        "documentManifestHistory",
-        "documentContainerManifestHistory",
-    ] {
-        if let Some(arr) = doc_projection.get(field).and_then(Value::as_array) {
-            for bundle in arr {
-                if let Ok(served) = to_served_access_manifest_bundle(bundle) {
-                    held.insert_served_bundle(served);
-                }
-            }
-        }
-    }
-    if let Some(paths) = doc_projection
-        .get("authorizingContainerPaths")
-        .and_then(Value::as_array)
-    {
-        for p in paths {
-            cache_verified_container_projection(held, p);
-        }
-    }
-    if let Some(public_paths) = doc_projection
-        .get("linkedContainerPublicPaths")
-        .and_then(Value::as_array)
-    {
-        for p in public_paths {
-            if let Some(arr) = p.get("path").and_then(Value::as_array) {
-                for bundle in arr {
-                    if let Ok(served) = to_served_access_manifest_bundle(bundle) {
-                        held.insert_served_bundle(served);
-                    }
-                }
-            }
-        }
     }
 }

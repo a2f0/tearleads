@@ -370,7 +370,10 @@ impl AttachmentSyncStepMachine {
             )));
             return Ok(true);
         }
-        let access = build_attachment_access_material(&doc_projection, &self.document_id)?;
+        let access = build_attachment_access_material(
+            crate::sync::executor::VerifiedDocumentHeadRef::from_verified(&doc_projection),
+            &self.document_id,
+        )?;
         let tasks = std::mem::take(&mut self.pending_repairs);
         self.phase =
             AttachPhase::UploadPending(Box::new(UploadPendingAttachmentsStep::for_repair(

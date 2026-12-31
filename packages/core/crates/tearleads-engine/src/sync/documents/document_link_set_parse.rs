@@ -299,7 +299,10 @@ impl FolderWriteGrant<'_> {
     /// Resolves this group's cited principal reference from its containing bundle.
     pub(in crate::sync) fn cited_group(self) -> Option<ReferencedGroupTarget> {
         let mut cited = Vec::new();
-        collect_bundle_group_refs(self.bundle, &mut cited);
+        collect_bundle_group_refs(
+            crate::sync::runner::parse::ServedManifestBundleRef::from_wire(self.bundle),
+            &mut cited,
+        );
         cited
             .into_iter()
             .find(|group| group.head.principal_id == self.group_id)
