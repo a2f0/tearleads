@@ -148,18 +148,26 @@ pub fn begin_key_look<S: StoragePort + ?Sized>(
     )
 }
 
+/// Scope identifying the local trust domain, organization, and acting user for a key look.
+#[derive(Debug, Clone, Copy)]
+pub struct KeyLookScope<'a> {
+    /// Trust domain / API origin.
+    pub api_origin: &'a str,
+    /// Target organization identifier.
+    pub organization_id: &'a str,
+    /// Acting administrator user identifier.
+    pub user_id: &'a str,
+}
+
 /// Records the look if it has finished. One that goes on in the next run, or that
 /// failed, does not count.
 ///
 /// # Errors
 /// Returns [`SyncError`] if local state cannot be written.
-#[allow(clippy::too_many_arguments)]
 pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     storage: &mut S,
     executor: &DefaultSyncLaneExecutor,
-    api_origin: &str,
-    organization_id: &str,
-    user_id: &str,
+    scope: &KeyLookScope<'_>,
     facts: KeyLookFacts,
     state: &KeyLookState,
     now_ms: i64,
@@ -179,16 +187,16 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     };
     let mut reasons = facts.reasons;
     if !refusals.is_empty() {
-        let members = load_org_directory_users(storage, organization_id)?;
+        let members = load_org_directory_users(storage, scope.organization_id)?;
         reasons.extend(known_newer_keys(
             storage,
             executor,
-            api_origin,
-            organization_id,
-            user_id,
+            scope.api_origin,
+            scope.organization_id,
+            scope.user_id,
             &members,
         )?);
-        add_verified_members(storage, api_origin, &members, &mut reasons)?;
+        add_verified_members(storage, scope.api_origin, &members, &mut reasons)?;
     }
     let mut reasons_json = Vec::with_capacity(reasons.len());
     for reason in &reasons {
@@ -196,8 +204,8 @@ pub fn record_finished_key_look<S: StoragePort + ?Sized>(
     }
     save_organization_key_look(
         storage,
-        organization_id,
-        user_id,
+        scope.organization_id,
+        scope.user_id,
         &OrganizationKeyLook {
             looked_at_ms: now_ms,
             feed_cursor: facts.feed_cursor,

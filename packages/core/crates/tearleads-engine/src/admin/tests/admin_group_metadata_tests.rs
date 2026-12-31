@@ -17,6 +17,7 @@ use crate::admin::group_metadata::{
     GroupMetadataKey, GroupNameFailure, current_group_metadata_key, decrypt_group_metadata,
     encrypt_group_metadata, open_group_name,
 };
+use crate::admin::metadata_container::VerifiedMetadataContainer;
 use crate::admin::policy_history::VerifiedPrincipalHistorySummary;
 use crate::admin::policy_history_directory::GroupRole;
 use crate::admin::policy_mutations::compute_authored_policy_head;
@@ -339,20 +340,22 @@ fn a_builtin_group_is_named_by_its_verified_role() {
 
 #[test]
 fn new_names_use_the_current_key_of_the_last_container() {
-    let projection = json!({ "containerKeks": [
+    let projection = VerifiedMetadataContainer::from_test_value(json!({ "containerKeks": [
         { "containerId": "root", "containerKeyEpochId": "epoch-1" },
         { "containerId": CONTAINER, "containerKeyEpochId": EPOCH },
-    ] });
+    ] }));
     let held = keks(&[("epoch-1", [1; 32]), (EPOCH, KEY)]);
     let current = current_group_metadata_key(ORG, &projection, &held).unwrap();
     assert_eq!(current.container_id, CONTAINER);
     assert_eq!(current.container_key_epoch_id, EPOCH);
     assert_eq!(current.key_material, &KEY);
 
+    let empty = VerifiedMetadataContainer::from_test_value(json!({ "containerKeks": [] }));
+    let blank = VerifiedMetadataContainer::from_test_value(json!({}));
     for (projection, held) in [
         (&projection, &keks(&[("epoch-1", [1; 32])])),
-        (&json!({ "containerKeks": [] }), &held),
-        (&json!({}), &held),
+        (&empty, &held),
+        (&blank, &held),
     ] {
         assert!(
             current_group_metadata_key(ORG, projection, held)

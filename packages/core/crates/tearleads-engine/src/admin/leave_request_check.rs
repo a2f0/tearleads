@@ -19,13 +19,11 @@ use tearleads_core::keying::device::progress::HeldSigningKey;
 
 use super::http::AdminHttpClient;
 use super::org_leave::{OrganizationLeaveRequest, verify_organization_leave_request};
-use super::roster_vouching::{
-    assert_admission_signer_matches, assert_identity_commitment, find_projection_member,
-};
+use super::roster_vouching::{assert_admission_signer_matches, assert_identity_commitment};
 use super::roster_vouching_cache::{StagedAdmissionCache, decode_pin_root_keys};
 use super::roster_vouching_history::{
-    VerifiedMembersHistory, load_verified_members_history, membership_start, req_state_field,
-    resolve_verified_founder_root,
+    MembersHistoryTarget, RosterAdmissionEnv, VerifiedMembersHistory, VerifiedPolicyEntry,
+    load_verified_members_history, resolve_verified_founder_root,
 };
 use crate::sync::{SyncError, f64_to_u64};
 
@@ -87,35 +85,33 @@ where
         organization_id.to_owned(),
         now_iso.to_owned(),
     );
-    let members = load_verified_members_history(
+    let mut env = RosterAdmissionEnv {
         storage,
         client,
-        &mut cache,
-        organization_id,
-        None,
-        None,
-        &[],
+        cache: &mut cache,
+    };
+    let members = load_verified_members_history(
+        &mut env,
+        &MembersHistoryTarget {
+            organization_id,
+            explicit_members_group_id: None,
+            explicit_members_state_hash: None,
+            seed_signers: &[],
+        },
     )?;
-    let directory = load_org_read_model_state(storage, organization_id)?;
+    let directory = load_org_read_model_state(env.storage, organization_id)?;
     if directory.is_none_or(|state| state.member_group_state_hash != members.head.state_hash) {
         // The member list moved on, and the directory that goes with it is on its way.
         return Ok(report);
     }
-    let mut anchored = members_history_is_anchored(
-        storage,
-        client,
-        &mut cache,
-        &members,
-        members.verified_founder.as_ref(),
-    )?;
+    let mut anchored =
+        members_history_is_anchored(&mut env, &members, members.verified_founder.as_ref())?;
     if !anchored
         && members.verified_founder.is_none()
-        && let Some(founder) = get_organization_founder(storage, organization_id)?
+        && let Some(founder) = get_organization_founder(env.storage, organization_id)?
     {
-        let anchor =
-            resolve_verified_founder_root(storage, client, &mut cache, organization_id, &founder)?;
-        anchored =
-            members_history_is_anchored(storage, client, &mut cache, &members, Some(&anchor))?;
+        let anchor = resolve_verified_founder_root(&mut env, organization_id, &founder)?;
+        anchored = members_history_is_anchored(&mut env, &members, Some(&anchor))?;
     }
     if !anchored {
         // Refuse to settle requests against a policy chain that is not anchored
@@ -123,17 +119,10 @@ where
         return Ok(report);
     }
     for entry in &pending {
-        match judge(
-            storage,
-            client,
-            &mut cache,
-            &members,
-            organization_id,
-            entry,
-        ) {
+        match judge(&mut env, &members, organization_id, entry) {
             Ok(Some(judgement)) => {
                 save_leave_request_check(
-                    storage,
+                    env.storage,
                     &LeaveRequestCheck {
                         organization_id,
                         user_id: &entry.user_id,
@@ -171,9 +160,7 @@ where
 
 /// Judges one request, or returns `None` if the member's identity is unknown.
 fn judge<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     members: &VerifiedMembersHistory,
     organization_id: &str,
     entry: &UncheckedLeaveRequest,
@@ -189,17 +176,24 @@ where
     let Some(request) = parsed else {
         return Ok(Some(Judgement::refused()));
     };
-    let Some(member) = find_projection_member(&members.current_projection, &entry.user_id) else {
+    let Some(member) = members
+        .current_projection
+        .as_ref()
+        .find_member(&entry.user_id)
+    else {
         return Ok(Some(Judgement::refused()));
     };
     if !belongs_to_current_membership(&request, members, &entry.user_id) {
         return Ok(Some(Judgement::refused()));
     }
-    let Some(pin) = cache.load_pin(storage, client, &entry.user_id)? else {
+    let Some(pin) = env
+        .cache
+        .load_pin(env.storage, env.client, &entry.user_id)?
+    else {
         return Ok(None);
     };
     // The signed member list says whose identity this is, not the directory.
-    assert_identity_commitment(cache.api_origin(), member, &pin)?;
+    assert_identity_commitment(env.cache.api_origin(), member, &pin)?;
 
     let (signing_key, chain_version) = match parse_artifact_signer(&request.signer_device_id) {
         ArtifactSigner::Root => (Some(decode_pin_root_keys(&pin)?.0), None),
@@ -207,7 +201,10 @@ where
             device_id,
             state_hash,
         } => {
-            let Some(staged) = cache.load_chain(storage, client, &entry.user_id, &pin)? else {
+            let Some(staged) =
+                env.cache
+                    .load_chain(env.storage, env.client, &entry.user_id, &pin)?
+            else {
                 return Ok(None);
             };
             let version = i64::try_from(f64_to_u64(staged.chain.head_version)?)
@@ -261,20 +258,18 @@ fn belongs_to_current_membership(
     let cited = &request.members_head;
     for entry in members.entries.iter().rev() {
         let listed = entry
-            .get("projection")
-            .is_some_and(|projection| find_projection_member(projection, user_id).is_some());
-        let Some(state) = entry.get("state").filter(|_| listed) else {
+            .projection_opt()
+            .is_some_and(|projection| projection.find_member(user_id).is_some());
+        let Some(state) = entry.state_opt().filter(|_| listed) else {
             return false;
         };
-        let number = |field: &str| state.get(field).and_then(Value::as_u64);
-        let text = |field: &str| state.get(field).and_then(Value::as_str);
-        match number("version") {
+        match state.version_opt() {
             Some(version) if version > cited.version => {}
             Some(version) => {
                 return version == cited.version
-                    && number("keyEpoch") == Some(cited.key_epoch)
-                    && text("stateHash") == Some(cited.state_hash.as_str())
-                    && text("keyFingerprint") == Some(cited.key_fingerprint.as_str());
+                    && state.key_epoch_opt() == Some(cited.key_epoch)
+                    && state.state_hash_opt() == Some(cited.state_hash.as_str())
+                    && state.key_fingerprint_opt() == Some(cited.key_fingerprint.as_str());
             }
             None => return false,
         }
@@ -289,11 +284,8 @@ fn is_trust_anchor(pin: &TrustedUserIdentityPin, founder_root: Option<&(String, 
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn signer_is_anchored<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     members: &VerifiedMembersHistory,
     founder_root: Option<&(String, String)>,
     user_id: &str,
@@ -312,41 +304,35 @@ where
     if !visited.insert(user_id.to_owned()) || visited.len() > 64 {
         return Ok(false);
     }
-    let Some(start) = membership_start(&members.entries, user_id, at_version, false) else {
+    let Some(start) = members.membership_start(user_id, at_version, false) else {
         return Ok(false);
     };
-    let state = start
-        .get("state")
-        .ok_or_else(|| SyncError::protocol("verified Members entry missing state"))?;
-    let signer_user_id = req_state_field(state, "signerUserId")?;
+    let state = start.state()?;
+    let signer_user_id = state.signer_user_id()?;
     if signer_user_id == user_id {
         return Ok(false);
     }
-    let projection = start
-        .get("projection")
-        .ok_or_else(|| SyncError::protocol("verified Members entry missing projection"))?;
-    let Some(member) = find_projection_member(projection, user_id) else {
+    let projection = start.projection()?;
+    let Some(member) = projection.find_member(user_id) else {
         return Ok(false);
     };
-    assert_identity_commitment(cache.api_origin(), member, pin)?;
-    let Some(signer_pin) = cache.load_pin(storage, client, signer_user_id)? else {
+    assert_identity_commitment(env.cache.api_origin(), member, pin)?;
+    let Some(signer_pin) = env
+        .cache
+        .load_pin(env.storage, env.client, signer_user_id)?
+    else {
         return Ok(false);
     };
-    assert_admission_signer_matches(storage, client, cache, state, &signer_pin)?;
-    if let Some(signer_member) = find_projection_member(projection, signer_user_id) {
-        assert_identity_commitment(cache.api_origin(), signer_member, &signer_pin)?;
+    assert_admission_signer_matches(env, state, &signer_pin)?;
+    if let Some(signer_member) = projection.find_member(signer_user_id) {
+        assert_identity_commitment(env.cache.api_origin(), signer_member, &signer_pin)?;
     }
-    let start_version = state
-        .get("version")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| SyncError::protocol("verified Members entry missing version"))?;
+    let start_version = state.version()?;
     if start_version <= 1 {
         return Ok(is_trust_anchor(&signer_pin, founder_root));
     }
     signer_is_anchored(
-        storage,
-        client,
-        cache,
+        env,
         members,
         founder_root,
         signer_user_id,
@@ -359,9 +345,7 @@ where
 /// Verifies that the verified `Members` history head itself is signed by an
 /// identity anchored to a durable `Link`/`SelfPin` pin or pinned org founder.
 fn members_history_is_anchored<S, H, K>(
-    storage: &mut S,
-    client: &mut AdminHttpClient<'_, H, K>,
-    cache: &mut StagedAdmissionCache,
+    env: &mut RosterAdmissionEnv<'_, '_, S, H, K>,
     members: &VerifiedMembersHistory,
     founder_root: Option<&(String, String)>,
 ) -> Result<bool, SyncError>
@@ -370,22 +354,31 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    let Some(head_state) = members.entries.last().and_then(|e| e.get("state")) else {
+    let Some(head_state) = members
+        .entries
+        .last()
+        .and_then(VerifiedPolicyEntry::state_opt)
+    else {
         return Ok(false);
     };
-    let signer_user_id = req_state_field(head_state, "signerUserId")?;
-    let Some(signer_pin) = cache.load_pin(storage, client, signer_user_id)? else {
+    let signer_user_id = head_state.signer_user_id()?;
+    let Some(signer_pin) = env
+        .cache
+        .load_pin(env.storage, env.client, signer_user_id)?
+    else {
         return Ok(false);
     };
-    assert_admission_signer_matches(storage, client, cache, head_state, &signer_pin)?;
-    if let Some(member) = find_projection_member(&members.current_projection, signer_user_id) {
-        assert_identity_commitment(cache.api_origin(), member, &signer_pin)?;
+    assert_admission_signer_matches(env, head_state, &signer_pin)?;
+    if let Some(member) = members
+        .current_projection
+        .as_ref()
+        .find_member(signer_user_id)
+    {
+        assert_identity_commitment(env.cache.api_origin(), member, &signer_pin)?;
     }
     let mut visited = StringSet::new();
     signer_is_anchored(
-        storage,
-        client,
-        cache,
+        env,
         members,
         founder_root,
         signer_user_id,

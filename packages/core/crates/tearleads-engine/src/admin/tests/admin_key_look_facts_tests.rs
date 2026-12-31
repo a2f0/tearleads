@@ -26,7 +26,7 @@ use zeroize::Zeroizing;
 
 use super::admin_roster_vouching_fixtures::{DAVE, RosterUser};
 use crate::admin::key_look_schedule::{
-    KeyLookFacts, KeyLookStart, LOOK_AT_MEMBER_KEYS_EVERY_MS, begin_key_look,
+    KeyLookFacts, KeyLookScope, KeyLookStart, LOOK_AT_MEMBER_KEYS_EVERY_MS, begin_key_look,
     record_finished_key_look,
 };
 use crate::admin::shared_org_rotation::KeyLookState;
@@ -188,7 +188,19 @@ impl Install {
 
     pub(crate) fn record(&mut self, facts: KeyLookFacts, state: &KeyLookState, now_ms: i64) {
         let (db, session) = (&mut self.db, &self.session);
-        record_finished_key_look(db, session, ORIGIN, ORG, "alice", facts, state, now_ms).unwrap();
+        record_finished_key_look(
+            db,
+            session,
+            &KeyLookScope {
+                api_origin: ORIGIN,
+                organization_id: ORG,
+                user_id: "alice",
+            },
+            facts,
+            state,
+            now_ms,
+        )
+        .unwrap();
     }
 
     /// Looks, finds nothing to do, and records it.

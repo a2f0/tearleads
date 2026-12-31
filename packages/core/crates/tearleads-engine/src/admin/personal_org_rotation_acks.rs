@@ -6,6 +6,7 @@ use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
+pub(super) use super::granted_folders::VerifiedContainerProjection as VerifiedRotationProjection;
 use super::http::AdminHttpClient;
 use super::personal_org_rotation::{PersonalOrgRotationActor, PersonalOrgRotationEffects};
 use super::personal_org_rotation_trust::ResolvedRotationTrust;
@@ -18,9 +19,8 @@ use crate::sync::SyncError;
 use crate::sync::ids::{OrganizationId, PrincipalId, StateHash};
 use crate::sync::mutations::{
     ContainerMutationAck, ContainerMutationContext, ContainerMutationPlanHead,
-    ContainerRotationPlan, match_acknowledged_mutations_by_container_id, outdated_folder_above,
-    persist_acknowledged_container_mutations_atomically, rebase_container_writer_projection,
-    recite_pinned_descendants_best_effort,
+    match_acknowledged_mutations_by_container_id,
+    persist_acknowledged_container_mutations_atomically, recite_pinned_descendants_best_effort,
 };
 use crate::sync::projections::deletion::ProvenDeletions;
 use crate::sync::projections_wire::HeldProjectionCitations;
@@ -119,62 +119,6 @@ pub(super) struct SignedRotatedPolicies {
     pub(super) next_enc_pk: String,
     pub(super) group_policy_req: SignedPolicyRequest,
     pub(super) org_policy_req: SignedPolicyRequest,
-}
-
-/// Container writer projection that has passed [`ContainerMutationContext::accept`]
-/// or was freshly authored by local rekey planning / ancestor rebasing.
-#[derive(Debug, Clone)]
-#[repr(transparent)]
-pub(super) struct VerifiedRotationProjection(Value);
-
-impl VerifiedRotationProjection {
-    pub(super) fn accept<S: StoragePort + ?Sized>(
-        storage: &mut S,
-        ctx: &ContainerMutationContext<'_>,
-        raw: Value,
-    ) -> Result<Self, SyncError> {
-        ctx.accept(storage, &raw)?;
-        Ok(Self(raw))
-    }
-
-    pub(super) fn from_rotation_plan(plan: &ContainerRotationPlan) -> Self {
-        Self(plan.writer_projection.clone())
-    }
-
-    pub(super) fn rebased_on(&self, authored_paths: &[Self]) -> Self {
-        let mut deepest = 0_usize;
-        let mut winner: Option<Value> = None;
-        for path in authored_paths {
-            let depth = path.path_depth();
-            if winner.as_ref().is_none_or(|_| depth > deepest)
-                && let Some(next) = rebase_container_writer_projection(&self.0, path.as_value())
-            {
-                deepest = depth;
-                winner = Some(next);
-            }
-        }
-        winner.map_or_else(|| self.clone(), Self)
-    }
-
-    pub(super) fn outdated_above(&self) -> Option<Self> {
-        outdated_folder_above(&self.0).map(Self)
-    }
-
-    pub(super) const fn as_value(&self) -> &Value {
-        &self.0
-    }
-
-    pub(super) fn path_depth(&self) -> usize {
-        self.0
-            .get("path")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len)
-    }
-
-    #[cfg(test)]
-    pub(super) const fn from_test_value(value: Value) -> Self {
-        Self(value)
-    }
 }
 
 /// Locally signed principal policy request JSON constructed from a

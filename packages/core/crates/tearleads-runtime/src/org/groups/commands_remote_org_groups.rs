@@ -15,7 +15,7 @@ use tearleads_engine::admin::group_metadata::seal_group_name;
 use tearleads_engine::admin::group_name_in_use::is_group_name_in_use;
 use tearleads_engine::admin::http::AdminHttpClient;
 use tearleads_engine::admin::metadata_container::{
-    current_metadata_container, find_metadata_container,
+    MetadataContainerVerifyContext, current_metadata_container, find_metadata_container,
 };
 use tearleads_engine::admin::org_read_model::{
     apply_committed_read_model_delta, reconcile_organization_read_model,
@@ -175,23 +175,20 @@ fn seal_new_group_name<H: EngineHostCallbacks>(
     let mut signers = exec.signers_for_org(Some(organization_id)).into_owned();
     let client = client.as_sync_client_mut();
     let found = find_metadata_container(storage, client, held, &directory)?;
-    let (container, signed_access) = current_metadata_container(
-        storage,
-        client,
-        held,
-        &found,
-        &directory,
-        spec.author.loaded()?,
-        &mut signers,
+    let verify = MetadataContainerVerifyContext {
+        directory: &directory,
+        author: spec.author.loaded()?,
         now_iso,
-    )?;
+    };
+    let (container, signed_access) =
+        current_metadata_container(storage, client, held, &found, &verify, &mut signers)?;
     exec.record_signed_access_side_effects(signed_access);
     let crypto = &PureRustBulkCrypto;
     let keys = open_container_keys(
         storage,
         None,
         organization_id,
-        &container,
+        container.as_value(),
         caller_keys.clone(),
     )?;
     if is_group_name_in_use(storage, crypto, &directory, name, &keys)? {

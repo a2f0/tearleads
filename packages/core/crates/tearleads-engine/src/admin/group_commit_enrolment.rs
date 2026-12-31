@@ -5,8 +5,8 @@ use tearleads_client::repos::org_read_model::{OrgDirectoryUserStatus, load_org_d
 
 use super::group_commit::GroupCommitInput;
 use super::policy_mutations::PrincipalSigner;
+use super::policy_signer_identities::projection_member;
 use super::policy_snapshot::CachedPolicy;
-use super::roster_vouching::find_projection_member;
 use crate::sync::SyncError;
 
 /// Refuses to enrol a user, by ID and identity, in `members`, whose newest state does
@@ -34,7 +34,7 @@ pub(super) fn check_enrolment<S: StoragePort + ?Sized>(
         // The signed history knows of a member who came and went unnoticed.
         None => !members.summary.entries.iter().any(|state| {
             let projection = state.get("projection");
-            projection.is_some_and(|it| find_projection_member(it, user_id).is_some())
+            projection.is_some_and(|it| projection_member(it, user_id).is_some())
         }),
     };
     let checkpoints = &signer.checkpoints;

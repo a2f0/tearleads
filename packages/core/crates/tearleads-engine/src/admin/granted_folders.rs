@@ -13,7 +13,7 @@
 
 use std::borrow::Cow;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::containers::list_synced_containers_below;
 use tearleads_client::repos::local_sync_notices::record_folders_left_out;
@@ -21,17 +21,150 @@ use tearleads_client::repos::principal_policy::get_current_principal_policy_bund
 use tearleads_core::canonical::{StringMap, StringSet};
 use zeroize::Zeroizing;
 
-use crate::sync::SyncError;
+use crate::sync::executor::SignedAccessSideEffects;
 use crate::sync::http::SyncHttpClient;
 use crate::sync::mutations::ancestor_repair::{RepairPurpose, repair_held_projection};
 use crate::sync::mutations::stale_levels::{StaleLevels, report_older_group_keys};
 use crate::sync::mutations::{
-    ContainerMutationContext, GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error,
-    path_container_ids,
+    ContainerMutationAuthor, ContainerMutationContext, ContainerRotationPlan,
+    GroupPrincipalPolicyRef, ancestor_projection, is_forbidden_error, outdated_folder_above,
+    path_container_ids, rebase_container_writer_projection,
 };
 use crate::sync::projections::deletion::{FolderDeletions, missing_deletion_proof};
 use crate::sync::projections::{query_container_writer_projections, query_containers_or_deletions};
 use crate::sync::projections_wire::{DecodedContainerProjectionItem, HeldProjectionCitations};
+use crate::sync::step_projection_checkpoints::accept_container_projection;
+use crate::sync::{SyncError, WriterKeyMap};
+
+/// Container writer projection that has passed [`ContainerMutationContext::accept`] /
+/// [`accept_container_projection`] or was freshly authored by local rekey planning /
+/// ancestor rebasing.
+#[derive(Debug, Clone)]
+#[repr(transparent)]
+pub struct VerifiedContainerProjection(Value);
+
+impl VerifiedContainerProjection {
+    /// Verifies `raw` against `ctx` and wraps it as a [`VerifiedContainerProjection`].
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if projection verification fails.
+    pub fn accept<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        ctx: &ContainerMutationContext<'_>,
+        raw: Value,
+    ) -> Result<Self, SyncError> {
+        ctx.accept(storage, &raw)?;
+        Ok(Self(raw))
+    }
+
+    /// Verifies `raw` via [`accept_container_projection`] and returns the verified
+    /// projection alongside any signed-access side effects.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if projection verification fails.
+    pub fn accept_with_side_effects<S: StoragePort + ?Sized>(
+        storage: &mut S,
+        raw: Value,
+        author: &ContainerMutationAuthor,
+        signers: &WriterKeyMap,
+        group_policies: &StringMap<GroupPrincipalPolicyRef>,
+        now_iso: &str,
+    ) -> Result<(Self, SignedAccessSideEffects), SyncError> {
+        let side_effects =
+            accept_container_projection(storage, &raw, author, signers, group_policies, now_iso)?;
+        Ok((Self(raw), side_effects))
+    }
+
+    /// Wraps the locally authored writer projection produced by a [`ContainerRotationPlan`].
+    #[must_use]
+    pub fn from_rotation_plan(plan: &ContainerRotationPlan) -> Self {
+        Self(plan.writer_projection.clone())
+    }
+
+    /// Rebases `self` on the deepest matching locally authored ancestor in `authored_paths`.
+    #[must_use]
+    pub fn rebased_on(&self, authored_paths: &[Self]) -> Self {
+        let mut deepest = 0_usize;
+        let mut winner: Option<Value> = None;
+        for path in authored_paths {
+            let depth = path.path_depth();
+            if winner.as_ref().is_none_or(|_| depth > deepest)
+                && let Some(next) = rebase_container_writer_projection(&self.0, path.as_value())
+            {
+                deepest = depth;
+                winner = Some(next);
+            }
+        }
+        winner.map_or_else(|| self.clone(), Self)
+    }
+
+    /// Returns the topmost outdated ancestor projection above `self`, if any.
+    #[must_use]
+    pub fn outdated_above(&self) -> Option<Self> {
+        outdated_folder_above(&self.0).map(Self)
+    }
+
+    /// Borrows the verified projection JSON.
+    #[must_use]
+    pub const fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// Consumes the wrapper and returns the inner projection JSON.
+    #[must_use]
+    pub fn into_value(self) -> Value {
+        self.0
+    }
+
+    /// Number of levels in the container's path from root to leaf.
+    #[must_use]
+    pub fn path_depth(&self) -> usize {
+        self.0
+            .get("path")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn from_test_value(value: Value) -> Self {
+        Self(value)
+    }
+}
+
+/// Host I/O ports required by [`renew_returned_ancestor`].
+pub struct RenewAncestorPorts<
+    'a,
+    'c,
+    S: ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: ?Sized,
+    R: ?Sized,
+> {
+    /// Local client SQLite storage port.
+    pub storage: &'a mut S,
+    /// Authenticated sync HTTP client.
+    pub client: &'a mut SyncHttpClient<'c, H, K>,
+    /// Bulk symmetric/PQC crypto port.
+    pub crypto: &'a C,
+    /// Cryptographic RNG port.
+    pub rng: &'a mut R,
+    /// Held projection citations accumulated across queries in this pass.
+    pub held: &'a mut HeldProjectionCitations,
+}
+
+impl<S, H, K, C, R> std::fmt::Debug for RenewAncestorPorts<'_, '_, S, H, K, C, R>
+where
+    S: ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: ?Sized,
+    R: ?Sized,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RenewAncestorPorts").finish_non_exhaustive()
+    }
+}
 
 /// What the server has of the folders that a change rewrites. Nothing has verified it.
 #[derive(Debug, Default)]
@@ -136,7 +269,7 @@ fn assert_not_inside(projection: &Value, deleted: &StringSet) -> Result<(), Sync
 /// gives a new key.
 pub fn report_returned_folders<'f, S: StoragePort + ?Sized>(
     storage: &mut S,
-    served: impl IntoIterator<Item = &'f Value>,
+    served: impl IntoIterator<Item = &'f VerifiedContainerProjection>,
     groups: &StringMap<GroupPrincipalPolicyRef>,
     rotated: &[&str],
     api_origin: &str,
@@ -148,7 +281,7 @@ pub fn report_returned_folders<'f, S: StoragePort + ?Sized>(
     };
     let known = groups.iter().map(epoch_before).collect();
     for folder in served {
-        report_older_group_keys(storage, folder, &known, api_origin, now_iso);
+        report_older_group_keys(storage, folder.as_value(), &known, api_origin, now_iso);
     }
 }
 
@@ -164,10 +297,18 @@ pub fn record_folders_without_new_key<S: StoragePort + ?Sized>(
     request: &Value,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    let policies = ["memberPolicy", "groupPolicy"].map(|name| request.get(name));
+    let policies =
+        ["memberPolicy", "groupPolicy"].map(|name| request.get(name).and_then(Value::as_object));
     for policy in policies.into_iter().flatten() {
-        let key_epoch = policy.pointer("/state/keyEpoch").and_then(Value::as_u64);
-        let before = key_epoch_before(storage, policy);
+        let Some(state) = policy.get("state").and_then(Value::as_object) else {
+            continue;
+        };
+        let key_epoch = state.get("keyEpoch").and_then(Value::as_u64);
+        let before = state
+            .get("principalId")
+            .and_then(Value::as_str)
+            .zip(state.get("version").and_then(Value::as_u64))
+            .and_then(|(group_id, version)| key_epoch_before(storage, group_id, version));
         if before.is_none() || before == key_epoch {
             continue;
         }
@@ -179,26 +320,28 @@ pub fn record_folders_without_new_key<S: StoragePort + ?Sized>(
     Ok(())
 }
 
-/// The epoch of the key that the group of `policy` had before it. The cache may already
-/// have `policy` itself.
-fn key_epoch_before<S: StoragePort + ?Sized>(storage: &mut S, policy: &Value) -> Option<u64> {
-    let version = |state: &Value| state.get("version").and_then(Value::as_u64);
-    let state = policy.get("state")?;
-    let before = version(state)?.checked_sub(1)?;
-    let group_id = state.get("principalId")?.as_str()?;
+/// The epoch of the key that `group_id` had before `version`. The cache may already
+/// have `version` itself.
+fn key_epoch_before<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    group_id: &str,
+    version: u64,
+) -> Option<u64> {
+    let state_version = |state: &Value| state.get("version").and_then(Value::as_u64);
+    let before = version.checked_sub(1)?;
     let held = get_current_principal_policy_bundle(storage, "group", group_id).ok()??;
     let mut state: Value = serde_json::from_str(&held.current_state_json).ok()?;
-    if version(&state)? != before {
+    if state_version(&state)? != before {
         let earlier: Vec<Value> = serde_json::from_str(&held.previous_states_json).ok()?;
         let mut earlier = earlier
             .into_iter()
             .filter_map(|mut it| it.get_mut("state").map(Value::take));
-        state = earlier.find(|it| version(it) == Some(before))?;
+        state = earlier.find(|it| state_version(it) == Some(before))?;
     }
     state.get("keyEpoch")?.as_u64()
 }
 
-fn ids_in<'a>(policy: &'a Value, list: &str, id: &str) -> Vec<&'a str> {
+fn ids_in<'a>(policy: &'a Map<String, Value>, list: &str, id: &str) -> Vec<&'a str> {
     let entries = policy.get(list).and_then(Value::as_array);
     let ids = entries.into_iter().flatten().map(|entry| entry.pointer(id));
     ids.filter_map(|id| id?.as_str()).collect()
@@ -214,14 +357,9 @@ fn ids_in<'a>(policy: &'a Value, list: &str, id: &str) -> Vec<&'a str> {
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP, crypto, verification, or storage failure.
-#[allow(clippy::too_many_arguments)]
 pub fn renew_returned_ancestor<S, H, K, C, R>(
-    storage: &mut S,
-    client: &mut SyncHttpClient<'_, H, K>,
-    crypto: &C,
-    rng: &mut R,
-    held: &mut HeldProjectionCitations,
-    folder: &Value,
+    ports: &mut RenewAncestorPorts<'_, '_, S, H, K, C, R>,
+    folder: &VerifiedContainerProjection,
     index: usize,
     before_ctx: &ContainerMutationContext<'_>,
     known_keks: &mut StringMap<Zeroizing<[u8; 32]>>,
@@ -233,11 +371,12 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let path = path_container_ids(folder);
-    let (Some(id), Some(target)) = (path.get(index), ancestor_projection(folder, index)) else {
+    let raw = folder.as_value();
+    let path = path_container_ids(raw);
+    let (Some(id), Some(target)) = (path.get(index), ancestor_projection(raw, index)) else {
         return Ok(false);
     };
-    if StaleLevels::of(storage, &target, before_ctx.group_policies)?
+    if StaleLevels::of(ports.storage, &target, before_ctx.group_policies)?
         .container_ids
         .is_empty()
     {
@@ -246,14 +385,14 @@ where
     let keks_before = known_keks.len();
     let repaired = (|| {
         let accepted = before_ctx
-            .accept_held(storage, client, held, Cow::Owned(target))?
+            .accept_held(ports.storage, ports.client, ports.held, Cow::Owned(target))?
             .into_owned();
         repair_held_projection(
-            storage,
-            client,
-            crypto,
-            rng,
-            held,
+            ports.storage,
+            ports.client,
+            ports.crypto,
+            ports.rng,
+            ports.held,
             id,
             accepted,
             RepairPurpose::RenewAncestor,
