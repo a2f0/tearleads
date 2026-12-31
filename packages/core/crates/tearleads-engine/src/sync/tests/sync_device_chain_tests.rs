@@ -187,19 +187,13 @@ pub(crate) fn extend_chain_link(
     (link, hash)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_unsigned_device_state(
     user_id: &str,
-    version: u64,
-    prev_state_hash: Option<&str>,
-    key_epoch: u32,
+    (version, prev_state_hash, key_epoch): (u64, Option<&str>, u32),
     k: &FixtureKeys,
-    user_enc_fp: &str,
-    devices: &Value,
-    envs_hash: &str,
-    kr_hash: Option<&str>,
-    signed_at: &str,
-    signer_device_id: Option<&str>,
+    (user_enc_fp, devices): (&str, &Value),
+    (envs_hash, kr_hash): (&str, Option<&str>),
+    (signed_at, signer_device_id): (&str, Option<&str>),
 ) -> Value {
     let (signer_kind, signer_fp) = if signer_device_id.is_some() {
         ("device", k.dev_sign_fp.as_str())
@@ -344,16 +338,11 @@ pub(crate) fn device_chain_fixture_for(user_id: &'static str, seed: u8) -> Devic
     }]);
     let unsigned1 = build_unsigned_device_state(
         user_id,
-        1,
-        None,
-        1,
+        (1, None, 1),
         &k,
-        &ep1_fp,
-        &devices_json,
-        &envs1_hash,
-        None,
-        "2026-06-01T00:00:00.000Z",
-        None,
+        (&ep1_fp, &devices_json),
+        (&envs1_hash, None),
+        ("2026-06-01T00:00:00.000Z", None),
     );
     let (signed1, hash1) = sign_device_state(&unsigned1, &k.root_sign_priv);
     let link1 = json!({
@@ -378,16 +367,11 @@ pub(crate) fn device_chain_fixture_for(user_id: &'static str, seed: u8) -> Devic
     );
     let unsigned2 = build_unsigned_device_state(
         user_id,
-        2,
-        Some(&hash1),
-        2,
+        (2, Some(&hash1), 2),
         &k,
-        &ep2_fp,
-        &devices_json,
-        &envs2_hash,
-        Some(&kr_hash),
-        "2026-06-02T00:00:00.000Z",
-        Some(dev_id),
+        (&ep2_fp, &devices_json),
+        (&envs2_hash, Some(&kr_hash)),
+        ("2026-06-02T00:00:00.000Z", Some(dev_id)),
     );
     let ep2_pub_b64 = encode_canonical_base64(&ep2_pair.public_key);
     let (link2, hash2, alt_link2, alt_hash2, forged_link2) =

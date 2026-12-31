@@ -41,11 +41,11 @@ use crate::sync::{SyncError, hex_lower};
 /// crypto/signing failure, unexpected HTTP failure, response mismatch, or
 /// SQLite persistence failure.
 #[allow(clippy::too_many_lines)]
-pub fn register_user<S, H, K, C, R>(
+pub fn register_user<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    rng: &mut R,
+    rng: &mut dyn RngPort,
     input: &RegisterUserInput<'_>,
 ) -> Result<RegisterUserOutcome, SyncError>
 where
@@ -53,7 +53,6 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
     C: BulkCryptoPort + ?Sized,
-    R: RngPort,
 {
     validate_registration_inputs(input)?;
 
@@ -98,20 +97,14 @@ where
     };
 
     let commit_ts_secs = i64::try_from(client.now_ms() / 1_000).unwrap_or(0);
-    let containers = (
-        root_container_id.as_str(),
-        org_metadata_container_id.as_str(),
-    );
-    let profiles = (
-        input.organization_profile_name,
-        input.roster_profile_nickname,
-    );
-    let spec = FoundingOrgSpec::new(
-        containers,
-        profiles,
-        input.system_containers,
+    let spec = FoundingOrgSpec {
+        root_container_id: &root_container_id,
+        org_metadata_container_id: &org_metadata_container_id,
+        organization_profile_name: input.organization_profile_name,
+        roster_profile_nickname: input.roster_profile_nickname,
+        system_containers: input.system_containers,
         commit_ts_secs,
-    );
+    };
     let checkpoints = RecipientCheckpoints::load(storage)?;
     let bundle = build_founding_organization_bundle(crypto, rng, &checkpoints, &ctx, &spec)?;
 

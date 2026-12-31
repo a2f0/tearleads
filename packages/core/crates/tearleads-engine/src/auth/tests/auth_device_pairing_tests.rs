@@ -10,13 +10,15 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::pqc::ml_dsa87_verify;
 
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
-use crate::auth::device_enrollment::DeviceEnrollmentOutcome;
+use crate::auth::device_enrollment::{DeviceEnrollmentOutcome, EnrollUserDeviceInput};
 use crate::auth::device_keys::{UserDeviceDescriptor, UserDevicePlatform};
-use crate::auth::device_management::{DeviceMutationActor, rotate_user_device_key_epoch};
+use crate::auth::device_management::{
+    DeviceMutationActor, RotateUserDeviceKeyEpochInput, rotate_user_device_key_epoch,
+};
 use crate::auth::device_pairing::{
-    DevicePairingPollOutcome, InitiatorPairingState, PAIRING_STATUS_TOKEN_HEADER,
-    approve_device_pairing, cancel_device_pairing, finish_device_pairing, inspect_device_pairing,
-    poll_device_pairing, start_device_pairing,
+    ApproveDevicePairingInput, DevicePairingPollOutcome, InitiatorPairingState,
+    PAIRING_STATUS_TOKEN_HEADER, approve_device_pairing, cancel_device_pairing,
+    finish_device_pairing, inspect_device_pairing, poll_device_pairing, start_device_pairing,
 };
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::SyncError;
@@ -224,7 +226,14 @@ struct ApproverSetup {
     secrets: Vec<zeroize::Zeroizing<[u8; 32]>>,
 }
 
-#[allow(clippy::too_many_arguments)]
+struct PairingEnv<'a> {
+    http: &'a mut StatefulPairingHttp,
+    clock: &'a FixedClock,
+    rng: &'a mut TestRng,
+    origin: &'a str,
+    user_id: &'a str,
+}
+
 fn setup_epoch2_approver(
     db_a: &mut impl tearleads_client::ports::StoragePort,
     http: &mut StatefulPairingHttp,
@@ -238,12 +247,14 @@ fn setup_epoch2_approver(
     let DeviceEnrollmentOutcome::Enrolled { enrollment, .. } = http.chain.seed_genesis_for_db(
         db_a,
         origin,
-        user_id,
-        root,
         rng,
-        Some("Approver Laptop"),
-        None,
-        "2026-06-01T00:00:00.000Z",
+        &EnrollUserDeviceInput {
+            user_id,
+            root_keys: root,
+            label: Some("Approver Laptop"),
+            descriptor: None,
+            now_iso: "2026-06-01T00:00:00.000Z",
+        },
     ) else {
         panic!("expected Enrolled");
     };
@@ -262,11 +273,13 @@ fn setup_epoch2_approver(
         &mut client,
         &crypto,
         rng,
-        user_id,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        actor_a,
-        "2026-06-01T00:01:00.000Z",
+        &RotateUserDeviceKeyEpochInput {
+            user_id,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: actor_a,
+            now_iso: "2026-06-01T00:01:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(rotated.key_epoch, 2);
@@ -325,41 +338,33 @@ fn end_to_end_two_device_pairing_recovers_all_epochs_and_verifies_security_guard
     // -> idempotent retry skips a second PUT /auth/device-state and finishes `/complete`!
     http.chain.remaining_put_conflicts = 1;
     http.fault = PairingFault::FailCompleteOnce;
+    let mut env = PairingEnv {
+        http: &mut http,
+        clock: &clock,
+        rng: &mut rng,
+        origin,
+        user_id,
+    };
     let approval_outcome = approve_with_transient_complete_retry(
-        &mut db_a, &mut http, &clock, &mut rng, origin, user_id, &root, &approver, &session,
-        &desc_b,
+        &mut db_a, &mut env, &root, &approver, &session, &desc_b,
     );
     assert_eq!(approval_outcome.version, 3);
 
-    verify_initiator_guards_and_finish(
-        &mut db_b,
-        &mut http,
-        &clock,
-        &mut rng,
-        origin,
-        user_id,
-        &mut session,
-        &approver.secrets,
-    );
+    verify_initiator_guards_and_finish(&mut db_b, &mut env, &mut session, &approver.secrets);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn approve_with_transient_complete_retry(
     db_a: &mut impl tearleads_client::ports::StoragePort,
-    http: &mut StatefulPairingHttp,
-    clock: &FixedClock,
-    rng: &mut TestRng,
-    origin: &str,
-    user_id: &str,
+    env: &mut PairingEnv<'_>,
     root: &crate::auth::device_enrollment::RootKeyMaterial,
     approver: &ApproverSetup,
     session: &crate::auth::device_pairing::InitiatorPairingSession,
     desc_b: &UserDeviceDescriptor,
 ) -> crate::auth::device_pairing::ApprovedDevicePairingOutcome {
     let crypto = PureRustBulkCrypto;
-    let mut client_a = SyncHttpClient::new(origin, http, clock).unwrap();
+    let mut client_a = SyncHttpClient::new(env.origin, env.http, env.clock).unwrap();
     client_a
-        .set_session(make_approver_session(user_id))
+        .set_session(make_approver_session(env.user_id))
         .unwrap();
     let candidate = inspect_device_pairing(&mut client_a, &crypto, &session.token).unwrap();
     assert_eq!(candidate.sas_code, session.sas_code);
@@ -374,14 +379,16 @@ fn approve_with_transient_complete_retry(
         db_a,
         &mut client_a,
         &crypto,
-        rng,
-        user_id,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        actor_a,
-        &candidate,
-        Some("New iPhone"),
-        "2026-06-01T00:02:00.000Z",
+        env.rng,
+        &ApproveDevicePairingInput {
+            user_id: env.user_id,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: actor_a,
+            candidate: &candidate,
+            label: Some("New iPhone"),
+            now_iso: "2026-06-01T00:02:00.000Z",
+        },
     )
     .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus(http) if http.status == 503));
@@ -390,14 +397,16 @@ fn approve_with_transient_complete_retry(
         db_a,
         &mut client_a,
         &crypto,
-        rng,
-        user_id,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        actor_a,
-        &candidate,
-        Some("New iPhone"),
-        "2026-06-01T00:02:01.000Z",
+        env.rng,
+        &ApproveDevicePairingInput {
+            user_id: env.user_id,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: actor_a,
+            candidate: &candidate,
+            label: Some("New iPhone"),
+            now_iso: "2026-06-01T00:02:01.000Z",
+        },
     )
     .unwrap();
     // Idempotent retry MUST NOT issue another PUT /auth/device-state!
@@ -405,40 +414,36 @@ fn approve_with_transient_complete_retry(
     outcome
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_initiator_guards_and_finish(
     db_b: &mut impl tearleads_client::ports::StoragePort,
-    http: &mut StatefulPairingHttp,
-    clock: &FixedClock,
-    rng: &mut TestRng,
-    origin: &str,
-    user_id: &str,
+    env: &mut PairingEnv<'_>,
     session: &mut crate::auth::device_pairing::InitiatorPairingSession,
     expected_secrets: &[zeroize::Zeroizing<[u8; 32]>],
 ) {
     let crypto = PureRustBulkCrypto;
-    http.fault = PairingFault::TamperApprovalTag;
+    let (origin, user_id) = (env.origin, env.user_id);
+    env.http.fault = PairingFault::TamperApprovalTag;
     assert!(matches!(
-        poll_device_pairing(origin, http, session).unwrap_err(),
+        poll_device_pairing(origin, env.http, session).unwrap_err(),
         SyncError::Crypto(_)
     ));
     assert_eq!(session.state, InitiatorPairingState::Pending);
-    http.fault = PairingFault::None;
+    env.http.fault = PairingFault::None;
 
     assert!(matches!(
-        poll_device_pairing(origin, http, session).unwrap(),
+        poll_device_pairing(origin, env.http, session).unwrap(),
         DevicePairingPollOutcome::Approved(_)
     ));
     assert!(matches!(session.state, InitiatorPairingState::Approved(_)));
 
-    http.fault = PairingFault::HideHeadStateHashOnSync;
+    env.http.fault = PairingFault::HideHeadStateHashOnSync;
     {
-        let mut client_b = SyncHttpClient::new(origin, http, clock).unwrap();
+        let mut client_b = SyncHttpClient::new(origin, env.http, env.clock).unwrap();
         let err = finish_device_pairing(
             db_b,
             &mut client_b,
             &crypto,
-            rng,
+            env.rng,
             session,
             &AuthenticateOptions::default(),
             "2026-06-01T00:03:00.000Z",
@@ -458,15 +463,15 @@ fn verify_initiator_guards_and_finish(
                 .is_none()
         );
     }
-    http.fault = PairingFault::None;
+    env.http.fault = PairingFault::None;
 
     let finished = {
-        let mut client_b = SyncHttpClient::new(origin, http, clock).unwrap();
+        let mut client_b = SyncHttpClient::new(origin, env.http, env.clock).unwrap();
         finish_device_pairing(
             db_b,
             &mut client_b,
             &crypto,
-            rng,
+            env.rng,
             session,
             &AuthenticateOptions::default(),
             "2026-06-01T00:03:00.000Z",
@@ -489,6 +494,6 @@ fn verify_initiator_guards_and_finish(
     assert_eq!(saved.status, DeviceEnrollmentStatus::Enrolled);
     assert_eq!(saved.device_id, session.device_keys.device_id);
     // Terminal Finished state refuses polling and cancellation!
-    assert!(poll_device_pairing(origin, http, session).is_err());
-    assert!(cancel_device_pairing(origin, http, session).is_err());
+    assert!(poll_device_pairing(origin, env.http, session).is_err());
+    assert!(cancel_device_pairing(origin, env.http, session).is_err());
 }

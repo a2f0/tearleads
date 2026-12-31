@@ -170,7 +170,6 @@ export type {
   NativeBridgeManifestTransport,
   WrappedLocalSecretEnvelope,
   WrappingKeyKeystore,
-  WrappingKeyMaterialStorage,
 } from "./localKeyring";
 export {
   createBrowserLocalKeyring,
@@ -183,7 +182,6 @@ export {
   createMemoryWrappingKeyKeystore,
   createNativeBridgeLocalKeyringManifestStore,
   createNativeBridgeWrappingKeyKeystore,
-  createWebViewLocalKeyring,
   decodeLocalKeyringSqliteKey,
   encodeLocalKeyringSqliteKey,
   LOCAL_KEYRING_MANIFEST_FORMAT,

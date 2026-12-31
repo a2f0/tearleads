@@ -14,7 +14,8 @@ use tearleads_client::repos::device_enrollments::{
     UserDeviceEnrollment, get_user_device_enrollment,
 };
 use tearleads_engine::auth::device_enrollment::{
-    RootKeyMaterial, decode_enrollment_keys, decode_key_epoch_secrets, enroll_user_device,
+    EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys, decode_key_epoch_secrets,
+    enroll_user_device,
 };
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::crypto::derive_user_encryption_key_pair;
@@ -189,11 +190,13 @@ impl AppDevice {
                 &mut client,
                 &PureRustBulkCrypto,
                 &mut self.rng,
-                &self.user.user_id,
-                &self.user.root_keys,
-                Some(&self.name),
-                None,
-                &now_iso,
+                &EnrollUserDeviceInput {
+                    user_id: &self.user.user_id,
+                    root_keys: &self.user.root_keys,
+                    label: Some(&self.name),
+                    descriptor: None,
+                    now_iso: &now_iso,
+                },
             )?;
             Ok(())
         }

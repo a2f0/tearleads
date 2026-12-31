@@ -194,6 +194,35 @@ where
     })
 }
 
+/// Inputs for [`approve_device_pairing`].
+#[derive(Clone, Copy)]
+pub struct ApproveDevicePairingInput<'a> {
+    /// Target user identifier.
+    pub user_id: &'a str,
+    /// Verified pairing candidate to enroll.
+    pub candidate: &'a DevicePairingCandidate,
+    /// Optional human-readable label for the newly paired device.
+    pub label: Option<&'a str>,
+    /// Signing and unwrapping actor authorizing the pairing approval.
+    pub actor: DeviceMutationActor<'a>,
+    /// Root ML-DSA-87 signing public key bytes.
+    pub root_signing_public_key: &'a [u8],
+    /// Root ML-KEM-1024 recovery public key bytes.
+    pub root_recovery_public_key: &'a [u8],
+    /// ISO-8601 timestamp for signing and local persistence.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for ApproveDevicePairingInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "ApproveDevicePairingInput {{ user_id: {:?}, pairing_id: {:?}, device_id: {:?}, now_iso: {:?}, .. }}",
+            self.user_id, self.candidate.pairing_id, self.candidate.device_id, self.now_iso
+        )
+    }
+}
+
 /// Approves a verified [`DevicePairingCandidate`] by enrolling its public keys
 /// into the user's device chain (`PUT /auth/device-state` with 3-attempt `409`
 /// conflict retry and ML-KEM-1024 user key wrapping) and posting the HMAC-SHA-256
@@ -202,19 +231,12 @@ where
 /// # Errors
 /// Returns [`SyncError`] on headroom refusal, conflict exhaustion, HTTP failure,
 /// crypto failure, or storage error.
-#[allow(clippy::too_many_arguments)]
 pub fn approve_device_pairing<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    actor: DeviceMutationActor<'_>,
-    candidate: &DevicePairingCandidate,
-    label: Option<&str>,
-    now_iso: &str,
+    input: &ApproveDevicePairingInput<'_>,
 ) -> Result<ApprovedDevicePairingOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -223,50 +245,43 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
-    let committed = commit_pairing_device_state(
-        storage,
-        client,
-        crypto,
-        rng,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
-        actor,
-        candidate,
-        label,
-        now_iso,
-    )?;
+    let committed = commit_pairing_device_state(storage, client, crypto, rng, input)?;
 
     let _ = persist_chain_head_and_enrollment(
         storage,
-        client.api_origin(),
-        user_id,
-        &committed.root_signing_fp,
-        &committed.root_recovery_fp,
-        committed.version,
-        &committed.state_hash,
-        &committed.raw_secrets,
-        None,
-        now_iso,
+        &super::device_management::ChainHeadPersistInput {
+            api_origin: client.api_origin(),
+            user_id: input.user_id,
+            root_signing_fp: &committed.root_signing_fp,
+            root_recovery_fp: &committed.root_recovery_fp,
+            version: committed.version,
+            state_hash: &committed.state_hash,
+            key_epoch_secrets: &committed.raw_secrets,
+            removed_device_id: None,
+            now_iso: input.now_iso,
+        },
     )?;
 
-    let root_sign_b64 = encode_canonical_base64(root_signing_public_key);
-    let root_rec_b64 = encode_canonical_base64(root_recovery_public_key);
+    let root_sign_b64 = encode_canonical_base64(input.root_signing_public_key);
+    let root_rec_b64 = encode_canonical_base64(input.root_recovery_public_key);
     let approval_art = artifact_from_json(&crate::json_obj! {
-        "pairingId": &candidate.pairing_id,
-        "userId": user_id,
+        "pairingId": &input.candidate.pairing_id,
+        "userId": input.user_id,
         "rootSigningPublicKey": &root_sign_b64,
         "rootRecoveryPublicKey": &root_rec_b64,
         "headStateHash": &committed.state_hash,
     })?;
     let tag_bytes = read_artifact(Some(&approval_art), "pairingApproval", |val| {
-        device_pairing_approval_tag(val, &candidate.pairing_nonce_hex)
+        device_pairing_approval_tag(val, &input.candidate.pairing_nonce_hex)
     })??;
     let approval_tag = hex_lower(&*tag_bytes);
 
-    let complete_path = format!("/auth/device-pairing/{}/complete", candidate.pairing_id);
+    let complete_path = format!(
+        "/auth/device-pairing/{}/complete",
+        input.candidate.pairing_id
+    );
     let complete_body = crate::json_obj! {
-        "userId": user_id,
+        "userId": input.user_id,
         "rootSigningPublicKey": root_sign_b64,
         "rootRecoveryPublicKey": root_rec_b64,
         "headStateHash": &committed.state_hash,
@@ -280,8 +295,8 @@ where
     }
 
     Ok(ApprovedDevicePairingOutcome {
-        pairing_id: candidate.pairing_id.clone(),
-        device_id: candidate.device_id.clone(),
+        pairing_id: input.candidate.pairing_id.clone(),
+        device_id: input.candidate.device_id.clone(),
         version: committed.version,
         state_hash: committed.state_hash,
         approval_tag,
@@ -296,19 +311,12 @@ struct CommittedPairingHead {
     root_recovery_fp: String,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn commit_pairing_device_state<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    actor: DeviceMutationActor<'_>,
-    candidate: &DevicePairingCandidate,
-    label: Option<&str>,
-    now_iso: &str,
+    input: &ApproveDevicePairingInput<'_>,
 ) -> Result<CommittedPairingHead, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -317,15 +325,16 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let candidate = input.candidate;
     for attempt in 0..MAX_DEVICE_STATE_CONFLICT_ATTEMPTS {
         let snap = require_chain(
             storage,
             client,
-            user_id,
-            root_signing_public_key,
-            root_recovery_public_key,
-            actor,
-            now_iso,
+            input.user_id,
+            input.root_signing_public_key,
+            input.root_recovery_public_key,
+            input.actor,
+            input.now_iso,
         )?;
         // Idempotent retry: if a prior attempt already committed this candidate's
         // device keys to the chain (e.g. `/complete` failed transiently), verify
@@ -353,7 +362,7 @@ where
                 ));
             }
             let Some(secrets) =
-                recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
+                recover_secrets_for_mutation(storage, client, crypto, &snap, input.actor, attempt)?
             else {
                 continue;
             };
@@ -369,9 +378,9 @@ where
                 root_recovery_fp: snap.head_state.root_recovery_key_fingerprint,
             });
         }
-        let signer = actor.state_signer(&snap.chain, false, true)?;
+        let signer = input.actor.state_signer(&snap.chain, false, true)?;
         let Some(secrets) =
-            recover_secrets_for_mutation(storage, client, crypto, &snap, actor, attempt)?
+            recover_secrets_for_mutation(storage, client, crypto, &snap, input.actor, attempt)?
         else {
             continue;
         };
@@ -380,7 +389,7 @@ where
             device_id: &candidate.device_id,
             signing_public_key: &candidate.signing_public_key,
             encapsulation_public_key: &candidate.encapsulation_public_key,
-            label,
+            label: input.label,
             descriptor: candidate.descriptor.as_ref(),
         };
         let empty_labels = tearleads_core::canonical::StringMap::new();
@@ -388,9 +397,9 @@ where
             crypto,
             rng,
             &AuthorDeviceStateInput {
-                user_id,
-                root_signing_public_key,
-                root_recovery_public_key,
+                user_id: input.user_id,
+                root_signing_public_key: input.root_signing_public_key,
+                root_recovery_public_key: input.root_recovery_public_key,
                 previous: Some(snap.as_previous_context()),
                 add_devices: &[add_spec],
                 remove_device_ids: &[],
@@ -398,7 +407,7 @@ where
                 update_device_descriptors: &tearleads_core::canonical::StringMap::new(),
                 key_epoch_secrets: &raw,
                 signer,
-                signed_at: now_iso,
+                signed_at: input.now_iso,
             },
         )?;
         match commit_device_state_bundle(storage, client, &authored) {

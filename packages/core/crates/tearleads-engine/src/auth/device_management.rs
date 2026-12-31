@@ -21,8 +21,13 @@ pub use super::device_field_update::{
 };
 use super::device_keys::{DeviceStateSigner, GeneratedDeviceKeys, UserDeviceDescriptor};
 use super::device_list_read::{DeviceListRead, DeviceListReadStep};
-pub(crate) use super::device_management_ops::persist_chain_head_and_enrollment;
-pub use super::device_management_ops::{remove_user_device, rotate_user_device_key_epoch};
+pub(crate) use super::device_management_ops::{
+    ChainHeadPersistInput, persist_authored_chain_head, persist_chain_head_and_enrollment,
+};
+pub use super::device_management_ops::{
+    RemoveUserDeviceInput, RotateUserDeviceKeyEpochInput, remove_user_device,
+    rotate_user_device_key_epoch,
+};
 use super::is_stale_device_chain_head_key_error;
 use crate::sync::device_chain::fetch_and_open_user_device_keys;
 use crate::sync::http::SyncHttpClient;
@@ -231,22 +236,43 @@ fn requires_root_for_device_chain_mutation(
     )
 }
 
+/// Inputs for [`list_user_devices`].
+#[derive(Clone, Copy)]
+pub struct ListUserDevicesInput<'a> {
+    /// Target user identifier.
+    pub user_id: &'a str,
+    /// Optional local enrolled device identifier to mark as current.
+    pub current_device_id: Option<&'a str>,
+    /// Root ML-DSA-87 signing public key bytes.
+    pub root_signing_public_key: &'a [u8],
+    /// Root ML-KEM-1024 recovery public key bytes.
+    pub root_recovery_public_key: &'a [u8],
+    /// ML-KEM-1024 secret key used to unwrap the current key epoch secret.
+    pub unwrap_secret_key: &'a [u8],
+    /// ISO-8601 timestamp for checkpoint verification and persistence.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for ListUserDevicesInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "ListUserDevicesInput {{ user_id: {:?}, current_device_id: {:?}, now_iso: {:?}, .. }}",
+            self.user_id, self.current_device_id, self.now_iso
+        )
+    }
+}
+
 /// Fetches the verified device chain and current key epoch secret, returning all
 /// active devices with decrypted labels and descriptors.
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, verification failure, or key-unwrap error.
-#[allow(clippy::too_many_arguments)]
 pub fn list_user_devices<S, H, K, C>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
-    unwrap_secret_key: &[u8],
-    current_device_id: Option<&str>,
-    now_iso: &str,
+    input: &ListUserDevicesInput<'_>,
 ) -> Result<Vec<UserDeviceSummary>, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -257,14 +283,14 @@ where
     let mut step = DeviceListReadStep::new(
         crypto,
         DeviceListRead {
-            user_id: user_id.to_owned(),
-            root_signing_public_key: root_signing_public_key.to_vec(),
-            root_recovery_public_key: root_recovery_public_key.to_vec(),
-            unwrap_secret_key: Zeroizing::new(unwrap_secret_key.to_vec()),
-            current_device_id: current_device_id.map(str::to_owned),
+            user_id: input.user_id.to_owned(),
+            root_signing_public_key: input.root_signing_public_key.to_vec(),
+            root_recovery_public_key: input.root_recovery_public_key.to_vec(),
+            unwrap_secret_key: Zeroizing::new(input.unwrap_secret_key.to_vec()),
+            current_device_id: input.current_device_id.map(str::to_owned),
         },
     );
-    run_verified_read(&mut step, storage, client, now_iso)
+    run_verified_read(&mut step, storage, client, input.now_iso)
 }
 
 /// Reads the chain that `actor` is about to extend. Fails if this install's own device

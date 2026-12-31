@@ -24,10 +24,12 @@ use crate::admin::policy_types::{
     MemberEncryptionTarget, PrincipalGrantEntry, PrincipalProjectionEntry, PrincipalSigner,
 };
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, decode_key_epoch_secrets,
-    enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
+    decode_key_epoch_secrets, enroll_user_device,
 };
-use crate::auth::device_management::{DeviceMutationActor, remove_user_device};
+use crate::auth::device_management::{
+    DeviceMutationActor, RemoveUserDeviceInput, remove_user_device,
+};
 use crate::auth::tests::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::derive_user_encryption_key_pair;
@@ -64,8 +66,15 @@ pub(crate) fn setup_with_admin_grants(
                   chain: &mut StatefulDeviceChainHttp,
                   rng: &mut TestRng,
                   label: &str| {
+        let enroll_input = EnrollUserDeviceInput {
+            user_id: ALICE,
+            root_keys: &root,
+            label: Some(label),
+            descriptor: None,
+            now_iso: NOW_ISO,
+        };
         let outcome = if chain.links.is_empty() {
-            chain.seed_genesis_for_db(db, ORIGIN, ALICE, &root, rng, Some(label), None, NOW_ISO)
+            chain.seed_genesis_for_db(db, ORIGIN, rng, &enroll_input)
         } else {
             let mut client = SyncHttpClient::new(ORIGIN, chain, &clock).unwrap();
             client
@@ -76,18 +85,7 @@ pub(crate) fn setup_with_admin_grants(
                     login_ws_ticket: None,
                 })
                 .unwrap();
-            enroll_user_device(
-                db,
-                &mut client,
-                &PureRustBulkCrypto,
-                rng,
-                ALICE,
-                &root,
-                Some(label),
-                None,
-                NOW_ISO,
-            )
-            .unwrap()
+            enroll_user_device(db, &mut client, &PureRustBulkCrypto, rng, &enroll_input).unwrap()
         };
         let DeviceEnrollmentOutcome::Enrolled {
             enrollment,
@@ -225,12 +223,14 @@ pub(crate) fn remove_device(
         &mut client,
         &PureRustBulkCrypto,
         rng,
-        ALICE,
-        &root.signing_public_key,
-        &root.recovery_public_key,
-        DeviceMutationActor::device(&keys, None),
-        device_id,
-        NOW_ISO,
+        &RemoveUserDeviceInput {
+            user_id: ALICE,
+            root_signing_public_key: &root.signing_public_key,
+            root_recovery_public_key: &root.recovery_public_key,
+            actor: DeviceMutationActor::device(&keys, None),
+            target_device_id: device_id,
+            now_iso: NOW_ISO,
+        },
     )
     .unwrap()
     .key_epoch

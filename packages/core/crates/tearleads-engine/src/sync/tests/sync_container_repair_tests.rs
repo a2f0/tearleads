@@ -11,8 +11,9 @@ use super::sync_container_query_helpers::{
     encode_container_query_response, share_container_at, sign_document_link_manifest,
 };
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request, authed_mock_client,
-    make_ctx, make_root_plan, next_state_fields_for_event, signer_keys_for, status_resp,
+    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, ack_from_mutation_request,
+    authed_mock_client, make_ctx, make_root_plan, next_state_fields_for_event, signer_keys_for,
+    status_resp,
 };
 use super::sync_transport_tests::json_resp;
 use crate::blobs::PureRustBulkCrypto;
@@ -92,10 +93,12 @@ fn multi_level_parent_first_ancestor_repair_and_inaccessible_refusal() {
     );
 
     verify_inaccessible_ancestor_refusal_and_fallback(
-        &mut open_chacha_db(&dir, "bob.db", 3),
-        &mut rng,
-        &mut held,
-        &clock,
+        ContainerTestEnv::new(
+            &mut open_chacha_db(&dir, "bob.db", 3),
+            &mut rng,
+            &mut held,
+            &clock,
+        ),
         &bob,
         &user_targets,
         &group_policies,
@@ -234,18 +237,15 @@ fn build_stale_three_level_tree(
     (mid_stale, leaf_stale, leaf_with_direct)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_inaccessible_ancestor_refusal_and_fallback(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
+    env: ContainerTestEnv<'_>,
     bob: &UserActor,
     user_targets: &StringMap<crate::sync::mutations::UserEncryptionTarget>,
     group_policies: &StringMap<crate::sync::mutations::GroupPrincipalPolicyRef>,
     signer_keys: &crate::sync::WriterKeyMap,
     (leaf_stale, leaf_with_direct): (Value, Value),
 ) {
+    let (db, rng, held, clock) = env.parts();
     let crypto = &PureRustBulkCrypto;
     crate::test_support::seed_founder(db, "org-1", "alice");
     // Inaccessible stale ancestor refusal: Bob cannot access/rekey ctr-mid -> ContainerKekRepairInaccessible!

@@ -232,13 +232,15 @@ where
     };
     let bundle_json = sign_and_assemble_bundle(
         rng,
-        &unsigned_state,
-        resolved.secret_key,
-        input.add_devices,
-        same_epoch,
-        &user_enc_pair.public_key,
-        &envelopes_json,
-        &keyring_json,
+        &BundleAssemblyInput {
+            unsigned_state: &unsigned_state,
+            signer_sk: resolved.secret_key,
+            add_devices: input.add_devices,
+            same_epoch,
+            user_enc_pk: &user_enc_pair.public_key,
+            envelopes_json: &envelopes_json,
+            keyring_json: &keyring_json,
+        },
     )?;
 
     let advance = self_verify_authored_bundle(input, &bundle_json)?;
@@ -253,30 +255,34 @@ where
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct BundleAssemblyInput<'a> {
+    unsigned_state: &'a UserDeviceState,
+    signer_sk: &'a [u8],
+    add_devices: &'a [AuthoredDeviceSpec<'a>],
+    same_epoch: bool,
+    user_enc_pk: &'a [u8],
+    envelopes_json: &'a Value,
+    keyring_json: &'a Value,
+}
+
 fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
     rng: &mut R,
-    unsigned_state: &UserDeviceState,
-    signer_sk: &[u8],
-    add_devices: &[AuthoredDeviceSpec<'_>],
-    same_epoch: bool,
-    user_enc_pk: &[u8],
-    envelopes_json: &Value,
-    keyring_json: &Value,
+    input: &BundleAssemblyInput<'_>,
 ) -> Result<Value, SyncError> {
-    let signing_bytes = unsigned_state.signing_bytes()?;
+    let signing_bytes = input.unsigned_state.signing_bytes()?;
     let mut hedge = Zeroizing::new([0_u8; 32]);
     rng.fill_bytes(&mut *hedge)?;
     let sig_b64 = encode_canonical_base64(&ml_dsa87_sign(
         &signing_bytes,
-        signer_sk,
+        input.signer_sk,
         &*hedge,
         &[],
         false,
     )?);
-    let state_json = state_to_signed_json(unsigned_state, &sig_b64);
+    let state_json = state_to_signed_json(input.unsigned_state, &sig_b64);
 
-    let mut added_keys: Vec<Value> = add_devices
+    let mut added_keys: Vec<Value> = input
+        .add_devices
         .iter()
         .map(|d| {
             crate::json_obj! {
@@ -292,10 +298,10 @@ fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
             b.get("deviceId").and_then(Value::as_str).unwrap_or(""),
         )
     });
-    let user_enc_pk_val = if same_epoch {
+    let user_enc_pk_val = if input.same_epoch {
         Value::Null
     } else {
-        Value::String(encode_canonical_base64(user_enc_pk))
+        Value::String(encode_canonical_base64(input.user_enc_pk))
     };
     Ok(crate::json_obj! {
         "link": crate::json_obj! {
@@ -303,8 +309,8 @@ fn sign_and_assemble_bundle<R: RngPort + ?Sized>(
             "addedDeviceKeys": added_keys,
             "userEncryptionPublicKey": user_enc_pk_val,
         },
-        "keyEnvelopes": envelopes_json,
-        "sealedUserKeyring": keyring_json,
+        "keyEnvelopes": input.envelopes_json,
+        "sealedUserKeyring": input.keyring_json,
     })
 }
 

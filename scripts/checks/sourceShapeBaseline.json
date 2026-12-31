@@ -111,8 +111,8 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 521,
-      "bytes": 16414
+      "lines": 518,
+      "bytes": 16324
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 568,
@@ -194,45 +194,6 @@
     },
     "packages/core/crates/tearleads-cli/src/sync_transfer_folders.rs": {
       "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_chain_read.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_enrollment.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_enrollment_helpers.rs": {
-      "rustTooManyArguments": 5
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_management.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_management_ops.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_pairing.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_pairing_approver.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_recovery.rs": {
-      "rustTooManyArguments": 3
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_recovery_enroll.rs": {
-      "rustTooManyArguments": 4
-    },
-    "packages/core/crates/tearleads-engine/src/auth/device_state_author.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_enrollment_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_genesis_test_helpers.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/auth/tests/auth_device_pairing_tests.rs": {
-      "rustTooManyArguments": 3
     },
     "packages/core/crates/tearleads-engine/src/seed/container_metadata.rs": {
       "rustTooManyArguments": 2
@@ -357,59 +318,11 @@
     "packages/core/crates/tearleads-engine/src/sync/steps/step_http_blocking.rs": {
       "rustTooManyArguments": 5
     },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_carried_rekeys_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_create_share_tests.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_crypto_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_rekey_move_tests.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_repair_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_container_security_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_device_chain_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_document_stale_heal_keyring_helpers.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_document_stale_heal_tests.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_document_voids_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_principal_policy_tests.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-engine/src/sync/tests/sync_projections_verify_tests.rs": {
-      "rustTooManyArguments": 2
-    },
-    "packages/core/crates/tearleads-engine/src/test_support_attachments.rs": {
-      "rustTooManyArguments": 2
-    },
     "packages/core/crates/tearleads-native/src/core_abi.rs": {
       "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-native/src/engine_abi.rs": {
       "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_pairing.rs": {
-      "rustTooManyArguments": 1
-    },
-    "packages/core/crates/tearleads-runtime/src/auth/commands_remote_auth_removal.rs": {
-      "rustTooManyArguments": 2
     },
     "packages/core/crates/tearleads-runtime/src/containers/commands_container_delete_purge.rs": {
       "rustTooManyArguments": 1

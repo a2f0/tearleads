@@ -7,7 +7,8 @@ use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, UserDeviceEnrollment, get_user_device_enrollment,
 };
 use tearleads_engine::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, USER_DEVICE_STATE_CONFLICT_CODE, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial,
+    USER_DEVICE_STATE_CONFLICT_CODE, enroll_user_device,
 };
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_pairing::is_unknown_sign_in_key;
@@ -136,11 +137,13 @@ pub(crate) fn settle_root_sign_in<H: EngineHostCallbacks>(
         ctx.client,
         &PureRustBulkCrypto,
         ctx.rng,
-        user_id,
-        root_keys,
-        None,
-        offer.descriptor.as_ref(),
-        ctx.now_iso,
+        &EnrollUserDeviceInput {
+            user_id,
+            root_keys,
+            label: None,
+            descriptor: offer.descriptor.as_ref(),
+            now_iso: ctx.now_iso,
+        },
     );
     match outcome {
         Ok(DeviceEnrollmentOutcome::Enrolled { enrollment, .. }) => {

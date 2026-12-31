@@ -1,4 +1,3 @@
-import { blobThumbnailNamespace } from "@tearleads/client-sdk";
 import { sqliteDbNameForSigningFingerprint } from "../../src/providers/db/sqliteDbName";
 
 /** OPFS directories exercised through the production SQLite/blob purge helpers. */
@@ -10,10 +9,7 @@ export function installIdentityDataTestStorage(
   const databases = new Set(
     fingerprints.map((fp) => sqliteDbNameForSigningFingerprint(fp).slice(1)),
   );
-  // Each identity holds its attachment namespace and its thumbnail namespace.
-  const blobs = new Set(
-    fingerprints.flatMap((fp) => [fp, blobThumbnailNamespace(fp)]),
-  );
+  const blobs = new Set(fingerprints);
   const removals: string[] = [];
   let nextFailure: "blobs" | "sqlite" | null = null;
 

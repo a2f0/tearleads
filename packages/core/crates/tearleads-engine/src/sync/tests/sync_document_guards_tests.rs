@@ -14,8 +14,9 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use super::sync_document_voids_tests::{
-    build_encrypted_wire_update, build_partial_taint_loro_blob, make_apply_input, make_doc_auths,
-    make_single_dek, make_valid_note_update_bytes, make_writer_keys, seed_own_peer_tail,
+    WireUpdateTarget, build_encrypted_wire_update, build_partial_taint_loro_blob, make_apply_input,
+    make_doc_auths, make_single_dek, make_valid_note_update_bytes, make_writer_keys,
+    seed_own_peer_tail,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -104,14 +105,15 @@ fn last_voided_loro_update_rebuilds_clean_scratch_before_materializing_projectio
     let reused_delta = build_partial_taint_loro_blob();
     let u_last_void = build_encrypted_wire_update(
         &mut rng,
-        "doc-last",
-        "org-1",
-        "99999999-9999-4999-8999-999999999999",
-        1,
+        WireUpdateTarget::new(
+            "doc-last",
+            "org-1",
+            "99999999-9999-4999-8999-999999999999",
+            1,
+        ),
         &real_dek,
         &reused_delta,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         false,
     );
     let resp = single_page_resp("doc-last", "0/5", vec![u_last_void.clone()]);
@@ -183,14 +185,15 @@ fn write_auth_impersonation_readonly_and_missing_auth_refuse() {
 
     let u_good = build_encrypted_wire_update(
         &mut rng,
-        "doc-sec",
-        "org-1",
-        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        1,
+        WireUpdateTarget::new(
+            "doc-sec",
+            "org-1",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            1,
+        ),
         &real_dek,
         &valid_bytes,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         false,
     );
     let impersonation_keys = make_writer_keys("bob-readonly", "dev-1", pub_k.clone());
@@ -265,14 +268,15 @@ fn bad_author_fingerprint_and_transient_crypto_errors_never_void() {
 
     let mut u_good = build_encrypted_wire_update(
         &mut rng,
-        "doc-sec",
-        "org-1",
-        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        1,
+        WireUpdateTarget::new(
+            "doc-sec",
+            "org-1",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            1,
+        ),
         &real_dek,
         &valid_bytes,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         false,
     );
     let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);

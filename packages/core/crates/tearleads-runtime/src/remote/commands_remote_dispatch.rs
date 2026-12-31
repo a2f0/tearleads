@@ -12,7 +12,7 @@ use tearleads_engine::sync::http::{SessionContext, SyncHttpClient};
 use tearleads_engine::sync::mutations::purge_request_limit;
 use tearleads_engine::sync::projections_wire::HeldProjectionCitations;
 
-use crate::auth::commands_remote_auth::execute_auth_workflow;
+use crate::auth::commands_remote_auth::{AuthWorkflowExecCtx, execute_auth_workflow};
 use crate::auth::commands_remote_auth_login::AuthRuntimeScratch;
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
 use crate::containers::commands_container_delete_purge::execute_container_delete_purge;
@@ -103,15 +103,17 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
                 auth.ok_or_else(|| SyncError::Protocol("missing auth runtime scratch".to_owned()))?;
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
             let res = execute_auth_workflow(
-                tx,
-                &mut admin,
-                rng,
-                held,
-                executor,
-                scratch,
+                AuthWorkflowExecCtx {
+                    storage: tx,
+                    admin: &mut admin,
+                    rng,
+                    held,
+                    executor,
+                    auth_scratch: scratch,
+                    now_ms: input.now_ms,
+                    now_iso: input.now_iso,
+                },
                 s,
-                input.now_ms,
-                input.now_iso,
                 &input.removal_committed,
             );
             if scratch.has_signed_in {

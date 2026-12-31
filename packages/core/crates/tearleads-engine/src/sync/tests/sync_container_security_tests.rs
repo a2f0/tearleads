@@ -11,8 +11,8 @@ use super::sync_container_query_helpers::{
 };
 use super::sync_container_stale_projection_helpers::folder_in;
 use super::sync_container_test_helpers::{
-    DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx, make_root_plan,
-    signer_keys_for,
+    ContainerTestEnv, DynamicMockHttp, SplitMixRng, UserActor, authed_mock_client, make_ctx,
+    make_root_plan, signer_keys_for,
 };
 use super::sync_document_stale_heal_keyring_helpers::push_stale_heal_for_actor;
 use crate::blobs::PureRustBulkCrypto;
@@ -329,12 +329,8 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     }
 
     assert_forged_carried_and_missing_grant_history_refused(
-        &mut db,
-        &mut rng,
-        &mut held,
-        &clock,
-        &alice,
-        &bob,
+        ContainerTestEnv::new(&mut db, &mut rng, &mut held, &clock),
+        (&alice, &bob),
         &root,
         forged_root,
         &ctx,
@@ -342,19 +338,15 @@ fn forged_container_public_key_and_grant_history_refused_across_workflows() {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn assert_forged_carried_and_missing_grant_history_refused(
-    db: &mut tearleads_sqlite::NativeSqliteConnection,
-    rng: &mut TestRng,
-    held: &mut HeldProjectionCitations,
-    clock: &FixedClock,
-    alice: &UserActor,
-    bob: &UserActor,
+    env: ContainerTestEnv<'_>,
+    (alice, bob): (&UserActor, &UserActor),
     root: &ContainerCreatePlan,
     forged_root: Value,
     ctx: &crate::sync::mutations::ContainerMutationContext<'_>,
     known_keks: &StringMap<Zeroizing<[u8; 32]>>,
 ) {
+    let (db, rng, held, clock) = env.parts();
     let crypto = PureRustBulkCrypto;
     let primary = build_container_rekey_plan(
         &crypto,

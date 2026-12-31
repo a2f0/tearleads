@@ -295,32 +295,22 @@ fn document_dek_wrap_bridge_keyring_signed_bundle_and_recovery_roundtrip() {
     verify_dek_keyring_signed_bundle_and_recovery(
         &mut rng,
         &alice,
-        doc_id,
-        &ctr_mh,
-        &ls_mh,
-        &dek1,
-        &dek2,
-        &comm1,
-        &comm2,
-        &env2,
-        &bridge.to_json(),
+        (doc_id, &ctr_mh, &ls_mh),
+        (&dek1, &dek2, &comm1, &comm2),
+        (&env2, &bridge.to_json()),
         &keks_map,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 fn verify_dek_keyring_signed_bundle_and_recovery(
     rng: &mut TestRng,
     alice: &UserActor,
-    doc_id: &str,
-    ctr_mh: &str,
-    ls_mh: &str,
-    dek1: &Zeroizing<[u8; 32]>,
-    dek2: &Zeroizing<[u8; 32]>,
-    comm1: &str,
-    comm2: &str,
-    env2: &crate::sync::crypto_dek_wrap::DocumentContentKeyTargetEnvelopeWire,
-    bridge_json: &serde_json::Value,
+    (doc_id, ctr_mh, ls_mh): (&str, &str, &str),
+    (dek1, dek2, comm1, comm2): (&Zeroizing<[u8; 32]>, &Zeroizing<[u8; 32]>, &str, &str),
+    (env2, bridge_json): (
+        &crate::sync::crypto_dek_wrap::DocumentContentKeyTargetEnvelopeWire,
+        &serde_json::Value,
+    ),
     keks_map: &StringMap<Zeroizing<[u8; 32]>>,
 ) {
     let crypto = &PureRustBulkCrypto;

@@ -23,10 +23,8 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     private lateinit var rootDir: File
-    private lateinit var legacyBlobsDir: File
     private lateinit var engineDir: File
     private lateinit var keyringDir: File
-    private lateinit var legacySqliteDir: File
     private var initializedOnIo = false
     private lateinit var keystore: TearleadsNativeKeystore
     private lateinit var manifestStore: TearleadsNativeManifestStore
@@ -35,10 +33,8 @@ class TearleadsEnginePlugin : Plugin() {
 
     override fun load() {
         rootDir = File(context.noBackupFilesDir, "tearleads")
-        legacyBlobsDir = File(rootDir, "blobs")
         engineDir = File(rootDir, "engine")
         keyringDir = File(rootDir, "keyring")
-        legacySqliteDir = File(rootDir, "sqlite")
     }
 
     private fun ensureInitializedOnIo() {
@@ -52,8 +48,6 @@ class TearleadsEnginePlugin : Plugin() {
                 backend = TearleadsNativeEngineBridge,
                 onWipeSiblingStorage = {
                     coordinator.clearForStorageWipe()
-                    tearleadsDeleteDirectoryRecursively(legacySqliteDir)
-                    tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
                     manifestStore.wipeAll()
                     keystore.wipeAll()
                 },
@@ -106,10 +100,8 @@ class TearleadsEnginePlugin : Plugin() {
     @PluginMethod
     fun getCapabilities(call: PluginCall) {
         runOnIo(call) {
-            val hasNativeData = tearleadsDirectoryHasFiles(engineDir)
             call.resolve(
                 JSObject()
-                    .put("hasNativeData", hasNativeData)
                     .put("nativeEngine", engineManager != null)
                     .put("nativeKeystore", true),
             )
@@ -232,8 +224,6 @@ class TearleadsEnginePlugin : Plugin() {
             BackgroundSyncCoordinator.forContext(context).clearForStorageWipe()
             engineManager?.wipeOwnStorage()
                 ?: tearleadsDeleteDirectoryRecursively(engineDir)
-            tearleadsDeleteDirectoryRecursively(legacySqliteDir)
-            tearleadsDeleteDirectoryRecursively(legacyBlobsDir)
             manifestStore.wipeAll()
             keystore.wipeAll()
             call.resolve()

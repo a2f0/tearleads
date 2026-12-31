@@ -111,43 +111,6 @@ test("initial mount refresh preserves the active keyring configuration when unch
   });
 });
 
-// The WebView shells (Capacitor/Electrobun) declare "raw-bytes" because
-// WKWebView cannot structured-clone a CryptoKey. Before this mode existed they
-// overrode createLocalKeyring instead, which made the keyring host-managed and
-// reported PIN locking as "Unavailable" on mobile. This is that path end to end:
-// the PIN keyring's inner keystore must agree on the record shape, or the
-// round-trip fails on the wrapping-key read.
-test("a raw-bytes WebView shell can set, lock, and unlock a PIN", async () => {
-  await withTestIndexedDb(createFakeIndexedDb(), async () => {
-    // Declaring only the key-material mode must NOT read as host-managed.
-    const { lockRef } = await mountLocalKeyringLockWithPin({
-      hostConfig: { localKeyringKeyMaterialStorage: "raw-bytes" },
-      pinCode: "824913",
-    });
-
-    act(() => {
-      expect(lockRef.current?.lock()).toBe(true);
-    });
-    await waitFor(() => {
-      expect(lockRef.current?.isLocked).toBe(true);
-    });
-
-    await act(async () => {
-      await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
-    });
-    await waitFor(() => {
-      expect(lockRef.current?.isLocked).toBe(false);
-    });
-
-    // The unlocked keyring must reopen the session wrapped before the PIN was
-    // set — proving the rewrap kept the raw-bytes inner key readable.
-    const unlocked = lockRef.current?.createLocalKeyring?.();
-    const session = await unlocked?.loadSession(BLOB_STORE_SCOPE);
-    expect(session).toBeTruthy();
-    session?.dispose();
-  });
-});
-
 test("a host-supplied keyring still disables PIN management", async () => {
   await withTestIndexedDb(createFakeIndexedDb(), async () => {
     const lockRef = renderLocalKeyringLock({
@@ -190,7 +153,6 @@ test("repeated PIN verification does not leak IndexedDB connections", async () =
   await withTestIndexedDb(indexedDB, async () => {
     (
       await createBrowserLocalKeyringForPinCode({
-        keyMaterialStorage: "raw-bytes",
         pinCode: "824913",
       }).getOrCreateSession(IDENTITY_SCOPE)
     ).dispose();
@@ -202,7 +164,6 @@ test("repeated PIN verification does not leak IndexedDB connections", async () =
     const manifestStore = createBrowserLocalKeyringManifestStore();
     const verifyCorrectPin = () =>
       verifyPinCode({
-        keyMaterialStorage: "raw-bytes",
         manifestStore,
         pinCode: "824913",
         scopes: [IDENTITY_SCOPE],
@@ -222,20 +183,17 @@ test("PIN verification requires every PIN-wrapped managed scope", async () => {
   await withTestIndexedDb(createFakeIndexedDb(), async () => {
     (
       await createBrowserLocalKeyringForPinCode({
-        keyMaterialStorage: undefined,
         pinCode: "111111",
       }).getOrCreateSession(IDENTITY_SCOPE)
     ).dispose();
     (
       await createBrowserLocalKeyringForPinCode({
-        keyMaterialStorage: undefined,
         pinCode: "222222",
       }).getOrCreateSession(BLOB_STORE_SCOPE)
     ).dispose();
 
     await expect(
       verifyPinCode({
-        keyMaterialStorage: undefined,
         manifestStore: createLocalStorageLocalKeyringManifestStore(),
         pinCode: "111111",
         scopes: [IDENTITY_SCOPE, BLOB_STORE_SCOPE],
@@ -243,7 +201,6 @@ test("PIN verification requires every PIN-wrapped managed scope", async () => {
     ).resolves.toBe(false);
     await expect(
       verifyPinCode({
-        keyMaterialStorage: undefined,
         manifestStore: createLocalStorageLocalKeyringManifestStore(),
         pinCode: "222222",
         scopes: [IDENTITY_SCOPE, BLOB_STORE_SCOPE],

@@ -12,8 +12,8 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use super::sync_document_voids_tests::{
-    build_encrypted_wire_update, make_apply_input, make_doc_auths, make_single_dek,
-    make_valid_note_update_bytes, make_writer_keys,
+    WireUpdateTarget, build_encrypted_wire_update, make_apply_input, make_doc_auths,
+    make_single_dek, make_valid_note_update_bytes, make_writer_keys,
 };
 use super::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::blobs::PureRustBulkCrypto;
@@ -192,14 +192,15 @@ fn malformed_envelope_and_failing_canary_never_void_while_confirmed_aead_refusal
 
     let u_good = build_encrypted_wire_update(
         &mut rng,
-        "doc-can",
-        "org-1",
-        "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-        1,
+        WireUpdateTarget::new(
+            "doc-can",
+            "org-1",
+            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            1,
+        ),
         &dek,
         &payload,
-        &pub_k,
-        &priv_k,
+        (&pub_k, &priv_k),
         false,
     );
     let apply =

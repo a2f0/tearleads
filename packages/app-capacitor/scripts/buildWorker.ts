@@ -22,10 +22,6 @@ if (import.meta.main) {
   const pdfAssetDirectories = ["cmaps", "wasm", "standard_fonts"] as const;
 
   await mkdir(publicDir, { recursive: true });
-  // Drop retired legacy SQLite worker and generated PDF.js assets so native
-  // packages carry only active runtime assets.
-  await rm(new URL("worker.js", publicDir), { force: true });
-  await rm(new URL("pdf.worker.js", publicDir), { force: true });
   await rm(new URL("pdfjs/", publicDir), { force: true, recursive: true });
 
   // The SDK's co-located Rust engine worker files, at the root where

@@ -276,14 +276,15 @@ pub(crate) fn push_stale_heal_for_actor<R: RngPort + ?Sized>(
     push_stale_heal_bundle(rng, clock, doc_projection, &ctx, known_keks, org_founder)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn assert_corrupt_inline_keyring_fails_hard(
     rng: &mut SplitMixRng,
     clock: &FixedClock,
     alice: &UserActor,
-    doc_plan: &MetadataDocumentCreatePlan,
-    root_v3: &ContainerRotationPlan,
-    healed2: &CapturedHealedBundle,
+    (doc_plan, root_v3, healed2): (
+        &MetadataDocumentCreatePlan,
+        &ContainerRotationPlan,
+        &CapturedHealedBundle,
+    ),
     ctx: &ContainerMutationContext<'_>,
     known_keks: &StringMap<Zeroizing<[u8; 32]>>,
 ) {

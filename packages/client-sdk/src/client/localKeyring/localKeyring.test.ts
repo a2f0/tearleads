@@ -8,7 +8,6 @@ import {
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
   createMemoryWrappingKeyKeystore,
-  createWebViewLocalKeyring,
   decodeLocalKeyringSqliteKey,
   type LocalKeyringManifest,
   type LocalKeyringManifestStore,
@@ -84,58 +83,12 @@ test("browser local keyring persists manifests and non-extractable wrapping keys
 });
 
 test("default browser local keyring fails when IndexedDB cannot clone a CryptoKey", async () => {
-  // WKWebView (e.g. an unsigned Electrobun dev app) cannot structured-clone a
-  // non-extractable CryptoKey into IndexedDB without keychain access.
   const indexedDB = createFakeIndexedDb({ rejectCryptoKeyValues: true });
   const manifestStorage = createTestManifestStorage();
   const keyring = createBrowserLocalKeyring({ indexedDB, manifestStorage });
 
   await expect(keyring.getOrCreateSession(scope)).rejects.toThrow(
     "can not be cloned",
-  );
-});
-
-test("WebView local keyring persists raw key bytes and reloads without CryptoKey cloning", async () => {
-  const indexedDB = createFakeIndexedDb({ rejectCryptoKeyValues: true });
-  const manifestStorage = createTestManifestStorage();
-  const keyring = createWebViewLocalKeyring({ indexedDB, manifestStorage });
-
-  // Round-trips through the same IndexedDB that rejects CryptoKey values, so the
-  // wrapping key must be persisted as raw bytes rather than a CryptoKey object.
-  const session = await keyring.getOrCreateSession(scope);
-  expect(decodeLocalKeyringSqliteKey(session.sqliteKey)).toHaveLength(32);
-
-  const reopened = await createWebViewLocalKeyring({
-    indexedDB,
-    manifestStorage,
-  }).loadSession(scope);
-
-  expect(reopened).not.toBeNull();
-  if (!reopened) {
-    throw new Error("Expected reopened WebView local keyring session");
-  }
-  expect(reopened.sqliteKey).toBe(session.sqliteKey);
-  expect(reopened.blobStoreKey).toEqual(session.blobStoreKey);
-  expect(reopened.identityPersistenceKey).toEqual(
-    session.identityPersistenceKey,
-  );
-});
-
-test("WebView local keyring rejects browser CryptoKey records", async () => {
-  const indexedDB = createFakeIndexedDb();
-  const manifestStorage = createTestManifestStorage();
-
-  await createBrowserLocalKeyring({
-    indexedDB,
-    manifestStorage,
-  }).getOrCreateSession(scope);
-
-  await expect(
-    createWebViewLocalKeyring({ indexedDB, manifestStorage }).loadSession(
-      scope,
-    ),
-  ).rejects.toThrow(
-    "IndexedDB wrapping key record is missing its raw key material",
   );
 });
 
@@ -271,6 +224,10 @@ test("local keyring refuses a manifest bound to the wrong secret context", async
     },
   };
   const tamperedStore: LocalKeyringManifestStore = {
+    createManifestIfAbsent: async (created) => ({
+      created: true,
+      manifest: created,
+    }),
     deleteManifest: async () => undefined,
     loadManifest: async () => tamperedManifest,
     saveManifest: async () => undefined,

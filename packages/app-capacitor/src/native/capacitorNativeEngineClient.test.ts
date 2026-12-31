@@ -314,16 +314,14 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed or missing capa
     resolveCapacitorNativeEngineCapabilities({
       ...basePlugin,
       getCapabilities: async () =>
-        JSON.parse(
-          '{"hasNativeData":false,"nativeEngine":"yes","nativeKeystore":true}',
-        ),
+        JSON.parse('{"nativeEngine":"yes","nativeKeystore":true}'),
     }),
   ).rejects.toThrow("malformed flags");
 
   await expect(
     resolveCapacitorNativeEngineCapabilities({
       ...basePlugin,
-      getCapabilities: async () => JSON.parse('{"hasNativeData":false}'),
+      getCapabilities: async () => JSON.parse("{}"),
     }),
   ).rejects.toThrow("malformed flags");
 
@@ -331,12 +329,9 @@ test("resolveCapacitorNativeEngineCapabilities rejects malformed or missing capa
     await resolveCapacitorNativeEngineCapabilities({
       ...basePlugin,
       getCapabilities: async () =>
-        JSON.parse(
-          '{"hasNativeData":true,"nativeEngine":true,"nativeKeystore":true}',
-        ),
+        JSON.parse('{"nativeEngine":true,"nativeKeystore":true}'),
     }),
   ).toEqual({
-    hasNativeData: true,
     nativeEngine: true,
     nativeKeystore: true,
   });

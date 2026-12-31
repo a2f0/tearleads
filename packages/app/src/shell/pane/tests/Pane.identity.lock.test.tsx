@@ -64,7 +64,6 @@ async function persistUnlockableBlobStoreManifest(
   pinCode: string,
 ): Promise<void> {
   const session = await createBrowserLocalKeyringForPinCode({
-    keyMaterialStorage: undefined,
     pinCode,
   }).getOrCreateSession({
     namespace: LOCAL_BLOB_STORE_SCOPE_NAMESPACE,

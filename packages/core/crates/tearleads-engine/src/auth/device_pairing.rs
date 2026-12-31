@@ -22,13 +22,13 @@ use tearleads_core::pqc::{
 use zeroize::Zeroizing;
 
 use super::device_chain_read::fetch_optional_verified_device_chain_unpersisted;
-use super::device_enrollment::build_enrollment_row;
+use super::device_enrollment::{EnrollmentRowSpec, build_enrollment_row};
 use super::device_keys::{
     UserDeviceDescriptor, generate_user_device_keys, seal_device_pairing_descriptor,
 };
 pub use super::device_pairing_approver::{
-    ApprovedDevicePairingOutcome, DevicePairingCandidate, approve_device_pairing,
-    inspect_device_pairing,
+    ApproveDevicePairingInput, ApprovedDevicePairingOutcome, DevicePairingCandidate,
+    approve_device_pairing, inspect_device_pairing,
 };
 pub use super::device_pairing_replace::{is_unknown_sign_in_key, require_stored_device_unknown};
 use super::device_pairing_replace::{lists_stored_device, withdraw_paired_device};
@@ -281,7 +281,6 @@ pub fn poll_device_pairing<H: HttpPort + ?Sized>(
 /// # Errors
 /// Returns [`SyncError`] if the session is not `Approved`, or if auth, chain
 /// verification, ML-KEM unwrap, or storage fails.
-#[allow(clippy::too_many_arguments)]
 pub fn finish_device_pairing<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
@@ -315,10 +314,12 @@ where
         client,
         crypto,
         rng,
-        session,
-        &approved,
-        auth_options,
-        now_iso,
+        &PairingFinishInput {
+            session,
+            approved: &approved,
+            auth_options,
+            now_iso,
+        },
     );
     match &res {
         Ok(_) => {
@@ -338,16 +339,19 @@ where
     res
 }
 
-#[allow(clippy::too_many_arguments)]
+struct PairingFinishInput<'a> {
+    session: &'a InitiatorPairingSession,
+    approved: &'a ApprovedPairingPayload,
+    auth_options: &'a AuthenticateOptions<'a>,
+    now_iso: &'a str,
+}
+
 fn finish_pairing_inner<S, H, K, C, R>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
     rng: &mut R,
-    session: &InitiatorPairingSession,
-    approved: &ApprovedPairingPayload,
-    auth_options: &AuthenticateOptions<'_>,
-    now_iso: &str,
+    input: &PairingFinishInput<'_>,
 ) -> Result<FinishedDevicePairing, SyncError>
 where
     S: StoragePort + ?Sized,
@@ -356,8 +360,9 @@ where
     C: BulkCryptoPort + ?Sized,
     R: RngPort + ?Sized,
 {
+    let (session, approved, now_iso) = (input.session, input.approved, input.now_iso);
     let api_origin = client.api_origin().to_owned();
-    let mut opts = auth_options.clone();
+    let mut opts = input.auth_options.clone();
     opts.user_id = Some(approved.user_id.as_str());
     let authenticated = authenticate_with_signing_key(
         client,
@@ -424,16 +429,15 @@ where
     let raw = copy_zeroized_secrets(&secrets);
     let version = u32::try_from(snap.checkpoint.version)
         .map_err(|_| SyncError::protocol("checkpoint version out of u32 range"))?;
-    let row = build_enrollment_row(
+    let row = build_enrollment_row(&EnrollmentRowSpec::at_checkpoint(
         &api_origin,
         &approved.user_id,
         DeviceEnrollmentStatus::Enrolled,
         &session.device_keys,
         &raw,
-        snap.checkpoint.version,
-        &snap.checkpoint.state_hash,
+        &snap.checkpoint,
         now_iso,
-    )?;
+    ))?;
 
     let enrollment = persist_paired_enrollment_atomically(
         storage,

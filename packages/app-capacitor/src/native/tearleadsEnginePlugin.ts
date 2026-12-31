@@ -6,7 +6,6 @@ export interface TearleadsEnginePushEvent {
 }
 
 export interface TearleadsEngineCapabilities {
-  readonly hasNativeData: boolean;
   readonly nativeEngine: boolean;
   readonly nativeKeystore: boolean;
 }
@@ -92,11 +91,9 @@ export async function resolveCapacitorNativeEngineCapabilities(
   if (typeof raw !== "object" || raw === null) {
     throw new Error("TearleadsEngine.getCapabilities returned invalid data.");
   }
-  const hasNativeData = Reflect.get(raw, "hasNativeData");
   const nativeEngine = Reflect.get(raw, "nativeEngine");
   const nativeKeystore = Reflect.get(raw, "nativeKeystore");
   if (
-    typeof hasNativeData !== "boolean" ||
     typeof nativeEngine !== "boolean" ||
     typeof nativeKeystore !== "boolean"
   ) {
@@ -105,7 +102,6 @@ export async function resolveCapacitorNativeEngineCapabilities(
     );
   }
   return {
-    hasNativeData,
     nativeEngine,
     nativeKeystore,
   };

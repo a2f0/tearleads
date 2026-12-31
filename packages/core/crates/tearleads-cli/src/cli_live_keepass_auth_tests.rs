@@ -22,7 +22,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tearleads_client::ports::ClockPort;
 use tearleads_core::identity::seed_phrase_from_entropy;
 use tearleads_engine::auth::device_enrollment::self_pin_root_identity;
-use tearleads_engine::auth::device_management::list_user_devices;
+use tearleads_engine::auth::device_management::{ListUserDevicesInput, list_user_devices};
 use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_host::account_store::NativeAccountStore;
 use tearleads_host::clock_rng::{NativeClock, NativeRng};
@@ -220,12 +220,14 @@ fn live_api_cli_keepass_roundtrip_identities_switch_storage_clear_and_logout() {
                 inspect_store.db_mut(),
                 client,
                 &PureRustBulkCrypto,
-                &auth.session.user_id,
-                &alice_derived.keys.signing_public_key,
-                &alice_derived.keys.encapsulation_public_key,
-                &alice_derived.keys.encapsulation_secret_key,
-                None,
-                &now_iso,
+                &ListUserDevicesInput {
+                    user_id: &auth.session.user_id,
+                    root_signing_public_key: &alice_derived.keys.signing_public_key,
+                    root_recovery_public_key: &alice_derived.keys.encapsulation_public_key,
+                    unwrap_secret_key: &alice_derived.keys.encapsulation_secret_key,
+                    current_device_id: None,
+                    now_iso: &now_iso,
+                },
             )
             .map_err(CliError::from)
         },

@@ -82,9 +82,11 @@ where
     fetch_optional_verified_device_chain_inner(
         storage,
         client,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
+        &DeviceChainReadTarget {
+            user_id,
+            root_signing_public_key,
+            root_recovery_public_key,
+        },
         now_iso,
         RootPinPolicy::RequirePinned,
         true,
@@ -113,22 +115,27 @@ where
     fetch_optional_verified_device_chain_inner(
         storage,
         client,
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
+        &DeviceChainReadTarget {
+            user_id,
+            root_signing_public_key,
+            root_recovery_public_key,
+        },
         now_iso,
         RootPinPolicy::AllowUnpinnedForPairing,
         false,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+struct DeviceChainReadTarget<'a> {
+    user_id: &'a str,
+    root_signing_public_key: &'a [u8],
+    root_recovery_public_key: &'a [u8],
+}
+
 fn fetch_optional_verified_device_chain_inner<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    user_id: &str,
-    root_signing_public_key: &[u8],
-    root_recovery_public_key: &[u8],
+    target: &DeviceChainReadTarget<'_>,
     now_iso: &str,
     pin_policy: RootPinPolicy,
     persist_checkpoint: bool,
@@ -139,9 +146,9 @@ where
     K: ClockPort + ?Sized,
 {
     let mut step = DeviceChainReadStep::new(
-        user_id,
-        root_signing_public_key,
-        root_recovery_public_key,
+        target.user_id,
+        target.root_signing_public_key,
+        target.root_recovery_public_key,
         pin_policy,
         persist_checkpoint,
     );

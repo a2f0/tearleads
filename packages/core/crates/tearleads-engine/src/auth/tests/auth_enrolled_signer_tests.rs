@@ -18,7 +18,8 @@ use tearleads_core::keying::KeyingVerificationCode;
 use super::auth_device_enrollment_tests::{StatefulDeviceChainHttp, gen_root_keys};
 use crate::admin::tests::admin_personal_org_rotation_tests::remove_device;
 use crate::auth::device_enrollment::{
-    DeviceEnrollmentOutcome, RootKeyMaterial, decode_enrollment_keys, enroll_user_device,
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, RootKeyMaterial, decode_enrollment_keys,
+    enroll_user_device,
 };
 use crate::auth::enrolled_signer::{EnrolledSigner, enrolled_user_keys, load_enrolled_signer};
 use crate::blobs::PureRustBulkCrypto;
@@ -118,12 +119,14 @@ impl World {
             self.server.chain.seed_genesis_for_db(
                 &mut db,
                 ORIGIN,
-                ALICE,
-                &self.root,
                 &mut self.rng,
-                Some(label),
-                None,
-                NOW_ISO,
+                &EnrollUserDeviceInput {
+                    user_id: ALICE,
+                    root_keys: &self.root,
+                    label: Some(label),
+                    descriptor: None,
+                    now_iso: NOW_ISO,
+                },
             )
         } else {
             self.with_client(|client, root, rng| {
@@ -132,11 +135,13 @@ impl World {
                     client,
                     &PureRustBulkCrypto,
                     rng,
-                    ALICE,
-                    root,
-                    Some(label),
-                    None,
-                    NOW_ISO,
+                    &EnrollUserDeviceInput {
+                        user_id: ALICE,
+                        root_keys: root,
+                        label: Some(label),
+                        descriptor: None,
+                        now_iso: NOW_ISO,
+                    },
                 )
             })
             .unwrap()

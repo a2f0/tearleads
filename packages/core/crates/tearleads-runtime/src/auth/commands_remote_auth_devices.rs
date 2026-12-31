@@ -5,7 +5,9 @@ use serde_json::Value;
 use tearleads_client::repos::device_enrollments::{
     DeviceEnrollmentStatus, get_user_device_enrollment,
 };
-use tearleads_engine::auth::device_enrollment::{DeviceEnrollmentOutcome, enroll_user_device};
+use tearleads_engine::auth::device_enrollment::{
+    DeviceEnrollmentOutcome, EnrollUserDeviceInput, enroll_user_device,
+};
 use tearleads_engine::auth::device_keys::UserDeviceDescriptor;
 use tearleads_engine::auth::device_management::{
     DeviceFieldUpdate, UpdateUserDeviceFieldInput, UpdateUserDeviceFieldOutcome,
@@ -95,11 +97,13 @@ pub(crate) fn execute_device_enrollment<H: EngineHostCallbacks>(
                 ctx.client,
                 &PureRustBulkCrypto,
                 ctx.rng,
-                user_id,
-                root_keys,
-                label.as_deref(),
-                descriptor.as_ref(),
-                ctx.now_iso,
+                &EnrollUserDeviceInput {
+                    user_id,
+                    root_keys,
+                    label: label.as_deref(),
+                    descriptor: descriptor.as_ref(),
+                    now_iso: ctx.now_iso,
+                },
             )?;
             let data = match outcome {
                 DeviceEnrollmentOutcome::Enrolled {

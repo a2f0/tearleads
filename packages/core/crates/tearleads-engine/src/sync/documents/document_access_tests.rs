@@ -29,7 +29,7 @@ use crate::sync::tests::sync_container_test_helpers::{
 use crate::sync::tests::sync_transport_tests::json_resp;
 use crate::sync::trust::served_organization_tests::fixtures::NOW;
 use crate::sync::trust::served_organization_tests::{DOCUMENT, FOLDER, HOME, World, document_in};
-use crate::test_support::{AttachmentPlace, FixedClock, TestRng};
+use crate::test_support::{AttachmentBindingIds, AttachmentPlace, FixedClock, TestRng};
 
 const ORIGIN: &str = "https://api.tearleads.test";
 const BLOB_ID: &str = "66666666-6666-4666-8666-666666666666";
@@ -65,14 +65,9 @@ fn make_signed_binding(
     };
     place.listing(
         &mut TestRng(71),
-        BLOB_ID,
-        BINDING_ID,
-        document_id,
-        "slot-1",
-        manifest_hash,
-        folder_hash,
-        &KEY,
-        &plan,
+        AttachmentBindingIds::new(BLOB_ID, BINDING_ID, document_id, "slot-1"),
+        (manifest_hash, folder_hash),
+        (&KEY, &plan),
     )
 }
 

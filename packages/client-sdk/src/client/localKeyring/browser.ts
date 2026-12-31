@@ -9,13 +9,11 @@ import type {
   LocalKeyring,
   LocalKeyringManifestStorage,
   LocalKeyringManifestStore,
-  WrappingKeyMaterialStorage,
 } from "./types";
 
 export interface BrowserLocalKeyringOptions {
   readonly databaseName?: string | undefined;
   readonly indexedDB?: IDBFactory | undefined;
-  readonly keyMaterialStorage?: WrappingKeyMaterialStorage | undefined;
   /** Explicit manifest store; overrides the default IndexedDB/localStorage selection. */
   readonly manifestStore?: LocalKeyringManifestStore | undefined;
   /** localStorage-backed manifest storage (forces the localStorage store). */
@@ -85,31 +83,10 @@ export function createBrowserLocalKeyring(
     keystore: createIndexedDbWrappingKeyKeystore({
       databaseName: options.databaseName,
       indexedDB: options.indexedDB,
-      keyMaterialStorage: options.keyMaterialStorage,
       objectStoreName: options.objectStoreName,
       provider: options.provider,
     }),
     manifestStore: resolveBrowserLocalKeyringManifestStore(options),
     now: options.now,
-  });
-}
-
-/**
- * Browser local keyring tuned for WKWebView-based desktop/mobile shells
- * (Electrobun, Capacitor). Identical to {@link createBrowserLocalKeyring} except
- * the IndexedDB wrapping key is persisted as raw exported bytes instead of a live
- * CryptoKey object. WKWebView serializes a CryptoKey by writing a "WebCrypto
- * master key" to the macOS keychain, which fails with `errSecInteractionNotAllowed`
- * (-25308) in an unsigned app and aborts the IndexedDB write (and can crash the
- * WebContent process). Persisting raw bytes avoids the keychain entirely, at the
- * cost of an extractable wrapping key at rest — acceptable for a local shell whose
- * IndexedDB is already only reachable by the signed-in OS user.
- */
-export function createWebViewLocalKeyring(
-  options: BrowserLocalKeyringOptions = {},
-): LocalKeyring {
-  return createBrowserLocalKeyring({
-    ...options,
-    keyMaterialStorage: options.keyMaterialStorage ?? "raw-bytes",
   });
 }

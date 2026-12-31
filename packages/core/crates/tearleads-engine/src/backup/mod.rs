@@ -28,6 +28,7 @@ pub mod validation;
 mod waiting_moves;
 mod waiting_work;
 
+#[cfg(test)]
 use std::fmt;
 
 use tearleads_client::backup::table::{BackupIndex, BackupTable};
@@ -37,7 +38,9 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::schema::SchemaError;
 use thiserror::Error;
 
-use crate::blobs::{BlobByteSource, BlobError};
+#[cfg(test)]
+use crate::blobs::BlobByteSource;
+use crate::blobs::BlobError;
 
 /// `.tbu` manifest format identifier (`BACKUP_MANIFEST_FORMAT`).
 pub const BACKUP_MANIFEST_FORMAT: &str = "tearleads.local-backup.manifest";
@@ -215,14 +218,16 @@ impl BackupByteSink for VecBackupSink {
     }
 }
 
-/// Streaming attachment blob entry supplied to [`codec::encode_backup_to_sink`].
-pub struct BackupBlobStreamEntry<'a> {
+/// Streaming attachment blob entry supplied to the backup stream encoder in tests.
+#[cfg(test)]
+pub(crate) struct BackupBlobStreamEntry<'a> {
     /// Attachment storage key.
-    pub storage_key: &'a str,
+    pub(crate) storage_key: &'a str,
     /// Random-access byte source read in 5 MiB parts during encoding.
-    pub source: &'a dyn BlobByteSource,
+    pub(crate) source: &'a dyn BlobByteSource,
 }
 
+#[cfg(test)]
 impl fmt::Debug for BackupBlobStreamEntry<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BackupBlobStreamEntry")
