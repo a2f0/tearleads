@@ -4,105 +4,35 @@ import {
   carriedRekeyStages,
   principalPolicyMutationAcknowledgements,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import {
-  CARRIED_REKEY_STAGE_ERROR_CODES,
-  isCommitOrganizationGroupPolicyResponse,
-} from "@tearleads/validators/response";
+import { CARRIED_REKEY_STAGE_ERROR_CODES } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
-import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
-  carriedRekeyStageHeaders,
   expectCarriedRekeyStageStatus,
   openCarriedRekeyStage,
   uploadCarriedRekeyStageChunkRequest,
 } from "../../../test/helpers/containers/carriedRekeyStages";
-import { buildContainerGrantRequest } from "../../../test/helpers/containers/containerGrantMutation";
 import { buildRekeyRequest } from "../../../test/helpers/containers/containerMutationRotations";
 import {
   fetchContainerProjection,
   rekeyPureApiContainer,
 } from "../../../test/helpers/containers/pureApiContainerOps";
-import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
-  accessManifestFromContainerResponse,
-  kekStateFromContainerResponse,
-} from "../../../test/helpers/keyingWriterProjectionKit";
-import { prepareRotation } from "../../../test/helpers/principals/policyRotationFixture";
+  commitAndCapturePreparedPolicy,
+  expectExactPreparedPolicyReplay,
+  prepareTwoLevelCarriedRekeyTree,
+} from "../../../test/helpers/principals/policyRotationFixture";
 import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
 import {
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
-import { registerUser } from "../../../test/helpers/registerUser";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
-import { routeApp } from "../../routeApp";
 
 test("principal policy commit promotes a carried-rekey stage, deletes it, and replays exact acknowledgements", async () => {
-  const grantee = createTestUser();
-  await registerUser(grantee);
-  await authenticate(grantee);
-
-  let tree: {
-    lower: string;
-    upper: string;
-    upperBundle: Awaited<
-      ReturnType<typeof accessManifestFromContainerResponse>
-    >;
-    upperKek: Awaited<ReturnType<typeof kekStateFromContainerResponse>>;
-  } | null = null;
-  const prepared = await prepareRotation({
-    beforeSigning: async (owner, root) => {
-      const upper = await createChildContainer({ parent: root, signer: owner });
-      const upperBundle = await accessManifestFromContainerResponse(upper);
-      const upperKek = await kekStateFromContainerResponse(upper);
-      const lower = await createChildContainer({
-        parent: { bundle: upperBundle, kekState: upperKek },
-        parentPath: [root.bundle],
-        signer: owner,
-      });
-      const lowerBundle = await accessManifestFromContainerResponse(lower);
-      const granted = await routeApp.request(
-        `/containers/${lower.containerId}/share`,
-        {
-          body: JSON.stringify(
-            await buildContainerGrantRequest({
-              parentKekState: upperKek,
-              previous: lowerBundle,
-              previousContainerPath: [root.bundle, upperBundle, lowerBundle],
-              previousKekState: await kekStateFromContainerResponse(lower),
-              recipient: grantee,
-              signer: owner,
-            }),
-          ),
-          headers: carriedRekeyStageHeaders(owner.token),
-          method: "POST",
-        },
-      );
-      expect(granted.status).toBe(200);
-      tree = {
-        lower: lower.containerId,
-        upper: upper.containerId,
-        upperBundle,
-        upperKek,
-      };
-      return root;
-    },
-  });
-  invariant(tree, "expected tree");
-  const { upper, upperBundle, upperKek } = tree;
+  const { carriedUpper, prepared, upper } =
+    await prepareTwoLevelCarriedRekeyTree();
   const organizationId = await getDefaultOrganizationId(prepared.owner.userId);
   const groupId = prepared.nextPolicy.principalId;
-
-  const carriedUpper = await buildRekeyRequest({
-    parentKekState: prepared.rootRekey.kekState,
-    previous: upperBundle,
-    previousContainerPath: [prepared.rootRekey.bundle, upperBundle],
-    previousKekState: upperKek,
-    replacementPrincipalPolicy: prepared.nextPolicy,
-    signer: prepared.owner,
-  });
 
   const commitPolicyWithStage = (
     stageId: string,
@@ -210,23 +140,14 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
   });
 
   // Promote the `principal_policy` stage atomically with the direct rematerializations.
-  let originalRequest: { path: string; init: RequestInit } | undefined;
-  const committed = await commitPolicyWithStage(
-    stage.stageId,
-    prepared.containerMutations,
-    (path, init) => {
-      originalRequest = { init, path };
-      return requestPreparedPrincipalPolicy(path, init);
-    },
-  );
-  expect(committed.status, (await committed.clone().text()).slice(0, 300)).toBe(
-    200,
-  );
-  const committedBody: unknown = await committed.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(committedBody) && originalRequest,
-    "expected committed policy response",
-  );
+  const { committedBody, originalRequest } =
+    await commitAndCapturePreparedPolicy((request) =>
+      commitPolicyWithStage(
+        stage.stageId,
+        prepared.containerMutations,
+        request,
+      ),
+    );
   expect(
     committedBody.groupPolicy.containerMutations.map(
       (item) => item.containerId,
@@ -245,14 +166,7 @@ test("principal policy commit promotes a carried-rekey stage, deletes it, and re
   ).toEqual([]);
 
   // Exact replay succeeds even though the stage row has already been deleted.
-  const replayed = await requestPreparedPrincipalPolicy(
-    originalRequest.path,
-    originalRequest.init,
-  );
-  expect(replayed.status, (await replayed.clone().text()).slice(0, 300)).toBe(
-    200,
-  );
-  expect(await replayed.json()).toEqual(committedBody);
+  await expectExactPreparedPolicyReplay(originalRequest, committedBody);
 
   // Deleting a staged acknowledgement breaks exact replay (fails closed 409).
   await db

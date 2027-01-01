@@ -9,10 +9,13 @@ import { identityBoundRouteApp as routeApp } from "../../../test/helpers/auth/id
 import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
   createPolicyTestGroup,
-  createSignedPrincipalState,
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
+import {
+  expectJsonErrorResponse,
+  signSoloGroupPolicyState,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { createRequestLifetimeBindings } from "../../middleware/requestLifetime";
 import { deleteOrganizationGroupRows } from "../../workflows/organizations/groups/groupDeletion";
@@ -23,14 +26,7 @@ test("a lost compound commit response remains recoverable after a later policy u
   const organizationId = await getDefaultOrganizationId(actor.userId);
   const groupId = crypto.randomUUID();
   await createPolicyTestGroup(actor.userId, groupId);
-  const initial = await createSignedPrincipalState({
-    principalType: "group",
-    principalId: groupId,
-    signerUserId: actor.userId,
-    signerUserKeyFingerprint: actor.fingerprint,
-    signingPrivateKey: actor.signing.signingPrivateKey,
-    members: [{ userId: actor.userId }],
-  });
+  const initial = await signSoloGroupPolicyState(actor, groupId);
   const committed = Promise.withResolvers<unknown>();
   const release = Promise.withResolvers<void>();
   let holdResponse = true;
@@ -87,13 +83,7 @@ test("a lost compound commit response remains recoverable after a later policy u
     controller.abort();
     expect(await interrupted).toBeInstanceOf(Error);
     release.resolve();
-    const second = await createSignedPrincipalState({
-      principalType: "group",
-      principalId: groupId,
-      signerUserId: actor.userId,
-      signerUserKeyFingerprint: actor.fingerprint,
-      signingPrivateKey: actor.signing.signingPrivateKey,
-      members: [{ userId: actor.userId }],
+    const second = await signSoloGroupPolicyState(actor, groupId, {
       version: 2,
       keyEpoch: 2,
       prevStateHash: first.groupPolicy.head.stateHash,
@@ -202,8 +192,7 @@ test("a lost compound commit response remains recoverable after a later policy u
         originalRequest.path,
         originalRequest.init,
       );
-      expect(corrupt.status).toBe(409);
-      expect(await corrupt.json()).toEqual({ error });
+      await expectJsonErrorResponse(corrupt, 409, error);
     }
     await deleteOrganizationGroupRows({
       executor: db,

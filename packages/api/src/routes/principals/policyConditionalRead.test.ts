@@ -1,19 +1,20 @@
 import { expect, test } from "bun:test";
-import { db } from "@tearleads/api-shared/postgres";
-import { principalMembershipProjection } from "@tearleads/api-shared/schema";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import {
   isPrincipalPolicyPageResponse,
   isPrincipalPolicyUnchangedResponse,
   PrincipalPolicyPageResponseSchema,
 } from "@tearleads/validators/response";
-import { eq } from "drizzle-orm";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
   loadOrganizationGroups,
   registerAndAuthenticateUsers,
 } from "../../../test/helpers/principalPolicyReadFixtures";
 import { requestAfterPrincipalPreparation } from "../../../test/helpers/principals/principalPreparationRequest";
+import {
+  expectJsonErrorResponse,
+  tamperProjectionRoleToMember,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import { routeApp } from "../../routeApp";
 
 function get(actor: TestUser, path: string) {
@@ -86,22 +87,18 @@ test("a conditional discovery read keeps live authorization and verification", a
   const head = await currentHead(owner, path);
   const named = conditional(path, head.version, head.stateHash);
 
-  const denied = await get(outsider, named);
-  expect(denied.status).toBe(403);
-  expect(await denied.json()).toEqual({
-    error: "Principal policy access denied",
-  });
+  await expectJsonErrorResponse(
+    await get(outsider, named),
+    403,
+    "Principal policy access denied",
+  );
 
-  await db
-    .update(principalMembershipProjection)
-    .set({ role: "member" })
-    .where(eq(principalMembershipProjection.principalId, adminGroupId));
-  const tampered = await get(owner, named);
-  expect(tampered.status).toBe(409);
-  expect(await tampered.json()).toEqual({
-    error:
-      "Stored principal policy failed integrity verification: principal policy projection root does not match projection",
-  });
+  await tamperProjectionRoleToMember(adminGroupId);
+  await expectJsonErrorResponse(
+    await get(owner, named),
+    409,
+    "Stored principal policy failed integrity verification: principal policy projection root does not match projection",
+  );
 });
 
 test("a conditional discovery read names one whole unpinned head", async () => {

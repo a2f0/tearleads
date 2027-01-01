@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { principalStatePayloads } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
   DOCUMENT_PROJECTION_ERROR_CODES,
@@ -13,21 +12,19 @@ import {
   fetchContainerProjection,
 } from "../../../test/helpers/containers/pureApiContainerOps";
 import { createPureApiDocument } from "../../../test/helpers/documents/pureApiDocumentOps";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
 import { deleteGroupRequest } from "../../../test/helpers/organizations/organizationGroup";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
-import {
-  getPolicy,
-  registerAndAuthenticateUsers,
-} from "../../../test/helpers/principalPolicyReadFixtures";
+import { getPolicy } from "../../../test/helpers/principalPolicyReadFixtures";
 import { loadVerifiedPrincipalPolicy } from "../../../test/helpers/principals/principalPolicy";
+import {
+  expectContainerProjectionDenied,
+  setupOwnerAndReaderWithRecoveredRoot,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/principals/projectionPolicyEvidenceAssertions";
 import {
   grantRootThroughRotatedReadGroup,
   signGroupSuccessor,
   submitSuccessor,
 } from "../../../test/helpers/principals/rotatedReadGroupGrant";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
 import {
   decodeServedContainerProjection,
   decodeServedContainerProjectionItem,
@@ -39,14 +36,8 @@ import { clearAccessManifestVerificationMarkers } from "../../../test/helpers/ve
 import { clearProjectionDirectoryBindingsCache } from "../../workflows/principals/projection/projectionDirectoryBindings";
 
 test("container and document projections preserve deleted-group evidence and reject tampered historical directories", async () => {
-  const owner = createTestUser();
-  const reader = createTestUser();
-  await registerAndAuthenticateUsers(owner, reader);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
+  const { organizationId, owner, reader, root } =
+    await setupOwnerAndReaderWithRecoveredRoot();
   const granted = await grantRootThroughRotatedReadGroup({
     actor: owner,
     reader,
@@ -93,17 +84,10 @@ test("container and document projections preserve deleted-group evidence and rej
   expect((await getPolicy(owner, "group", granted.groupId)).status).toBe(403);
   await clearAccessManifestVerificationMarkers();
 
-  const denied = await queryContainerWriterProjectionRequest(
+  await expectContainerProjectionDenied(
     root.kekState.containerId,
     reader.token,
   );
-  expect(denied.status).toBe(200);
-  expect(
-    decodeServedContainerProjectionItem(await denied.json()),
-  ).toMatchObject({
-    containerId: root.kekState.containerId,
-    failure: expect.objectContaining({ status: 403 }),
-  });
 
   const ownerProjRes = await queryContainerWriterProjectionRequest(
     root.kekState.containerId,

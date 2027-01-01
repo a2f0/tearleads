@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { groups as groupsTable } from "@tearleads/api-shared/schema";
 import {
   generateKemSeedAndKeyPair,
   wrapDekForRecipients,
@@ -9,7 +8,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
 import { getCurrentOrganizationAdminAuthority } from "../../../test/helpers/organizations/organizationAdmin";
-import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
 import {
   getGroupPolicyBundle,
   requestGroupPolicy,
@@ -24,6 +22,10 @@ import {
   submitOrganizationGroupPolicyCommit,
   toPolicyRequest,
 } from "../../../test/helpers/principals/principalPolicy";
+import {
+  expectJsonErrorResponse,
+  setupOrgAdminAndMemberWithGroup,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import {
   registerAndAuthenticateWithOrganization,
   registeredUser,
@@ -73,10 +75,11 @@ test("PUT /principals/:principalType/:principalId/policy rejects a non-signer an
     organizationId,
   });
 
-  expect(attackResponse.status).toBe(403);
-  expect(await attackResponse.json()).toEqual({
-    error: "Principal policy signer does not match authenticated requester",
-  });
+  await expectJsonErrorResponse(
+    attackResponse,
+    403,
+    "Principal policy signer does not match authenticated requester",
+  );
 
   // The legitimate envelopes must survive untouched.
   const policyBundle = await getGroupPolicyBundle(owner, principalId);
@@ -103,28 +106,16 @@ test("PUT /principals/:principalType/:principalId/policy rejects signers who are
     signedState,
   });
 
-  expect(response.status).toBe(403);
-  expect(await response.json()).toEqual({
-    error: "Principal state signer must be an admin",
-  });
+  await expectJsonErrorResponse(
+    response,
+    403,
+    "Principal state signer must be an admin",
+  );
 });
 
 test("PUT /principals/:principalType/:principalId/policy allows org admins to update org-scoped group policy", async () => {
-  const orgAdmin = createTestUser();
-  const organizationId =
-    await registerAndAuthenticateWithOrganization(orgAdmin);
-  const groupAdmin = await registeredUser();
-  await addOrganizationMember({
-    actor: orgAdmin,
-    member: groupAdmin,
-    organizationId,
-  });
-
-  const groupId = crypto.randomUUID();
-  await db.insert(groupsTable).values({
-    id: groupId,
-    organizationId,
-  });
+  const { groupAdmin, groupId, orgAdmin, organizationId } =
+    await setupOrgAdminAndMemberWithGroup();
   const externalAuthority =
     await getCurrentOrganizationAdminAuthority(organizationId);
 
