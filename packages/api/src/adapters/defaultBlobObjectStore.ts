@@ -1,6 +1,6 @@
 import { S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
+import { readEnvironmentValue } from "@tearleads/api-shared/environment";
 import {
-  readEnvironmentValue,
   readS3BlobStoreSettings,
   type S3BlobStoreEnv,
 } from "@tearleads/api-shared/s3-settings";

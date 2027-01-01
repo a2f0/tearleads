@@ -1,7 +1,5 @@
 import { readEnvironmentValue } from "./environmentValues";
 
-export { readEnvironmentValue };
-
 /** The environment that names the S3 bucket blobs are stored in. */
 export interface S3BlobStoreEnv {
   readonly BLOB_OBJECT_STORE?: string | undefined;

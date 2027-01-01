@@ -3,8 +3,8 @@ import {
   type ListObjectsV2CommandInput,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { readEnvironmentValue } from "@tearleads/api-shared/environment";
 import {
-  readEnvironmentValue,
   readS3BlobStoreSettings,
   type S3BlobStoreEnv,
   type S3BlobStoreSettings,
