@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import {
+  captureRejection,
   createCoordinator as coordinator,
   createRecordingBackend as createBackend,
-  createDeferred,
+  createGate,
+  flushMacrotask,
+  neverSettles,
+  pauseLogin,
+  runNoopRead,
+  startGatedCheckout,
 } from "../../../test/helpers/client/revenueCatFakes";
 import {
   RevenueCatCheckoutAbandonedError,
@@ -11,19 +17,9 @@ import {
 } from "./revenueCatErrors";
 
 test("checkout blocks identity changes but not provider reads", async () => {
-  const backend = createBackend();
-  const checkout = createDeferred();
-  const checkoutStarted = createDeferred();
-  const identity = coordinator(backend);
-  await identity.identify("user-1");
-  const purchasing = identity.runCheckout({
-    operation: async () => {
-      checkoutStarted.resolve();
-      await checkout.promise;
-      return "purchased";
-    },
+  const { backend, checkout, identity, purchasing } = await startGatedCheckout({
+    result: "purchased",
   });
-  await checkoutStarted.promise;
 
   await identity.identify("user-1");
   const read = identity.runProviderOperation({
@@ -43,7 +39,7 @@ test("checkout blocks identity changes but not provider reads", async () => {
   expect(backend.calls).toEqual(["configure:user-1"]);
   expect(laterReadStarted).toBe(false);
 
-  checkout.resolve();
+  checkout.release.resolve();
   expect(await purchasing).toBe("purchased");
   await Promise.all([identifying, laterRead]);
   expect(backend.calls).toEqual(["configure:user-1", "login:user-2"]);
@@ -52,42 +48,32 @@ test("checkout blocks identity changes but not provider reads", async () => {
 
 test("a restore waits only for identity changes pending at reservation", async () => {
   const backend = createBackend();
-  const firstLogin = createDeferred();
-  const firstLoginStarted = createDeferred();
-  const restore = createDeferred();
-  const restoreStarted = createDeferred();
-  backend.logIn = async ({ appUserId }) => {
-    backend.calls.push(`login:${appUserId}`);
-    if (appUserId === "user-2") {
-      firstLoginStarted.resolve();
-      await firstLogin.promise;
-    }
-  };
+  const firstLogin = pauseLogin(backend, { matchUserId: "user-2" });
+  const restore = createGate();
   const identity = coordinator(backend);
   await identity.identify("user-1");
   const firstIdentity = identity.identify("user-2");
-  await firstLoginStarted.promise;
+  await firstLogin.started.promise;
 
   const restoring = identity.runProviderOperation({
     usesCheckoutSettlementTimeout: true,
     operation: async () => {
       backend.calls.push("restore");
-      restoreStarted.resolve();
-      await restore.promise;
+      await restore.wait();
     },
     operationName: "restore",
     waitForCheckout: true,
   });
   const laterIdentity = identity.identify("user-3");
-  firstLogin.resolve();
+  firstLogin.release.resolve();
 
-  await restoreStarted.promise;
+  await restore.started.promise;
   expect(backend.calls).toEqual([
     "configure:user-1",
     "login:user-2",
     "restore",
   ]);
-  restore.resolve();
+  restore.release.resolve();
   await Promise.all([firstIdentity, restoring, laterIdentity]);
   expect(backend.calls).toEqual([
     "configure:user-1",
@@ -98,122 +84,78 @@ test("a restore waits only for identity changes pending at reservation", async (
 });
 
 test("a buyer-paced checkout keeps a waiting identity retryable", async () => {
-  const backend = createBackend();
-  const checkout = createDeferred();
-  const checkoutStarted = createDeferred();
-  const identity = coordinator(backend, 5);
-  await identity.identify("user-1");
-  const purchasing = identity.runCheckout({
-    operation: async () => {
-      checkoutStarted.resolve();
-      await checkout.promise;
-    },
+  const { checkout, identity, purchasing } = await startGatedCheckout({
+    timeoutMs: 5,
   });
-  await checkoutStarted.promise;
 
-  const identifying = identity.identify("user-2");
-  await expect(identifying).rejects.toMatchObject({ restartRequired: false });
-  const customerRead = identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "customer read",
+  await expect(identity.identify("user-2")).rejects.toMatchObject({
+    restartRequired: false,
   });
+  const customerRead = runNoopRead(identity, "customer read");
   await expect(customerRead).rejects.toBeInstanceOf(
     RevenueCatOperationTimeoutError,
   );
   await expect(customerRead).rejects.toMatchObject({ restartRequired: false });
 
-  checkout.resolve();
+  checkout.release.resolve();
   await purchasing;
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "settled read",
-  });
+  await flushMacrotask();
+  await runNoopRead(identity, "settled read");
 });
 
 test("a late identity mutation stall promotes restart guidance", async () => {
   const backend = createBackend();
-  const checkout = createDeferred();
-  const checkoutStarted = createDeferred();
-  const login = createDeferred();
-  const loginStarted = createDeferred();
-  backend.logIn = async () => {
-    loginStarted.resolve();
-    await login.promise;
-  };
-  const identity = coordinator(backend, 5);
-  await identity.identify("user-1");
-  const purchasing = identity.runCheckout({
-    operation: async () => {
-      checkoutStarted.resolve();
-      await checkout.promise;
-    },
+  const login = pauseLogin(backend, { recordCall: false });
+  const { checkout, identity, purchasing } = await startGatedCheckout({
+    backend,
+    timeoutMs: 5,
   });
-  await checkoutStarted.promise;
 
   await expect(identity.identify("user-2")).rejects.toMatchObject({
     restartRequired: false,
   });
-  checkout.resolve();
+  checkout.release.resolve();
   await purchasing;
-  await loginStarted.promise;
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  const stalledRead = identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "stalled read",
+  await login.started.promise;
+  await flushMacrotask(10);
+  await expect(runNoopRead(identity, "stalled read")).rejects.toMatchObject({
+    restartRequired: true,
   });
-  await expect(stalledRead).rejects.toMatchObject({ restartRequired: true });
 
-  login.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "settled read",
-  });
+  login.release.resolve();
+  await flushMacrotask();
+  await runNoopRead(identity, "settled read");
 });
 
 test("a queued provider stall eventually promotes restart guidance", async () => {
   const backend = createBackend();
-  const restore = createDeferred();
-  const restoreStarted = createDeferred();
-  const read = createDeferred();
-  const readStarted = createDeferred();
+  const restore = createGate();
+  const read = createGate();
   const identity = coordinator(backend, 5);
   await identity.identify("user-1");
   const restoring = identity.runProviderOperation({
     usesCheckoutSettlementTimeout: true,
-    operation: async () => {
-      restoreStarted.resolve();
-      await restore.promise;
-    },
+    operation: () => restore.wait(),
     operationName: "restore",
   });
-  await restoreStarted.promise;
+  await restore.started.promise;
   const queuedRead = identity.runProviderOperation({
-    operation: async () => {
-      readStarted.resolve();
-      await read.promise;
-    },
+    operation: () => read.wait(),
     operationName: "queued read",
   });
 
   await expect(queuedRead).rejects.toMatchObject({ restartRequired: false });
-  restore.resolve();
+  restore.release.resolve();
   await restoring;
-  await readStarted.promise;
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  const stalledRead = identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "stalled read",
+  await read.started.promise;
+  await flushMacrotask(10);
+  await expect(runNoopRead(identity, "stalled read")).rejects.toMatchObject({
+    restartRequired: true,
   });
-  await expect(stalledRead).rejects.toMatchObject({ restartRequired: true });
 
-  read.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "settled read",
-  });
+  read.release.resolve();
+  await flushMacrotask();
+  await runNoopRead(identity, "settled read");
 });
 
 test("a failed checkout releases its identity gate", async () => {
@@ -235,22 +177,18 @@ test("a failed checkout releases its identity gate", async () => {
 
 test("abort wins over a pending configuration failure", async () => {
   const backend = createBackend();
-  const configuration = createDeferred();
-  const configurationStarted = createDeferred();
-  backend.configure = async () => {
-    configurationStarted.resolve();
-    await configuration.promise;
-  };
+  const configuration = createGate();
+  backend.configure = () => configuration.wait();
   const abortController = new AbortController();
   const identity = coordinator(backend);
   const purchasing = identity.runCheckout({
     abortSignal: abortController.signal,
     operation: async () => undefined,
   });
-  await configurationStarted.promise;
+  await configuration.started.promise;
 
   abortController.abort();
-  configuration.reject(new Error("configuration failed"));
+  configuration.release.reject(new Error("configuration failed"));
 
   await expect(purchasing).rejects.toBeInstanceOf(
     RevenueCatCheckoutAbandonedError,
@@ -258,44 +196,23 @@ test("abort wins over a pending configuration failure", async () => {
 });
 
 test("native abort keeps identity gated until the store settles", async () => {
-  const backend = createBackend();
-  const checkout = createDeferred();
-  const checkoutStarted = createDeferred();
   const abortController = new AbortController();
-  const identity = coordinator(backend);
-  await identity.identify("user-1");
-  const purchasing = identity.runCheckout({
+  const { backend, checkout, identity, purchasing } = await startGatedCheckout({
     abortSignal: abortController.signal,
-    operation: async () => {
-      checkoutStarted.resolve();
-      await checkout.promise;
-    },
   });
-  await checkoutStarted.promise;
 
   const identifying = identity.identify("user-2");
   abortController.abort();
   await Promise.resolve();
   expect(backend.calls).toEqual(["configure:user-1"]);
 
-  checkout.resolve();
+  checkout.release.resolve();
   await Promise.all([purchasing, identifying]);
   expect(backend.calls).toEqual(["configure:user-1", "login:user-2"]);
 });
 
 test("a second checkout waits until the active store sheet settles", async () => {
-  const backend = createBackend();
-  const checkout = createDeferred();
-  const checkoutStarted = createDeferred();
-  const identity = coordinator(backend);
-  await identity.identify("user-1");
-  const first = identity.runCheckout({
-    operation: async () => {
-      checkoutStarted.resolve();
-      await checkout.promise;
-    },
-  });
-  await checkoutStarted.promise;
+  const { checkout, identity, purchasing } = await startGatedCheckout();
   let secondStarts = 0;
 
   await expect(
@@ -307,8 +224,8 @@ test("a second checkout waits until the active store sheet settles", async () =>
   ).rejects.toBeInstanceOf(RevenueCatCheckoutIdentityPendingError);
   expect(secondStarts).toBe(0);
 
-  checkout.resolve();
-  await first;
+  checkout.release.resolve();
+  await purchasing;
   await identity.runCheckout({
     operation: async () => {
       secondStarts += 1;
@@ -322,12 +239,9 @@ test("a lost checkout callback eventually requires restart", async () => {
   const identity = coordinator(backend, 1_000, 5);
   await identity.identify("user-1");
 
-  const error = await identity
-    .runCheckout({ operation: () => new Promise<void>(() => {}) })
-    .then(
-      () => null,
-      (rejection: unknown) => rejection,
-    );
+  const error = await captureRejection(
+    identity.runCheckout({ operation: () => neverSettles<void>() }),
+  );
   expect(error).toBeInstanceOf(RevenueCatOperationTimeoutError);
   expect(error).toMatchObject({
     operationName: "checkout settlement",
@@ -341,19 +255,15 @@ test("a lost checkout callback eventually requires restart", async () => {
 
 test("abort before checkout registration skips preparation and mounting", async () => {
   const backend = createBackend();
-  const blocker = createDeferred();
-  const blockerStarted = createDeferred();
+  const blocker = createGate();
   const abortController = new AbortController();
   const identity = coordinator(backend);
   await identity.identify("user-1");
   const blocking = identity.runProviderOperation({
-    operation: async () => {
-      blockerStarted.resolve();
-      await blocker.promise;
-    },
+    operation: () => blocker.wait(),
     operationName: "blocker",
   });
-  await blockerStarted.promise;
+  await blocker.started.promise;
   let checkoutStarts = 0;
   let preparationStarts = 0;
   const purchasing = identity.runCheckout({
@@ -367,7 +277,7 @@ test("abort before checkout registration skips preparation and mounting", async 
   });
   const identifying = identity.identify("user-2");
   abortController.abort();
-  blocker.resolve();
+  blocker.release.resolve();
   await blocking;
   await expect(purchasing).rejects.toBeInstanceOf(
     RevenueCatCheckoutAbandonedError,
@@ -379,18 +289,14 @@ test("abort before checkout registration skips preparation and mounting", async 
 
 test("a provider timeout prevents an orphan checkout sheet", async () => {
   const backend = createBackend();
-  const blocker = createDeferred();
-  const blockerStarted = createDeferred();
+  const blocker = createGate();
   const identity = coordinator(backend, 5);
   await identity.identify("user-1");
   const blocking = identity.runProviderOperation({
-    operation: async () => {
-      blockerStarted.resolve();
-      await blocker.promise;
-    },
+    operation: () => blocker.wait(),
     operationName: "blocker",
   });
-  await blockerStarted.promise;
+  await blocker.started.promise;
   await expect(blocking).rejects.toThrow(
     "RevenueCat blocker timed out after 5ms",
   );
@@ -403,12 +309,8 @@ test("a provider timeout prevents an orphan checkout sheet", async () => {
       },
     }),
   ).rejects.toThrow("RevenueCat blocker timed out after 5ms");
-  blocker.resolve();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await identity.runProviderOperation({
-    operation: async () => undefined,
-    operationName: "settlement",
-    requiresKnownIdentity: false,
-  });
+  blocker.release.resolve();
+  await flushMacrotask();
+  await runNoopRead(identity, "settlement", { requiresKnownIdentity: false });
   expect(checkoutStarts).toBe(0);
 });

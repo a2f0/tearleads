@@ -1,7 +1,11 @@
-import type { RevenueCatBackend } from "../../../src/client/billing/purchases";
+import {
+  createRevenueCatPurchases,
+  type RevenueCatBackend,
+  type RevenueCatPurchasesConfig,
+} from "../../../src/client/billing/purchases";
 import { createRevenueCatIdentityCoordinator } from "../../../src/client/billing/revenueCatIdentity";
 
-interface RecordingBackend extends RevenueCatBackend {
+export interface RecordingBackend extends RevenueCatBackend {
   readonly calls: string[];
 }
 
@@ -49,6 +53,34 @@ export function createDeferred() {
   return { promise, reject, resolve };
 }
 
+export function createGate() {
+  const started = createDeferred();
+  const release = createDeferred();
+  return {
+    started,
+    release,
+    async wait(): Promise<void> {
+      started.resolve();
+      await release.promise;
+    },
+  };
+}
+
+export function flushMacrotask(ms = 0): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function neverSettles<T = never>(): Promise<T> {
+  return new Promise<T>(() => {});
+}
+
+export function captureRejection(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => null,
+    (error: unknown) => error,
+  );
+}
+
 export function createCoordinator(
   backend: RevenueCatBackend,
   timeoutMs = 1_000,
@@ -59,5 +91,77 @@ export function createCoordinator(
     backend,
     checkoutSettlementTimeoutMs,
     timeoutMs,
+  });
+}
+
+export function runNoopRead(
+  identity: ReturnType<typeof createCoordinator>,
+  operationName: string,
+  options: { readonly requiresKnownIdentity?: boolean } = {},
+) {
+  return identity.runProviderOperation({
+    operation: async () => undefined,
+    operationName,
+    ...options,
+  });
+}
+
+export function pauseLogin(
+  backend: RecordingBackend,
+  options: {
+    readonly matchUserId?: string;
+    readonly recordCall?: boolean;
+  } = {},
+) {
+  const { matchUserId, recordCall = true } = options;
+  const gate = createGate();
+  backend.logIn = async ({ appUserId }) => {
+    if (recordCall) backend.calls.push(`login:${appUserId}`);
+    if (matchUserId === undefined || appUserId === matchUserId) {
+      await gate.wait();
+    }
+  };
+  return gate;
+}
+
+export async function startGatedCheckout(
+  options: {
+    readonly abortSignal?: AbortSignal;
+    readonly backend?: RecordingBackend;
+    readonly checkoutSettlementTimeoutMs?: number;
+    readonly result?: string;
+    readonly timeoutMs?: number;
+    readonly userId?: string;
+  } = {},
+) {
+  const backend = options.backend ?? createRecordingBackend();
+  const checkout = createGate();
+  const identity = createCoordinator(
+    backend,
+    options.timeoutMs,
+    options.checkoutSettlementTimeoutMs,
+  );
+  await identity.identify(options.userId ?? "user-1");
+  const purchasing = identity.runCheckout({
+    ...(options.abortSignal ? { abortSignal: options.abortSignal } : {}),
+    operation: async () => {
+      await checkout.wait();
+      return options.result;
+    },
+  });
+  await checkout.started.promise;
+  return { backend, checkout, identity, purchasing };
+}
+
+export function createTestPurchases(
+  backend: RevenueCatBackend,
+  overrides: Partial<RevenueCatPurchasesConfig> = {},
+) {
+  return createRevenueCatPurchases(backend, {
+    apiKey: "key",
+    nativeStore: "play_store",
+    restorePurchasesUsesCheckoutTimeout: true,
+    syncEntitlementId: "sync",
+    ...overrides,
   });
 }
