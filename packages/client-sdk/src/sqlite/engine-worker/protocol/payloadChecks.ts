@@ -111,9 +111,9 @@ export function withinOptional(
   return each(isOptional(isRecord(...checks)), key);
 }
 
-/** The checks of the commands that `checks` names, by method. */
-export function payloadChecks(
-  checks: Readonly<Record<string, ReadonlyArray<FieldsCheck>>>,
+/** The checks of every command in `Method`, by method. */
+export function payloadChecks<Method extends string>(
+  checks: Readonly<Record<Method, ReadonlyArray<FieldsCheck>>>,
 ): ReadonlyMap<string, ReadonlyArray<FieldsCheck>> {
   return new Map(Object.entries(checks));
 }

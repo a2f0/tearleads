@@ -15,6 +15,8 @@ export type QueryOrSyncDispatchResult =
   | CoLocatedRustEngineQueryResultPayload
   | { readonly kind: "syncStatus"; readonly status: EngineWasmSyncStatus };
 
+// Each of these runs its own group of queries and hands the rest to the one
+// above it, so that the compiler sees every query run.
 async function dispatchIdentityOrQuery(
   engine: DispatchEngineHost,
   request: IdentityQueryCommand,

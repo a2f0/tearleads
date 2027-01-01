@@ -3,6 +3,11 @@ import {
   isEngineLocalIntentStatus,
   isEngineSliceId,
 } from "@tearleads/core/engine-wasm";
+import type {
+  DocumentCommand,
+  OrgCommand,
+  SessionCommand,
+} from "./coLocatedRustEngineExtraProtocol";
 import {
   DEVICE_FIRST_ENGINE_METHODS,
   hasValidMutationMethodPayload,
@@ -89,7 +94,9 @@ function isHashesByName(value: unknown): boolean {
   );
 }
 
-const EXTRA_PAYLOAD_CHECKS = payloadChecks({
+const EXTRA_PAYLOAD_CHECKS = payloadChecks<
+  (DocumentCommand | OrgCommand | SessionCommand)["method"]
+>({
   getContainer: [each(isNonEmptyString, "containerId")],
   deleteDocument: [
     each(isNonEmptyString, "localId"),

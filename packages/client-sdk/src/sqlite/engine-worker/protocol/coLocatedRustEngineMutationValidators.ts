@@ -1,4 +1,7 @@
-import type { CoLocatedRustEngineMutationCommand } from "./coLocatedRustEngineMutationProtocol";
+import type {
+  CoLocatedRustEngineMutationCommand,
+  CoLocatedRustEngineMutationRequest,
+} from "./coLocatedRustEngineMutationProtocol";
 import {
   each,
   isAbsent,
@@ -82,7 +85,9 @@ const SEED_SOURCE = [
   each(isOptionalString, "blobKeyBase64", "blobNamespace"),
 ];
 
-const MUTATION_PAYLOAD_CHECKS = payloadChecks({
+const MUTATION_PAYLOAD_CHECKS = payloadChecks<
+  CoLocatedRustEngineMutationRequest["method"]
+>({
   createChildContainer: [
     within(
       "params",

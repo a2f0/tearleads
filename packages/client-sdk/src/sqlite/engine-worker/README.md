@@ -15,6 +15,8 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   [`coLocatedRustEngineExtraProtocol.ts`](protocol/coLocatedRustEngineExtraProtocol.ts),
   [`coLocatedRustEngineValidators.ts`](protocol/coLocatedRustEngineValidators.ts),
   [`coLocatedRustEngineExtraValidators.ts`](protocol/coLocatedRustEngineExtraValidators.ts),
+  [`engineMessageTypes.ts`](protocol/engineMessageTypes.ts),
+  [`payloadChecks.ts`](protocol/payloadChecks.ts),
   & [`coLocatedRustEngineWorkerMachine.ts`](coLocatedRustEngineWorkerMachine.ts):
   the command and result types of the coordinator (covering domain workflows,
   sync control, and all 10 live ViewModel slices), the shape checks applied to a

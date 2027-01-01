@@ -1,3 +1,4 @@
+import type { CoLocatedRustEngineQueryRequest } from "./coLocatedRustEngineQueryProtocol";
 import {
   each,
   isListOf,
@@ -54,7 +55,9 @@ const SCOPE_FIELDS = [
   each(isOptionalStringList, "trashContainerIds", "visibleSystemSlots"),
 ];
 
-const QUERY_PAYLOAD_CHECKS = payloadChecks({
+const QUERY_PAYLOAD_CHECKS = payloadChecks<
+  CoLocatedRustEngineQueryRequest["method"]
+>({
   bootstrapLocalRootContainer: [
     each(isOptionalString, "containerId", "organizationId"),
   ],

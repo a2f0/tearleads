@@ -31,6 +31,8 @@ function asyncBillingMethods(
   return createAsyncEngineBillingProtoMethods(asyncTransport);
 }
 
+// Each of these runs its own group of commands and hands the rest to the one
+// above it, so that the compiler sees every command run.
 async function dispatchLocalWorkflowCommand(
   engine: DispatchEngineHost,
   command: LocalWorkflowCommand,

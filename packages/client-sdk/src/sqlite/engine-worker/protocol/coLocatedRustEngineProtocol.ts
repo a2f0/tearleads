@@ -31,6 +31,11 @@ import {
   hasValidMethodPayload,
   KNOWN_ENGINE_METHODS,
 } from "./coLocatedRustEngineValidators";
+import type {
+  EngineCommandOf,
+  EngineRequestOf,
+  EngineResultOf,
+} from "./engineMessageTypes";
 import { isNonEmptyString, isPlainRecord, prop } from "./payloadChecks";
 
 export {
@@ -41,12 +46,6 @@ export {
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
   transitionCoLocatedRustEngineWorkerState,
 } from "../coLocatedRustEngineWorkerMachine";
-
-import type {
-  EngineCommandOf,
-  EngineRequestOf,
-  EngineResultOf,
-} from "./engineMessageTypes";
 
 /** The database itself. */
 interface LifecycleFields {

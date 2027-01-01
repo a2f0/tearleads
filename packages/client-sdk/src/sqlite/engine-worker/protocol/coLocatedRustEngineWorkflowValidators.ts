@@ -1,4 +1,5 @@
 import { ENGINE_WORKFLOW_POLICIES } from "../coLocatedRustEngineWorkflowPolicies";
+import type { CoLocatedRustEngineWorkflowRequest } from "../coLocatedRustEngineWorkflowProtocol";
 import {
   each,
   type FieldsCheck,
@@ -126,7 +127,9 @@ export function hasBackupProtection(options: Record<string, unknown>): boolean {
     : allowUnencrypted === true;
 }
 
-const WORKFLOW_PAYLOAD_CHECKS = payloadChecks({
+const WORKFLOW_PAYLOAD_CHECKS = payloadChecks<
+  CoLocatedRustEngineWorkflowRequest["method"]
+>({
   openIdentity: [
     within(
       "keyPairs",

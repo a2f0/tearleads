@@ -1,11 +1,10 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type { EngineHttpMetricEvent } from "../sync/coLocatedRustSyncHttp";
 import type { CoLocatedRustEngineRequest } from "./coLocatedRustEngineProtocol";
-
-type OmitId<T> = T extends { readonly id: number } ? Omit<T, "id"> : never;
+import type { WithoutRequestId } from "./engineMessageTypes";
 
 /** An engine command: any request but opening, closing, or deleting. */
-export type CoLocatedRustEngineCommand = OmitId<
+export type CoLocatedRustEngineCommand = WithoutRequestId<
   Exclude<
     CoLocatedRustEngineRequest,
     { readonly method: "open" | "close" | "delete" }
