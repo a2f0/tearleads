@@ -36,6 +36,7 @@ use tearleads_proto::engine::v1::{
 use crate::blobs::proto_provenance::{
     encode_access_event_attribution_proto, encode_blob_attribution_event_proto,
 };
+use crate::documents::proto_documents_encode::decode_document_key;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
 use crate::proto_dispatch::{
     EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
@@ -224,36 +225,55 @@ pub(crate) struct DocumentSliceAttributionProto {
     pub(crate) peer_writers: HashMap<String, PeerWriterAttribution>,
 }
 
+/// Who wrote each interval of a document's log, as stored and as messages.
+fn read_attribution<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+    app_kind: &str,
+    local_id: &str,
+    (own_user_id, device_labels): &(String, StringMap<String>),
+) -> Result<
+    (
+        Vec<DocumentAttributionInterval>,
+        DocumentSliceAttributionProto,
+    ),
+    EngineProtoError,
+> {
+    let spans = read_runtime_document_attribution_spans(host, state, app_kind, local_id)
+        .map_err(EngineProtoError::from_cmd_err)?;
+    let intervals = spans_to_attribution_intervals(&spans);
+    let peer_writers = encode_peer_writers_proto(&intervals);
+    let spans = spans
+        .into_iter()
+        .map(|span| encode_verified_attribution_span_proto(span, own_user_id, device_labels))
+        .collect();
+    let attribution = DocumentSliceAttributionProto {
+        spans,
+        peer_writers,
+    };
+    Ok((intervals, attribution))
+}
+
 pub(crate) fn read_document_slice_attribution_proto<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,
     local_id: &str,
 ) -> Result<DocumentSliceAttributionProto, EngineProtoError> {
-    let spans = read_runtime_document_attribution_spans(host, state, DOCUMENTS_APP_KIND, local_id)
-        .map_err(EngineProtoError::from_cmd_err)?;
-    let intervals = spans_to_attribution_intervals(&spans);
-    let peer_writers = encode_peer_writers_proto(&intervals);
-    let (own_user_id, device_labels) = load_own_device_label_map(host, state);
-    let proto_spans = spans
-        .into_iter()
-        .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
-        .collect();
-    Ok(DocumentSliceAttributionProto {
-        spans: proto_spans,
-        peer_writers,
-    })
+    let own_devices = load_own_device_label_map(host, state);
+    let (_, attribution) =
+        read_attribution(host, state, DOCUMENTS_APP_KIND, local_id, &own_devices)?;
+    Ok(attribution)
 }
 
 pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
     ctx: &EngineDispatchCtx<'_, H>,
     request: &ListDocumentAttributionRequest,
 ) -> Result<ListDocumentAttributionResponse, EngineProtoError> {
-    let local_id = require_non_empty(&request.local_id, "localId")?;
-    let app_kind = validate_opt_non_empty(request.app_kind.as_deref(), "appKind")?
-        .unwrap_or(DOCUMENTS_APP_KIND);
-    let spans = read_runtime_document_attribution_spans(ctx.host, ctx.state, app_kind, local_id)
-        .map_err(EngineProtoError::from_cmd_err)?;
-    let intervals = spans_to_attribution_intervals(&spans);
+    let (local_id, app_kind) = decode_document_key(&request.local_id, request.app_kind.as_deref())?;
+    let own_devices = load_own_device_label_map(ctx.host, ctx.state);
+    let (intervals, attribution) =
+        read_attribution(ctx.host, ctx.state, app_kind, local_id, &own_devices)?;
+    let (own_user_id, device_labels) = own_devices;
     let contributors = summarize_document_contributors(&intervals)
         .into_iter()
         .map(|c| DocumentBlameContributor {
@@ -261,12 +281,6 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
             writer_key_fingerprint: c.writer_key_fingerprint,
             op_count: c.op_count,
         })
-        .collect();
-    let peer_writers = encode_peer_writers_proto(&intervals);
-    let (own_user_id, device_labels) = load_own_device_label_map(ctx.host, ctx.state);
-    let proto_spans = spans
-        .into_iter()
-        .map(|span| encode_verified_attribution_span_proto(span, &own_user_id, &device_labels))
         .collect();
     let mut storage = HostStoragePort::new(ctx.host);
     let server_doc_id = get_document(&mut storage, app_kind, local_id)
@@ -297,9 +311,9 @@ pub(crate) fn handle_list_document_attribution<H: EngineHostCallbacks>(
         .collect();
     Ok(ListDocumentAttributionResponse {
         local_id: local_id.to_owned(),
-        spans: proto_spans,
+        spans: attribution.spans,
         contributors,
-        peer_writers,
+        peer_writers: attribution.peer_writers,
         link_events,
         attachment_events,
     })

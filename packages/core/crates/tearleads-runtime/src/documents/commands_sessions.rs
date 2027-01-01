@@ -18,11 +18,12 @@ use tearleads_engine::materializer::ProjectionSliceChanges;
 
 use crate::documents::commands_doc_mutations::verify_attachment_blobs_raw;
 use crate::documents::commands_documents::{
-    auto_enqueue_document_sync, has_durable_attachment_work,
+    auto_enqueue_document_sync, ensure_no_unsaved_session_edits, has_durable_attachment_work,
 };
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+use crate::sync::sync_runtime::WasmSyncRuntime;
 use crate::sync::sync_stored_device::{
     resolve_active_peer_claim_signer, resolve_record_writer_for_signer,
 };
@@ -128,12 +129,9 @@ pub(crate) fn open_document_session_core<H: EngineHostCallbacks>(
             format!("openDocumentSession only supports appKind '{DOCUMENTS_APP_KIND}'"),
         ));
     }
-    let user_id = input.user_id.or_else(|| {
-        state
-            .sync
-            .as_ref()
-            .map(|r| r.engine.config().user_id.as_str())
-    });
+    let user_id = input
+        .user_id
+        .or_else(|| state.sync.as_ref().map(WasmSyncRuntime::user_id));
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let mut storage = HostStoragePort::new(host);
     let mut rng = HostRng::new(host);
@@ -439,13 +437,12 @@ pub(crate) fn close_document_session_core<H: EngineHostCallbacks>(
         .editing_sessions
         .get(local_id)
         .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits);
-    if had_unsaved && !discard_unsaved {
-        return Err((
-            "unsaved_session_edits",
-            format!(
-                "document session '{local_id}' has unflushed stageOnly edits; flush it first or pass discardUnsaved: true"
-            ),
-        ));
+    if !discard_unsaved {
+        ensure_no_unsaved_session_edits(
+            state,
+            local_id,
+            "flush it first or pass discardUnsaved: true",
+        )?;
     }
     let mut storage = HostStoragePort::new(host);
     let _ = state
