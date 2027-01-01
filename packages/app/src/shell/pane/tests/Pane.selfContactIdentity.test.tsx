@@ -151,13 +151,14 @@ test(
     expect(await readDocumentContainerId(activeClient(), id)).toBe(
       beforeContainerId,
     );
-    await waitFor(
-      () =>
-        expect(
-          current().model.contextMenuState.canRemoveContextMenuContact,
-        ).toBe(true),
-      WAIT_OPTIONS,
-    );
+    // The reopened database derives the Trash slot again. Until it has, the
+    // removal has no Trash to provision and leaves the contact in place.
+    await waitFor(() => {
+      expect(current().model.contextMenuState.canRemoveContextMenuContact).toBe(
+        true,
+      );
+      expect(current().trashSlot).not.toBeNull();
+    }, WAIT_OPTIONS);
     await act(async () => {
       await current().model.contextMenuState.removeContextMenuContact();
     });
