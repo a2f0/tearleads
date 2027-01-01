@@ -3,7 +3,6 @@ import type {
   SyncLaneSnapshot,
   SyncLaneStatus,
 } from "@tearleads/client-sdk";
-import { useMemo } from "react";
 import { classNames } from "../../../../components/shared/classNames";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import {
@@ -11,12 +10,11 @@ import {
   getExplorerSyncLaneUploadProgressLabel,
 } from "../../labels";
 import {
+  filterSyncLanes,
   getExplorerSyncLaneProgressPercent,
   getExplorerSyncLaneStatusLabel,
   getSyncLaneLastActionLabel,
-  getSyncLaneSummaryCount,
   type SyncLaneFilter,
-  summarizeSyncLanes,
 } from "./ExplorerSyncLaneUtils";
 import "./ExplorerSyncLaneShared.css";
 
@@ -60,7 +58,6 @@ export function ExplorerSyncLaneOverview(params: {
   snapshot: DomainSyncSnapshot;
 }) {
   const { activeFilter, onSelectFilter, snapshot } = params;
-  const summary = useMemo(() => summarizeSyncLanes(snapshot), [snapshot]);
 
   return (
     <div className="explorer-sync-lane-overview">
@@ -77,7 +74,7 @@ export function ExplorerSyncLaneOverview(params: {
               activeFilter === metric.filter ? null : metric.filter,
             )
           }
-          value={getSyncLaneSummaryCount(summary, metric.filter)}
+          value={filterSyncLanes(snapshot.lanes, metric.filter).length}
         />
       ))}
     </div>

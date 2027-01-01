@@ -1,5 +1,4 @@
 import type {
-  DomainSyncSnapshot,
   SyncLaneLastAction,
   SyncLanePhase,
   SyncLaneSnapshot,
@@ -7,15 +6,6 @@ import type {
 } from "@tearleads/client-sdk";
 import { formatDurationMs } from "../../../../utils/formatDurationMs";
 import { EXPLORER_LABELS } from "../../labels";
-
-interface SyncLaneSummary {
-  complete: number;
-  errors: number;
-  idle: number;
-  queued: number;
-  registered: number;
-  running: number;
-}
 
 /**
  * Which lanes the Sync Lanes list shows, driven by the overview metrics above
@@ -36,45 +26,38 @@ export function getExplorerSyncLaneProgress(status: SyncLaneStatus): number {
   return SYNC_LANE_PROGRESS_BY_STATUS[status];
 }
 
+const SYNC_LANE_STATUS_LABELS: Record<SyncLaneStatus, string> = {
+  complete: EXPLORER_LABELS.syncLanesStatusComplete,
+  error: EXPLORER_LABELS.syncLanesStatusError,
+  queued: EXPLORER_LABELS.syncLanesStatusQueued,
+  running: EXPLORER_LABELS.syncLanesStatusRunning,
+  idle: EXPLORER_LABELS.syncLanesStatusIdle,
+};
+
 export function getExplorerSyncLaneStatusLabel(status: SyncLaneStatus): string {
-  switch (status) {
-    case "complete":
-      return EXPLORER_LABELS.syncLanesStatusComplete;
-    case "error":
-      return EXPLORER_LABELS.syncLanesStatusError;
-    case "queued":
-      return EXPLORER_LABELS.syncLanesStatusQueued;
-    case "running":
-      return EXPLORER_LABELS.syncLanesStatusRunning;
-    case "idle":
-      return EXPLORER_LABELS.syncLanesStatusIdle;
-  }
+  return SYNC_LANE_STATUS_LABELS[status];
 }
+
+const SYNC_LANE_PHASE_LABELS: Record<SyncLanePhase, string> = {
+  structural: EXPLORER_LABELS.syncLanesStructuralPhase,
+  blob: EXPLORER_LABELS.syncLanesBlobPhase,
+  document: EXPLORER_LABELS.syncLanesDocumentPhase,
+};
 
 export function getSyncLanePhaseLabel(phase: SyncLanePhase): string {
-  switch (phase) {
-    case "structural":
-      return EXPLORER_LABELS.syncLanesStructuralPhase;
-    case "blob":
-      return EXPLORER_LABELS.syncLanesBlobPhase;
-    case "document":
-      return EXPLORER_LABELS.syncLanesDocumentPhase;
-  }
+  return SYNC_LANE_PHASE_LABELS[phase];
 }
 
+const SYNC_LANE_LAST_ACTION_LABELS: Record<SyncLaneLastAction, string> = {
+  completed: EXPLORER_LABELS.syncLanesLastActionCompleted,
+  failed: EXPLORER_LABELS.syncLanesLastActionFailed,
+  registered: EXPLORER_LABELS.syncLanesLastActionRegistered,
+  requested: EXPLORER_LABELS.syncLanesLastActionRequested,
+  started: EXPLORER_LABELS.syncLanesLastActionStarted,
+};
+
 export function getSyncLaneLastActionLabel(action: SyncLaneLastAction): string {
-  switch (action) {
-    case "completed":
-      return EXPLORER_LABELS.syncLanesLastActionCompleted;
-    case "failed":
-      return EXPLORER_LABELS.syncLanesLastActionFailed;
-    case "registered":
-      return EXPLORER_LABELS.syncLanesLastActionRegistered;
-    case "requested":
-      return EXPLORER_LABELS.syncLanesLastActionRequested;
-    case "started":
-      return EXPLORER_LABELS.syncLanesLastActionStarted;
-  }
+  return SYNC_LANE_LAST_ACTION_LABELS[action];
 }
 
 export function getExplorerSyncLaneProgressPercent(
@@ -86,55 +69,6 @@ export function getExplorerSyncLaneProgressPercent(
   }
 
   return getExplorerSyncLaneProgress(lane.status);
-}
-
-export function summarizeSyncLanes(
-  snapshot: DomainSyncSnapshot,
-): SyncLaneSummary {
-  const summary: SyncLaneSummary = {
-    complete: 0,
-    errors: 0,
-    idle: 0,
-    queued: 0,
-    registered: snapshot.lanes.length,
-    running: 0,
-  };
-
-  for (const lane of snapshot.lanes) {
-    if (lane.status === "complete") {
-      summary.complete += 1;
-    } else if (lane.status === "error") {
-      summary.errors += 1;
-    } else if (lane.status === "idle") {
-      summary.idle += 1;
-    } else if (lane.status === "queued") {
-      summary.queued += 1;
-    } else if (lane.status === "running") {
-      summary.running += 1;
-    }
-  }
-
-  return summary;
-}
-
-export function getSyncLaneSummaryCount(
-  summary: SyncLaneSummary,
-  filter: SyncLaneFilter,
-): number {
-  switch (filter) {
-    case null:
-      return summary.registered;
-    case "complete":
-      return summary.complete;
-    case "error":
-      return summary.errors;
-    case "idle":
-      return summary.idle;
-    case "queued":
-      return summary.queued;
-    case "running":
-      return summary.running;
-  }
 }
 
 export function filterSyncLanes(

@@ -136,13 +136,43 @@ export interface DocumentAttentionInput {
   readonly syncState: ContainerDocumentObjectSyncState;
 }
 
+/** Whether the document has what the action works on, wherever it is offered. */
+function isActionPossible(
+  action: DocumentBannerActionId,
+  input: DocumentAttentionInput,
+): boolean {
+  switch (action) {
+    case "cancel-move":
+      return input.hasPendingMove;
+    case "confirm-held-place":
+      return input.syncState.heldPlace !== undefined;
+    case "discard-local-edits":
+      return input.hasDiscardableLocalEdits;
+    case "restore":
+      return input.canMove;
+    case "save-copy":
+      return input.canSaveCopy;
+    default:
+      return true;
+  }
+}
+
+/** The listed actions that are possible, in order; `false` leaves one out. */
+function offerActions(
+  input: DocumentAttentionInput,
+  ...actions: ReadonlyArray<DocumentBannerActionId | false>
+): ReadonlyArray<DocumentBannerActionId> {
+  return actions
+    .filter((action) => action !== false)
+    .filter((action) => isActionPossible(action, input));
+}
+
 function resolveOrphanedOrPurgedBanner(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
 ): DocumentAttentionBanner | null {
   if (input.syncState.refusalCode === "remotely_purged") {
     return {
-      actions: [...saveCopyActions, "discard-local-copy"],
+      actions: offerActions(input, "save-copy", "discard-local-copy"),
       description:
         "Permanently deleted remotely — your offline edits were kept on this device.",
       readOnly: true,
@@ -152,13 +182,12 @@ function resolveOrphanedOrPurgedBanner(
   }
   if (!input.isOrphaned) return null;
   return {
-    actions: [
-      ...(input.canMove && !input.isDetachedOrganization
-        ? (["move-to-folder"] as const)
-        : []),
-      ...saveCopyActions,
+    actions: offerActions(
+      input,
+      input.canMove && !input.isDetachedOrganization && "move-to-folder",
+      "save-copy",
       "discard-local-copy",
-    ],
+    ),
     description: input.isDetachedOrganization
       ? "You no longer have access to this organization. Your copy is saved only on this device."
       : "Original folder is no longer accessible. Your copy is saved only on this device.",
@@ -172,19 +201,17 @@ function resolveOrphanedOrPurgedBanner(
 
 function resolveWriteDeniedOrTrashBanner(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
 ): DocumentAttentionBanner | null {
   if (input.syncState.refusalCode === "write_access_denied") {
     return {
-      actions: [
-        ...saveCopyActions,
+      actions: offerActions(
+        input,
+        "save-copy",
         "retry-sync",
-        ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
-        ...(input.hasDiscardableLocalEdits
-          ? (["discard-local-edits"] as const)
-          : []),
+        "cancel-move",
+        "discard-local-edits",
         "inspect-outgoing",
-      ],
+      ),
       description:
         "Write access was revoked — changes are saved only on this device.",
       readOnly: true,
@@ -194,10 +221,7 @@ function resolveWriteDeniedOrTrashBanner(
   }
   if (!input.inTrash) return null;
   return {
-    actions: [
-      ...(input.canMove ? (["restore"] as const) : []),
-      ...saveCopyActions,
-    ],
+    actions: offerActions(input, "restore", "save-copy"),
     description: "In Trash — restore to edit.",
     readOnly: true,
     title: "In Trash",
@@ -207,7 +231,6 @@ function resolveWriteDeniedOrTrashBanner(
 
 function resolvePolicyOrLimitBanner(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
   reason: string | null,
 ): DocumentAttentionBanner | null {
   const { category, refusalCode: code } = input.syncState;
@@ -233,14 +256,13 @@ function resolvePolicyOrLimitBanner(
   }
   if (category !== "limit-exceeded") return null;
   return {
-    actions: [
-      ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
-      ...saveCopyActions,
-      ...(input.hasDiscardableLocalEdits
-        ? (["discard-local-edits"] as const)
-        : []),
+    actions: offerActions(
+      input,
+      "cancel-move",
+      "save-copy",
+      "discard-local-edits",
       "inspect-outgoing",
-    ],
+    ),
     description: reason ?? "A sync limit prevented this change from uploading.",
     readOnly: false,
     title:
@@ -253,7 +275,6 @@ function resolvePolicyOrLimitBanner(
 
 function resolveHeldPlaceBanner(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
   reason: string | null,
 ): DocumentAttentionBanner | null {
   if (
@@ -266,22 +287,18 @@ function resolveHeldPlaceBanner(
     ? `This folder's verified location changed to "${input.heldPlacePath}". Unsent changes are held on this device until you confirm sending there, move this item, or discard local changes.`
     : (reason ?? EXPLORER_LABELS.writeQueueRefusalFolderPlaceChanged);
   return {
-    actions: [
-      ...(input.syncState.heldPlace !== undefined
-        ? (["confirm-held-place"] as const)
-        : []),
-      ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
-      ...(input.canMove && !input.hasPendingMove
-        ? (["move-to-folder"] as const)
-        : []),
-      ...saveCopyActions,
-      ...(input.hasDiscardableLocalEdits
-        ? (["discard-local-edits"] as const)
-        : input.isLocalOnly
-          ? (["discard-local-copy"] as const)
-          : []),
+    actions: offerActions(
+      input,
+      "confirm-held-place",
+      "cancel-move",
+      input.canMove && !input.hasPendingMove && "move-to-folder",
+      "save-copy",
+      "discard-local-edits",
+      !input.hasDiscardableLocalEdits &&
+        input.isLocalOnly === true &&
+        "discard-local-copy",
       "inspect-outgoing",
-    ],
+    ),
     description,
     readOnly: false,
     title: "Folder location changed",
@@ -291,12 +308,16 @@ function resolveHeldPlaceBanner(
 
 function resolveForeignCreateBanner(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
   reason: string | null,
 ): DocumentAttentionBanner | null {
   if (input.syncState.refusalCode !== "foreign_document_create") return null;
   return {
-    actions: [...saveCopyActions, "discard-local-copy", "inspect-outgoing"],
+    actions: offerActions(
+      input,
+      "save-copy",
+      "discard-local-copy",
+      "inspect-outgoing",
+    ),
     description:
       reason ??
       input.syncState.lastError ??
@@ -309,7 +330,6 @@ function resolveForeignCreateBanner(
 
 function buildSyncProblemActions(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
 ): ReadonlyArray<DocumentBannerActionId> {
   const code = input.syncState.refusalCode;
   const isBlobBytesMissing = code === "blob_bytes_missing";
@@ -321,32 +341,29 @@ function buildSyncProblemActions(
     code === null ||
     !isNonRetryableRefusal(code) ||
     (isBlobBytesMissing && hasPendingWrites);
-  return [
-    ...(canRetry ? (["retry-sync"] as const) : []),
-    ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
-    ...saveCopyActions,
-    ...(input.hasDiscardableLocalEdits && !isBlobBytesMissing
-      ? (["discard-local-edits"] as const)
-      : []),
-    ...(!isBlobBytesMissing || hasPendingWrites
-      ? (["inspect-outgoing"] as const)
-      : []),
-  ];
+  return offerActions(
+    input,
+    canRetry && "retry-sync",
+    "cancel-move",
+    "save-copy",
+    !isBlobBytesMissing && "discard-local-edits",
+    (!isBlobBytesMissing || hasPendingWrites) && "inspect-outgoing",
+  );
 }
 
 function resolveMoveOrProblemBanner(
   input: DocumentAttentionInput,
-  saveCopyActions: ReadonlyArray<DocumentBannerActionId>,
   reason: string | null,
 ): DocumentAttentionBanner | null {
   const { category, lastError, refusalCode: code, status } = input.syncState;
   if (code === "move_access_denied" || code === "move_partially_applied") {
     return {
-      actions: [
+      actions: offerActions(
+        input,
         "retry-sync",
-        ...(input.hasPendingMove ? (["cancel-move"] as const) : []),
+        "cancel-move",
         "inspect-outgoing",
-      ],
+      ),
       description: reason ?? "This move could not complete.",
       readOnly: false,
       title: "Move could not complete",
@@ -355,7 +372,7 @@ function resolveMoveOrProblemBanner(
   }
   if (status === "error" || category === "sync-problem") {
     return {
-      actions: buildSyncProblemActions(input, saveCopyActions),
+      actions: buildSyncProblemActions(input),
       description: reason ?? lastError ?? "Changes could not sync.",
       readOnly: false,
       title: "Sync problem",
@@ -380,19 +397,17 @@ function resolveMoveOrProblemBanner(
 export function resolveDocumentAttentionBanner(
   input: DocumentAttentionInput,
 ): DocumentAttentionBanner | null {
-  const saveCopyActions: ReadonlyArray<DocumentBannerActionId> =
-    input.canSaveCopy ? ["save-copy"] : [];
   const reason = input.syncState.refusalCode
     ? getSyncRefusalReasonLabel(input.syncState.refusalCode)
     : null;
-  const lost = resolveOrphanedOrPurgedBanner(input, saveCopyActions);
+  const lost = resolveOrphanedOrPurgedBanner(input);
   if (lost) return lost;
   const banner =
-    resolveWriteDeniedOrTrashBanner(input, saveCopyActions) ??
-    resolvePolicyOrLimitBanner(input, saveCopyActions, reason) ??
-    resolveHeldPlaceBanner(input, saveCopyActions, reason) ??
-    resolveForeignCreateBanner(input, saveCopyActions, reason) ??
-    resolveMoveOrProblemBanner(input, saveCopyActions, reason);
+    resolveWriteDeniedOrTrashBanner(input) ??
+    resolvePolicyOrLimitBanner(input, reason) ??
+    resolveHeldPlaceBanner(input, reason) ??
+    resolveForeignCreateBanner(input, reason) ??
+    resolveMoveOrProblemBanner(input, reason);
   if (!banner || !input.hasPendingMove) return banner;
   return {
     ...banner,

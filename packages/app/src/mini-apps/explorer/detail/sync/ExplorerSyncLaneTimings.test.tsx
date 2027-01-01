@@ -72,11 +72,10 @@ test("the lane list shows each lane's last run duration", () => {
     }),
   ]);
 
-  expect(
-    view.getByRole("columnheader", {
-      name: EXPLORER_LABELS.syncLanesLastRunColumn,
-    }),
-  ).toBeTruthy();
+  const headers = view.getAllByRole("columnheader");
+  expect(headers.map((header) => header.textContent).join(", ")).toBe(
+    "Lane, Phase, Progress, Last Action, Counts, Last Run, Status",
+  );
   const rows = view.getAllByRole("row").slice(1);
   expect(within(rows[0] ?? document.body).getByText("42 ms")).toBeTruthy();
   // A lane that has never settled a run shows a dash, not zero.

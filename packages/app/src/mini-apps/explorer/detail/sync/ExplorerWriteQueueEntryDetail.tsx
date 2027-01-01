@@ -2,14 +2,10 @@ import type {
   DomainSyncSnapshot,
   PendingWriteQueueItem,
 } from "@tearleads/client-sdk";
-import type { ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { MiniAppInfoSection } from "../../../../components/mini-app/MiniAppLayout";
-import {
-  MiniAppKeyValueList,
-  MiniAppKeyValueRow,
-} from "../../../../components/mini-app/MiniAppTable";
-import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import { EXPLORER_LABELS } from "../../labels";
+import { detailDateRow, ExplorerDetailRows } from "./ExplorerDetailRows";
 import {
   ExplorerWriteQueueEntryActionsSection,
   type WriteQueueEntryDetailActions,
@@ -18,24 +14,14 @@ import {
   formatHeldPlacePath,
   getBlockedReasonLabel,
   getLeaverReason,
-  getObjectTypeLabel,
   getOperationError,
   getOperationLabel,
   getStatusLabel,
   getWriteQueueItemName,
+  getWriteQueueItemTypeLabel,
 } from "./writeQueueItems";
 
 export type { WriteQueueEntryDetailActions } from "./ExplorerWriteQueueRowActions";
-
-function formatEntryDateTime(value: string | null): string {
-  return formatMiniAppDateTime(value, { emptyFallback: "-" });
-}
-
-function getEntryTypeLabel(item: PendingWriteQueueItem): string {
-  return item.objectKind === "unknown" && item.namespace
-    ? item.namespace
-    : getObjectTypeLabel(item.objectKind);
-}
 
 function isOrganizationBillingBlocked(
   organizationId: string | null,
@@ -49,16 +35,22 @@ function isOrganizationBillingBlocked(
   );
 }
 
-// Global blockers stall every write, so they lead the "why is this stuck?"
-// summary regardless of this entry's own state.
-function getWriteQueueEntryBlockerReasons(params: {
+/** The queued write and what may be holding it back. */
+interface WriteQueueEntryContext {
   billingBlockedOrganizationId: string | null;
   billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
   isAuthenticated: boolean;
   item: PendingWriteQueueItem;
   online: boolean;
   organizationNamesById: ReadonlyMap<string, string>;
-}): string[] {
+  snapshot: DomainSyncSnapshot;
+}
+
+// Global blockers stall every write, so they lead the "why is this stuck?"
+// summary regardless of this entry's own state.
+function getWriteQueueEntryBlockerReasons(
+  params: WriteQueueEntryContext,
+): string[] {
   const { item } = params;
   const reasons: string[] = [];
 
@@ -131,15 +123,9 @@ function getWriteQueueEntryWaitingReason(
   return EXPLORER_LABELS.writeQueueEntryReasonQueued;
 }
 
-function getWriteQueueEntryReasons(params: {
-  billingBlockedOrganizationId: string | null;
-  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
-  isAuthenticated: boolean;
-  item: PendingWriteQueueItem;
-  online: boolean;
-  organizationNamesById: ReadonlyMap<string, string>;
-  snapshot: DomainSyncSnapshot;
-}): ReadonlyArray<string> {
+function getWriteQueueEntryReasons(
+  params: WriteQueueEntryContext,
+): ReadonlyArray<string> {
   const reasons = [
     ...getWriteQueueEntryBlockerReasons(params),
     ...getWriteQueueEntryBlockedReasons(params.item),
@@ -171,11 +157,7 @@ function buildGeneralEntryRows(params: {
   containerNamesById: ReadonlyMap<string, string>;
   item: PendingWriteQueueItem;
   organizationNamesById: ReadonlyMap<string, string>;
-}): ReadonlyArray<{
-  readonly label: string;
-  readonly title?: string | null | undefined;
-  readonly value: ReactNode;
-}> {
+}): ComponentProps<typeof ExplorerDetailRows>["rows"] {
   const { containerNamesById, item, organizationNamesById } = params;
   const organizationLabel = item.organizationId
     ? (organizationNamesById.get(item.organizationId) ?? item.organizationId)
@@ -191,7 +173,7 @@ function buildGeneralEntryRows(params: {
     },
     {
       label: EXPLORER_LABELS.writeQueueEntryTypeRow,
-      value: getEntryTypeLabel(item),
+      value: getWriteQueueItemTypeLabel(item),
     },
     {
       label: EXPLORER_LABELS.writeQueueEntryStatusRow,
@@ -213,15 +195,13 @@ function buildGeneralEntryRows(params: {
       title: item.containerId,
       value: containerLabel,
     },
-    ...(verifiedPath.length > 0
-      ? [
-          {
-            label: EXPLORER_LABELS.writeQueueEntryVerifiedPathRow,
-            title: item.heldPlace?.heldPath,
-            value: verifiedPath,
-          },
-        ]
-      : []),
+    verifiedPath.length > 0
+      ? {
+          label: EXPLORER_LABELS.writeQueueEntryVerifiedPathRow,
+          title: item.heldPlace?.heldPath,
+          value: verifiedPath,
+        }
+      : null,
     {
       label: EXPLORER_LABELS.writeQueueEntryLocalIdRow,
       title: item.localId,
@@ -232,16 +212,8 @@ function buildGeneralEntryRows(params: {
       title: item.remoteId,
       value: item.remoteId ? <code>{item.remoteId}</code> : "-",
     },
-    {
-      label: EXPLORER_LABELS.writeQueueEntryCreatedRow,
-      title: item.createdAt,
-      value: formatEntryDateTime(item.createdAt),
-    },
-    {
-      label: EXPLORER_LABELS.writeQueueEntryUpdatedRow,
-      title: item.updatedAt,
-      value: formatEntryDateTime(item.updatedAt),
-    },
+    detailDateRow(EXPLORER_LABELS.writeQueueEntryCreatedRow, item.createdAt),
+    detailDateRow(EXPLORER_LABELS.writeQueueEntryUpdatedRow, item.updatedAt),
   ];
 }
 
@@ -250,20 +222,9 @@ function ExplorerWriteQueueEntryGeneralSection(params: {
   item: PendingWriteQueueItem;
   organizationNamesById: ReadonlyMap<string, string>;
 }) {
-  const rows = buildGeneralEntryRows(params);
   return (
     <MiniAppInfoSection heading={EXPLORER_LABELS.writeQueueEntryGeneralHeading}>
-      <MiniAppKeyValueList>
-        {rows.map((row) => (
-          <MiniAppKeyValueRow
-            key={row.label}
-            label={row.label}
-            title={row.title}
-          >
-            {row.value}
-          </MiniAppKeyValueRow>
-        ))}
-      </MiniAppKeyValueList>
+      <ExplorerDetailRows rows={buildGeneralEntryRows(params)} />
     </MiniAppInfoSection>
   );
 }
@@ -285,85 +246,66 @@ function ExplorerWriteQueueEntryOperationsSection(params: {
             ? getBlockedReasonLabel(operation.refusalCode)
             : null;
         return (
-          <MiniAppKeyValueList key={operation.kind}>
-            <MiniAppKeyValueRow
-              label={getOperationLabel(
-                operation,
-                item,
-                params.containerNamesById,
-              )}
-            >
-              {getStatusLabel(operation.status)}
-            </MiniAppKeyValueRow>
-            {blockedReasonLabel !== null ? (
-              <MiniAppKeyValueRow
-                label={EXPLORER_LABELS.writeQueueEntryBlockedReasonRow}
-              >
-                {blockedReasonLabel}
-              </MiniAppKeyValueRow>
-            ) : null}
-            {operation.kind !== "attachment" || error !== null ? (
-              <MiniAppKeyValueRow
-                label={EXPLORER_LABELS.writeQueueEntryLastErrorRow}
-                title={error}
-              >
-                {error ?? EXPLORER_LABELS.writeQueueEntryNoError}
-              </MiniAppKeyValueRow>
-            ) : null}
-            {operation.lastAttemptedAt !== null ? (
-              <MiniAppKeyValueRow
-                label={EXPLORER_LABELS.writeQueueEntryLastAttemptRow}
-                title={operation.lastAttemptedAt}
-              >
-                {formatEntryDateTime(operation.lastAttemptedAt)}
-              </MiniAppKeyValueRow>
-            ) : null}
-            <MiniAppKeyValueRow
-              label={EXPLORER_LABELS.writeQueueEntryCreatedRow}
-              title={operation.createdAt}
-            >
-              {formatEntryDateTime(operation.createdAt)}
-            </MiniAppKeyValueRow>
-            {operation.updatedAt !== null ? (
-              <MiniAppKeyValueRow
-                label={EXPLORER_LABELS.writeQueueEntryUpdatedRow}
-                title={operation.updatedAt}
-              >
-                {formatEntryDateTime(operation.updatedAt)}
-              </MiniAppKeyValueRow>
-            ) : null}
-          </MiniAppKeyValueList>
+          <ExplorerDetailRows
+            key={operation.kind}
+            rows={[
+              {
+                label: getOperationLabel(
+                  operation,
+                  item,
+                  params.containerNamesById,
+                ),
+                value: getStatusLabel(operation.status),
+              },
+              blockedReasonLabel !== null
+                ? {
+                    label: EXPLORER_LABELS.writeQueueEntryBlockedReasonRow,
+                    value: blockedReasonLabel,
+                  }
+                : null,
+              operation.kind !== "attachment" || error !== null
+                ? {
+                    label: EXPLORER_LABELS.writeQueueEntryLastErrorRow,
+                    title: error,
+                    value: error ?? EXPLORER_LABELS.writeQueueEntryNoError,
+                  }
+                : null,
+              operation.lastAttemptedAt !== null
+                ? detailDateRow(
+                    EXPLORER_LABELS.writeQueueEntryLastAttemptRow,
+                    operation.lastAttemptedAt,
+                  )
+                : null,
+              detailDateRow(
+                EXPLORER_LABELS.writeQueueEntryCreatedRow,
+                operation.createdAt,
+              ),
+              operation.updatedAt !== null
+                ? detailDateRow(
+                    EXPLORER_LABELS.writeQueueEntryUpdatedRow,
+                    operation.updatedAt,
+                  )
+                : null,
+            ]}
+          />
         );
       })}
     </MiniAppInfoSection>
   );
 }
 
-export function ExplorerWriteQueueEntryDetail(params: {
-  actions?: WriteQueueEntryDetailActions | undefined;
-  billingBlockedOrganizationId: string | null;
-  billingBlockedOrganizationIds?: ReadonlySet<string> | undefined;
-  containerNamesById: ReadonlyMap<string, string>;
-  isAuthenticated: boolean;
-  item: PendingWriteQueueItem;
-  online: boolean;
-  organizationNamesById: ReadonlyMap<string, string>;
-  snapshot: DomainSyncSnapshot;
-}) {
+export function ExplorerWriteQueueEntryDetail(
+  params: WriteQueueEntryContext & {
+    actions?: WriteQueueEntryDetailActions | undefined;
+    containerNamesById: ReadonlyMap<string, string>;
+  },
+) {
   const billingBlocked = isOrganizationBillingBlocked(
     params.item.organizationId,
     params.billingBlockedOrganizationId,
     params.billingBlockedOrganizationIds,
   );
-  const reasons = getWriteQueueEntryReasons({
-    billingBlockedOrganizationId: params.billingBlockedOrganizationId,
-    billingBlockedOrganizationIds: params.billingBlockedOrganizationIds,
-    isAuthenticated: params.isAuthenticated,
-    item: params.item,
-    online: params.online,
-    organizationNamesById: params.organizationNamesById,
-    snapshot: params.snapshot,
-  });
+  const reasons = getWriteQueueEntryReasons(params);
 
   return (
     <div className="explorer-info explorer-write-queue-entry-detail">
