@@ -327,8 +327,9 @@ fn sign_link_and_key_bundle<R: RngPort + ?Sized>(
 /// `WriteHeader`) from a container `writer_projection` and [`BuiltSeedDocument`].
 ///
 /// # Errors
-/// Returns [`SeedError::Sync`] or [`SeedError::Crdt`] on malformed container
-/// projection or cryptographic failure.
+/// Returns [`SeedError::InvalidSpec`] on a malformed container projection or an
+/// update that is too large to send, and [`SeedError::Sync`] on a malformed update
+/// or cryptographic failure.
 pub fn build_seeded_document_create_plan<C, R>(
     crypto: &C,
     rng: &mut R,
