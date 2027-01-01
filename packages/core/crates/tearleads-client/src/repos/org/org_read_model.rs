@@ -6,7 +6,7 @@
 
 use tearleads_core::canonical::StringMap;
 
-use crate::ports::{SqlRow, SqlValue, StoragePort};
+use crate::ports::{SqlRow, StoragePort};
 
 use super::leave_request_checks::CURRENT_CHECK_SQL;
 pub use super::org_read_model_apply::{
@@ -24,7 +24,10 @@ pub use super::org_read_model_types::{
     OrgGroupMemberRow, OrgGroupRow, OrgGroupVerifiedState, OrgPresentationProjection,
     OrgReadModelMode, OrgReadModelRequesterRow, OrgReadModelStateRow, ReplacedGroupMembership,
 };
-use super::{RepoError, exec_sql, opt_i64, opt_text, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_sql, opt_i64, opt_text, query_first, req_text, row_exists, run_in_savepoint,
+    run_sql, text_binds,
+};
 
 /// Loads the shared `organization_read_model_state` row for `organization_id`.
 ///
@@ -34,7 +37,7 @@ pub fn load_org_read_model_state<S: StoragePort + ?Sized>(
     storage: &mut S,
     organization_id: &str,
 ) -> Result<Option<OrgReadModelStateRow>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT organization_id, cursor, profile_document_id, member_group_id,
                   member_group_state_hash, organization_state_hash,
@@ -42,26 +45,25 @@ pub fn load_org_read_model_state<S: StoragePort + ?Sized>(
                   organization_key_fingerprint, organization_member_count, updated_at
            FROM "organization_read_model_state"
            WHERE organization_id = ?1"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = super::RowReader::new(row, "organization_read_model_state");
-    let rec = OrgReadModelStateRow {
-        organization_id: r.req_text("organization_id"),
-        cursor: r.req_text("cursor"),
-        profile_document_id: r.opt_text("profile_document_id"),
-        member_group_id: r.req_text("member_group_id"),
-        member_group_state_hash: r.req_text("member_group_state_hash"),
-        organization_state_hash: r.req_text("organization_state_hash"),
-        organization_state_version: r.req_i64("organization_state_version"),
-        organization_key_epoch: r.req_i64("organization_key_epoch"),
-        organization_key_fingerprint: r.req_text("organization_key_fingerprint"),
-        organization_member_count: r.req_i64("organization_member_count"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec).map(Some)
+        text_binds(&[organization_id]),
+        |row| {
+            let mut r = super::RowReader::new(row, "organization_read_model_state");
+            let rec = OrgReadModelStateRow {
+                organization_id: r.req_text("organization_id"),
+                cursor: r.req_text("cursor"),
+                profile_document_id: r.opt_text("profile_document_id"),
+                member_group_id: r.req_text("member_group_id"),
+                member_group_state_hash: r.req_text("member_group_state_hash"),
+                organization_state_hash: r.req_text("organization_state_hash"),
+                organization_state_version: r.req_i64("organization_state_version"),
+                organization_key_epoch: r.req_i64("organization_key_epoch"),
+                organization_key_fingerprint: r.req_text("organization_key_fingerprint"),
+                organization_member_count: r.req_i64("organization_member_count"),
+                updated_at: r.req_text("updated_at"),
+            };
+            r.finish(rec)
+        },
+    )
 }
 
 /// Returns the applied shared cursor ONLY when `organization_read_model_requesters`
@@ -74,7 +76,7 @@ pub fn load_applied_org_read_model_cursor<S: StoragePort + ?Sized>(
     organization_id: &str,
     requester_user_id: &str,
 ) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT s.cursor
            FROM "organization_read_model_state" s
@@ -82,19 +84,9 @@ pub fn load_applied_org_read_model_cursor<S: StoragePort + ?Sized>(
              ON r.organization_id = s.organization_id
             AND r.applied_cursor = s.cursor
            WHERE s.organization_id = ?1 AND r.user_id = ?2"#,
-        vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(requester_user_id.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(req_text(
-        row,
-        "organization_read_model_state",
-        "cursor",
-    )?))
+        text_binds(&[organization_id, requester_user_id]),
+        |row| req_text(row, "organization_read_model_state", "cursor"),
+    )
 }
 
 /// Loads all non-null `profile_document_id` values keyed by `organization_id`.
@@ -131,23 +123,22 @@ pub fn find_personal_organization_id<S: StoragePort + ?Sized>(
     storage: &mut S,
     user_id: &str,
 ) -> Result<Option<String>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT organization_id
            FROM "organization_read_model_directory_users"
            WHERE user_id = ?1 AND is_personal_organization_owner = 1
            ORDER BY organization_id ASC
            LIMIT 1"#,
-        vec![SqlValue::Text(user_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(req_text(
-        row,
-        "organization_read_model_directory_users",
-        "organization_id",
-    )?))
+        text_binds(&[user_id]),
+        |row| {
+            req_text(
+                row,
+                "organization_read_model_directory_users",
+                "organization_id",
+            )
+        },
+    )
 }
 
 /// Loads `organization_read_model_directory_users` for `organization_id`,
@@ -173,7 +164,7 @@ pub fn load_org_directory_users<S: StoragePort + ?Sized>(
                WHERE u.organization_id = ?1
                ORDER BY u.sort_order ASC, u.user_id ASC"#
         ),
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let table = "organization_read_model_directory_users";
     let mut out = Vec::with_capacity(res.rows.len());
@@ -227,7 +218,7 @@ pub fn load_org_groups<S: StoragePort + ?Sized>(
            FROM "organization_read_model_groups"
            WHERE organization_id = ?1
            ORDER BY sort_order ASC, group_id ASC"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let table = "organization_read_model_groups";
     let mut out = Vec::with_capacity(res.rows.len());
@@ -316,10 +307,7 @@ pub fn load_org_group_members<S: StoragePort + ?Sized>(
                FROM "organization_read_model_group_members"
                WHERE organization_id = ?1 AND group_id = ?2
                ORDER BY sort_order ASC, user_id ASC"#,
-            vec![
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Text(gid.to_owned()),
-            ],
+            text_binds(&[organization_id, gid]),
         )?
     } else {
         exec_sql(
@@ -328,7 +316,7 @@ pub fn load_org_group_members<S: StoragePort + ?Sized>(
                FROM "organization_read_model_group_members"
                WHERE organization_id = ?1
                ORDER BY group_id ASC, sort_order ASC, user_id ASC"#,
-            vec![SqlValue::Text(organization_id.to_owned())],
+            text_binds(&[organization_id]),
         )?
     };
     res.rows.iter().map(parse_group_member_row).collect()
@@ -352,7 +340,7 @@ pub fn load_org_container_grants<S: StoragePort + ?Sized>(
            FROM "organization_read_model_container_grants"
            WHERE organization_id = ?1
            ORDER BY sort_order ASC, container_id ASC, subject_type ASC, subject_id ASC"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let table = "organization_read_model_container_grants";
     let mut out = Vec::with_capacity(res.rows.len());
@@ -414,7 +402,7 @@ pub fn purge_org_read_model_projection<S: StoragePort + ?Sized>(
     organization_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "purge_org_read_model", |tx| {
-        let b = vec![SqlValue::Text(organization_id.to_owned())];
+        let b = text_binds(&[organization_id]);
         for sql in [
             r#"DELETE FROM "organization_read_model_container_grants" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_group_members" WHERE organization_id = ?1"#,
@@ -425,7 +413,7 @@ pub fn purge_org_read_model_projection<S: StoragePort + ?Sized>(
             r#"DELETE FROM "organization_read_model_requesters" WHERE organization_id = ?1"#,
             r#"DELETE FROM "organization_read_model_state" WHERE organization_id = ?1"#,
         ] {
-            let _ = exec_sql(tx, sql, b.clone())?;
+            run_sql(tx, sql, b.clone())?;
         }
         Ok(())
     })
@@ -442,29 +430,26 @@ pub fn purge_org_access_projection<S: StoragePort + ?Sized>(
     requester_user_id: &str,
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "purge_org_access_proj", |tx| {
-        let bindings = vec![
-            SqlValue::Text(organization_id.to_owned()),
-            SqlValue::Text(requester_user_id.to_owned()),
-        ];
-        let _ = exec_sql(
+        let bindings = text_binds(&[organization_id, requester_user_id]);
+        run_sql(
             tx,
             r#"DELETE FROM "organization_read_model_requesters"
                WHERE organization_id = ?1 AND user_id = ?2"#,
             bindings.clone(),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "organization_data_usage_snapshots"
                WHERE organization_id = ?1 AND requester_user_id = ?2"#,
             bindings,
         )?;
-        let remaining = exec_sql(
+        let has_requesters = row_exists(
             tx,
             r#"SELECT 1 FROM "organization_read_model_requesters"
                WHERE organization_id = ?1 LIMIT 1"#,
-            vec![SqlValue::Text(organization_id.to_owned())],
+            text_binds(&[organization_id]),
         )?;
-        if remaining.rows.is_empty() {
+        if !has_requesters {
             purge_org_read_model_projection(tx, organization_id)?;
         }
         Ok(())

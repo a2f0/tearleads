@@ -153,13 +153,11 @@ fn keep_typed_places_inner<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "keep_typed_places", |tx| {
         exec_parts(tx, DEL_TYPED_PARTS, document(local_id, app_kind))?;
         let args = document(app_kind, local_id);
-        let had_rows = !exec_sql(
+        let had_rows = row_exists(
             tx,
             "SELECT 1 FROM document_typed_places WHERE app_kind=?1 AND local_id=?2 LIMIT 1",
             args.clone(),
-        )?
-        .rows
-        .is_empty();
+        )?;
         if had_rows {
             if narrow_existing {
                 narrow_shown_places(tx, &args)?;
@@ -433,11 +431,7 @@ pub fn has_held_place<S: StoragePort + ?Sized>(
     app_kind: &str,
     local_id: &str,
 ) -> Result<bool, RepoError> {
-    Ok(
-        !exec_sql(storage, HAS_HELD_PLACE_SQL, document(app_kind, local_id))?
-            .rows
-            .is_empty(),
-    )
+    row_exists(storage, HAS_HELD_PLACE_SQL, document(app_kind, local_id))
 }
 
 /// The user lets the work of a document go to the signed place `held_path`, which they were

@@ -6,7 +6,7 @@ use crate::ports::{SqlValue, StoragePort};
 use super::container_hierarchy::validate_container_reparent;
 use super::intent_ops::cas_intent_binds;
 use super::intents::{CANCELLED_HOLD_KIND, LocalIntentLane, LocalIntentSyncStatus};
-use super::{RepoError, exec_sql, req_text};
+use super::{RepoError, exec_changed, exec_sql, req_text, text_binds};
 
 /// CAS input for parking a cancelled `container.move` intent whose verified
 /// server parent cannot be applied locally yet (missing parent or local cycle).
@@ -51,7 +51,7 @@ pub fn park_cancelled_container_move_for_parent_cas<S: StoragePort + ?Sized>(
         SqlValue::Text(input.now_iso.to_owned()),
         SqlValue::Text(CANCELLED_HOLD_KIND.to_owned()),
     ]);
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "local_intents"
            SET target_container_id = ?5,
@@ -64,8 +64,7 @@ pub fn park_cancelled_container_move_for_parent_cas<S: StoragePort + ?Sized>(
                updated_at = ?8
            WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
         binds,
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Wakes blocked cancelled `container.move` intents whose verified server
@@ -86,10 +85,7 @@ pub fn wake_blocked_cancelled_container_moves_in_tx<S: StoragePort + ?Sized>(
              AND sync_status = ?1
              AND hold_kind = ?2
              AND failure_code IN ('missing_local_container', 'container_cycle', 'path_too_deep')"#,
-        vec![
-            SqlValue::Text(LocalIntentSyncStatus::Blocked.as_str().to_owned()),
-            SqlValue::Text(CANCELLED_HOLD_KIND.to_owned()),
-        ],
+        text_binds(&[LocalIntentSyncStatus::Blocked.as_str(), CANCELLED_HOLD_KIND]),
     )?;
     let mut woken = 0_u64;
     for row in &blocked.rows {

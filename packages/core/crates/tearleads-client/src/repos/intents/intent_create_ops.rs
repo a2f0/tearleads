@@ -17,7 +17,7 @@ use super::intents::{
     RESTORED_CREATE_TYPE, upsert_local_intent,
 };
 use super::search::delete_container_search_entry;
-use super::{RepoError, exec_sql, run_in_savepoint};
+use super::{RepoError, exec_changed, exec_sql, run_in_savepoint, run_sql, text_binds};
 
 /// Verified remote placement details carried during `container.create` conflict
 /// adoption (`ContainerCreateAdoption.tla`).
@@ -197,20 +197,20 @@ pub fn settle_container_create_intent_cas<S: StoragePort + ?Sized>(
                  AND subject_id = ?1
                  AND id = ?2
                  AND updated_at = ?3"#,
-            vec![
-                SqlValue::Text(input.container_id.to_owned()),
-                SqlValue::Text(input.expected_id.to_owned()),
-                SqlValue::Text(input.expected_updated_at.to_owned()),
-                SqlValue::Text(input.remote_container_id.to_owned()),
-                SqlValue::Text(input.remote_metadata_document_id.to_owned()),
-                SqlValue::Text(input.remote_metadata_access_state_hash.to_owned()),
-                SqlValue::Text(input.now_iso.to_owned()),
-            ],
+            text_binds(&[
+                input.container_id,
+                input.expected_id,
+                input.expected_updated_at,
+                input.remote_container_id,
+                input.remote_metadata_document_id,
+                input.remote_metadata_access_state_hash,
+                input.now_iso,
+            ]),
         )?;
         if updated.rows_affected == 0 {
             return Ok(false);
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"UPDATE "containers"
                SET metadata_document_id = ?2,
@@ -218,32 +218,32 @@ pub fn settle_container_create_intent_cas<S: StoragePort + ?Sized>(
                    server_updated_at = ?3,
                    local_updated_at = ?4
                WHERE id = ?1"#,
-            vec![
-                SqlValue::Text(input.container_id.to_owned()),
-                SqlValue::Text(input.remote_metadata_document_id.to_owned()),
-                SqlValue::Text(input.server_timestamp.to_owned()),
-                SqlValue::Text(input.now_iso.to_owned()),
-            ],
+            text_binds(&[
+                input.container_id,
+                input.remote_metadata_document_id,
+                input.server_timestamp,
+                input.now_iso,
+            ]),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"UPDATE "documents"
                SET document_id = ?2,
                    access_state_hash = ?3,
                    updated_at = ?4
                WHERE app_kind = 'container-metadata' AND local_id = ?1"#,
-            vec![
-                SqlValue::Text(input.container_id.to_owned()),
-                SqlValue::Text(input.remote_metadata_document_id.to_owned()),
-                SqlValue::Text(input.remote_metadata_access_state_hash.to_owned()),
-                SqlValue::Text(input.now_iso.to_owned()),
-            ],
+            text_binds(&[
+                input.container_id,
+                input.remote_metadata_document_id,
+                input.remote_metadata_access_state_hash,
+                input.now_iso,
+            ]),
         )?;
         if let Some(ref placement) = input.adoption_placement {
             reconcile_adopted_create_placement(tx, input, placement)?;
         }
         // Unblock dependent child/move/placement intents parked awaiting this parent create.
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"UPDATE "local_intents"
                SET sync_status = 'pending', updated_at = ?2
@@ -255,10 +255,7 @@ pub fn settle_container_create_intent_cas<S: StoragePort + ?Sized>(
                      SELECT intent_id FROM "document_intent_link_targets" WHERE container_id = ?1
                    )
                  )"#,
-            vec![
-                SqlValue::Text(input.container_id.to_owned()),
-                SqlValue::Text(input.now_iso.to_owned()),
-            ],
+            text_binds(&[input.container_id, input.now_iso]),
         )?;
         Ok(true)
     })
@@ -279,7 +276,7 @@ pub fn reset_local_intent_to_pending_cas<S: StoragePort + ?Sized>(
 ) -> Result<bool, RepoError> {
     let mut binds = cas_intent_binds(lane, subject_id, expected_id, expected_updated_at);
     binds.push(SqlValue::Text(now_iso.to_owned()));
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"UPDATE "local_intents"
            SET sync_status = 'pending',
@@ -290,8 +287,7 @@ pub fn reset_local_intent_to_pending_cas<S: StoragePort + ?Sized>(
                updated_at = ?5
            WHERE lane = ?1 AND subject_id = ?2 AND id = ?3 AND updated_at = ?4"#,
         binds,
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }
 
 /// Atomically settles a `container.create` intent whose `containers` row is
@@ -352,11 +348,7 @@ pub fn settle_quarantined_container_create_cas<S: StoragePort + ?Sized>(
                  AND subject_id = ?1
                  AND id = ?2
                  AND updated_at = ?3"#,
-            vec![
-                SqlValue::Text(intent.subject_id.clone()),
-                SqlValue::Text(intent.id.clone()),
-                SqlValue::Text(intent.updated_at.clone()),
-            ],
+            text_binds(&[&intent.subject_id, &intent.id, &intent.updated_at]),
         )?;
         if deleted.rows_affected == 0 {
             return Ok(false);
@@ -437,10 +429,7 @@ pub fn wake_hydrated_container_creates_in_tx<S: StoragePort + ?Sized>(
                  AND target_container_id = ?1
                  AND sync_status = 'unavailable'
                  AND failure_code = 'missing_local_container'"#,
-            vec![
-                SqlValue::Text(cid.clone()),
-                SqlValue::Text(now_iso.to_owned()),
-            ],
+            text_binds(&[cid, now_iso]),
         )?;
         if child_woken.rows_affected > 0 {
             woken = true;
@@ -488,7 +477,7 @@ pub fn wake_hydrated_parked_container_creates_on_startup<S: StoragePort + ?Sized
                      )
                  )
              )"#,
-        vec![SqlValue::Text(now_iso.to_owned())],
+        text_binds(&[now_iso]),
     )?;
     let woken_moves =
         super::intent_cancel_ops::wake_blocked_cancelled_container_moves_in_tx(storage, now_iso)?;

@@ -4,10 +4,10 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort, StorageRef};
 use tearleads_core::canonical::StringSet;
 
-use super::org_identity_pins::{
-    clear_org_observed_pins_superseded_by, pin_keys_match, text_bindings,
+use super::org_identity_pins::{clear_org_observed_pins_superseded_by, pin_keys_match};
+use super::{
+    RepoError, exec_sql, query_all, query_first, req_text, run_in_savepoint, run_sql, text_binds,
 };
-use super::{RepoError, exec_sql, req_text, run_in_savepoint};
 
 pub use super::device_chain_checkpoints::{
     UserDeviceChainCheckpoint, advance_user_device_chain_checkpoint, device_chain_scope,
@@ -102,7 +102,7 @@ pub(super) fn get_trusted_user_identity_pin_dyn(
     let res = exec_sql(
         storage,
         r#"SELECT identity_trust_domain, user_id, format_version, signing_suite, signing_public_key, signing_key_fingerprint, encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, first_seen_at, provenance FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-        text_bindings(&[identity_trust_domain, user_id]),
+        text_binds(&[identity_trust_domain, user_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
@@ -149,16 +149,14 @@ pub fn list_verified_user_ids<S: StoragePort + ?Sized>(
     storage: &mut S,
     identity_trust_domain: &str,
 ) -> Result<StringSet, RepoError> {
-    let res = exec_sql(
+    query_all(
         storage,
         r#"SELECT user_id FROM "trusted_user_identity_pins"
            WHERE identity_trust_domain = ?1 AND provenance IN ('link', 'self')"#,
-        vec![SqlValue::Text(identity_trust_domain.to_owned())],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| req_text(row, "trusted_user_identity_pins", "user_id"))
-        .collect()
+        text_binds(&[identity_trust_domain]),
+        |row| req_text(row, "trusted_user_identity_pins", "user_id"),
+    )
+    .map(StringSet::from_iter)
 }
 
 const SELECT_BOUND_USER_SQL: &str = concat!(
@@ -186,12 +184,10 @@ pub(super) fn get_bound_user_id_for_signing_key_dyn(
     identity_trust_domain: &str,
     signing_key_fingerprint: &str,
 ) -> Result<Option<String>, RepoError> {
-    let bindings = text_bindings(&[identity_trust_domain, signing_key_fingerprint]);
-    let res = exec_sql(storage, SELECT_BOUND_USER_SQL, bindings)?;
-    res.rows
-        .first()
-        .map(|row| req_text(row, "trusted_user_identity_pins", "user_id"))
-        .transpose()
+    let bindings = text_binds(&[identity_trust_domain, signing_key_fingerprint]);
+    query_first(storage, SELECT_BOUND_USER_SQL, bindings, |row| {
+        req_text(row, "trusted_user_identity_pins", "user_id")
+    })
 }
 
 fn read_other_signing_key_holders(
@@ -201,7 +197,7 @@ fn read_other_signing_key_holders(
     let holders = exec_sql(
         tx,
         r#"SELECT user_id, provenance FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 AND user_id != ?3 ORDER BY first_seen_at ASC, user_id ASC"#,
-        text_bindings(&[
+        text_binds(&[
             &pin.identity_trust_domain,
             &pin.signing_key_fingerprint,
             &pin.user_id,
@@ -236,12 +232,7 @@ fn apply_trusted_pin_upsert_decision(
             pin.identity_trust_domain, pin.user_id
         )
     };
-    let domain_user = || {
-        vec![
-            SqlValue::Text(pin.identity_trust_domain.clone()),
-            SqlValue::Text(pin.user_id.clone()),
-        ]
-    };
+    let domain_user = || text_binds(&[&pin.identity_trust_domain, &pin.user_id]);
     let clear_org = |tx: &mut dyn StoragePort, clear: bool| -> Result<(), RepoError> {
         if clear {
             clear_org_observed_pins_superseded_by(
@@ -273,7 +264,7 @@ fn apply_trusted_pin_upsert_decision(
             if upgrade_provenance {
                 let mut params = domain_user();
                 params.push(SqlValue::Text(effective_provenance.as_str().to_owned()));
-                let _ = exec_sql(
+                run_sql(
                     tx,
                     r#"UPDATE "trusted_user_identity_pins" SET provenance = ?3 WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
                     params,
@@ -304,24 +295,24 @@ fn apply_trusted_pin_upsert_decision(
             clear_org_observed,
         } => {
             if evict_other_observed_key_holders {
-                let _ = exec_sql(
+                run_sql(
                     tx,
                     r#"DELETE FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND signing_key_fingerprint = ?2 AND user_id != ?3 AND provenance = 'observed'"#,
-                    vec![
-                        SqlValue::Text(pin.identity_trust_domain.clone()),
-                        SqlValue::Text(pin.signing_key_fingerprint.clone()),
-                        SqlValue::Text(pin.user_id.clone()),
-                    ],
+                    text_binds(&[
+                        &pin.identity_trust_domain,
+                        &pin.signing_key_fingerprint,
+                        &pin.user_id,
+                    ]),
                 )?;
             }
             if replace_same_user_observed {
-                let _ = exec_sql(
+                run_sql(
                     tx,
                     r#"DELETE FROM "trusted_user_identity_pins" WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
                     domain_user(),
                 )?;
             }
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "trusted_user_identity_pins" (identity_trust_domain, user_id, format_version, signing_suite, signing_public_key, signing_key_fingerprint, encapsulation_suite, encapsulation_public_key, encapsulation_key_fingerprint, first_seen_at, provenance) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
                 super::org_identity_pins::pin_insert_params(pin, pin.provenance.as_str()),

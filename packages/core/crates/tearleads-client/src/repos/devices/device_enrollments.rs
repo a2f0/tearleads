@@ -11,7 +11,10 @@ use zeroize::Zeroize as _;
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, query_first, req_i64, req_text, run_in_savepoint, run_sql,
+    text_binds,
+};
 
 /// Enrollment lifecycle state stored in `user_device_enrollments.status`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -105,34 +108,28 @@ pub fn get_user_device_enrollment<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     user_id: &str,
 ) -> Result<Option<UserDeviceEnrollment>, RepoError> {
-    let res = if user_id.is_empty() {
-        exec_sql(
-            storage,
-            r#"SELECT identity_trust_domain, user_id, status, device_id,
-                      signing_public_key, signing_private_key,
-                      encapsulation_public_key, encapsulation_secret_key,
-                      key_epoch_secrets, chain_version, chain_state_hash, updated_at
-               FROM "user_device_enrollments"
-               WHERE identity_trust_domain = ?1
+    let (which, bindings) = if user_id.is_empty() {
+        (
+            r"WHERE identity_trust_domain = ?1
                ORDER BY CASE status WHEN 'enrolled' THEN 0 ELSE 1 END ASC, updated_at DESC
-               LIMIT 1"#,
-            vec![SqlValue::Text(identity_trust_domain.to_owned())],
-        )?
+               LIMIT 1",
+            text_binds(&[identity_trust_domain]),
+        )
     } else {
-        exec_sql(
-            storage,
-            r#"SELECT identity_trust_domain, user_id, status, device_id,
-                      signing_public_key, signing_private_key,
-                      encapsulation_public_key, encapsulation_secret_key,
-                      key_epoch_secrets, chain_version, chain_state_hash, updated_at
-               FROM "user_device_enrollments"
-               WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-            vec![
-                SqlValue::Text(identity_trust_domain.to_owned()),
-                SqlValue::Text(user_id.to_owned()),
-            ],
-        )?
+        (
+            "WHERE identity_trust_domain = ?1 AND user_id = ?2",
+            text_binds(&[identity_trust_domain, user_id]),
+        )
     };
+    let sql = format!(
+        r#"SELECT identity_trust_domain, user_id, status, device_id,
+                  signing_public_key, signing_private_key,
+                  encapsulation_public_key, encapsulation_secret_key,
+                  key_epoch_secrets, chain_version, chain_state_hash, updated_at
+           FROM "user_device_enrollments"
+           {which}"#
+    );
+    let res = exec_sql(storage, &sql, bindings)?;
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
@@ -284,7 +281,7 @@ fn write_enrollment_row<S: StoragePort + ?Sized>(
     tx: &mut S,
     persisted: &UserDeviceEnrollment,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "user_device_enrollments"
              (identity_trust_domain, user_id, status, device_id,
@@ -317,8 +314,7 @@ fn write_enrollment_row<S: StoragePort + ?Sized>(
             SqlValue::Text(persisted.chain_state_hash.clone()),
             SqlValue::Text(persisted.updated_at.clone()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Saves or transitions a `user_device_enrollments` row inside a `SAVEPOINT`,
@@ -380,7 +376,7 @@ pub fn mark_pending_personal_org_rotation<S: StoragePort + ?Sized>(
                 .to_owned(),
         ));
     }
-    let _ = exec_sql(
+    run_sql(
         storage,
         r#"INSERT INTO "pending_personal_org_rotations"
              (identity_trust_domain, user_id, target_key_epoch, updated_at)
@@ -397,8 +393,7 @@ pub fn mark_pending_personal_org_rotation<S: StoragePort + ?Sized>(
             SqlValue::Integer(target_key_epoch),
             SqlValue::Text(updated_at.to_owned()),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// The marker of a key rotation that still has to reach the personal organization.
@@ -432,24 +427,20 @@ pub fn read_pending_personal_org_rotation<S: StoragePort + ?Sized>(
     identity_trust_domain: &str,
     user_id: &str,
 ) -> Result<Option<PendingPersonalOrgRotation>, RepoError> {
-    let table = "pending_personal_org_rotations";
-    let res = exec_sql(
+    const TABLE: &str = "pending_personal_org_rotations";
+    query_first(
         storage,
         r#"SELECT target_key_epoch, updated_at
            FROM "pending_personal_org_rotations"
            WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    Ok(Some(PendingPersonalOrgRotation {
-        target_key_epoch: req_i64(row, table, "target_key_epoch")?,
-        updated_at: req_text(row, table, "updated_at")?,
-    }))
+        text_binds(&[identity_trust_domain, user_id]),
+        |row| {
+            Ok(PendingPersonalOrgRotation {
+                target_key_epoch: req_i64(row, TABLE, "target_key_epoch")?,
+                updated_at: req_text(row, TABLE, "updated_at")?,
+            })
+        },
+    )
 }
 
 /// Clears a pending personal-org rotation only when `target_key_epoch <= rotated_key_epoch`,
@@ -463,7 +454,7 @@ pub fn clear_pending_personal_org_rotation<S: StoragePort + ?Sized>(
     user_id: &str,
     rotated_key_epoch: i64,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "pending_personal_org_rotations"
            WHERE identity_trust_domain = ?1
@@ -474,6 +465,5 @@ pub fn clear_pending_personal_org_rotation<S: StoragePort + ?Sized>(
             SqlValue::Text(user_id.to_owned()),
             SqlValue::Integer(rotated_key_epoch),
         ],
-    )?;
-    Ok(res.rows_affected > 0)
+    )
 }

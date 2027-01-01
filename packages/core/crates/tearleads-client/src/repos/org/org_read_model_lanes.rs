@@ -11,8 +11,8 @@ use super::org_read_model_types::{
     OrgReadModelMode,
 };
 use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64, opt_i64_bind,
-    opt_text_bind, req_i64, req_text,
+    RepoError, exec_sql, in_batches, opt_i64, opt_i64_bind, opt_text_bind, req_i64, req_text,
+    run_sql, text_binds,
 };
 
 /// Lists `(organization_id, user_key_epoch)` for every locally synced
@@ -32,7 +32,7 @@ pub fn list_organizations_with_directory_user<S: StoragePort + ?Sized>(
            FROM "organization_read_model_directory_users"
            WHERE user_id = ?1
            ORDER BY organization_id ASC"#,
-        vec![SqlValue::Text(user_id.to_owned())],
+        text_binds(&[user_id]),
     )?;
     let mut out = Vec::with_capacity(res.rows.len());
     for row in &res.rows {
@@ -55,10 +55,7 @@ pub fn load_directory_key_epochs<S: StoragePort + ?Sized>(
 ) -> Result<StringMap<i64>, RepoError> {
     let table = "organization_read_model_directory_users";
     let mut epochs = StringMap::new();
-    for chunk in user_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-        let users = in_placeholders(2, chunk.len());
-        let mut bindings = vec![SqlValue::Text(organization_id.to_owned())];
-        bindings.extend(chunk.iter().map(|&id| SqlValue::Text(id.to_owned())));
+    for (users, bindings) in in_batches(&[organization_id], user_ids) {
         let sql = format!(
             r#"SELECT user_id, user_key_epoch FROM "{table}"
                WHERE organization_id = ?1 AND user_key_epoch IS NOT NULL
@@ -139,10 +136,10 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     validate_directory_users(users)?;
     if mode == OrgReadModelMode::Snapshot {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "organization_read_model_directory_users" WHERE organization_id = ?1"#,
-            vec![SqlValue::Text(org_id.to_owned())],
+            text_binds(&[org_id]),
         )?;
     } else {
         let existing = load_org_directory_users(tx, org_id)?;
@@ -154,14 +151,8 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
             .filter(|u| !incoming_ids.contains(u.user_id.as_str()))
             .map(|u| u.user_id)
             .collect();
-        for chunk in removed.chunks(SQLITE_IN_BATCH_SIZE) {
-            let ph = in_placeholders(2, chunk.len());
-            let mut bindings = Vec::with_capacity(1 + chunk.len());
-            bindings.push(SqlValue::Text(org_id.to_owned()));
-            for id in chunk {
-                bindings.push(SqlValue::Text(id.clone()));
-            }
-            let _ = exec_sql(
+        for (ph, bindings) in in_batches(&[org_id], &removed) {
+            run_sql(
                 tx,
                 &format!(
                     r#"DELETE FROM "organization_read_model_directory_users"
@@ -173,7 +164,7 @@ pub(super) fn apply_directory_lane<S: StoragePort + ?Sized>(
     }
     for (idx, u) in users.iter().enumerate() {
         let sort_order = i64::try_from(idx).unwrap_or(u.sort_order);
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "organization_read_model_directory_users"
                  (organization_id, user_id, sort_order, signing_key_fingerprint,
@@ -226,11 +217,8 @@ fn prune_inactive_org_requesters<S: StoragePort + ?Sized>(
     org_id: &str,
     retain_user_id: &str,
 ) -> Result<(), RepoError> {
-    let prune_bindings = vec![
-        SqlValue::Text(org_id.to_owned()),
-        SqlValue::Text(retain_user_id.to_owned()),
-    ];
-    let _ = exec_sql(
+    let prune_bindings = text_binds(&[org_id, retain_user_id]);
+    run_sql(
         tx,
         r#"DELETE FROM "organization_read_model_requesters"
            WHERE organization_id = ?1
@@ -243,7 +231,7 @@ fn prune_inactive_org_requesters<S: StoragePort + ?Sized>(
              )"#,
         prune_bindings.clone(),
     )?;
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"DELETE FROM "organization_data_usage_snapshots"
            WHERE organization_id = ?1
@@ -255,8 +243,7 @@ fn prune_inactive_org_requesters<S: StoragePort + ?Sized>(
                  AND d.status = 'active'
              )"#,
         prune_bindings,
-    )?;
-    Ok(())
+    )
 }
 
 pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
@@ -274,14 +261,8 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
         .filter(|g| g.group_id != member_group_id && !incoming_ids.contains(g.group_id.as_str()))
         .map(|g| g.group_id.clone())
         .collect();
-    for chunk in dropped_group_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-        let ph = in_placeholders(2, chunk.len());
-        let mut bindings = Vec::with_capacity(1 + chunk.len());
-        bindings.push(SqlValue::Text(org_id.to_owned()));
-        for gid in chunk {
-            bindings.push(SqlValue::Text(gid.clone()));
-        }
-        let _ = exec_sql(
+    for (ph, bindings) in in_batches(&[org_id], &dropped_group_ids) {
+        run_sql(
             tx,
             &format!(
                 r#"DELETE FROM "organization_read_model_group_members"
@@ -295,10 +276,10 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
             .into_iter()
             .filter_map(|g| Some((g.group_id, g.members_state_hash?))),
     );
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"DELETE FROM "organization_read_model_groups" WHERE organization_id = ?1"#,
-        vec![SqlValue::Text(org_id.to_owned())],
+        text_binds(&[org_id]),
     )?;
     for (idx, g) in groups.iter().enumerate() {
         let sort_order = i64::try_from(idx).unwrap_or(g.sort_order);
@@ -306,7 +287,7 @@ pub(super) fn apply_groups_lane<S: StoragePort + ?Sized>(
             .members_state_hash
             .as_ref()
             .or_else(|| preserved.get(&g.group_id));
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "organization_read_model_groups"
                  (organization_id, group_id, sort_order, name, created_at, is_builtin,
@@ -342,10 +323,10 @@ pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(
     grants: &[OrgContainerGrantRow],
 ) -> Result<(), RepoError> {
     validate_grants(grants)?;
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"DELETE FROM "organization_read_model_container_grants" WHERE organization_id = ?1"#,
-        vec![SqlValue::Text(org_id.to_owned())],
+        text_binds(&[org_id]),
     )?;
     for (idx, g) in grants.iter().enumerate() {
         let sort_order = i64::try_from(idx).unwrap_or(g.sort_order);
@@ -356,7 +337,7 @@ pub(super) fn apply_grants_lane<S: StoragePort + ?Sized>(
             } => (Some(id.as_str()), signing_key_fingerprint.as_deref(), None),
             OrgContainerGrantSubject::Group { id } => (None, None, Some(id.as_str())),
         };
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "organization_read_model_container_grants"
                  (organization_id, container_id, subject_type, subject_id, sort_order,

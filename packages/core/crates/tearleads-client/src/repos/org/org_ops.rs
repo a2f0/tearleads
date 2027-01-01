@@ -10,7 +10,10 @@ pub use super::org_data_usage::{
     ORGANIZATION_DATA_USAGE_PROJECTION_VERSION, OrganizationDataUsageSnapshot,
     load_org_data_usage_snapshot, purge_org_data_usage_snapshots, save_org_data_usage_snapshot,
 };
-use super::{RepoError, RowReader, exec_sql, opt_text_bind, req_text, run_in_savepoint};
+use super::{
+    RepoError, RowReader, exec_changed, exec_sql, opt_text_bind, query_first, req_text,
+    run_in_savepoint, run_sql, text_binds,
+};
 
 /// Persisted crash-recovery record in `organization_provisioning_attempts`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +93,7 @@ fn select_provisioning_attempt<S: StoragePort + ?Sized>(
            WHERE {where_clause}
            LIMIT 1"#
     );
-    let res = exec_sql(storage, &sql, bindings)?;
-    res.rows.first().map(parse_provisioning_row).transpose()
+    query_first(storage, &sql, bindings, parse_provisioning_row)
 }
 
 fn select_attempt_by_pair<S: StoragePort + ?Sized>(
@@ -100,14 +102,7 @@ fn select_attempt_by_pair<S: StoragePort + ?Sized>(
     first: &str,
     second: &str,
 ) -> Result<Option<OrganizationProvisioningAttempt>, RepoError> {
-    select_provisioning_attempt(
-        storage,
-        where_clause,
-        vec![
-            SqlValue::Text(first.to_owned()),
-            SqlValue::Text(second.to_owned()),
-        ],
-    )
+    select_provisioning_attempt(storage, where_clause, text_binds(&[first, second]))
 }
 
 /// Reads an `organization_provisioning_attempts` row by `replaced_organization_id`.
@@ -121,7 +116,7 @@ pub fn get_org_provisioning_attempt<S: StoragePort + ?Sized>(
     select_provisioning_attempt(
         storage,
         "replaced_organization_id = ?1",
-        vec![SqlValue::Text(replaced_organization_id.to_owned())],
+        text_binds(&[replaced_organization_id]),
     )
 }
 
@@ -188,14 +183,11 @@ pub fn upsert_org_provisioning_attempt<S: StoragePort + ?Sized>(
             (None, key_row) => key_row,
         };
         if let Some(intent) = attempt.creation_intent.as_deref() {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"DELETE FROM "organization_provisioning_attempts"
                    WHERE user_id = ?1 AND creation_intent = ?2"#,
-                vec![
-                    SqlValue::Text(attempt.user_id.clone()),
-                    SqlValue::Text(intent.to_owned()),
-                ],
+                text_binds(&[&attempt.user_id, intent]),
             )?;
         }
         let _ = delete_org_provisioning_attempt(
@@ -204,7 +196,7 @@ pub fn upsert_org_provisioning_attempt<S: StoragePort + ?Sized>(
             &attempt.user_id,
             None,
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             &format!(
                 r#"INSERT INTO "organization_provisioning_attempts" ({SELECT_PROVISIONING_COLS})
@@ -228,7 +220,7 @@ pub fn load_or_save_org_provisioning_attempt<S: StoragePort + ?Sized>(
 ) -> Result<OrganizationProvisioningAttempt, RepoError> {
     validate_provisioning_attempt_ids(candidate)?;
     run_in_savepoint(storage, "org_prov_attempt", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             &format!(
                 r#"INSERT INTO "organization_provisioning_attempts" ({SELECT_PROVISIONING_COLS})
@@ -278,21 +270,14 @@ pub fn delete_org_provisioning_attempt<S: StoragePort + ?Sized>(
                WHERE replaced_organization_id = ?1
                  AND user_id = ?2
                  AND organization_id = ?3"#,
-            vec![
-                SqlValue::Text(replaced_organization_id.to_owned()),
-                SqlValue::Text(user_id.to_owned()),
-                SqlValue::Text(org_id.to_owned()),
-            ],
+            text_binds(&[replaced_organization_id, user_id, org_id]),
         )?
     } else {
         exec_sql(
             storage,
             r#"DELETE FROM "organization_provisioning_attempts"
                WHERE replaced_organization_id = ?1 AND user_id = ?2"#,
-            vec![
-                SqlValue::Text(replaced_organization_id.to_owned()),
-                SqlValue::Text(user_id.to_owned()),
-            ],
+            text_binds(&[replaced_organization_id, user_id]),
         )?
     };
     Ok(res.rows_affected > 0)
@@ -314,18 +299,14 @@ pub fn delete_ordinary_org_provisioning_attempt_by_organization_id<S: StoragePor
     user_id: &str,
     organization_id: &str,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "organization_provisioning_attempts"
            WHERE user_id = ?1
              AND organization_id = ?2
              AND creation_intent IS NOT NULL"#,
-        vec![
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Text(organization_id.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[user_id, organization_id]),
+    )
 }
 
 /// Combined state of `organization_sync_pauses` and `organization_sync_resume_resets`.
@@ -387,11 +368,11 @@ pub fn write_org_sync_pause_change<S: StoragePort + ?Sized>(
     newly_resumed: &[(String, String)],
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "org_sync_pause_change", |tx| {
-        let _ = exec_sql(tx, r#"DELETE FROM "organization_sync_pauses""#, Vec::new())?;
+        run_sql(tx, r#"DELETE FROM "organization_sync_pauses""#, Vec::new())?;
         if !next_paused.is_empty() {
             let pause_rows: Vec<Vec<SqlValue>> = next_paused
                 .iter()
-                .map(|org_id| vec![SqlValue::Text(org_id.clone())])
+                .map(|org_id| text_binds(&[org_id]))
                 .collect();
             let _ = tx.exec_many(
                 r#"INSERT INTO "organization_sync_pauses" (organization_id) VALUES (?1)"#,
@@ -401,7 +382,7 @@ pub fn write_org_sync_pause_change<S: StoragePort + ?Sized>(
         if !newly_paused.is_empty() {
             let del_rows: Vec<Vec<SqlValue>> = newly_paused
                 .iter()
-                .map(|org_id| vec![SqlValue::Text(org_id.clone())])
+                .map(|org_id| text_binds(&[org_id]))
                 .collect();
             let _ = tx.exec_many(
                 r#"DELETE FROM "organization_sync_resume_resets" WHERE organization_id = ?1"#,
@@ -411,12 +392,7 @@ pub fn write_org_sync_pause_change<S: StoragePort + ?Sized>(
         if !newly_resumed.is_empty() {
             let upsert_rows: Vec<Vec<SqlValue>> = newly_resumed
                 .iter()
-                .map(|(org_id, nonce)| {
-                    vec![
-                        SqlValue::Text(org_id.clone()),
-                        SqlValue::Text(nonce.clone()),
-                    ]
-                })
+                .map(|(org_id, nonce)| text_binds(&[org_id, nonce]))
                 .collect();
             let _ = tx.exec_many(
                 r#"INSERT INTO "organization_sync_resume_resets"
@@ -451,10 +427,7 @@ pub fn delete_matching_org_resume_resets<S: StoragePort + ?Sized>(
                 tx,
                 r#"DELETE FROM "organization_sync_resume_resets"
                    WHERE organization_id = ?1 AND resume_nonce = ?2"#,
-                vec![
-                    SqlValue::Text(org_id.clone()),
-                    SqlValue::Text(nonce.clone()),
-                ],
+                text_binds(&[org_id, nonce]),
             )?;
             deleted = deleted.saturating_add(res.rows_affected);
         }

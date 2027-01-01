@@ -5,7 +5,10 @@
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
-use super::{RepoError, RowReader, exec_sql, opt_i64_bind, opt_text_bind, run_in_savepoint};
+use super::{
+    RepoError, RowReader, opt_i64_bind, opt_text_bind, query_all, run_in_savepoint, run_sql,
+    text_binds,
+};
 
 /// Object kind stored in `container_verified_attribution`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,7 +167,7 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
     } else {
         rec.detail_json.as_str()
     };
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "container_verified_attribution" (
              object_kind, object_id, event_hash, organization_id,
@@ -210,8 +213,7 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
             opt_i64_bind(rec.transparency.tree_size),
             opt_i64_bind(rec.transparency.leaf_index),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Atomically persists verified container / document access-event provenance rows
@@ -248,7 +250,7 @@ pub fn list_container_verified_attribution<S: StoragePort + ?Sized>(
     if object_id.is_empty() {
         return Ok(Vec::new());
     }
-    let res = exec_sql(
+    query_all(
         storage,
         &format!(
             r#"SELECT {SELECT_COLUMNS}
@@ -257,10 +259,7 @@ pub fn list_container_verified_attribution<S: StoragePort + ?Sized>(
                ORDER BY CASE WHEN epoch <= 0 THEN 1 ELSE 0 END ASC,
                         epoch ASC, signed_at ASC, event_hash ASC"#
         ),
-        vec![
-            SqlValue::Text(object_kind.as_str().to_owned()),
-            SqlValue::Text(object_id.to_owned()),
-        ],
-    )?;
-    res.rows.iter().map(decode_row).collect()
+        text_binds(&[object_kind.as_str(), object_id]),
+        decode_row,
+    )
 }
