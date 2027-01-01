@@ -253,7 +253,7 @@
     "packages/performance/src/statements": 120,
     "packages/test-utils/src": 176,
     "packages/validators/src": 261,
-    "packages/validators/src/operation": 1531,
+    "packages/validators/src/operation": 1537,
     "packages/validators/src/operation/blobs": 181,
     "packages/validators/src/operation/root": 224,
     "packages/validators/src/request": 452,
