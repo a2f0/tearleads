@@ -1,5 +1,8 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  createTraceRecorder,
+  persistTrace,
+  type TraceRecorder,
+} from "./traceRecording";
 
 /**
  * Shared vocabulary for projecting implementation runs onto the
@@ -45,7 +48,7 @@ export type NoBrickTraceStep =
       readonly observed: { readonly outcome: NoBrickOutcome };
     };
 
-export interface NoBrickTrace {
+interface NoBrickTrace {
   readonly model: "NoBrickedDevice";
   readonly scenario: string;
   /** Each device's initial dependent checkpoint: 1 holds the first head, 0 has no history. */
@@ -53,41 +56,20 @@ export interface NoBrickTrace {
   readonly steps: readonly NoBrickTraceStep[];
 }
 
-export interface NoBrickTraceRecorder {
-  readonly record: (step: NoBrickTraceStep) => void;
-  readonly trace: () => NoBrickTrace;
-}
+export type NoBrickTraceRecorder = TraceRecorder<NoBrickTrace>;
 
 export function createNoBrickTraceRecorder(
   scenario: string,
   initialCheckpoints: Readonly<Record<string, 0 | 1>>,
 ): NoBrickTraceRecorder {
-  const steps: NoBrickTraceStep[] = [];
-  return {
-    record: (step) => {
-      steps.push(step);
-    },
-    trace: () => ({
-      model: "NoBrickedDevice",
-      scenario,
-      initialCheckpoints: { ...initialCheckpoints },
-      steps: [...steps],
-    }),
-  };
+  return createTraceRecorder((steps) => ({
+    model: "NoBrickedDevice",
+    scenario,
+    initialCheckpoints: { ...initialCheckpoints },
+    steps,
+  }));
 }
 
-/**
- * Write the recorded trace for the projection check. A normal test run (no
- * NO_BRICK_TRACE_DIR) records and asserts without writing anything.
- */
 export function persistNoBrickTrace(trace: NoBrickTrace): void {
-  const { NO_BRICK_TRACE_DIR: directory } = process.env;
-  if (!directory) {
-    return;
-  }
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(
-    join(directory, `${trace.scenario}.json`),
-    `${JSON.stringify(trace, null, 2)}\n`,
-  );
+  persistTrace("NO_BRICK_TRACE_DIR", trace);
 }

@@ -194,14 +194,8 @@ const corePackageRules: ForbiddenRules = [
   forbidRule(
     "test-utils-does-not-depend-on-product-or-server-implementations",
     { path: sourceRoot.testUtils },
-    {
-      // Shared test utilities may compose protocol/client/storage helpers
-      // (including api-client) but not product shells or server internals.
-      path: productAndServerSourceRoots.filter(
-        (root) => root !== sourceRoot.apiClient,
-      ),
-    },
-    "Shared test utilities should compose protocol/client/storage helpers, not product shells or server internals.",
+    { path: productAndServerSourceRoots },
+    "Shared test utilities build on the protocol packages, and must not import API client, product shell or server code.",
   ),
 ];
 

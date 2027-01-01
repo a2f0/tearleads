@@ -164,7 +164,6 @@
     "packages/performance/src/rustCore": 115,
     "packages/performance/src/rustCore/suites": 247,
     "packages/performance/src/statements": 120,
-    "packages/test-utils/src": 167,
     "packages/validators/src": 237,
     "packages/validators/src/operation": 1511,
     "packages/validators/src/operation/blobs": 181,

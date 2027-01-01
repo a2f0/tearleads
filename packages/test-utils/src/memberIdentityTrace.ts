@@ -1,5 +1,8 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  createTraceRecorder,
+  persistTrace,
+  type TraceRecorder,
+} from "./traceRecording";
 
 /**
  * Shared trace recording types and writers for projecting implementation runs
@@ -45,25 +48,20 @@ export type MemberIdentityChainModelScenario =
   | "unauthorized"
   | "observedAnchor";
 
-export interface MemberIdentityCommitmentTraceStep {
+interface MemberIdentityCommitmentTraceStep {
   readonly action: "Receive" | "Continue";
   readonly bundle: MemberIdentityBundleVariant;
   readonly observed: { readonly outcome: MemberIdentityOutcome };
 }
 
-export interface MemberIdentityCommitmentTrace {
+interface MemberIdentityCommitmentTrace {
   readonly model: "MemberIdentityCommitment";
   readonly scenario: string;
   readonly kind: MemberIdentityPrincipalKind;
   readonly steps: readonly MemberIdentityCommitmentTraceStep[];
 }
 
-export interface MemberIdentityCommitmentTraceRecorder {
-  readonly record: (step: MemberIdentityCommitmentTraceStep) => void;
-  readonly trace: () => MemberIdentityCommitmentTrace;
-}
-
-export interface MemberIdentityChainTrace {
+interface MemberIdentityChainTrace {
   readonly model: "MemberIdentityChain";
   readonly scenario: string;
   readonly modelScenario: MemberIdentityChainModelScenario;
@@ -82,49 +80,23 @@ export interface MemberIdentityChainTrace {
 export function createMemberIdentityCommitmentTraceRecorder(
   scenario: string,
   kind: MemberIdentityPrincipalKind,
-): MemberIdentityCommitmentTraceRecorder {
-  const steps: MemberIdentityCommitmentTraceStep[] = [];
-  return {
-    record: (step) => {
-      steps.push(step);
-    },
-    trace: () => ({
-      model: "MemberIdentityCommitment",
-      scenario,
-      kind,
-      steps: [...steps],
-    }),
-  };
-}
-
-function persistTraceJson(
-  envVar: string,
-  scenario: string,
-  trace: object,
-): void {
-  const directory = process.env[envVar];
-  if (!directory) {
-    return;
-  }
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(
-    join(directory, `${scenario}.json`),
-    `${JSON.stringify(trace, null, 2)}\n`,
-  );
+): TraceRecorder<MemberIdentityCommitmentTrace> {
+  return createTraceRecorder((steps) => ({
+    model: "MemberIdentityCommitment",
+    scenario,
+    kind,
+    steps,
+  }));
 }
 
 export function persistMemberIdentityCommitmentTrace(
   trace: MemberIdentityCommitmentTrace,
 ): void {
-  persistTraceJson(
-    "MEMBER_IDENTITY_COMMITMENT_TRACE_DIR",
-    trace.scenario,
-    trace,
-  );
+  persistTrace("MEMBER_IDENTITY_COMMITMENT_TRACE_DIR", trace);
 }
 
 export function persistMemberIdentityChainTrace(
   trace: MemberIdentityChainTrace,
 ): void {
-  persistTraceJson("MEMBER_IDENTITY_CHAIN_TRACE_DIR", trace.scenario, trace);
+  persistTrace("MEMBER_IDENTITY_CHAIN_TRACE_DIR", trace);
 }
