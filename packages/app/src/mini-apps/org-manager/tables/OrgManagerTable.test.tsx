@@ -37,7 +37,7 @@ const HIDDEN_GRANT_COLUMNS_KEY = "tearleads.org-manager.grants:hidden-columns";
 function renderRoster(
   props: Partial<ComponentProps<typeof DirectoryTable>> = {},
 ) {
-  const users = ["user-alice", "user-bob"].map((userId) =>
+  const users = ["user-alice", "user-bob", "user-carol"].map((userId) =>
     createRosterUserFixture({ userId }),
   );
   render(
@@ -72,8 +72,11 @@ function renderGrants(props: Partial<ComponentProps<typeof GrantTable>> = {}) {
 
 test("the arrow keys move between rows, and Enter opens the focused one", () => {
   const selectUser = mock((_userId: string) => {});
-  const [alice, bob] = renderRoster({ selectUser });
-  expect([alice?.tabIndex, bob?.tabIndex]).toEqual([0, -1]);
+  const rows = renderRoster({ selectUser });
+  const [alice, bob] = rows;
+  expect(rows.map((row) => row.tabIndex)).toEqual([0, -1, -1]);
+  // The list that the page hands its arrow keys to.
+  expect(alice?.closest("[data-keyboard-pane-primary]")).not.toBeNull();
 
   act(() => alice?.focus());
   fireEvent.keyDown(alice as HTMLElement, { key: "ArrowDown" });
