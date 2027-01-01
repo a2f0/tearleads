@@ -33,7 +33,7 @@ use super::runner::SeedContinuityLocalInput;
 use super::spec::MemoryAssetSource;
 use super::tests_v9_helpers::{
     V9LocalHarness, build_v10_memory_source, save_v9_doc_checkpoint, v9_base_doc_record,
-    v9_local_input, v9_verify_input,
+    v9_local_input, v9_self_local_input, v9_self_verify_input, v9_verify_input,
 };
 use super::verify::VerifySeedLocalInput;
 
@@ -336,11 +336,7 @@ fn local_seed_merges_unsynced_you_contact_queues_uploads_and_verifies() {
     );
 
     let mut source = minimal_owner_and_todo_source();
-    let input = SeedContinuityLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_local_input(&key, "device-seed-unsynced")
-    };
+    let input = v9_self_local_input(&key, self_local, Some("enc-1"), "device-seed-unsynced");
     let report = h.seed(&mut source, &input);
     assert_eq!(report.attachments_written, 2);
     assert_eq!(
@@ -362,11 +358,7 @@ fn local_seed_merges_unsynced_you_contact_queues_uploads_and_verifies() {
 
     let verified = h.verify(
         &mut source,
-        &VerifySeedLocalInput {
-            owner_self_contact_local_id: Some(self_local),
-            owner_encapsulation_public_key_b64: Some("enc-1"),
-            ..v9_verify_input(&key)
-        },
+        &v9_self_verify_input(&key, self_local, Some("enc-1")),
     );
     assert_eq!(verified.attachments_verified, 2);
 }
@@ -400,11 +392,12 @@ fn local_seed_merges_session_created_tail_only_you_contact_and_verifies() {
     assert_eq!(pre.tail_rows.len(), 1);
 
     let mut source = minimal_owner_and_todo_source();
-    let input = SeedContinuityLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_local_input(&key, "device-seed-session-unsynced")
-    };
+    let input = v9_self_local_input(
+        &key,
+        self_local,
+        Some("enc-1"),
+        "device-seed-session-unsynced",
+    );
     let report = h.seed(&mut source, &input);
     assert_eq!(report.attachments_written, 2);
 
@@ -415,11 +408,7 @@ fn local_seed_merges_session_created_tail_only_you_contact_and_verifies() {
     assert!(post.tail_rows.len() >= 2);
     let verified = h.verify(
         &mut source,
-        &VerifySeedLocalInput {
-            owner_self_contact_local_id: Some(self_local),
-            owner_encapsulation_public_key_b64: Some("enc-1"),
-            ..v9_verify_input(&key)
-        },
+        &v9_self_verify_input(&key, self_local, Some("enc-1")),
     );
     assert_eq!(verified.attachments_verified, 2);
 }

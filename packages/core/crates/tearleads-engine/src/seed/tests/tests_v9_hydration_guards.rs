@@ -6,15 +6,11 @@
 
 use tearleads_client::projectors::RawFieldValue;
 use tearleads_client::repos::containers::{get_container, upsert_container};
-use tearleads_client::repos::documents::{
-    DocumentRecord, get_document, replace_document_container_links, upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document, upsert_document};
 use tearleads_client::repos::history::list_queued_history_updates;
-use tearleads_core::canonical::StringMap;
 
 use crate::crdt::document_shape::{
-    initialize_document_kind, list_document_attachments, read_document_kind,
-    read_raw_structured_fields, write_structured_fields,
+    list_document_attachments, read_document_kind, read_raw_structured_fields,
 };
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, empty_version_vector, encode_version_vector,
@@ -22,7 +18,6 @@ use crate::crdt::{
 use crate::editing::{
     CONTAINER_METADATA_APP_KIND, DocumentSessionManager, OpenDocumentSessionOptions,
 };
-use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::test_support::TestRng;
 
@@ -30,8 +25,8 @@ use super::deterministic::{derive_stable_document_id, seed_folder_id};
 use super::runner::SeedContinuityLocalInput;
 use super::tests_v9::build_v9_showcase_source;
 use super::tests_v9_helpers::{
-    V9LocalHarness, read_container_meta_string, save_v9_doc_checkpoint, v9_base_doc_record,
-    v9_folder_record, v9_local_input, v9_verify_input,
+    V9LocalHarness, read_container_meta_string, save_v9_doc_checkpoint, seed_v9_remote_doc,
+    v9_base_doc_record, v9_folder_record, v9_local_input, v9_verify_input,
 };
 use super::verify::VerifySeedLocalInput;
 
@@ -102,47 +97,16 @@ fn local_seed_merges_and_verifies_uuid_keyed_owner_self_contact() {
     let self_local = "self_contact_v1_seconddevice01";
     let owner_doc_id = derive_stable_document_id(self_local);
     // Second device lists the remote self-contact under `local_id == document_id` (UUID).
-    let doc = create_document_with_peer_id(21).unwrap();
-    initialize_document_kind(&doc, "contact").unwrap();
-    let mut initial = StringMap::new();
-    initial.insert("firstName".to_owned(), Some("You".to_owned()));
-    initial.insert("isSelf".to_owned(), Some("1".to_owned()));
-    write_structured_fields(&doc, &initial).unwrap();
-    doc.commit();
-    let vv = encode_version_vector(&doc);
-    upsert_document(
+    let contacts_id = h.contacts_id.clone();
+    seed_v9_remote_doc(
         &mut h.db,
-        &remote_doc_record("documents", &owner_doc_id, &owner_doc_id, vv),
-    )
-    .unwrap();
-    save_v9_doc_checkpoint(
-        &mut h.db,
-        "documents",
+        "contact",
         &owner_doc_id,
-        &doc,
-        "remote-v1",
-        "2026-03-01T00:00:00.000Z",
+        &owner_doc_id,
+        Some(&contacts_id),
+        21,
+        &[("firstName", "You"), ("isSelf", "1")],
     );
-    let _ = materialize_document_projections(
-        &mut h.db,
-        &doc,
-        &DocumentMaterializationInput {
-            local_id: &owner_doc_id,
-            document_id: Some(&owner_doc_id),
-            container_id: Some(&h.contacts_id),
-            organization_id: Some("org-1"),
-            icon: None,
-            updated_at: "2026-03-01T00:00:00.000Z",
-        },
-    )
-    .unwrap();
-    replace_document_container_links(
-        &mut h.db,
-        &owner_doc_id,
-        &[h.contacts_id.as_str()],
-        "2026-03-01T00:00:00.000Z",
-    )
-    .unwrap();
 
     let mut source = build_v9_showcase_source();
     let input = seed_input(&key, Some(self_local), "device-2-uuid-owner");
@@ -217,25 +181,14 @@ fn local_seed_renames_uuid_keyed_organization_profile_in_place() {
 
     let org_preferred = "org-profile:org-1";
     let org_doc_id = derive_stable_document_id(org_preferred);
-    let doc = create_document_with_peer_id(22).unwrap();
-    initialize_document_kind(&doc, "organization_profile").unwrap();
-    let mut initial = StringMap::new();
-    initial.insert("name".to_owned(), Some("Personal Org".to_owned()));
-    write_structured_fields(&doc, &initial).unwrap();
-    doc.commit();
-    let vv = encode_version_vector(&doc);
-    upsert_document(
+    seed_v9_remote_doc(
         &mut h.db,
-        &remote_doc_record("documents", &org_doc_id, &org_doc_id, vv),
-    )
-    .unwrap();
-    save_v9_doc_checkpoint(
-        &mut h.db,
-        "documents",
+        "organization_profile",
         &org_doc_id,
-        &doc,
-        "remote-org-v1",
-        "2026-03-01T00:00:00.000Z",
+        &org_doc_id,
+        None,
+        22,
+        &[("name", "Personal Org")],
     );
 
     let mut source = build_v9_showcase_source();

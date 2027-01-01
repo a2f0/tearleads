@@ -6,9 +6,11 @@
 
 use std::cell::RefCell;
 
-use serde_json::json;
+use loro::LoroDoc;
+use serde_json::{Value, json};
 use tearleads_client::ports::HttpRequest;
 use tearleads_core::canonical::StringMap;
+use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore};
 use crate::crdt::derive_peer_id;
@@ -21,39 +23,122 @@ use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 use crate::sync::tests::sync_container_stale_projection_helpers::rekeyed;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, authed_mock_client, make_root_plan, status_resp,
+    DynamicMockHttp, authed_mock_client, make_root_plan, status_resp,
 };
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
+
+use crate::test_support::TempTestDir;
 
 use super::deterministic::{derive_stable_document_id, seed_local_id};
+use super::runner::SeedContinuityOnlineReport;
 use super::spec::load_continuity_assets;
 use super::tests_doc_recovery::run_recovery_online;
+use super::tests_online_helpers::{OnlineSeedFixture, count_pending_attachments};
 use super::tests_online_race_harness::{
-    PeerUpdateTarget, RaceMockServer, build_signed_peer_update, count_pending_rows,
-    handle_race_mock_http,
+    PeerUpdateTarget, RaceMockServer, build_signed_peer_update, handle_race_mock_http,
 };
-use super::tests_online_resume::{OnlineSeedActor, OnlineSeedRun, build_mini_online_source};
+use super::tests_online_resume::build_mini_online_source;
+
+#[derive(Clone, Copy)]
+struct PeerFileRaceSpec<'a> {
+    dir_name: &'a str,
+    rng_seed: u8,
+    db1_seed: u8,
+    db2_seed: u8,
+    signing_key: [u8; 32],
+}
+
+struct PeerFileRaceOutcome {
+    file_local: String,
+    db2: NativeSqliteConnection,
+    blobs2: MemoryBlobStore,
+    report2: SeedContinuityOnlineReport,
+    blob_stages: usize,
+    bind_posts: usize,
+    // Keep `_dir` last so `db2` closes before `TempTestDir::drop` removes it.
+    _dir: TempTestDir,
+}
+
+fn run_peer_file_race(
+    spec: PeerFileRaceSpec<'_>,
+    mutate_doc: impl FnOnce(&LoroDoc),
+    inject_update: impl FnOnce(&mut RaceMockServer, String, Value),
+) -> PeerFileRaceOutcome {
+    let mut fx = OnlineSeedFixture::new(spec.dir_name, spec.rng_seed, spec.signing_key);
+    let (mut source, mut held) = (
+        build_mini_online_source(),
+        HeldProjectionCitations::default(),
+    );
+    let assets = load_continuity_assets(&mut source).unwrap();
+    let file_local = seed_local_id(
+        &fx.env.signing_key,
+        "ctr-root",
+        &assets.dataset_sha256,
+        "file/0",
+    )
+    .unwrap();
+    let file_doc_id = derive_stable_document_id(&file_local);
+
+    let srv = RefCell::new(RaceMockServer::new(fx.env.root.writer_projection.clone()));
+    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
+    let mut client = authed_mock_client(&mut http, &fx.env.clock);
+    let mut run = fx.env.run(&mut client, &mut fx.rng, &mut source, &mut held);
+    let (mut db1, mut blobs1) = fx.env.open_seeded_db("d1.db", spec.db1_seed);
+    let _ = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
+
+    let peer_upd = {
+        let st = srv.borrow();
+        build_signed_peer_update(
+            run.rng,
+            &fx.env.alice,
+            PeerUpdateTarget {
+                root_kek_epoch_id: &fx.env.root.container_key_epoch_id,
+                root_kek: &fx.env.root.container_kek,
+                doc_id: &file_doc_id,
+                doc_proj: &st.doc_projections[&file_doc_id],
+            },
+            &st.stored_updates[&file_doc_id],
+            mutate_doc,
+        )
+    };
+    {
+        let mut st = srv.borrow_mut();
+        st.remote_attachments.clear();
+        st.force_409_existing = true;
+        st.blob_stages = 0;
+        st.bind_posts = 0;
+        inject_update(&mut st, file_doc_id, peer_upd);
+    }
+
+    let (mut db2, mut blobs2) = fx.env.open_seeded_db("d2.db", spec.db2_seed);
+    let report2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
+    let (blob_stages, bind_posts) = {
+        let st = srv.borrow();
+        (st.blob_stages, st.bind_posts)
+    };
+    PeerFileRaceOutcome {
+        file_local,
+        db2,
+        blobs2,
+        report2,
+        blob_stages,
+        bind_posts,
+        _dir: fx.env.dir,
+    }
+}
 
 #[test]
 fn remote_binding_skip_avoids_staging_and_download_on_ephemeral_rerun() {
-    let dir = TempTestDir::new("seed-remote-binding-skip");
-    let mut rng = TestRng(201);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [71_u8; 32];
-    let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
+    let mut fx = OnlineSeedFixture::new("seed-remote-binding-skip", 201, [71_u8; 32]);
+    let srv = RefCell::new(RaceMockServer::new(fx.env.root.writer_projection.clone()));
     let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let mut client = authed_mock_client(&mut http, &clock);
-    let mut source = build_mini_online_source();
-    let mut held = HeldProjectionCitations::default();
+    let mut client = authed_mock_client(&mut http, &fx.env.clock);
+    let (mut source, mut held) = (
+        build_mini_online_source(),
+        HeldProjectionCitations::default(),
+    );
+    let mut run = fx.env.run(&mut client, &mut fx.rng, &mut source, &mut held);
 
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
-
-    let mut db1 = open_chacha_db(&dir, "d1.db", 202);
-    let mut blobs1 = MemoryBlobStore::new();
-    seed_container(&mut db1, "ctr-root", "org-1", None, true);
+    let (mut db1, mut blobs1) = fx.env.open_seeded_db("d1.db", 202);
     let r1 = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
     assert_eq!(r1.attachments_uploaded, 1);
 
@@ -63,9 +148,7 @@ fn remote_binding_skip_avoids_staging_and_download_on_ephemeral_rerun() {
     srv.borrow_mut().force_409_existing = true;
     let stages_before = srv.borrow().blob_stages;
     let binds_before = srv.borrow().bind_posts;
-    let mut db2 = open_chacha_db(&dir, "d2.db", 203);
-    let mut blobs2 = MemoryBlobStore::new();
-    seed_container(&mut db2, "ctr-root", "org-1", None, true);
+    let (mut db2, mut blobs2) = fx.env.open_seeded_db("d2.db", 203);
     let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
     assert_eq!(r2.documents_skipped_existing, 4);
     assert_eq!(r2.attachments_uploaded, 0);
@@ -76,72 +159,34 @@ fn remote_binding_skip_avoids_staging_and_download_on_ephemeral_rerun() {
 
 #[test]
 fn bind_refusal_pulls_unrelated_peer_edit_and_retries_bind_without_restaging() {
-    let dir = TempTestDir::new("seed-busy-doc");
-    let mut rng = TestRng(211);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [72_u8; 32];
-    let mut source = build_mini_online_source();
-    let assets = load_continuity_assets(&mut source).unwrap();
-    let file_local =
-        seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "file/0").unwrap();
-    let file_doc_id = derive_stable_document_id(&file_local);
-
-    let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let mut client = authed_mock_client(&mut http, &clock);
-    let mut held = HeldProjectionCitations::default();
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
-    let mut db1 = open_chacha_db(&dir, "d1.db", 212);
-    let mut blobs1 = MemoryBlobStore::new();
-    seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let _ = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
-
-    let peer_upd = {
-        let st = srv.borrow();
-        build_signed_peer_update(
-            run.rng,
-            &alice,
-            PeerUpdateTarget {
-                root_kek_epoch_id: &root.container_key_epoch_id,
-                root_kek: &root.container_kek,
-                doc_id: &file_doc_id,
-                doc_proj: &st.doc_projections[&file_doc_id],
-            },
-            &st.stored_updates[&file_doc_id],
-            |doc| {
-                let fields = StringMap::from([(
-                    "title".to_owned(),
-                    Some("Receipt (Peer Annotated)".to_owned()),
-                )]);
-                write_structured_fields(doc, &fields).unwrap();
-            },
-        )
-    };
-    {
-        let mut st = srv.borrow_mut();
-        st.remote_attachments.clear();
-        st.force_409_existing = true;
-        st.blob_stages = 0;
-        st.bind_posts = 0;
-        st.refuse_first_bind_with_peer_update = Some((file_doc_id, peer_upd));
-    }
-
-    let mut db2 = open_chacha_db(&dir, "d2.db", 213);
-    let mut blobs2 = MemoryBlobStore::new();
-    seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
-    assert_eq!(r2.attachments_uploaded, 1);
-    assert_eq!(srv.borrow().blob_stages, 1);
-    assert_eq!(srv.borrow().bind_posts, 2);
-    assert_eq!(count_pending_rows(&mut db2), 0);
+    let mut out = run_peer_file_race(
+        PeerFileRaceSpec {
+            dir_name: "seed-busy-doc",
+            rng_seed: 211,
+            db1_seed: 212,
+            db2_seed: 213,
+            signing_key: [72_u8; 32],
+        },
+        |doc| {
+            let fields = StringMap::from([(
+                "title".to_owned(),
+                Some("Receipt (Peer Annotated)".to_owned()),
+            )]);
+            write_structured_fields(doc, &fields).unwrap();
+        },
+        |st, file_doc_id, peer_upd| {
+            st.refuse_first_bind_with_peer_update = Some((file_doc_id, peer_upd));
+        },
+    );
+    assert_eq!(out.report2.attachments_uploaded, 1);
+    assert_eq!(out.blob_stages, 1);
+    assert_eq!(out.bind_posts, 2);
+    assert_eq!(count_pending_attachments(&mut out.db2), 0);
     let recon = reconstruct_document_from_storage(
-        &mut db2,
+        &mut out.db2,
         "documents",
-        &file_local,
-        derive_peer_id(file_local.as_bytes()),
+        &out.file_local,
+        derive_peer_id(out.file_local.as_bytes()),
     )
     .unwrap();
     assert_eq!(
@@ -157,20 +202,16 @@ fn bind_refusal_pulls_unrelated_peer_edit_and_retries_bind_without_restaging() {
 #[test]
 fn stale_access_retries_the_bind_only_for_the_container_already_verified() {
     for (same, refusals, seed) in [(true, 1, 221), (true, 9, 222), (false, 1, 223)] {
-        let dir = TempTestDir::new("seed-stale-access");
-        let mut rng = TestRng(seed);
-        let clock = FixedClock(1_775_001_600_000);
-        let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-        let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-        let other = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
+        let mut fx = OnlineSeedFixture::new("seed-stale-access", seed, [73_u8; 32]);
+        let other = make_root_plan(&mut fx.rng, "org-1", "ctr-root", &fx.env.alice);
         let next = if same {
-            rekeyed(&root.writer_projection, &alice)
+            rekeyed(&fx.env.root.writer_projection, &fx.env.alice)
         } else {
             other.writer_projection
         };
         let next_key = next["containerKeks"][0]["containerKeyEpochId"].clone();
         let sent_after = RefCell::new(String::new());
-        let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
+        let srv = RefCell::new(RaceMockServer::new(fx.env.root.writer_projection.clone()));
         let mut http = DynamicMockHttp::new(|req: &HttpRequest| {
             if req.url.ends_with("/attachment-bindings") && srv.borrow().bind_posts < refusals {
                 let mut st = srv.borrow_mut();
@@ -186,15 +227,14 @@ fn stale_access_retries_the_bind_only_for_the_container_already_verified() {
             }
             handle_race_mock_http(req, &srv)
         });
-        let mut db = open_chacha_db(&dir, "d.db", 223);
-        seed_container(&mut db, "ctr-root", "org-1", None, true);
-        let signing_key = [73_u8; 32];
-        let mut client = authed_mock_client(&mut http, &clock);
-        let mut source = build_mini_online_source();
-        let mut held = HeldProjectionCitations::default();
-        let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-        let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
-        let seeded = run_recovery_online(&mut db, &mut MemoryBlobStore::new(), &mut run);
+        let (mut db, mut blobs) = fx.env.open_seeded_db("d.db", 223);
+        let mut client = authed_mock_client(&mut http, &fx.env.clock);
+        let (mut source, mut held) = (
+            build_mini_online_source(),
+            HeldProjectionCitations::default(),
+        );
+        let mut run = fx.env.run(&mut client, &mut fx.rng, &mut source, &mut held);
+        let seeded = run_recovery_online(&mut db, &mut blobs, &mut run);
         assert_eq!(srv.borrow().blob_stages, 1);
         if refusals > 1 {
             let exhausted = seeded.unwrap_err().to_string();
@@ -208,13 +248,13 @@ fn stale_access_retries_the_bind_only_for_the_container_already_verified() {
             // Neither the bind nor a later document uses the replaced key.
             let sent = sent_after.borrow();
             assert!(sent.contains(next_key.as_str().unwrap()));
-            assert!(!sent.contains(&root.container_key_epoch_id));
+            assert!(!sent.contains(&fx.env.root.container_key_epoch_id));
         } else {
             let refused = seeded.unwrap_err().to_string();
             assert!(refused.contains("checkpoint"), "{refused}");
             assert_eq!(srv.borrow().bind_posts, 1);
         }
-        assert_eq!(count_pending_rows(&mut db), 0);
+        assert_eq!(count_pending_attachments(&mut db), 0);
     }
 }
 
@@ -226,87 +266,50 @@ fn bind_refusal_abandons_on_peer_slot_removal_or_rename_and_skips_offline_remova
 }
 
 fn run_abandon_race_mode(mode: &str) {
-    let dir = TempTestDir::new(&format!("seed-race-{mode}"));
-    let mut rng = TestRng(221);
-    let clock = FixedClock(1_775_001_600_000);
-    let alice = UserActor::new(&mut rng, "org-1", "user-alice", "dev-alice");
-    let root = make_root_plan(&mut rng, "org-1", "ctr-root", &alice);
-    let signing_key = [73_u8; 32];
-    let mut source = build_mini_online_source();
-    let assets = load_continuity_assets(&mut source).unwrap();
-    let file_local =
-        seed_local_id(&signing_key, "ctr-root", &assets.dataset_sha256, "file/0").unwrap();
-    let file_doc_id = derive_stable_document_id(&file_local);
-
-    let srv = RefCell::new(RaceMockServer::new(root.writer_projection.clone()));
-    let mut http = DynamicMockHttp::new(|req: &HttpRequest| handle_race_mock_http(req, &srv));
-    let mut client = authed_mock_client(&mut http, &clock);
-    let mut held = HeldProjectionCitations::default();
-    let actor = OnlineSeedActor::new(&clock, &alice, &root.writer_projection, &signing_key);
-    let mut run = OnlineSeedRun::new(&mut client, &mut rng, &mut source, &mut held, actor);
-    let mut db1 = open_chacha_db(&dir, "d1.db", 222);
-    let mut blobs1 = MemoryBlobStore::new();
-    seed_container(&mut db1, "ctr-root", "org-1", None, true);
-    let _ = run_recovery_online(&mut db1, &mut blobs1, &mut run).unwrap();
-
     let mut slot_id = String::new();
-    let peer_upd = {
-        let st = srv.borrow();
-        build_signed_peer_update(
-            run.rng,
-            &alice,
-            PeerUpdateTarget {
-                root_kek_epoch_id: &root.container_key_epoch_id,
-                root_kek: &root.container_kek,
-                doc_id: &file_doc_id,
-                doc_proj: &st.doc_projections[&file_doc_id],
-            },
-            &st.stored_updates[&file_doc_id],
-            |doc| {
-                let mut att = list_loro_attachments(doc).remove(0);
-                slot_id.clone_from(&att.slot_id);
-                if mode == "rename_in_flight" {
-                    att.name = "renamed-by-user.pdf".to_owned();
-                    add_document_attachments(doc, &[DocumentAttachment { ..att }]).unwrap();
-                } else {
-                    remove_document_attachments(doc, &[slot_id.as_str()]).unwrap();
-                }
-            },
-        )
-    };
-    {
-        let mut st = srv.borrow_mut();
-        st.remote_attachments.clear();
-        st.force_409_existing = true;
-        st.blob_stages = 0;
-        st.bind_posts = 0;
-        if mode == "offline_removed" {
-            st.stored_updates
-                .entry(file_doc_id)
-                .or_default()
-                .push(peer_upd);
-        } else {
-            st.refuse_first_bind_with_peer_update = Some((file_doc_id, peer_upd));
-        }
-    }
-
-    let mut db2 = open_chacha_db(&dir, "d2.db", 223);
-    let mut blobs2 = MemoryBlobStore::new();
-    seed_container(&mut db2, "ctr-root", "org-1", None, true);
-    let r2 = run_recovery_online(&mut db2, &mut blobs2, &mut run).unwrap();
-    assert_eq!(r2.attachments_uploaded, 0, "mode={mode}");
-    assert_eq!(count_pending_rows(&mut db2), 0, "mode={mode}");
+    let dir_name = format!("seed-race-{mode}");
+    let mut out = run_peer_file_race(
+        PeerFileRaceSpec {
+            dir_name: &dir_name,
+            rng_seed: 221,
+            db1_seed: 222,
+            db2_seed: 223,
+            signing_key: [73_u8; 32],
+        },
+        |doc| {
+            let mut att = list_loro_attachments(doc).remove(0);
+            slot_id.clone_from(&att.slot_id);
+            if mode == "rename_in_flight" {
+                att.name = "renamed-by-user.pdf".to_owned();
+                add_document_attachments(doc, &[DocumentAttachment { ..att }]).unwrap();
+            } else {
+                remove_document_attachments(doc, &[slot_id.as_str()]).unwrap();
+            }
+        },
+        |st, file_doc_id, peer_upd| {
+            if mode == "offline_removed" {
+                st.stored_updates
+                    .entry(file_doc_id)
+                    .or_default()
+                    .push(peer_upd);
+            } else {
+                st.refuse_first_bind_with_peer_update = Some((file_doc_id, peer_upd));
+            }
+        },
+    );
+    assert_eq!(out.report2.attachments_uploaded, 0, "mode={mode}");
+    assert_eq!(count_pending_attachments(&mut out.db2), 0, "mode={mode}");
     assert!(
-        blobs2
-            .read_blob(&format!("pending-{file_local}-{slot_id}"))
+        out.blobs2
+            .read_blob(&format!("pending-{}-{slot_id}", out.file_local))
             .unwrap()
             .is_none(),
         "mode={mode}"
     );
     if mode == "offline_removed" {
-        assert_eq!(srv.borrow().blob_stages, 0);
-        assert_eq!(srv.borrow().bind_posts, 0);
+        assert_eq!(out.blob_stages, 0);
+        assert_eq!(out.bind_posts, 0);
     } else {
-        assert_eq!(srv.borrow().bind_posts, 1);
+        assert_eq!(out.bind_posts, 1);
     }
 }

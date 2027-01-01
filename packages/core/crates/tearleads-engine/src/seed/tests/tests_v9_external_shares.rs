@@ -13,10 +13,9 @@ use tearleads_core::canonical::StringMap;
 use crate::blobs::{MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::mutations::{SyncLanePorts, UserEncryptionTarget};
 use crate::sync::projections_wire::HeldProjectionCitations;
-use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
 use crate::sync::tests::sync_container_test_helpers::{
-    DynamicMockHttp, UserActor, ack_from_mutation_request, authed_mock_client, make_ctx,
-    make_root_plan, signer_keys_for, status_resp,
+    DynamicMockHttp, UserActor, authed_mock_client, make_ctx, make_root_plan, signer_keys_for,
+    status_resp,
 };
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container};
 
@@ -30,7 +29,10 @@ use super::runner::{SeedContinuityOnlineInput, founding_seed_matches};
 use super::spec::{
     SeedExternalShare, SeedExternalShareFolder, SeedFolderAccess, SeedNote, load_continuity_assets,
 };
-use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
+use super::tests_online_helpers::{
+    apply_container_rekey_http, apply_container_share_http, handle_container_query_http,
+    handle_create_container_with_meta_http,
+};
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
 };
@@ -84,70 +86,29 @@ fn handle_external_share_http(
     granted_levels: &RefCell<Vec<String>>,
 ) -> HttpResponse {
     if req.method == HttpMethod::Post && req.url.ends_with("/containers/writer-projections/query") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["containerIds"][0].as_str().unwrap();
-        let p = projs.borrow();
-        return encode_container_query_response(&[p.get(cid).unwrap()]);
+        return handle_container_query_http(req, &projs.borrow());
     }
     if req.method == HttpMethod::Post && req.url.ends_with("/containers/with-metadata-document") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut ctr_req = body["container"].clone();
-        let parent_id = ctr_req["body"]["parentContainerId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let sys_slot = body.get("systemSlot").and_then(Value::as_str);
-        let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&parent_id), sys_slot);
-        if let Some(slot) = sys_slot {
-            ctr_req["body"]["systemSlot"] = json!(slot);
-        }
-        let cid = ctr_ack["containerId"].as_str().unwrap().to_owned();
-        let mut p = projs.borrow_mut();
-        let parent_proj = p.get(&parent_id).unwrap().clone();
-        p.insert(
-            cid,
-            child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack),
-        );
-        return status_resp(
-            201,
-            &json!({
-                "container": ctr_ack,
-                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
-            }),
-        );
+        return handle_create_container_with_meta_http(req, &mut projs.borrow_mut(), None, None);
     }
     if req.method == HttpMethod::Post && req.url.ends_with("/share") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
         let level = body["body"]["grant"]["accessLevel"]
             .as_str()
             .unwrap()
             .to_owned();
         granted_levels.borrow_mut().push(level);
-        let mut p = projs.borrow_mut();
-        let prev_proj = p.get(&cid).unwrap().clone();
-        let prev_leaf = prev_proj["path"].as_array().unwrap().last().unwrap();
-        let prev_kr = &prev_proj["containerKeks"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["keyring"];
-        let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
-        let ack = ack_from_mutation_request(&body, Some(&prev_leaf["state"]), kr_opt, None, None);
-        let next = updated_projection_from_mutation(&prev_proj, None, &body, &ack, true);
-        p.insert(cid, next);
-        return status_resp(200, &ack);
+        return status_resp(
+            200,
+            &apply_container_share_http(&body, &mut projs.borrow_mut()),
+        );
     }
     if req.method == HttpMethod::Post && req.url.ends_with("/rekey") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-        let mut p = projs.borrow_mut();
-        let prev_proj = p.get(&cid).unwrap().clone();
-        let prev_leaf = prev_proj["path"].as_array().unwrap().last().unwrap();
-        let ack = ack_from_mutation_request(&body, Some(&prev_leaf["state"]), None, None, None);
-        let next = updated_projection_from_mutation(&prev_proj, None, &body, &ack, false);
-        p.insert(cid, next);
-        return status_resp(200, &ack);
+        return status_resp(
+            200,
+            &apply_container_rekey_http(&body, &mut projs.borrow_mut()),
+        );
     }
     if req.method == HttpMethod::Post && req.url.ends_with("/documents") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();

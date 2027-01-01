@@ -7,7 +7,7 @@
 
 use tearleads_client::projectors::RawFieldValue;
 use tearleads_client::repos::attachments::list_attachment_blob_projections;
-use tearleads_client::repos::containers::{get_container, upsert_container};
+use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{replace_document_container_links, upsert_document};
 use tearleads_client::repos::intent_ops::get_local_intent;
 use tearleads_client::repos::intents::LocalIntentLane;
@@ -22,17 +22,16 @@ use crate::editing::DocumentSessionEdit;
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::sync::tail_settlement::reconstruct_document_from_storage;
 
-use super::deterministic::{derive_stable_document_id, seed_folder_id};
-use super::runner::SeedContinuityLocalInput;
+use super::deterministic::derive_stable_document_id;
 use super::tests_v9::build_v9_showcase_source;
 use super::tests_v9_helpers::{
     V9LocalHarness, apply_v9_session_edit, delete_attachment_projection, save_v9_doc_checkpoint,
-    v9_base_doc_record, v9_folder_record, v9_local_input, v9_verify_input,
+    seed_v8_family_folder, v9_base_doc_record, v9_local_input, v9_self_local_input,
+    v9_self_verify_input, v9_verify_input,
 };
 use super::tests_v9_repairs::{
     minimal_owner_and_todo_source, minimal_owner_and_todo_source_with_email,
 };
-use super::verify::VerifySeedLocalInput;
 
 fn seed_customised_self_contact(
     db: &mut impl tearleads_client::ports::StoragePort,
@@ -112,11 +111,7 @@ fn local_seed_preserves_customised_self_contact_fields_and_extra_attachments_and
         seed_customised_self_contact(&mut h.db, self_local, &h.contacts_id, "user-maya", "enc-1");
 
     let mut source = minimal_owner_and_todo_source();
-    let input = SeedContinuityLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_local_input(&key, "device-seed-custom")
-    };
+    let input = v9_self_local_input(&key, self_local, Some("enc-1"), "device-seed-custom");
     let _ = h.seed(&mut source, &input);
 
     let recon = reconstruct_document_from_storage(&mut h.db, "documents", self_local, 1).unwrap();
@@ -151,11 +146,7 @@ fn local_seed_preserves_customised_self_contact_fields_and_extra_attachments_and
     // Verification must succeed on the merged customised self-contact.
     let verified = h.verify(
         &mut source,
-        &VerifySeedLocalInput {
-            owner_self_contact_local_id: Some(self_local),
-            owner_encapsulation_public_key_b64: Some("enc-1"),
-            ..v9_verify_input(&key)
-        },
+        &v9_self_verify_input(&key, self_local, Some("enc-1")),
     );
     assert!(verified.documents_verified >= 3);
 }
@@ -165,19 +156,7 @@ fn local_seed_backfills_missing_folder_icon_on_v8_to_v9_reseed_and_queues_placem
     let (mut h, key) = V9LocalHarness::new("seed-v9-v8-reseed", "v8-reseed.db", 92, 52);
 
     // Pre-seed a v8 `Family` folder with `icon: None` at the deterministic folder ID.
-    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
-    upsert_container(
-        &mut h.db,
-        &v9_folder_record(
-            &family_id,
-            "root-1",
-            Some("Family"),
-            None,
-            "2026-01-01T00:00:00.000Z",
-            None,
-        ),
-    )
-    .unwrap();
+    let family_id = seed_v8_family_folder(&mut h.db, &key, None, None);
 
     // Seed v9 showcase dataset (Family has icon `theme:users` and links Rosa -> Family/Health/Mom).
     let mut source = build_v9_showcase_source();
@@ -279,16 +258,8 @@ fn local_seed_respects_removed_owner_photo_across_same_tag_second_device_changed
         V9LocalHarness::new("seed-v9-detached-owner-photo", "detached-owner.db", 93, 53);
     let self_local = "self_contact_v1_detachfp";
     let mut source = minimal_owner_and_todo_source();
-    let input = SeedContinuityLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_local_input(&key, "device-seed-detach")
-    };
-    let verify_in = VerifySeedLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_verify_input(&key)
-    };
+    let input = v9_self_local_input(&key, self_local, Some("enc-1"), "device-seed-detach");
+    let verify_in = v9_self_verify_input(&key, self_local, Some("enc-1"));
     let _ = h.seed(&mut source, &input);
 
     // Remove the non-portrait photo through the real editing session path.

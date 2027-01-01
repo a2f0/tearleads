@@ -23,23 +23,62 @@ use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local
 use super::tests_v9::build_v9_showcase_source;
 use super::tests_v9_helpers::{
     V9LocalHarness, apply_v9_session_edit, read_container_meta_string, save_v9_doc_checkpoint,
-    v9_base_doc_record, v9_folder_record, v9_local_input, v9_verify_input,
+    seed_v8_family_folder, v9_base_doc_record, v9_local_input, v9_verify_input,
 };
 use super::tests_v9_owner_merge::{build_owner_rows_source, owner_input, owner_verify};
 
+struct ShowcaseFamilyMomFixture {
+    harness: V9LocalHarness,
+    key: [u8; 32],
+    source: super::spec::MemoryAssetSource,
+    report: super::runner::SeedContinuityLocalReport,
+    family_id: String,
+    mom_id: String,
+}
+
+fn seed_showcase_and_family_mom(
+    dir_name: &str,
+    db_name: &str,
+    db_seed: u8,
+    key_byte: u8,
+    peer_seed: &str,
+) -> ShowcaseFamilyMomFixture {
+    let (mut harness, key) = V9LocalHarness::new(dir_name, db_name, db_seed, key_byte);
+    let mut source = build_v9_showcase_source();
+    let input = v9_local_input(&key, peer_seed);
+    let report = harness.seed(&mut source, &input);
+    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
+    let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
+    ShowcaseFamilyMomFixture {
+        harness,
+        key,
+        source,
+        report,
+        family_id,
+        mom_id,
+    }
+}
+
 #[test]
 fn local_seed_preserves_customised_folder_icon_and_primary_document_and_verifies() {
-    let (mut h, key) =
-        V9LocalHarness::new("seed-v9-custom-folder-verify", "custom-folder.db", 84, 44);
-
-    let mut source = build_v9_showcase_source();
+    let ShowcaseFamilyMomFixture {
+        harness: mut h,
+        key,
+        mut source,
+        report,
+        family_id,
+        mom_id,
+    } = seed_showcase_and_family_mom(
+        "seed-v9-custom-folder-verify",
+        "custom-folder.db",
+        84,
+        44,
+        "device-seed-custom-folder",
+    );
     let input = v9_local_input(&key, "device-seed-custom-folder");
-    let report = h.seed(&mut source, &input);
 
     // User customises Family's icon and swaps Mom's primaryDocumentId from rosa-reyes
     // to another document linked into Mom (health-policy).
-    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
-    let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
     let health_local = seed_local_id(&key, "root-1", &report.dataset_sha256, "file/0").unwrap();
     let health_doc_id = derive_stable_document_id(&health_local);
     // Simulate `health-policy` finishing sync before user sets it as Mom's primary document.
@@ -108,19 +147,12 @@ fn local_seed_backfills_synced_v8_folder_icon_via_container_metadata_crdt() {
     let (mut h, key) = V9LocalHarness::new("seed-v9-synced-v8-icon", "synced-v8-icon.db", 85, 45);
 
     // Pre-seed a synced v8 Family folder with metadata_document_id and no icon.
-    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
-    upsert_container(
+    let family_id = seed_v8_family_folder(
         &mut h.db,
-        &v9_folder_record(
-            &family_id,
-            "root-1",
-            Some("Family"),
-            Some("meta-family-1".to_owned()),
-            "2026-01-01T00:00:00.000Z",
-            Some("2026-01-01T00:00:00.000Z"),
-        ),
-    )
-    .unwrap();
+        &key,
+        Some("meta-family-1".to_owned()),
+        Some("2026-01-01T00:00:00.000Z"),
+    );
     let meta_doc = create_document_with_peer_id(85).unwrap();
     meta_doc
         .get_map("container")
@@ -175,15 +207,18 @@ fn local_seed_backfills_synced_v8_folder_icon_via_container_metadata_crdt() {
 
 #[test]
 fn local_seed_folder_icon_survives_rename_and_projection_refresh() {
-    let (mut h, key) =
-        V9LocalHarness::new("seed-v9-icon-survives-rename", "icon-rename.db", 86, 46);
-
-    let mut source = build_v9_showcase_source();
-    let input = v9_local_input(&key, "device-seed-icon-rename");
-    let _ = h.seed(&mut source, &input);
-
-    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
-    let mom_id = seed_folder_id(&key, &family_id, "Mom").unwrap();
+    let ShowcaseFamilyMomFixture {
+        harness: mut h,
+        family_id,
+        mom_id,
+        ..
+    } = seed_showcase_and_family_mom(
+        "seed-v9-icon-survives-rename",
+        "icon-rename.db",
+        86,
+        46,
+        "device-seed-icon-rename",
+    );
     let writer = RecordWriter {
         peer_id: 86,
         peer_salt: None,
@@ -244,19 +279,7 @@ fn local_seed_v8_backfilled_icon_survives_rename() {
         87,
         46,
     );
-    let family_id = seed_folder_id(&key, "root-1", "Family").unwrap();
-    upsert_container(
-        &mut h.db,
-        &v9_folder_record(
-            &family_id,
-            "root-1",
-            Some("Family"),
-            None,
-            "2026-01-01T00:00:00.000Z",
-            None,
-        ),
-    )
-    .unwrap();
+    let family_id = seed_v8_family_folder(&mut h.db, &key, None, None);
     let mut source = build_v9_showcase_source();
     let input = v9_local_input(&key, "device-seed-icon-rename");
     let _ = h.seed(&mut source, &input);

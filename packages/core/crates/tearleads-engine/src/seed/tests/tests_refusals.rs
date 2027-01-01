@@ -31,11 +31,11 @@ use super::deterministic::{
 };
 use super::refusals::{
     OUTBOUND_DOCUMENT_REFUSALS, REFUSED_DOCUMENT_MOVES, SeedReadOnlyCollaboratorInput,
-    SeedSyncRefusalsLocalInput, SeedSyncRefusalsRemoteInput, default_sync_refusals_guide_text,
+    SeedSyncRefusalsLocalInput, default_sync_refusals_guide_text,
     seed_read_only_collaborator_refusal_share, seed_sync_refusals_local,
-    seed_sync_refusals_owner_remote,
 };
 use super::roster::{MemberRegistrar, RegisteredSeedMember};
+use super::tests_online_helpers::{OwnerRefusalsRunSpec, run_owner_refusals_remote};
 use super::tests_online_resume::{doc_create_ack, handle_document_sync_ack};
 
 fn count_rows(db: &mut impl StoragePort, sql: &str) -> i64 {
@@ -276,7 +276,6 @@ fn assert_remote_owner_refusals(
 fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
     let dir = TempTestDir::new("seed-sync-refusals-remote");
     let mut db = open_chacha_db(&dir, "remote.db", 71);
-    let crypto = PureRustBulkCrypto;
     let mut rng = TestRng(73);
     let clock = FixedClock(1_775_001_600_000);
     let owner = UserActor::new(&mut rng, "org-owner", "user-owner", "dev-owner");
@@ -291,37 +290,20 @@ fn remote_sync_refusals_owner_and_readonly_collaborator_succeed() {
         handle_refusal_remote_http(req, &mut ctr_states)
     });
     let mut client = authed_mock_client(&mut http, &clock);
-    let owner_keys = owner.caller_keys();
-    let owner_targets = StringMap::from([("user-owner".to_owned(), owner.target.clone())]);
-    let empty_groups = StringMap::new();
-    let owner_signers = signer_keys_for(&[&owner]);
-    let owner_ctx = make_ctx(
-        &owner,
-        &owner_keys,
-        &owner_targets,
-        &empty_groups,
-        &owner_signers,
-    );
     let mut held = HeldProjectionCitations::default();
 
-    let owner_res = seed_sync_refusals_owner_remote(
+    let owner_res = run_owner_refusals_remote(
         &mut db,
         &mut client,
-        &crypto,
         &mut rng,
         &mut held,
-        SeedSyncRefusalsRemoteInput {
-            organization_id: "org-owner",
-            root_id: "ctr-root",
-            root_projection: root.writer_projection,
-            trash_projection: trash.writer_projection,
+        &OwnerRefusalsRunSpec {
+            owner: &owner,
+            root_projection: &root.writer_projection,
+            trash_projection: &trash.writer_projection,
             signing_private_key: &[21_u8; 32],
-            guide_text: None,
-            mutation_ctx: owner_ctx,
-            known_keks: StringMap::new(),
         },
-    )
-    .unwrap();
+    );
     assert_remote_owner_refusals(&mut db, &owner_res);
 
     verify_collaborator_share_and_db_isolation(

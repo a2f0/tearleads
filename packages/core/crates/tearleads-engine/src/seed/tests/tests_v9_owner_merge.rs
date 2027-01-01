@@ -18,7 +18,7 @@ use super::runner::SeedContinuityLocalInput;
 use super::spec::MemoryAssetSource;
 use super::tests_v9_helpers::{
     V9LocalHarness, apply_v9_session_edit, build_v10_memory_source, delete_attachment_projection,
-    v9_local_input, v9_verify_input,
+    v9_local_input, v9_self_local_input, v9_self_verify_input, v9_verify_input,
 };
 use super::verify::VerifySeedLocalInput;
 
@@ -53,19 +53,11 @@ pub(super) fn owner_input<'a>(
     key: &'a [u8; 32],
     self_local: &'a str,
 ) -> SeedContinuityLocalInput<'a> {
-    SeedContinuityLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_local_input(key, "device-seed-owner-rows")
-    }
+    v9_self_local_input(key, self_local, Some("enc-1"), "device-seed-owner-rows")
 }
 
 pub(super) fn owner_verify<'a>(key: &'a [u8; 32], self_local: &'a str) -> VerifySeedLocalInput<'a> {
-    VerifySeedLocalInput {
-        owner_self_contact_local_id: Some(self_local),
-        owner_encapsulation_public_key_b64: Some("enc-1"),
-        ..v9_verify_input(key)
-    }
+    v9_self_verify_input(key, self_local, Some("enc-1"))
 }
 
 #[test]

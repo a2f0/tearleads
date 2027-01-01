@@ -20,16 +20,15 @@ use crate::blobs::PureRustBulkCrypto;
 use crate::sync::hex_lower;
 use crate::sync::http::SessionContext;
 use crate::sync::recipient_checkpoints::RecipientCheckpoints;
-use crate::sync::tests::sync_container_query_helpers::encode_container_query_response;
-use crate::sync::tests::sync_container_test_helpers::{
-    UserActor, ack_from_mutation_request, status_resp,
-};
+use crate::sync::tests::sync_container_test_helpers::{UserActor, status_resp};
 use crate::test_support::{FixedClock, TestRng};
 
 use super::roster::RosterProvisioningContext;
 use super::runner::SeedContinuityOnlineReport;
-use super::tests_idempotency::{child_projection_from_create, updated_projection_from_mutation};
 use super::tests_metadata_recovery::make_policy_snapshot;
+use super::tests_online_helpers::{
+    apply_container_share_http, handle_container_query_http, handle_create_container_with_meta_http,
+};
 use super::tests_online_resume::{
     doc_create_ack, handle_attachment_upload_http, handle_document_sync_ack,
 };
@@ -332,34 +331,10 @@ pub(super) fn handle_online_seed_http(
     srv: &mut StrictOnlineServer,
 ) -> HttpResponse {
     if req.url.ends_with("/containers/writer-projections/query") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let cid = body["containerIds"][0].as_str().unwrap();
-        let proj = srv.projections.get(cid).unwrap();
-        return encode_container_query_response(&[proj]);
+        return handle_container_query_http(req, &srv.projections);
     }
     if req.url.ends_with("/containers/with-metadata-document") {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let mut ctr_req = body["container"].clone();
-        let parent_id = ctr_req["body"]["parentContainerId"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let sys_slot = body.get("systemSlot").and_then(Value::as_str);
-        let ctr_ack = ack_from_mutation_request(&ctr_req, None, None, Some(&parent_id), sys_slot);
-        if let Some(slot) = sys_slot {
-            ctr_req["body"]["systemSlot"] = json!(slot);
-        }
-        let cid = ctr_ack["containerId"].as_str().unwrap().to_owned();
-        let parent_proj = srv.projections.get(&parent_id).unwrap().clone();
-        let child_proj = child_projection_from_create(&parent_proj, &ctr_req, &ctr_ack);
-        srv.projections.insert(cid, child_proj);
-        return status_resp(
-            201,
-            &json!({
-                "container": ctr_ack,
-                "metadataDocument": doc_create_ack(&body["metadataDocument"]),
-            }),
-        );
+        return handle_create_container_with_meta_http(req, &mut srv.projections, None, None);
     }
     if req.url.ends_with("/share") {
         let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -392,25 +367,20 @@ pub(super) fn handle_online_seed_http(
 }
 
 fn apply_container_share_mutation(body: &Value, srv: &mut StrictOnlineServer) -> Value {
-    let cid = body["event"]["objectId"].as_str().unwrap().to_owned();
-    let prev_proj = srv.projections.get(&cid).unwrap().clone();
-    let prev_leaf = prev_proj["path"].as_array().unwrap().last().unwrap();
-    let prev_mh = prev_leaf["manifestHash"].as_str().unwrap();
+    let cid = body["event"]["objectId"].as_str().unwrap();
+    let prev_mh = srv.projections.get(cid).unwrap()["path"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()["manifestHash"]
+        .as_str()
+        .unwrap();
     assert_eq!(
         body["event"]["previousManifestHash"].as_str(),
         Some(prev_mh),
         "share_container signed against stale previousManifestHash"
     );
-    let prev_state = &prev_leaf["state"];
-    let prev_kr = &prev_proj["containerKeks"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()["keyring"];
-    let kr_opt = (!prev_kr.is_null()).then_some(prev_kr);
-    let ack = ack_from_mutation_request(body, Some(prev_state), kr_opt, None, None);
-    let next_proj = updated_projection_from_mutation(&prev_proj, None, body, &ack, true);
-    srv.projections.insert(cid, next_proj);
+    let ack = apply_container_share_http(body, &mut srv.projections);
     srv.share_count += 1;
     ack
 }

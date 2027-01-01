@@ -138,6 +138,9 @@ mod tests_metadata_recovery;
 #[path = "tests/tests_online.rs"]
 mod tests_online;
 #[cfg(test)]
+#[path = "tests/tests_online_helpers.rs"]
+mod tests_online_helpers;
+#[cfg(test)]
 #[path = "tests/tests_online_purge_founding.rs"]
 mod tests_online_purge_founding;
 #[cfg(test)]

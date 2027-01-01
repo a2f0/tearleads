@@ -7,9 +7,7 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::containers::{get_container, list_all_containers};
-use tearleads_client::repos::documents::{
-    DocumentSyncFailure, get_document, list_document_container_links, upsert_document,
-};
+use tearleads_client::repos::documents::{get_document, list_document_container_links};
 use tearleads_client::repos::history::{
     HistoryUpdateState, get_history_checkpoint, list_queued_history_updates,
 };
@@ -22,7 +20,8 @@ use super::deterministic::{derive_stable_document_id, seed_folder_id, seed_local
 use super::runner::SeedContinuityLocalInput;
 use super::spec::{MemoryAssetSource, load_continuity_assets, parse_seed_spec_json};
 use super::tests_v9_helpers::{
-    V9LocalHarness, build_v10_memory_source, v9_local_input, v9_verify_input,
+    V9LocalHarness, build_v10_memory_source, mark_doc_remotely_purged, v9_local_input,
+    v9_verify_input,
 };
 use super::verify::VerifySeedLocalInput;
 
@@ -230,44 +229,27 @@ fn assert_v9_org_and_folders(
     );
 }
 
+fn assert_row_field(row: &crate::crdt::document_shape::DocumentRow, field: &str, expected: &str) {
+    assert_eq!(row.fields.get(field).map(String::as_str), Some(expected));
+}
+
 fn assert_v9_todo_and_calendar(db: &mut impl StoragePort, key: &[u8; 32], dataset_sha256: &str) {
     let todo_local = seed_local_id(key, "root-1", dataset_sha256, "folder/0/file/0").unwrap();
     let todo_recon = reconstruct_document_from_storage(db, "documents", &todo_local, 1).unwrap();
     let todo_rows = list_document_rows(&todo_recon.doc);
     assert_eq!(todo_rows.len(), 3);
-    assert_eq!(
-        todo_rows[0].fields.get("dueDate").map(String::as_str),
-        Some("2026-04-07")
-    );
-    assert_eq!(
-        todo_rows[0].fields.get("assignee").map(String::as_str),
-        Some("user-maya")
-    );
-    assert_eq!(
-        todo_rows[1].fields.get("parentId").map(String::as_str),
-        Some(todo_rows[0].id.as_str())
-    );
-    assert_eq!(
-        todo_rows[2].fields.get("parentId").map(String::as_str),
-        Some(todo_rows[0].id.as_str())
-    );
+    assert_row_field(&todo_rows[0], "dueDate", "2026-04-07");
+    assert_row_field(&todo_rows[0], "assignee", "user-maya");
+    assert_row_field(&todo_rows[1], "parentId", &todo_rows[0].id);
+    assert_row_field(&todo_rows[2], "parentId", &todo_rows[0].id);
 
     let cal_local = seed_local_id(key, "root-1", dataset_sha256, "folder/0/calendar/0").unwrap();
     let cal_recon = reconstruct_document_from_storage(db, "documents", &cal_local, 1).unwrap();
     let cal_rows = list_document_rows(&cal_recon.doc);
     assert_eq!(cal_rows.len(), 2);
-    assert_eq!(
-        cal_rows[0].fields.get("exdates").map(String::as_str),
-        Some("2026-04-05")
-    );
-    assert_eq!(
-        cal_rows[0].fields.get("repeatUntil").map(String::as_str),
-        Some("2026-06-28")
-    );
-    assert_eq!(
-        cal_rows[1].fields.get("title").map(String::as_str),
-        Some("Clinic follow-up")
-    );
+    assert_row_field(&cal_rows[0], "exdates", "2026-04-05");
+    assert_row_field(&cal_rows[0], "repeatUntil", "2026-06-28");
+    assert_row_field(&cal_rows[1], "title", "Clinic follow-up");
 }
 
 #[test]
@@ -396,14 +378,7 @@ fn local_seeding_skips_member_additions_on_remotely_purged_folder_docs() {
     let before_cp = get_history_checkpoint(&mut h.db, "documents", &folder_note_id)
         .unwrap()
         .unwrap();
-    let mut purged_row = get_document(&mut h.db, "documents", &folder_note_id)
-        .unwrap()
-        .unwrap();
-    purged_row.sync_failure = DocumentSyncFailure::RemotelyPurged {
-        message: "purged".to_owned(),
-        attempted_at: "2026-04-01T00:00:00.000Z".to_owned(),
-    };
-    upsert_document(&mut h.db, &purged_row).unwrap();
+    mark_doc_remotely_purged(&mut h.db, &folder_note_id);
 
     let with_adds = h.seed(
         &mut source,
