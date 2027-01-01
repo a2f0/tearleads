@@ -76,19 +76,23 @@ function finishPendingFocus(
   focusCompositeElement(element, hasScrollFrame);
 }
 
-interface PendingFocusResolutionParams<TItem> {
-  canFocusItem: ((item: TItem) => boolean) | undefined;
+interface CompositeFocusContext<TItem> {
   dispatch: Dispatch<KeyboardCompositeFocusEvent>;
   frame: HTMLElement | null | undefined;
   getItemKey: (item: TItem) => string;
   getLineIndex: (index: number) => number;
   items: ReadonlyArray<TItem>;
   offset: number;
-  pendingFocus: PendingFocusTarget;
   resolveHostContainer: () => HTMLElement | null;
   rowHeight: number;
   stickyHeaderSelector: string | undefined;
   totalCount: number;
+}
+
+interface PendingFocusResolutionParams<TItem>
+  extends CompositeFocusContext<TItem> {
+  canFocusItem: ((item: TItem) => boolean) | undefined;
+  pendingFocus: PendingFocusTarget;
 }
 
 function advancePendingCompositeFocus<TItem>(
@@ -230,20 +234,7 @@ export function useCompositeContainerProps(primary: boolean) {
   );
 }
 
-interface FocusIndexOptions<TItem> {
-  dispatch: Dispatch<KeyboardCompositeFocusEvent>;
-  frame: HTMLElement | null | undefined;
-  getItemKey: (item: TItem) => string;
-  getLineIndex: (index: number) => number;
-  items: ReadonlyArray<TItem>;
-  offset: number;
-  resolveHostContainer: () => HTMLElement | null;
-  rowHeight: number;
-  stickyHeaderSelector: string | undefined;
-  totalCount: number;
-}
-
-function useCompositeFocusIndex<TItem>(params: FocusIndexOptions<TItem>) {
+function useCompositeFocusIndex<TItem>(params: CompositeFocusContext<TItem>) {
   const {
     dispatch,
     frame,

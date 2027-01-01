@@ -1,198 +1,39 @@
-import { triggerKeyboardContextMenu } from "@tearleads/windowing";
+import { useMemo } from "react";
+import { findGridArrowUpIndex, getNextGridIndex } from "./keyboardNavigation";
 import {
-  type KeyboardEvent as ReactKeyboardEvent,
-  useCallback,
-  useMemo,
-} from "react";
-import { useTouchRowHeight } from "../../../navigation/useTouchRowHeight";
-import {
-  type KeyboardRovingItemProps,
-  useCompositeContainerProps,
-  useKeyboardCompositeController,
-} from "./keyboardCompositeState";
-import {
-  applyCompositeArrowUp,
-  findGridArrowUpIndex,
-  findNextFocusableIndex,
-  getNextGridIndex,
-  getPageStepCount,
-  isContextMenuShortcut,
-  isPlainActivationKey,
-  resolveCompositeActiveKey,
-} from "./keyboardNavigation";
+  type KeyboardCompositeItemBindingParams,
+  type KeyboardCompositeNavigationBaseOptions,
+  type KeyboardRovingStrategy,
+  useKeyboardRovingNavigation,
+} from "./useKeyboardRovingNavigation";
 
-export interface KeyboardGridNavigationOptions<TItem> {
-  canFocusItem?: ((item: TItem) => boolean) | undefined;
+export interface KeyboardGridNavigationOptions<TItem>
+  extends KeyboardCompositeNavigationBaseOptions<TItem> {
   columns: number;
-  frame?: HTMLElement | null | undefined;
-  getItemKey: (item: TItem) => string;
-  items: ReadonlyArray<TItem>;
-  offset?: number | undefined;
-  /**
-   * Called on plain ArrowUp, tapped or held, from the topmost focusable row.
-   * Focus the target synchronously and return whether it took focus; the rest
-   * of a held key's repeat is then swallowed on the newly focused element.
-   */
-  onExitTop?: (() => boolean) | undefined;
-  primary?: boolean | undefined;
-  resetKey?: unknown;
-  rowHeight?: number | undefined;
-  stickyHeaderSelector?: string | undefined;
-  totalCount?: number | undefined;
 }
 
-export interface KeyboardGridItemBindingParams {
-  index: number;
-  key: string;
-  onActivate?: (() => void) | undefined;
-  onContextMenu?: (() => void) | undefined;
-}
+export type KeyboardGridItemBindingParams = KeyboardCompositeItemBindingParams;
 
 function getGridDirection(key: string): -1 | 1 {
   return key === "ArrowLeft" || key === "PageUp" || key === "End" ? -1 : 1;
 }
 
-function handleGridArrowUp<TItem>(params: {
-  canFocusItem: ((item: TItem) => boolean) | undefined;
-  columns: number;
-  currentIndex: number;
-  event: ReactKeyboardEvent<HTMLElement>;
-  focusIndex: (
-    targetIndex: number,
-    targetKey?: string | null,
-    direction?: -1 | 1,
-  ) => void;
-  items: ReadonlyArray<TItem>;
-  offset: number;
-  onExitTop: (() => boolean) | undefined;
-  totalCount: number;
-}): boolean {
-  if (params.event.key !== "ArrowUp" || params.totalCount <= 0) {
-    return false;
-  }
-  const previous = findGridArrowUpIndex({
-    canFocusItem: params.canFocusItem,
-    columns: params.columns,
-    currentIndex: params.currentIndex,
-    items: params.items,
-    offset: params.offset,
-    totalCount: params.totalCount,
-  });
-  applyCompositeArrowUp({
-    currentIndex: Math.min(
-      params.totalCount - 1,
-      Math.max(0, params.currentIndex),
-    ),
-    event: params.event,
-    focusIndex: params.focusIndex,
-    onExitTop: params.onExitTop,
-    previousIndex: previous,
-  });
-  return true;
-}
-
-function handleGridItemKeyDown<TItem>(params: {
-  binding: KeyboardGridItemBindingParams;
-  canFocusItem: ((item: TItem) => boolean) | undefined;
-  columns: number;
-  event: ReactKeyboardEvent<HTMLElement>;
-  focusIndex: (
-    targetIndex: number,
-    targetKey?: string | null,
-    direction?: -1 | 1,
-  ) => void;
-  frame: HTMLElement | null | undefined;
-  items: ReadonlyArray<TItem>;
-  offset: number;
-  onExitTop: (() => boolean) | undefined;
-  rowHeight: number;
-  stickyHeaderSelector: string | undefined;
-  totalCount: number;
-}): void {
-  const { binding, event } = params;
-  if (event.defaultPrevented) {
-    return;
-  }
-  if (isContextMenuShortcut(event)) {
-    event.preventDefault();
-    event.stopPropagation();
-    if (binding.onContextMenu) binding.onContextMenu();
-    else triggerKeyboardContextMenu(event.currentTarget);
-    return;
-  }
-  if (isPlainActivationKey(event)) {
-    if (binding.onActivate) {
-      event.preventDefault();
-      event.stopPropagation();
-      binding.onActivate();
-    }
-    return;
-  }
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
-    return;
-  }
-  if (
-    handleGridArrowUp({
-      canFocusItem: params.canFocusItem,
-      columns: params.columns,
-      currentIndex: binding.index,
-      event,
-      focusIndex: params.focusIndex,
-      items: params.items,
-      offset: params.offset,
-      onExitTop: params.onExitTop,
-      totalCount: params.totalCount,
-    })
-  ) {
-    return;
-  }
-  const rawNext = getNextGridIndex({
-    columns: params.columns,
-    currentIndex: binding.index,
-    key: event.key,
-    pageSize: getPageStepCount({
-      frame: params.frame,
-      rowHeight: params.rowHeight,
-      stickyHeaderSelector: params.stickyHeaderSelector,
-    }),
-    totalCount: params.totalCount,
-  });
-  if (rawNext === null) {
-    return;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-  const direction = getGridDirection(event.key);
-  const resolved = findNextFocusableIndex({
-    canFocusItem: params.canFocusItem,
-    direction,
-    items: params.items,
-    offset: params.offset,
-    startIndex: rawNext,
-    totalCount: params.totalCount,
-  });
-  if (resolved !== null) {
-    params.focusIndex(resolved, undefined, direction);
-  }
-}
-
-function normalizeGridNavOptions<TItem>(
-  options: KeyboardGridNavigationOptions<TItem>,
-) {
+function createGridNavigationStrategy(
+  columns: number,
+): KeyboardRovingStrategy<KeyboardGridItemBindingParams> {
   return {
-    canFocusItem: options.canFocusItem,
-    frame: options.frame,
-    getItemKey: options.getItemKey,
-    items: options.items,
-    offset: options.offset ?? 0,
-    onExitTop: options.onExitTop,
-    primary: options.primary ?? false,
-    resetKey: options.resetKey,
-    rowHeight: options.rowHeight ?? 136,
-    safeColumns: Math.max(1, options.columns),
-    stickyHeaderSelector:
-      options.stickyHeaderSelector ?? ".mini-app-item-grid-header",
-    totalCount: options.totalCount ?? options.items.length,
+    findArrowUpIndex: (params) =>
+      findGridArrowUpIndex({
+        ...params,
+        columns,
+      }),
+    getDirection: getGridDirection,
+    getLineIndex: (index) => Math.floor(index / columns),
+    getNextIndex: (params) =>
+      getNextGridIndex({
+        ...params,
+        columns,
+      }),
   };
 }
 
@@ -201,85 +42,29 @@ function normalizeGridNavOptions<TItem>(
  * grid, Blob grid, Search grid, New Structured Document picker).
  */
 export function useKeyboardGridNavigation<TItem>(
-  rawOptions: KeyboardGridNavigationOptions<TItem>,
+  options: KeyboardGridNavigationOptions<TItem>,
 ) {
-  const options = normalizeGridNavOptions(rawOptions);
-  const rowHeight = useTouchRowHeight(options.rowHeight);
-  const {
-    canFocusItem,
-    frame,
-    getItemKey,
-    items,
-    offset,
-    onExitTop,
-    primary,
-    safeColumns,
-    stickyHeaderSelector,
-    totalCount,
-  } = options;
-  const getLineIndex = useCallback(
-    (index: number) => Math.floor(index / safeColumns),
+  const safeColumns = Math.max(1, options.columns);
+  const strategy = useMemo(
+    () => createGridNavigationStrategy(safeColumns),
     [safeColumns],
   );
-  const focus = useKeyboardCompositeController({
-    ...options,
-    getLineIndex,
-    rowHeight,
-  });
-  const activeKey = useMemo(
-    () =>
-      resolveCompositeActiveKey({
-        canFocusItem,
-        chosenKey: focus.chosenKey,
-        getItemKey,
-        items,
-      }),
-    [canFocusItem, focus.chosenKey, getItemKey, items],
+  const navigation = useKeyboardRovingNavigation(
+    options,
+    {
+      defaultActiveKey: null,
+      rowHeight: options.rowHeight ?? 136,
+      stickyHeaderSelector:
+        options.stickyHeaderSelector ?? ".mini-app-item-grid-header",
+    },
+    strategy,
   );
-  const getItemProps = useCallback(
-    (binding: KeyboardGridItemBindingParams): KeyboardRovingItemProps => ({
-      "data-keyboard-item-index": binding.index,
-      "data-keyboard-item-key": binding.key,
-      onFocus: () => focus.handleItemFocus(binding.key),
-      onKeyDown: (event) =>
-        handleGridItemKeyDown({
-          binding,
-          canFocusItem,
-          columns: safeColumns,
-          event,
-          focusIndex: focus.focusIndex,
-          frame,
-          items,
-          offset,
-          onExitTop,
-          rowHeight,
-          stickyHeaderSelector,
-          totalCount,
-        }),
-      tabIndex: activeKey === binding.key ? 0 : -1,
-    }),
-    [
-      activeKey,
-      canFocusItem,
-      focus.focusIndex,
-      focus.handleItemFocus,
-      frame,
-      items,
-      offset,
-      onExitTop,
-      rowHeight,
-      safeColumns,
-      stickyHeaderSelector,
-      totalCount,
-    ],
-  );
-  const containerProps = useCompositeContainerProps(primary);
   return {
-    activeKey,
-    containerProps,
-    focusIndex: focus.focusIndex,
-    getContainerNode: focus.getContainerNode,
-    getItemProps,
-    setContainerNode: focus.setContainerNode,
+    activeKey: navigation.activeKey,
+    containerProps: navigation.containerProps,
+    focusIndex: navigation.focusIndex,
+    getContainerNode: navigation.getContainerNode,
+    getItemProps: navigation.getItemProps,
+    setContainerNode: navigation.setContainerNode,
   };
 }
