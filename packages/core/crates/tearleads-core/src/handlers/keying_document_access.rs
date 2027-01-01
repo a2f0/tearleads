@@ -13,7 +13,7 @@ use tearleads_proto::v1::{
     VerifyDocumentPurgeEventResponse,
 };
 
-use crate::handlers::answer::outcome_of;
+use crate::handlers::answer::{respond, respond_owing};
 use crate::handlers::request::{ANSWER, absent, invalid, whole_checkpoint_path, within_bytes};
 use crate::keying::container::access::{
     check_access_manifest_local_checkpoint, verify_access_manifest_snapshot, wire as access_wire,
@@ -47,23 +47,20 @@ pub(super) fn normalize_body(
     request: &NormalizeDocumentAccessBodyRequest,
 ) -> Result<NormalizeDocumentAccessBodyResponse, CoreError> {
     use tearleads_proto::v1::normalize_document_access_body_request::Body;
-    use tearleads_proto::v1::normalize_document_access_body_response::Outcome;
     let (body, field) = match request.body.as_ref() {
         Some(Body::LinkSet(body)) => (body, "link_set"),
         Some(Body::Attachment(body)) => (body, "attachment"),
         Some(Body::Purge(body)) => (body, "purge"),
         None => return Err(invalid("body is required")),
     };
-    let answer = read_artifact(Some(body), field, |body| {
+    read_artifact(Some(body), field, |body| {
         canonical_text(match request.body {
             Some(Body::Attachment(_)) => AttachmentAccessEventBody::normalize(body)?.draft(),
             Some(Body::Purge(_)) => DocumentPurgeAccessEventBody::normalize(body)?.draft(),
             _ => DocumentAccessEventBody::normalize(body)?.draft(),
         })
-    })?;
-    Ok(NormalizeDocumentAccessBodyResponse {
-        outcome: Some(outcome_of(answer, Outcome::Json, Outcome::Refusal)),
     })
+    .map(respond)
 }
 
 /// A derived link set as its answer carries it, with `manifest_hash` where
@@ -87,7 +84,6 @@ pub(super) fn derive_manifest(
     request: &DeriveDocumentLinkSetManifestRequest,
 ) -> Result<DeriveDocumentLinkSetManifestResponse, CoreError> {
     use tearleads_proto::v1::derive_document_link_set_manifest_request::Source;
-    use tearleads_proto::v1::derive_document_link_set_manifest_response::Outcome;
     let answer = match request.source.as_ref() {
         Some(Source::State(source) | Source::Structural(source)) => {
             read_artifact(Some(source), "source", |source| {
@@ -112,9 +108,7 @@ pub(super) fn derive_manifest(
             ..DocumentLinkSetDerived::default()
         }),
     };
-    Ok(DeriveDocumentLinkSetManifestResponse {
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-    })
+    Ok(respond(answer))
 }
 
 pub(super) fn verify_manifest(
@@ -254,7 +248,6 @@ pub(super) fn verify_snapshot(
 pub(super) fn verify_attachment_event(
     request: &VerifyAttachmentEventRequest,
 ) -> Result<VerifyAttachmentEventResponse, CoreError> {
-    use tearleads_proto::v1::verify_attachment_event_response::Outcome;
     within_bound(&[
         request.event.as_ref(),
         request.body.as_ref(),
@@ -303,16 +296,12 @@ pub(super) fn verify_attachment_event(
     // A refusal reached before the signature travels alone; one reached
     // after it travels with the obligation, and is the answer only if the
     // signature holds.
-    Ok(VerifyAttachmentEventResponse {
-        obligations: obligations.into_wire(),
-        outcome: Some(outcome_of(answer, Outcome::Value, Outcome::Refusal)),
-    })
+    Ok(respond_owing(answer, obligations))
 }
 
 pub(super) fn verify_purge_event(
     request: &VerifyDocumentPurgeEventRequest,
 ) -> Result<VerifyDocumentPurgeEventResponse, CoreError> {
-    use tearleads_proto::v1::verify_document_purge_event_response::Outcome;
     let answer = read_artifacts(
         [
             (request.body.as_ref(), "body"),
@@ -320,11 +309,5 @@ pub(super) fn verify_purge_event(
         ],
         |[body, evidence]| access::verify_document_purge_event(body, evidence),
     )?;
-    Ok(VerifyDocumentPurgeEventResponse {
-        outcome: Some(outcome_of(
-            answer,
-            |()| Outcome::Held(true),
-            Outcome::Refusal,
-        )),
-    })
+    Ok(respond(answer.map(|()| true)))
 }

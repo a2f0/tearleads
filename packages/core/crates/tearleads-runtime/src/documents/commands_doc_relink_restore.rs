@@ -8,10 +8,13 @@ use tearleads_engine::editing::{
 };
 
 use crate::containers::commands_container_mutations::auto_enqueue_local_intents;
-use crate::documents::commands_documents::auto_enqueue_document_sync;
+use crate::documents::commands_documents::{
+    auto_enqueue_document_sync, ensure_no_unsaved_session_edits,
+};
 use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
+use crate::sync::sync_runtime::WasmSyncRuntime;
 
 pub(crate) struct RelinkDocumentCoreInput<'a> {
     pub(crate) local_id: Option<&'a str>,
@@ -98,23 +101,12 @@ pub(crate) fn restore_document_content_core<H: EngineHostCallbacks>(
     author_user_id: Option<&str>,
     source: RestoreDocumentSource,
 ) -> Result<RestoreDocumentResult, (&'static str, String)> {
-    if state
-        .editing_sessions
-        .get(local_id)
-        .is_some_and(tearleads_engine::editing::DocumentSession::unsaved_local_edits)
-    {
-        return Err((
-            "unsaved_session_edits",
-            format!(
-                "document session '{local_id}' has unflushed stageOnly edits; flush or close before restoring"
-            ),
-        ));
-    }
+    ensure_no_unsaved_session_edits(state, local_id, "flush or close before restoring")?;
     let resolved_user_id = user_id.or_else(|| {
         state
             .sync
             .as_ref()
-            .map(|rt| rt.engine.config().user_id.as_str())
+            .map(WasmSyncRuntime::user_id)
             .filter(|s| !s.is_empty())
     });
     let author_user_id = author_user_id.or(resolved_user_id).unwrap_or("local");

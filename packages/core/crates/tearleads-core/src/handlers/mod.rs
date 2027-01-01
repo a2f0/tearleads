@@ -92,6 +92,8 @@ pub(crate) fn route_page_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, Co
 }
 
 #[cfg(test)]
+mod keying_digest_tests;
+#[cfg(test)]
 pub(crate) mod vector_fixtures;
 
 /// Shared helpers for handler tests.
@@ -144,6 +146,20 @@ pub(crate) mod testing {
         assert_eq!(refusal.policy_code, 0);
         assert_eq!(refusal.message, message);
     }
+
+    /// Asserts a response's outcome is its refusal case, `$case`, and holds the
+    /// `KeyingVerificationError` of `$code` and `$message`.
+    macro_rules! assert_refused {
+        ($outcome:expr, $case:path, $code:expr, $message:expr $(,)?) => {
+            match $outcome {
+                Some($case(refusal)) => $crate::handlers::testing::assert_verification_refusal(
+                    &refusal, $code, $message,
+                ),
+                other => panic!("expected a refusal, got {other:?}"),
+            }
+        };
+    }
+    pub(crate) use assert_refused;
 
     /// Asserts `error` is the RPC error of a request that is not well-formed.
     pub(crate) fn assert_malformed(error: &ErrorResponse, message: &str) {

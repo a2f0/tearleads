@@ -10,7 +10,7 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::{
     call_proto, get_blob_thumbnail_proto, nullable_fields, record_blob_thumbnail_proto,
     save_doc_proto_req, save_document_proto, search_documents_proto, setup_migrated_host,
-    slice_rev, upsert_container_proto, upsert_container_req_proto,
+    slice_rev, sync_queues_slice, upsert_container_proto, upsert_container_req_proto,
 };
 
 #[test]
@@ -170,20 +170,7 @@ fn pending_writes_dismiss_notice_and_blob_thumbnails() {
         3
     );
 
-    let sq: pb::GetSliceSnapshotResponse = call_proto(
-        &host,
-        &mut state,
-        "tearleads.engine.v1.EngineSliceService/GetSliceSnapshot",
-        &pb::GetSliceSnapshotRequest {
-            params: Some(pb::get_slice_snapshot_request::Params::SyncQueues(
-                pb::SyncQueuesSliceParams::default(),
-            )),
-        },
-    )
-    .unwrap();
-    let Some(pb::get_slice_snapshot_response::State::SyncQueues(sq_state)) = sq.state else {
-        panic!("expected sync-queues slice state");
-    };
+    let sq_state = sync_queues_slice(&host, &mut state);
     assert_eq!(sq_state.orphaned_document_count, 1);
 
     let sq_rev_before = slice_rev(&host, &mut state, "sync-queues");

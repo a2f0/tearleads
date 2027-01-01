@@ -3,9 +3,8 @@
 
 use loro::LoroDoc;
 use tearleads_engine::editing::{
-    DOCUMENTS_APP_KIND, DocumentAttributionInterval, DocumentHistoryViewer, EditingError,
-    OpIdAttribution, inspect_deleted_regions, inspect_deleted_rows, inspect_field_history,
-    inspect_row_history,
+    DocumentAttributionInterval, DocumentHistoryViewer, EditingError, OpIdAttribution,
+    inspect_deleted_regions, inspect_deleted_rows, inspect_field_history, inspect_row_history,
 };
 use tearleads_proto::engine::v1::{
     DeletedRowTombstoneProto, DeletedTextRegionProto, DocumentOpAttribution,
@@ -19,11 +18,9 @@ use crate::documents::commands_sessions_parse::map_editing_error;
 use crate::documents::proto_documents_attribution::{
     read_runtime_document_attribution_spans, spans_to_attribution_intervals,
 };
-use crate::documents::proto_documents_encode::decode_opt_stop_index;
+use crate::documents::proto_documents_encode::{decode_document_key, decode_opt_stop_index};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort};
-use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
-};
+use crate::proto_dispatch::{EngineDispatchCtx, EngineProtoError, require_non_empty};
 
 #[inline(never)]
 #[allow(
@@ -45,23 +42,9 @@ fn encode_op_attr(attr: OpIdAttribution) -> DocumentOpAttribution {
 
 /// A document's op log, and the stop of its history a request names.
 struct OpenedOplog {
-    local_id: String,
     viewer: DocumentHistoryViewer,
     target_index: isize,
     segments: Vec<DocumentAttributionInterval>,
-}
-
-impl OpenedOplog {
-    /// The document at that stop, and who wrote each interval of its log.
-    fn check_out(
-        &mut self,
-    ) -> Result<(&LoroDoc, &[DocumentAttributionInterval]), EngineProtoError> {
-        let doc = self
-            .viewer
-            .checkout_at(self.target_index)
-            .map_err(map_editing_proto_err)?;
-        Ok((doc, &self.segments))
-    }
 }
 
 #[inline(never)]
@@ -71,8 +54,7 @@ fn open_oplog_doc<H: EngineHostCallbacks>(
     app_kind: Option<&str>,
     stop_index: Option<i64>,
 ) -> Result<OpenedOplog, EngineProtoError> {
-    let local_id = require_non_empty(local_id, "localId")?;
-    let app_kind = validate_opt_non_empty(app_kind, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
+    let (local_id, app_kind) = decode_document_key(local_id, app_kind)?;
     let stop_index = decode_opt_stop_index(stop_index, "stopIndex")?;
     let spans = read_runtime_document_attribution_spans(ctx.host, ctx.state, app_kind, local_id)
         .map_err(EngineProtoError::from_cmd_err)?;
@@ -88,11 +70,29 @@ fn open_oplog_doc<H: EngineHostCallbacks>(
     };
     let latest = isize::try_from(viewer.stops().len()).unwrap_or(0) - 1;
     Ok(OpenedOplog {
-        local_id: local_id.to_owned(),
         viewer,
         target_index: stop_index.unwrap_or(latest),
         segments,
     })
+}
+
+/// What `inspect` finds in the log of the document that a request names, as of the stop it
+/// names.
+fn inspect_oplog<H: EngineHostCallbacks, Found, Encoded>(
+    ctx: &EngineDispatchCtx<'_, H>,
+    local_id: &str,
+    app_kind: Option<&str>,
+    stop_index: Option<i64>,
+    inspect: impl FnOnce(&LoroDoc, &[DocumentAttributionInterval]) -> Result<Vec<Found>, EditingError>,
+    encode: impl FnMut(Found) -> Encoded,
+) -> Result<Vec<Encoded>, EngineProtoError> {
+    let mut oplog = open_oplog_doc(ctx, local_id, app_kind, stop_index)?;
+    let doc = oplog
+        .viewer
+        .checkout_at(oplog.target_index)
+        .map_err(map_editing_proto_err)?;
+    let found = inspect(doc, &oplog.segments).map_err(map_editing_proto_err)?;
+    Ok(found.into_iter().map(encode).collect())
 }
 
 #[inline(never)]
@@ -101,12 +101,13 @@ pub(crate) fn handle_inspect_field_history<H: EngineHostCallbacks>(
     req: &InspectFieldHistoryRequest,
 ) -> Result<InspectFieldHistoryResponse, EngineProtoError> {
     let field_key = require_non_empty(&req.field_key, "fieldKey")?;
-    let mut oplog = open_oplog_doc(ctx, &req.local_id, req.app_kind.as_deref(), req.stop_index)?;
-    let (doc, segments) = oplog.check_out()?;
-    let entries = inspect_field_history(doc, segments, field_key)
-        .map_err(map_editing_proto_err)?
-        .into_iter()
-        .map(|entry| FieldHistoryEntryProto {
+    let entries = inspect_oplog(
+        ctx,
+        &req.local_id,
+        req.app_kind.as_deref(),
+        req.stop_index,
+        |doc, segments| inspect_field_history(doc, segments, field_key),
+        |entry| FieldHistoryEntryProto {
             op_peer_id: entry.op_peer_id,
             op_counter: entry.op_counter,
             lamport: entry.lamport,
@@ -114,10 +115,10 @@ pub(crate) fn handle_inspect_field_history<H: EngineHostCallbacks>(
             deleted: entry.deleted,
             value: entry.value,
             writer: entry.writer.map(encode_op_attr),
-        })
-        .collect();
+        },
+    )?;
     Ok(InspectFieldHistoryResponse {
-        local_id: oplog.local_id,
+        local_id: req.local_id.clone(),
         field_key: field_key.to_owned(),
         entries,
     })
@@ -129,12 +130,13 @@ pub(crate) fn handle_inspect_row_history<H: EngineHostCallbacks>(
     req: &InspectRowHistoryRequest,
 ) -> Result<InspectRowHistoryResponse, EngineProtoError> {
     let row_id = require_non_empty(&req.row_id, "rowId")?;
-    let mut oplog = open_oplog_doc(ctx, &req.local_id, req.app_kind.as_deref(), req.stop_index)?;
-    let (doc, segments) = oplog.check_out()?;
-    let entries = inspect_row_history(doc, segments, row_id)
-        .map_err(map_editing_proto_err)?
-        .into_iter()
-        .map(|entry| RowHistoryEntryProto {
+    let entries = inspect_oplog(
+        ctx,
+        &req.local_id,
+        req.app_kind.as_deref(),
+        req.stop_index,
+        |doc, segments| inspect_row_history(doc, segments, row_id),
+        |entry| RowHistoryEntryProto {
             op_peer_id: entry.op_peer_id,
             op_counter: entry.op_counter,
             lamport: entry.lamport,
@@ -150,10 +152,10 @@ pub(crate) fn handle_inspect_row_history<H: EngineHostCallbacks>(
                 })
                 .collect(),
             writer: entry.writer.map(encode_op_attr),
-        })
-        .collect();
+        },
+    )?;
     Ok(InspectRowHistoryResponse {
-        local_id: oplog.local_id,
+        local_id: req.local_id.clone(),
         row_id: row_id.to_owned(),
         entries,
     })
@@ -164,12 +166,13 @@ pub(crate) fn handle_inspect_deleted_regions<H: EngineHostCallbacks>(
     ctx: &EngineDispatchCtx<'_, H>,
     req: &InspectDeletedRegionsRequest,
 ) -> Result<InspectDeletedRegionsResponse, EngineProtoError> {
-    let mut oplog = open_oplog_doc(ctx, &req.local_id, req.app_kind.as_deref(), req.stop_index)?;
-    let (doc, segments) = oplog.check_out()?;
-    let regions = inspect_deleted_regions(doc, segments)
-        .map_err(map_editing_proto_err)?
-        .into_iter()
-        .map(|r| DeletedTextRegionProto {
+    let regions = inspect_oplog(
+        ctx,
+        &req.local_id,
+        req.app_kind.as_deref(),
+        req.stop_index,
+        inspect_deleted_regions,
+        |r| DeletedTextRegionProto {
             text: r.text,
             author_peer_id: r.author_peer_id,
             author_start_counter: r.author_start_counter,
@@ -179,10 +182,10 @@ pub(crate) fn handle_inspect_deleted_regions<H: EngineHostCallbacks>(
             deleter_counter: r.deleter_counter,
             deleter_committed_at: r.deleter_committed_at,
             deleter: r.deleter.map(encode_op_attr),
-        })
-        .collect();
+        },
+    )?;
     Ok(InspectDeletedRegionsResponse {
-        local_id: oplog.local_id,
+        local_id: req.local_id.clone(),
         regions,
     })
 }
@@ -192,12 +195,13 @@ pub(crate) fn handle_inspect_deleted_rows<H: EngineHostCallbacks>(
     ctx: &EngineDispatchCtx<'_, H>,
     req: &InspectDeletedRowsRequest,
 ) -> Result<InspectDeletedRowsResponse, EngineProtoError> {
-    let mut oplog = open_oplog_doc(ctx, &req.local_id, req.app_kind.as_deref(), req.stop_index)?;
-    let (doc, segments) = oplog.check_out()?;
-    let rows = inspect_deleted_rows(doc, segments)
-        .map_err(map_editing_proto_err)?
-        .into_iter()
-        .map(|r| DeletedRowTombstoneProto {
+    let rows = inspect_oplog(
+        ctx,
+        &req.local_id,
+        req.app_kind.as_deref(),
+        req.stop_index,
+        inspect_deleted_rows,
+        |r| DeletedRowTombstoneProto {
             row_id: r.row_id,
             fields: r.fields.into_iter().collect(),
             created_by: r.created_by.map(encode_op_attr),
@@ -205,10 +209,10 @@ pub(crate) fn handle_inspect_deleted_rows<H: EngineHostCallbacks>(
             delete_peer_id: r.delete_peer_id,
             delete_counter: r.delete_counter,
             deleted_at: r.deleted_at,
-        })
-        .collect();
+        },
+    )?;
     Ok(InspectDeletedRowsResponse {
-        local_id: oplog.local_id,
+        local_id: req.local_id.clone(),
         rows,
     })
 }

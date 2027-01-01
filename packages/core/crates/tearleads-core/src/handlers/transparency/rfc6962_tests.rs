@@ -2,6 +2,15 @@
 //! `TransparencyService`.
 
 use tearleads_proto::v1 as proto;
+use tearleads_proto::v1::{
+    CreateConsistencyProofRequest, CreateConsistencyProofResponse, CreateInclusionProofRequest,
+    CreateInclusionProofResponse, MerkleNodeHashRequest, MerkleNodeHashResponse, MerkleRootRequest,
+    MerkleRootResponse, TransparencyCheckpoint, TransparencyRefusalCode,
+    VerifyConsistencyProofRequest, VerifyConsistencyProofResponse, VerifyInclusionProofRequest,
+    VerifyInclusionProofResponse, create_consistency_proof_response,
+    create_inclusion_proof_response, verify_consistency_proof_response,
+    verify_inclusion_proof_response,
+};
 
 use super::*;
 use crate::handlers::testing::{assert_malformed, rpc_call};

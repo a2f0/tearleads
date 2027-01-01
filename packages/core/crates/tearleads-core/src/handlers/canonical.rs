@@ -7,8 +7,7 @@ use tearleads_proto::v1::{
     DeviceSignerNameRequest, DeviceSignerNameResponse, KeyingDomainFrameRequest,
     KeyingDomainFrameResponse, KeyingDomainHashRequest, KeyingDomainHashResponse,
     ListKeyingHashDomainsRequest, ListKeyingHashDomainsResponse, ParseArtifactSignerRequest,
-    ParseArtifactSignerResponse, SignedNameAccepted, canonicalize_json_response,
-    check_signed_name_response, keying_domain_frame_response, keying_domain_hash_response,
+    ParseArtifactSignerResponse, SignedNameAccepted,
 };
 
 use crate::CoreError;
@@ -17,6 +16,7 @@ use crate::canonical::{
     device_signer_name, encode_domain_payload, keying_domain_hash, parse_artifact_signer,
     parse_canonical_json,
 };
+use crate::handlers::answer::respond;
 use crate::verification::{KeyingVerificationCode, KeyingVerificationError};
 
 pub(super) struct CanonicalHandler;
@@ -43,42 +43,27 @@ impl CanonicalServiceHandler for CanonicalHandler {
         &self,
         request: CanonicalizeJsonRequest,
     ) -> Result<CanonicalizeJsonResponse, Self::Error> {
-        use canonicalize_json_response::Outcome;
-        let outcome = match canonicalize_json(&request.json) {
-            Ok(canonical_json) => Outcome::CanonicalJson(canonical_json),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        };
-        Ok(CanonicalizeJsonResponse {
-            outcome: Some(outcome),
-        })
+        Ok(respond(canonicalize_json(&request.json)))
     }
 
     fn keying_domain_frame(
         &self,
         request: KeyingDomainFrameRequest,
     ) -> Result<KeyingDomainFrameResponse, Self::Error> {
-        use keying_domain_frame_response::Outcome;
-        let outcome = match read_domain_payload(&request.domain, &request.json) {
-            Ok((domain, payload)) => Outcome::Frame(encode_domain_payload(domain, &payload)),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        };
-        Ok(KeyingDomainFrameResponse {
-            outcome: Some(outcome),
-        })
+        let read = read_domain_payload(&request.domain, &request.json);
+        Ok(respond(read.map(|(domain, payload)| {
+            encode_domain_payload(domain, &payload)
+        })))
     }
 
     fn keying_domain_hash(
         &self,
         request: KeyingDomainHashRequest,
     ) -> Result<KeyingDomainHashResponse, Self::Error> {
-        use keying_domain_hash_response::Outcome;
-        let outcome = match read_domain_payload(&request.domain, &request.json) {
-            Ok((domain, payload)) => Outcome::Digest(keying_domain_hash(domain, &payload).to_vec()),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        };
-        Ok(KeyingDomainHashResponse {
-            outcome: Some(outcome),
-        })
+        let read = read_domain_payload(&request.domain, &request.json);
+        Ok(respond(read.map(|(domain, payload)| {
+            keying_domain_hash(domain, &payload)
+        })))
     }
 
     fn list_keying_hash_domains(
@@ -97,16 +82,10 @@ impl CanonicalServiceHandler for CanonicalHandler {
         &self,
         request: CheckSignedNameRequest,
     ) -> Result<CheckSignedNameResponse, Self::Error> {
-        use check_signed_name_response::Outcome;
         // A limit no `usize` holds is one no name exceeds.
         let max_length = usize::try_from(request.max_length).unwrap_or(usize::MAX);
-        let outcome = match check_signed_name(&request.name, max_length, &request.label) {
-            Ok(()) => Outcome::Accepted(SignedNameAccepted {}),
-            Err(refusal) => Outcome::Refusal(refusal.into()),
-        };
-        Ok(CheckSignedNameResponse {
-            outcome: Some(outcome),
-        })
+        let checked = check_signed_name(&request.name, max_length, &request.label);
+        Ok(respond(checked.map(|()| SignedNameAccepted {})))
     }
 
     fn parse_artifact_signer(

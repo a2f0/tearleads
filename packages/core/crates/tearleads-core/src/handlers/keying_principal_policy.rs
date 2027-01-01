@@ -11,14 +11,14 @@ use tearleads_proto::v1::{
 };
 
 use crate::CoreError;
-use crate::handlers::request::invalid;
+use crate::handlers::request::{invalid, judge_artifact};
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
 use crate::keying::principal::policy::{
     CurrentMutation, ExpectedCurrent, MalformedCurrent, PolicyChainEntry, PolicyChainEntryInput,
     PolicyChainInput, PolicyCurrentArtifacts, PolicyCurrentInput, normalize_policy_chain_entry,
     verify_policy_current, verify_principal_policy,
 };
-use crate::keying::{JsRecord, JsValue, KeyingResult, Obligations, read_artifact};
+use crate::keying::{JsRecord, JsValue, Obligations, read_artifact};
 
 /// Where the items of a normalized collection stood as they were given.
 type Places = (Vec<usize>, Vec<usize>);
@@ -75,15 +75,10 @@ pub(super) fn verify_chain(
         ));
     }
     let mut obligations = Obligations::new();
-    // A policy that is no object is a malformed request. It is kept apart
-    // from the verifier's answer, which `read_artifact` must see as the
-    // refusal or the value it is.
-    let mut malformed = false;
-    let answer = read_artifact(request.policy.as_ref(), "policy", |policy| {
-        let Some(policy) = policy.as_record() else {
-            malformed = true;
-            return KeyingResult::Ok(Vec::new());
-        };
+    let answer = judge_artifact(request.policy.as_ref(), "policy", |policy| {
+        let policy = policy
+            .as_record()
+            .ok_or_else(|| invalid("policy must be an object"))?;
         let input = PolicyChainInput {
             previous_states: policy.get("previousStates"),
             current: PolicyChainEntryInput::inline(
@@ -103,12 +98,9 @@ pub(super) fn verify_chain(
                 member_envelopes: policy.get("currentMemberEnvelopes"),
             }),
         };
-        verify_principal_policy(&input, &mut obligations)
-            .map(|chain| chain.entries.into_iter().map(places).collect())
+        Ok(verify_principal_policy(&input, &mut obligations)
+            .map(|chain| chain.entries.into_iter().map(places).collect::<Vec<_>>()))
     })?;
-    if malformed {
-        return Err(invalid("policy must be an object"));
-    }
     let outcome = match answer {
         Ok(entries) => Outcome::Value(PrincipalPolicyChainVerified {
             entries: entries.into_iter().map(order).collect::<Result<_, _>>()?,
@@ -163,17 +155,15 @@ pub(super) fn verify_current(
             "current carries more payload than a keying request may",
         ));
     }
-    let mut fault = Some("current must be an object");
-    let answer = read_artifact(request.current.as_ref(), "current", |current| {
-        let Some(current) = current.as_record() else {
-            return KeyingResult::Ok((Vec::new(), Vec::new()));
-        };
+    let answer = judge_artifact(request.current.as_ref(), "current", |current| {
+        let malformed = || invalid("current must be an object");
+        let current = current.as_record().ok_or_else(malformed)?;
         let (Some(entry), Ok(expected), Ok(mutation)) = (
             PolicyChainEntryInput::of(current.get("entry")).ok(),
             Held::read(current.get("expected")).record(),
             Held::read(current.get("mutation")).record(),
         ) else {
-            return Ok((Vec::new(), Vec::new()));
+            return Err(malformed());
         };
         let input = PolicyCurrentInput {
             entry,
@@ -194,20 +184,11 @@ pub(super) fn verify_current(
                 member_envelopes: current.get("memberEnvelopes"),
             },
         };
-        match verify_policy_current(&input) {
-            Ok(answer) => {
-                fault = None;
-                answer.map(places)
-            }
-            Err(MalformedCurrent(what)) => {
-                fault = Some(what);
-                Ok((Vec::new(), Vec::new()))
-            }
-        }
+        let answer = verify_policy_current(&input);
+        answer
+            .map(|entry| entry.map(places))
+            .map_err(|MalformedCurrent(what)| invalid(what))
     })?;
-    if let Some(what) = fault {
-        return Err(CoreError::InvalidArgument(what.to_owned()));
-    }
     Ok(VerifyPrincipalPolicyCurrentResponse {
         outcome: Some(match answer {
             Ok(places) => Outcome::Order(super::history_index::entry_places(order(places)?)),

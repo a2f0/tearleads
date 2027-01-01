@@ -4,6 +4,7 @@
 use tearleads_proto::v1::{AccessManifestCheckpointPath, ArtifactJson, JsValueKind, JsValueNote};
 
 use crate::CoreError;
+use crate::keying::{JsValue, KeyingRefusal, KeyingResult, read_artifact};
 
 /// The label the serializer of `@tearleads/crypto` names a value by. A
 /// normalizer's answer is canonical JSON, so one that is not is refused in
@@ -17,6 +18,27 @@ const MAX_CHECKPOINT_PATH_PART: usize = 2048;
 /// The RPC error of a request that is not well-formed.
 pub(super) fn invalid(problem: &str) -> CoreError {
     CoreError::InvalidArgument(problem.to_owned())
+}
+
+/// [`read_artifact`] for a reader that may find the request itself malformed.
+///
+/// What is wrong with a request is an RPC error and the whole answer. It is
+/// kept apart from the verifier's own, which [`read_artifact`] must see as
+/// the value or the refusal it is.
+pub(super) fn judge_artifact<T>(
+    artifact: Option<&ArtifactJson>,
+    field: &str,
+    judge: impl for<'t> FnOnce(JsValue<'t>) -> Result<KeyingResult<T>, CoreError>,
+) -> Result<KeyingResult<T>, CoreError> {
+    let mut malformed = None;
+    let answer = read_artifact(artifact, field, |value| {
+        judge(value).unwrap_or_else(|error| {
+            // No caller is answered with this refusal: the error is.
+            malformed = Some(error);
+            Err(KeyingRefusal::error("a malformed request has no answer"))
+        })
+    })?;
+    malformed.map_or(Ok(answer), Err)
 }
 
 /// An artifact a request does not carry, read as `undefined`.
@@ -94,4 +116,42 @@ pub(super) fn whole_checkpoint_path(
         return Err(invalid("local_checkpoint is required"));
     }
     checkpoint.map_or(Ok(()), path_within_one_part)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handlers::testing::{artifact, noted_artifact};
+
+    /// Judges `{"count":-0}`, which JSON text can only approximate, by its count.
+    fn judge_negative_zero(
+        judge: fn(f64) -> Result<KeyingResult<f64>, CoreError>,
+    ) -> Result<KeyingResult<f64>, CoreError> {
+        let count = noted_artifact(r#"{"count":0}"#, &["count"], JsValueKind::NegativeZero, &[]);
+        judge_artifact(Some(&count), "count", |value| {
+            judge(value.as_record().unwrap().get("count").as_number().unwrap())
+        })
+    }
+
+    #[test]
+    fn what_is_wrong_with_a_request_is_the_whole_answer() {
+        let malformed = judge_negative_zero(|_| Err(invalid("count is out of order")));
+        let Err(CoreError::InvalidArgument(problem)) = malformed else {
+            panic!("expected an RPC error, got {malformed:?}");
+        };
+        assert_eq!(problem, "count is out of order");
+        assert!(judge_artifact(None, "count", |_| Ok(Ok(()))).is_err());
+    }
+
+    #[test]
+    fn a_verifier_is_answered_for_as_read_artifact_answers_for_it() {
+        // It accepted another value than the artifact holds.
+        let approximated = judge_negative_zero(|count| Ok(Ok(count)));
+        assert!(approximated.unwrap().is_err());
+        let refused = judge_negative_zero(|_| Ok(Err(KeyingRefusal::error("too few"))));
+        assert_eq!(refused.unwrap(), Err(KeyingRefusal::error("too few")));
+        let text = artifact(r#"{"count":1}"#);
+        let accepted = judge_artifact(Some(&text), "count", |value| Ok(Ok(value.is_null())));
+        assert_eq!(accepted.unwrap(), Ok(false));
+    }
 }

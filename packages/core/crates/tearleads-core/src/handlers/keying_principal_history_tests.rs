@@ -9,7 +9,9 @@ use tearleads_proto::v1::{
     verify_principal_policy_history_references_response,
 };
 
-use crate::handlers::testing::{artifact, assert_malformed, assert_verification_refusal, rpc_call};
+use crate::handlers::testing::{
+    artifact, assert_malformed, assert_refused, assert_verification_refusal, rpc_call,
+};
 use crate::handlers::vector_fixtures::{at, recorded, text, vector, with_arguments};
 use crate::keying::limits::{
     MAX_KEYING_ARTIFACT_JSON_LENGTH, ML_DSA87_PUBLIC_KEY_BYTES, ML_DSA87_SIGNATURE_BYTES,
@@ -138,14 +140,12 @@ fn a_page_refused_for_an_entry_names_no_signature_and_walks_nothing() {
     );
     let response = verify(&request).unwrap();
     assert_eq!(response.obligations.len(), 0);
-    match response.outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::HashMismatch,
-            "principal policy state hash does not match signed state",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        response.outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::HashMismatch,
+        "principal policy state hash does not match signed state"
+    );
 }
 
 #[test]
@@ -310,14 +310,12 @@ fn a_selection_is_answered_with_where_each_entrys_members_stand() {
         "verifyPrincipalPolicyHistoryReferences of references to two states",
         &"ab".repeat(32),
     );
-    match select(&other).unwrap().outcome {
-        Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
-            &refusal,
-            KeyingVerificationCode::HashMismatch,
-            "transparency inclusion proof root does not match tree head",
-        ),
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    assert_refused!(
+        select(&other).unwrap().outcome,
+        Outcome::Refusal,
+        KeyingVerificationCode::HashMismatch,
+        "transparency inclusion proof root does not match tree head"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! How user device states and chains cross `UserDeviceStateService`.
 
-use tearleads_proto::v1 as proto;
+use tearleads_proto::v1::{self as proto, UserDeviceEntryValue, UserDeviceStateValue};
 
 use crate::CoreError;
 use crate::keying::device::entry::{SignerKind, UserDeviceEntry};
@@ -20,34 +20,48 @@ fn ordinal(number: f64) -> u32 {
     number as u32
 }
 
+/// `$state` as a `$State` whose devices are each a `$Entry`. The core's types
+/// and the wire's have the same fields, apart from how they name a signer kind.
+macro_rules! moved_state {
+    ($state:ident, $signer_kind:ident, $State:ident, $Entry:ident) => {
+        $State {
+            user_id: $state.user_id,
+            version: $state.version,
+            prev_state_hash: $state.prev_state_hash,
+            key_epoch: $state.key_epoch,
+            root_signing_key_fingerprint: $state.root_signing_key_fingerprint,
+            root_recovery_key_fingerprint: $state.root_recovery_key_fingerprint,
+            user_encryption_key_fingerprint: $state.user_encryption_key_fingerprint,
+            devices: $state
+                .devices
+                .into_iter()
+                .map(|device| $Entry {
+                    device_id: device.device_id,
+                    signing_key_fingerprint: device.signing_key_fingerprint,
+                    encapsulation_key_fingerprint: device.encapsulation_key_fingerprint,
+                    added_at: device.added_at,
+                    encrypted_label: device.encrypted_label,
+                    encrypted_descriptor: device.encrypted_descriptor,
+                })
+                .collect(),
+            key_envelopes_hash: $state.key_envelopes_hash,
+            sealed_user_keyring_hash: $state.sealed_user_keyring_hash,
+            signed_at: $state.signed_at,
+            $signer_kind,
+            signer_device_id: $state.signer_device_id,
+            signer_key_fingerprint: $state.signer_key_fingerprint,
+        }
+    };
+}
+
 pub(super) fn state_value(state: UserDeviceState) -> proto::UserDeviceStateValue {
-    proto::UserDeviceStateValue {
-        user_id: state.user_id,
-        version: state.version,
-        prev_state_hash: state.prev_state_hash,
-        key_epoch: state.key_epoch,
-        root_signing_key_fingerprint: state.root_signing_key_fingerprint,
-        root_recovery_key_fingerprint: state.root_recovery_key_fingerprint,
-        user_encryption_key_fingerprint: state.user_encryption_key_fingerprint,
-        devices: state
-            .devices
-            .into_iter()
-            .map(|device| proto::UserDeviceEntryValue {
-                device_id: device.device_id,
-                signing_key_fingerprint: device.signing_key_fingerprint,
-                encapsulation_key_fingerprint: device.encapsulation_key_fingerprint,
-                added_at: device.added_at,
-                encrypted_label: device.encrypted_label,
-                encrypted_descriptor: device.encrypted_descriptor,
-            })
-            .collect(),
-        key_envelopes_hash: state.key_envelopes_hash,
-        sealed_user_keyring_hash: state.sealed_user_keyring_hash,
-        signed_at: state.signed_at,
-        signer_kind: state.signer_kind.as_str().to_owned(),
-        signer_device_id: state.signer_device_id,
-        signer_key_fingerprint: state.signer_key_fingerprint,
-    }
+    let signer_kind = state.signer_kind.as_str().to_owned();
+    moved_state!(
+        state,
+        signer_kind,
+        UserDeviceStateValue,
+        UserDeviceEntryValue
+    )
 }
 
 /// A state the caller holds as verified.
@@ -59,33 +73,12 @@ pub(super) fn trusted_state(
     let state = state.ok_or_else(|| invalid("is required"))?;
     let signer_kind =
         SignerKind::parse(&state.signer_kind).ok_or_else(|| invalid("names no signer kind"))?;
-    Ok(UserDeviceState {
-        user_id: state.user_id,
-        version: state.version,
-        prev_state_hash: state.prev_state_hash,
-        key_epoch: state.key_epoch,
-        root_signing_key_fingerprint: state.root_signing_key_fingerprint,
-        root_recovery_key_fingerprint: state.root_recovery_key_fingerprint,
-        user_encryption_key_fingerprint: state.user_encryption_key_fingerprint,
-        devices: state
-            .devices
-            .into_iter()
-            .map(|device| UserDeviceEntry {
-                device_id: device.device_id,
-                signing_key_fingerprint: device.signing_key_fingerprint,
-                encapsulation_key_fingerprint: device.encapsulation_key_fingerprint,
-                added_at: device.added_at,
-                encrypted_label: device.encrypted_label,
-                encrypted_descriptor: device.encrypted_descriptor,
-            })
-            .collect(),
-        key_envelopes_hash: state.key_envelopes_hash,
-        sealed_user_keyring_hash: state.sealed_user_keyring_hash,
-        signed_at: state.signed_at,
+    Ok(moved_state!(
+        state,
         signer_kind,
-        signer_device_id: state.signer_device_id,
-        signer_key_fingerprint: state.signer_key_fingerprint,
-    })
+        UserDeviceState,
+        UserDeviceEntry
+    ))
 }
 
 /// A chain the caller holds as verified.

@@ -8,8 +8,8 @@ use tearleads_core::canonical::StringMap;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_engine::crdt::document_shape::{DocumentAttachment, DocumentRow, RawFieldValue};
 use tearleads_engine::editing::{
-    DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange, DocumentHistoryStop,
-    DocumentHistoryView, DocumentSessionSnapshot, DocumentSessionWriteAccess,
+    DOCUMENTS_APP_KIND, DocumentBlameReport, DocumentFoundingUpdate, DocumentHistoryChange,
+    DocumentHistoryStop, DocumentHistoryView, DocumentSessionSnapshot, DocumentSessionWriteAccess,
 };
 use tearleads_engine::projectors::DocumentFieldValidationIssue;
 use tearleads_proto::engine::v1::{
@@ -79,6 +79,16 @@ pub(crate) fn decode_attachment_input_parts(
 
 pub(crate) fn extract_blob_override(enc: Option<&BlobEncryptionOverride>) -> Option<(&[u8], &str)> {
     enc.map(|ov| (ov.blob_key.as_slice(), ov.blob_namespace.as_str()))
+}
+
+/// The document that a request names: its local id, and the app kind it is stored under.
+pub(crate) fn decode_document_key<'a>(
+    local_id: &'a str,
+    app_kind: Option<&'a str>,
+) -> Result<(&'a str, &'a str), EngineProtoError> {
+    let local_id = require_non_empty(local_id, "localId")?;
+    let app_kind = validate_opt_non_empty(app_kind, "appKind")?.unwrap_or(DOCUMENTS_APP_KIND);
+    Ok((local_id, app_kind))
 }
 
 pub(crate) fn decode_opt_stop_index(
