@@ -7,10 +7,7 @@ use std::collections::BTreeMap;
 use super::c2sp::ED25519_PUBLIC_KEY_BYTES;
 use super::checkpoint::WitnessCosignatureAlgorithm;
 use super::envelope_parse::MAX_ENVELOPE_LOGS;
-use super::json_read::{
-    check_version, expect_exact_object, read_hash, read_non_negative_u64, read_nullable_string,
-    read_positive_u64, read_string,
-};
+use super::json_read;
 use super::leaf_validate::safe_u64_to_f64;
 use super::manifest::{
     GenesisSnapshotAnchor, SourceCheckpointAnchor, TRANSPARENCY_TRUST_MANIFEST_VERSION,
@@ -71,7 +68,7 @@ fn read_usize_bounded(
     max_value: usize,
     label: &str,
 ) -> KeyingResult<usize> {
-    let raw = read_non_negative_u64(record, key, label)?;
+    let raw = json_read::read_non_negative_u64(record, key, label)?;
     let parsed = usize::try_from(raw).map_err(|_| {
         crate::keying::KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
@@ -93,34 +90,29 @@ fn parse_source_checkpoint(
     if matches!(value, CanonicalJson::Null) {
         return Ok(None);
     }
-    let rec = expect_exact_object(value, &SOURCE_KEYS, SOURCE_LABEL)?;
+    let rec = json_read::expect_exact_object(value, &SOURCE_KEYS, SOURCE_LABEL)?;
     Ok(Some(SourceCheckpointAnchor {
-        log_id: read_string(rec, "logId", SOURCE_LABEL)?,
-        tree_size: read_positive_u64(rec, "treeSize", SOURCE_LABEL)?,
-        log_root: read_hash(rec, "logRoot", SOURCE_LABEL)?,
+        log_id: json_read::read_string(rec, "logId", SOURCE_LABEL)?,
+        tree_size: json_read::read_positive_u64(rec, "treeSize", SOURCE_LABEL)?,
+        log_root: json_read::read_hash(rec, "logRoot", SOURCE_LABEL)?,
         break_glass_dr: read_bool(rec, "breakGlassDr", SOURCE_LABEL)?,
     }))
 }
 
 fn parse_genesis_anchor(value: &CanonicalJson<'_>) -> KeyingResult<GenesisSnapshotAnchor> {
-    let rec = expect_exact_object(value, &GENESIS_KEYS, GENESIS_LABEL)?;
-    let Some(source_val) = rec.get("sourceCheckpoint") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency genesis anchor.sourceCheckpoint is required",
-        );
-    };
+    let rec = json_read::expect_exact_object(value, &GENESIS_KEYS, GENESIS_LABEL)?;
+    let source_val = json_read::read_required_field(rec, "sourceCheckpoint", GENESIS_LABEL)?;
     Ok(GenesisSnapshotAnchor {
-        tree_size: read_non_negative_u64(rec, "treeSize", GENESIS_LABEL)?,
-        log_root: read_hash(rec, "logRoot", GENESIS_LABEL)?,
+        tree_size: json_read::read_non_negative_u64(rec, "treeSize", GENESIS_LABEL)?,
+        log_root: json_read::read_hash(rec, "logRoot", GENESIS_LABEL)?,
         source_checkpoint: parse_source_checkpoint(source_val)?,
     })
 }
 
 fn parse_pinned_witness(value: &CanonicalJson<'_>) -> KeyingResult<PinnedWitnessKey> {
-    let rec = expect_exact_object(value, &WITNESS_KEYS, WITNESS_LABEL)?;
-    let witness_id = read_string(rec, "witnessId", WITNESS_LABEL)?;
-    let alg_text = read_string(rec, "algorithm", WITNESS_LABEL)?;
+    let rec = json_read::expect_exact_object(value, &WITNESS_KEYS, WITNESS_LABEL)?;
+    let witness_id = json_read::read_string(rec, "witnessId", WITNESS_LABEL)?;
+    let alg_text = json_read::read_string(rec, "algorithm", WITNESS_LABEL)?;
     let algorithm = WitnessCosignatureAlgorithm::parse(&alg_text).ok_or_else(|| {
         crate::keying::KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
@@ -131,7 +123,7 @@ fn parse_pinned_witness(value: &CanonicalJson<'_>) -> KeyingResult<PinnedWitness
         WitnessCosignatureAlgorithm::Ed25519CosignatureV1 => ED25519_PUBLIC_KEY_BYTES,
         WitnessCosignatureAlgorithm::TearleadsMlDsa87 => ML_DSA87_PUBLIC_KEY_BYTES,
     };
-    let raw_pk = read_string(rec, "publicKey", WITNESS_LABEL)?;
+    let raw_pk = json_read::read_string(rec, "publicKey", WITNESS_LABEL)?;
     let public_key = decode_canonical_base64_of_length(&raw_pk, expected_len).ok_or_else(|| {
         crate::keying::KeyingRefusal::verification(
             KeyingVerificationCode::InvalidShape,
@@ -146,9 +138,9 @@ fn parse_pinned_witness(value: &CanonicalJson<'_>) -> KeyingResult<PinnedWitness
 }
 
 fn parse_trusted_log(value: &CanonicalJson<'_>) -> KeyingResult<TrustedTransparencyLog> {
-    let rec = expect_exact_object(value, &LOG_KEYS, LOG_LABEL)?;
-    let log_id = read_string(rec, "logId", LOG_LABEL)?;
-    let raw_ml_dsa = read_string(rec, "logMlDsa87PublicKey", LOG_LABEL)?;
+    let rec = json_read::expect_exact_object(value, &LOG_KEYS, LOG_LABEL)?;
+    let log_id = json_read::read_string(rec, "logId", LOG_LABEL)?;
+    let raw_ml_dsa = json_read::read_string(rec, "logMlDsa87PublicKey", LOG_LABEL)?;
     let log_ml_dsa87_public_key = decode_canonical_base64_of_length(
         &raw_ml_dsa,
         ML_DSA87_PUBLIC_KEY_BYTES,
@@ -159,7 +151,7 @@ fn parse_trusted_log(value: &CanonicalJson<'_>) -> KeyingResult<TrustedTranspare
             "trusted transparency log.logMlDsa87PublicKey must be canonical base64 of 2592 bytes",
         )
     })?;
-    let c2sp_ed25519_public_key = match read_nullable_string(
+    let c2sp_ed25519_public_key = match json_read::read_nullable_string(
         rec,
         "c2spEd25519PublicKey",
         LOG_LABEL,
@@ -178,29 +170,24 @@ fn parse_trusted_log(value: &CanonicalJson<'_>) -> KeyingResult<TrustedTranspare
             Some(arr)
         }
     };
-    let Some(genesis_val) = rec.get("genesisAnchor") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "trusted transparency log.genesisAnchor is required",
-        );
-    };
-    let genesis_anchor = parse_genesis_anchor(genesis_val)?;
-    let Some(CanonicalJson::Array(raw_witnesses)) = rec.get("witnesses") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "trusted transparency log.witnesses must be an array",
-        );
-    };
-    if raw_witnesses.len() > MAX_WITNESS_COSIGNATURES {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
+    let genesis_anchor = parse_genesis_anchor(json_read::read_required_field(
+        rec,
+        "genesisAnchor",
+        LOG_LABEL,
+    )?)?;
+    let raw_witnesses = json_read::read_bounded_array(
+        rec,
+        "witnesses",
+        MAX_WITNESS_COSIGNATURES,
+        LOG_LABEL,
+        json_read::ArrayCapError::Static(
             "trusted transparency log.witnesses exceeds maximum cap of 64",
-        );
-    }
-    let mut witnesses = Vec::with_capacity(raw_witnesses.len());
-    for item in raw_witnesses {
-        witnesses.push(parse_pinned_witness(item)?);
-    }
+        ),
+    )?;
+    let witnesses = raw_witnesses
+        .iter()
+        .map(parse_pinned_witness)
+        .collect::<KeyingResult<Vec<_>>>()?;
     let required_witnesses = read_usize_bounded(
         rec,
         "requiredWitnesses",
@@ -238,16 +225,14 @@ pub fn parse_transparency_trust_manifest(json: &str) -> KeyingResult<Transparenc
 pub(crate) fn parse_transparency_trust_manifest_value(
     value: &CanonicalJson<'_>,
 ) -> KeyingResult<TransparencyTrustManifest> {
-    let rec = expect_exact_object(value, &MANIFEST_KEYS, MANIFEST_LABEL)?;
-    check_version(rec, TRANSPARENCY_TRUST_MANIFEST_VERSION, MANIFEST_LABEL)?;
-    let tier = parse_tier(&read_string(rec, "tier", MANIFEST_LABEL)?)?;
-    let Some(global_val) = rec.get("globalLog") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency trust manifest.globalLog is required",
-        );
-    };
-    let global_log = parse_trusted_log(global_val)?;
+    let rec = json_read::expect_exact_object(value, &MANIFEST_KEYS, MANIFEST_LABEL)?;
+    json_read::check_version(rec, TRANSPARENCY_TRUST_MANIFEST_VERSION, MANIFEST_LABEL)?;
+    let tier = parse_tier(&json_read::read_string(rec, "tier", MANIFEST_LABEL)?)?;
+    let global_log = parse_trusted_log(json_read::read_required_field(
+        rec,
+        "globalLog",
+        MANIFEST_LABEL,
+    )?)?;
     let Some(CanonicalJson::Object(raw_shards)) = rec.get("orgShards") else {
         return refuse(
             KeyingVerificationCode::InvalidShape,

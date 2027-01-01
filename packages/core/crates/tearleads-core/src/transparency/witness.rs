@@ -370,6 +370,24 @@ impl VerifiedWitnessQuorum {
     }
 }
 
+fn prepare_cosignature_message(
+    witness_id: impl Into<String>,
+    note_body: &str,
+    timestamp_unix_seconds: u64,
+) -> KeyingResult<(String, String)> {
+    let witness_id = witness_id.into();
+    validate_c2sp_key_name(&witness_id, "witnessCosignature.witnessId")?;
+    let _ = C2spCheckpointNote::parse(note_body)?;
+    if timestamp_unix_seconds > MAX_TRANSPARENCY_SAFE_INT {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "witnessCosignature.timestampUnixSeconds exceeds safe integer bound",
+        );
+    }
+    let msg = c2sp_cosignature_v1_message(timestamp_unix_seconds, note_body);
+    Ok((witness_id, msg))
+}
+
 /// Produces a C2SP `ed25519-cosignature-v1` witness cosignature over
 /// `note_body` at `timestamp_unix_seconds`.
 ///
@@ -383,16 +401,8 @@ pub fn sign_witness_cosignature_ed25519(
     note_body: &str,
     timestamp_unix_seconds: u64,
 ) -> KeyingResult<WitnessCosignature> {
-    let witness_id = witness_id.into();
-    validate_c2sp_key_name(&witness_id, "witnessCosignature.witnessId")?;
-    let _ = C2spCheckpointNote::parse(note_body)?;
-    if timestamp_unix_seconds > MAX_TRANSPARENCY_SAFE_INT {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "witnessCosignature.timestampUnixSeconds exceeds safe integer bound",
-        );
-    }
-    let msg = c2sp_cosignature_v1_message(timestamp_unix_seconds, note_body);
+    let (witness_id, msg) =
+        prepare_cosignature_message(witness_id, note_body, timestamp_unix_seconds)?;
     let sig = ed25519_sign(ed25519_seed, msg.as_bytes());
     Ok(WitnessCosignature {
         witness_id,
@@ -416,16 +426,8 @@ pub fn sign_witness_cosignature_ml_dsa87(
     note_body: &str,
     timestamp_unix_seconds: u64,
 ) -> KeyingResult<WitnessCosignature> {
-    let witness_id = witness_id.into();
-    validate_c2sp_key_name(&witness_id, "witnessCosignature.witnessId")?;
-    let _ = C2spCheckpointNote::parse(note_body)?;
-    if timestamp_unix_seconds > MAX_TRANSPARENCY_SAFE_INT {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "witnessCosignature.timestampUnixSeconds exceeds safe integer bound",
-        );
-    }
-    let msg = c2sp_cosignature_v1_message(timestamp_unix_seconds, note_body);
+    let (witness_id, msg) =
+        prepare_cosignature_message(witness_id, note_body, timestamp_unix_seconds)?;
     let sig = ml_dsa87_sign(
         msg.as_bytes(),
         ml_dsa87_secret_key,
