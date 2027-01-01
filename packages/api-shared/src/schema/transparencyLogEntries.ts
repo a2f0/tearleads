@@ -229,7 +229,7 @@ export const transparencyLogEntries = pgTable(
         1,
       ),
       transparency_log_entries_leaf_hash_hex: isSha256Hex(table.leafHash),
-      transparency_log_entries_prev_hash_hex: sql`${table.prevHash} IS NULL OR ${table.prevHash} ~ '^[0-9a-f]{64}$'`,
+      transparency_log_entries_prev_hash_hex: sql`${table.prevHash} IS NULL OR ${isSha256Hex(table.prevHash)}`,
       transparency_log_entries_lineage_hash_hex: isSha256Hex(table.lineageHash),
       transparency_log_entries_json_non_empty: hasMinLength(
         table.canonicalLeafJson,

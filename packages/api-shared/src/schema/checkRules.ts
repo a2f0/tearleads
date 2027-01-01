@@ -21,7 +21,7 @@ export function isKeyEpoch(column: PgColumn): SQL {
   return sql`${isPositiveSafeInteger(column)} AND ${column} = CAST(${column} AS BIGINT)`;
 }
 
-/** The byte length of an encrypted blob at the largest size the API stores. */
+/** An encrypted blob's byte length: from 1 up to the largest the API stores. */
 export function isBlobByteLength(column: PgColumn): SQL {
   return sql`${column} >= 1 AND ${column} <= 52429025563`;
 }

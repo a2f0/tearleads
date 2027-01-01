@@ -212,7 +212,7 @@ export const transparencyLogs = pgTable(
       transparency_logs_id_non_empty: hasMinLength(table.logId, 1),
       transparency_logs_status_check: sql`${table.status} IN ('draft', 'active', 'frozen', 'retired', 'aborted')`,
       transparency_logs_key_fp_hex: isSha256Hex(table.logKeyFingerprint),
-      transparency_logs_c2sp_vkey_check: sql`${table.c2spLogVkey} IS NULL OR char_length(${table.c2spLogVkey}) >= 1`,
+      transparency_logs_c2sp_vkey_check: sql`${table.c2spLogVkey} IS NULL OR ${hasMinLength(table.c2spLogVkey, 1)}`,
       transparency_logs_sequenced_size_range: isSafeIndex(
         table.sequencedTreeSize,
       ),
