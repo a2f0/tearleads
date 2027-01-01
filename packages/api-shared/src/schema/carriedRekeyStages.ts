@@ -1,6 +1,5 @@
 import { sql } from "drizzle-orm";
 import {
-  check,
   index,
   integer,
   jsonb,
@@ -11,6 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isJson } from "./checkRules";
 
 export type CarriedRekeyStageTargetKind =
   "container_rotation" | "principal_policy";
@@ -99,14 +99,10 @@ export const carriedRekeyStages = pgTable(
       table.expiresAt,
       table.id,
     ),
-    check(
-      "carried_rekey_stages_target_kind_check",
-      sql`(${table.targetKind} = 'container_rotation' AND ${table.targetContainerId} IS NOT NULL AND ${table.targetPrincipalId} IS NULL) OR (${table.targetKind} = 'principal_policy' AND ${table.targetPrincipalId} IS NOT NULL AND ${table.targetContainerId} IS NULL)`,
-    ),
-    check(
-      "carried_rekey_stages_expected_ids_check",
-      sql`jsonb_typeof(${table.expectedContainerIds}) = 'array' AND jsonb_array_length(${table.expectedContainerIds}) >= 1 AND jsonb_array_length(${table.expectedContainerIds}) <= 1024`,
-    ),
+    ...checks({
+      carried_rekey_stages_target_kind_check: sql`(${table.targetKind} = 'container_rotation' AND ${table.targetContainerId} IS NOT NULL AND ${table.targetPrincipalId} IS NULL) OR (${table.targetKind} = 'principal_policy' AND ${table.targetPrincipalId} IS NOT NULL AND ${table.targetContainerId} IS NULL)`,
+      carried_rekey_stages_expected_ids_check: sql`jsonb_typeof(${table.expectedContainerIds}) = 'array' AND jsonb_array_length(${table.expectedContainerIds}) >= 1 AND jsonb_array_length(${table.expectedContainerIds}) <= 1024`,
+    }),
   ],
 );
 
@@ -189,21 +185,20 @@ export const carriedRekeyStageEntries = pgTable(
       table.stageId,
       table.seqIndex,
     ),
-    check(
-      "carried_rekey_stage_entries_seq_index_range",
-      sql`${table.seqIndex} >= 0 AND ${table.seqIndex} < 1024`,
-    ),
-    check(
-      "carried_rekey_stage_entries_policy_refs_check",
-      sql`jsonb_typeof(${table.referencedPolicyRefs}) = 'array'`,
-    ),
-    check(
-      "carried_rekey_stage_entries_device_heads_check",
-      sql`jsonb_typeof(${table.referencedDeviceHeads}) = 'array'`,
-    ),
-    check(
-      "carried_rekey_stage_entries_request_check",
-      sql`jsonb_typeof(${table.mutationRequest}) = 'object'`,
-    ),
+    ...checks({
+      carried_rekey_stage_entries_seq_index_range: sql`${table.seqIndex} >= 0 AND ${table.seqIndex} < 1024`,
+      carried_rekey_stage_entries_policy_refs_check: isJson(
+        table.referencedPolicyRefs,
+        "array",
+      ),
+      carried_rekey_stage_entries_device_heads_check: isJson(
+        table.referencedDeviceHeads,
+        "array",
+      ),
+      carried_rekey_stage_entries_request_check: isJson(
+        table.mutationRequest,
+        "object",
+      ),
+    }),
   ],
 );

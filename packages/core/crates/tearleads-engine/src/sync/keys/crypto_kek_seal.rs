@@ -2,7 +2,6 @@
 //! `keyringEntriesOverride` lineage validation matching
 //! `@tearleads/crypto/src/keying/containerKek/*` and `keyringOverrideLineage.ts`.
 
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use serde_json::Value;
@@ -35,14 +34,9 @@ pub struct ContainerKekKeyringEntryInput {
     pub key_material: Zeroizing<[u8; 32]>,
 }
 
-impl fmt::Debug for ContainerKekKeyringEntryInput {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerKekKeyringEntryInput")
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("key_material", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { ContainerKekKeyringEntryInput {
+    container_key_epoch_id, key_material: "[REDACTED]"
+} }
 
 /// Wire representation of a container KEK predecessor bridge
 /// (`ContainerKekPredecessorBridge` in `containerKekPredecessor.ts`).

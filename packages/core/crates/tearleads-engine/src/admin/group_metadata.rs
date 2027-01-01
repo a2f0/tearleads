@@ -37,16 +37,9 @@ pub struct GroupMetadataKey<'a> {
     pub key_material: &'a [u8; 32],
 }
 
-impl std::fmt::Debug for GroupMetadataKey<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GroupMetadataKey")
-            .field("organization_id", &self.organization_id)
-            .field("container_id", &self.container_id)
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("key_material", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { GroupMetadataKey<'_> {
+    organization_id, container_id, container_key_epoch_id, key_material: "[REDACTED]"
+} }
 
 /// What a group's signed payload says about its name.
 enum GroupMetadata<'a> {

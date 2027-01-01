@@ -87,13 +87,7 @@ pub struct AppDevice {
     transparency_trust_manifest_json: Option<String>,
 }
 
-impl std::fmt::Debug for AppDevice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AppDevice")
-            .field("name", &self.name)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { AppDevice { name, .. } }
 
 pub(crate) fn lock_server(
     server: &Arc<Mutex<SimServer>>,

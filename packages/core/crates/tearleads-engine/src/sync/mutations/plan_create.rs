@@ -1,7 +1,5 @@
 //! Container create (child + root) plan builders.
 
-use std::fmt;
-
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
@@ -51,16 +49,10 @@ pub struct ContainerCreatePlan {
     pub writer_projection: Value,
 }
 
-impl fmt::Debug for ContainerCreatePlan {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ContainerCreatePlan")
-            .field("container_id", &self.head.container_id)
-            .field("container_key_epoch_id", &self.container_key_epoch_id)
-            .field("manifest_hash", &self.head.manifest_hash)
-            .field("container_kek", &"[REDACTED]")
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ContainerCreatePlan {
+    container_id = it.head.container_id, container_key_epoch_id,
+    manifest_hash = it.head.manifest_hash, container_kek: "[REDACTED]", ..
+} }
 
 /// Inputs for [`build_child_container_create_plan`].
 #[derive(Clone)]
@@ -89,17 +81,10 @@ pub struct ChildContainerCreateInput<'a> {
     pub signed_at: &'a str,
 }
 
-impl fmt::Debug for ChildContainerCreateInput<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChildContainerCreateInput")
-            .field("container_id", &self.container_id)
-            .field("metadata_document_id", &self.metadata_document_id)
-            .field("system_slot", &self.system_slot)
-            .field("author", &self.author)
-            .field("known_keks_count", &self.known_keks.len())
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| ChildContainerCreateInput<'_> {
+    container_id, metadata_document_id, system_slot, author, known_keks_count = it.known_keks.len(),
+    ..
+} }
 
 /// Builds a signed child `container.create` plan and speculative child projection.
 ///

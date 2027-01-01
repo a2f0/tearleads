@@ -152,21 +152,10 @@ pub struct InitiatorPairingSession {
     pub expires_at: String,
 }
 
-impl std::fmt::Debug for InitiatorPairingSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("InitiatorPairingSession")
-            .field("state", &self.state)
-            .field("device_keys", &self.device_keys)
-            .field("pairing_nonce_hex", &"[REDACTED]")
-            .field("pairing_id", &self.pairing_id)
-            .field("status_token", &"[REDACTED]")
-            .field("commitment_hex", &self.commitment_hex)
-            .field("token", &"[REDACTED]")
-            .field("sas_code", &self.sas_code)
-            .field("expires_at", &self.expires_at)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { InitiatorPairingSession {
+    state, device_keys, pairing_nonce_hex: "[REDACTED]", pairing_id, status_token: "[REDACTED]",
+    commitment_hex, token: "[REDACTED]", sas_code, expires_at
+} }
 
 /// Outcome of one [`super::device_pairing::poll_device_pairing`] check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,17 +188,7 @@ pub struct FinishedDevicePairing {
     pub key_epoch_secrets: Vec<Zeroizing<[u8; 32]>>,
 }
 
-impl std::fmt::Debug for FinishedDevicePairing {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("FinishedDevicePairing")
-            .field("authenticated", &self.authenticated)
-            .field("enrollment", &self.enrollment)
-            .field("chain_version", &self.chain_version)
-            .field("chain_state_hash", &self.chain_state_hash)
-            .field(
-                "key_epoch_secrets",
-                &format!("[{} redacted]", self.key_epoch_secrets.len()),
-            )
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| FinishedDevicePairing {
+    authenticated, enrollment, chain_version, chain_state_hash,
+    key_epoch_secrets = format!("[{} redacted]", it.key_epoch_secrets.len())
+} }

@@ -1,8 +1,6 @@
 //! Compact deterministic map from [`WriterKeyIdentity`] to raw ML-DSA-87 public
 //! key bytes backed by [`tearleads_core::canonical::StringMap`].
 
-use std::fmt;
-
 use tearleads_core::canonical::StringMap;
 
 use crate::sync::documents::document_sync_types::WriterKeyIdentity;
@@ -85,11 +83,7 @@ pub struct WriterKeyMapIter<'a> {
     inner: tearleads_core::canonical::StringMapIter<'a, (WriterKeyIdentity, Vec<u8>)>,
 }
 
-impl fmt::Debug for WriterKeyMapIter<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WriterKeyMapIter").finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { WriterKeyMapIter<'_> { .. } }
 
 impl<'a> Iterator for WriterKeyMapIter<'a> {
     type Item = (&'a WriterKeyIdentity, &'a Vec<u8>);

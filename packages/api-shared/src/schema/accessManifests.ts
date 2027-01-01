@@ -5,10 +5,8 @@ import type {
   ReferencedPrincipalHead,
   ReferencedUserDeviceHead,
 } from "@tearleads/crypto";
-import { sql } from "drizzle-orm";
 import {
   bigint,
-  check,
   index,
   integer,
   jsonb,
@@ -18,6 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isKeyEpoch, isPositiveSafeInteger } from "./checkRules";
 
 /**
  * Content-addressed access manifests for containers and document link sets.
@@ -261,14 +260,13 @@ export const accessManifestPrincipalHeadProjection = pgTable(
     keyFingerprint: text("key_fingerprint").notNull(),
   },
   (table) => [
-    check(
-      "access_manifest_principal_head_projection_key_epoch_range",
-      sql`${table.keyEpoch} >= 1 AND ${table.keyEpoch} <= 9007199254740991 AND ${table.keyEpoch} = CAST(${table.keyEpoch} AS BIGINT)`,
-    ),
-    check(
-      "access_manifest_principal_head_projection_version_range",
-      sql`${table.version} >= 1 AND ${table.version} <= 9007199254740991`,
-    ),
+    ...checks({
+      access_manifest_principal_head_projection_key_epoch_range: isKeyEpoch(
+        table.keyEpoch,
+      ),
+      access_manifest_principal_head_projection_version_range:
+        isPositiveSafeInteger(table.version),
+    }),
     index("access_manifest_principal_projection_principal_idx").on(
       table.principalType,
       table.principalId,

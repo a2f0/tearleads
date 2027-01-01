@@ -183,15 +183,9 @@ pub struct BlobDecryptContext<'a> {
     pub storage_key: &'a str,
 }
 
-impl std::fmt::Debug for BlobDecryptContext<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BlobDecryptContext")
-            .field("key", &"[REDACTED]")
-            .field("namespace", &self.namespace)
-            .field("storage_key", &self.storage_key)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { BlobDecryptContext<'_> {
+    key: "[REDACTED]", namespace, storage_key
+} }
 
 /// Decrypts an arbitrary plaintext byte range `[offset, offset + len)` from an
 /// encrypted v2 `BlobByteSource`, authenticating every overlapping 5 MiB chunk

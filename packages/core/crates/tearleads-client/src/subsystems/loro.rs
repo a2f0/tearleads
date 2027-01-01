@@ -211,11 +211,7 @@ pub struct OrphanWindow<'a> {
     pub update_ids: &'a [String],
 }
 
-impl std::fmt::Debug for OrphanWindow<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OrphanWindow").finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { OrphanWindow<'_> { .. } }
 
 /// Claiming context evaluating an [`OrphanWindow`].
 pub struct OrphanClaimContext<'a> {
@@ -229,11 +225,7 @@ pub struct OrphanClaimContext<'a> {
     pub judge: &'a str,
 }
 
-impl std::fmt::Debug for OrphanClaimContext<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OrphanClaimContext").finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { OrphanClaimContext<'_> { .. } }
 
 /// Judges an orphaned Loro window against its claim context.
 #[must_use]

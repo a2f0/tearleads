@@ -217,16 +217,9 @@ pub struct SeedSyncRefusalsLocalInput<'a> {
     pub include_local_sync_notice: bool,
 }
 
-impl std::fmt::Debug for SeedSyncRefusalsLocalInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SeedSyncRefusalsLocalInput")
-            .field("organization_id", &self.organization_id)
-            .field("root_id", &self.root_id)
-            .field("target_folder_id", &self.target_folder_id)
-            .field("include_local_sync_notice", &self.include_local_sync_notice)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { SeedSyncRefusalsLocalInput<'_> {
+    organization_id, root_id, target_folder_id, include_local_sync_notice, ..
+} }
 
 /// Deterministic blocked folder-create container IDs seeded by [`seed_sync_refusals_local`].
 #[derive(Debug, Clone, PartialEq, Eq)]

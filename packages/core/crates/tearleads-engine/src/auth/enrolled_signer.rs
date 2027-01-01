@@ -38,13 +38,7 @@ pub struct EnrolledSigner {
     pub user_secret_keys_by_fingerprint: StringMap<Zeroizing<Vec<u8>>>,
 }
 
-impl std::fmt::Debug for EnrolledSigner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EnrolledSigner")
-            .field("signer_name", &self.signer_name)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { EnrolledSigner { signer_name, .. } }
 
 impl EnrolledSigner {
     /// Reads the keys of an enrolled row, without asking whether it is current.

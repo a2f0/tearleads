@@ -6,7 +6,6 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fmt;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -102,13 +101,7 @@ pub(crate) struct Tracer {
     inner: Option<Rc<RefCell<TracerInner>>>,
 }
 
-impl fmt::Debug for Tracer {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Tracer")
-            .field("enabled", &self.is_enabled())
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| Tracer { enabled = it.is_enabled() } }
 
 impl Tracer {
     /// Creates a zero-overhead disabled tracer.

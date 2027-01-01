@@ -6,7 +6,6 @@ import type {
 import { sql } from "drizzle-orm";
 import {
   bigint,
-  check,
   jsonb,
   pgTable,
   primaryKey,
@@ -15,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isPositiveSafeInteger } from "./checkRules";
 import { users } from "./users";
 
 /**
@@ -64,14 +64,10 @@ export const userDeviceStates = pgTable(
       table.userId,
       table.stateHash,
     ),
-    check(
-      "user_device_states_version_range",
-      sql`${table.version} >= 1 AND ${table.version} <= 9007199254740991`,
-    ),
-    check(
-      "user_device_states_key_epoch_range",
-      sql`${table.keyEpoch} >= 1 AND ${table.keyEpoch} <= ${table.version}`,
-    ),
+    ...checks({
+      user_device_states_version_range: isPositiveSafeInteger(table.version),
+      user_device_states_key_epoch_range: sql`${table.keyEpoch} >= 1 AND ${table.keyEpoch} <= ${table.version}`,
+    }),
   ],
 );
 

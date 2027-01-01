@@ -355,6 +355,9 @@ especially `tearleads-engine` and `tearleads-runtime`:
     downward in
     [`sourceShapeBaseline.json`](../../scripts/checks/sourceShapeBaseline.json)
     via `bun run lint:source-shape`.
+- **`Debug` of structs with secrets**: list what it shows with
+  `tearleads_core::debug_fields!`, and do not derive it. A field that is not
+  listed is not shown.
 - **Narrow visibility (`pub(crate)` by default)**: keep items in
   `tearleads-engine` and `tearleads-runtime` `pub(crate)` unless another
   workspace crate calls them. Keeping the public surface minimal lets `rustc`'s

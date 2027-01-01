@@ -69,20 +69,12 @@ pub struct GeneratedDeviceKeys {
     pub encapsulation_secret_key: Zeroizing<Vec<u8>>,
 }
 
-impl std::fmt::Debug for GeneratedDeviceKeys {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GeneratedDeviceKeys")
-            .field("device_id", &self.device_id)
-            .field("signing_public_key_len", &self.signing_public_key.len())
-            .field("signing_secret_key", &"[REDACTED]")
-            .field(
-                "encapsulation_public_key_len",
-                &self.encapsulation_public_key.len(),
-            )
-            .field("encapsulation_secret_key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| GeneratedDeviceKeys {
+    device_id, signing_public_key_len = it.signing_public_key.len(),
+    signing_secret_key: "[REDACTED]",
+    encapsulation_public_key_len = it.encapsulation_public_key.len(),
+    encapsulation_secret_key: "[REDACTED]"
+} }
 
 /// Generates a fresh install device ID, ML-DSA-87 signing keypair, and
 /// ML-KEM-1024 encapsulation keypair using `rng`.

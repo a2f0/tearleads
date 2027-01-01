@@ -185,14 +185,9 @@ pub struct KemKeyPair {
     pub secret_key: Zeroizing<Vec<u8>>,
 }
 
-impl std::fmt::Debug for KemKeyPair {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KemKeyPair")
-            .field("public_key_len", &self.public_key.len())
-            .field("secret_key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| KemKeyPair {
+    public_key_len = it.public_key.len(), secret_key: "[REDACTED]"
+} }
 
 /// Derives a user key epoch's deterministic ML-KEM-1024 key pair from its 32-byte secret.
 ///
@@ -280,15 +275,9 @@ pub struct OpenedUserKeyringEntry {
     pub secret: Zeroizing<[u8; 32]>,
 }
 
-impl std::fmt::Debug for OpenedUserKeyringEntry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenedUserKeyringEntry")
-            .field("key_epoch", &self.key_epoch)
-            .field("fingerprint", &self.user_encryption_key_fingerprint)
-            .field("secret", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| OpenedUserKeyringEntry {
+    key_epoch, fingerprint = it.user_encryption_key_fingerprint, secret: "[REDACTED]"
+} }
 
 fn user_keyring_aad(
     user_id: &str,

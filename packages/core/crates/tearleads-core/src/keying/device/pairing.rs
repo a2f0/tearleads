@@ -4,8 +4,6 @@
 //! its keys) out of the server's reach, signs its request with its own key,
 //! and is answered with a tag only the holder of the nonce could compute.
 
-use core::fmt;
-
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -86,13 +84,7 @@ pub struct DevicePairingToken {
     pub commitment_hex: Zeroizing<String>,
 }
 
-impl fmt::Debug for DevicePairingToken {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("DevicePairingToken")
-            .finish_non_exhaustive()
-    }
-}
+crate::debug_fields! { DevicePairingToken { .. } }
 
 impl DevicePairingToken {
     /// The token of these parts, each trimmed and lowered, or `None` if one

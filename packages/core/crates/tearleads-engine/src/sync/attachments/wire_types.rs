@@ -115,17 +115,9 @@ pub struct MultipartPartUploadGrantWire {
     pub expires_at: String,
 }
 
-impl std::fmt::Debug for MultipartPartUploadGrantWire {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MultipartPartUploadGrantWire")
-            .field("part_number", &self.part_number)
-            .field("byte_length", &self.byte_length)
-            .field("content_md5", &self.content_md5)
-            .field("signed_url", &"[REDACTED]")
-            .field("expires_at", &self.expires_at)
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { MultipartPartUploadGrantWire {
+    part_number, byte_length, content_md5, signed_url: "[REDACTED]", expires_at
+} }
 
 /// Server state of a multipart upload stage (`POST /blobs/stages/multipart` or `GET .../stages/multipart/{stageId}`).
 #[derive(Debug, Clone, PartialEq, Eq)]

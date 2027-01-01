@@ -53,14 +53,7 @@ pub(crate) struct BenchSuiteGroup {
     pub(crate) builder: SuiteBuilder,
 }
 
-impl fmt::Debug for BenchSuiteGroup {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("BenchSuiteGroup")
-            .field("suite", &self.suite)
-            .field("cases", &self.cases)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { BenchSuiteGroup { suite, cases, .. } }
 
 /// A benchmark whose every iteration has untimed setup and result checking.
 ///

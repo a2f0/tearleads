@@ -5,7 +5,6 @@
 //! Bare `404` responses (without `code == "document_not_found"`) never enter
 //! this machine and preserve all local document data and queued edits.
 
-use std::fmt;
 use tearleads_core::canonical::StringSet;
 
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
@@ -91,15 +90,7 @@ pub(in crate::sync) struct RecoverDocumentPurgeStep {
     phase: PurgeRecoveryPhase,
 }
 
-impl fmt::Debug for RecoverDocumentPurgeStep {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RecoverDocumentPurgeStep")
-            .field("app_kind", &self.app_kind)
-            .field("local_id", &self.local_id)
-            .field("document_id", &self.document_id)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { RecoverDocumentPurgeStep { app_kind, local_id, document_id, .. } }
 
 impl RecoverDocumentPurgeStep {
     #[must_use]

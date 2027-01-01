@@ -31,6 +31,11 @@ export const blobs = pgTable(
     // One row per key.
     uniqueIndex("blobs_storage_key_idx").on(table.storageKey),
     index("blobs_sha_idx").on(table.sha256).where(table.sha256),
+    ...checks({
+      // No blob is empty.
+      blobs_byte_length_range: isBlobByteLength(table.byteLength),
+      blobs_sha256_hex: isSha256Hex(table.sha256),
+    }),
   ],
 );
 
@@ -76,6 +81,13 @@ describe("schemaComments", () => {
       "One row per key.",
     );
     expect(blobs?.constraints.has("blobs_sha_idx")).toBe(false);
+  });
+
+  test("reads comments on named check rules", () => {
+    expect(blobs?.constraints.get("blobs_byte_length_range")).toBe(
+      "No blob is empty.",
+    );
+    expect(blobs?.constraints.has("blobs_sha256_hex")).toBe(false);
   });
 });
 

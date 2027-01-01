@@ -52,19 +52,10 @@ pub struct DocumentSession {
     pub(super) staged_attachment_edits: bool,
 }
 
-impl std::fmt::Debug for DocumentSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DocumentSession")
-            .field("app_kind", &self.app_kind)
-            .field("local_id", &self.local_id)
-            .field("peer_id", &self.peer_id)
-            .field("document_id", &self.record.document_id)
-            .field("container_id", &self.container_id)
-            .field("lifecycle", &self.lifecycle)
-            .field("search_index", &self.search_index)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| DocumentSession {
+    app_kind, local_id, peer_id, document_id = it.record.document_id, container_id, lifecycle,
+    search_index, ..
+} }
 
 impl DocumentSession {
     pub(super) fn from_loaded(

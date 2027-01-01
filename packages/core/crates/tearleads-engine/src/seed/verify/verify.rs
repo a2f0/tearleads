@@ -141,19 +141,9 @@ pub struct VerifySeedLocalInput<'a> {
     pub owner_encapsulation_public_key_b64: Option<&'a str>,
 }
 
-impl std::fmt::Debug for VerifySeedLocalInput<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VerifySeedLocalInput")
-            .field("root_id", &self.root_id)
-            .field("writer_user_id", &self.writer_user_id)
-            .field(
-                "verify_folders_reference_date",
-                &self.verify_folders_reference_date,
-            )
-            .field("expect_member_additions", &self.expect_member_additions)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { VerifySeedLocalInput<'_> {
+    root_id, writer_user_id, verify_folders_reference_date, expect_member_additions, ..
+} }
 
 pub(super) struct VerifyLocalPorts<'a, S: ?Sized, B: ?Sized, A: ?Sized> {
     pub(super) storage: &'a mut S,

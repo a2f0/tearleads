@@ -101,15 +101,9 @@ pub struct UpdateUserDeviceFieldInput<'a> {
     pub now_iso: &'a str,
 }
 
-super::impl_redacted_debug!(
-    UpdateUserDeviceFieldInput<'_>,
-    "UpdateUserDeviceFieldInput",
-    |s| [
-        ("user_id", &s.user_id),
-        ("target_device_id", &s.target_device_id),
-        ("now_iso", &s.now_iso),
-    ]
-);
+tearleads_core::debug_fields! { UpdateUserDeviceFieldInput<'_> {
+    user_id, target_device_id, now_iso, ..
+} }
 
 /// Seals `input.update` into an active device's entry under the current key epoch
 /// and commits the successor state via `PUT /auth/device-state`, reading the

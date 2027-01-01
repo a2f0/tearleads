@@ -100,14 +100,9 @@ pub struct SimCluster {
     pub expectations: InvariantExpectations,
 }
 
-impl std::fmt::Debug for SimCluster {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SimCluster")
-            .field("device_count", &self.devices.len())
-            .field("expectations", &self.expectations)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| SimCluster {
+    device_count = it.devices.len(), expectations, ..
+} }
 
 impl SimCluster {
     /// Constructs a seeded multi-device cluster with skewed clocks (`-7s`, `0`, `+13s`),

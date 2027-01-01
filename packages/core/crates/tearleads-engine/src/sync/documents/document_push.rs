@@ -72,18 +72,10 @@ pub struct DocumentPushRequest<'a> {
     pub now_iso: &'a str,
 }
 
-impl std::fmt::Debug for DocumentPushRequest<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DocumentPushRequest")
-            .field("app_kind", &self.app_kind)
-            .field("local_id", &self.local_id)
-            .field("organization_id", &self.organization_id)
-            .field("document_id", &self.frontier.document_id)
-            .field("current_dek", &"[REDACTED]")
-            .field("writer_secret_key", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { |it| DocumentPushRequest<'_> {
+    app_kind, local_id, organization_id, document_id = it.frontier.document_id,
+    current_dek: "[REDACTED]", writer_secret_key: "[REDACTED]"
+} }
 
 /// Typed outcome of [`push_queued_document_updates`].
 #[derive(Debug, Clone)]

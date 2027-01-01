@@ -54,19 +54,10 @@ pub struct PersonalOrgRotationActor<'a> {
     pub user_secret_keys_by_fingerprint: StringMap<Zeroizing<Vec<u8>>>,
 }
 
-impl std::fmt::Debug for PersonalOrgRotationActor<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PersonalOrgRotationActor")
-            .field("user_id", &self.user_id)
-            .field("signer_device_id", &self.signer_device_id)
-            .field("device_id", &self.device_id)
-            .field(
-                "user_key_count",
-                &self.user_secret_keys_by_fingerprint.len(),
-            )
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| PersonalOrgRotationActor<'_> {
+    user_id, signer_device_id, device_id, user_key_count = it.user_secret_keys_by_fingerprint.len(),
+    ..
+} }
 
 /// Runtime side effects produced by personal-org rotation so callers (e.g.
 /// `WasmSyncRuntime`) can warm `DefaultSyncLaneExecutor` and persist bundles.
@@ -85,16 +76,10 @@ pub struct PersonalOrgRotationEffects {
     pub signed_access: crate::sync::executor::SignedAccessSideEffects,
 }
 
-impl std::fmt::Debug for PersonalOrgRotationEffects {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PersonalOrgRotationEffects")
-            .field("new_kek_count", &self.new_keks.len())
-            .field("evicted_container_ids", &self.evicted_container_ids)
-            .field("committed_requests", &self.committed_requests.len())
-            .field("settled_change", &self.settled_change)
-            .finish_non_exhaustive()
-    }
-}
+tearleads_core::debug_fields! { |it| PersonalOrgRotationEffects {
+    new_kek_count = it.new_keks.len(), evicted_container_ids,
+    committed_requests = it.committed_requests.len(), settled_change, ..
+} }
 
 /// Result of [`rotate_personal_org_after_device_removal`].
 #[derive(Debug)]

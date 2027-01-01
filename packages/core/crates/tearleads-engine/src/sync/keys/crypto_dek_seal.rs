@@ -1,8 +1,6 @@
 //! Document DEK keyring and predecessor bridge sealing matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
-use std::fmt;
-
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::keying::document::{SealedText, assert_sealed_keyring_length};
@@ -33,15 +31,9 @@ pub(crate) struct DocumentDekKeyringEntryInput {
     pub key_material: Zeroizing<[u8; 32]>,
 }
 
-impl fmt::Debug for DocumentDekKeyringEntryInput {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DocumentDekKeyringEntryInput")
-            .field("content_key_epoch", &self.content_key_epoch)
-            .field("content_key_commitment", &self.content_key_commitment)
-            .field("key_material", &"[REDACTED]")
-            .finish()
-    }
-}
+tearleads_core::debug_fields! { DocumentDekKeyringEntryInput {
+    content_key_epoch, content_key_commitment, key_material: "[REDACTED]"
+} }
 
 /// Wire representation of a document DEK predecessor bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
