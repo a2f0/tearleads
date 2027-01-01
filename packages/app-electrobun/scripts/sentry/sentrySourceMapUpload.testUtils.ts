@@ -6,8 +6,10 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import {
+  bundleFiles,
   type HostileMapVector,
   plantCanary,
+  sha256,
 } from "./sentryStagedMaps.testUtils";
 
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -112,6 +114,76 @@ export function startAttacker() {
     connections: () => connections,
     stop: () => listener.stop(true),
   };
+}
+
+export async function withSentryServers(
+  prefix: string,
+  failing: boolean,
+  run: (servers: {
+    bundlePath: string;
+    intended: FakeSentry;
+    attacker: ReturnType<typeof startAttacker>;
+  }) => Promise<void>,
+) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  const bundlePath = join(root, "bundle.zip");
+  const intended = startFakeSentry(bundlePath, failing);
+  const attacker = startAttacker();
+  try {
+    await run({ bundlePath, intended, attacker });
+  } finally {
+    intended.stop();
+    attacker.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+export function expectUploadedBundleDigests(
+  bundlePath: string,
+  expected: Record<string, string>,
+): Record<string, Buffer> {
+  const { "manifest.json": manifest, ...uploaded } = bundleFiles(bundlePath);
+  expect(manifest).toBeDefined();
+  expect(
+    Object.fromEntries(
+      Object.entries(uploaded).map(([path, bytes]) => [path, sha256(bytes)]),
+    ),
+  ).toEqual(expected);
+  return uploaded;
+}
+
+export function expectRefusedUpload(
+  run: { readonly code: number; readonly output: string },
+  intended: FakeSentry,
+  attacker: ReturnType<typeof startAttacker>,
+  expectedOutput: string | RegExp,
+) {
+  expect(run.code).not.toBe(0);
+  if (typeof expectedOutput === "string") {
+    expect(run.output).toContain(expectedOutput);
+  } else {
+    expect(run.output).toMatch(expectedOutput);
+  }
+  expect(intended.requests).toEqual([]);
+  expect(attacker.connections()).toBe(0);
+}
+
+export function expectHostileMapRefused(
+  run: {
+    readonly code: number;
+    readonly output: string;
+    readonly canary: string;
+  },
+  intended: FakeSentry,
+  attacker: ReturnType<typeof startAttacker>,
+) {
+  expectRefusedUpload(
+    run,
+    intended,
+    attacker,
+    /Staged (source map|script) chunk-a1b2c3\.js.*release must not be published/,
+  );
+  expect(run.output).not.toContain(run.canary);
 }
 
 export function orgAuthToken(url: string, org = "test-org"): string {
