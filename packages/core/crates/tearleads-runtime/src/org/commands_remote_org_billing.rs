@@ -14,10 +14,7 @@ use tearleads_engine::admin::org_billing::{
     get_organization_billing_history, get_organization_billing_management_url,
     get_stripe_checkout_options, resolve_organization_billing_view, start_organization_trial,
 };
-use tearleads_engine::admin::root::{
-    RootAdminContext, RootRevenuecatDisposition, root_list_organization_revenuecat_events,
-    root_list_revenuecat_events_report,
-};
+use tearleads_engine::admin::root::{RootAdminContext, RootBillingAdminOp, root_billing_admin};
 use tearleads_engine::json_obj;
 use tearleads_engine::sync::SyncError;
 
@@ -60,21 +57,6 @@ pub(crate) struct OrgBillingSpec {
     pub(crate) action: OrgBillingOp,
 }
 
-/// Typed `/root/*` `RevenueCat` operation for `EngineBillingService/RemoteRootBillingAdmin`.
-#[derive(Debug)]
-pub(crate) enum RootBillingAdminOp {
-    ListOrganizationRevenuecatEvents {
-        organization_id: String,
-        cursor: Option<String>,
-        limit: Option<u32>,
-    },
-    ListRevenuecatEventsReport {
-        cursor: Option<String>,
-        limit: Option<u32>,
-        disposition: Option<RootRevenuecatDisposition>,
-    },
-}
-
 /// Typed specification for `EngineBillingService/RemoteRootBillingAdmin`.
 #[derive(Debug)]
 pub(crate) struct RootBillingAdminSpec {
@@ -91,38 +73,9 @@ impl RootBillingAdminSpec {
 pub(crate) fn execute_root_billing_admin(
     client: &mut AdminHttpClient<'_, StepHttpPort, FixedClock>,
     spec: &RootBillingAdminSpec,
-    last_ok_body: Option<&[u8]>,
 ) -> Result<(Value, Vec<&'static str>), SyncError> {
-    let ctx = RootAdminContext::new(spec.is_root);
-    match &spec.op {
-        RootBillingAdminOp::ListOrganizationRevenuecatEvents {
-            organization_id,
-            cursor,
-            limit,
-        } => {
-            let _ = root_list_organization_revenuecat_events(
-                ctx,
-                client,
-                organization_id,
-                cursor.as_deref(),
-                *limit,
-            )?;
-        }
-        RootBillingAdminOp::ListRevenuecatEventsReport {
-            cursor,
-            limit,
-            disposition,
-        } => {
-            let _ = root_list_revenuecat_events_report(
-                ctx,
-                client,
-                cursor.as_deref(),
-                *limit,
-                *disposition,
-            )?;
-        }
-    }
-    Ok((parse_validated_json_body(last_ok_body)?, Vec::new()))
+    let answer = root_billing_admin(RootAdminContext::new(spec.is_root), client, &spec.op)?;
+    Ok((answer, Vec::new()))
 }
 
 pub(crate) fn execute_org_billing(

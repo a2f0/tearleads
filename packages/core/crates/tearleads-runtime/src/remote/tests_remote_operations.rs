@@ -10,9 +10,11 @@ use tearleads_client::sync::workflow_policy::WorkflowExecutionPolicy;
 #[cfg(feature = "billing")]
 use tearleads_engine::admin::org_billing::NativeSubscriptionStore;
 use tearleads_engine::admin::pending_blobs::PendingBlobDeletionsQuery;
+#[cfg(feature = "billing")]
+use tearleads_engine::admin::root::RootBillingAdminOp;
 use tearleads_engine::admin::root::{
-    RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery, RootOrganizationsQuery,
-    RootPendingBlobDeletionsQuery,
+    RootAdminOp, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunsQuery,
+    RootOrganizationsQuery, RootPendingBlobDeletionsQuery,
 };
 
 use crate::auth::commands_remote_auth_parse::AuthWorkflowSpec;
@@ -22,10 +24,8 @@ use crate::auth::tests_remote_pairing_fixtures::{
 };
 use crate::org::commands_remote_org::OrgWorkflowSpec;
 #[cfg(feature = "billing")]
-use crate::org::commands_remote_org_billing::{
-    OrgBillingOp, OrgBillingSpec, RootBillingAdminOp, RootBillingAdminSpec,
-};
-use crate::org::commands_remote_root::{RootAdminOp, RootAdminSpec};
+use crate::org::commands_remote_org_billing::{OrgBillingOp, OrgBillingSpec, RootBillingAdminSpec};
+use crate::org::commands_remote_root::RootAdminSpec;
 use crate::remote::remote_operations::{
     AuthOperation, ContainerOperation, DeletePurgeOperation, OrgOperation, RootOperation,
 };

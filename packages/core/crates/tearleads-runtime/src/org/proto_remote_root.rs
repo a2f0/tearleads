@@ -1,14 +1,14 @@
 //! Typed Protobuf decoder for `tearleads.engine.v1.RemoteRootAdminRequest`.
 
 use tearleads_engine::admin::root::{
-    RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunFilter, RootJobRunsQuery,
+    RootAdminOp, RootAuditEventsQuery, RootIdentitiesQuery, RootJobRunFilter, RootJobRunsQuery,
     RootOrganizationsQuery, RootPendingBlobDeletionsQuery,
 };
 use tearleads_proto::engine::v1::{
     RemoteRootAdminRequest, RootAdminOperation, RootJobRunStatusFilter,
 };
 
-use crate::org::commands_remote_root::{RootAdminOp, RootAdminSpec};
+use crate::org::commands_remote_root::RootAdminSpec;
 use crate::proto_dispatch::{EngineProtoError, require_opt_non_empty, validate_opt_non_empty};
 
 fn decode_opt_owned(value: Option<&str>, field: &str) -> Result<Option<String>, EngineProtoError> {

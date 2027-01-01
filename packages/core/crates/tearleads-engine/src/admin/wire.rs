@@ -217,20 +217,6 @@ pub(crate) fn req_array<'a>(
         .ok_or_else(|| field_err(ctx, key, "must be an array"))
 }
 
-/// Maps a JSON array through a function pointer `parse` without monomorphizing
-/// `core::iter::adapters::try_process` / `GenericShunt` per call site.
-#[inline(never)]
-pub(crate) fn map_json_array<T>(
-    items: &[Value],
-    parse: fn(&Value) -> Result<T, SyncError>,
-) -> Result<Vec<T>, SyncError> {
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        out.push(parse(item)?);
-    }
-    Ok(out)
-}
-
 /// Reads the field `key` of an object. The last argument names the object in errors.
 type FieldReader<T> = fn(&Map<String, Value>, &str, &str) -> Result<T, SyncError>;
 
@@ -276,14 +262,11 @@ impl<'a> JsonObjReader<'a> {
         self.read(key, opt_str)
     }
 
-    pub(crate) fn opt_non_empty_str(&mut self, key: &str) -> Option<String> {
-        self.read(key, opt_non_empty_str)
-    }
-
     pub(crate) fn req_bool(&mut self, key: &str) -> bool {
         self.read(key, req_bool)
     }
 
+    #[cfg(feature = "billing")]
     pub(crate) fn req_u64(&mut self, key: &str) -> u64 {
         self.read(key, req_u64)
     }
@@ -319,24 +302,20 @@ impl<'a> JsonObjReader<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use serde_json::json;
 
-    use serde_json::{Value, json};
-
-    use crate::sync::SyncError;
-
-    use super::{JsonObjReader, map_json_array};
+    use super::JsonObjReader;
 
     #[test]
     fn json_obj_reader_keeps_first_error_and_check_drains_it() {
         let mut obj = serde_json::Map::new();
         let _ = obj.insert("ok".to_owned(), json!("hi"));
         let _ = obj.insert("bad_str".to_owned(), json!(123));
-        let _ = obj.insert("bad_u64".to_owned(), json!("nope"));
+        let _ = obj.insert("bad_bool".to_owned(), json!("nope"));
         let mut r = JsonObjReader::new(&obj, "ctx");
         assert_eq!(r.req_str("ok"), "hi");
         assert_eq!(r.req_str("bad_str"), "");
-        assert_eq!(r.req_u64("bad_u64"), 0);
+        assert!(!r.req_bool("bad_bool"));
         let first = r.check();
         assert!(
             first
@@ -346,26 +325,5 @@ mod tests {
         // After draining via check(), subsequent valid reads succeed.
         assert_eq!(r.req_str("ok"), "hi");
         assert!(matches!(r.finish(42_u64), Ok(42)));
-    }
-
-    #[test]
-    fn map_json_array_stops_at_first_error() {
-        thread_local! {
-            static SEEN: Cell<usize> = const { Cell::new(0) };
-        }
-        fn parse_u64_item(v: &Value) -> Result<u64, SyncError> {
-            SEEN.with(|c| c.set(c.get() + 1));
-            v.as_u64()
-                .ok_or_else(|| SyncError::protocol("expected unsigned integer"))
-        }
-
-        SEEN.with(|c| c.set(0));
-        let items = [json!(1), json!("boom"), json!(3)];
-        let res = map_json_array(&items, parse_u64_item);
-        assert!(
-            res.as_ref()
-                .is_err_and(|e| e.to_string().contains("expected unsigned integer"))
-        );
-        assert_eq!(SEEN.with(Cell::get), 2);
     }
 }

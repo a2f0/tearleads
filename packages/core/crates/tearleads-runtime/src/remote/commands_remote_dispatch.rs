@@ -191,7 +191,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         }
         RemoteTapeSpec::RootAdmin(s) => {
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            execute_root_admin(&mut admin, s, last_ok_body)
+            execute_root_admin(&mut admin, s)
         }
         #[cfg(feature = "billing")]
         RemoteTapeSpec::BillingWorkflow(s) => {
@@ -207,7 +207,7 @@ pub(crate) fn dispatch_tape_spec<H: EngineHostCallbacks>(
         #[cfg(feature = "billing")]
         RemoteTapeSpec::RootBillingAdmin(s) => {
             let mut admin = AdminHttpClient::from_sync_client(sync_client);
-            execute_root_billing_admin(&mut admin, s, last_ok_body)
+            execute_root_billing_admin(&mut admin, s)
         }
     }
 }
