@@ -176,7 +176,7 @@ impl SignedFolderChange {
 
 impl ContainerMutationPlanHead {
     /// The path that `action` on this folder is posted to.
-    pub(super) fn endpoint(&self, action: &str) -> Result<String, SyncError> {
+    pub(in crate::sync) fn endpoint(&self, action: &str) -> Result<String, SyncError> {
         validate_path_segment(&self.container_id, "containerId")?;
         Ok(format!("/containers/{}/{action}", self.container_id))
     }

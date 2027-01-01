@@ -7,6 +7,7 @@ use tearleads_core::canonical::StringSet;
 use serde_json::{Map, Value};
 use tearleads_client::ports::{HttpMethod, HttpRequest, HttpResponse, PortError};
 
+use crate::sync::SyncError;
 use crate::sync::mutations::ack_persist::persist_acknowledged_container_mutations_atomically;
 use crate::sync::mutations::ack_verify::{
     ContainerMutationAckWire, parse_and_verify_container_rotation_ack,
@@ -63,7 +64,6 @@ use crate::sync::trust::held_people::HeldPeople;
 use crate::sync::trust::root_founders::{Founders, check_organization};
 use crate::sync::trust::served_organization::ServedProjectionRef;
 use crate::sync::trust::vouched_users::VouchedUsers;
-use crate::sync::{SyncError, validate_path_segment};
 
 pub(in crate::sync) fn plan_carried_rekeys_local<P: StepPorts>(
     deps: &mut StepRuntimeDeps<'_, P>,
@@ -154,8 +154,7 @@ pub(in crate::sync) fn build_primary_rekey_request<P: StepPorts>(
                     &ctx.rotation_input(stale_proj.as_wire(), None, &checkpoints, known_keks),
                 )
             })?;
-    validate_path_segment(&plan.head.container_id, "containerId")?;
-    let endpoint = format!("/containers/{}/rekey", plan.head.container_id);
+    let endpoint = plan.head.endpoint("rekey")?;
     let req =
         deps.env
             .build_json_request(HttpMethod::Post, &endpoint, Some(&plan.request), true)?;
