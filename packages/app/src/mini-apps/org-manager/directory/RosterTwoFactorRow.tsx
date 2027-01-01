@@ -27,20 +27,20 @@ export function RosterTwoFactorToggle({
     "status" | "twoFactorRequired" | "userId"
   >;
 }) {
-  // The user being changed, since another may be opened before it settles.
-  const [changingUserId, setChangingUserId] = useState<string | null>(null);
+  // `mutating` covers every change in the organization; only this one spins.
+  const [changing, setChanging] = useState(false);
   const change = async () => {
-    setChangingUserId(user.userId);
+    setChanging(true);
     try {
       await requirement.set(user.userId, !user.twoFactorRequired);
     } finally {
-      setChangingUserId(null);
+      setChanging(false);
     }
   };
   return (
     <MiniAppButton
       disabled={requirement.mutating || user.status !== "active"}
-      loading={changingUserId === user.userId}
+      loading={changing}
       onClick={() => void change()}
       type="button"
       variant="ghost"
