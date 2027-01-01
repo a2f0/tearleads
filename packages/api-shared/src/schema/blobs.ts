@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
-  check,
   index,
   pgTable,
   text,
@@ -9,6 +8,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, isBlobByteLength } from "./checkRules";
 
 /**
  * Committed encrypted blob payloads.
@@ -67,10 +67,9 @@ export const blobs = pgTable(
       .where(
         sql`${table.reclaimAttemptedAt} is not null and ${table.dereferencedAt} is not null`,
       ),
-    check(
-      "blobs_byte_length_range",
-      sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
-    ),
+    ...checks({
+      blobs_byte_length_range: isBlobByteLength(table.byteLength),
+    }),
   ],
 );
 
@@ -119,10 +118,9 @@ export const blobStages = pgTable(
       table.ownerUserId,
       table.expiresAt,
     ),
-    check(
-      "blob_stages_byte_length_range",
-      sql`${table.byteLength} >= 1 AND ${table.byteLength} <= 52429025563`,
-    ),
+    ...checks({
+      blob_stages_byte_length_range: isBlobByteLength(table.byteLength),
+    }),
   ],
 );
 

@@ -8,7 +8,6 @@ import type {
 } from "@tearleads/crypto";
 import { sql } from "drizzle-orm";
 import {
-  check,
   index,
   integer,
   jsonb,
@@ -18,6 +17,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks } from "./checkRules";
 
 /**
  * Content-key epochs for encrypted document update payloads.
@@ -89,10 +89,9 @@ export const documentContentKeyEpochs = pgTable(
       table.documentId,
       table.contentKeyEpoch,
     ),
-    check(
-      "document_content_key_epochs_rotation_artifacts_complete",
-      sql`((${table.contentKeyEpoch} = 1 and ${table.predecessorBridge} is null and ${table.sealedKeyring} is null) or (${table.contentKeyEpoch} > 1 and ${table.predecessorBridge} is not null and ${table.sealedKeyring} is not null))`,
-    ),
+    ...checks({
+      document_content_key_epochs_rotation_artifacts_complete: sql`((${table.contentKeyEpoch} = 1 and ${table.predecessorBridge} is null and ${table.sealedKeyring} is null) or (${table.contentKeyEpoch} > 1 and ${table.predecessorBridge} is not null and ${table.sealedKeyring} is not null))`,
+    }),
   ],
 );
 

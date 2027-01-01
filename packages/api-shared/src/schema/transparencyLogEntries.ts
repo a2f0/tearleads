@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
-  check,
   index,
   pgTable,
   primaryKey,
@@ -11,6 +10,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { checks, hasMinLength, isSafeIndex, isSha256Hex } from "./checkRules";
 import {
   type TransparencyLeafKind,
   transparencyLeafKindCheckSql,
@@ -111,34 +111,29 @@ export const transparencyLogPendingLeaves = pgTable(
     uniqueIndex("transparency_log_pending_leaves_sequenced_leaf_idx")
       .on(table.logId, table.sequencedLeafIndex)
       .where(sql`${table.status} = 'sequenced'`),
-    check(
-      "transparency_log_pending_leaves_kind_check",
-      transparencyLeafKindCheckSql(table.leafKind),
-    ),
-    check(
-      "transparency_log_pending_leaves_object_key_non_empty",
-      sql`char_length(${table.objectKey}) >= 1`,
-    ),
-    check(
-      "transparency_log_pending_leaves_leaf_hash_hex",
-      sql`${table.leafHash} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_log_pending_leaves_json_non_empty",
-      sql`char_length(${table.canonicalLeafJson}) >= 2`,
-    ),
-    check(
-      "transparency_log_pending_leaves_scope_check",
-      transparencyLeafScopeCheckSql(
+    ...checks({
+      transparency_log_pending_leaves_kind_check: transparencyLeafKindCheckSql(
         table.leafKind,
-        table.userId,
-        table.organizationId,
       ),
-    ),
-    check(
-      "transparency_log_pending_leaves_status_check",
-      sql`(${table.status} = 'pending' AND ${table.sequencedLeafIndex} IS NULL AND ${table.quarantineReason} IS NULL AND ${table.processedAt} IS NULL) OR (${table.status} = 'sequenced' AND ${table.sequencedLeafIndex} IS NOT NULL AND ${table.sequencedLeafIndex} >= 0 AND ${table.sequencedLeafIndex} <= 9007199254740991 AND ${table.quarantineReason} IS NULL AND ${table.processedAt} IS NOT NULL) OR (${table.status} = 'quarantined' AND ${table.sequencedLeafIndex} IS NULL AND ${table.quarantineReason} IS NOT NULL AND char_length(${table.quarantineReason}) >= 1 AND ${table.processedAt} IS NOT NULL)`,
-    ),
+      transparency_log_pending_leaves_object_key_non_empty: hasMinLength(
+        table.objectKey,
+        1,
+      ),
+      transparency_log_pending_leaves_leaf_hash_hex: isSha256Hex(
+        table.leafHash,
+      ),
+      transparency_log_pending_leaves_json_non_empty: hasMinLength(
+        table.canonicalLeafJson,
+        2,
+      ),
+      transparency_log_pending_leaves_scope_check:
+        transparencyLeafScopeCheckSql(
+          table.leafKind,
+          table.userId,
+          table.organizationId,
+        ),
+      transparency_log_pending_leaves_status_check: sql`(${table.status} = 'pending' AND ${table.sequencedLeafIndex} IS NULL AND ${table.quarantineReason} IS NULL AND ${table.processedAt} IS NULL) OR (${table.status} = 'sequenced' AND ${table.sequencedLeafIndex} IS NOT NULL AND ${table.sequencedLeafIndex} >= 0 AND ${table.sequencedLeafIndex} <= 9007199254740991 AND ${table.quarantineReason} IS NULL AND ${table.processedAt} IS NOT NULL) OR (${table.status} = 'quarantined' AND ${table.sequencedLeafIndex} IS NULL AND ${table.quarantineReason} IS NOT NULL AND char_length(${table.quarantineReason}) >= 1 AND ${table.processedAt} IS NOT NULL)`,
+    }),
   ],
 );
 
@@ -224,49 +219,29 @@ export const transparencyLogEntries = pgTable(
     index("transparency_log_entries_user_idx")
       .on(table.logId, table.userId, table.leafIndex)
       .where(sql`${table.userId} IS NOT NULL`),
-    check(
-      "transparency_log_entries_leaf_index_range",
-      sql`${table.leafIndex} >= 0 AND ${table.leafIndex} <= 9007199254740991`,
-    ),
-    check(
-      "transparency_log_entries_kind_check",
-      transparencyLeafKindCheckSql(table.leafKind),
-    ),
-    check(
-      "transparency_log_entries_object_key_non_empty",
-      sql`char_length(${table.objectKey}) >= 1`,
-    ),
-    check(
-      "transparency_log_entries_leaf_hash_hex",
-      sql`${table.leafHash} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_log_entries_prev_hash_hex",
-      sql`${table.prevHash} IS NULL OR ${table.prevHash} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_log_entries_lineage_hash_hex",
-      sql`${table.lineageHash} ~ '^[0-9a-f]{64}$'`,
-    ),
-    check(
-      "transparency_log_entries_json_non_empty",
-      sql`char_length(${table.canonicalLeafJson}) >= 2`,
-    ),
-    check(
-      "transparency_log_entries_terminal_check",
-      sql`${table.isTerminal} = (${table.leafKind} IN ('root_identity_pop', 'purge_proof'))`,
-    ),
-    check(
-      "transparency_log_entries_prev_hash_kind_check",
-      sql`(${table.leafKind} <> 'root_identity_pop' OR ${table.prevHash} IS NULL) AND (${table.leafKind} <> 'purge_proof' OR ${table.prevHash} IS NOT NULL)`,
-    ),
-    check(
-      "transparency_log_entries_scope_check",
-      transparencyLeafScopeCheckSql(
+    ...checks({
+      transparency_log_entries_leaf_index_range: isSafeIndex(table.leafIndex),
+      transparency_log_entries_kind_check: transparencyLeafKindCheckSql(
+        table.leafKind,
+      ),
+      transparency_log_entries_object_key_non_empty: hasMinLength(
+        table.objectKey,
+        1,
+      ),
+      transparency_log_entries_leaf_hash_hex: isSha256Hex(table.leafHash),
+      transparency_log_entries_prev_hash_hex: sql`${table.prevHash} IS NULL OR ${table.prevHash} ~ '^[0-9a-f]{64}$'`,
+      transparency_log_entries_lineage_hash_hex: isSha256Hex(table.lineageHash),
+      transparency_log_entries_json_non_empty: hasMinLength(
+        table.canonicalLeafJson,
+        2,
+      ),
+      transparency_log_entries_terminal_check: sql`${table.isTerminal} = (${table.leafKind} IN ('root_identity_pop', 'purge_proof'))`,
+      transparency_log_entries_prev_hash_kind_check: sql`(${table.leafKind} <> 'root_identity_pop' OR ${table.prevHash} IS NULL) AND (${table.leafKind} <> 'purge_proof' OR ${table.prevHash} IS NOT NULL)`,
+      transparency_log_entries_scope_check: transparencyLeafScopeCheckSql(
         table.leafKind,
         table.userId,
         table.organizationId,
       ),
-    ),
+    }),
   ],
 );
