@@ -209,11 +209,18 @@ function assertTargetParentEdgeCurrent(input: {
   }
 }
 
-function assertContainerKekParentEdgesCurrent(input: {
-  readonly keyEpochById: ContainerKeyEpochById;
-  readonly mode: ContainerKekTargetCheckMode;
-  readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
-}): void {
+function forEachContainerTargetEpoch(
+  input: {
+    readonly keyEpochById: ContainerKeyEpochById;
+    readonly mode: ContainerKekTargetCheckMode;
+    readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
+  },
+  visit: (entry: {
+    readonly isSibling: boolean;
+    readonly keyEpoch: StoredContainerKeyEpoch;
+    readonly target: ContainerManifestTarget;
+  }) => void,
+): void {
   for (const target of input.targetByContainerId.values()) {
     const isSibling = isSiblingContainerTarget(input.mode, target.containerId);
     const keyEpoch = getContainerKeyEpoch(
@@ -221,13 +228,23 @@ function assertContainerKekParentEdgesCurrent(input: {
       input.keyEpochById,
       isSibling,
     );
+    visit({ isSibling, keyEpoch, target });
+  }
+}
+
+function assertContainerKekParentEdgesCurrent(input: {
+  readonly keyEpochById: ContainerKeyEpochById;
+  readonly mode: ContainerKekTargetCheckMode;
+  readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
+}): void {
+  forEachContainerTargetEpoch(input, ({ keyEpoch, target }) => {
     assertTargetParentEdgeCurrent({
       keyEpoch,
       mode: input.mode,
       target,
       targetByContainerId: input.targetByContainerId,
     });
-  }
+  });
 }
 
 function assertContainerKekManifestBindingsCurrent(input: {
@@ -239,13 +256,7 @@ function assertContainerKekManifestBindingsCurrent(input: {
   readonly mode: ContainerKekTargetCheckMode;
   readonly targetByContainerId: ReadonlyMap<string, ContainerManifestTarget>;
 }): void {
-  for (const target of input.targetByContainerId.values()) {
-    const isSibling = isSiblingContainerTarget(input.mode, target.containerId);
-    const keyEpoch = getContainerKeyEpoch(
-      target,
-      input.keyEpochById,
-      isSibling,
-    );
+  forEachContainerTargetEpoch(input, ({ isSibling, keyEpoch, target }) => {
     const history = input.historyByContainerId.get(target.containerId);
 
     if (
@@ -258,7 +269,7 @@ function assertContainerKekManifestBindingsCurrent(input: {
         ? siblingContainerKekError("Container KEK epoch is inconsistent")
         : staleContainerKekEpochError(target.containerId);
     }
-  }
+  });
 }
 
 export async function resolveCurrentContainerKekTargets(

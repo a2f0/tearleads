@@ -7,13 +7,13 @@ import {
 } from "@tearleads/crypto";
 import { and, asc, inArray, isNull } from "drizzle-orm";
 import { compareStrings, uniqueSortedStrings } from "../../../../utils/array";
-import {
-  type resolveCurrentContainerKekTargets,
-  resolveCurrentContainerKekTargetsWithPathsMapped,
-} from "../containerKekTargets";
+import { resolveCurrentContainerKekTargetsWithPathsMapped } from "../containerKekTargets";
 import { getCurrentAccessManifestHeads } from "../manifests/accessManifestHeadReads";
 import { listAccessManifestDocumentLinkProjections } from "../manifests/accessManifestProjectionReads";
 import {
+  type AccessManifestHeadMap,
+  type ContainerKekTargetMap,
+  type DocumentLinkRows,
   loadIdChunks,
   prefetchResolvedContainerTargets,
   type ResolveBlobKekTargetsOptions,
@@ -80,15 +80,6 @@ async function listActiveAttachmentBindings(
 type ActiveAttachmentBinding = Awaited<
   ReturnType<typeof listActiveAttachmentBindings>
 >[number];
-type AccessManifestHeadMap = Awaited<
-  ReturnType<typeof getCurrentAccessManifestHeads>
->;
-type ContainerKekTargetMap = Awaited<
-  ReturnType<typeof resolveCurrentContainerKekTargets>
->;
-type DocumentLinkRows = Awaited<
-  ReturnType<typeof listAccessManifestDocumentLinkProjections>
->;
 
 function groupDocumentLinksByManifestHash(
   linkRows: DocumentLinkRows,

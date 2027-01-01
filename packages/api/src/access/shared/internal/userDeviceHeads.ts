@@ -3,6 +3,7 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import { userDeviceStates } from "@tearleads/api-shared/schema";
+import type { SQL } from "drizzle-orm";
 import { and, inArray, sql } from "drizzle-orm";
 import {
   advisoryLockKey,
@@ -21,13 +22,49 @@ export interface CurrentUserDeviceHead {
   readonly userEncryptionPublicKey: string;
 }
 
-export interface StoredUserDeviceStateRef {
-  readonly userId: string;
-  readonly version: number;
-  readonly stateHash: string;
-  readonly keyEpoch: number;
-  readonly userEncryptionKeyFingerprint: string;
-  readonly userEncryptionPublicKey: string;
+export type StoredUserDeviceStateRef = CurrentUserDeviceHead;
+
+async function queryUserDeviceStateRefs(
+  executor: DatabaseSession,
+  whereClause: SQL | undefined,
+): Promise<CurrentUserDeviceHead[]> {
+  const { userId, version, stateHash, keyEpoch, userEncryptionKeyFingerprint } =
+    userDeviceStates;
+  const rows = await executor
+    .select({
+      userId,
+      version,
+      stateHash,
+      keyEpoch,
+      userEncryptionKeyFingerprint,
+      userEncryptionPublicKey: sql<string | null>`coalesce(
+        user_device_states.user_encryption_public_key,
+        (
+          select epoch_row.user_encryption_public_key
+          from user_device_states as epoch_row
+          where epoch_row.user_id = user_device_states.user_id
+            and epoch_row.key_epoch = user_device_states.key_epoch
+            and epoch_row.user_encryption_public_key is not null
+          limit 1
+        )
+      )`,
+    })
+    .from(userDeviceStates)
+    .where(whereClause);
+
+  const refs: CurrentUserDeviceHead[] = [];
+  for (const row of rows) {
+    if (!row.userEncryptionPublicKey) continue;
+    refs.push({
+      userId: row.userId,
+      version: Number(row.version),
+      stateHash: row.stateHash,
+      keyEpoch: Number(row.keyEpoch),
+      userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
+      userEncryptionPublicKey: row.userEncryptionPublicKey,
+    });
+  }
+  return refs;
 }
 
 const transactionUserDeviceHeads = new WeakMap<
@@ -144,50 +181,21 @@ export async function loadCurrentUserDeviceHeads(
   }
   if (missingUserIds.length === 0) return result;
 
-  const rows = await executor
-    .select({
-      userId: userDeviceStates.userId,
-      version: userDeviceStates.version,
-      stateHash: userDeviceStates.stateHash,
-      keyEpoch: userDeviceStates.keyEpoch,
-      userEncryptionKeyFingerprint:
-        userDeviceStates.userEncryptionKeyFingerprint,
-      userEncryptionPublicKey: sql<string | null>`coalesce(
-        user_device_states.user_encryption_public_key,
-        (
-          select epoch_row.user_encryption_public_key
-          from user_device_states as epoch_row
-          where epoch_row.user_id = user_device_states.user_id
-            and epoch_row.key_epoch = user_device_states.key_epoch
-            and epoch_row.user_encryption_public_key is not null
-          limit 1
-        )
-      )`,
-    })
-    .from(userDeviceStates)
-    .where(
-      and(
-        inArray(userDeviceStates.userId, missingUserIds),
-        sql`${userDeviceStates.version} = (
+  const heads = await queryUserDeviceStateRefs(
+    executor,
+    and(
+      inArray(userDeviceStates.userId, missingUserIds),
+      sql`${userDeviceStates.version} = (
           select max(head_row.version)
           from user_device_states as head_row
           where head_row.user_id = ${userDeviceStates.userId}
         )`,
-      ),
-    );
+    ),
+  );
 
-  for (const row of rows) {
-    if (!row.userEncryptionPublicKey) continue;
-    const head: CurrentUserDeviceHead = {
-      userId: row.userId,
-      version: Number(row.version),
-      stateHash: row.stateHash,
-      keyEpoch: Number(row.keyEpoch),
-      userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
-      userEncryptionPublicKey: row.userEncryptionPublicKey,
-    };
-    result.set(row.userId, head);
-    const pair = await advisoryLockPair(userDeviceChainLockName(row.userId));
+  for (const head of heads) {
+    result.set(head.userId, head);
+    const pair = await advisoryLockPair(userDeviceChainLockName(head.userId));
     if (transactionHoldsLock(executor, advisoryLockKey(pair), "shared")) {
       cacheCurrentUserDeviceHead(executor, head);
     }
@@ -222,43 +230,15 @@ export async function loadUserDeviceStatesByHash(
   if (citations.length === 0) return result;
   const userIds = [...new Set(citations.map((item) => item.userId))];
   const stateHashes = [...new Set(citations.map((item) => item.stateHash))];
-  const rows = await executor
-    .select({
-      userId: userDeviceStates.userId,
-      version: userDeviceStates.version,
-      stateHash: userDeviceStates.stateHash,
-      keyEpoch: userDeviceStates.keyEpoch,
-      userEncryptionKeyFingerprint:
-        userDeviceStates.userEncryptionKeyFingerprint,
-      userEncryptionPublicKey: sql<string | null>`coalesce(
-        user_device_states.user_encryption_public_key,
-        (
-          select epoch_row.user_encryption_public_key
-          from user_device_states as epoch_row
-          where epoch_row.user_id = user_device_states.user_id
-            and epoch_row.key_epoch = user_device_states.key_epoch
-            and epoch_row.user_encryption_public_key is not null
-          limit 1
-        )
-      )`,
-    })
-    .from(userDeviceStates)
-    .where(
-      and(
-        inArray(userDeviceStates.userId, userIds),
-        inArray(userDeviceStates.stateHash, stateHashes),
-      ),
-    );
-  for (const row of rows) {
-    if (!row.userEncryptionPublicKey) continue;
-    result.set(userDeviceStateRefKey(row.userId, row.stateHash), {
-      userId: row.userId,
-      version: Number(row.version),
-      stateHash: row.stateHash,
-      keyEpoch: Number(row.keyEpoch),
-      userEncryptionKeyFingerprint: row.userEncryptionKeyFingerprint,
-      userEncryptionPublicKey: row.userEncryptionPublicKey,
-    });
+  const refs = await queryUserDeviceStateRefs(
+    executor,
+    and(
+      inArray(userDeviceStates.userId, userIds),
+      inArray(userDeviceStates.stateHash, stateHashes),
+    ),
+  );
+  for (const ref of refs) {
+    result.set(userDeviceStateRefKey(ref.userId, ref.stateHash), ref);
   }
   return result;
 }

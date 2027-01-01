@@ -1,4 +1,4 @@
-export { assertStoredWriteHeaderVerbatim } from "../shared/internal/contentKeyStore";
+export { assertStoredWriteHeaderVerbatim } from "../shared/internal/contentWriteHeaderStore";
 export { forgetLatestDocumentContentKeyEpochs } from "../shared/internal/documentContentKeyBundleReads";
 export {
   requireAndRefreshCurrentDocumentContentKeyBundle,

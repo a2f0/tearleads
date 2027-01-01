@@ -59,14 +59,17 @@ export class DocumentContentKeyBundleError extends Error {
   }
 }
 
-function toTargetFields(
-  envelope: DocumentContentKeyTargetEnvelope,
-): DocumentContentKeyTarget {
+function toTargetFields({
+  containerId,
+  containerManifestHash,
+  containerKeyEpochId,
+  containerKeyEpoch,
+}: DocumentContentKeyTargetEnvelope): DocumentContentKeyTarget {
   return {
-    containerId: envelope.containerId,
-    containerManifestHash: envelope.containerManifestHash,
-    containerKeyEpochId: envelope.containerKeyEpochId,
-    containerKeyEpoch: envelope.containerKeyEpoch,
+    containerId,
+    containerManifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch,
   };
 }
 
@@ -78,17 +81,9 @@ const contentKeyTargetPolicy = createContentKeyTargetPolicy<
   computeTargetHash: computeDocumentContentKeyTargetHash,
   createError: (message, status) =>
     new DocumentContentKeyBundleError(message, status),
+  duplicateTargetsMessage:
+    "Document content-key targets contain duplicate containers",
   envelopeKind: "Document",
-  messages: {
-    duplicateTargets:
-      "Document content-key targets contain duplicate containers",
-    hashMismatch: "Document content-key target hash mismatch",
-    invalidEpoch: "Document content key epoch must be a positive integer",
-    missingWrappedMaterial:
-      "Document content-key target is missing wrapped key material",
-    targetsMismatch:
-      "Document content-key targets do not match current KEK targets",
-  },
   targetIdentityEqual: (left, right) => left.containerId === right.containerId,
   targetKey: (target) => target.containerId,
   toTargetFields,

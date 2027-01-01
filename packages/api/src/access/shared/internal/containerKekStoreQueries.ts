@@ -9,55 +9,74 @@ import {
   CONTAINER_KEK_WRAPS_PER_EPOCH_LIMIT,
 } from "@tearleads/validators/util";
 import type { SQL } from "drizzle-orm";
-import { and, asc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type {
   StoredContainerKeyEpoch,
   StoredContainerKeyWrap,
 } from "./containerKekStoreRecords";
 import {
+  firstStoredContainerKeyEpoch,
   toStoredContainerKeyEpoch,
   toStoredContainerKeyWrap,
 } from "./containerKekStoreRecords";
+import { epochPageFilter, sliceEpochPage } from "./contentKeyStore";
 
 /**
  * Every epoch column except the sealed keyring. The keyring is O(its epoch)
  * bytes, so hot paths — projections, target checks, current-epoch lookups —
  * omit it. Only explicit keyring delivery readers select the blob.
  */
-export const EPOCH_COLUMNS_WITHOUT_KEYRING = {
-  accessManifestHash: containerKeyEpochs.accessManifestHash,
-  containerId: containerKeyEpochs.containerId,
-  createdAt: containerKeyEpochs.createdAt,
-  createdByEventHash: containerKeyEpochs.createdByEventHash,
-  createdByManifestHash: containerKeyEpochs.createdByManifestHash,
-  id: containerKeyEpochs.id,
-  keyEpoch: containerKeyEpochs.keyEpoch,
-  keyringIv: sql<null>`null`,
-  parentContainerKeyEpochId: containerKeyEpochs.parentContainerKeyEpochId,
-  predecessorBridgeIv: containerKeyEpochs.predecessorBridgeIv,
-  predecessorBridgeSuite: containerKeyEpochs.predecessorBridgeSuite,
-  predecessorBridgeVersion: containerKeyEpochs.predecessorBridgeVersion,
-  predecessorContainerKeyEpochId:
-    containerKeyEpochs.predecessorContainerKeyEpochId,
-  sealedKeyring: sql<null>`null`,
-  wrappedPredecessorKey: containerKeyEpochs.wrappedPredecessorKey,
-} as const;
+export const EPOCH_COLUMNS_WITHOUT_KEYRING = (() => {
+  const {
+    accessManifestHash,
+    containerId,
+    createdAt,
+    createdByEventHash,
+    createdByManifestHash,
+    id,
+    keyEpoch,
+    parentContainerKeyEpochId,
+    predecessorBridgeIv,
+    predecessorBridgeSuite,
+    predecessorBridgeVersion,
+    predecessorContainerKeyEpochId,
+    wrappedPredecessorKey,
+  } = containerKeyEpochs;
+  return {
+    accessManifestHash,
+    containerId,
+    createdAt,
+    createdByEventHash,
+    createdByManifestHash,
+    id,
+    keyEpoch,
+    keyringIv: sql<null>`null`,
+    parentContainerKeyEpochId,
+    predecessorBridgeIv,
+    predecessorBridgeSuite,
+    predecessorBridgeVersion,
+    predecessorContainerKeyEpochId,
+    sealedKeyring: sql<null>`null`,
+    wrappedPredecessorKey,
+  } as const;
+})();
 
 /**
  * Reads one epoch row with its sealed keyring — with
  * `getContainerKeyEpochKeyring`, the only place the blob is selected.
  */
-export async function getContainerKeyEpochWithKeyring(
+export function getContainerKeyEpochWithKeyring(
   containerKeyEpochId: string,
   executor: DatabaseSession,
 ): Promise<StoredContainerKeyEpoch | null> {
-  const [row] = await executor
-    .select()
-    .from(containerKeyEpochs)
-    .where(eq(containerKeyEpochs.id, containerKeyEpochId))
-    .limit(1);
-  return row ? toStoredContainerKeyEpoch(row) : null;
+  return firstStoredContainerKeyEpoch(
+    executor
+      .select()
+      .from(containerKeyEpochs)
+      .where(eq(containerKeyEpochs.id, containerKeyEpochId))
+      .limit(1),
+  );
 }
 
 /** Projection-only set read: these paths actually deliver each sealed keyring. */
@@ -111,18 +130,17 @@ export async function listContainerKeyEpochPage(
     .select(EPOCH_COLUMNS_WITHOUT_KEYRING)
     .from(containerKeyEpochs)
     .where(
-      and(
-        eq(containerKeyEpochs.containerId, input.containerId),
-        gt(containerKeyEpochs.keyEpoch, input.afterKeyEpoch),
+      epochPageFilter(
+        containerKeyEpochs.containerId,
+        input.containerId,
+        containerKeyEpochs.keyEpoch,
+        input.afterKeyEpoch,
       ),
     )
     .orderBy(asc(containerKeyEpochs.keyEpoch))
     .limit(input.limit + 1);
 
-  return {
-    epochs: rows.slice(0, input.limit).map(toStoredContainerKeyEpoch),
-    hasMore: rows.length > input.limit,
-  };
+  return sliceEpochPage(rows, input.limit, toStoredContainerKeyEpoch);
 }
 
 /**

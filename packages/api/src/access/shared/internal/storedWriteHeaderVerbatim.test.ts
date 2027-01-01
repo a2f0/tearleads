@@ -25,7 +25,7 @@ import { storeBlobContentWriteHeader } from "./blobs/blobContentWriteHeaderStore
 import {
   createContentWriteHeaderStore,
   writeHeaderColumns,
-} from "./contentKeyStore";
+} from "./contentWriteHeaderStore";
 import { storeDocumentContentWriteHeader } from "./documentContentWriteHeaderStore";
 
 // Other devices verify the stored header's signature; the writer keeps its

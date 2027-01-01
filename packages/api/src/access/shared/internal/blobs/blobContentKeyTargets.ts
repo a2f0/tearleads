@@ -43,16 +43,21 @@ export function targetKey(target: BlobContentKeyTarget) {
   return `${target.bindingId}:${target.documentId}:${target.containerId}`;
 }
 
-function toTargetFields(
-  envelope: BlobContentKeyTargetEnvelope,
-): BlobContentKeyTarget {
+function toTargetFields({
+  bindingId,
+  documentId,
+  containerId,
+  containerManifestHash,
+  containerKeyEpochId,
+  containerKeyEpoch,
+}: BlobContentKeyTargetEnvelope): BlobContentKeyTarget {
   return {
-    bindingId: envelope.bindingId,
-    documentId: envelope.documentId,
-    containerId: envelope.containerId,
-    containerManifestHash: envelope.containerManifestHash,
-    containerKeyEpochId: envelope.containerKeyEpochId,
-    containerKeyEpoch: envelope.containerKeyEpoch,
+    bindingId,
+    documentId,
+    containerId,
+    containerManifestHash,
+    containerKeyEpochId,
+    containerKeyEpoch,
   };
 }
 
@@ -70,16 +75,8 @@ const contentKeyTargetPolicy = createContentKeyTargetPolicy<
       409,
       "targets_mismatch",
     ),
+  duplicateTargetsMessage: "Blob content-key targets contain duplicates",
   envelopeKind: "Blob",
-  messages: {
-    duplicateTargets: "Blob content-key targets contain duplicates",
-    hashMismatch: "Blob content-key target hash mismatch",
-    invalidEpoch: "Blob content key epoch must be a positive integer",
-    missingWrappedMaterial:
-      "Blob content-key target is missing wrapped key material",
-    targetsMismatch:
-      "Blob content-key targets do not match current KEK targets",
-  },
   targetIdentityEqual: (left, right) =>
     left.bindingId === right.bindingId &&
     left.documentId === right.documentId &&
