@@ -121,13 +121,12 @@ class RootRouteBuilder {
     action: RootAuditEventInput["action"],
     audit: () => RootAuditDetails | Promise<RootAuditDetails>,
     handle: () => Promise<TResponse>,
-    errorClass: StatusErrorClass | undefined = this.defaultErrorClass,
   ): Promise<Response> {
     return respondToRootRequest(
       c,
       this.deps.runtime,
       action,
-      errorClass,
+      this.defaultErrorClass,
       audit,
       handle,
     );
@@ -136,28 +135,13 @@ class RootRouteBuilder {
   on<TResponse extends object>(
     operation: RootRouteOperation,
     handle: () => Promise<TResponse>,
-    options?: {
-      readonly audit?: () => RootAuditDetails | Promise<RootAuditDetails>;
-      readonly errorClass?: StatusErrorClass | undefined;
-    },
   ): void {
-    const errorClass =
-      options && "errorClass" in options
-        ? options.errorClass
-        : this.defaultErrorClass;
     this.route.on(
       operation.method,
       operationRoutePath(operation),
       this.deps.requireAuth,
       this.deps.requireRoot,
-      (c) =>
-        this.reply(
-          c,
-          operation.id,
-          () => options?.audit?.() ?? {},
-          handle,
-          errorClass,
-        ),
+      (c) => this.reply(c, operation.id, () => ({}), handle),
     );
   }
 

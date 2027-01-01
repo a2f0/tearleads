@@ -24,7 +24,6 @@ export function createRootJobsRoute(deps: RootRouterDeps) {
   root.on(
     listRootJobsOperation,
     (): Promise<RootJobsResponse> => listRootJobs(runtime),
-    { errorClass: undefined },
   );
   root.onParamQuery(
     listRootJobRunsOperation,
