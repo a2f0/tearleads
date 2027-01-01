@@ -102,24 +102,6 @@ export function formatTearleadsCommand(
     .join(" ");
 }
 
-export function formatExportCommand(
-  subcommand: string,
-  target: string,
-  env: string,
-  auth = "--key-stdin",
-  ...options: readonly string[]
-): string {
-  return formatTearleadsCommand(
-    subcommand,
-    "--env",
-    env,
-    auth,
-    target,
-    ...options,
-    "--trace",
-  );
-}
-
 export function createTargetCommandFormatter(
   subcommand: string,
   defaultAuth?: string,
@@ -177,7 +159,16 @@ export function defineExportLauncherHappyPathTests(
     env: string,
     auth = "--key-stdin",
     ...options: readonly string[]
-  ) => formatExportCommand(spec.subcommand, target, env, auth, ...options);
+  ) =>
+    formatTearleadsCommand(
+      spec.subcommand,
+      "--env",
+      env,
+      auth,
+      target,
+      ...options,
+      "--trace",
+    );
 
   test(spec.relativeTestTitle, () => {
     expectLauncherCommand(

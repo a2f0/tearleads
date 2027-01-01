@@ -167,9 +167,18 @@ seed_run_tearleads_target() {
   cd "$_seed_script_dir/../.." || exit 1
   if [ -n "$SEED_IDENTITY_ARG" ]; then
     bun run tearleads "$_seed_command_name" "$_seed_target_path" --env "$SEED_TARGET" "$SEED_IDENTITY_ARG" --trace "$@"
-  elif [ "$_seed_auth_mode" = "key-stdin" ]; then
-    bun run tearleads "$_seed_command_name" "$_seed_target_path" --env "$SEED_TARGET" --key-stdin --trace "$@"
-  else
-    bun run tearleads "$_seed_command_name" "$_seed_target_path" --env "$SEED_TARGET" --trace "$@"
+    return
   fi
+  case "$_seed_auth_mode" in
+    key-stdin)
+      bun run tearleads "$_seed_command_name" "$_seed_target_path" --env "$SEED_TARGET" --key-stdin --trace "$@"
+      ;;
+    optional)
+      bun run tearleads "$_seed_command_name" "$_seed_target_path" --env "$SEED_TARGET" --trace "$@"
+      ;;
+    *)
+      echo "Invalid auth mode '$_seed_auth_mode' for $_seed_command_name." >&2
+      exit 1
+      ;;
+  esac
 }
