@@ -10,7 +10,9 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
+import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../src/adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../src/utils/sha256";
+import { uploadBlobObject } from "./blobs/blobObjectStore";
 import { registerUser } from "./registerUser";
 
 export async function registerOrganization(): Promise<string> {
@@ -78,7 +80,7 @@ export async function readOrganizationBillingStatus(organizationId: string) {
   return billing?.status;
 }
 
-export async function insertStagedOrganizationBlob(
+async function insertStagedOrganizationBlob(
   organizationId: string,
   options?: {
     readonly bytes?: string;
@@ -127,4 +129,16 @@ export async function insertDereferencedBlob(
 export async function deleteTestBlob(blobId: string): Promise<void> {
   await db.delete(blobs).where(eq(blobs.id, blobId));
   await db.delete(blobAuditObjects).where(eq(blobAuditObjects.blobId, blobId));
+}
+
+export async function seedOrganizationDueForBlobPurge(now: Date) {
+  const organizationId = await registerOrganization();
+  await markOrganizationDueForPurge(organizationId, now);
+  const { bytes, storageKey } = await insertStagedOrganizationBlob(
+    organizationId,
+    { bytes: "remote organization bytes" },
+  );
+  const objectStore = createMemoryBlobObjectStore();
+  await uploadBlobObject(objectStore, storageKey, bytes);
+  return { objectStore, organizationId, storageKey };
 }

@@ -5,6 +5,8 @@ import { updateOrganizationBillingRow } from "../../../test/helpers/billing/bill
 import {
   beginTeam10Upgrade,
   bindExtendedPeriod,
+  expectPlanChangesUnavailable,
+  expectTeam10BlockedByBillingPeriod,
   finishTeam10Upgrade,
   PERIOD_END,
   PERIOD_START,
@@ -43,16 +45,12 @@ test("every plan change waits while Stripe has renewed into a period not yet bou
 
   // An upgrade would be charged from, and a downgrade scheduled against,
   // the previous period's plan.
-  for (const priceId of ["price_team_10", "price_sync"]) {
-    await expect(change(priceId, fake)).rejects.toMatchObject({
-      code: "billing_plan_change_unavailable",
-      status: 409,
-    });
-  }
-  expect(fake.writes).toEqual([]);
-  expect(await readState(organizationId)).toMatchObject({
-    billing: { seatCount: 5 },
-    seats: { desiredRenewalQuantity: 5, leaseId: null },
+  await expectPlanChangesUnavailable({
+    change,
+    expectedSeatCount: 5,
+    fake,
+    organizationId,
+    priceIds: ["price_team_10", "price_sync"],
   });
 });
 
@@ -88,17 +86,8 @@ test("every plan change waits while billing still tracks the previous period", a
       PERIOD_START.getTime() - 30 * 24 * 60 * 60 * 1_000,
     ),
   });
-  await updateStripeSeatsRow(organizationId, {
-    appliedPaidCapacity: 1,
-    desiredRenewalQuantity: 1,
-  });
-  const fake = stripe();
-
   // Team 10 would be charged from the Team 5 capacity of the old period.
-  await expect(change("price_team_10", fake)).rejects.toMatchObject({
-    code: "billing_plan_change_unavailable",
-  });
-  expect(fake.writes).toEqual([]);
+  await expectTeam10BlockedByBillingPeriod({ change, organizationId, stripe });
 });
 
 test("every plan change waits while a paid upgrade is not yet recorded", async () => {
@@ -112,16 +101,12 @@ test("every plan change waits while a paid upgrade is not yet recorded", async (
 
   // Team 5 is still an upgrade from the recorded Solo, but would be charged
   // as a downgrade from the Team 10 already paid for.
-  for (const priceId of ["price_team_5", "price_sync"]) {
-    await expect(change(priceId, fake)).rejects.toMatchObject({
-      code: "billing_plan_change_unavailable",
-      status: 409,
-    });
-  }
-  expect(fake.writes).toEqual([]);
-  expect(await readState(organizationId)).toMatchObject({
-    billing: { seatCount: 1 },
-    seats: { desiredRenewalQuantity: 1, leaseId: null },
+  await expectPlanChangesUnavailable({
+    change,
+    expectedSeatCount: 1,
+    fake,
+    organizationId,
+    priceIds: ["price_team_5", "price_sync"],
   });
 });
 

@@ -14,15 +14,20 @@ import {
   stripeSubscriptionBody,
 } from "../../../test/helpers/billing/stripeWebhook";
 
-test("an ambiguous cycle records its total and still reconciles paid seats", async () => {
-  const { invoiceId, organizationId, subscription, subscriptionId } =
-    await seedStripeInvoiceAuditOrg({ quantity: 3 });
+async function seedCycleInvoiceFixture() {
+  const seeded = await seedStripeInvoiceAuditOrg({ quantity: 3 });
   const event = paidInvoiceEvent({
     amountPaid: 1_201,
     billingReason: "subscription_cycle",
-    invoiceId,
-    subscription,
+    invoiceId: seeded.invoiceId,
+    subscription: seeded.subscription,
   });
+  return { ...seeded, event };
+}
+
+test("an ambiguous cycle records its total and still reconciles paid seats", async () => {
+  const { event, invoiceId, organizationId, subscription, subscriptionId } =
+    await seedCycleInvoiceFixture();
   const [seatLine] = event.data.object.lines.data;
   if (!seatLine) {
     throw new Error("expected invoice seat line");
@@ -65,14 +70,8 @@ test("an ambiguous cycle records its total and still reconciles paid seats", asy
 });
 
 test("an unresolvable cycle line list falls back to its exact total", async () => {
-  const { invoiceId, organizationId, subscription, subscriptionId } =
-    await seedStripeInvoiceAuditOrg({ quantity: 3 });
-  const event = paidInvoiceEvent({
-    amountPaid: 1_201,
-    billingReason: "subscription_cycle",
-    invoiceId,
-    subscription,
-  });
+  const { event, invoiceId, organizationId, subscription, subscriptionId } =
+    await seedCycleInvoiceFixture();
   event.data.object.lines.has_more = true;
   const repeatedPage = {
     data: [{ id: `il_${organizationId}_repeat` }],

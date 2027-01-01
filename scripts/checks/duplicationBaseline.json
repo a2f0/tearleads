@@ -18,7 +18,6 @@
     "packages/api/src/routes/containers/listing": 128,
     "packages/api/src/routes/containers/mutations": 200,
     "packages/api/src/services/auth": 102,
-    "packages/api/src/services/billing": 349,
     "packages/api/src/services/containers": 224,
     "packages/api/src/worker": 118,
     "packages/api/src/workflows/billing": 143,

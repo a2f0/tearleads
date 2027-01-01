@@ -44,14 +44,16 @@ async function retireHostedAttemptWithReturnUrlCheck(input: {
   readonly stripe: NonNullable<StripeCheckoutServiceDeps["stripe"]>;
 }) {
   let { attempt } = input;
-  const retirement = await retireOtherCheckouts({
-    attemptId: attempt.attemptId,
-    canonicalReturnUrl: input.canonicalReturnUrl,
-    customerId: input.customerId,
-    db: input.runtime.db,
-    organizationId: input.organizationId,
-    stripe: input.stripe,
-  });
+  const retire = (attemptId: string) =>
+    retireOtherCheckouts({
+      attemptId,
+      canonicalReturnUrl: input.canonicalReturnUrl,
+      customerId: input.customerId,
+      db: input.runtime.db,
+      organizationId: input.organizationId,
+      stripe: input.stripe,
+    });
+  const retirement = await retire(attempt.attemptId);
   if (retirement !== "return_url_mismatch") {
     return attempt;
   }
@@ -62,14 +64,7 @@ async function retireHostedAttemptWithReturnUrlCheck(input: {
     "hosted",
     { plan: input.plan, rotateAttemptId: attempt.attemptId },
   );
-  const secondRetirement = await retireOtherCheckouts({
-    attemptId: attempt.attemptId,
-    canonicalReturnUrl: input.canonicalReturnUrl,
-    customerId: input.customerId,
-    db: input.runtime.db,
-    organizationId: input.organizationId,
-    stripe: input.stripe,
-  });
+  const secondRetirement = await retire(attempt.attemptId);
   if (secondRetirement !== "retired") {
     throw new OrganizationManagerError(
       "A checkout is already in progress for this organization",

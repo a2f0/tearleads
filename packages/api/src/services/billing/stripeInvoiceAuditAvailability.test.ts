@@ -9,6 +9,25 @@ import {
 } from "../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import { paidInvoiceEvent } from "../../../test/helpers/billing/stripeWebhook";
 
+function subscriptionExpandUrl(subscriptionId: string): string {
+  return `GET https://api.stripe.com/v1/subscriptions/${subscriptionId}?expand[]=customer&expand[]=default_payment_method`;
+}
+
+async function expectSingleSubscriptionIgnoredOutcome(input: {
+  readonly event: Record<string, unknown>;
+  readonly reason: string;
+  readonly subscription: Record<string, unknown>;
+  readonly subscriptionId: string;
+}): Promise<void> {
+  const urls: string[] = [];
+  const outcome = await deliverStripeInvoiceWebhook(input.event, {
+    stripeResponses: [{ body: input.subscription }],
+    stripeUrls: urls,
+  });
+  expect(outcome).toEqual({ status: "ignored", reason: input.reason });
+  expect(urls).toEqual([subscriptionExpandUrl(input.subscriptionId)]);
+}
+
 async function recoverableUpdateFixture() {
   const seeded = await seedStripeInvoiceAuditOrg({ quantity: 2 });
   const completeEvent = paidInvoiceEvent({
@@ -35,21 +54,13 @@ test("an incomplete non-seat invoice is acknowledged without provider retries", 
     id: `evt_${organizationId}`,
     subscriptionId,
   });
-  const urls: string[] = [];
-
   await withMutedConsoleWarn(async (warningSpy) => {
-    const outcome = await deliverStripeInvoiceWebhook(event, {
-      stripeResponses: [{ body: subscription }],
-      stripeUrls: urls,
-    });
-
-    expect(outcome).toEqual({
-      status: "ignored",
+    await expectSingleSubscriptionIgnoredOutcome({
+      event,
       reason: "Paid invoice audit details unavailable",
+      subscription,
+      subscriptionId,
     });
-    expect(urls).toEqual([
-      `GET https://api.stripe.com/v1/subscriptions/${subscriptionId}?expand[]=customer&expand[]=default_payment_method`,
-    ]);
     expect(warningSpy).toHaveBeenCalledWith(
       "Paid invoice audit details are unavailable",
       {
@@ -72,20 +83,13 @@ test("a truncated non-seat invoice records its exact total without pagination", 
     subscription,
   });
   event.data.object.lines.has_more = true;
-  const urls: string[] = [];
 
-  const outcome = await deliverStripeInvoiceWebhook(event, {
-    stripeResponses: [{ body: subscription }],
-    stripeUrls: urls,
-  });
-
-  expect(outcome).toEqual({
-    status: "ignored",
+  await expectSingleSubscriptionIgnoredOutcome({
+    event,
     reason: "Paid invoice requires no seat-period reconciliation",
+    subscription,
+    subscriptionId,
   });
-  expect(urls).toEqual([
-    `GET https://api.stripe.com/v1/subscriptions/${subscriptionId}?expand[]=customer&expand[]=default_payment_method`,
-  ]);
   const [row] = await readInvoiceEventsByInvoice(invoiceId);
   expect(row).toMatchObject({
     seatCount: null,

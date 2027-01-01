@@ -16,19 +16,17 @@ import {
 } from "@tearleads/api-shared/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import invariant from "invariant";
-import { uploadBlobObject } from "../../../test/helpers/blobs/blobObjectStore";
 import {
   deleteTestBlob,
   insertDereferencedBlob,
-  insertStagedOrganizationBlob,
   listOrganizationContainerIds,
   loadOrganizationGroupIds,
   markOrganizationDueForPurge,
   readOrganizationBillingStatus,
   registerOrganization,
+  seedOrganizationDueForBlobPurge,
 } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
 import {
   finalizeOrganizationPurge,
@@ -332,15 +330,9 @@ test("organization purge fences a worker after an expired lease is reclaimed", a
 });
 
 test("organization stays deleting until object-store purge work succeeds", async () => {
-  const organizationId = await registerOrganization();
   const firstNow = new Date("2026-08-27T12:00:00.000Z");
-  await markOrganizationDueForPurge(organizationId, firstNow);
-  const { bytes, storageKey } = await insertStagedOrganizationBlob(
-    organizationId,
-    { bytes: "remote organization bytes" },
-  );
-  const objectStore = createMemoryBlobObjectStore();
-  await uploadBlobObject(objectStore, storageKey, bytes);
+  const { objectStore, organizationId } =
+    await seedOrganizationDueForBlobPurge(firstNow);
   let failDeletion = true;
   const runtime = createServiceTestRuntime(db, {
     blobObjectStore: {

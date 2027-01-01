@@ -12,23 +12,6 @@ import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/r
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { getStripeCheckoutOptions } from "./stripeCheckoutOptions";
 
-test("options stay empty until the WHOLE flow is configured", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const urls: string[] = [];
-  const result = await getStripeCheckoutOptions(
-    getDefaultApiServiceRuntime(),
-    organizationId,
-    admin.userId,
-    {
-      stripe: { env: STRIPE_ENV, fetchImpl: respondingFetch([], urls) },
-      revenueCat: { env: {} },
-    },
-  );
-  expect(result).toEqual({ options: [] });
-  expect(urls).toHaveLength(0);
-});
-
 /** Answers each configured Price lookup; `inactive` Prices are retired. */
 function catalogFetch(inactive: readonly string[], urls: string[]) {
   const amounts: Record<string, number> = {
@@ -47,21 +30,44 @@ function catalogFetch(inactive: readonly string[], urls: string[]) {
   }) as typeof fetch;
 }
 
-test("options offer every plan that covers the roster, smallest first", async () => {
+async function fetchOptionsForOrg(input: {
+  readonly addExtraMember?: boolean;
+  readonly fetchImpl: typeof fetch;
+  readonly revenueCatEnv: Record<string, string>;
+}) {
   const admin = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await addSyntheticMember(admin, organizationId);
-  const urls: string[] = [];
-
-  const result = await getStripeCheckoutOptions(
+  if (input.addExtraMember) {
+    await addSyntheticMember(admin, organizationId);
+  }
+  return getStripeCheckoutOptions(
     getDefaultApiServiceRuntime(),
     organizationId,
     admin.userId,
     {
-      stripe: { env: STRIPE_ENV, fetchImpl: catalogFetch([], urls) },
-      revenueCat: { env: REVENUECAT_ENV },
+      stripe: { env: STRIPE_ENV, fetchImpl: input.fetchImpl },
+      revenueCat: { env: input.revenueCatEnv },
     },
   );
+}
+
+test("options stay empty until the WHOLE flow is configured", async () => {
+  const urls: string[] = [];
+  const result = await fetchOptionsForOrg({
+    fetchImpl: respondingFetch([], urls),
+    revenueCatEnv: {},
+  });
+  expect(result).toEqual({ options: [] });
+  expect(urls).toHaveLength(0);
+});
+
+test("options offer every plan that covers the roster, smallest first", async () => {
+  const urls: string[] = [];
+  const result = await fetchOptionsForOrg({
+    addExtraMember: true,
+    fetchImpl: catalogFetch([], urls),
+    revenueCatEnv: REVENUECAT_ENV,
+  });
 
   // Two members outgrow Solo; Team 5 and Team 10 both cover them.
   expect(result.options).toEqual([
@@ -72,21 +78,10 @@ test("options offer every plan that covers the roster, smallest first", async ()
 });
 
 test("a plan whose Stripe Price is unusable is left out", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-
-  const result = await getStripeCheckoutOptions(
-    getDefaultApiServiceRuntime(),
-    organizationId,
-    admin.userId,
-    {
-      stripe: {
-        env: STRIPE_ENV,
-        fetchImpl: catalogFetch(["price_team_5"], []),
-      },
-      revenueCat: { env: REVENUECAT_ENV },
-    },
-  );
+  const result = await fetchOptionsForOrg({
+    fetchImpl: catalogFetch(["price_team_5"], []),
+    revenueCatEnv: REVENUECAT_ENV,
+  });
 
   expect(result.options.map((option) => option.tierId)).toEqual([
     "solo",

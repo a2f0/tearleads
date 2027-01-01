@@ -224,6 +224,25 @@ async function setQuantity(input: {
   }
 }
 
+function setNoProrationQuantity(input: {
+  readonly claim: StripeSeatSyncClaim;
+  readonly deps: StripeSeatSyncDeps;
+  readonly keyPrefix: "seat-baseline" | "seat-renewal";
+  readonly seatQuantity: number;
+  readonly subscriptionItemId: string;
+}): Promise<void> {
+  return setQuantity({
+    claim: input.claim,
+    idempotencyKey:
+      `${input.keyPrefix}:${input.claim.organizationId}:` +
+      `${input.claim.leaseId}:${input.seatQuantity}`,
+    prorationBehavior: "none",
+    seatQuantity: input.seatQuantity,
+    stripe: input.deps.stripe,
+    subscriptionItemId: input.subscriptionItemId,
+  });
+}
+
 /**
  * Runs the claim's in-flight capacity operation: restores the paid baseline
  * and prorates up to its target. Returns the capacity paid for and the
@@ -254,14 +273,11 @@ async function applyCapacityOperation(input: {
   );
   if (operationId && operationTarget && operationTarget > paidCapacity) {
     if (observedQuantity < paidCapacity) {
-      await setQuantity({
+      await setNoProrationQuantity({
         claim,
-        idempotencyKey:
-          `seat-baseline:${claim.organizationId}:` +
-          `${claim.leaseId}:${paidCapacity}`,
-        prorationBehavior: "none",
+        deps,
+        keyPrefix: "seat-baseline",
         seatQuantity: paidCapacity,
-        stripe: deps.stripe,
         subscriptionItemId: binding.subscriptionItemId,
       });
       observedQuantity = paidCapacity;
@@ -343,14 +359,11 @@ async function synchronizeClaim(
   // tier, omit a redundant no-proration confirm write; completion compares the
   // observed and expected quantities from this returned snapshot.
   if (observedQuantity !== desiredQuantity) {
-    await setQuantity({
+    await setNoProrationQuantity({
       claim,
-      idempotencyKey:
-        `seat-renewal:${claim.organizationId}:` +
-        `${claim.leaseId}:${desiredQuantity}`,
-      prorationBehavior: "none",
+      deps,
+      keyPrefix: "seat-renewal",
       seatQuantity: desiredQuantity,
-      stripe: deps.stripe,
       subscriptionItemId: binding.subscriptionItemId,
     });
     observedQuantity = desiredQuantity;

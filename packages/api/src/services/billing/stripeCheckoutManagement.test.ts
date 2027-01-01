@@ -39,25 +39,39 @@ function createCancelSearchFetch(input: {
   }) as typeof fetch;
 }
 
-test("cancel schedules the period end for the org's live subscription", async () => {
+async function cancelForRegisteredOrganization(input: {
+  readonly beforeCancel?: (organizationId: string) => Promise<void>;
+  readonly customer: string;
+  readonly status: string;
+  readonly subscriptionId: string;
+}) {
   const admin = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
+  await input.beforeCancel?.(organizationId);
   const paths: string[] = [];
-  const cancelFetch = createCancelSearchFetch({
-    customer: "cus_org",
+  const fetchImpl = createCancelSearchFetch({
+    customer: input.customer,
     organizationId,
     paths,
-    status: "active",
-    subscriptionId: "sub_org",
+    status: input.status,
+    subscriptionId: input.subscriptionId,
     userId: admin.userId,
   });
-
   const result = await cancelStripeSubscription(
     getDefaultApiServiceRuntime(),
     organizationId,
     admin.userId,
-    { stripe: { env: STRIPE_ENV, fetchImpl: cancelFetch } },
+    { stripe: { env: STRIPE_ENV, fetchImpl } },
   );
+  return { paths, result };
+}
+
+test("cancel schedules the period end for the org's live subscription", async () => {
+  const { paths, result } = await cancelForRegisteredOrganization({
+    customer: "cus_org",
+    status: "active",
+    subscriptionId: "sub_org",
+  });
   expect(result).toEqual({ cancelAt: 1_893_456_000 });
   expect(paths.some((path) => path.endsWith("/subscriptions/sub_org"))).toBe(
     true,
@@ -65,52 +79,30 @@ test("cancel schedules the period end for the org's live subscription", async ()
 });
 
 test("cancel resolves the Stripe sub_ even when the billing row holds an si_ id", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
   // Reproduce the staging state: the RevenueCat webhook wrote the Stripe
   // subscription ITEM id (si_…) to the billing row, not the sub_… . The old
   // resolver read that column and 404'd; the search-based resolver recovers.
-  await db
-    .update(organizationBilling)
-    .set({ providerSubscriptionId: "si_item123", status: "active" })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  const fetchImpl = createCancelSearchFetch({
+  const { result } = await cancelForRegisteredOrganization({
+    beforeCancel: async (organizationId) => {
+      await db
+        .update(organizationBilling)
+        .set({ providerSubscriptionId: "si_item123", status: "active" })
+        .where(eq(organizationBilling.organizationId, organizationId));
+    },
     customer: "cus_real",
-    organizationId,
     status: "active",
     subscriptionId: "sub_real",
-    userId: admin.userId,
   });
-
-  const result = await cancelStripeSubscription(
-    getDefaultApiServiceRuntime(),
-    organizationId,
-    admin.userId,
-    { stripe: { env: STRIPE_ENV, fetchImpl } },
-  );
   expect(result).toEqual({ cancelAt: 1_893_456_000 });
 });
 
 test("cancel does nothing when the org has only an incomplete subscription", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
   // An incomplete subscription has nothing to cancel.
-  const paths: string[] = [];
-  const incompleteFetch = createCancelSearchFetch({
+  const { paths, result } = await cancelForRegisteredOrganization({
     customer: "cus_1",
-    organizationId,
-    paths,
     status: "incomplete",
     subscriptionId: "sub_incomplete",
-    userId: admin.userId,
   });
-
-  const result = await cancelStripeSubscription(
-    getDefaultApiServiceRuntime(),
-    organizationId,
-    admin.userId,
-    { stripe: { env: STRIPE_ENV, fetchImpl: incompleteFetch } },
-  );
   expect(result).toBeNull();
   expect(paths.every((path) => path.includes("/subscriptions/search"))).toBe(
     true,

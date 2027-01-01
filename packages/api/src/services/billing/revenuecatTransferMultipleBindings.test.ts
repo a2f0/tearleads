@@ -18,6 +18,27 @@ import { getDefaultApiServiceRuntime } from "../runtime";
 import { claimNativeOrganizationSubscription } from "./organizationBilling";
 import { processRevenueCatWebhook } from "./revenuecatWebhook";
 
+async function seedTwoActiveNativeBindings(input: {
+  readonly appleOrganizationId: string;
+  readonly appleSubscriptionId: string;
+  readonly playOrganizationId: string;
+  readonly playSubscriptionId: string;
+  readonly userId: string;
+}): Promise<void> {
+  await seedActiveNativeBillingRow({
+    organizationId: input.appleOrganizationId,
+    productId: "sync_solo_monthly",
+    seatCount: 1,
+    subscriptionId: input.appleSubscriptionId,
+    userId: input.userId,
+  });
+  await seedActiveNativeBillingRow({
+    organizationId: input.playOrganizationId,
+    subscriptionId: input.playSubscriptionId,
+    userId: input.userId,
+  });
+}
+
 test("a store-specific transfer selects its exact binding for a multi-store buyer", async () => {
   const { organizationId: personalOrgId, user } =
     await registerPersonalOrganization();
@@ -29,16 +50,11 @@ test("a store-specific transfer selects its exact binding for a multi-store buye
     "http://localhost",
   );
 
-  await seedActiveNativeBillingRow({
-    organizationId: personalOrgId,
-    productId: "sync_solo_monthly",
-    seatCount: 1,
-    subscriptionId: appleSubscriptionId,
-    userId: user.userId,
-  });
-  await seedActiveNativeBillingRow({
-    organizationId: restored.organizationId,
-    subscriptionId: playSubscriptionId,
+  await seedTwoActiveNativeBindings({
+    appleOrganizationId: personalOrgId,
+    appleSubscriptionId,
+    playOrganizationId: restored.organizationId,
+    playSubscriptionId,
     userId: user.userId,
   });
 
@@ -108,16 +124,11 @@ test("a pre-claim transfer retries across multiple retained bindings", async () 
   await updateOrganizationBillingRow(restoreOrganization.organizationId, {
     nativeRestoreUserId: user.userId,
   });
-  await seedActiveNativeBillingRow({
-    organizationId: personalOrgId,
-    productId: "sync_solo_monthly",
-    seatCount: 1,
-    subscriptionId: firstSubscriptionId,
-    userId: user.userId,
-  });
-  await seedActiveNativeBillingRow({
-    organizationId: secondOrganization.organizationId,
-    subscriptionId: secondSubscriptionId,
+  await seedTwoActiveNativeBindings({
+    appleOrganizationId: personalOrgId,
+    appleSubscriptionId: firstSubscriptionId,
+    playOrganizationId: secondOrganization.organizationId,
+    playSubscriptionId: secondSubscriptionId,
     userId: user.userId,
   });
   const event = createTransferEvent({

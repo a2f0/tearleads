@@ -1,27 +1,17 @@
 import { expect, spyOn, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { uploadBlobObject } from "../../../test/helpers/blobs/blobObjectStore";
 import {
-  insertStagedOrganizationBlob,
   listOrganizationContainerIds,
-  markOrganizationDueForPurge,
-  registerOrganization,
+  seedOrganizationDueForBlobPurge,
 } from "../../../test/helpers/organizationPurge";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { createSignedMemoryBlobObjectStore as createMemoryBlobObjectStore } from "../../adapters/signedMemoryBlobObjectStore";
 import * as background from "../../diagnostics/reportBackgroundFailure";
 import { runOrganizationPurgeMaintenance } from "./organizationPurge";
 
 test("a stalled broker cannot block an organization purge or its blob cleanup", async () => {
-  const organizationId = await registerOrganization();
   const now = new Date("2099-08-30T12:00:00.000Z");
-  await markOrganizationDueForPurge(organizationId, now);
-  const { bytes, storageKey } = await insertStagedOrganizationBlob(
-    organizationId,
-    { bytes: "remote organization bytes" },
-  );
-  const objectStore = createMemoryBlobObjectStore();
-  await uploadBlobObject(objectStore, storageKey, bytes);
+  const { objectStore, organizationId, storageKey } =
+    await seedOrganizationDueForBlobPurge(now);
   const deletedKeys: string[] = [];
   let publishes = 0;
   const runtime = {

@@ -209,6 +209,39 @@ async function claimTransferredSubscription(input: {
       };
 }
 
+async function resolveTransferDestinationOrOutcome(input: {
+  readonly appUserId: string;
+  readonly event: RevenueCatTransferWebhookEvent;
+  readonly runtime: ApiServiceRuntime;
+  readonly subscriptionId?: string;
+}): Promise<
+  | { readonly destination: TransferDestination; readonly ok: true }
+  | { readonly ok: false; readonly outcome: RevenueCatWebhookOutcome }
+> {
+  const destination = await resolveTransferDestination(input);
+  if (destination === "ambiguous") {
+    return {
+      ok: false,
+      outcome: await deferUnconfirmedTransfer({
+        event: input.event,
+        reason: "Transfer subscription destination is ambiguous",
+        runtime: input.runtime,
+      }),
+    };
+  }
+  if (!destination) {
+    return {
+      ok: false,
+      outcome: await ignoreRevenueCatTransfer({
+        event: input.event,
+        reason: "Transfer destination is not a Tearleads user",
+        runtime: input.runtime,
+      }),
+    };
+  }
+  return { destination, ok: true };
+}
+
 async function processVerifiedRevenueCatTransfer(input: {
   readonly appUserId: string;
   readonly deps: RevenueCatApiDeps;
@@ -225,23 +258,12 @@ async function processVerifiedRevenueCatTransfer(input: {
     });
   }
   if (resolved.kind === "customer_not_found") {
-    const destination = await resolveTransferDestination(input);
-    if (destination === "ambiguous") {
-      return deferUnconfirmedTransfer({
-        event: input.event,
-        reason: "Transfer subscription destination is ambiguous",
-        runtime: input.runtime,
-      });
-    }
-    if (!destination) {
-      return ignoreRevenueCatTransfer({
-        event: input.event,
-        reason: "Transfer destination is not a Tearleads user",
-        runtime: input.runtime,
-      });
+    const resolution = await resolveTransferDestinationOrOutcome(input);
+    if (!resolution.ok) {
+      return resolution.outcome;
     }
     return deferUnconfirmedTransfer({
-      destination,
+      destination: resolution.destination,
       event: input.event,
       reason: "Transferred subscription has not propagated to RevenueCat",
       runtime: input.runtime,
@@ -257,26 +279,15 @@ async function processVerifiedRevenueCatTransfer(input: {
         })
       : { reason, status: "retry" };
   }
-  const destination = await resolveTransferDestination({
+  const resolution = await resolveTransferDestinationOrOutcome({
     ...input,
     subscriptionId: resolved.subscription.subscriptionId,
   });
-  if (destination === "ambiguous") {
-    return deferUnconfirmedTransfer({
-      event: input.event,
-      reason: "Transfer subscription destination is ambiguous",
-      runtime: input.runtime,
-    });
-  }
-  if (!destination) {
-    return ignoreRevenueCatTransfer({
-      event: input.event,
-      reason: "Transfer destination is not a Tearleads user",
-      runtime: input.runtime,
-    });
+  if (!resolution.ok) {
+    return resolution.outcome;
   }
   return claimTransferredSubscription({
-    destination,
+    destination: resolution.destination,
     event: input.event,
     runtime: input.runtime,
     subscription: resolved.subscription,

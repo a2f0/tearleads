@@ -5,6 +5,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { addEffectiveOrganizationMember } from "../../../test/helpers/billing/revenuecatWebhook";
 import {
+  expectPlanChangesUnavailable,
   readPlanState as readState,
   recordedStripeWrites,
   subscribedOrganization,
@@ -241,13 +242,12 @@ test("a choice made against a plan that has since changed is refused", async () 
   });
   const fake = stripe();
 
-  await expect(change("price_team_5", fake, 10)).rejects.toMatchObject({
-    code: "billing_plan_change_unavailable",
-    status: 409,
-  });
-  expect(fake.writes).toEqual([]);
-  expect(await readState(organizationId)).toMatchObject({
-    billing: { seatCount: 1 },
-    seats: { desiredRenewalQuantity: 1, leaseId: null },
+  await expectPlanChangesUnavailable({
+    change,
+    currentSeatCount: 10,
+    expectedSeatCount: 1,
+    fake,
+    organizationId,
+    priceIds: ["price_team_5"],
   });
 });
