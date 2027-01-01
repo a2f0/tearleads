@@ -20,8 +20,7 @@ use zeroize::Zeroizing;
 use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
-use crate::test_support::argv;
-use crate::test_support::{empty_env, env_with_keys};
+use crate::test_support::{argv, empty_env, env_with_keys};
 
 pub(crate) fn lock_state(
     state: &Arc<Mutex<MockRegisterState>>,

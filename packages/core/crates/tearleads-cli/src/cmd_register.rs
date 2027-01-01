@@ -37,11 +37,11 @@ pub(crate) const TERMS_OF_SERVICE_URL: &str = "https://tearleads.com/terms-of-se
 pub(crate) const LEGAL_TERMS_REQUIRED_MESSAGE: &str = "Creating an account requires agreeing to the Privacy Policy and Terms of Service. Review them, then answer yes, or pass --accept-terms.";
 
 /// System-container slot namespace matching `ORGANIZATION_TRASH_SLOT_NAMESPACE`.
-pub(crate) const TRASH_SLOT_NAMESPACE: &str = "tearleads.organization-trash";
+const TRASH_SLOT_NAMESPACE: &str = "tearleads.organization-trash";
 /// System-container display name matching `EXPLORER_TRASH_CONTAINER_NAME`.
-pub(crate) const TRASH_CONTAINER_NAME: &str = "Trash";
+const TRASH_CONTAINER_NAME: &str = "Trash";
 /// System-container icon slug matching `EXPLORER_TRASH_CONTAINER_ICON`.
-pub(crate) const TRASH_CONTAINER_ICON: &str = "theme:trash";
+const TRASH_CONTAINER_ICON: &str = "theme:trash";
 
 /// `tearleads register [--label <label>] [--accept-terms]`.
 ///
@@ -142,8 +142,7 @@ pub(crate) fn run_register<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         &user_id,
         tracer,
         io,
-    )?;
-    Ok(())
+    )
 }
 
 fn check_keychain_ready<K: KeychainBackend, F: HttpPortFactory>(
