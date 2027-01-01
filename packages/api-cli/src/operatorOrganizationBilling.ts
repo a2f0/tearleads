@@ -19,10 +19,34 @@ const DESIGNATABLE_STATUSES = ["disabled", "local"] as const;
  */
 const CHECKOUT_SETTLEMENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-interface CheckoutAttempt {
-  readonly checkoutAttemptExpiresAt: Date | null;
-  readonly checkoutAttemptId: string | null;
-  readonly checkoutAttemptStartedAt: Date | null;
+/** A change to an organization's billing; `sourceId` names the designation. */
+interface BillingTransition {
+  readonly now: Date;
+  readonly organizationId: string;
+  readonly sourceId: string;
+}
+
+/** The organization's seats nobody released yet. */
+function openSeatsOf(organizationId: string) {
+  return and(
+    eq(organizationBillingSeatAssignments.organizationId, organizationId),
+    isNull(organizationBillingSeatAssignments.releasedAt),
+  );
+}
+
+type BillingRow = typeof organizationBilling.$inferSelect;
+
+/** The organization's billing row, locked until the transaction ends. */
+async function lockBilling(
+  executor: DatabaseSession,
+  organizationId: string,
+): Promise<BillingRow | undefined> {
+  const [billing] = await executor
+    .select()
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, organizationId))
+    .for("update");
+  return billing;
 }
 
 /**
@@ -30,20 +54,20 @@ interface CheckoutAttempt {
  * settling, as checkout treats it, and one that expired locally may still be
  * paid at Stripe until the settlement window closes.
  */
-function checkoutMaySettle(attempt: CheckoutAttempt, now: Date): boolean {
+function checkoutMaySettle(billing: BillingRow, now: Date): boolean {
   if (
-    attempt.checkoutAttemptExpiresAt !== null &&
-    attempt.checkoutAttemptExpiresAt > now
+    billing.checkoutAttemptExpiresAt !== null &&
+    billing.checkoutAttemptExpiresAt > now
   ) {
     return true;
   }
-  if (attempt.checkoutAttemptId === null) {
+  if (billing.checkoutAttemptId === null) {
     return false;
   }
   return (
-    attempt.checkoutAttemptExpiresAt === null ||
-    attempt.checkoutAttemptStartedAt === null ||
-    now.getTime() - attempt.checkoutAttemptStartedAt.getTime() <
+    billing.checkoutAttemptExpiresAt === null ||
+    billing.checkoutAttemptStartedAt === null ||
+    now.getTime() - billing.checkoutAttemptStartedAt.getTime() <
       CHECKOUT_SETTLEMENT_WINDOW_MS
   );
 }
@@ -56,14 +80,7 @@ function checkoutMaySettle(attempt: CheckoutAttempt, now: Date): boolean {
 async function assertNotProviderFunded(
   executor: DatabaseSession,
   organizationId: string,
-  billing: CheckoutAttempt & {
-    readonly entitlementId: string | null;
-    readonly provider: string | null;
-    readonly providerCustomerId: string | null;
-    readonly providerProductId: string | null;
-    readonly providerSubscriptionId: string | null;
-    readonly providerTransactionId: string | null;
-  },
+  billing: BillingRow,
   now: Date,
 ): Promise<void> {
   const [stripeSubscription] = await executor
@@ -113,24 +130,7 @@ export async function assertBillingDesignatable(
   organizationId: string,
   now: Date,
 ): Promise<void> {
-  const [billing] = await executor
-    .select({
-      checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
-      checkoutAttemptId: organizationBilling.checkoutAttemptId,
-      checkoutAttemptStartedAt: organizationBilling.checkoutAttemptStartedAt,
-      entitlementId: organizationBilling.entitlementId,
-      provider: organizationBilling.provider,
-      providerCustomerId: organizationBilling.providerCustomerId,
-      providerProductId: organizationBilling.providerProductId,
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      providerTransactionId: organizationBilling.providerTransactionId,
-      purgeAfter: organizationBilling.purgeAfter,
-      seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId))
-    .for("update");
+  const billing = await lockBilling(executor, organizationId);
   if (!billing) {
     throw new Error(`Organization ${organizationId} has no billing row`);
   }
@@ -152,12 +152,7 @@ export async function assertBillingDesignatable(
   const [openSeat] = await executor
     .select({ id: organizationBillingSeatAssignments.id })
     .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(organizationBillingSeatAssignments.organizationId, organizationId),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    )
+    .where(openSeatsOf(organizationId))
     .limit(1);
   if (
     billing.status === "trialing" ||
@@ -186,12 +181,7 @@ export async function assertBillingDesignatable(
  */
 export async function grantOperatorEntitlement(
   executor: DatabaseSession,
-  input: {
-    readonly memberIds: readonly string[];
-    readonly now: Date;
-    readonly organizationId: string;
-    readonly sourceId: string;
-  },
+  input: BillingTransition & { readonly memberIds: readonly string[] },
 ): Promise<void> {
   const { memberIds, now, organizationId, sourceId } = input;
   const period = {
@@ -275,11 +265,7 @@ export async function grantOperatorEntitlement(
 /** Releases every open seat of the organization, as `sourceId` does. */
 async function releaseOpenSeats(
   executor: DatabaseSession,
-  input: {
-    readonly now: Date;
-    readonly organizationId: string;
-    readonly sourceId: string;
-  },
+  input: BillingTransition,
 ) {
   const { now, organizationId, sourceId } = input;
   const openAssignments = await executor
@@ -292,12 +278,7 @@ async function releaseOpenSeats(
       userId: organizationBillingSeatAssignments.userId,
     })
     .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(organizationBillingSeatAssignments.organizationId, organizationId),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    );
+    .where(openSeatsOf(organizationId));
   if (openAssignments.length > 0) {
     await executor
       .update(organizationBillingSeatAssignments)
@@ -327,23 +308,10 @@ async function releaseOpenSeats(
  */
 export async function lapseReplacedOperatorOrganization(
   executor: DatabaseSession,
-  input: {
-    readonly now: Date;
-    readonly organizationId: string;
-    readonly sourceId: string;
-  },
+  input: BillingTransition,
 ): Promise<void> {
   const { now, organizationId, sourceId } = input;
-  const [prior] = await executor
-    .select({
-      currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
-      currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-      seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
-    })
-    .from(organizationBilling)
-    .where(eq(organizationBilling.organizationId, organizationId))
-    .for("update");
+  const prior = await lockBilling(executor, organizationId);
   if (prior?.status !== "active") {
     return;
   }
