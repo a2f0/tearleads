@@ -3,13 +3,15 @@
 //! `envFileText.ts` parity).
 
 /// One parsed `.env` variable assignment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct EnvVariable {
     /// POSIX environment variable name (`[A-Za-z_][A-Za-z0-9_]*`).
     pub(crate) key: String,
     /// Unquoted variable value.
     pub(crate) value: String,
 }
+
+tearleads_core::debug_fields! { EnvVariable { key, value: "[REDACTED]" } }
 
 /// Counts of non-empty `.env` lines dropped when converting to rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -162,4 +164,16 @@ pub(crate) fn format_env_file_line(key: &str, value: &str) -> EnvFileLine {
     EnvFileLine::Problem(format!(
         "the value of {key} holds a ' and also one of \" $ ` \\, which no .env line quotes alike for a shell and the app"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_names_a_variable_without_its_value() {
+        let shown = format!("{:?}", parse_env_file_text("API_KEY=secret-1\n"));
+        assert!(shown.contains("API_KEY"), "{shown}");
+        assert!(!shown.contains("secret-1"), "{shown}");
+    }
 }

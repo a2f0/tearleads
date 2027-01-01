@@ -205,7 +205,7 @@ pub enum HttpMethod {
 }
 
 /// One HTTP header key-value pair.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpHeader {
     /// Header field name.
     pub name: String,
@@ -213,8 +213,21 @@ pub struct HttpHeader {
     pub value: String,
 }
 
+tearleads_core::debug_fields! { |it| HttpHeader { name, value = it.shown_value() } }
+
+impl HttpHeader {
+    /// The value, unless it is a credential.
+    fn shown_value(&self) -> &str {
+        if self.name.eq_ignore_ascii_case("authorization") {
+            "[REDACTED]"
+        } else {
+            &self.value
+        }
+    }
+}
+
 /// Outgoing HTTP request crossing [`HttpPort`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// Request method.
     pub method: HttpMethod,
@@ -226,8 +239,14 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
 }
 
+// The query of a signed URL is a credential, and a body can hold one.
+tearleads_core::debug_fields! { |it| HttpRequest {
+    method, url = it.url.split('?').next().unwrap_or_default(), headers,
+    body_length = it.body.len(), ..
+} }
+
 /// Incoming HTTP response returned by [`HttpPort`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     /// HTTP status code (e.g. 200, 402, 409).
     pub status: u16,
@@ -236,6 +255,11 @@ pub struct HttpResponse {
     /// Response body bytes.
     pub body: Vec<u8>,
 }
+
+// A body can hold a credential.
+tearleads_core::debug_fields! { |it| HttpResponse {
+    status, headers, body_length = it.body.len(), ..
+} }
 
 /// Descendant-recitation candidate snapshot persisted across tape replays so
 /// local `containers` or `local_intents` edits made while yielded do not alter

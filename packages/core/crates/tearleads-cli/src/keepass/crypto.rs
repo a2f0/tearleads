@@ -237,7 +237,7 @@ pub(crate) fn derive_aes_kdf(
 }
 
 /// Argon2d / Argon2id parameters parsed from KDBX 4 KDF `VariantDictionary`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct Argon2KdfInput<'a> {
     /// `Algorithm::Argon2d` or `Algorithm::Argon2id`.
     pub(crate) algorithm: Algorithm,
@@ -256,6 +256,11 @@ pub(crate) struct Argon2KdfInput<'a> {
     /// Optional KDF associated data (`A`).
     pub(crate) assoc_data: Option<&'a [u8]>,
 }
+
+tearleads_core::debug_fields! { |it| Argon2KdfInput<'_> {
+    algorithm, version, salt, memory_bytes, iterations, parallelism,
+    secret_key = it.secret_key.map(|_| "[REDACTED]"), assoc_data
+} }
 
 /// Runs Argon2d or Argon2id KDF to produce the 32-byte transformed key.
 pub(crate) fn derive_argon2_kdf(

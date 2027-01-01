@@ -566,3 +566,143 @@ fn built_principal_policy_redacts_debug_output() {
     let out = format!("{policy:?}\n{policy:#?}");
     assert_debug_redacts(&out, &["207, 207"], "BuiltPrincipalPolicy {\n");
 }
+
+#[test]
+fn http_requests_and_responses_hide_credentials_bodies_and_signed_queries() {
+    use tearleads_client::ports::{HttpHeader, HttpMethod, HttpRequest, HttpResponse};
+
+    let header = |name: &str, value: &str| HttpHeader {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    };
+    let request = HttpRequest {
+        method: HttpMethod::Post,
+        url: "https://r2.example/put?X-Amz-Signature=SECRET_SIGNATURE_1".to_owned(),
+        headers: vec![
+            header("Accept", "application/json"),
+            header("authorization", "Bearer SECRET_BEARER_2"),
+            header("Authorization", "Bearer SECRET_BEARER_2"),
+        ],
+        body: vec![0x6e_u8; 3],
+    };
+    let response = HttpResponse {
+        status: 200,
+        headers: vec![header("ETag", "etag-1")],
+        body: vec![0x6e_u8; 4],
+    };
+    let out = format!("{request:?}\n{request:#?}\n{response:?}");
+    let secrets = ["SECRET_SIGNATURE_1", "SECRET_BEARER_2", "110, 110"];
+    assert_debug_redacts(&out, &secrets, "[REDACTED]");
+    for shown in [
+        "Post",
+        "https://r2.example/put",
+        "application/json",
+        "etag-1",
+        "body_length: 3",
+        "body_length: 4",
+    ] {
+        assert!(out.contains(shown), "`{shown}` is missing: {out}");
+    }
+}
+
+#[test]
+fn stored_and_authored_device_keys_redact_debug_output() {
+    use tearleads_client::repos::device_enrollments::{
+        DeviceEnrollmentStatus, UserDeviceEnrollment,
+    };
+    use tearleads_core::envelope::dek::DekRecipient;
+
+    use crate::auth::device_keys::{AuthorDeviceStateInput, DeviceStateSigner};
+
+    let enrollment = UserDeviceEnrollment {
+        identity_trust_domain: "https://api.tearleads.test".to_owned(),
+        user_id: "user-1".to_owned(),
+        status: DeviceEnrollmentStatus::Enrolled,
+        device_id: "device-1".to_owned(),
+        signing_public_key: "PUBLIC_1".to_owned(),
+        signing_private_key: "SECRET_SIGNING_1".to_owned(),
+        encapsulation_public_key: "PUBLIC_2".to_owned(),
+        encapsulation_secret_key: "SECRET_ENCAPSULATION_2".to_owned(),
+        key_epoch_secrets: "[\"SECRET_EPOCH_3\"]".to_owned(),
+        chain_version: 1,
+        chain_state_hash: "a".repeat(64),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    };
+    let authored = AuthorDeviceStateInput {
+        user_id: "user-1",
+        root_signing_public_key: &[1],
+        root_recovery_public_key: &[2],
+        previous: None,
+        add_devices: &[],
+        remove_device_ids: &["device-2"],
+        update_device_labels: &StringMap::new(),
+        update_device_descriptors: &StringMap::new(),
+        key_epoch_secrets: &[[0x6e_u8; 32]],
+        signer: DeviceStateSigner::Root {
+            signing_secret_key: &[0x6e_u8; 4],
+        },
+        signed_at: "2026-04-01T00:00:00Z",
+    };
+    let recipient = DekRecipient {
+        public_key: &[3],
+        encapsulation_seed: &[0x6e_u8; 32],
+    };
+    let out = format!("{enrollment:?}\n{enrollment:#?}\n{authored:?}\n{recipient:?}");
+    let secrets = [
+        "SECRET_SIGNING_1",
+        "SECRET_ENCAPSULATION_2",
+        "SECRET_EPOCH_3",
+        "110, 110",
+    ];
+    assert_debug_redacts(&out, &secrets, "[REDACTED]");
+    assert!(
+        out.contains("device-1") && out.contains("device-2"),
+        "{out}"
+    );
+}
+
+#[test]
+fn backup_billing_and_transparency_inputs_redact_debug_output() {
+    use crate::admin::org_billing_types::StripeCheckoutIntent;
+    use crate::backup::{
+        BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions,
+    };
+    use crate::transparency::WireVerifyMeta;
+
+    let now = "2026-04-01T00:00:00Z";
+    let export = ExportLocalBackupOptions {
+        password: Some("SECRET_PASSWORD_1"),
+        kdf_iterations: None,
+        include_blobs: true,
+        created_at: now,
+        source: BackupSourceMetadata {
+            database_id: Some("database-1".to_owned()),
+            signing_fingerprint: None,
+            user_agent: None,
+        },
+    };
+    let restore = RestoreLocalBackupOptions {
+        password: Some("SECRET_PASSWORD_2"),
+        trust_domain: None,
+        now_iso: now,
+    };
+    let checkout = StripeCheckoutIntent {
+        subscription_id: "sub-1".to_owned(),
+        client_secret: "SECRET_CLIENT_3".to_owned(),
+    };
+    let meta = WireVerifyMeta {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        bearer_token: Some("SECRET_BEARER_4".to_owned()),
+        now_unix_seconds: 1,
+        now_iso: now.to_owned(),
+    };
+    let out = format!("{export:?}\n{restore:?}\n{checkout:?}\n{meta:?}");
+    let secrets = [
+        "SECRET_PASSWORD_1",
+        "SECRET_PASSWORD_2",
+        "SECRET_CLIENT_3",
+        "SECRET_BEARER_4",
+    ];
+    assert_debug_redacts(&out, &secrets, "[REDACTED]");
+    assert!(out.contains("database-1") && out.contains("sub-1"), "{out}");
+}

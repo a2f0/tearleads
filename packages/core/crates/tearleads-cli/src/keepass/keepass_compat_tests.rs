@@ -2,6 +2,7 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_engine::sync::hex_lower;
 
 use crate::error::CliError;
+use crate::keepass::crypto::Argon2KdfInput;
 use crate::keepass::kdbx_format::DecryptedKdbx;
 use crate::keepass::kdbx_xml::parse_kdbx_xml;
 use crate::keepass::streams::{InnerStreamCipher, Salsa20Stream};
@@ -363,4 +364,23 @@ fn salsa20_matches_estream_set1_vector0_and_binary_protected_values_preserve_str
     );
     assert!(!out_dbg.contains("PRIVATE_KEY"));
     Ok(())
+}
+
+#[test]
+fn argon2_input_hides_its_secret_key() {
+    let shown = format!(
+        "{:?}",
+        Argon2KdfInput {
+            algorithm: argon2::Algorithm::Argon2id,
+            version: 0x13,
+            salt: &[1],
+            memory_bytes: 1024,
+            iterations: 1,
+            parallelism: 1,
+            secret_key: Some(&[0x6e; 4]),
+            assoc_data: None,
+        }
+    );
+    assert!(shown.contains("[REDACTED]"), "{shown}");
+    assert!(!shown.contains("110, 110"), "{shown}");
 }
