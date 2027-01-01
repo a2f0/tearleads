@@ -5,7 +5,6 @@ import type {
 import {
   organizationBilling,
   organizationBillingLifecycleEvents,
-  organizationBillingSeatAssignments,
   organizationBillingSeatEvents,
 } from "@tearleads/api-shared/schema";
 import { formatSafeApiError } from "@tearleads/diagnostics/api";
@@ -13,6 +12,7 @@ import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { LAPSED_BILLING_PURGE_GRACE_MS } from "../../billing/organizationBilling";
 import { reportBackgroundFailure } from "../../diagnostics/reportBackgroundFailure";
 import { redactApiSecrets } from "../../diagnostics/secretRedaction";
+import { releaseZeroCapacityOrganizationSeats } from "./billingQueries";
 import {
   normalizeTrialExpiryLimit,
   selectDueOrganizationTrials,
@@ -53,6 +53,22 @@ export function freeTrialLifecycleSourceId(
   return `trial:${organizationId}:${trialEndsAt.toISOString()}`;
 }
 
+async function insertLifecycleEvent(
+  executor: DatabaseSession,
+  values: typeof organizationBillingLifecycleEvents.$inferInsert,
+): Promise<void> {
+  await executor
+    .insert(organizationBillingLifecycleEvents)
+    .values(values)
+    .onConflictDoNothing({
+      target: [
+        organizationBillingLifecycleEvents.organizationId,
+        organizationBillingLifecycleEvents.eventType,
+        organizationBillingLifecycleEvents.sourceId,
+      ],
+    });
+}
+
 /** Records the exact capacity initialized by a successful trial transition. */
 export async function recordFreeTrialInitialized(input: {
   readonly executor: DatabaseSession;
@@ -84,27 +100,18 @@ export async function recordFreeTrialInitialized(input: {
     throw new Error("Free trial did not initialize licensed seat capacity");
   }
 
-  await input.executor
-    .insert(organizationBillingLifecycleEvents)
-    .values({
-      activeSeatCount: seatSnapshot.activeSeatCount,
-      createdAt: input.trialStartedAt,
-      eventType: "free_trial_initialized",
-      licensedSeatCount: seatSnapshot.licensedSeatCount,
-      occurredAt: input.trialStartedAt,
-      organizationId: input.organizationId,
-      periodEndsAt: input.trialEndsAt,
-      periodStartsAt: input.trialStartedAt,
-      quantityDelta: seatSnapshot.quantityDelta,
-      sourceId: input.sourceId,
-    })
-    .onConflictDoNothing({
-      target: [
-        organizationBillingLifecycleEvents.organizationId,
-        organizationBillingLifecycleEvents.eventType,
-        organizationBillingLifecycleEvents.sourceId,
-      ],
-    });
+  await insertLifecycleEvent(input.executor, {
+    activeSeatCount: seatSnapshot.activeSeatCount,
+    createdAt: input.trialStartedAt,
+    eventType: "free_trial_initialized",
+    licensedSeatCount: seatSnapshot.licensedSeatCount,
+    occurredAt: input.trialStartedAt,
+    organizationId: input.organizationId,
+    periodEndsAt: input.trialEndsAt,
+    periodStartsAt: input.trialStartedAt,
+    quantityDelta: seatSnapshot.quantityDelta,
+    sourceId: input.sourceId,
+  });
 }
 
 interface ExpiringTrial {
@@ -218,64 +225,24 @@ async function releaseTrialAssignments(input: {
   readonly sourceId: string;
   readonly trialEndsAt: Date;
 }): Promise<void> {
-  const assignments = await input.executor
-    .select({ userId: organizationBillingSeatAssignments.userId })
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(
-          organizationBillingSeatAssignments.organizationId,
-          input.organizationId,
-        ),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    );
-  if (assignments.length > 0) {
-    await input.executor
-      .update(organizationBillingSeatAssignments)
-      .set({
-        releasedAt: input.trialEndsAt,
-        releaseSourceId: input.sourceId,
-        releaseSourceType: "billing_transition",
-        updatedAt: input.now,
-      })
-      .where(
-        and(
-          eq(
-            organizationBillingSeatAssignments.organizationId,
-            input.organizationId,
-          ),
-          isNull(organizationBillingSeatAssignments.releasedAt),
-        ),
-      );
-  }
-  await input.executor.insert(organizationBillingSeatEvents).values([
-    {
-      activeSeatCount: 0,
-      billingPeriodEndsAt: input.trialEndsAt,
-      billingPeriodStartsAt: input.periodStartsAt,
-      createdAt: input.now,
-      eventType: "licensed_seat_count_reset",
-      licensedSeatCount: 0,
-      organizationId: input.organizationId,
-      quantityDelta: -input.licensedSeatCount,
-      sourceId: input.sourceId,
-      sourceType: "billing_transition",
+  await releaseZeroCapacityOrganizationSeats({
+    createdAt: input.now,
+    executor: input.executor,
+    organizationId: input.organizationId,
+    periodOverride: {
+      endsAt: input.trialEndsAt,
+      startsAt: input.periodStartsAt,
     },
-    ...assignments.map((assignment) => ({
-      activeSeatCount: 0,
+    releasedAt: input.trialEndsAt,
+    resetEvent: {
       billingPeriodEndsAt: input.trialEndsAt,
       billingPeriodStartsAt: input.periodStartsAt,
-      createdAt: input.now,
-      eventType: "seat_released" as const,
-      licensedSeatCount: 0,
-      organizationId: input.organizationId,
-      quantityDelta: 0,
-      sourceId: input.sourceId,
-      sourceType: "billing_transition" as const,
-      userId: assignment.userId,
-    })),
-  ]);
+      quantityDelta: -input.licensedSeatCount,
+    },
+    sourceId: input.sourceId,
+    sourceType: "billing_transition",
+    updatedAt: input.now,
+  });
 }
 
 export async function runExpireOrganizationTrialWorkflow(
@@ -310,27 +277,18 @@ export async function runExpireOrganizationTrialWorkflow(
       sourceId: period.sourceId,
       trialEndsAt: billing.trialEndsAt,
     });
-    await tx
-      .insert(organizationBillingLifecycleEvents)
-      .values({
-        activeSeatCount: 0,
-        createdAt: now,
-        eventType: "free_trial_expired",
-        licensedSeatCount: 0,
-        occurredAt: billing.trialEndsAt,
-        organizationId,
-        periodEndsAt: billing.trialEndsAt,
-        periodStartsAt: period.startsAt,
-        quantityDelta: -billing.seatCount,
-        sourceId: period.sourceId,
-      })
-      .onConflictDoNothing({
-        target: [
-          organizationBillingLifecycleEvents.organizationId,
-          organizationBillingLifecycleEvents.eventType,
-          organizationBillingLifecycleEvents.sourceId,
-        ],
-      });
+    await insertLifecycleEvent(tx, {
+      activeSeatCount: 0,
+      createdAt: now,
+      eventType: "free_trial_expired",
+      licensedSeatCount: 0,
+      occurredAt: billing.trialEndsAt,
+      organizationId,
+      periodEndsAt: billing.trialEndsAt,
+      periodStartsAt: period.startsAt,
+      quantityDelta: -billing.seatCount,
+      sourceId: period.sourceId,
+    });
     return true;
   });
 }

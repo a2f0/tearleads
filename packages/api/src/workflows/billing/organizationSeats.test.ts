@@ -21,13 +21,46 @@ const PERIOD_START = new Date("2026-07-01T00:00:00.000Z");
 const PERIOD_END = new Date("2026-08-01T00:00:00.000Z");
 const NOW = new Date("2026-07-15T00:00:00.000Z");
 
-async function createDefaultBillableOrg() {
-  return createSyntheticBillableOrg({
+async function createOrgSeatHarness(now = NOW, signedAt?: Date) {
+  const { memberGroupId, organizationId } = await createSyntheticBillableOrg({
     currentPeriodEndsAt: PERIOD_END,
     currentPeriodStartsAt: PERIOD_START,
     seatCount: 1,
     status: "active",
   });
+  return {
+    memberGroupId,
+    organizationId,
+    reconcileMembers: (
+      version: number,
+      stateHash: string,
+      signerUserId: string,
+      userIds: readonly string[],
+    ) =>
+      seedAndReconcileMemberGroup({
+        groupId: memberGroupId,
+        now,
+        organizationId,
+        ...(signedAt ? { signedAt } : {}),
+        signerUserId,
+        stateHash,
+        userIds,
+        version,
+      }),
+  };
+}
+
+async function expectSeatCapacityAndAssignments(
+  organizationId: string,
+  expectedSeatCount: number,
+  expectedUserIds: readonly string[],
+) {
+  expect(await readOrganizationSeatCount(organizationId)).toBe(
+    expectedSeatCount,
+  );
+  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual([
+    ...expectedUserIds,
+  ]);
 }
 
 async function readSeatEventTypes(organizationId: string): Promise<string[]> {
@@ -47,74 +80,30 @@ async function readStripeSeatsRow(organizationId: string) {
 }
 
 test("seat accounting reuses released seats without growing purchased capacity", async () => {
-  const { memberGroupId, organizationId } = await createDefaultBillableOrg();
+  const { organizationId, reconcileMembers } = await createOrgSeatHarness();
   const userA = crypto.randomUUID();
   const userB = crypto.randomUUID();
   const userC = crypto.randomUUID();
 
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: userA,
-    stateHash: "state-1",
-    userIds: [userA],
-    version: 1,
-  });
-  expect(await readOrganizationSeatCount(organizationId)).toBe(1);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual([userA]);
+  await reconcileMembers(1, "state-1", userA, [userA]);
+  await expectSeatCapacityAndAssignments(organizationId, 1, [userA]);
 
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: userA,
-    stateHash: "state-2",
-    userIds: [userB],
-    version: 2,
-  });
-  expect(await readOrganizationSeatCount(organizationId)).toBe(1);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual([userB]);
+  await reconcileMembers(2, "state-2", userA, [userB]);
+  await expectSeatCapacityAndAssignments(organizationId, 1, [userB]);
 
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: userB,
-    stateHash: "state-3",
-    userIds: [userB, userC],
-    version: 3,
-  });
-  expect(await readOrganizationSeatCount(organizationId)).toBe(1);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual([userB]);
+  await reconcileMembers(3, "state-3", userB, [userB, userC]);
+  await expectSeatCapacityAndAssignments(organizationId, 1, [userB]);
   expect(await readSeatEventTypes(organizationId)).not.toContain(
     "licensed_seat_count_increased",
   );
 });
 
 test("an empty roster retains purchased capacity across billing periods", async () => {
-  const { memberGroupId, organizationId } = await createDefaultBillableOrg();
+  const { organizationId, reconcileMembers } = await createOrgSeatHarness();
   const userId = crypto.randomUUID();
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: userId,
-    stateHash: "state-1",
-    userIds: [userId],
-    version: 1,
-  });
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: userId,
-    stateHash: "state-2",
-    userIds: [],
-    version: 2,
-  });
-  expect(await readOrganizationSeatCount(organizationId)).toBe(1);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual([]);
+  await reconcileMembers(1, "state-1", userId, [userId]);
+  await reconcileMembers(2, "state-2", userId, []);
+  await expectSeatCapacityAndAssignments(organizationId, 1, []);
 
   await db
     .update(organizationBilling)
@@ -140,10 +129,13 @@ test("an empty roster retains purchased capacity across billing periods", async 
 });
 
 test("an active Stripe org with an empty roster retains the Solo floor", async () => {
-  const { memberGroupId, organizationId } = await createDefaultBillableOrg();
   // Keep this row outside the seat-worker fixture's earlier claim window when
   // Bun runs billing test files concurrently against the shared test database.
   const reconcileNow = new Date(NOW.getTime() + 24 * 60 * 60 * 1000);
+  const { organizationId, reconcileMembers } = await createOrgSeatHarness(
+    reconcileNow,
+    NOW,
+  );
   const userId = crypto.randomUUID();
   await db.insert(organizationBillingStripeSeats).values({
     organizationId,
@@ -151,26 +143,8 @@ test("an active Stripe org with an empty roster retains the Solo floor", async (
     subscriptionId: "sub_solo_floor",
     subscriptionItemId: "si_solo_floor",
   });
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: reconcileNow,
-    organizationId,
-    signedAt: NOW,
-    signerUserId: userId,
-    stateHash: "stripe-floor-state-1",
-    userIds: [userId],
-    version: 1,
-  });
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: reconcileNow,
-    organizationId,
-    signedAt: NOW,
-    signerUserId: userId,
-    stateHash: "stripe-floor-state-2",
-    userIds: [],
-    version: 2,
-  });
+  await reconcileMembers(1, "stripe-floor-state-1", userId, [userId]);
+  await reconcileMembers(2, "stripe-floor-state-2", userId, []);
 
   expect(await readOrganizationSeatCount(organizationId)).toBe(1);
   expect(await readStripeSeatsRow(organizationId)).toMatchObject({
@@ -180,25 +154,18 @@ test("an active Stripe org with an empty roster retains the Solo floor", async (
 });
 
 test("initializing a period key preserves purchased capacity", async () => {
-  const { memberGroupId, organizationId } = await createDefaultBillableOrg();
+  const { organizationId, reconcileMembers } = await createOrgSeatHarness();
   const userA = crypto.randomUUID();
   const userB = crypto.randomUUID();
   await db
     .update(organizationBilling)
     .set({ seatCount: 5, seatPeriodKey: null })
     .where(eq(organizationBilling.organizationId, organizationId));
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: userA,
-    stateHash: "migrated-state-1",
-    userIds: [userA, userB],
-    version: 1,
-  });
+  await reconcileMembers(1, "migrated-state-1", userA, [userA, userB]);
 
-  expect(await readOrganizationSeatCount(organizationId)).toBe(5);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual(
+  await expectSeatCapacityAndAssignments(
+    organizationId,
+    5,
     [userA, userB].sort(),
   );
   expect(await readStripeSeatsRow(organizationId)).toMatchObject({
@@ -208,7 +175,7 @@ test("initializing a period key preserves purchased capacity", async () => {
 });
 
 test("an over-capacity roster preserves the historic seats and bounds the new user", async () => {
-  const { memberGroupId, organizationId } = await createDefaultBillableOrg();
+  const { organizationId, reconcileMembers } = await createOrgSeatHarness();
   const historicUserIds = [
     crypto.randomUUID(),
     crypto.randomUUID(),
@@ -231,31 +198,26 @@ test("an over-capacity roster preserves the historic seats and bounds the new us
     subscriptionId: `sub_quarantined_${organizationId}`,
     subscriptionItemId: `si_quarantined_${organizationId}`,
   });
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: historicUserIds[0],
-    stateHash: "native-over-capacity-state-1",
-    userIds: historicUserIds,
-    version: 1,
-  });
+  await reconcileMembers(
+    1,
+    "native-over-capacity-state-1",
+    historicUserIds[0],
+    historicUserIds,
+  );
   expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual(
     [...historicUserIds].sort(),
   );
 
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: historicUserIds[0],
-    stateHash: "native-over-capacity-state-2",
-    userIds: [...historicUserIds, sixthUserId],
-    version: 2,
-  });
+  await reconcileMembers(
+    2,
+    "native-over-capacity-state-2",
+    historicUserIds[0],
+    [...historicUserIds, sixthUserId],
+  );
 
-  expect(await readOrganizationSeatCount(organizationId)).toBe(5);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual(
+  await expectSeatCapacityAndAssignments(
+    organizationId,
+    5,
     [...historicUserIds].sort(),
   );
   for (const userId of historicUserIds) {
@@ -279,15 +241,12 @@ test("an over-capacity roster preserves the historic seats and bounds the new us
   });
 
   const remainingHistoricUserIds = historicUserIds.slice(1);
-  await seedAndReconcileMemberGroup({
-    groupId: memberGroupId,
-    now: NOW,
-    organizationId,
-    signerUserId: historicUserIds[1],
-    stateHash: "native-over-capacity-state-3",
-    userIds: [...remainingHistoricUserIds, sixthUserId],
-    version: 3,
-  });
+  await reconcileMembers(
+    3,
+    "native-over-capacity-state-3",
+    historicUserIds[1],
+    [...remainingHistoricUserIds, sixthUserId],
+  );
   expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual(
     [...remainingHistoricUserIds, sixthUserId].sort(),
   );
@@ -301,7 +260,7 @@ test("seats count the Members group's own members and nobody else's", async () =
   // is gone, so belonging to some other group in the organization can never
   // pull a user onto the invoice — a guard worth pinning explicitly, because a
   // reintroduced transitive walk here would silently change what customers pay.
-  const { memberGroupId, organizationId } = await createDefaultBillableOrg();
+  const { memberGroupId, organizationId } = await createOrgSeatHarness();
   const billedUser = crypto.randomUUID();
   const otherGroupUserA = crypto.randomUUID();
   const otherGroupUserB = crypto.randomUUID();
@@ -330,8 +289,5 @@ test("seats count the Members group's own members and nobody else's", async () =
     source: { sourceId: "state-1", sourceType: "principal_state" },
   });
 
-  expect(await readOrganizationSeatCount(organizationId)).toBe(1);
-  expect(await readOpenSeatAssignmentUserIds(organizationId)).toEqual([
-    billedUser,
-  ]);
+  await expectSeatCapacityAndAssignments(organizationId, 1, [billedUser]);
 });

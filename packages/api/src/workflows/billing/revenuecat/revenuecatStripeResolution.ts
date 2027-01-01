@@ -17,6 +17,7 @@ import {
 } from "../../../billing/revenuecatWebhook";
 import type { StripeApiDeps } from "../../../billing/stripeApi";
 import { getSyncBillingTierForStripePrice } from "../../../billing/stripeHttp";
+import { loadOrganizationStripeBinding } from "../billingQueries";
 import { startsLaterBillingPeriod } from "../stripe/stripePeriodMatch";
 
 type StripeResolutionSource = "durable" | "provider";
@@ -289,21 +290,6 @@ export async function resolveImmutableStripeStoreOrganizationId(
   };
 }
 
-async function readCurrentStripeBinding(
-  executor: DatabaseSession,
-  organizationId: string,
-): Promise<StripeSeatBindingIdentity | undefined> {
-  const [binding] = await executor
-    .select({
-      subscriptionId: organizationBillingStripeSeats.subscriptionId,
-      subscriptionItemId: organizationBillingStripeSeats.subscriptionItemId,
-    })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId))
-    .limit(1);
-  return binding;
-}
-
 /**
  * Revalidates a pre-transaction candidate after the billing row is locked.
  * Stripe binding writers take the same billing lock before changing the outbox,
@@ -318,7 +304,7 @@ export async function validateLockedStripeStoreOrganizationId(input: {
     { kind: "resolved" }
   >;
 }): Promise<boolean> {
-  const currentBinding = await readCurrentStripeBinding(
+  const currentBinding = await loadOrganizationStripeBinding(
     input.executor,
     input.resolution.organizationId,
   );

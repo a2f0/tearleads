@@ -1,13 +1,12 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   organizationBilling,
-  organizationBillingSeatAssignments,
-  organizationBillingSeatEvents,
   organizationBillingStripeSeats,
   users,
 } from "@tearleads/api-shared/schema";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { releaseZeroCapacityOrganizationSeats } from "../billingQueries";
 import { reconcileOrganizationBillingSeats } from "../organizationSeats";
 import { isRecognizedNativeRevenueCatStore } from "./revenuecatBuyerPolicy";
 import type {
@@ -37,75 +36,27 @@ async function releaseRevokedOrganizationSeats(input: {
   readonly organizationId: string;
   readonly priorBilling: PriorRevokedBillingSnapshot | undefined;
 }): Promise<void> {
-  const openAssignments = await input.executor
-    .select({
-      billingPeriodEndsAt:
-        organizationBillingSeatAssignments.billingPeriodEndsAt,
-      billingPeriodStartsAt:
-        organizationBillingSeatAssignments.billingPeriodStartsAt,
-      id: organizationBillingSeatAssignments.id,
-      userId: organizationBillingSeatAssignments.userId,
-    })
-    .from(organizationBillingSeatAssignments)
-    .where(
-      and(
-        eq(
-          organizationBillingSeatAssignments.organizationId,
-          input.organizationId,
-        ),
-        isNull(organizationBillingSeatAssignments.releasedAt),
-      ),
-    );
-  if (openAssignments.length > 0) {
-    await input.executor
-      .update(organizationBillingSeatAssignments)
-      .set({
-        releasedAt: input.now,
-        releaseSourceId: input.eventId,
-        releaseSourceType: "provider_event",
-        updatedAt: input.now,
-      })
-      .where(
-        inArray(
-          organizationBillingSeatAssignments.id,
-          openAssignments.map((assignment) => assignment.id),
-        ),
-      );
-  }
-  const events: Array<typeof organizationBillingSeatEvents.$inferInsert> = [];
   const priorSeatCount = input.priorBilling?.seatCount ?? 0;
-  if (priorSeatCount > 0) {
-    events.push({
-      activeSeatCount: 0,
-      billingPeriodEndsAt: input.priorBilling?.currentPeriodEndsAt ?? null,
-      billingPeriodStartsAt: input.priorBilling?.currentPeriodStartsAt ?? null,
-      createdAt: input.now,
-      eventType: "licensed_seat_count_reset",
-      licensedSeatCount: 0,
-      organizationId: input.organizationId,
-      quantityDelta: -priorSeatCount,
-      sourceId: input.eventId,
-      sourceType: "provider_event",
-    });
-  }
-  for (const assignment of openAssignments) {
-    events.push({
-      activeSeatCount: 0,
-      billingPeriodEndsAt: assignment.billingPeriodEndsAt,
-      billingPeriodStartsAt: assignment.billingPeriodStartsAt,
-      createdAt: input.now,
-      eventType: "seat_released",
-      licensedSeatCount: 0,
-      organizationId: input.organizationId,
-      quantityDelta: 0,
-      sourceId: input.eventId,
-      sourceType: "provider_event",
-      userId: assignment.userId,
-    });
-  }
-  if (events.length > 0) {
-    await input.executor.insert(organizationBillingSeatEvents).values(events);
-  }
+  await releaseZeroCapacityOrganizationSeats({
+    createdAt: input.now,
+    executor: input.executor,
+    organizationId: input.organizationId,
+    releasedAt: input.now,
+    ...(priorSeatCount > 0
+      ? {
+          resetEvent: {
+            billingPeriodEndsAt:
+              input.priorBilling?.currentPeriodEndsAt ?? null,
+            billingPeriodStartsAt:
+              input.priorBilling?.currentPeriodStartsAt ?? null,
+            quantityDelta: -priorSeatCount,
+          },
+        }
+      : {}),
+    sourceId: input.eventId,
+    sourceType: "provider_event",
+    updatedAt: input.now,
+  });
 }
 
 export const DELETED_PERSONAL_ORGANIZATION_BILLING_REASON =

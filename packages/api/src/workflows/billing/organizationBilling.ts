@@ -141,12 +141,7 @@ async function startOrganizationTrialInTransaction(input: {
   return loadOrganizationBilling(input.executor, input.organizationId);
 }
 
-export async function runGetOrganizationBillingWorkflow(
-  db: ApiDatabase,
-  organizationId: string,
-  sessionUserId: string,
-  deps: { readonly now?: Date; readonly stripe?: StripeApiDeps } = {},
-): Promise<{
+export interface OrganizationBillingSummary {
   readonly activeMemberCount: number;
   readonly assignedSeatCount: number;
   readonly assignedUserIds: readonly string[];
@@ -155,7 +150,65 @@ export async function runGetOrganizationBillingWorkflow(
   readonly pendingSeatCount: number | null;
   readonly subscriptionSource: OrganizationBillingSubscriptionSource | null;
   readonly canCancelDirectly: boolean;
-}> {
+}
+
+async function loadOrganizationBillingSummaryInTransaction(input: {
+  readonly billing: OrganizationBilling;
+  readonly effectiveBilling: OrganizationBillingRow;
+  readonly executor: DatabaseSession;
+  readonly knownMemberGroupId?: string | undefined;
+  readonly organizationId: string;
+  readonly persisted: OrganizationBillingRow;
+  readonly sessionUserId: string;
+  readonly stripe?: StripeApiDeps | undefined;
+}): Promise<OrganizationBillingSummary> {
+  const activeMemberCount = await countActiveOrganizationMembers(
+    input.executor,
+    input.organizationId,
+    input.knownMemberGroupId,
+  );
+  const seatUsage = await loadOrganizationBillingSeatUsage({
+    executor: input.executor,
+    organizationId: input.organizationId,
+    sessionUserId: input.sessionUserId,
+  });
+  const ownership = await resolveOrganizationSubscriptionOwnershipInTransaction(
+    {
+      executor: input.executor,
+      organizationId: input.organizationId,
+      persisted: input.persisted,
+      ...(input.stripe ? { stripe: input.stripe } : {}),
+    },
+  );
+  // A store schedules a native change; a Stripe subscription renews at the
+  // plan an administrator chose.
+  const pendingSeatCount =
+    ownership.subscriptionSource === "stripe"
+      ? await resolvePendingStripeSeatCount(
+          input.executor,
+          input.organizationId,
+          input.effectiveBilling,
+        )
+      : await resolvePendingNativeSeatCount(
+          input.executor,
+          input.organizationId,
+          input.effectiveBilling,
+        );
+  return {
+    activeMemberCount,
+    billing: input.billing,
+    pendingSeatCount,
+    ...ownership,
+    ...seatUsage,
+  };
+}
+
+export async function runGetOrganizationBillingWorkflow(
+  db: ApiDatabase,
+  organizationId: string,
+  sessionUserId: string,
+  deps: { readonly now?: Date; readonly stripe?: StripeApiDeps } = {},
+): Promise<OrganizationBillingSummary> {
   const now = deps.now ?? new Date();
   return db.transaction(async (tx) => {
     // Ownership reads the persisted row: a lapsed period whose renewal webhook
@@ -186,36 +239,16 @@ export async function runGetOrganizationBillingWorkflow(
       });
       knownMemberGroupId = access.organization.memberGroupId;
     }
-    const activeMemberCount = await countActiveOrganizationMembers(
-      tx,
-      organizationId,
-      knownMemberGroupId,
-    );
-    const seatUsage = await loadOrganizationBillingSeatUsage({
-      executor: tx,
-      organizationId,
-      sessionUserId,
-    });
-    const ownership =
-      await resolveOrganizationSubscriptionOwnershipInTransaction({
-        executor: tx,
-        organizationId,
-        persisted,
-        ...(deps.stripe ? { stripe: deps.stripe } : {}),
-      });
-    // A store schedules a native change; a Stripe subscription renews at the
-    // plan an administrator chose.
-    const pendingSeatCount =
-      ownership.subscriptionSource === "stripe"
-        ? await resolvePendingStripeSeatCount(tx, organizationId, billing)
-        : await resolvePendingNativeSeatCount(tx, organizationId, billing);
-    return {
-      activeMemberCount,
+    return loadOrganizationBillingSummaryInTransaction({
       billing,
-      pendingSeatCount,
-      ...ownership,
-      ...seatUsage,
-    };
+      effectiveBilling: billing,
+      executor: tx,
+      knownMemberGroupId,
+      organizationId,
+      persisted,
+      sessionUserId,
+      stripe: deps.stripe,
+    });
   });
 }
 
@@ -419,16 +452,7 @@ export async function runStartOrganizationTrialWorkflow(
   organizationId: string,
   sessionUserId: string,
   now: Date = new Date(),
-): Promise<{
-  readonly activeMemberCount: number;
-  readonly assignedSeatCount: number;
-  readonly assignedUserIds: readonly string[];
-  readonly billing: OrganizationBilling;
-  readonly currentUserHasSyncSeat: boolean;
-  readonly pendingSeatCount: number | null;
-  readonly subscriptionSource: OrganizationBillingSubscriptionSource | null;
-  readonly canCancelDirectly: boolean;
-}> {
+): Promise<OrganizationBillingSummary> {
   return db.transaction(async (tx) => {
     const billing = await startOrganizationTrialInTransaction({
       executor: tx,
@@ -436,35 +460,17 @@ export async function runStartOrganizationTrialWorkflow(
       organizationId,
       sessionUserId,
     });
-    const activeMemberCount = await countActiveOrganizationMembers(
-      tx,
-      organizationId,
-    );
-    const seatUsage = await loadOrganizationBillingSeatUsage({
-      executor: tx,
-      organizationId,
-      sessionUserId,
-    });
     // The idempotent path returns an already trialing or active organization
     // unchanged, so its owner has to come from the persisted row too.
     const persisted = await loadOrganizationBilling(tx, organizationId);
-    const effective = applyBillingLapse(persisted, now);
-    const ownership =
-      await resolveOrganizationSubscriptionOwnershipInTransaction({
-        executor: tx,
-        organizationId,
-        persisted,
-      });
-    const pendingSeatCount =
-      ownership.subscriptionSource === "stripe"
-        ? await resolvePendingStripeSeatCount(tx, organizationId, effective)
-        : await resolvePendingNativeSeatCount(tx, organizationId, effective);
-    return {
-      activeMemberCount,
+    const effectiveBilling = applyBillingLapse(persisted, now);
+    return loadOrganizationBillingSummaryInTransaction({
       billing,
-      pendingSeatCount,
-      ...ownership,
-      ...seatUsage,
-    };
+      effectiveBilling,
+      executor: tx,
+      organizationId,
+      persisted,
+      sessionUserId,
+    });
   });
 }

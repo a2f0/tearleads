@@ -15,6 +15,7 @@ import {
   normalizeRevenueCatOptionalString,
   type RevenueCatBillingTransition,
 } from "../../../billing/revenuecatWebhook";
+import { BILLING_PROVIDER_IDENTITY_COLUMNS } from "../billingQueries";
 import {
   isOperatorOrganization,
   OPERATOR_ORGANIZATION_BILLING_REASON,
@@ -53,17 +54,10 @@ export async function lockRevenueCatBillingIdentity(
 ): Promise<LockedBillingIdentity | undefined> {
   const query = executor
     .select({
-      checkoutAttemptExpiresAt: organizationBilling.checkoutAttemptExpiresAt,
-      checkoutAttemptId: organizationBilling.checkoutAttemptId,
+      ...BILLING_PROVIDER_IDENTITY_COLUMNS,
       currentPeriodEndsAt: organizationBilling.currentPeriodEndsAt,
       currentPeriodStartsAt: organizationBilling.currentPeriodStartsAt,
-      provider: organizationBilling.provider,
-      providerCustomerId: organizationBilling.providerCustomerId,
-      providerProductId: organizationBilling.providerProductId,
-      providerSubscriptionId: organizationBilling.providerSubscriptionId,
-      providerTransactionId: organizationBilling.providerTransactionId,
       seatCount: organizationBilling.seatCount,
-      status: organizationBilling.status,
     })
     .from(organizationBilling)
     .where(eq(organizationBilling.organizationId, organizationId))
