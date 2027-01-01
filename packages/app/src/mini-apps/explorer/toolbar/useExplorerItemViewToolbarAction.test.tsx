@@ -41,7 +41,9 @@ test("the view switch starts from the stored view", async () => {
   localStorage.setItem(STORAGE_KEY, "grid");
   const view = renderChrome();
 
-  await findButton(view, EXPLORER_LABELS.itemViewSwitchToRows);
+  expect(
+    await findButton(view, EXPLORER_LABELS.itemViewSwitchToRows),
+  ).toBeTruthy();
 });
 
 test("the Recovery collection can switch views though it has no container toolbar", async () => {
