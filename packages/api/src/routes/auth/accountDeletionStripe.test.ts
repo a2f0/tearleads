@@ -77,7 +77,7 @@ test("retires open Stripe checkout and cancels pre-webhook live subscription bef
       },
     },
     organizationId: personalOrgId,
-    searchReturnsCustomer: true,
+    search: "customer",
     subscriptionId: liveSubId,
     userId: user.userId,
   });
@@ -142,13 +142,14 @@ test("uses direct subscription/customer lookups when Stripe Search returns empty
   const cancelledSubs: string[] = [];
 
   const directApp = createStripeSubscriptionCancelApp({
+    allowDirectLookup: true,
     cancelAtSeconds: Math.floor(futureEnd.getTime() / 1000),
     customerId,
-    emptySearch: true,
     onCancel: () => {
       cancelledSubs.push(subscriptionId);
     },
     organizationId: directOrgId,
+    search: "empty",
     subscriptionId,
     userId: directUser.userId,
   });

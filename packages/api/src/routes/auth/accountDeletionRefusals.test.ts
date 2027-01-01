@@ -68,7 +68,7 @@ test("refuses root operator deletion with 409 account_delete_root_forbidden", as
 
 test("refuses sole admin of shared organization with other members or active billing", async () => {
   const { admin, sharedOrgId: sharedOrgWithMember } =
-    await setupSharedOrganizationWithMember({ billingStatus: "local" });
+    await setupSharedOrganizationWithMember({ localBilling: true });
 
   const sharedOrgWithBilling =
     await createSharedOrganizationForAccountDeletion(admin);
@@ -182,6 +182,7 @@ test("cancels Stripe subscription before tombstoning and fails closed with 502 i
   const cancelledSubIds: string[] = [];
   let deletedAtDuringCancel: Date | null | undefined;
   const succeedingApp = createStripeSubscriptionCancelApp({
+    allowDirectLookup: true,
     cancelAtSeconds: Math.floor(futureEnd.getTime() / 1000),
     customerId,
     listIncludesSubscription: true,

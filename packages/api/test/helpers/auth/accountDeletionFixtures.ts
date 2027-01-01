@@ -287,7 +287,7 @@ export async function seedActiveNativeBilling(input: {
 }
 
 export async function setupSharedOrganizationWithMember(
-  options: { readonly billingStatus?: "local" | "trialing" } = {},
+  options: { readonly localBilling?: boolean } = {},
 ): Promise<{
   readonly admin: TestUser;
   readonly member: TestUser;
@@ -305,7 +305,7 @@ export async function setupSharedOrganizationWithMember(
     memberUserId: member.userId,
     organizationId: sharedOrgId,
   });
-  if (options.billingStatus === "local") {
+  if (options.localBilling) {
     await db
       .update(organizationBilling)
       .set({ status: "local", trialEndsAt: null })
@@ -315,9 +315,9 @@ export async function setupSharedOrganizationWithMember(
 }
 
 export function createStripeSubscriptionCancelApp(input: {
+  readonly allowDirectLookup?: boolean;
   readonly cancelAtSeconds: number;
   readonly customerId: string;
-  readonly emptySearch?: boolean;
   readonly listIncludesSubscription?: boolean;
   readonly onCancel?: (url: string) => void | Promise<void>;
   readonly openCheckoutSession?: {
@@ -326,7 +326,7 @@ export function createStripeSubscriptionCancelApp(input: {
     readonly onExpire?: (sessionId: string) => void;
   };
   readonly organizationId: string;
-  readonly searchReturnsCustomer?: boolean;
+  readonly search?: "customer" | "empty";
   readonly subscriptionId: string;
   readonly userId: string;
 }) {
@@ -343,7 +343,7 @@ export function createStripeSubscriptionCancelApp(input: {
         const url = String(req);
         const method = init?.method ?? "GET";
         if (
-          input.searchReturnsCustomer &&
+          input.search === "customer" &&
           url.includes("/v1/customers/search")
         ) {
           return new Response(
@@ -354,13 +354,14 @@ export function createStripeSubscriptionCancelApp(input: {
           );
         }
         if (
-          input.emptySearch &&
+          input.search === "empty" &&
           (url.includes("/v1/subscriptions/search") ||
             url.includes("/v1/customers/search"))
         ) {
           return new Response(JSON.stringify({ data: [], has_more: false }));
         }
         if (
+          input.allowDirectLookup &&
           method === "GET" &&
           url.includes(`/v1/subscriptions/${input.subscriptionId}`)
         ) {

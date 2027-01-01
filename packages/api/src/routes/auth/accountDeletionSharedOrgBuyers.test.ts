@@ -89,13 +89,14 @@ for (const role of ["co-admin", "demoted", "removed"] as const) {
 
     const cancelledSubs: string[] = [];
     const app = createStripeSubscriptionCancelApp({
+      allowDirectLookup: true,
       cancelAtSeconds: Math.floor(currentPeriodEndsAt.getTime() / 1000),
       customerId,
-      emptySearch: true,
       onCancel: () => {
         cancelledSubs.push(subscriptionId);
       },
       organizationId: sharedOrgId,
+      search: "empty",
       subscriptionId,
       userId: buyer.userId,
     });

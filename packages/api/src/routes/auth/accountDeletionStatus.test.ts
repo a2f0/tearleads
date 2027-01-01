@@ -85,7 +85,7 @@ test("preflight status reflects normal, 2FA, root, shared-org, Stripe, and nativ
   // Sole admin vs non-blocking member of a shared organization.
   // Switch back to local billing so blocking is solely due to other active members.
   const { admin, member, sharedOrgId } =
-    await setupSharedOrganizationWithMember({ billingStatus: "local" });
+    await setupSharedOrganizationWithMember({ localBilling: true });
 
   const adminStatus = await fetchDeletionStatus(admin.token);
   expect(adminStatus.canDelete).toBe(false);
