@@ -1,14 +1,13 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readDocument, readText } from "../harness/documentReads";
 import type { Exchange, ObservedRequest } from "../harness/transport";
 import { until } from "../harness/until";
-import { World } from "../harness/world";
+import {
+  openLinkedTeamAndHandoffDocument,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 const CONFLICT = "document_sync_update_id_conflict";
 const FAILING_PASSES = 7;
@@ -69,21 +68,16 @@ function withMissingPageCheckpoint(body: unknown): unknown {
 // second commit. Once the server serves the page whole, the recovery pull
 // settles the write by its content.
 test("a write sent with a failing first page commits once and settles when the page is whole", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
-  const team = await world.createFolder(alice, world.root(alice), "Team");
-  const handoff = await world.createFolder(alice, world.root(alice), "Handoff");
-  const document = await world.createDocument(alice, team, "seed\n");
-  await world.shareWithUser(alice, team, bob);
-  await world.shareWithUser(alice, handoff, bob);
-  await world.linkDocument(alice, document, handoff);
+  const world = await scenario.create();
+  const {
+    alice,
+    aliceDevice: owner,
+    bobDevice: device,
+    document,
+    handoff,
+  } = await openLinkedTeamAndHandoffDocument(world, "seed\n");
   const { documentId } = document;
   const ref = world.documentRef(document);
-  const device = bob.devices[0];
-  const owner = alice.devices[0];
-  if (!device || !owner) throw new Error("Expected original devices");
   const store = await readDocument(device, ref);
   if (!store) throw device.failure("cannot open the document");
   expect(store.getSnapshot().text).toBe("seed\n");

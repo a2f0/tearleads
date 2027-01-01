@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { accessManifests } from "@tearleads/api-shared/schema";
 import { generateUserDeviceKeys } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
 import invariant from "invariant";
@@ -13,6 +12,7 @@ import {
   buildCustomGroupPolicyCommitBody,
   createWitnessedTransparencyRouteApp,
   registerActorInTransparencyLog,
+  seedOverflowContainerManifests,
   transparencyAuthHeaders,
   verifyProofEnvelopeInRust,
 } from "../../../test/helpers/transparencyProofFixtures";
@@ -25,15 +25,11 @@ import {
   TransparencyProofServiceError,
 } from "../../services/transparency/proofAttachment";
 import { prepareCanonicalTransparencyLeaf } from "../../workflows/transparency/leafValidate";
-import { enqueuePendingTransparencyLeaves } from "../../workflows/transparency/pendingQueue";
 import {
   buildTransparencyProofEnvelope,
   MAX_ENVELOPE_REQUIRED_LEAVES,
 } from "../../workflows/transparency/proofEnvelope";
-import {
-  digestTag,
-  witnessCurrentFrontierForTest,
-} from "../../workflows/transparency/sequencerWitness.testFixtures";
+import { witnessCurrentFrontierForTest } from "../../workflows/transparency/sequencerWitness.testFixtures";
 
 describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
   test("quarantined post-commit leaves return 503 (never 4xx) across group create, policy-commit, group delete, and device-state commit", async () => {
@@ -125,41 +121,11 @@ describe("Gate 3 Slice 5 mutation proof resilience and leaf-cap bounds", () => {
     );
     invariant(orgState && adminState, "expected seeded org and admin states");
 
-    const overflowCount = MAX_ENVELOPE_REQUIRED_LEAVES + 4;
-    const manifestRows = Array.from({ length: overflowCount }, (_, index) => {
-      const objectId = crypto.randomUUID();
-      const manifestHash = digestTag(
-        `cap-manifest-${org.organizationId}-${index}`,
-      );
-      return {
-        epoch: 1,
-        eventHash: digestTag(`cap-event-${org.organizationId}-${index}`),
-        grantRoot: "a".repeat(64),
-        keyTargetHash: "b".repeat(64),
-        manifestHash,
-        objectId,
-        objectKind: "container" as const,
-        organizationId: org.organizationId,
-        previousManifestHash: null,
-        referencedPrincipalHeads: [],
-        referencedUserDeviceHeads: [],
-        state: {},
-        structuralHash: "c".repeat(64),
-        version: 1,
-      };
-    });
-    await db.insert(accessManifests).values(manifestRows);
-    await enqueuePendingTransparencyLeaves(db, {
-      leaves: manifestRows.map((row) => ({
-        epoch: row.epoch,
-        leafKind: "access_manifest_head" as const,
-        manifestHash: row.manifestHash,
-        objectId: row.objectId,
-        objectKind: "container" as const,
-        organizationId: row.organizationId,
-        prevHash: null,
-      })),
+    const manifestRows = await seedOverflowContainerManifests({
+      count: MAX_ENVELOPE_REQUIRED_LEAVES + 4,
       logId: provisioned.logId,
+      organizationId: org.organizationId,
+      tagPrefix: `cap-${org.organizationId}`,
     });
 
     const runtime = {

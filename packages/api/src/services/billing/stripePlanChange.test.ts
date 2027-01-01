@@ -1,15 +1,14 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import {
-  organizationBillingSeatEvents,
-  organizationBillingStripeSeats,
-} from "@tearleads/api-shared/schema";
+import { organizationBillingSeatEvents } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import { addEffectiveOrganizationMember } from "../../../test/helpers/billing/revenuecatWebhook";
 import {
   readPlanState as readState,
+  recordedStripeWrites,
   subscribedOrganization,
+  updateStripeSeatsRow,
 } from "../../../test/helpers/billing/stripePlanChangeFixtures";
 import { registerUser } from "../../../test/helpers/registerUser";
 import { resolvePendingStripeSeatCount } from "../../workflows/billing/stripe/stripePlanChange";
@@ -78,13 +77,7 @@ test("a declined upgrade after a scheduled downgrade leaves Stripe at the smalle
 
   // The paid Price restored for the charge is written back to Solo before
   // the answer, so the renewal invoice still charges Solo.
-  expect(
-    fake.writes.map(({ form, path }) => [
-      path,
-      form.get("price") ?? form.get("items[0][price]"),
-      form.get("proration_behavior"),
-    ]),
-  ).toEqual([
+  expect(recordedStripeWrites(fake)).toEqual([
     ["/v1/subscription_items/si_plan", "price_team_5", "none"],
     ["/v1/subscriptions/sub_plan", "price_team_10", "always_invoice"],
     ["/v1/invoices/in_upgrade/void", null, null],
@@ -196,13 +189,7 @@ test("an upgrade after a scheduled downgrade is charged from the paid plan", asy
 
   expect(await change("price_team_10", fake)).toBe("upgraded");
 
-  expect(
-    fake.writes.map(({ form, path }) => [
-      path,
-      form.get("price") ?? form.get("items[0][price]"),
-      form.get("proration_behavior"),
-    ]),
-  ).toEqual([
+  expect(recordedStripeWrites(fake)).toEqual([
     ["/v1/subscription_items/si_plan", "price_team_5", "none"],
     ["/v1/subscriptions/sub_plan", "price_team_10", "always_invoice"],
   ]);
@@ -216,13 +203,10 @@ test("a plan change still being applied refuses another", async () => {
   const { change, organizationId } = await subscribedOrganization({
     seatCount: 1,
   });
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({
-      leaseExpiresAt: new Date(Date.now() + 60_000),
-      leaseId: "plan:other",
-    })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, {
+    leaseExpiresAt: new Date(Date.now() + 60_000),
+    leaseId: "plan:other",
+  });
 
   await expect(change("price_team_5")).rejects.toMatchObject({
     code: "billing_plan_change_unavailable",
@@ -236,10 +220,7 @@ test("a Stripe subscription quarantined under native ownership cannot change", a
   });
   // A native store took ownership; the retained Stripe identity lost its
   // Price and owns no capacity.
-  await db
-    .update(organizationBillingStripeSeats)
-    .set({ priceId: null })
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+  await updateStripeSeatsRow(organizationId, { priceId: null });
   const fake = stripe();
 
   await expect(change("price_team_5", fake)).rejects.toMatchObject({

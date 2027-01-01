@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import { selectNamedProfileItems } from "../profileRunner";
 
 /** `packages/bob-and-alice`, where the multi-party keying scenarios live. */
 export const bobAndAliceRoot = resolve(
@@ -48,17 +49,5 @@ export function selectScenarios(
   scenarios: readonly Scenario[],
   filters: readonly string[],
 ): Scenario[] {
-  if (filters.length === 0) return [...scenarios];
-  const matches = (scenario: Scenario, filter: string) =>
-    scenario.name.toLowerCase().includes(filter.toLowerCase());
-  for (const filter of filters) {
-    if (!scenarios.some((scenario) => matches(scenario, filter))) {
-      throw new Error(
-        `No scenario matches "${filter}". Scenarios: ${scenarios.map((scenario) => scenario.name).join(", ")}.`,
-      );
-    }
-  }
-  return scenarios.filter((scenario) =>
-    filters.some((filter) => matches(scenario, filter)),
-  );
+  return selectNamedProfileItems(scenarios, filters, "scenario", "Scenarios");
 }

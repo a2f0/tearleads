@@ -1,44 +1,36 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
 import { trace } from "../harness/trace";
-import { type Folder, type User, World } from "../harness/world";
+import type { Folder } from "../harness/world";
+import {
+  createNestedFolders3,
+  createTeamGroup,
+  epochsOf,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
-
-function epochsOf(current: World, actor: User, path: readonly Folder[]) {
-  return Promise.all(path.map((folder) => current.keyEpoch(actor, folder)));
-}
+const scenario = useScenarioWorld();
 
 // root -> a -> b -> c -> d, with a group on `a` and a direct grant on `c`.
 // Removing a member rotates `a` under the group's successor key, and the
 // policy commit must carry `b`'s rekey under it before the server accepts it
 // (#2646). `c` and `d` are left for their grantee to repair.
 test("a group shrink above a deeper direct grant carries the level between", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const carol = await world.register("carol");
-  const dave = await world.register("dave");
-  const erin = await world.register("erin");
-  for (const member of [carol, dave, erin]) {
-    await world.addToOrganization(alice, member);
-  }
-
-  const a = await world.createFolder(alice, world.root(alice), "a");
-  const b = await world.createFolder(alice, a, "b");
-  const c = await world.createFolder(alice, b, "c");
+  const world = await scenario.create();
+  const [alice, carol, dave, erin] = await registerOrgMembers(world, "alice", [
+    "carol",
+    "dave",
+    "erin",
+  ]);
+  const [a, b, c] = await createNestedFolders3(world, alice);
   const d = await world.createFolder(alice, c, "d");
   const upper = await world.createDocument(alice, b, "upper v1");
   const lower = await world.createDocument(alice, d, "lower v1");
-  const team = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, team, carol);
-  await world.addToGroup(alice, team, erin);
+  const team = await createTeamGroup(world, alice, [carol, erin]);
   // The direct share lands while the group share's re-citation of the held
   // levels below `a` is still running (#2647).
   await world.shareWithGroup(alice, a, team, "write");
@@ -81,22 +73,15 @@ test.each([
 ])(
   "a group granted at two levels of one chain, %s, shrinks in one commit",
   async (_, lowerFirst) => {
-    world = await World.create();
-    const alice = await world.register("alice");
-    const bob = await world.register("bob");
-    const carol = await world.register("carol");
-    for (const member of [bob, carol]) {
-      await world.addToOrganization(alice, member);
-    }
-
-    const a = await world.createFolder(alice, world.root(alice), "a");
-    const b = await world.createFolder(alice, a, "b");
-    const c = await world.createFolder(alice, b, "c");
+    const world = await scenario.create();
+    const [alice, bob, carol] = await registerOrgMembers(world, "alice", [
+      "bob",
+      "carol",
+    ]);
+    const [a, b, c] = await createNestedFolders3(world, alice);
     const upper = await world.createDocument(alice, b, "upper v1");
     const lower = await world.createDocument(alice, c, "lower v1");
-    const team = await world.createGroup(alice, "Team");
-    await world.addToGroup(alice, team, bob);
-    await world.addToGroup(alice, team, carol);
+    const team = await createTeamGroup(world, alice, [bob, carol]);
     const [first, second] = lowerFirst ? [c, a] : [a, c];
     const level = (folder: Folder) => (folder === a ? "write" : "read");
     await world.shareWithGroup(alice, first, team, level(first));

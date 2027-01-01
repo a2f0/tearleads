@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   nonnegativeIntegerSchema,
   positiveIntegerSchema,
+  priceFieldsBaseSchema,
   providerFieldSchema,
   providerResponseSchema,
   providerStringSchema,
@@ -10,6 +11,7 @@ import {
   readProviderString,
   readStripeReferenceId,
   readUnixTimestamp,
+  recurringFieldsSchema,
 } from "./providerPayloadSchema";
 import {
   getSyncBillingTierForStripePrice,
@@ -65,18 +67,6 @@ const itemFieldsSchema = z.looseObject({
 
 const itemPriceIdSchema = z.looseObject({
   price: z.looseObject({ id: providerStringSchema }),
-});
-
-const priceFieldsSchema = z.looseObject({
-  currency: providerFieldSchema,
-  id: providerFieldSchema,
-  recurring: providerFieldSchema,
-  unit_amount: providerFieldSchema,
-});
-
-const recurringFieldsSchema = z.looseObject({
-  interval: providerFieldSchema,
-  interval_count: providerFieldSchema,
 });
 
 const customerFieldsSchema = z.looseObject({ email: providerFieldSchema });
@@ -161,7 +151,7 @@ export async function getSubscriptionBinding(
     logMissingSyncItem(subscriptionId, items, configuredPriceIds);
   }
   const item = readProviderObject(itemFieldsSchema, itemValue);
-  const price = readProviderObject(priceFieldsSchema, item.price);
+  const price = readProviderObject(priceFieldsBaseSchema, item.price);
   const recurring = readProviderObject(recurringFieldsSchema, price.recurring);
   const priceId = readProviderString(price.id);
   const tier = getSyncBillingTierForStripePrice(priceId, deps);

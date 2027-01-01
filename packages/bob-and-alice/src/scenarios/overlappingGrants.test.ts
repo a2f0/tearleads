@@ -1,21 +1,20 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
   expectAccess,
   expectNoSecurityIncidents,
 } from "../harness/expectations";
-import { World } from "../harness/world";
+import { primary } from "../harness/world";
+import {
+  createTeamGroup,
+  registerOrgMembers,
+  useScenarioWorld,
+} from "./scenarioSetup.testUtils";
 
-let world: World | null = null;
-afterEach(() => {
-  world?.dispose();
-  world = null;
-});
+const scenario = useScenarioWorld();
 
 test("a direct grant keeps access after the overlapping group grant goes", async () => {
-  world = await World.create();
-  const alice = await world.register("alice");
-  const bob = await world.register("bob");
-  await world.addToOrganization(alice, bob);
+  const world = await scenario.create();
+  const [alice, bob] = await registerOrgMembers(world, "alice", ["bob"]);
 
   const folder = await world.createFolder(alice, world.root(alice), "Shared");
   const document = await world.createDocument(
@@ -23,8 +22,7 @@ test("a direct grant keeps access after the overlapping group grant goes", async
     folder,
     "v1 before any share",
   );
-  const team = await world.createGroup(alice, "Team");
-  await world.addToGroup(alice, team, bob);
+  const team = await createTeamGroup(world, alice, [bob]);
   await world.shareWithGroup(alice, folder, team, "read");
   // Read access alone refuses an edit; a fresh install of the owner shows
   // only what the API committed.
@@ -34,8 +32,7 @@ test("a direct grant keeps access after the overlapping group grant goes", async
   await world.shareWithUser(alice, folder, bob);
   // With no realtime hints, refresh the folder's contents to learn the grant
   // before the original read-only editor can become writable.
-  const bobDevice = bob.devices[0];
-  if (!bobDevice) throw new Error("Expected Bob's original device");
+  const bobDevice = primary(bob);
   await (await bobDevice.tree()).refresh();
   await bobDevice.sdk.containerContents.discoverContainerDocuments(folder.id);
   await world.editDocument(bob, document, "bob recovered write access");

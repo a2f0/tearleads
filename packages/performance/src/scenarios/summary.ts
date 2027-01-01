@@ -1,5 +1,14 @@
 import type { RunClientSql } from "../canaries/report";
-import type { Range } from "../canaries/summary";
+import {
+  capturedRange,
+  diffMetricMap,
+  pairByKey,
+  type Range,
+  sameRange,
+  sortedKeys,
+  summaryPairChanged,
+  valueRange,
+} from "../profileSummary";
 import type { StatementSummary } from "../statements/summary";
 import type { ScenarioHttpSummary } from "./httpCapture";
 
@@ -57,21 +66,6 @@ export interface ScenarioChange {
   readonly routes: readonly ScenarioRouteChange[];
 }
 
-function range(values: readonly number[]): Range {
-  return { min: Math.min(...values), max: Math.max(...values) };
-}
-
-function capturedRange(counts: readonly (number | undefined)[]): Range | null {
-  const captured = counts.filter((count) => count !== undefined);
-  return captured.length === counts.length && captured.length > 0
-    ? range(captured)
-    : null;
-}
-
-function sortedKeys(keys: Iterable<string>): string[] {
-  return [...new Set(keys)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-}
-
 function pureRepeatsTotal(run: ScenarioSample): number | undefined {
   if (run.statements.status !== "captured") return undefined;
   const { summary } = run.statements;
@@ -127,13 +121,15 @@ export function summarizeScenarios(
     return {
       scenario,
       samples: group.length,
-      wallMs: range(group.map((run) => run.wallMs)),
-      requests: range(https.map((http) => http.requests)),
-      conflicts: range(https.map((http) => http.conflicts)),
-      requestBytes: range(https.map((http) => http.requestBytes)),
-      responseBytes: range(https.map((http) => http.responseBytes)),
-      serverMs: range(https.map((http) => http.serverMs)),
-      manifestCitations: range(https.map((http) => http.manifestCitations)),
+      wallMs: valueRange(group.map((run) => run.wallMs)),
+      requests: valueRange(https.map((http) => http.requests)),
+      conflicts: valueRange(https.map((http) => http.conflicts)),
+      requestBytes: valueRange(https.map((http) => http.requestBytes)),
+      responseBytes: valueRange(https.map((http) => http.responseBytes)),
+      serverMs: valueRange(https.map((http) => http.serverMs)),
+      manifestCitations: valueRange(
+        https.map((http) => http.manifestCitations),
+      ),
       apiStatements: capturedRange(
         group.map((run) =>
           run.statements.status === "captured"
@@ -155,12 +151,14 @@ export function summarizeScenarios(
           return [
             route,
             {
-              count: range(entries.map((entry) => entry?.count ?? 0)),
-              conflicts: range(entries.map((entry) => entry?.conflicts ?? 0)),
-              requestBytes: range(
+              count: valueRange(entries.map((entry) => entry?.count ?? 0)),
+              conflicts: valueRange(
+                entries.map((entry) => entry?.conflicts ?? 0),
+              ),
+              requestBytes: valueRange(
                 entries.map((entry) => entry?.requestBytes ?? 0),
               ),
-              responseBytes: range(
+              responseBytes: valueRange(
                 entries.map((entry) => entry?.responseBytes ?? 0),
               ),
             },
@@ -180,7 +178,6 @@ const absentRoute: ScenarioRouteSummary = {
   requestBytes: zero,
   responseBytes: zero,
 };
-const sameRange = (a: Range, b: Range) => a.min === b.min && a.max === b.max;
 const sameRoute = (a: ScenarioRouteSummary, b: ScenarioRouteSummary) =>
   sameRange(a.count, b.count) &&
   sameRange(a.conflicts, b.conflicts) &&
@@ -192,57 +189,42 @@ export function compareScenarios(
   before: readonly ScenarioSummary[],
   after: readonly ScenarioSummary[],
 ): ScenarioChange[] {
-  const afterByName = new Map(after.map((item) => [item.scenario, item]));
-  const beforeNames = new Set(before.map((item) => item.scenario));
-  const pairs: [ScenarioSummary | null, ScenarioSummary | null][] = [
-    ...before.map((item): [ScenarioSummary, ScenarioSummary | null] => [
-      item,
-      afterByName.get(item.scenario) ?? null,
-    ]),
-    ...after
-      .filter((item) => !beforeNames.has(item.scenario))
-      .map((item): [null, ScenarioSummary] => [null, item]),
-  ];
-  return pairs.map(([was, now]) => {
+  return pairByKey(before, after, (item) => item.scenario).map(([was, now]) => {
     const scenario = (now ?? was)?.scenario;
     if (!scenario) throw new Error("A scenario pair is empty.");
-    const routes = sortedKeys([
-      ...Object.keys(was?.byRoute ?? {}),
-      ...Object.keys(now?.byRoute ?? {}),
-    ]);
     return {
       scenario,
       before: was,
       after: now,
-      routes: routes
-        .map((route) => ({
-          route,
-          before: was?.byRoute[route] ?? absentRoute,
-          after: now?.byRoute[route] ?? absentRoute,
-        }))
-        .filter((change) => !sameRoute(change.before, change.after)),
+      routes: diffMetricMap(
+        was?.byRoute,
+        now?.byRoute,
+        absentRoute,
+        sameRoute,
+      ).map(({ key, before: prev, after: next }) => ({
+        route: key,
+        before: prev,
+        after: next,
+      })),
     };
   });
 }
 
 /** Whether a pair changed in requests, conflicts, bytes, SQL counts, or presence. */
 export function scenarioChanged(change: ScenarioChange): boolean {
-  const { before, after } = change;
-  if (!before || !after) return true;
-  return (
-    change.routes.length > 0 ||
-    !sameRange(before.requests, after.requests) ||
-    !sameRange(before.conflicts, after.conflicts) ||
-    !sameRange(before.requestBytes, after.requestBytes) ||
-    !sameRange(before.responseBytes, after.responseBytes) ||
-    (before.apiStatements !== null &&
-      after.apiStatements !== null &&
-      !sameRange(before.apiStatements, after.apiStatements)) ||
-    (before.pureReadRepeats !== null &&
-      after.pureReadRepeats !== null &&
-      !sameRange(before.pureReadRepeats, after.pureReadRepeats)) ||
-    (before.clientStatements !== null &&
-      after.clientStatements !== null &&
-      !sameRange(before.clientStatements, after.clientStatements))
+  return summaryPairChanged(
+    change,
+    change.routes.length > 0,
+    (before, after) => [
+      [before.requests, after.requests],
+      [before.conflicts, after.conflicts],
+      [before.requestBytes, after.requestBytes],
+      [before.responseBytes, after.responseBytes],
+    ],
+    (before, after) => [
+      [before.apiStatements, after.apiStatements],
+      [before.pureReadRepeats, after.pureReadRepeats],
+      [before.clientStatements, after.clientStatements],
+    ],
   );
 }

@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { readBoundedCaptureEnv } from "./captureFile";
 
 /** One line of a capture file. */
 export type CaptureRecord =
@@ -212,14 +213,15 @@ export interface CaptureVariables {
 export function readCaptureEnvironment(
   env: CaptureVariables,
 ): CaptureEnvironment {
-  const out = env.PERF_STATEMENTS_OUT;
-  if (!out) throw new Error("PERF_STATEMENTS_OUT must name the capture file.");
-  const limit = env.PERF_STATEMENTS_LIMIT;
-  if (limit !== undefined && !/^[1-9]\d*$/u.test(limit))
-    throw new Error("PERF_STATEMENTS_LIMIT must be a positive integer.");
+  const { out, limit } = readBoundedCaptureEnv(
+    env,
+    "PERF_STATEMENTS_OUT",
+    "PERF_STATEMENTS_LIMIT",
+    defaultCaptureLimit,
+  );
   return {
     out,
     paramHash: env.PERF_STATEMENTS_PARAM_HASH === "1",
-    limit: limit === undefined ? defaultCaptureLimit : Number(limit),
+    limit,
   };
 }

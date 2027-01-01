@@ -22,81 +22,134 @@ function bindOrg(input: {
   return seedNativeSubscriptionBinding({ ...input, seatCount: 1 });
 }
 
-test("a new native purchase cannot overwrite a restored organization binding", async () => {
-  const { user } = await registerPersonalOrganization();
-  const restoredOrganizationId = await createSecondaryOrganization(user);
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: restoredOrganizationId,
-    subscriptionId: "restored-subscription",
-  });
-
-  const outcome = await runRevenueCatWebhookWorkflow(
-    db,
-    buildNativeWebhookEvent({
-      appUserId: user.userId,
-      organizationId: restoredOrganizationId,
-      store: "APP_STORE",
-      subscriptionId: "new-subscription",
-      type: "INITIAL_PURCHASE",
-    }),
-  );
-
-  expect(outcome).toEqual({
-    reason: "Native purchases may only fund the buyer's personal organization",
-    status: "ignored",
-  });
-  expect(await readBillingSubscriptionId(restoredOrganizationId)).toBe(
-    "restored-subscription",
-  );
-});
-
-test("native lifecycle events route by subscription across two store bindings", async () => {
+async function setupPersonalAndSecondaryBindings(
+  bindings: ReadonlyArray<{
+    readonly productId?: string;
+    readonly status?: "active" | "disabled";
+    readonly store?: "APP_STORE" | "PLAY_STORE";
+    readonly subscriptionId: string;
+    readonly target: "personal" | "secondary";
+  }>,
+) {
   const { organizationId: personalOrganizationId, user } =
     await registerPersonalOrganization();
   const restoredOrganizationId = await createSecondaryOrganization(user);
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: personalOrganizationId,
-    subscriptionId: "apple-subscription",
-  });
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: restoredOrganizationId,
-    store: "PLAY_STORE",
-    subscriptionId: "play-subscription",
-  });
+  for (const binding of bindings) {
+    await bindOrg({
+      buyerId: user.userId,
+      organizationId:
+        binding.target === "personal"
+          ? personalOrganizationId
+          : restoredOrganizationId,
+      ...(binding.productId !== undefined
+        ? { productId: binding.productId }
+        : {}),
+      ...(binding.status !== undefined ? { status: binding.status } : {}),
+      ...(binding.store !== undefined ? { store: binding.store } : {}),
+      subscriptionId: binding.subscriptionId,
+    });
+  }
+  return { personalOrganizationId, restoredOrganizationId, user };
+}
 
+async function expectNativeOutcome(
+  input: Parameters<typeof buildNativeWebhookEvent>[0],
+  expected: { readonly reason: string; readonly status: "ignored" | "retry" },
+): Promise<void> {
+  expect(
+    await runRevenueCatWebhookWorkflow(db, buildNativeWebhookEvent(input)),
+  ).toEqual(expected);
+}
+
+async function expectNativeApplied(
+  input: Parameters<typeof buildNativeWebhookEvent>[0],
+  organizationId: string,
+  deps?: Parameters<typeof runRevenueCatWebhookWorkflow>[3],
+): Promise<void> {
   expect(
     await runRevenueCatWebhookWorkflow(
       db,
-      buildNativeWebhookEvent({
+      buildNativeWebhookEvent(input),
+      undefined,
+      deps,
+    ),
+  ).toMatchObject({ organizationId, status: "applied" });
+}
+
+test.each([
+  [
+    "a new native purchase cannot overwrite a restored organization binding",
+    "restored-subscription",
+    "APP_STORE",
+    "new-subscription",
+  ],
+  [
+    "a receipt-less initial purchase cannot overwrite a restored binding",
+    "restored-subscription-before-receipt-less-purchase",
+    "PLAY_STORE",
+    undefined,
+  ],
+] as const)(
+  "%s",
+  async (_name, existingSubscriptionId, store, incomingSubscriptionId) => {
+    const { restoredOrganizationId, user } =
+      await setupPersonalAndSecondaryBindings([
+        { subscriptionId: existingSubscriptionId, target: "secondary" },
+      ]);
+
+    await expectNativeOutcome(
+      {
         appUserId: user.userId,
         organizationId: restoredOrganizationId,
-        store: "APP_STORE",
-        subscriptionId: "apple-subscription",
-        type: "RENEWAL",
-      }),
-    ),
-  ).toMatchObject({
-    organizationId: personalOrganizationId,
-    status: "applied",
-  });
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      buildNativeWebhookEvent({
-        appUserId: user.userId,
-        organizationId: personalOrganizationId,
+        store,
+        ...(incomingSubscriptionId !== undefined
+          ? { subscriptionId: incomingSubscriptionId }
+          : {}),
+        type: "INITIAL_PURCHASE",
+      },
+      {
+        reason:
+          "Native purchases may only fund the buyer's personal organization",
+        status: "ignored",
+      },
+    );
+    expect(await readBillingSubscriptionId(restoredOrganizationId)).toBe(
+      existingSubscriptionId,
+    );
+  },
+);
+
+test("native lifecycle events route by subscription across two store bindings", async () => {
+  const { personalOrganizationId, restoredOrganizationId, user } =
+    await setupPersonalAndSecondaryBindings([
+      { subscriptionId: "apple-subscription", target: "personal" },
+      {
         store: "PLAY_STORE",
         subscriptionId: "play-subscription",
-        type: "RENEWAL",
-      }),
-    ),
-  ).toMatchObject({
-    organizationId: restoredOrganizationId,
-    status: "applied",
-  });
+        target: "secondary",
+      },
+    ]);
+
+  await expectNativeApplied(
+    {
+      appUserId: user.userId,
+      organizationId: restoredOrganizationId,
+      store: "APP_STORE",
+      subscriptionId: "apple-subscription",
+      type: "RENEWAL",
+    },
+    personalOrganizationId,
+  );
+  await expectNativeApplied(
+    {
+      appUserId: user.userId,
+      organizationId: personalOrganizationId,
+      store: "PLAY_STORE",
+      subscriptionId: "play-subscription",
+      type: "RENEWAL",
+    },
+    restoredOrganizationId,
+  );
   expect(await readBillingSubscriptionId(personalOrganizationId)).toBe(
     "apple-subscription",
   );
@@ -104,114 +157,68 @@ test("native lifecycle events route by subscription across two store bindings", 
     "play-subscription",
   );
 
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      buildNativeWebhookEvent({
-        appUserId: user.userId,
-        organizationId: restoredOrganizationId,
-        store: "PLAY_STORE",
-        type: "RENEWAL",
-      }),
-    ),
-  ).toEqual({
-    reason: "Event carried no organization id",
-    status: "ignored",
-  });
+  await expectNativeOutcome(
+    {
+      appUserId: user.userId,
+      organizationId: restoredOrganizationId,
+      store: "PLAY_STORE",
+      type: "RENEWAL",
+    },
+    { reason: "Event carried no organization id", status: "ignored" },
+  );
 });
 
 test("a missing receipt id routes to the unique restored binding", async () => {
-  const { organizationId: personalOrganizationId, user } =
-    await registerPersonalOrganization();
-  const restoredOrganizationId = await createSecondaryOrganization(user);
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: restoredOrganizationId,
-    subscriptionId: "restored-subscription-with-omitted-event-id",
-  });
+  const { personalOrganizationId, restoredOrganizationId, user } =
+    await setupPersonalAndSecondaryBindings([
+      {
+        subscriptionId: "restored-subscription-with-omitted-event-id",
+        target: "secondary",
+      },
+    ]);
 
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      buildNativeWebhookEvent({
-        appUserId: user.userId,
-        organizationId: personalOrganizationId,
-        store: "APP_STORE",
-        type: "RENEWAL",
-      }),
-    ),
-  ).toMatchObject({
-    organizationId: restoredOrganizationId,
-    status: "applied",
-  });
+  await expectNativeApplied(
+    {
+      appUserId: user.userId,
+      organizationId: personalOrganizationId,
+      store: "APP_STORE",
+      type: "RENEWAL",
+    },
+    restoredOrganizationId,
+  );
   expect(await readBillingSubscriptionId(restoredOrganizationId)).toBe(
     "restored-subscription-with-omitted-event-id",
   );
 });
 
 test("a receipt-less lifecycle event fails closed across retained bindings", async () => {
-  const { organizationId: personalOrganizationId, user } =
-    await registerPersonalOrganization();
-  const disabledOrganizationId = await createSecondaryOrganization(user);
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: disabledOrganizationId,
-    status: "disabled",
-    subscriptionId: "disabled-retained-subscription",
-  });
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: personalOrganizationId,
-    subscriptionId: "active-retained-subscription",
-  });
+  const {
+    personalOrganizationId,
+    restoredOrganizationId: disabledOrganizationId,
+    user,
+  } = await setupPersonalAndSecondaryBindings([
+    {
+      status: "disabled",
+      subscriptionId: "disabled-retained-subscription",
+      target: "secondary",
+    },
+    { subscriptionId: "active-retained-subscription", target: "personal" },
+  ]);
 
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      buildNativeWebhookEvent({
-        appUserId: user.userId,
-        organizationId: personalOrganizationId,
-        store: "APP_STORE",
-        type: "RENEWAL",
-      }),
-    ),
-  ).toEqual({
-    reason: "Event carried no organization id",
-    status: "ignored",
-  });
+  await expectNativeOutcome(
+    {
+      appUserId: user.userId,
+      organizationId: personalOrganizationId,
+      store: "APP_STORE",
+      type: "RENEWAL",
+    },
+    { reason: "Event carried no organization id", status: "ignored" },
+  );
   expect(await readBillingSubscriptionId(disabledOrganizationId)).toBe(
     "disabled-retained-subscription",
   );
   expect(await readBillingSubscriptionId(personalOrganizationId)).toBe(
     "active-retained-subscription",
-  );
-});
-
-test("a receipt-less initial purchase cannot overwrite a restored binding", async () => {
-  const { user } = await registerPersonalOrganization();
-  const restoredOrganizationId = await createSecondaryOrganization(user);
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: restoredOrganizationId,
-    subscriptionId: "restored-subscription-before-receipt-less-purchase",
-  });
-
-  expect(
-    await runRevenueCatWebhookWorkflow(
-      db,
-      buildNativeWebhookEvent({
-        appUserId: user.userId,
-        organizationId: restoredOrganizationId,
-        store: "PLAY_STORE",
-        type: "INITIAL_PURCHASE",
-      }),
-    ),
-  ).toEqual({
-    reason: "Native purchases may only fund the buyer's personal organization",
-    status: "ignored",
-  });
-  expect(await readBillingSubscriptionId(restoredOrganizationId)).toBe(
-    "restored-subscription-before-receipt-less-purchase",
   );
 });
 
@@ -224,21 +231,19 @@ test("unmatched native lifecycle receipts cannot use the mutable orgId", async (
     subscriptionId: "known-personal-subscription",
   });
   for (const type of ["RENEWAL", "EXPIRATION"] as const) {
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        buildNativeWebhookEvent({
-          appUserId: user.userId,
-          organizationId: personalOrganizationId,
-          store: "APP_STORE",
-          subscriptionId: `${type.toLowerCase()}-unknown-subscription`,
-          type,
-        }),
-      ),
-    ).toEqual({
-      reason: "Native event conflicts with an existing native subscription",
-      status: "retry",
-    });
+    await expectNativeOutcome(
+      {
+        appUserId: user.userId,
+        organizationId: personalOrganizationId,
+        store: "APP_STORE",
+        subscriptionId: `${type.toLowerCase()}-unknown-subscription`,
+        type,
+      },
+      {
+        reason: "Native event conflicts with an existing native subscription",
+        status: "retry",
+      },
+    );
   }
   expect(await readBillingSubscriptionId(personalOrganizationId)).toBe(
     "known-personal-subscription",
@@ -246,21 +251,19 @@ test("unmatched native lifecycle receipts cannot use the mutable orgId", async (
 });
 
 test("a replacement Play token fails closed across same-tier bindings", async () => {
-  const { organizationId: personalOrganizationId, user } =
-    await registerPersonalOrganization();
-  const restoredOrganizationId = await createSecondaryOrganization(user);
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: personalOrganizationId,
-    store: "PLAY_STORE",
-    subscriptionId: "first-play-subscription",
-  });
-  await bindOrg({
-    buyerId: user.userId,
-    organizationId: restoredOrganizationId,
-    store: "PLAY_STORE",
-    subscriptionId: "second-play-subscription",
-  });
+  const { personalOrganizationId, restoredOrganizationId, user } =
+    await setupPersonalAndSecondaryBindings([
+      {
+        store: "PLAY_STORE",
+        subscriptionId: "first-play-subscription",
+        target: "personal",
+      },
+      {
+        store: "PLAY_STORE",
+        subscriptionId: "second-play-subscription",
+        target: "secondary",
+      },
+    ]);
 
   const replacementEvent = buildNativeWebhookEvent({
     appUserId: user.userId,
@@ -309,22 +312,20 @@ for (const [sourceStore, sourceSubscriptionId] of [
       store: sourceStore,
       subscriptionId: sourceSubscriptionId,
     });
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        buildNativeWebhookEvent({
-          appUserId: user.userId,
-          newProductId: "sync_team_5_monthly",
-          organizationId: personalOrganizationId,
-          store: "PLAY_STORE",
-          subscriptionId: "unrelated-play-subscription",
-          type: "PRODUCT_CHANGE",
-        }),
-      ),
-    ).toEqual({
-      reason: "Product change does not match a bound native subscription",
-      status: "ignored",
-    });
+    await expectNativeOutcome(
+      {
+        appUserId: user.userId,
+        newProductId: "sync_team_5_monthly",
+        organizationId: personalOrganizationId,
+        store: "PLAY_STORE",
+        subscriptionId: "unrelated-play-subscription",
+        type: "PRODUCT_CHANGE",
+      },
+      {
+        reason: "Product change does not match a bound native subscription",
+        status: "ignored",
+      },
+    );
     expect(await readBillingSubscriptionId(personalOrganizationId)).toBe(
       sourceSubscriptionId,
     );
@@ -333,61 +334,57 @@ for (const [sourceStore, sourceSubscriptionId] of [
 
 for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
   test(`an applied Play change routes its ${eventType} despite a wrong orgId`, async () => {
-    const { organizationId: personalOrganizationId, user } =
-      await registerPersonalOrganization();
-    const restoredId = await createSecondaryOrganization(user);
     const caseId = crypto.randomUUID();
     const unrelatedSubscriptionId = `unrelated-team-subscription-${caseId}`;
     const predecessorToken = `restored-solo-subscription-${caseId}`;
     const replacementToken = `applied-replacement-play-token-${caseId}`;
-    await bindOrg({
-      buyerId: user.userId,
-      organizationId: personalOrganizationId,
-      productId: "sync_team_5_monthly",
-      subscriptionId: unrelatedSubscriptionId,
-    });
-    await bindOrg({
-      buyerId: user.userId,
-      organizationId: restoredId,
-      productId: "sync_solo_monthly",
-      store: "PLAY_STORE",
-      subscriptionId: predecessorToken,
-    });
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        buildNativeWebhookEvent({
+    const {
+      personalOrganizationId,
+      restoredOrganizationId: restoredId,
+      user,
+    } = await setupPersonalAndSecondaryBindings([
+      {
+        productId: "sync_team_5_monthly",
+        subscriptionId: unrelatedSubscriptionId,
+        target: "personal",
+      },
+      {
+        productId: "sync_solo_monthly",
+        store: "PLAY_STORE",
+        subscriptionId: predecessorToken,
+        target: "secondary",
+      },
+    ]);
+    await expectNativeApplied(
+      {
+        appUserId: user.userId,
+        newProductId: "sync_team_5_monthly",
+        organizationId: personalOrganizationId,
+        store: "PLAY_STORE",
+        subscriptionId: predecessorToken,
+        type: "PRODUCT_CHANGE",
+      },
+      restoredId,
+    );
+    await expectNativeApplied(
+      {
+        appUserId: user.userId,
+        organizationId: personalOrganizationId,
+        productId: "sync_team_5_monthly",
+        store: "PLAY_STORE",
+        subscriptionId: replacementToken,
+        type: eventType,
+      },
+      restoredId,
+      {
+        revenuecat: playReplacementApiDeps({
           appUserId: user.userId,
-          newProductId: "sync_team_5_monthly",
-          organizationId: personalOrganizationId,
-          store: "PLAY_STORE",
-          subscriptionId: predecessorToken,
-          type: "PRODUCT_CHANGE",
-        }),
-      ),
-    ).toMatchObject({ organizationId: restoredId, status: "applied" });
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        buildNativeWebhookEvent({
-          appUserId: user.userId,
-          organizationId: personalOrganizationId,
+          predecessorSubscriptionId: predecessorToken,
           productId: "sync_team_5_monthly",
-          store: "PLAY_STORE",
-          subscriptionId: replacementToken,
-          type: eventType,
+          replacementSubscriptionId: replacementToken,
         }),
-        undefined,
-        {
-          revenuecat: playReplacementApiDeps({
-            appUserId: user.userId,
-            predecessorSubscriptionId: predecessorToken,
-            productId: "sync_team_5_monthly",
-            replacementSubscriptionId: replacementToken,
-          }),
-        },
-      ),
-    ).toMatchObject({ organizationId: restoredId, status: "applied" });
+      },
+    );
     expect(await readBillingSubscriptionId(restoredId)).toBe(replacementToken);
     expect(await readBillingProductId(restoredId)).toBe("sync_team_5_monthly");
     expect(await readBillingSubscriptionId(personalOrganizationId)).toBe(

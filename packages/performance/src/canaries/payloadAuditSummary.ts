@@ -1,12 +1,6 @@
 import type { PayloadRequestRecord } from "./payloadAudit";
 
-export interface FieldByteTotal {
-  readonly field: string;
-  readonly bytes: number;
-}
-
-export interface RoutePayloadSummary {
-  readonly route: string;
+type PayloadByteTotals = {
   readonly requests: number;
   readonly requestBytes: number;
   readonly responseBytes: number;
@@ -14,6 +8,15 @@ export interface RoutePayloadSummary {
   readonly redeliveredBytes: number;
   readonly reDownloadedUploadBytes: number;
   readonly manifestCitations: number;
+};
+
+export interface FieldByteTotal {
+  readonly field: string;
+  readonly bytes: number;
+}
+
+export interface RoutePayloadSummary extends PayloadByteTotals {
+  readonly route: string;
   readonly topRequestFields: readonly FieldByteTotal[];
   readonly topResponseFields: readonly FieldByteTotal[];
 }
@@ -42,14 +45,7 @@ export interface IssuerStackCount {
   readonly count: number;
 }
 
-export interface PayloadAuditSummary {
-  readonly requests: number;
-  readonly requestBytes: number;
-  readonly responseBytes: number;
-  readonly echoBytes: number;
-  readonly redeliveredBytes: number;
-  readonly reDownloadedUploadBytes: number;
-  readonly manifestCitations: number;
+export interface PayloadAuditSummary extends PayloadByteTotals {
   readonly exactHeadRereadsCount: number;
   readonly byPane: readonly PanePayloadSummary[];
   readonly byRoute: readonly RoutePayloadSummary[];
@@ -105,40 +101,61 @@ function addFields(
   }
 }
 
+type MutableByteTotals = {
+  -readonly [K in keyof PayloadByteTotals]: PayloadByteTotals[K];
+};
+
+function emptyByteTotals(): MutableByteTotals {
+  return {
+    requests: 0,
+    requestBytes: 0,
+    responseBytes: 0,
+    echoBytes: 0,
+    redeliveredBytes: 0,
+    reDownloadedUploadBytes: 0,
+    manifestCitations: 0,
+  };
+}
+
+function addByteTotals(
+  target: MutableByteTotals,
+  rec: PayloadRequestRecord,
+): void {
+  target.requests += 1;
+  target.requestBytes += rec.requestBytes;
+  target.responseBytes += rec.responseBytes;
+  target.echoBytes += rec.echoBytes;
+  target.redeliveredBytes += rec.redeliveredBytes;
+  target.reDownloadedUploadBytes += rec.reDownloadedUploadBytes;
+  target.manifestCitations += rec.knownManifestsCount;
+}
+
+function byTotalWireBytesDesc(
+  a: { readonly requestBytes: number; readonly responseBytes: number },
+  b: { readonly requestBytes: number; readonly responseBytes: number },
+): number {
+  return b.responseBytes + b.requestBytes - (a.responseBytes + a.requestBytes);
+}
+
 function summarizePanes(
   records: readonly PayloadRequestRecord[],
 ): PanePayloadSummary[] {
-  const map = new Map<
-    string,
-    {
-      requests: number;
-      requestBytes: number;
-      responseBytes: number;
-      redeliveredBytes: number;
-      reDownloadedUploadBytes: number;
-    }
-  >();
+  const map = new Map<string, MutableByteTotals>();
   for (const rec of records) {
-    const entry = map.get(rec.pane) ?? {
-      requests: 0,
-      requestBytes: 0,
-      responseBytes: 0,
-      redeliveredBytes: 0,
-      reDownloadedUploadBytes: 0,
-    };
-    entry.requests += 1;
-    entry.requestBytes += rec.requestBytes;
-    entry.responseBytes += rec.responseBytes;
-    entry.redeliveredBytes += rec.redeliveredBytes;
-    entry.reDownloadedUploadBytes += rec.reDownloadedUploadBytes;
+    const entry = map.get(rec.pane) ?? emptyByteTotals();
+    addByteTotals(entry, rec);
     map.set(rec.pane, entry);
   }
   return [...map]
-    .map(([pane, stats]) => ({ pane, ...stats }))
-    .sort(
-      (a, b) =>
-        b.responseBytes + b.requestBytes - (a.responseBytes + a.requestBytes),
-    );
+    .map(([pane, stats]) => ({
+      pane,
+      requests: stats.requests,
+      requestBytes: stats.requestBytes,
+      responseBytes: stats.responseBytes,
+      redeliveredBytes: stats.redeliveredBytes,
+      reDownloadedUploadBytes: stats.reDownloadedUploadBytes,
+    }))
+    .sort(byTotalWireBytesDesc);
 }
 
 function summarizeRoutes(
@@ -146,142 +163,80 @@ function summarizeRoutes(
 ): RoutePayloadSummary[] {
   const map = new Map<
     string,
-    {
-      requests: number;
-      requestBytes: number;
-      responseBytes: number;
-      echoBytes: number;
-      redeliveredBytes: number;
-      reDownloadedUploadBytes: number;
-      manifestCitations: number;
+    MutableByteTotals & {
       reqFields: Map<string, number>;
       resFields: Map<string, number>;
     }
   >();
   for (const rec of records) {
     const entry = map.get(rec.route) ?? {
-      requests: 0,
-      requestBytes: 0,
-      responseBytes: 0,
-      echoBytes: 0,
-      redeliveredBytes: 0,
-      reDownloadedUploadBytes: 0,
-      manifestCitations: 0,
+      ...emptyByteTotals(),
       reqFields: new Map(),
       resFields: new Map(),
     };
-    entry.requests += 1;
-    entry.requestBytes += rec.requestBytes;
-    entry.responseBytes += rec.responseBytes;
-    entry.echoBytes += rec.echoBytes;
-    entry.redeliveredBytes += rec.redeliveredBytes;
-    entry.reDownloadedUploadBytes += rec.reDownloadedUploadBytes;
-    entry.manifestCitations += rec.knownManifestsCount;
+    addByteTotals(entry, rec);
     addFields(entry.reqFields, rec.requestFieldBytes);
     addFields(entry.resFields, rec.responseFieldBytes);
     map.set(rec.route, entry);
   }
   return [...map]
-    .map(([route, stats]) => ({
+    .map(([route, { reqFields, resFields, ...totals }]) => ({
       route,
-      requests: stats.requests,
-      requestBytes: stats.requestBytes,
-      responseBytes: stats.responseBytes,
-      echoBytes: stats.echoBytes,
-      redeliveredBytes: stats.redeliveredBytes,
-      reDownloadedUploadBytes: stats.reDownloadedUploadBytes,
-      manifestCitations: stats.manifestCitations,
-      topRequestFields: topFields(stats.reqFields),
-      topResponseFields: topFields(stats.resFields),
+      ...totals,
+      topRequestFields: topFields(reqFields),
+      topResponseFields: topFields(resFields),
     }))
-    .sort(
-      (a, b) =>
-        b.responseBytes + b.requestBytes - (a.responseBytes + a.requestBytes),
-    );
+    .sort(byTotalWireBytesDesc);
+}
+
+function countRepeated<T extends object>(
+  records: readonly PayloadRequestRecord[],
+  extract: (rec: PayloadRequestRecord) => readonly [string, T] | null,
+): (T & { readonly count: number })[] {
+  const counts = new Map<string, T & { count: number }>();
+  for (const rec of records) {
+    const pair = extract(rec);
+    if (!pair) continue;
+    const [key, item] = pair;
+    const existing = counts.get(key);
+    if (existing) existing.count += 1;
+    else counts.set(key, { ...item, count: 1 });
+  }
+  return [...counts.values()]
+    .filter((entry) => entry.count > 1)
+    .sort((a, b) => b.count - a.count);
 }
 
 function summarizeHeadRereads(
   records: readonly PayloadRequestRecord[],
 ): ExactHeadReread[] {
-  const counts = new Map<
-    string,
-    {
-      pane: string;
-      route: string;
-      principal: string;
-      version: string;
-      stateHash: string;
-      count: number;
-    }
-  >();
-  for (const rec of records) {
-    if (!rec.policyHead) continue;
+  return countRepeated(records, (rec) => {
+    if (!rec.policyHead) return null;
     const key = `${rec.pane}\0${rec.route}\0${rec.policyHead.principal}\0${rec.policyHead.version}\0${rec.policyHead.stateHash}`;
-    const entry = counts.get(key) ?? {
-      pane: rec.pane,
-      route: rec.route,
-      ...rec.policyHead,
-      count: 0,
-    };
-    entry.count += 1;
-    counts.set(key, entry);
-  }
-  return [...counts.values()]
-    .filter((entry) => entry.count > 1)
-    .map(({ count, ...rest }) => ({ ...rest, extraReads: count - 1 }))
-    .sort((a, b) => b.extraReads - a.extraReads);
+    return [key, { pane: rec.pane, route: rec.route, ...rec.policyHead }];
+  }).map(({ count, ...rest }) => ({ ...rest, extraReads: count - 1 }));
 }
 
 function summarizeIssuers(
   records: readonly PayloadRequestRecord[],
 ): IssuerStackCount[] {
-  const counts = new Map<
-    string,
-    { route: string; stack: string; count: number }
-  >();
-  for (const rec of records) {
-    if (!rec.issuerStack) continue;
-    const key = `${rec.route}\0${rec.issuerStack}`;
-    const entry = counts.get(key) ?? {
-      route: rec.route,
-      stack: rec.issuerStack,
-      count: 0,
-    };
-    entry.count += 1;
-    counts.set(key, entry);
-  }
-  return [...counts.values()]
-    .filter((entry) => entry.count > 1)
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 15);
+  return countRepeated(records, (rec) => {
+    if (!rec.issuerStack) return null;
+    return [
+      `${rec.route}\0${rec.issuerStack}`,
+      { route: rec.route, stack: rec.issuerStack },
+    ];
+  }).slice(0, 15);
 }
 
 export function summarizePayloadAudit(
   records: readonly PayloadRequestRecord[],
 ): PayloadAuditSummary {
-  let requestBytes = 0;
-  let responseBytes = 0;
-  let echoBytes = 0;
-  let redeliveredBytes = 0;
-  let reDownloadedUploadBytes = 0;
-  let manifestCitations = 0;
-  for (const rec of records) {
-    requestBytes += rec.requestBytes;
-    responseBytes += rec.responseBytes;
-    echoBytes += rec.echoBytes;
-    redeliveredBytes += rec.redeliveredBytes;
-    reDownloadedUploadBytes += rec.reDownloadedUploadBytes;
-    manifestCitations += rec.knownManifestsCount;
-  }
+  const totals = emptyByteTotals();
+  for (const rec of records) addByteTotals(totals, rec);
   const exactHeadRereads = summarizeHeadRereads(records);
   return {
-    requests: records.length,
-    requestBytes,
-    responseBytes,
-    echoBytes,
-    redeliveredBytes,
-    reDownloadedUploadBytes,
-    manifestCitations,
+    ...totals,
     exactHeadRereadsCount: exactHeadRereads.reduce(
       (sum, item) => sum + item.extraReads,
       0,

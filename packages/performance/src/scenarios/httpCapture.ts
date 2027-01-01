@@ -31,7 +31,7 @@ export interface ScenarioRouteMetrics {
   readonly serverMs: number;
 }
 
-export interface ScenarioHttpSummary {
+type ScenarioHttpCounters = {
   readonly requests: number;
   readonly requestBytes: number;
   readonly responseBytes: number;
@@ -40,6 +40,9 @@ export interface ScenarioHttpSummary {
   readonly clientErrors: number;
   readonly manifestCitations: number;
   readonly truncated: boolean;
+};
+
+export interface ScenarioHttpSummary extends ScenarioHttpCounters {
   readonly statuses: Readonly<Record<string, number>>;
   readonly errorCodes: Readonly<Record<string, number>>;
   readonly operations: Readonly<Record<string, number>>;
@@ -113,28 +116,18 @@ function sortedCounts(
   );
 }
 
-interface MutableRouteStats {
-  count: number;
-  conflicts: number;
-  requestBytes: number;
-  responseBytes: number;
-  serverMs: number;
-}
+type MutableRouteStats = {
+  -readonly [K in keyof ScenarioRouteMetrics]: ScenarioRouteMetrics[K];
+};
 
-interface MutableHttpTotals {
-  requests: number;
-  requestBytes: number;
-  responseBytes: number;
-  serverMs: number;
-  conflicts: number;
-  clientErrors: number;
-  manifestCitations: number;
-  truncated: boolean;
+type MutableHttpTotals = {
+  -readonly [K in keyof ScenarioHttpCounters]: ScenarioHttpCounters[K];
+} & {
   readonly statuses: Map<string, number>;
   readonly errorCodes: Map<string, number>;
   readonly operations: Map<string, number>;
   readonly routes: Map<string, MutableRouteStats>;
-}
+};
 
 function addCount(map: Map<string, number>, key: string): void {
   map.set(key, (map.get(key) ?? 0) + 1);

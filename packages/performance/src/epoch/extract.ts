@@ -260,38 +260,31 @@ function isZeroRequestRun(run: CanaryRun): boolean {
   );
 }
 
+function constantPayloadFields(value: 0 | null) {
+  return {
+    requests: value,
+    requestBytes: value,
+    responseBytes: value,
+    redundantBytes: value,
+    echoBytes: value,
+    redeliveredBytes: value,
+    reDownloadedUploadBytes: value,
+    exactHeadRereads: value,
+    manifestCitations: value,
+  };
+}
+
 function extractPayloadFields(run: CanaryRun, payloadAuditEnabled: boolean) {
   const payload =
     run.payloadAudit?.status === "captured" ? run.payloadAudit.summary : null;
   if (!payload) {
-    if (
+    return constantPayloadFields(
       payloadAuditEnabled &&
-      run.payloadAudit?.status === "missing" &&
-      isZeroRequestRun(run)
-    ) {
-      return {
-        requests: 0,
-        requestBytes: 0,
-        responseBytes: 0,
-        redundantBytes: 0,
-        echoBytes: 0,
-        redeliveredBytes: 0,
-        reDownloadedUploadBytes: 0,
-        exactHeadRereads: 0,
-        manifestCitations: 0,
-      };
-    }
-    return {
-      requests: null,
-      requestBytes: null,
-      responseBytes: null,
-      redundantBytes: null,
-      echoBytes: null,
-      redeliveredBytes: null,
-      reDownloadedUploadBytes: null,
-      exactHeadRereads: null,
-      manifestCitations: null,
-    };
+        run.payloadAudit?.status === "missing" &&
+        isZeroRequestRun(run)
+        ? 0
+        : null,
+    );
   }
   return {
     requests: payload.requests,

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { profileCaptureEnv, readCaptureSummary } from "../profileRunner";
 import { readCaptureFile } from "../statements/captureFile";
 import {
   parseClientSqlCapture,
@@ -115,16 +116,10 @@ function buildCanaryEnv(
   return {
     ...process.env,
     ...profileEnvironment,
-    ...(input.capture && {
-      PERF_STATEMENTS_OUT: input.capture.out,
-      PERF_STATEMENTS_PARAM_HASH: input.capture.paramHash ? "1" : "0",
-    }),
-    ...(input.clientSql && {
-      PERF_CLIENT_SQL_OUT: input.clientSql.out,
-    }),
-    ...(input.payloadAudit && {
-      PERF_PAYLOAD_AUDIT_OUT: input.payloadAudit.out,
-      PERF_PAYLOAD_AUDIT_STACKS: input.payloadAudit.stacks ? "1" : "0",
+    ...profileCaptureEnv({
+      ...(input.capture && { statements: input.capture }),
+      ...(input.clientSql && { clientSql: input.clientSql }),
+      ...(input.payloadAudit && { payloadAudit: input.payloadAudit }),
     }),
   };
 }
@@ -180,32 +175,16 @@ export async function runCanary(input: CanaryRunInput): Promise<CanaryRun> {
   };
 }
 
-async function capturedClientSql(capture: string): Promise<RunClientSql> {
-  const text = await readCaptureFile(capture).catch(() => null);
-  if (text === null) return { status: "missing", capture };
-  try {
-    return {
-      status: "captured",
-      capture,
-      summary: summarizeClientSqlCapture(parseClientSqlCapture(text)),
-    };
-  } catch {
-    return { status: "missing", capture };
-  }
+function capturedClientSql(capture: string): Promise<RunClientSql> {
+  return readCaptureSummary(capture, (text) =>
+    summarizeClientSqlCapture(parseClientSqlCapture(text)),
+  );
 }
 
-async function capturedPayloadAudit(capture: string): Promise<RunPayloadAudit> {
-  const text = await readCaptureFile(capture).catch(() => null);
-  if (text === null) return { status: "missing", capture };
-  try {
-    return {
-      status: "captured",
-      capture,
-      summary: summarizePayloadAudit(parsePayloadAudit(text)),
-    };
-  } catch {
-    return { status: "missing", capture };
-  }
+function capturedPayloadAudit(capture: string): Promise<RunPayloadAudit> {
+  return readCaptureSummary(capture, (text) =>
+    summarizePayloadAudit(parsePayloadAudit(text)),
+  );
 }
 
 /**

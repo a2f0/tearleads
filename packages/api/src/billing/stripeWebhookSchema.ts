@@ -98,11 +98,6 @@ export const linePriceDetailsSchema = z.looseObject({
   unit_amount_decimal: providerFieldSchema,
 });
 
-export const recurringFieldsSchema = z.looseObject({
-  interval: providerFieldSchema,
-  interval_count: providerFieldSchema,
-});
-
 export const lineParentSchema = z.looseObject({
   invoice_item_details: providerFieldSchema,
   subscription_item_details: providerFieldSchema,

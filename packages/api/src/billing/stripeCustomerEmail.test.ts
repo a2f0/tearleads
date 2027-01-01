@@ -91,6 +91,14 @@ test("a subscription without any email reports no recovery path", async () => {
   ).toBe(false);
 });
 
+function promoteWithFetch(fetchImpl: typeof fetch) {
+  return promoteCustomerEmail(
+    binding({ paymentMethodBillingEmail: "buyer@example.com" }),
+    "sub_1",
+    { env: { STRIPE_SECRET_KEY: "sk_test_123" }, fetchImpl },
+  );
+}
+
 for (const [label, status] of [
   ["rate limit", 429],
   ["server failure", 500],
@@ -98,32 +106,18 @@ for (const [label, status] of [
   test(`a ${label} remains retryable`, async () => {
     const fetchImpl = mock(() =>
       Promise.resolve(new Response("{}", { status })),
-    );
+    ) as unknown as typeof fetch;
 
-    await expect(
-      promoteCustomerEmail(
-        binding({ paymentMethodBillingEmail: "buyer@example.com" }),
-        "sub_1",
-        {
-          env: { STRIPE_SECRET_KEY: "sk_test_123" },
-          fetchImpl: fetchImpl as unknown as typeof fetch,
-        },
-      ),
-    ).rejects.toMatchObject({ status });
+    await expect(promoteWithFetch(fetchImpl)).rejects.toMatchObject({ status });
   });
 }
 
 test("a transport failure remains retryable", async () => {
-  const fetchImpl = mock(() => Promise.reject(new Error("offline")));
+  const fetchImpl = mock(() =>
+    Promise.reject(new Error("offline")),
+  ) as unknown as typeof fetch;
 
-  await expect(
-    promoteCustomerEmail(
-      binding({ paymentMethodBillingEmail: "buyer@example.com" }),
-      "sub_1",
-      {
-        env: { STRIPE_SECRET_KEY: "sk_test_123" },
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-      },
-    ),
-  ).rejects.toBeInstanceOf(StripeApiError);
+  await expect(promoteWithFetch(fetchImpl)).rejects.toBeInstanceOf(
+    StripeApiError,
+  );
 });

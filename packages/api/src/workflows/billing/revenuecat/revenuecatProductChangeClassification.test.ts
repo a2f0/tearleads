@@ -52,63 +52,44 @@ function resolveProductChange(input: {
   });
 }
 
-test("a product change rejects a different RevenueCat buyer", () => {
-  expect(
-    resolveProductChange({
-      event: { ...PRODUCT_CHANGE, app_user_id: "different-buyer" },
-    }),
-  ).toEqual({
-    kind: "ignore",
-    reason: PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
-  });
-});
-
-test("a product change rejects a mismatched bound seat capacity", () => {
-  expect(
-    resolveProductChange({ billing: { ...BOUND_SOLO_BILLING, seatCount: 5 } }),
-  ).toEqual({
-    kind: "ignore",
-    reason: PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
-  });
-});
-
-test("a product change rejects a missing billing binding", () => {
-  expect(resolveProductChange({ billing: undefined })).toEqual({
-    kind: "ignore",
-    reason: PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
-  });
-});
-
-test("a product change rejects a non-native store", () => {
-  expect(
-    resolveProductChange({ event: { ...PRODUCT_CHANGE, store: "STRIPE" } }),
-  ).toEqual({
-    kind: "ignore",
-    reason: NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,
-  });
-});
-
-test("a product change rejects an unknown store explicitly", () => {
-  expect(
-    resolveProductChange({ event: { ...PRODUCT_CHANGE, store: "UNKNOWN" } }),
-  ).toEqual({
-    kind: "ignore",
-    reason: UNKNOWN_REVENUECAT_PRODUCT_CHANGE_STORE_REASON,
-  });
-});
-
-test("a product change rejects an unbound Play purchase token", () => {
-  expect(
-    resolveProductChange({
+test.each([
+  [
+    "a different RevenueCat buyer",
+    { event: { ...PRODUCT_CHANGE, app_user_id: "different-buyer" } },
+    PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
+  ],
+  [
+    "a mismatched bound seat capacity",
+    { billing: { ...BOUND_SOLO_BILLING, seatCount: 5 } },
+    PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
+  ],
+  [
+    "a missing billing binding",
+    { billing: undefined },
+    PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
+  ],
+  [
+    "a non-native store",
+    { event: { ...PRODUCT_CHANGE, store: "STRIPE" } },
+    NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,
+  ],
+  [
+    "an unknown store explicitly",
+    { event: { ...PRODUCT_CHANGE, store: "UNKNOWN" } },
+    UNKNOWN_REVENUECAT_PRODUCT_CHANGE_STORE_REASON,
+  ],
+  [
+    "an unbound Play purchase token",
+    {
       event: {
         ...PRODUCT_CHANGE,
         original_transaction_id: "replacement-purchase-token",
       },
-    }),
-  ).toEqual({
-    kind: "ignore",
-    reason: PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
-  });
+    },
+    PRODUCT_CHANGE_BOUND_SUBSCRIPTION_MISMATCH_REASON,
+  ],
+] as const)("a product change rejects %s", (_name, input, reason) => {
+  expect(resolveProductChange(input)).toEqual({ kind: "ignore", reason });
 });
 
 test("a product change accepts a chained configured source tier", () => {

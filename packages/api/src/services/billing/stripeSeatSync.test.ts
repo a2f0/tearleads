@@ -5,117 +5,29 @@ import {
   organizationBillingStripeSeats,
 } from "@tearleads/api-shared/schema";
 import { eq } from "drizzle-orm";
+import {
+  createStripeSeatSyncFetch,
+  insertStripeSeatSyncState,
+  SEAT_SYNC_NOW as NOW,
+  SEAT_SYNC_PERIOD_END as PROVIDER_PERIOD_END,
+  SEAT_SYNC_PERIOD_START as PROVIDER_PERIOD_START,
+  readStripeSeatSyncRow,
+  type StripeSeatSyncRequest,
+} from "../../../test/helpers/billing/stripeSeatSyncFixtures";
+import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/billing/stripeWebhook";
 import * as background from "../../diagnostics/reportBackgroundFailure";
 import { getDefaultApiServiceRuntime } from "../runtime";
 import { runStripeSeatSynchronization } from "./stripeSeatSync";
 
-const NOW = new Date("2026-07-15T00:00:00.000Z");
-const PROVIDER_PERIOD_START = new Date(1_783_036_800 * 1000);
-const PROVIDER_PERIOD_END = new Date(1_785_715_200 * 1000);
-const STRIPE_ENV = {
-  STRIPE_SECRET_KEY: "sk_test_123",
-  STRIPE_SYNC_SOLO_PRICE_ID: "price_sync",
-  STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
-  STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
-};
-
-interface StripeRequest {
-  readonly body: string;
-  readonly idempotencyKey: string | null;
-  readonly url: string;
-}
-
-async function insertState(input: {
-  readonly appliedPaidCapacity: number;
-  readonly desiredPaidCapacity: number;
-  readonly desiredRenewalQuantity: number;
-}) {
-  const organizationId = crypto.randomUUID();
-  const subscriptionId = `sub_${organizationId}`;
-  const subscriptionItemId = `si_${organizationId}`;
-  await db.insert(organizationBilling).values({
-    currentPeriodEndsAt: PROVIDER_PERIOD_END,
-    currentPeriodStartsAt: PROVIDER_PERIOD_START,
-    organizationId,
-    seatCount: input.desiredPaidCapacity,
-    seatPeriodKey: "period-1",
-    status: "active",
-  });
-  await db.insert(organizationBillingStripeSeats).values({
-    appliedPaidCapacity: input.appliedPaidCapacity,
-    appliedSeatPeriodKey: "period-1",
-    billingPeriodEndsAt: PROVIDER_PERIOD_END,
-    billingPeriodStartsAt: PROVIDER_PERIOD_START,
-    desiredPaidCapacity: input.desiredPaidCapacity,
-    desiredRenewalQuantity: input.desiredRenewalQuantity,
-    desiredRevision: 1,
-    desiredSeatPeriodKey: "period-1",
-    nextAttemptAt: NOW,
-    organizationId,
-    priceId: "price_sync",
-    subscriptionId,
-    subscriptionItemId,
-  });
-  return { organizationId, subscriptionId, subscriptionItemId };
-}
-
-function stripeFetch(input: {
-  readonly organizationId: string;
-  readonly postStatuses?: readonly number[];
-  readonly priceId?: string;
-  readonly quantity: number;
-  readonly requests: StripeRequest[];
-  readonly status?: string;
-  readonly subscriptionItemId: string;
-}): typeof fetch {
-  const statuses = [...(input.postStatuses ?? [])];
-  const priceId =
-    input.priceId ??
-    (input.quantity <= 1
-      ? "price_sync"
-      : input.quantity <= 5
-        ? "price_team_5"
-        : "price_team_10");
-  return (async (request: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(request);
-    if ((init?.method ?? "GET") === "GET") {
-      return new Response(
-        JSON.stringify({
-          id: "sub_test",
-          status: input.status ?? "active",
-          current_period_start: 1_783_036_800,
-          current_period_end: 1_785_715_200,
-          metadata: { orgId: input.organizationId, userId: "user-1" },
-          items: {
-            data: [
-              {
-                id: input.subscriptionItemId,
-                quantity: 1,
-                price: { id: priceId },
-              },
-            ],
-          },
-        }),
-      );
-    }
-    input.requests.push({
-      body: String(init?.body ?? ""),
-      idempotencyKey: new Headers(init?.headers).get("Idempotency-Key"),
-      url,
-    });
-    return new Response("{}", { status: statuses.shift() ?? 200 });
-  }) as typeof fetch;
-}
-
 async function runOne(input: {
+  readonly now?: Date;
   readonly organizationId: string;
   readonly postStatuses?: readonly number[];
   readonly providerPriceId?: string;
   readonly providerQuantity: number;
-  readonly requests: StripeRequest[];
+  readonly requests: StripeSeatSyncRequest[];
   readonly status?: string;
   readonly subscriptionItemId: string;
-  readonly now?: Date;
 }) {
   return runStripeSeatSynchronization(
     getDefaultApiServiceRuntime(),
@@ -123,7 +35,7 @@ async function runOne(input: {
     {
       stripe: {
         env: STRIPE_ENV,
-        fetchImpl: stripeFetch({
+        fetchImpl: createStripeSeatSyncFetch({
           organizationId: input.organizationId,
           ...(input.postStatuses ? { postStatuses: input.postStatuses } : {}),
           ...(input.providerPriceId ? { priceId: input.providerPriceId } : {}),
@@ -137,56 +49,70 @@ async function runOne(input: {
   );
 }
 
+async function seedAndRun(input: {
+  readonly appliedPaidCapacity: number;
+  readonly desiredPaidCapacity: number;
+  readonly desiredRenewalQuantity: number;
+  readonly postStatuses?: readonly number[];
+  readonly providerPriceId?: string;
+  readonly providerQuantity: number;
+  readonly status?: string;
+}) {
+  const state = await insertStripeSeatSyncState({
+    appliedPaidCapacity: input.appliedPaidCapacity,
+    desiredPaidCapacity: input.desiredPaidCapacity,
+    desiredRenewalQuantity: input.desiredRenewalQuantity,
+  });
+  const requests: StripeSeatSyncRequest[] = [];
+  const summary = await runOne({
+    ...state,
+    ...(input.postStatuses ? { postStatuses: input.postStatuses } : {}),
+    ...(input.providerPriceId
+      ? { providerPriceId: input.providerPriceId }
+      : {}),
+    providerQuantity: input.providerQuantity,
+    requests,
+    ...(input.status ? { status: input.status } : {}),
+  });
+  return { requests, state, summary };
+}
+
 test("removal lowers renewal quantity without creating a credit", async () => {
-  const state = await insertState({
+  const { requests, summary } = await seedAndRun({
     appliedPaidCapacity: 5,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 1,
+    providerQuantity: 5,
   });
-  const requests: StripeRequest[] = [];
-  expect(
-    await runOne({
-      ...state,
-      providerQuantity: 5,
-      requests,
-    }),
-  ).toEqual({ attempted: 1, failed: 0, synced: 1 });
+  expect(summary).toEqual({ attempted: 1, failed: 0, synced: 1 });
   expect(requests.map((request) => request.body)).toEqual([
     "price=price_sync&quantity=1&proration_behavior=none",
   ]);
 });
 
 test("a replacement restores already-paid capacity without proration", async () => {
-  const state = await insertState({
+  const { requests } = await seedAndRun({
     appliedPaidCapacity: 5,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 5,
+    providerQuantity: 1,
   });
-  const requests: StripeRequest[] = [];
-  await runOne({ ...state, providerQuantity: 1, requests });
   expect(requests.map((request) => request.body)).toEqual([
     "price=price_team_5&quantity=1&proration_behavior=none",
   ]);
 });
 
 test("growth restores the paid baseline before prorating only new capacity", async () => {
-  const state = await insertState({
+  const { requests, state } = await seedAndRun({
     appliedPaidCapacity: 1,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 5,
+    providerQuantity: 1,
   });
-  const requests: StripeRequest[] = [];
-  await runOne({ ...state, providerQuantity: 1, requests });
   expect(requests.map((request) => request.body)).toEqual([
     "price=price_team_5&quantity=1&proration_behavior=create_prorations",
   ]);
-  const [saved] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
-  expect(saved).toMatchObject({
+  expect(await readStripeSeatSyncRow(state.organizationId)).toMatchObject({
     appliedPaidCapacity: 5,
     appliedRevision: 1,
     inFlightOperationId: null,
@@ -195,36 +121,29 @@ test("growth restores the paid baseline before prorating only new capacity", asy
 });
 
 test("a failed capacity update retries with the sticky idempotency key", async () => {
-  const state = await insertState({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 5,
-    desiredRenewalQuantity: 5,
-  });
-  const firstRequests: StripeRequest[] = [];
   // The failure is counted into `failed` and dropped, so it never reaches the
   // worker's phase catch; without a report the exit status is its only trace.
   const report = spyOn(background, "reportBackgroundFailure");
-  expect(
-    await runOne({
-      ...state,
-      postStatuses: [500],
-      providerQuantity: 1,
-      requests: firstRequests,
-    }),
-  ).toEqual({ attempted: 1, failed: 1, synced: 0 });
+  const {
+    requests: firstRequests,
+    state,
+    summary,
+  } = await seedAndRun({
+    appliedPaidCapacity: 1,
+    desiredPaidCapacity: 5,
+    desiredRenewalQuantity: 5,
+    postStatuses: [500],
+    providerQuantity: 1,
+  });
+  expect(summary).toEqual({ attempted: 1, failed: 1, synced: 0 });
   expect(report).toHaveBeenCalledTimes(1);
   expect(report.mock.calls[0]?.[0]).toBeInstanceOf(Error);
   report.mockRestore();
   const firstCapacityKey = firstRequests[0]?.idempotencyKey;
-  const [failedState] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
+  const failedState = await readStripeSeatSyncRow(state.organizationId);
   expect(failedState?.inFlightOperationId).not.toBeNull();
 
-  const retryRequests: StripeRequest[] = [];
+  const retryRequests: StripeSeatSyncRequest[] = [];
   await runOne({
     ...state,
     now: failedState?.nextAttemptAt ?? NOW,
@@ -232,13 +151,7 @@ test("a failed capacity update retries with the sticky idempotency key", async (
     requests: retryRequests,
   });
   expect(retryRequests[0]?.idempotencyKey).toBe(firstCapacityKey);
-  const [syncedState] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
-  expect(syncedState).toMatchObject({
+  expect(await readStripeSeatSyncRow(state.organizationId)).toMatchObject({
     appliedPaidCapacity: 5,
     attemptCount: 0,
     inFlightOperationId: null,
@@ -247,7 +160,7 @@ test("a failed capacity update retries with the sticky idempotency key", async (
 });
 
 test("a sticky target never lets newer capacity bypass proration", async () => {
-  const state = await insertState({
+  const state = await insertStripeSeatSyncState({
     appliedPaidCapacity: 1,
     desiredPaidCapacity: 10,
     desiredRenewalQuantity: 10,
@@ -262,13 +175,13 @@ test("a sticky target never lets newer capacity bypass proration", async () => {
       eq(organizationBillingStripeSeats.organizationId, state.organizationId),
     );
 
-  const firstRequests: StripeRequest[] = [];
+  const firstRequests: StripeSeatSyncRequest[] = [];
   await runOne({ ...state, providerQuantity: 1, requests: firstRequests });
   expect(firstRequests.map((request) => request.body)).toEqual([
     "price=price_team_5&quantity=1&proration_behavior=create_prorations",
   ]);
 
-  const secondRequests: StripeRequest[] = [];
+  const secondRequests: StripeSeatSyncRequest[] = [];
   await runOne({ ...state, providerQuantity: 5, requests: secondRequests });
   expect(secondRequests.map((request) => request.body)).toEqual([
     "price=price_team_10&quantity=1&proration_behavior=create_prorations",
@@ -276,29 +189,17 @@ test("a sticky target never lets newer capacity bypass proration", async () => {
 });
 
 test("past-due subscriptions retry without creating seat prorations", async () => {
-  const state = await insertState({
+  const { requests, state, summary } = await seedAndRun({
     appliedPaidCapacity: 1,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 5,
+    providerQuantity: 1,
+    status: "past_due",
   });
-  const requests: StripeRequest[] = [];
 
-  expect(
-    await runOne({
-      ...state,
-      providerQuantity: 1,
-      requests,
-      status: "past_due",
-    }),
-  ).toEqual({ attempted: 1, failed: 1, synced: 0 });
+  expect(summary).toEqual({ attempted: 1, failed: 1, synced: 0 });
   expect(requests).toEqual([]);
-  const [failedState] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
-  expect(failedState).toMatchObject({
+  expect(await readStripeSeatSyncRow(state.organizationId)).toMatchObject({
     attemptCount: 1,
     lastError:
       "Stripe subscription status past_due cannot accept seat prorations",
@@ -306,22 +207,17 @@ test("past-due subscriptions retry without creating seat prorations", async () =
 });
 
 test("a rotated provider Price alerts while the worker backs off", async () => {
-  const state = await insertState({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 5,
-    desiredRenewalQuantity: 5,
-  });
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
 
   try {
-    expect(
-      await runOne({
-        ...state,
-        providerPriceId: "price_rotated",
-        providerQuantity: 1,
-        requests: [],
-      }),
-    ).toEqual({ attempted: 1, failed: 1, synced: 0 });
+    const { state, summary } = await seedAndRun({
+      appliedPaidCapacity: 1,
+      desiredPaidCapacity: 5,
+      desiredRenewalQuantity: 5,
+      providerPriceId: "price_rotated",
+      providerQuantity: 1,
+    });
+    expect(summary).toEqual({ attempted: 1, failed: 1, synced: 0 });
     expect(errorSpy).toHaveBeenCalledWith(
       `Stripe seat sync for organization ${state.organizationId} requires attention: Stripe subscription has no valid organization seat item`,
     );
@@ -333,28 +229,18 @@ test("a rotated provider Price alerts while the worker backs off", async () => {
 test("paid capacity above ten fails without changing provider or paid state", async () => {
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    const state = await insertState({
+    const { requests, state, summary } = await seedAndRun({
       appliedPaidCapacity: 20,
       desiredPaidCapacity: 10,
       desiredRenewalQuantity: 10,
+      providerQuantity: 10,
     });
-    const requests: StripeRequest[] = [];
 
-    expect(await runOne({ ...state, providerQuantity: 10, requests })).toEqual({
-      attempted: 1,
-      failed: 1,
-      synced: 0,
-    });
+    expect(summary).toEqual({ attempted: 1, failed: 1, synced: 0 });
     expect(requests).toEqual([]);
-    const [saved] = await db
-      .select({
-        appliedPaidCapacity: organizationBillingStripeSeats.appliedPaidCapacity,
-      })
-      .from(organizationBillingStripeSeats)
-      .where(
-        eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-      );
-    expect(saved?.appliedPaidCapacity).toBe(20);
+    expect(
+      (await readStripeSeatSyncRow(state.organizationId))?.appliedPaidCapacity,
+    ).toBe(20);
     expect(errorSpy).toHaveBeenCalledWith(
       `Stripe seat sync for organization ${state.organizationId} requires attention: Stripe seat quantity exceeds the available tiers`,
     );
@@ -364,7 +250,7 @@ test("paid capacity above ten fails without changing provider or paid state", as
 });
 
 test("a provider period rollover rebinds before any Stripe update", async () => {
-  const state = await insertState({
+  const state = await insertStripeSeatSyncState({
     appliedPaidCapacity: 1,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 5,
@@ -378,7 +264,7 @@ test("a provider period rollover rebinds before any Stripe update", async () => 
     .where(
       eq(organizationBillingStripeSeats.organizationId, state.organizationId),
     );
-  const requests: StripeRequest[] = [];
+  const requests: StripeSeatSyncRequest[] = [];
 
   expect(await runOne({ ...state, providerQuantity: 1, requests })).toEqual({
     attempted: 1,
@@ -386,13 +272,7 @@ test("a provider period rollover rebinds before any Stripe update", async () => 
     synced: 0,
   });
   expect(requests).toEqual([]);
-  const [reboundState] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
-  expect(reboundState).toMatchObject({
+  expect(await readStripeSeatSyncRow(state.organizationId)).toMatchObject({
     billingPeriodEndsAt: PROVIDER_PERIOD_END,
     billingPeriodStartsAt: PROVIDER_PERIOD_START,
     inFlightOperationId: null,
@@ -402,7 +282,7 @@ test("a provider period rollover rebinds before any Stripe update", async () => 
 
   // A larger renewal plan is never paid capacity: only a paid upgrade
   // (services/billing/stripePlanChange.ts) raises the Price mid-period.
-  const retryRequests: StripeRequest[] = [];
+  const retryRequests: StripeSeatSyncRequest[] = [];
   expect(
     await runOne({
       ...state,
@@ -413,12 +293,7 @@ test("a provider period rollover rebinds before any Stripe update", async () => 
   expect(retryRequests.some((request) => request.body.includes("price="))).toBe(
     false,
   );
-  const [renewed] = await db
-    .select()
-    .from(organizationBillingStripeSeats)
-    .where(
-      eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-    );
+  const renewed = await readStripeSeatSyncRow(state.organizationId);
   expect(renewed).toMatchObject({
     appliedPaidCapacity: 1,
     priceId: "price_sync",
@@ -427,7 +302,7 @@ test("a provider period rollover rebinds before any Stripe update", async () => 
 });
 
 test("disabled billing rows cannot be claimed for Stripe updates", async () => {
-  const state = await insertState({
+  const state = await insertStripeSeatSyncState({
     appliedPaidCapacity: 1,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 5,
@@ -436,7 +311,7 @@ test("disabled billing rows cannot be claimed for Stripe updates", async () => {
     .update(organizationBilling)
     .set({ status: "disabled" })
     .where(eq(organizationBilling.organizationId, state.organizationId));
-  const requests: StripeRequest[] = [];
+  const requests: StripeSeatSyncRequest[] = [];
 
   expect(await runOne({ ...state, providerQuantity: 1, requests })).toEqual({
     attempted: 0,

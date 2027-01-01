@@ -28,89 +28,58 @@ test("a valid configured Price becomes the tier's purchasable option", async () 
   ).toMatchObject({ priceId: "price_team_5", seatLimit: 5, unitAmount: 1_000 });
 });
 
-test("a configured Price with mismatched tier economics is rejected and logged", async () => {
+async function expectRejectedPrice(
+  body: Record<string, unknown>,
+  message: string,
+  details: Record<string, unknown>,
+) {
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
   try {
     expect(
       await getStripeSyncOption("team_5", {
         env: ENV,
-        fetchImpl: responseFetch({ ...VALID_PRICE, unit_amount: 2_000 }),
+        fetchImpl: responseFetch(body),
       }),
     ).toBeNull();
     expect(errorSpy).toHaveBeenCalledWith(
-      "Configured Stripe Price does not match its billing tier",
-      expect.objectContaining({ tierId: "team_5" }),
+      message,
+      expect.objectContaining({ ...details, tierId: "team_5" }),
     );
   } finally {
     errorSpy.mockRestore();
   }
+}
+
+test("a configured Price with mismatched tier economics is rejected and logged", async () => {
+  await expectRejectedPrice(
+    { ...VALID_PRICE, unit_amount: 2_000 },
+    "Configured Stripe Price does not match its billing tier",
+    {},
+  );
 });
 
 test("an inactive configured Price is rejected with an operator diagnostic", async () => {
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    expect(
-      await getStripeSyncOption("team_5", {
-        env: ENV,
-        fetchImpl: responseFetch({ ...VALID_PRICE, active: false }),
-      }),
-    ).toBeNull();
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Configured Stripe catalog entry is unusable",
-      expect.objectContaining({
-        reason: "Price is inactive",
-        tierId: "team_5",
-      }),
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
+  await expectRejectedPrice(
+    { ...VALID_PRICE, active: false },
+    "Configured Stripe catalog entry is unusable",
+    { reason: "Price is inactive" },
+  );
 });
 
 test("an inactive associated Product is rejected with an operator diagnostic", async () => {
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    expect(
-      await getStripeSyncOption("team_5", {
-        env: ENV,
-        fetchImpl: responseFetch({
-          ...VALID_PRICE,
-          product: { active: false, id: "prod_sync" },
-        }),
-      }),
-    ).toBeNull();
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Configured Stripe catalog entry is unusable",
-      expect.objectContaining({
-        productId: "prod_sync",
-        reason: "Product is inactive",
-        tierId: "team_5",
-      }),
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
+  await expectRejectedPrice(
+    { ...VALID_PRICE, product: { active: false, id: "prod_sync" } },
+    "Configured Stripe catalog entry is unusable",
+    { productId: "prod_sync", reason: "Product is inactive" },
+  );
 });
 
 test("a malformed Product expansion is rejected with an operator diagnostic", async () => {
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    expect(
-      await getStripeSyncOption("team_5", {
-        env: ENV,
-        fetchImpl: responseFetch({ ...VALID_PRICE, product: "prod_sync" }),
-      }),
-    ).toBeNull();
-    expect(errorSpy).toHaveBeenCalledWith(
-      "Configured Stripe catalog entry is unusable",
-      expect.objectContaining({
-        reason: "Expanded Product is missing or invalid",
-        tierId: "team_5",
-      }),
-    );
-  } finally {
-    errorSpy.mockRestore();
-  }
+  await expectRejectedPrice(
+    { ...VALID_PRICE, product: "prod_sync" },
+    "Configured Stripe catalog entry is unusable",
+    { reason: "Expanded Product is missing or invalid" },
+  );
 });
 
 test("a Stripe catalog lookup failure remains a provider error", async () => {

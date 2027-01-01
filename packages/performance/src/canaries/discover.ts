@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import { selectNamedProfileItems } from "../profileRunner";
 
 /** `packages/app`, where the request-volume canaries live. */
 export const appRoot = resolve(import.meta.dir, "../../../app");
@@ -74,15 +75,5 @@ export function selectCanaries(
   canaries: readonly Canary[],
   filters: readonly string[],
 ): Canary[] {
-  if (filters.length === 0) return [...canaries];
-  const matches = (canary: Canary, filter: string) =>
-    canary.name.toLowerCase().includes(filter.toLowerCase());
-  for (const filter of filters)
-    if (!canaries.some((canary) => matches(canary, filter)))
-      throw new Error(
-        `No canary matches "${filter}". Canaries: ${canaries.map((canary) => canary.name).join(", ")}.`,
-      );
-  return canaries.filter((canary) =>
-    filters.some((filter) => matches(canary, filter)),
-  );
+  return selectNamedProfileItems(canaries, filters, "canary", "Canaries");
 }

@@ -11,7 +11,10 @@ import {
   THIRTY_DAYS_MS,
   withMutedConsoleError,
 } from "../../../../test/helpers/billing/revenuecatWebhook";
-import { expectRevenueCatErrorAlert } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import {
+  applyScheduledPlayDowngrade,
+  expectRevenueCatErrorAlert,
+} from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
 import {
   APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON,
   NON_NATIVE_REVENUECAT_PRODUCT_CHANGE_REASON,
@@ -31,78 +34,63 @@ async function expectBillingProduct(
   });
 }
 
-test("an old-product renewal preserves a scheduled native downgrade", async () => {
-  const { admin, initial, now, organizationId } =
-    await applyInitialRevenueCatPurchase({
-      entitlement_ids: ["sync"],
-      original_transaction_id: "native_deferred_downgrade",
-      product_id: "sync_team_10_monthly",
-      store: "PLAY_STORE",
-    });
-
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 1, {
-      new_product_id: "sync_solo_monthly",
-      type: "PRODUCT_CHANGE",
-    }),
-    organizationId,
+function applyLater(
+  session: {
+    readonly initial: RevenueCatWebhookEvent;
+    readonly now: number;
+    readonly organizationId: string;
+  },
+  offsetMs: number,
+  fields: Partial<RevenueCatWebhookEvent>,
+  deps?: Parameters<typeof runRevenueCatWebhookWorkflow>[3],
+) {
+  return expectRevenueCatApplied(
+    laterRevenueCatEvent(session.initial, session.now + offsetMs, fields),
+    session.organizationId,
+    deps,
   );
+}
+
+test("an old-product renewal preserves a scheduled native downgrade", async () => {
+  const session = await applyScheduledPlayDowngrade({
+    entitlement_ids: ["sync"],
+    original_transaction_id: "native_deferred_downgrade",
+  });
+  const { admin, now, organizationId } = session;
+
   await expectBillingProduct(organizationId, "sync_team_10_monthly", 10);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBe(1);
 
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 2, { type: "SUBSCRIPTION_EXTENDED" }),
-    organizationId,
-  );
+  await applyLater(session, 2, { type: "SUBSCRIPTION_EXTENDED" });
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBe(1);
 
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 3, {
-      expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-      type: "RENEWAL",
-    }),
-    organizationId,
-  );
+  await applyLater(session, 3, {
+    expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
+    type: "RENEWAL",
+  });
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBe(1);
 
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + THIRTY_DAYS_MS, {
-      expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-      product_id: "sync_solo_monthly",
-      type: "RENEWAL",
-    }),
-    organizationId,
-  );
+  await applyLater(session, THIRTY_DAYS_MS, {
+    expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
+    product_id: "sync_solo_monthly",
+    type: "RENEWAL",
+  });
   await expectBillingProduct(organizationId, "sync_solo_monthly", 1);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
 });
 
 test("a paused subscription clears its scheduled native change", async () => {
-  const { admin, initial, now, organizationId } =
-    await applyInitialRevenueCatPurchase({
-      original_transaction_id: "paused_deferred_change",
-      product_id: "sync_team_10_monthly",
-      store: "PLAY_STORE",
-    });
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 1, {
-      new_product_id: "sync_solo_monthly",
-      type: "PRODUCT_CHANGE",
-    }),
-    organizationId,
-  );
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 2, { type: "SUBSCRIPTION_PAUSED" }),
-    organizationId,
-  );
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 3, {
-      expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-      type: "RENEWAL",
-    }),
-    organizationId,
-  );
-  expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
+  const session = await applyScheduledPlayDowngrade({
+    original_transaction_id: "paused_deferred_change",
+  });
+  await applyLater(session, 2, { type: "SUBSCRIPTION_PAUSED" });
+  await applyLater(session, 3, {
+    expiration_at_ms: session.now + 2 * THIRTY_DAYS_MS,
+    type: "RENEWAL",
+  });
+  expect(
+    await readPendingSeatCount(session.organizationId, session.admin.userId),
+  ).toBeNull();
 });
 
 test("a Stripe product change is acknowledged as provider-managed", async () => {
@@ -152,13 +140,13 @@ test("an unknown product change is acknowledged with an operator alert", async (
 });
 
 test("a Play upgrade settles from its effective purchase event", async () => {
-  const { admin, initial, now, organizationId } =
-    await applyInitialRevenueCatPurchase({
-      entitlement_ids: ["sync"],
-      original_transaction_id: "native_immediate_upgrade",
-      product_id: "sync_solo_monthly",
-      store: "PLAY_STORE",
-    });
+  const session = await applyInitialRevenueCatPurchase({
+    entitlement_ids: ["sync"],
+    original_transaction_id: "native_immediate_upgrade",
+    product_id: "sync_solo_monthly",
+    store: "PLAY_STORE",
+  });
+  const { admin, initial, now, organizationId } = session;
 
   await withMutedConsoleError(async (errorSpy) => {
     expect(
@@ -179,14 +167,15 @@ test("a Play upgrade settles from its effective purchase event", async () => {
   await expectBillingProduct(organizationId, "sync_solo_monthly", 1);
   expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
 
-  await expectRevenueCatApplied(
-    // RevenueCat does not guarantee that this effective purchase has a later
-    // timestamp than its informational PRODUCT_CHANGE.
-    laterRevenueCatEvent(initial, now + 1, {
+  // RevenueCat does not guarantee that this effective purchase has a later
+  // timestamp than its informational PRODUCT_CHANGE.
+  await applyLater(
+    session,
+    1,
+    {
       original_transaction_id: "replacement_play_token",
       product_id: "sync_team_5_monthly",
-    }),
-    organizationId,
+    },
     {
       revenuecat: playReplacementApiDeps({
         appUserId: admin.userId,
@@ -201,17 +190,16 @@ test("a Play upgrade settles from its effective purchase event", async () => {
 });
 
 test("an Apple upgrade is not blocked by its newer schedule marker", async () => {
-  const { initial, now, organizationId } = await applyInitialRevenueCatPurchase(
-    {
-      original_transaction_id: "apple_upgrade",
-      product_id: "sync_solo_monthly",
-      store: "APP_STORE",
-    },
-  );
-  const missingDestination = laterRevenueCatEvent(initial, now + 1, {
-    new_product_id: null,
-    type: "PRODUCT_CHANGE",
+  const session = await applyInitialRevenueCatPurchase({
+    original_transaction_id: "apple_upgrade",
+    product_id: "sync_solo_monthly",
+    store: "APP_STORE",
   });
+  const missingDestination = laterRevenueCatEvent(
+    session.initial,
+    session.now + 1,
+    { new_product_id: null, type: "PRODUCT_CHANGE" },
+  );
   await expectRevenueCatErrorAlert(
     missingDestination,
     {
@@ -220,72 +208,44 @@ test("an Apple upgrade is not blocked by its newer schedule marker", async () =>
     },
     `RevenueCat paid product change ${missingDestination.id} was not applied: ${APP_PRODUCT_CHANGE_WITHOUT_DESTINATION_REASON}`,
   );
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 3, {
-      new_product_id: "sync_team_5_monthly",
-      type: "PRODUCT_CHANGE",
-    }),
-    organizationId,
-  );
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 2, {
-      product_id: "sync_team_5_monthly",
-      type: "RENEWAL",
-    }),
-    organizationId,
-  );
-  await expectBillingProduct(organizationId, "sync_team_5_monthly", 5);
+  await applyLater(session, 3, {
+    new_product_id: "sync_team_5_monthly",
+    type: "PRODUCT_CHANGE",
+  });
+  await applyLater(session, 2, {
+    product_id: "sync_team_5_monthly",
+    type: "RENEWAL",
+  });
+  await expectBillingProduct(session.organizationId, "sync_team_5_monthly", 5);
 });
 
 test("expiration and a new purchase clear an old scheduled change", async () => {
-  const { admin, initial, now, organizationId } =
-    await applyInitialRevenueCatPurchase({
-      original_transaction_id: "expired_subscription",
-      product_id: "sync_team_10_monthly",
-      store: "PLAY_STORE",
-    });
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 1, {
-      new_product_id: "sync_solo_monthly",
-      type: "PRODUCT_CHANGE",
-    }),
-    organizationId,
-  );
-
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 2, { type: "EXPIRATION" }),
-    organizationId,
-  );
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + 3, {
-      product_id: "sync_team_5_monthly",
-    }),
-    organizationId,
-  );
-  await expectBillingProduct(organizationId, "sync_team_5_monthly", 5);
-  expect(await readPendingSeatCount(organizationId, admin.userId)).toBeNull();
+  const session = await applyScheduledPlayDowngrade({
+    original_transaction_id: "expired_subscription",
+  });
+  await applyLater(session, 2, { type: "EXPIRATION" });
+  await applyLater(session, 3, { product_id: "sync_team_5_monthly" });
+  await expectBillingProduct(session.organizationId, "sync_team_5_monthly", 5);
+  expect(
+    await readPendingSeatCount(session.organizationId, session.admin.userId),
+  ).toBeNull();
 });
 
 test("a promotional product-less renewal reuses its bound product", async () => {
-  const { initial, now, organizationId } = await applyInitialRevenueCatPurchase(
-    {
-      entitlement_ids: ["sync"],
-      original_transaction_id: "promotional_renewal",
-      product_id: "sync_team_5_monthly",
-      store: "PROMOTIONAL",
-    },
-  );
+  const session = await applyInitialRevenueCatPurchase({
+    entitlement_ids: ["sync"],
+    original_transaction_id: "promotional_renewal",
+    product_id: "sync_team_5_monthly",
+    store: "PROMOTIONAL",
+  });
 
-  await expectRevenueCatApplied(
-    laterRevenueCatEvent(initial, now + THIRTY_DAYS_MS, {
-      expiration_at_ms: now + 2 * THIRTY_DAYS_MS,
-      product_id: null,
-      type: "RENEWAL",
-    }),
-    organizationId,
-  );
+  await applyLater(session, THIRTY_DAYS_MS, {
+    expiration_at_ms: session.now + 2 * THIRTY_DAYS_MS,
+    product_id: null,
+    type: "RENEWAL",
+  });
   await expectBillingProduct(
-    organizationId,
+    session.organizationId,
     "promotional:sync_team_5_monthly",
     5,
   );

@@ -15,6 +15,27 @@ export async function readCaptureFile(path: string): Promise<string | null> {
   }
 }
 
+/** Reads required capture output path and optional positive-integer record limit. */
+export function readBoundedCaptureEnv(
+  env: Readonly<Record<string, string | undefined>>,
+  outKey: string,
+  limitKey: string,
+  defaultLimit: number,
+): { readonly out: string; readonly limit: number } {
+  const out = env[outKey];
+  if (!out) {
+    throw new Error(`${outKey} must name the capture file.`);
+  }
+  const rawLimit = env[limitKey];
+  if (rawLimit !== undefined && !/^[1-9]\d*$/u.test(rawLimit)) {
+    throw new Error(`${limitKey} must be a positive integer.`);
+  }
+  return {
+    out,
+    limit: rawLimit === undefined ? defaultLimit : Number(rawLimit),
+  };
+}
+
 /**
  * Appends text to a capture file, owner-only. It opens the file once, at the
  * first write, so a run that records nothing leaves no file and the process

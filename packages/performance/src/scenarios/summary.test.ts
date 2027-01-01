@@ -7,6 +7,14 @@ import {
   summarizeScenarios,
 } from "./summary";
 
+const routeMetrics = (
+  count: number,
+  conflicts: number,
+  requestBytes: number,
+  responseBytes: number,
+  serverMs: number,
+) => ({ count, conflicts, requestBytes, responseBytes, serverMs });
+
 const baseHttp = {
   requests: 42,
   requestBytes: 12000,
@@ -20,20 +28,8 @@ const baseHttp = {
   errorCodes: { stale_container_write: 2 },
   operations: { removeFromGroup: 1, revoke: 1 },
   byRoute: {
-    "POST /containers/:containerId/revoke": {
-      count: 1,
-      conflicts: 0,
-      requestBytes: 1000,
-      responseBytes: 500,
-      serverMs: 12.1,
-    },
-    "POST /documents/:documentId/sync": {
-      count: 10,
-      conflicts: 2,
-      requestBytes: 4000,
-      responseBytes: 15000,
-      serverMs: 80.2,
-    },
+    "POST /containers/:containerId/revoke": routeMetrics(1, 0, 1000, 500, 12.1),
+    "POST /documents/:documentId/sync": routeMetrics(10, 2, 4000, 15000, 80.2),
   },
 };
 
@@ -50,6 +46,36 @@ function sampleRun(overrides: Partial<ScenarioRun> = {}): ScenarioRun {
     httpCapture: "/tmp/rotationHistory-1.http.jsonl",
     http: baseHttp,
     statements: { status: "off" },
+    ...overrides,
+  };
+}
+
+function sampleReport(
+  overrides: Partial<ScenarioReport> & {
+    readonly summary: ScenarioReport["summary"];
+    readonly runs: ScenarioReport["runs"];
+  },
+): ScenarioReport {
+  return {
+    schemaVersion: 1,
+    scenario: "bob-and-alice-scenarios",
+    runId: "r-1",
+    startedAt: "2026-11-27T18:00:00.000Z",
+    updatedAt: "2026-11-27T18:01:00.000Z",
+    status: "complete",
+    revision: "abc1234",
+    dirty: false,
+    runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64", cpu: "M2" },
+    options: {
+      scenarios: [],
+      samples: 1,
+      statements: false,
+      paramHash: false,
+      clientStatements: false,
+      payloadAudit: false,
+      stacks: false,
+    },
+    boundary: "test boundary",
     ...overrides,
   };
 }
@@ -79,20 +105,20 @@ test("summarizes ranges across samples and formats report and comparison", () =>
         requests: 36,
         conflicts: 1,
         byRoute: {
-          "POST /containers/:containerId/revoke": {
-            count: 1,
-            conflicts: 0,
-            requestBytes: 1000,
-            responseBytes: 500,
-            serverMs: 10,
-          },
-          "POST /documents/:documentId/sync": {
-            count: 8,
-            conflicts: 1,
-            requestBytes: 3200,
-            responseBytes: 12000,
-            serverMs: 60,
-          },
+          "POST /containers/:containerId/revoke": routeMetrics(
+            1,
+            0,
+            1000,
+            500,
+            10,
+          ),
+          "POST /documents/:documentId/sync": routeMetrics(
+            8,
+            1,
+            3200,
+            12000,
+            60,
+          ),
         },
       },
     }),
@@ -106,16 +132,7 @@ test("summarizes ranges across samples and formats report and comparison", () =>
   expect(comparison).toContain("42–44 → 36 (-6)");
   expect(comparison).toContain("POST /documents/:documentId/sync");
 
-  const report: ScenarioReport = {
-    schemaVersion: 1,
-    scenario: "bob-and-alice-scenarios",
-    runId: "r-1",
-    startedAt: "2026-11-27T18:00:00.000Z",
-    updatedAt: "2026-11-27T18:01:00.000Z",
-    status: "complete",
-    revision: "abc1234",
-    dirty: false,
-    runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64", cpu: "M2" },
+  const report = sampleReport({
     options: {
       scenarios: ["rotation"],
       samples: 2,
@@ -125,10 +142,9 @@ test("summarizes ranges across samples and formats report and comparison", () =>
       payloadAudit: false,
       stacks: false,
     },
-    boundary: "test boundary",
     summary: beforeSummary,
     runs: [sampleRun()],
-  };
+  });
   const markdown = formatScenarioReport(report);
   expect(markdown).toContain("# Multi-party bob-and-alice scenarios");
   expect(markdown).toContain("`rotationHistory`");
@@ -225,29 +241,22 @@ test("formats API statements, client SQL, payload audit, and truncation warnings
   expect(cmp).toContain("Pure repeats");
   expect(cmp).toContain("9 → 3 (-6)");
 
-  const markdown = formatScenarioReport({
-    schemaVersion: 1,
-    scenario: "bob-and-alice-scenarios",
-    runId: "r-2",
-    startedAt: "2026-11-27T18:00:00.000Z",
-    updatedAt: "2026-11-27T18:01:00.000Z",
-    status: "complete",
-    revision: "abc1234",
-    dirty: false,
-    runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64", cpu: "M2" },
-    options: {
-      scenarios: [],
-      samples: 1,
-      statements: true,
-      paramHash: true,
-      clientStatements: true,
-      payloadAudit: true,
-      stacks: false,
-    },
-    boundary: "test boundary",
-    summary: before,
-    runs: [capturedRun],
-  });
+  const markdown = formatScenarioReport(
+    sampleReport({
+      runId: "r-2",
+      options: {
+        scenarios: [],
+        samples: 1,
+        statements: true,
+        paramHash: true,
+        clientStatements: true,
+        payloadAudit: true,
+        stacks: false,
+      },
+      summary: before,
+      runs: [capturedRun],
+    }),
+  );
   expect(markdown).toContain("Warning: capture limit reached");
   expect(markdown).toContain("## API statements: rotationHistory (#1)");
   expect(markdown).toContain("## Client SQLite: rotationHistory (#1)");
