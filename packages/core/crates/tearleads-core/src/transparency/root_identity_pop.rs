@@ -8,7 +8,7 @@
 //! a [`RootIdentityPopLeaf`] so root-identity leaves authenticate key
 //! possession rather than logging unsigned public keys.
 
-use super::json_read::{check_version, expect_exact_object, read_hash, read_string};
+use super::json_read::Fields;
 use super::leaf::{RootIdentityPopLeaf, TransparencyLeaf};
 use super::leaf_validate::{
     sha256_hex, validate_hex_digest, validate_key_segment, validate_non_empty,
@@ -309,9 +309,9 @@ pub fn verify_root_identity_pop(
 ) -> KeyingResult<VerifiedRootIdentityPop> {
     validate_root_public_keys(root_signing_public_key, root_recovery_public_key)?;
     let value = parse_canonical_json_within(signed_json, MAX_KEYING_ARTIFACT_VALUES)?;
-    let record = expect_exact_object(&value, &SIGNED_KEYS, LABEL)?;
-    check_version(record, ROOT_IDENTITY_POP_VERSION, LABEL)?;
-    let suite = read_string(record, "suite", LABEL)?;
+    let statement =
+        Fields::exact(&value, &SIGNED_KEYS, LABEL)?.at_version(ROOT_IDENTITY_POP_VERSION)?;
+    let suite = statement.text("suite")?;
     if suite != ROOT_IDENTITY_POP_SUITE {
         return refuse(
             KeyingVerificationCode::InvalidDomain,
@@ -319,12 +319,12 @@ pub fn verify_root_identity_pop(
         );
     }
     let unsigned = UnsignedRootIdentityPop {
-        user_id: read_string(record, "userId", LABEL)?,
-        identity_trust_domain: read_string(record, "identityTrustDomain", LABEL)?,
-        root_signing_key_fingerprint: read_hash(record, "rootSigningKeyFingerprint", LABEL)?,
-        root_recovery_key_fingerprint: read_hash(record, "rootRecoveryKeyFingerprint", LABEL)?,
-        identity_bundle_fingerprint: read_hash(record, "identityBundleFingerprint", LABEL)?,
-        signed_at: read_string(record, "signedAt", LABEL)?,
+        user_id: statement.text("userId")?,
+        identity_trust_domain: statement.text("identityTrustDomain")?,
+        root_signing_key_fingerprint: statement.hash("rootSigningKeyFingerprint")?,
+        root_recovery_key_fingerprint: statement.hash("rootRecoveryKeyFingerprint")?,
+        identity_bundle_fingerprint: statement.hash("identityBundleFingerprint")?,
+        signed_at: statement.text("signedAt")?,
     };
     unsigned.validate()?;
 
@@ -367,7 +367,7 @@ pub fn verify_root_identity_pop(
         );
     }
 
-    let signature_text = read_string(record, "signature", LABEL)?;
+    let signature_text = statement.text("signature")?;
     let signature_bytes = decode_canonical_signature(&signature_text).ok_or_else(|| {
         KeyingRefusal::verification(
             KeyingVerificationCode::SignatureMismatch,

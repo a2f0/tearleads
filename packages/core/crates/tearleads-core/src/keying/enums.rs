@@ -7,42 +7,7 @@
 use super::JsValue;
 use super::error::{KeyingResult, KeyingVerificationCode, refuse};
 
-macro_rules! keying_names {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident => $text:literal,)+ }) => {
-        $(#[$meta])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-        pub enum $name {
-            $(
-                #[doc = concat!("`", $text, "`")]
-                $variant,
-            )+
-        }
-
-        impl $name {
-            /// Every name, in declaration order.
-            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
-
-            /// The name as an artifact spells it.
-            #[must_use]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $text,)+
-                }
-            }
-
-            /// The name `text` spells, if it is one.
-            #[must_use]
-            pub fn parse(text: &str) -> Option<Self> {
-                match text {
-                    $($text => Some(Self::$variant),)+
-                    _ => None,
-                }
-            }
-        }
-    };
-}
-
-keying_names! {
+closed_names! {
     /// What an access event does.
     AccessEventType {
         AttachmentBind => "attachment.bind",
@@ -60,7 +25,7 @@ keying_names! {
     }
 }
 
-keying_names! {
+closed_names! {
     /// The kind of object an access event or manifest is about.
     AccessObjectKind {
         Blob => "blob",
@@ -69,7 +34,7 @@ keying_names! {
     }
 }
 
-keying_names! {
+closed_names! {
     /// The kind of principal a policy manages.
     ManagedPrincipalKind {
         Group => "group",
@@ -77,7 +42,7 @@ keying_names! {
     }
 }
 
-keying_names! {
+closed_names! {
     /// The kind of recipient a container key is wrapped for.
     KekRecipientKind {
         Container => "container",
@@ -86,7 +51,7 @@ keying_names! {
     }
 }
 
-keying_names! {
+closed_names! {
     /// The kind of object content is written to.
     ContentObjectKind {
         Blob => "blob",
@@ -94,7 +59,7 @@ keying_names! {
     }
 }
 
-keying_names! {
+closed_names! {
     /// What a container grant allows.
     ContainerAccessLevel {
         Admin => "admin",
@@ -103,7 +68,7 @@ keying_names! {
     }
 }
 
-keying_names! {
+closed_names! {
     /// The kind of subject a container grant names.
     ContainerGrantSubjectType {
         Group => "group",
@@ -147,64 +112,29 @@ fn normalize<T>(
     )
 }
 
-/// `normalizeAccessEventType`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is an access event type.
-pub fn normalize_access_event_type(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<AccessEventType> {
-    normalize(value, label, "eventType", AccessEventType::parse)
+/// Declares the reader of each closed set: the function it is in
+/// `@tearleads/crypto`, and the field its refusal names.
+macro_rules! normalizers {
+    ($($script:literal is $reader:ident: $field:literal -> $names:ident, $what:literal;)+) => {$(
+        #[doc = concat!("`", $script, "`.")]
+        ///
+        /// # Errors
+        ///
+        #[doc = concat!("`invalid_domain` unless `value` is ", $what, ".")]
+        pub fn $reader(value: JsValue<'_>, label: &str) -> KeyingResult<$names> {
+            normalize(value, label, $field, $names::parse)
+        }
+    )+};
 }
 
-/// `normalizeAccessObjectKind`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is an access object kind.
-pub fn normalize_access_object_kind(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<AccessObjectKind> {
-    normalize(value, label, "objectKind", AccessObjectKind::parse)
-}
-
-/// `normalizeManagedPrincipalKind`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is a managed principal kind.
-pub fn normalize_managed_principal_kind(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<ManagedPrincipalKind> {
-    normalize(value, label, "principalType", ManagedPrincipalKind::parse)
-}
-
-/// `normalizeKekRecipientKind`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is a recipient kind.
-pub fn normalize_kek_recipient_kind(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<KekRecipientKind> {
-    normalize(value, label, "recipientKind", KekRecipientKind::parse)
-}
-
-/// `normalizeContentObjectKind`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is a content object kind.
-pub fn normalize_content_object_kind(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<ContentObjectKind> {
-    normalize(value, label, "objectKind", ContentObjectKind::parse)
+normalizers! {
+    "normalizeAccessEventType" is normalize_access_event_type: "eventType" -> AccessEventType, "an access event type";
+    "normalizeAccessObjectKind" is normalize_access_object_kind: "objectKind" -> AccessObjectKind, "an access object kind";
+    "normalizeManagedPrincipalKind" is normalize_managed_principal_kind: "principalType" -> ManagedPrincipalKind, "a managed principal kind";
+    "normalizeKekRecipientKind" is normalize_kek_recipient_kind: "recipientKind" -> KekRecipientKind, "a recipient kind";
+    "normalizeContentObjectKind" is normalize_content_object_kind: "objectKind" -> ContentObjectKind, "a content object kind";
+    "normalizeContainerAccessLevel" is normalize_container_access_level: "accessLevel" -> ContainerAccessLevel, "a container access level";
+    "normalizeContainerGrantSubjectType" is normalize_container_grant_subject_type: "subjectType" -> ContainerGrantSubjectType, "a grant subject type";
 }
 
 /// `normalizeContentRecordEncryptionSuite`.
@@ -219,33 +149,4 @@ pub fn normalize_content_record_encryption_suite(
     normalize(value, label, "encryptionSuite", |text| {
         (text == CONTENT_RECORD_ENCRYPTION_SUITE).then_some(CONTENT_RECORD_ENCRYPTION_SUITE)
     })
-}
-
-/// `normalizeContainerAccessLevel`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is a container access level.
-pub fn normalize_container_access_level(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<ContainerAccessLevel> {
-    normalize(value, label, "accessLevel", ContainerAccessLevel::parse)
-}
-
-/// `normalizeContainerGrantSubjectType`.
-///
-/// # Errors
-///
-/// `invalid_domain` unless `value` is a grant subject type.
-pub fn normalize_container_grant_subject_type(
-    value: JsValue<'_>,
-    label: &str,
-) -> KeyingResult<ContainerGrantSubjectType> {
-    normalize(
-        value,
-        label,
-        "subjectType",
-        ContainerGrantSubjectType::parse,
-    )
 }
