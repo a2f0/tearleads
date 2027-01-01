@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { createTestUser } from "@tearleads/test-utils";
 import { QueryDocumentWriterProjectionsWireResponseSchema } from "@tearleads/validators/response";
 import { grantContainerThroughReadGroup } from "../../../test/helpers/containers/containerGroupGrant";
 import {
@@ -11,32 +10,20 @@ import {
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
-import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
+import { getPolicy } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
-  getPolicy,
-  registerAndAuthenticateUsers,
-} from "../../../test/helpers/principalPolicyReadFixtures";
+  expectContainerProjectionDenied,
+  postContainerMutationAs,
+  setupOwnerAndReaderWithRecoveredRoot,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import { expectPublicProjectionPolicyEvidence } from "../../../test/helpers/principals/projectionPolicyEvidenceAssertions";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import {
-  decodeServedContainerProjectionItem,
-  queryContainerWriterProjectionRequest,
-  queryDocumentWriterProjectionRequest,
-} from "../../../test/helpers/servedWriterProjection";
-import { routeApp } from "../../routeApp";
+import { queryDocumentWriterProjectionRequest } from "../../../test/helpers/servedWriterProjection";
 
 test("an organization member verifies a document's inaccessible sibling-container citation", async () => {
-  const owner = createTestUser();
-  const reader = createTestUser();
-  await registerAndAuthenticateUsers(owner, reader);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
+  const { organizationId, owner, reader, root } =
+    await setupOwnerAndReaderWithRecoveredRoot();
   const children = [];
   for (const member of [reader, undefined]) {
     const child = await createChildContainerFixture({
@@ -78,17 +65,10 @@ test("an organization member verifies a document's inaccessible sibling-containe
   // Active roster membership permits group policy reads, but never grants
   // access to this sibling container's content.
   expect((await getPolicy(reader, "group", sibling.groupId)).status).toBe(200);
-  const inaccessible = await queryContainerWriterProjectionRequest(
+  await expectContainerProjectionDenied(
     sibling.response.containerId,
     reader.token,
   );
-  expect(inaccessible.status).toBe(200);
-  expect(
-    decodeServedContainerProjectionItem(await inaccessible.json()),
-  ).toMatchObject({
-    containerId: sibling.response.containerId,
-    failure: expect.objectContaining({ status: 403 }),
-  });
 
   const served = await queryDocumentWriterProjectionRequest(
     created.documentId,
@@ -116,23 +96,17 @@ test("an organization member verifies a document's inaccessible sibling-containe
     reader,
     created.documentId,
   );
-  const pullRes = await routeApp.request(
+  const pullRes = await postContainerMutationAs(
+    reader,
     `/documents/${created.documentId}/sync`,
     {
-      body: JSON.stringify({
-        contentKeyEpoch: readerProjection.contentKeyBundle.contentKeyEpoch,
-        expectedLinkSetManifestHash:
-          readerProjection.documentManifest.manifestHash,
-        expectedTargetHash: readerProjection.contentKeyBundle.targetHash,
-        localVersionVector: null,
-        outgoingUpdates: [],
-        supportsPullPagination: true,
-      }),
-      headers: {
-        Authorization: `Bearer ${reader.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
+      contentKeyEpoch: readerProjection.contentKeyBundle.contentKeyEpoch,
+      expectedLinkSetManifestHash:
+        readerProjection.documentManifest.manifestHash,
+      expectedTargetHash: readerProjection.contentKeyBundle.targetHash,
+      localVersionVector: null,
+      outgoingUpdates: [],
+      supportsPullPagination: true,
     },
   );
   expect(pullRes.status).toBe(200);

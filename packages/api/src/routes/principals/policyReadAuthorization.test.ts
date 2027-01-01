@@ -14,8 +14,6 @@ import { grantContainerThroughReadGroup } from "../../../test/helpers/containers
 import { createChildContainerFixture } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
   accessManifestFromContainerResponse,
-  bootstrapRoot,
-  buildRootGrantRequest,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
@@ -25,9 +23,12 @@ import {
   registerAndAuthenticateUsers,
   stripOrganizationMembership,
 } from "../../../test/helpers/principalPolicyReadFixtures";
+import {
+  expectJsonErrorResponse,
+  setupOwnerAndReaderWithRecoveredRoot,
+  shareRootWithPeer,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import { grantRootThroughRotatedReadGroup } from "../../../test/helpers/principals/rotatedReadGroupGrant";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { routeApp } from "../../routeApp";
 import { requireDirectOrganizationAccess } from "../../workflows/organizations/access";
 
 async function expectBundle(response: Response): Promise<void> {
@@ -35,11 +36,12 @@ async function expectBundle(response: Response): Promise<void> {
   expect(isPrincipalPolicyBundleResponse(await response.json())).toBe(true);
 }
 
-async function expectDenied(response: Response): Promise<void> {
-  expect(response.status).toBe(403);
-  expect(await response.json()).toEqual({
-    error: "Principal policy access denied",
-  });
+function expectDenied(response: Response): Promise<void> {
+  return expectJsonErrorResponse(
+    response,
+    403,
+    "Principal policy access denied",
+  );
 }
 
 test("GET principal policy refuses an account outside the organization", async () => {
@@ -71,26 +73,7 @@ test("GET principal policy serves a peer the owner shared a root with", async ()
   const { adminGroupId } = await loadOrganizationGroups(organizationId);
   await expectDenied(await getPolicy(peer, "group", adminGroupId));
 
-  const root = await bootstrapRoot(owner);
-  const shareResponse = await routeApp.request(
-    `/containers/${root.kekState.containerId}/share`,
-    {
-      body: JSON.stringify(
-        await buildRootGrantRequest({
-          previous: root.bundle,
-          previousKekState: root.kekState,
-          recipient: peer,
-          signer: owner,
-        }),
-      ),
-      headers: {
-        Authorization: `Bearer ${owner.token}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-    },
-  );
-  expect(shareResponse.status, await shareResponse.clone().text()).toBe(200);
+  const { shareResponse } = await shareRootWithPeer(owner, peer);
   expect(isContainerMutationResponse(await shareResponse.json())).toBe(true);
 
   // The shared root cites the owner's Admins head, which the peer must fetch
@@ -102,15 +85,9 @@ test("GET principal policy serves a peer the owner shared a root with", async ()
 });
 
 test("GET principal policy serves a group-granted reader with no roster entry", async () => {
-  const owner = createTestUser();
-  const reader = createTestUser();
-  await registerAndAuthenticateUsers(owner, reader);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
+  const { organizationId, owner, reader, root } =
+    await setupOwnerAndReaderWithRecoveredRoot();
   const { adminGroupId } = await loadOrganizationGroups(organizationId);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
   const { groupId } = await grantRootThroughRotatedReadGroup({
     actor: owner,
     reader,
@@ -135,14 +112,8 @@ test("GET principal policy serves a group-granted reader with no roster entry", 
 });
 
 test("GET principal policy serves a reader granted above a child's group grant", async () => {
-  const owner = createTestUser();
-  const reader = createTestUser();
-  await registerAndAuthenticateUsers(owner, reader);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
+  const { organizationId, owner, reader, root } =
+    await setupOwnerAndReaderWithRecoveredRoot();
   // The reader reaches the root through G1 ...
   const { groupId: parentGroupId, root: grantedRoot } =
     await grantRootThroughRotatedReadGroup({ actor: owner, reader, root });

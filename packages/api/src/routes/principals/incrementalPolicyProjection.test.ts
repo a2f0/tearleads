@@ -1,34 +1,15 @@
 import { expect, test } from "bun:test";
 import { computePrincipalStatePayloadCiphertextHash } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
-import {
-  PrincipalPolicyBundleResponseSchema,
-  QueryContainerWriterProjectionsWireResponseSchema,
-} from "@tearleads/validators/response";
+import { QueryContainerWriterProjectionsWireResponseSchema } from "@tearleads/validators/response";
 import { createCitingDevice } from "../../../test/helpers/citingDevice";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  getPolicy,
-  registerAndAuthenticateUsers,
-} from "../../../test/helpers/principalPolicyReadFixtures";
 import { advanceStoredOrganizationPolicy } from "../../../test/helpers/principals/compoundPolicyFixtures";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import { setupOwnerWithRecoveredRootAndOrganizationPolicy } from "../../../test/helpers/principals/principalRouteFixtures";
 import { routeApp } from "../../routeApp";
 
 test("container projections serve policy successors over cited manifests and recover cold without them", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
-  const organizationId = Reflect.get(root.bundle.manifest, "organizationId");
-  if (typeof organizationId !== "string")
-    throw new Error("Missing organization");
-  const organization = PrincipalPolicyBundleResponseSchema.parse(
-    await (await getPolicy(owner, "organization", organizationId)).json(),
-  );
+  const { organization, organizationId, owner, root } =
+    await setupOwnerWithRecoveredRootAndOrganizationPolicy();
   let previous = organization.currentState;
   const advance = async () => {
     previous = await advanceStoredOrganizationPolicy({

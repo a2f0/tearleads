@@ -20,10 +20,10 @@ import {
   submitPolicyCommitRequest,
 } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import { groupPolicyPayload } from "../../../test/helpers/principals/groupPolicyPayload";
+import { signGroupSuccessorWithOrganizationDirectory } from "../../../test/helpers/principals/principalRouteFixtures";
 import { registeredUser } from "../../../test/helpers/registerUser";
 import { getCurrentPrincipalState } from "../../access/read/principalStateStore";
 import { loadAuthoritativeOrganizationGroupHeads } from "../../workflows/organizations/groups/organizationGroupDirectoryValidation";
-import { getPrincipalPolicyForStateWithExecutor } from "../../workflows/principals/reads/getCurrentPrincipalPolicy";
 
 async function enrollSecondDevice(user: TestUser) {
   const device = generateUserDeviceKeys();
@@ -133,60 +133,25 @@ async function buildSignedCompoundCommit(input: {
 }) {
   const org = await loadDefaultOrganization(input.actor.userId);
   const admin = await getCurrentPrincipalState("group", org.adminGroupId, db);
-  const groupState = await getCurrentPrincipalState("group", input.groupId, db);
-  invariant(admin && groupState, "expected admin and group states");
-  const groupBundle = await getPrincipalPolicyForStateWithExecutor(
-    db,
-    groupState,
-  );
-  const groupPolicy = await signPrincipalStateBundle({
-    principalType: "group",
-    principalId: input.groupId,
-    version: groupState.version + 1,
-    prevStateHash: groupState.stateHash,
-    keyEpoch: groupState.keyEpoch,
-    encapsulationPublicKey: groupState.encapsulationPublicKey,
-    keyFingerprint: groupState.keyFingerprint,
-    members: groupBundle.currentProjection.map(({ userId }) => ({ userId })),
-    projection: groupBundle.currentProjection,
-    grants: [],
-    externalAuthority: {
-      keyEpoch: admin.keyEpoch,
-      keyFingerprint: admin.keyFingerprint,
-      principalId: admin.principalId,
-      principalType: "group",
-      stateHash: admin.stateHash,
-      version: admin.version,
-    },
-    payloadCiphertext: groupBundle.currentPayload.ciphertext,
-    signedAt: input.signedAt,
-    signerDeviceId: input.signer.signerDeviceId,
-    signerUserId: input.actor.userId,
-    signerUserKeyFingerprint: input.signer.signerFingerprint,
-    signingPrivateKey: input.signer.signingPrivateKey,
-    memberEnvelopes: groupBundle.currentMemberEnvelopes.envelopes,
-  });
-  const nextHead = {
-    principalType: "group" as const,
-    principalId: input.groupId,
-    version: groupPolicy.state.version,
-    keyEpoch: groupPolicy.state.keyEpoch,
-    stateHash: await computePrincipalStateHash(groupPolicy.state),
-    keyFingerprint: groupPolicy.state.keyFingerprint,
-  };
-  const currentHeads = await loadAuthoritativeOrganizationGroupHeads({
-    executor: db,
-    organizationId: org.organizationId,
-  });
-  const { organizationPolicy } = await signDirectoryPolicySuccessor({
-    actor: input.actor,
-    groupHeads: currentHeads.map((head) =>
-      head.principalId === nextHead.principalId ? nextHead : head,
-    ),
-    organization: org,
-    signedAt: input.signedAt,
-    signer: input.signer,
-  });
+  invariant(admin, "expected admin state");
+  const { groupPolicy, organizationPolicy } =
+    await signGroupSuccessorWithOrganizationDirectory({
+      actor: input.actor,
+      commitNextGroupHead: true,
+      externalAuthority: {
+        keyEpoch: admin.keyEpoch,
+        keyFingerprint: admin.keyFingerprint,
+        principalId: admin.principalId,
+        principalType: "group",
+        stateHash: admin.stateHash,
+        version: admin.version,
+      },
+      grants: [],
+      groupId: input.groupId,
+      groupSignedAt: input.signedAt,
+      orgSignedAt: input.signedAt,
+      signer: input.signer,
+    });
   return { org, body: { groupPolicy, organizationPolicy } };
 }
 

@@ -1,18 +1,30 @@
+import { expect } from "bun:test";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
 import { base64ToBytes } from "@tearleads/encoding";
 import { createTestUser } from "@tearleads/test-utils";
+import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
+import invariant from "invariant";
 import { authenticate } from "../authenticate";
+import { buildContainerGrantRequest } from "../containers/containerGrantMutation";
 import { buildPrincipalGrantRefreshRequest } from "../containers/containerGrantRefresh";
+import { buildRekeyRequest } from "../containers/containerMutationRotations";
 import { buildRootContainerRekeyMutation } from "../containers/containerRekey";
-import { bootstrapRoot } from "../keyingWriterProjectionKit";
+import { createChildContainer } from "../keyingWriterProjectionChild";
+import {
+  accessManifestFromContainerResponse,
+  bootstrapRoot,
+  kekStateFromContainerResponse,
+} from "../keyingWriterProjectionKit";
 import { withGroupMembershipContainerMutations } from "../organizations/organizationMembershipGrants";
 import { registerUser } from "../registerUser";
+import { requestPreparedPrincipalPolicy } from "./principalHistoryRequest";
 import {
   createSignedPrincipalState,
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "./principalPolicy";
 import { deriveVerifiedSuccessorPolicy } from "./principalPolicyFixture";
+import { postContainerMutationAs } from "./principalRouteFixtures";
 
 export async function prepareRotation(
   input: {
@@ -129,4 +141,110 @@ export async function putPolicy(
     },
     organizationId: await getDefaultOrganizationId(input.owner.userId),
   });
+}
+
+/**
+ * Prepares a rotated root policy with a two-level child chain (`upper -> lower`)
+ * where `lower` holds a direct user grant, making `upper` a required carried rekey.
+ */
+export async function prepareTwoLevelCarriedRekeyTree() {
+  const grantee = createTestUser();
+  await registerUser(grantee);
+  await authenticate(grantee);
+
+  let tree: {
+    lower: string;
+    upper: string;
+    upperBundle: Awaited<
+      ReturnType<typeof accessManifestFromContainerResponse>
+    >;
+    upperKek: Awaited<ReturnType<typeof kekStateFromContainerResponse>>;
+  } | null = null;
+  const prepared = await prepareRotation({
+    beforeSigning: async (owner, root) => {
+      const upper = await createChildContainer({ parent: root, signer: owner });
+      const upperBundle = await accessManifestFromContainerResponse(upper);
+      const upperKek = await kekStateFromContainerResponse(upper);
+      const lower = await createChildContainer({
+        parent: { bundle: upperBundle, kekState: upperKek },
+        parentPath: [root.bundle],
+        signer: owner,
+      });
+      const lowerBundle = await accessManifestFromContainerResponse(lower);
+      const granted = await postContainerMutationAs(
+        owner,
+        `/containers/${lower.containerId}/share`,
+        await buildContainerGrantRequest({
+          parentKekState: upperKek,
+          previous: lowerBundle,
+          previousContainerPath: [root.bundle, upperBundle, lowerBundle],
+          previousKekState: await kekStateFromContainerResponse(lower),
+          recipient: grantee,
+          signer: owner,
+        }),
+      );
+      expect(granted.status, (await granted.clone().text()).slice(0, 300)).toBe(
+        200,
+      );
+      tree = {
+        lower: lower.containerId,
+        upper: upper.containerId,
+        upperBundle,
+        upperKek,
+      };
+      return root;
+    },
+  });
+  invariant(tree, "expected carried-rekey tree");
+  const { lower, upper, upperBundle, upperKek } = tree;
+  const carriedUpper = await buildRekeyRequest({
+    parentKekState: prepared.rootRekey.kekState,
+    previous: upperBundle,
+    previousContainerPath: [prepared.rootRekey.bundle, upperBundle],
+    previousKekState: upperKek,
+    replacementPrincipalPolicy: prepared.nextPolicy,
+    signer: prepared.owner,
+  });
+  return {
+    carriedUpper,
+    grantee,
+    lower,
+    prepared,
+    upper,
+    upperBundle,
+    upperKek,
+  };
+}
+
+export async function commitAndCapturePreparedPolicy(
+  submit: (request: typeof requestPreparedPrincipalPolicy) => Promise<Response>,
+) {
+  let originalRequest: { path: string; init: RequestInit } | undefined;
+  const committed = await submit((path, init) => {
+    originalRequest = { init, path };
+    return requestPreparedPrincipalPolicy(path, init);
+  });
+  expect(committed.status, (await committed.clone().text()).slice(0, 300)).toBe(
+    200,
+  );
+  const committedBody: unknown = await committed.json();
+  invariant(
+    isCommitOrganizationGroupPolicyResponse(committedBody) && originalRequest,
+    "expected committed policy response",
+  );
+  return { committedBody, originalRequest };
+}
+
+export async function expectExactPreparedPolicyReplay(
+  originalRequest: { readonly path: string; readonly init: RequestInit },
+  committedBody: unknown,
+): Promise<void> {
+  const replayed = await requestPreparedPrincipalPolicy(
+    originalRequest.path,
+    originalRequest.init,
+  );
+  expect(replayed.status, (await replayed.clone().text()).slice(0, 300)).toBe(
+    200,
+  );
+  expect(await replayed.json()).toEqual(committedBody);
 }

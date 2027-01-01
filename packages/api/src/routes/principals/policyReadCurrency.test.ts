@@ -1,13 +1,9 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { organizationRosterEntries } from "@tearleads/api-shared/schema";
-import { createTestUser, type TestUser } from "@tearleads/test-utils";
+import { createTestUser } from "@tearleads/test-utils";
 import { and, eq } from "drizzle-orm";
 import { withStoredContainerMutation } from "../../../test/helpers/containers/storedContainerMutation";
-import {
-  bootstrapRoot,
-  buildRootGrantRequest,
-} from "../../../test/helpers/keyingWriterProjectionKit";
 import { buildRootRevokeRequest } from "../../../test/helpers/keyingWriterProjectionRevoke";
 import { getDefaultOrganizationId } from "../../../test/helpers/organizations/organizationMembership";
 import {
@@ -17,31 +13,19 @@ import {
   stripOrganizationMembership,
 } from "../../../test/helpers/principalPolicyReadFixtures";
 import {
+  postContainerMutationAs,
+  setupOwnerAndReaderWithRecoveredRoot,
+  shareRootWithPeer,
+} from "../../../test/helpers/principals/principalRouteFixtures";
+import {
   grantRootThroughRotatedReadGroup,
   rotateRootGroupMembership,
 } from "../../../test/helpers/principals/rotatedReadGroupGrant";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
-import { routeApp } from "../../routeApp";
 
 // The read authorization accepts only CURRENT evidence: an active roster
 // entry, membership in the principal's current projection, or a grant on the
 // container's current head. Each test here removes exactly one of those and
 // shows the bundle is refused.
-
-async function postAsOwner(
-  owner: TestUser,
-  path: string,
-  body: unknown,
-): Promise<Response> {
-  return routeApp.request(path, {
-    body: JSON.stringify(body),
-    headers: {
-      Authorization: `Bearer ${owner.token}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-  });
-}
 
 test("a disabled roster entry does not authorize a principal policy read", async () => {
   const owner = createTestUser();
@@ -78,15 +62,9 @@ test("a disabled roster entry does not authorize a principal policy read", async
 });
 
 test("a user dropped from the group's current projection loses the read", async () => {
-  const owner = createTestUser();
-  const reader = createTestUser();
-  await registerAndAuthenticateUsers(owner, reader);
-  const organizationId = await getDefaultOrganizationId(owner.userId);
+  const { organizationId, owner, reader, root } =
+    await setupOwnerAndReaderWithRecoveredRoot();
   const { adminGroupId } = await loadOrganizationGroups(organizationId);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
   const { groupId, root: grantedRoot } = await grantRootThroughRotatedReadGroup(
     { actor: owner, reader, root },
   );
@@ -114,24 +92,13 @@ test("a grant revoked from the container's current head no longer authorizes", a
   await registerAndAuthenticateUsers(owner, peer);
   const organizationId = await getDefaultOrganizationId(owner.userId);
   const { adminGroupId } = await loadOrganizationGroups(organizationId);
-  const root = await bootstrapRoot(owner);
-  const shareResponse = await postAsOwner(
-    owner,
-    `/containers/${root.kekState.containerId}/share`,
-    await buildRootGrantRequest({
-      previous: root.bundle,
-      previousKekState: root.kekState,
-      recipient: peer,
-      signer: owner,
-    }),
-  );
-  expect(shareResponse.status, await shareResponse.clone().text()).toBe(200);
+  const { root, shareResponse } = await shareRootWithPeer(owner, peer);
   const shared = await withStoredContainerMutation(await shareResponse.json());
   await stripOrganizationMembership(organizationId, peer.userId);
   expect((await getPolicy(peer, "group", adminGroupId)).status).toBe(200);
 
   // The old head still grants the peer; the current one does not.
-  const revokeResponse = await postAsOwner(
+  const revokeResponse = await postContainerMutationAs(
     owner,
     `/containers/${root.kekState.containerId}/revoke`,
     await buildRootRevokeRequest({

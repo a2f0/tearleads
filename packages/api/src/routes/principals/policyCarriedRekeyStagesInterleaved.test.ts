@@ -2,11 +2,8 @@ import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
-import { authenticate } from "../../../test/helpers/authenticate";
 import {
-  carriedRekeyStageHeaders,
   expectCarriedRekeyStageStatus,
   openCarriedRekeyStage,
   uploadCarriedRekeyStageChunkRequest,
@@ -22,80 +19,84 @@ import {
   bootstrapRoot,
   kekStateFromContainerResponse,
 } from "../../../test/helpers/keyingWriterProjectionKit";
+import { registerAndAuthenticateUsers } from "../../../test/helpers/principalPolicyReadFixtures";
 import { putGroupPrincipalPolicy } from "../../../test/helpers/principals/groupPolicyContainerCommits";
-import { requestPreparedPrincipalPolicy } from "../../../test/helpers/principals/principalHistoryRequest";
+import {
+  commitAndCapturePreparedPolicy,
+  expectExactPreparedPolicyReplay,
+} from "../../../test/helpers/principals/policyRotationFixture";
 import {
   createSignedPrincipalState,
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
 import { deriveVerifiedSuccessorPolicy } from "../../../test/helpers/principals/principalPolicyFixture";
-import { registerUser } from "../../../test/helpers/registerUser";
+import { postContainerMutationAs } from "../../../test/helpers/principals/principalRouteFixtures";
 import { getCurrentContainerKeyEpoch } from "../../access/read/containerKekStore";
-import { routeApp } from "../../routeApp";
+
+async function unwrapContainerState(
+  response: Parameters<typeof kekStateFromContainerResponse>[0],
+) {
+  return {
+    bundle: await accessManifestFromContainerResponse(response),
+    containerId: response.containerId,
+    kekState: await kekStateFromContainerResponse(response),
+  };
+}
 
 test("interleaved direct -> staged -> direct principal policy commit schedules parent-first and replays identically", async () => {
   const owner = createTestUser();
-  await registerUser(owner);
-  await authenticate(owner);
   const grantee = createTestUser();
-  await registerUser(grantee);
-  await authenticate(grantee);
+  await registerAndAuthenticateUsers(owner, grantee);
 
   const root = await bootstrapRoot(owner);
   const organizationId = await getDefaultOrganizationId(owner.userId);
-  const top = await createChildContainer({ parent: root, signer: owner });
-  const topBundle = await accessManifestFromContainerResponse(top);
-  const topKek = await kekStateFromContainerResponse(top);
-  const sibling = await createChildContainer({ parent: root, signer: owner });
-  const siblingBundle = await accessManifestFromContainerResponse(sibling);
-  const siblingKek = await kekStateFromContainerResponse(sibling);
-  const intermediate = await createChildContainer({
-    parent: { bundle: topBundle, kekState: topKek },
-    parentPath: [root.bundle],
-    signer: owner,
-  });
-  const intermediateBundle =
-    await accessManifestFromContainerResponse(intermediate);
-  const intermediateKek = await kekStateFromContainerResponse(intermediate);
-  const grandchild = await createChildContainer({
-    parent: { bundle: intermediateBundle, kekState: intermediateKek },
-    parentPath: [root.bundle, topBundle],
-    signer: owner,
-  });
-  const grandchildBundle =
-    await accessManifestFromContainerResponse(grandchild);
-  const grandchildKek = await kekStateFromContainerResponse(grandchild);
-  const leaf = await createChildContainer({
-    parent: { bundle: grandchildBundle, kekState: grandchildKek },
-    parentPath: [root.bundle, topBundle, intermediateBundle],
-    signer: owner,
-  });
-  const leafBundle = await accessManifestFromContainerResponse(leaf);
+  const top = await unwrapContainerState(
+    await createChildContainer({ parent: root, signer: owner }),
+  );
+  const sibling = await unwrapContainerState(
+    await createChildContainer({ parent: root, signer: owner }),
+  );
+  const intermediate = await unwrapContainerState(
+    await createChildContainer({
+      parent: { bundle: top.bundle, kekState: top.kekState },
+      parentPath: [root.bundle],
+      signer: owner,
+    }),
+  );
+  const grandchild = await unwrapContainerState(
+    await createChildContainer({
+      parent: { bundle: intermediate.bundle, kekState: intermediate.kekState },
+      parentPath: [root.bundle, top.bundle],
+      signer: owner,
+    }),
+  );
+  const leaf = await unwrapContainerState(
+    await createChildContainer({
+      parent: { bundle: grandchild.bundle, kekState: grandchild.kekState },
+      parentPath: [root.bundle, top.bundle, intermediate.bundle],
+      signer: owner,
+    }),
+  );
 
   // Direct user grant on `leaf` makes `intermediate` an owed carried level.
-  const leafShare = await routeApp.request(
+  const leafShare = await postContainerMutationAs(
+    owner,
     `/containers/${leaf.containerId}/share`,
-    {
-      body: JSON.stringify(
-        await buildContainerGrantRequest({
-          parentKekState: grandchildKek,
-          previous: leafBundle,
-          previousContainerPath: [
-            root.bundle,
-            topBundle,
-            intermediateBundle,
-            grandchildBundle,
-            leafBundle,
-          ],
-          previousKekState: await kekStateFromContainerResponse(leaf),
-          recipient: grantee,
-          signer: owner,
-        }),
-      ),
-      headers: carriedRekeyStageHeaders(owner.token),
-      method: "POST",
-    },
+    await buildContainerGrantRequest({
+      parentKekState: grandchild.kekState,
+      previous: leaf.bundle,
+      previousContainerPath: [
+        root.bundle,
+        top.bundle,
+        intermediate.bundle,
+        grandchild.bundle,
+        leaf.bundle,
+      ],
+      previousKekState: leaf.kekState,
+      recipient: grantee,
+      signer: owner,
+    }),
   );
   expect(leafShare.status).toBe(200);
 
@@ -120,41 +121,36 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
       userId: member.userId,
     })),
     prepareContainerMutations: async ({ policy, reference }) => {
-      const topGrant = await buildGroupGrantRequestWithBundle({
-        accessLevel: "write",
-        parentKekState: root.kekState,
-        previous: topBundle,
-        previousContainerPath: [root.bundle, topBundle],
-        previousKekState: topKek,
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-      });
-      const grandchildGrant = await buildGroupGrantRequestWithBundle({
-        accessLevel: "write",
-        parentKekState: intermediateKek,
-        previous: grandchildBundle,
-        previousContainerPath: [
-          root.bundle,
-          topGrant.bundle,
-          intermediateBundle,
-          grandchildBundle,
-        ],
-        previousKekState: grandchildKek,
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-      });
-      const siblingGrant = await buildGroupGrantRequestWithBundle({
-        accessLevel: "write",
-        parentKekState: root.kekState,
-        previous: siblingBundle,
-        previousContainerPath: [root.bundle, siblingBundle],
-        previousKekState: siblingKek,
-        principalPolicy: policy,
-        principalReference: reference,
-        signer: owner,
-      });
+      const buildGrant = (
+        target: typeof top,
+        parentKekState: typeof root.kekState,
+        previousContainerPath: Parameters<
+          typeof buildGroupGrantRequestWithBundle
+        >[0]["previousContainerPath"],
+      ) =>
+        buildGroupGrantRequestWithBundle({
+          accessLevel: "write",
+          parentKekState,
+          previous: target.bundle,
+          previousContainerPath,
+          previousKekState: target.kekState,
+          principalPolicy: policy,
+          principalReference: reference,
+          signer: owner,
+        });
+      const topGrant = await buildGrant(top, root.kekState, [
+        root.bundle,
+        top.bundle,
+      ]);
+      const grandchildGrant = await buildGrant(
+        grandchild,
+        intermediate.kekState,
+        [root.bundle, topGrant.bundle, intermediate.bundle, grandchild.bundle],
+      );
+      const siblingGrant = await buildGrant(sibling, root.kekState, [
+        root.bundle,
+        sibling.bundle,
+      ]);
       return [topGrant.request, grandchildGrant.request, siblingGrant.request];
     },
     prevStateHash: initialGroup.stateHash,
@@ -170,19 +166,15 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     topSharedRes && grandchildSharedRes && siblingSharedRes,
     "expected all three group grant mutations",
   );
-  const topShared = await withStoredContainerMutation(topSharedRes);
-  const grandchildShared =
-    await withStoredContainerMutation(grandchildSharedRes);
-  const siblingShared = await withStoredContainerMutation(siblingSharedRes);
-  const topSharedBundle = await accessManifestFromContainerResponse(topShared);
-  const topSharedKek = await kekStateFromContainerResponse(topShared);
-  const grandchildSharedBundle =
-    await accessManifestFromContainerResponse(grandchildShared);
-  const grandchildSharedKek =
-    await kekStateFromContainerResponse(grandchildShared);
-  const siblingSharedBundle =
-    await accessManifestFromContainerResponse(siblingShared);
-  const siblingSharedKek = await kekStateFromContainerResponse(siblingShared);
+  const topShared = await unwrapContainerState(
+    await withStoredContainerMutation(topSharedRes),
+  );
+  const grandchildShared = await unwrapContainerState(
+    await withStoredContainerMutation(grandchildSharedRes),
+  );
+  const siblingShared = await unwrapContainerState(
+    await withStoredContainerMutation(siblingSharedRes),
+  );
 
   // Rotate Group G's key epoch: `top` and `grandchild` are inline direct
   // rematerializations; `intermediate` sits between them in the stage.
@@ -215,63 +207,69 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
     signedState: signedNext,
   });
 
-  const topRekeyReq = await buildRekeyRequest({
-    parentKekState: root.kekState,
-    previous: topSharedBundle,
-    previousContainerPath: [root.bundle, topSharedBundle],
-    previousKekState: topSharedKek,
-    replacementPrincipalPolicy: nextPolicy,
-    signer: owner,
-  });
+  const buildPolicyRekey = (
+    target: typeof topShared,
+    parentKekState: typeof root.kekState,
+    previousContainerPath: Parameters<
+      typeof buildRekeyRequest
+    >[0]["previousContainerPath"],
+  ) =>
+    buildRekeyRequest({
+      parentKekState,
+      previous: target.bundle,
+      previousContainerPath,
+      previousKekState: target.kekState,
+      replacementPrincipalPolicy: nextPolicy,
+      signer: owner,
+    });
+
+  const topRekeyReq = await buildPolicyRekey(topShared, root.kekState, [
+    root.bundle,
+    topShared.bundle,
+  ]);
   const topRotated = await deriveRotatedContainerState({
     parentBundle: root.bundle,
     parentKekState: root.kekState,
-    paths: [[root.bundle, topSharedBundle]],
-    previous: topSharedBundle,
+    paths: [[root.bundle, topShared.bundle]],
+    previous: topShared.bundle,
     replacementPrincipalPolicy: nextPolicy,
     request: topRekeyReq,
   });
 
-  const intermediatePath = [root.bundle, topRotated.bundle, intermediateBundle];
-  const intermediateRekeyReq = await buildRekeyRequest({
-    parentKekState: topRotated.kekState,
-    previous: intermediateBundle,
-    previousContainerPath: intermediatePath,
-    previousKekState: intermediateKek,
-    replacementPrincipalPolicy: nextPolicy,
-    signer: owner,
-  });
+  const intermediatePath = [
+    root.bundle,
+    topRotated.bundle,
+    intermediate.bundle,
+  ];
+  const intermediateRekeyReq = await buildPolicyRekey(
+    intermediate,
+    topRotated.kekState,
+    intermediatePath,
+  );
   const intermediateRotated = await deriveRotatedContainerState({
     parentBundle: topRotated.bundle,
     parentKekState: topRotated.kekState,
     paths: [intermediatePath],
-    previous: intermediateBundle,
+    previous: intermediate.bundle,
     replacementPrincipalPolicy: nextPolicy,
     request: intermediateRekeyReq,
   });
 
-  const grandchildRekeyReq = await buildRekeyRequest({
-    parentKekState: intermediateRotated.kekState,
-    previous: grandchildSharedBundle,
-    previousContainerPath: [
+  const grandchildRekeyReq = await buildPolicyRekey(
+    grandchildShared,
+    intermediateRotated.kekState,
+    [
       root.bundle,
       topRotated.bundle,
       intermediateRotated.bundle,
-      grandchildSharedBundle,
+      grandchildShared.bundle,
     ],
-    previousKekState: grandchildSharedKek,
-    replacementPrincipalPolicy: nextPolicy,
-    signer: owner,
-  });
+  );
 
-  const siblingRekeyReq = await buildRekeyRequest({
-    parentKekState: root.kekState,
-    previous: siblingSharedBundle,
-    previousContainerPath: [root.bundle, siblingSharedBundle],
-    previousKekState: siblingSharedKek,
-    replacementPrincipalPolicy: nextPolicy,
-    signer: owner,
-  });
+  const siblingRekeyReq = await buildPolicyRekey(siblingShared, root.kekState, [
+    root.bundle,
+    siblingShared.bundle,
+  ]);
 
   const stage = await expectCarriedRekeyStageStatus(
     await openCarriedRekeyStage(owner.token, {
@@ -290,29 +288,24 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
   );
 
   // Submit unrelated `sibling` AFTER `grandchild` in inline order `[top, grandchild, sibling]`.
-  let originalRequest: { path: string; init: RequestInit } | undefined;
-  const committed = await submitOrganizationGroupPolicyCommit({
-    actor: owner,
-    groupId,
-    groupPolicy: {
-      ...signedNext,
-      carriedRekeyStageId: stage.stageId,
-      containerMutations: [topRekeyReq, grandchildRekeyReq, siblingRekeyReq],
-    },
-    organizationId,
-    request: (path, init) => {
-      originalRequest = { init, path };
-      return requestPreparedPrincipalPolicy(path, init);
-    },
-  });
-  expect(committed.status, (await committed.clone().text()).slice(0, 300)).toBe(
-    200,
-  );
-  const committedBody: unknown = await committed.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(committedBody) && originalRequest,
-    "expected interleaved commit response",
-  );
+  const { committedBody, originalRequest } =
+    await commitAndCapturePreparedPolicy((request) =>
+      submitOrganizationGroupPolicyCommit({
+        actor: owner,
+        groupId,
+        groupPolicy: {
+          ...signedNext,
+          carriedRekeyStageId: stage.stageId,
+          containerMutations: [
+            topRekeyReq,
+            grandchildRekeyReq,
+            siblingRekeyReq,
+          ],
+        },
+        organizationId,
+        request,
+      }),
+    );
   // Exact topological parent-first order preserving inline submission order:
   // top (inline) -> intermediate (staged) -> grandchild (inline) -> sibling (inline).
   expect(
@@ -337,12 +330,5 @@ test("interleaved direct -> staged -> direct principal policy commit schedules p
   );
 
   // Exact replay after stage deletion returns the identical interleaved acknowledgements.
-  const replayed = await requestPreparedPrincipalPolicy(
-    originalRequest.path,
-    originalRequest.init,
-  );
-  expect(replayed.status, (await replayed.clone().text()).slice(0, 300)).toBe(
-    200,
-  );
-  expect(await replayed.json()).toEqual(committedBody);
+  await expectExactPreparedPolicyReplay(originalRequest, committedBody);
 }, 120_000);
