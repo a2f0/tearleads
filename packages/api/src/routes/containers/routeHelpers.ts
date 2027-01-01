@@ -84,14 +84,18 @@ type ResolvedTransparencyProof = Exclude<
   undefined
 >;
 
-export async function withContainerTransparencyProof<TResponse extends object>(
+type TransparencyProofAwareResponse = {
+  readonly transparencyProof?: ResolvedTransparencyProof | undefined;
+};
+
+export async function withContainerTransparencyProof<
+  TResponse extends TransparencyProofAwareResponse,
+>(
   runtime: ApiServiceRuntime,
   target: TransparencyProofTarget,
   knownCheckpoints: KnownTransparencyCheckpoints | undefined,
   response: TResponse,
-): Promise<
-  TResponse & { readonly transparencyProof?: ResolvedTransparencyProof }
-> {
+): Promise<TResponse> {
   const transparencyProof = await resolveContainerManifestTransparencyProof(
     runtime,
     target,
@@ -104,7 +108,7 @@ export async function withContainerTransparencyProof<TResponse extends object>(
 
 export function createContainerCommandRoute<
   TBody,
-  TResponse extends object,
+  TResponse extends TransparencyProofAwareResponse,
 >(input: {
   readonly deps: ContainerCommandRouteDeps;
   readonly execute: (args: {

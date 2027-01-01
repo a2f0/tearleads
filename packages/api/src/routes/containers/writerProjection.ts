@@ -49,32 +49,29 @@ function respondToWriterProjectionError(
   throw error;
 }
 
-export function createWriterProjectionRoute<
-  TBody extends object,
-  TResponse,
->(input: {
-  readonly deps: WriterProjectionRouteDeps;
-  readonly execute: (
+export function createWriterProjectionRoute<TBody extends object, TResponse>(
+  deps: WriterProjectionRouteDeps,
+  operation: Pick<HttpOperation, "method" | "path"> & {
+    readonly body: SafeParseSchema<TBody>;
+    readonly headers: SafeParseSchema<
+      Parameters<typeof readKnownTransparencyCheckpoints>[0]
+    >;
+    readonly responses: { readonly 200: SafeParseSchema<TResponse> };
+  },
+  execute: (
     runtime: ApiServiceRuntime,
     request: TBody & {
       readonly knownCheckpoints: KnownTransparencyCheckpoints | undefined;
       readonly userId: string;
     },
-  ) => Promise<TResponse>;
-  readonly operation: Pick<HttpOperation, "method" | "path"> & {
-    readonly body: SafeParseSchema<TBody>;
-    readonly headers: SafeParseSchema<
-      Parameters<typeof readKnownTransparencyCheckpoints>[0]
-    >;
-  };
-}) {
+  ) => Promise<TResponse>,
+) {
   const route = new Hono<SessionEnv>();
-  const { operation } = input;
 
   route.on(
     operation.method,
     operationRoutePath(operation),
-    input.deps.requireAuth,
+    deps.requireAuth,
     headersValidator(operation.headers),
     jsonRequestValidator(boxSafeParseSchema(operation.body)),
     async (c) => {
@@ -82,7 +79,7 @@ export function createWriterProjectionRoute<
       c.header("Cache-Control", "no-store");
       try {
         return c.json<TResponse>(
-          await input.execute(input.deps.runtime, {
+          await execute(deps.runtime, {
             ...c.req.valid("json").value,
             knownCheckpoints: readKnownTransparencyCheckpoints(
               c.req.valid("header"),
@@ -102,9 +99,9 @@ export function createWriterProjectionRoute<
 export function createContainerWriterProjectionRoute(
   deps: WriterProjectionRouteDeps,
 ) {
-  return createWriterProjectionRoute({
+  return createWriterProjectionRoute(
     deps,
-    execute: queryContainerWriterProjections,
-    operation: queryContainerWriterProjectionsOperation,
-  });
+    queryContainerWriterProjectionsOperation,
+    queryContainerWriterProjections,
+  );
 }

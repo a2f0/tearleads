@@ -8,9 +8,9 @@ import {
 export function createDocumentWriterProjectionRoute(
   deps: WriterProjectionRouteDeps,
 ) {
-  return createWriterProjectionRoute({
+  return createWriterProjectionRoute(
     deps,
-    execute: queryDocumentWriterProjections,
-    operation: queryDocumentWriterProjectionsOperation,
-  });
+    queryDocumentWriterProjectionsOperation,
+    queryDocumentWriterProjections,
+  );
 }
