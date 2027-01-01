@@ -76,77 +76,95 @@ async function expectDocumentUpdateReadError(
   throw new Error("Expected document update read operation to fail");
 }
 
-test("listMissingDocumentUpdatePage returns only causally missing document updates", async () => {
-  const documentId = await createStoredDocument();
-  const aliceDoc = await createDocument("document-update-store-alice");
-  const aliceStartVersion = encodeVersionVector(aliceDoc);
-  aliceDoc.getText("text").update("Hello from Alice");
-  const firstUpdate = exportUpdatesSince(aliceDoc, aliceStartVersion);
-  const firstVectors = getUpdateVersionVectors(firstUpdate);
-  const bobDoc = await createDocument("document-update-store-bob");
-  importUpdates(bobDoc, [firstUpdate]);
-  const bobStartVersion = encodeVersionVector(bobDoc);
-  bobDoc.getText("text").update("Hello from Alice and Bob");
-  const secondUpdate = exportUpdatesSince(bobDoc, bobStartVersion);
-  const secondVectors = getUpdateVersionVectors(secondUpdate);
+type LoroDoc = Awaited<ReturnType<typeof createDocument>>;
 
-  const firstUpdateId = crypto.randomUUID();
-  const secondUpdateId = crypto.randomUUID();
-  await insertStoredUpdate({
-    documentId,
-    encryptedData: "encrypted-first-update-with-checkmark-✓",
-    id: firstUpdateId,
-    partialStartVersionVector: firstVectors.partialStartVersionVector,
-    partialEndVersionVector: firstVectors.partialEndVersionVector,
-  });
-  await insertStoredUpdate({
-    documentId,
-    encryptedData: "encrypted-second-update",
-    id: secondUpdateId,
-    partialStartVersionVector: secondVectors.partialStartVersionVector,
-    partialEndVersionVector: secondVectors.partialEndVersionVector,
-  });
-  const upperBoundSequence = await readDocumentUpdateSequenceUpperBound(
-    db,
-    documentId,
-  );
-
-  const allMissing = await listMissingDocumentUpdatePage(db, {
+function listUpdatePage(
+  documentId: string,
+  upperBoundSequence: number,
+  overrides: Partial<
+    Omit<
+      Parameters<typeof listMissingDocumentUpdatePage>[1],
+      "documentId" | "upperBoundSequence"
+    >
+  > = {},
+) {
+  return listMissingDocumentUpdatePage(db, {
     afterSequence: 0,
     documentId,
     localVersionVector: null,
     maxSerializedBytes: 100_000,
     maxUpdates: 64,
     upperBoundSequence,
+    ...overrides,
   });
+}
+
+async function appendLoroUpdate(
+  documentId: string,
+  doc: LoroDoc,
+  text: string,
+  encryptedData: string,
+) {
+  const startVersion = encodeVersionVector(doc);
+  doc.getText("text").update(text);
+  const bytes = exportUpdatesSince(doc, startVersion);
+  const vectors = getUpdateVersionVectors(bytes);
+  const id = crypto.randomUUID();
+  await insertStoredUpdate({
+    documentId,
+    encryptedData,
+    id,
+    partialEndVersionVector: vectors.partialEndVersionVector,
+    partialStartVersionVector: vectors.partialStartVersionVector,
+  });
+  return { bytes, id };
+}
+
+test("listMissingDocumentUpdatePage returns only causally missing document updates", async () => {
+  const documentId = await createStoredDocument();
+  const aliceDoc = await createDocument("document-update-store-alice");
+  const firstUpdate = await appendLoroUpdate(
+    documentId,
+    aliceDoc,
+    "Hello from Alice",
+    "encrypted-first-update-with-checkmark-✓",
+  );
+  const bobDoc = await createDocument("document-update-store-bob");
+  importUpdates(bobDoc, [firstUpdate.bytes]);
+  const secondUpdate = await appendLoroUpdate(
+    documentId,
+    bobDoc,
+    "Hello from Alice and Bob",
+    "encrypted-second-update",
+  );
+  const upperBoundSequence = await readDocumentUpdateSequenceUpperBound(
+    db,
+    documentId,
+  );
+
+  const allMissing = await listUpdatePage(documentId, upperBoundSequence);
   expect(allMissing.updates.map((update) => update.id)).toEqual([
-    firstUpdateId,
-    secondUpdateId,
+    firstUpdate.id,
+    secondUpdate.id,
   ]);
   expect(allMissing.updates[0]?.byteLength).toBe(
     textEncoder.encode("encrypted-first-update-with-checkmark-✓").byteLength,
   );
 
-  const missingAfterFirstUpdate = await listMissingDocumentUpdatePage(db, {
-    afterSequence: 0,
+  const missingAfterFirstUpdate = await listUpdatePage(
     documentId,
-    localVersionVector: encodeVersionVector(aliceDoc),
-    maxSerializedBytes: 100_000,
-    maxUpdates: 64,
     upperBoundSequence,
-  });
+    { localVersionVector: encodeVersionVector(aliceDoc) },
+  );
   expect(missingAfterFirstUpdate.updates.map((update) => update.id)).toEqual([
-    secondUpdateId,
+    secondUpdate.id,
   ]);
 
-  const missingAfterSecondUpdate = await listMissingDocumentUpdatePage(db, {
-    afterSequence: 0,
+  const missingAfterSecondUpdate = await listUpdatePage(
     documentId,
-    localVersionVector: encodeVersionVector(bobDoc),
-    maxSerializedBytes: 100_000,
-    maxUpdates: 64,
     upperBoundSequence,
-  });
+    { localVersionVector: encodeVersionVector(bobDoc) },
+  );
   expect(missingAfterSecondUpdate.updates).toEqual([]);
 });
 
@@ -154,29 +172,18 @@ test("document update pages retain their upper bound across concurrent writes", 
   const documentId = await createStoredDocument();
   const loro = await createDocument("document-update-page-author");
 
-  const firstStart = encodeVersionVector(loro);
-  loro.getText("text").update("first");
-  const first = getUpdateVersionVectors(exportUpdatesSince(loro, firstStart));
-  const firstId = crypto.randomUUID();
-  await insertStoredUpdate({
+  const { id: firstId } = await appendLoroUpdate(
     documentId,
-    encryptedData: "encrypted-first",
-    id: firstId,
-    partialEndVersionVector: first.partialEndVersionVector,
-    partialStartVersionVector: first.partialStartVersionVector,
-  });
-
-  const secondStart = encodeVersionVector(loro);
-  loro.getText("text").update("second");
-  const second = getUpdateVersionVectors(exportUpdatesSince(loro, secondStart));
-  const secondId = crypto.randomUUID();
-  await insertStoredUpdate({
+    loro,
+    "first",
+    "encrypted-first",
+  );
+  const { id: secondId } = await appendLoroUpdate(
     documentId,
-    encryptedData: "encrypted-second",
-    id: secondId,
-    partialEndVersionVector: second.partialEndVersionVector,
-    partialStartVersionVector: second.partialStartVersionVector,
-  });
+    loro,
+    "second",
+    "encrypted-second",
+  );
 
   const upperBoundSequence = await readDocumentUpdateSequenceUpperBound(
     db,
@@ -190,28 +197,19 @@ test("document update pages retain their upper bound across concurrent writes", 
       sequence: upperBoundSequence,
     }),
   });
-  const firstPage = await listMissingDocumentUpdatePage(db, {
-    afterSequence: 0,
-    documentId,
-    localVersionVector: null,
+  const firstPage = await listUpdatePage(documentId, upperBoundSequence, {
     maxSerializedBytes: 1_000,
     maxUpdates: 1,
-    upperBoundSequence,
   });
   expect(firstPage.updates.map(({ id }) => id)).toEqual([firstId]);
   expect(firstPage.hasMore).toBe(true);
 
-  const thirdStart = encodeVersionVector(loro);
-  loro.getText("text").update("third");
-  const third = getUpdateVersionVectors(exportUpdatesSince(loro, thirdStart));
-  const thirdId = crypto.randomUUID();
-  await insertStoredUpdate({
+  const { id: thirdId } = await appendLoroUpdate(
     documentId,
-    encryptedData: "encrypted-third",
-    id: thirdId,
-    partialEndVersionVector: third.partialEndVersionVector,
-    partialStartVersionVector: third.partialStartVersionVector,
-  });
+    loro,
+    "third",
+    "encrypted-third",
+  );
 
   const afterThird = await readDocumentUpdateUpperBound(db, documentId);
   expect(afterThird?.updateCount).toBe(
@@ -221,13 +219,10 @@ test("document update pages retain their upper bound across concurrent writes", 
     }),
   );
 
-  const secondPage = await listMissingDocumentUpdatePage(db, {
+  const secondPage = await listUpdatePage(documentId, upperBoundSequence, {
     afterSequence: firstPage.lastSequence,
-    documentId,
-    localVersionVector: null,
     maxSerializedBytes: 1_000,
     maxUpdates: 1,
-    upperBoundSequence,
   });
   expect(secondPage.updates.map(({ id }) => id)).toEqual([secondId]);
   expect(secondPage.hasMore).toBe(false);
@@ -256,13 +251,10 @@ test("document update pages retain their upper bound across concurrent writes", 
     db,
     documentId,
   );
-  const freshPage = await listMissingDocumentUpdatePage(db, {
+  const freshPage = await listUpdatePage(documentId, freshUpperBound, {
     afterSequence: secondPage.lastSequence,
-    documentId,
-    localVersionVector: null,
     maxSerializedBytes: 1_000,
     maxUpdates: 1,
-    upperBoundSequence: freshUpperBound,
   });
   expect(freshPage.updates.map(({ id }) => id)).toEqual([thirdId]);
 });
@@ -286,24 +278,14 @@ test("document update pages budget serialized metadata, not only ciphertext", as
     db,
     documentId,
   );
-  const fullPage = await listMissingDocumentUpdatePage(db, {
-    afterSequence: 0,
-    documentId,
-    localVersionVector: null,
+  const fullPage = await listUpdatePage(documentId, upperBoundSequence, {
     maxSerializedBytes: 1_000_000,
-    maxUpdates: 64,
-    upperBoundSequence,
   });
   const first = fullPage.updates[0];
   if (!first) throw new Error("Expected a stored update");
   const oneUpdateBytes = Buffer.byteLength(JSON.stringify(first), "utf8") + 2;
-  const page = await listMissingDocumentUpdatePage(db, {
-    afterSequence: 0,
-    documentId,
-    localVersionVector: null,
+  const page = await listUpdatePage(documentId, upperBoundSequence, {
     maxSerializedBytes: oneUpdateBytes,
-    maxUpdates: 64,
-    upperBoundSequence,
   });
 
   expect(page.updates.map(({ id }) => id)).toEqual(updateIds.slice(0, 1));
@@ -354,13 +336,8 @@ test("byte floors never cut a page short of its exact serialized trim", async ()
       usedBytes += addedBytes;
       fitting += 1;
     }
-    const page = await listMissingDocumentUpdatePage(db, {
-      afterSequence: 0,
-      documentId,
-      localVersionVector: null,
+    const page = await listUpdatePage(documentId, upperBoundSequence, {
       maxSerializedBytes: ceiling,
-      maxUpdates: 64,
-      upperBoundSequence,
     });
     expect(page.updates.map(({ id }) => id)).toEqual(
       updateIds.slice(0, fitting),
@@ -373,15 +350,7 @@ test("listMissingDocumentUpdatePage rejects unsatisfied minLsn reads", async () 
   const documentId = await createStoredDocument();
 
   const error = await expectDocumentUpdateReadError(
-    listMissingDocumentUpdatePage(db, {
-      afterSequence: 0,
-      documentId,
-      localVersionVector: null,
-      maxSerializedBytes: 100_000,
-      maxUpdates: 64,
-      minLsn: "FFFFFFFF/FFFFFFFF",
-      upperBoundSequence: 0,
-    }),
+    listUpdatePage(documentId, 0, { minLsn: "FFFFFFFF/FFFFFFFF" }),
   );
   expect(error.status).toBe(503);
   expect(error.message).toBe(
@@ -393,26 +362,15 @@ test("listMissingDocumentUpdatePage rejects malformed local version vectors", as
   const documentId = await createStoredDocument();
 
   const error = await expectDocumentUpdateReadError(
-    listMissingDocumentUpdatePage(db, {
-      afterSequence: 0,
-      documentId,
-      localVersionVector: "not-base64",
-      maxSerializedBytes: 100_000,
-      maxUpdates: 64,
-      upperBoundSequence: 0,
-    }),
+    listUpdatePage(documentId, 0, { localVersionVector: "not-base64" }),
   );
   expect(error.status).toBe(400);
   expect(error.message).toBe("Invalid local version vector");
 
   const pastBoundError = await expectDocumentUpdateReadError(
-    listMissingDocumentUpdatePage(db, {
+    listUpdatePage(documentId, 3, {
       afterSequence: 5,
-      documentId,
       localVersionVector: "not-base64",
-      maxSerializedBytes: 100_000,
-      maxUpdates: 64,
-      upperBoundSequence: 3,
     }),
   );
   expect(pastBoundError.status).toBe(400);

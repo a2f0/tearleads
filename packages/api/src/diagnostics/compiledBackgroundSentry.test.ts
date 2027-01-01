@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   diagnosticsBuild,
   workerDiagnosticsBuild,
 } from "../../scripts/diagnosticsBuild";
+import { compileAndRunDeployedSentryFixture } from "../../test/helpers/diagnostics/sentryTestHarness";
 
 const root = resolve(import.meta.dirname, "../../../..");
 const scripts = join(root, "packages/api/scripts");
@@ -46,13 +45,12 @@ test("the Worker deploy passes the diagnostics build to the bundle", async () =>
 });
 
 test("a compiled binary reports a swallowed background failure as a handled, sanitized event", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "api-background-build-"));
-  const deployed = await mkdtemp(join(tmpdir(), "api-background-deploy-"));
   const metadata = diagnosticsBuild(root);
-  try {
-    await Bun.write(
-      join(directory, "fixture.ts"),
-      `
+  const [run] = await compileAndRunDeployedSentryFixture({
+    buildPrefix: "api-background-build-",
+    deployPrefix: "api-background-deploy-",
+    environments: ["production"],
+    fixtureSource: `
 import { publishBestEffort } from ${JSON.stringify(join(root, "packages/api/src/utils/publishBestEffort.ts"))};
 let sent;
 const received = new Promise(resolve => { sent = resolve; });
@@ -68,67 +66,31 @@ await publishBestEffort(async () => { throw error; }, { type: "session_revoked",
 await received;
 clearTimeout(deadline);
 `,
-    );
-    await Bun.write(
-      join(directory, "build.ts"),
-      `
-import { apiDiagnosticsBuildOptions } from ${JSON.stringify(join(scripts, "diagnosticsBuild.ts"))};
-const result = await Bun.build({
-  entrypoints: [${JSON.stringify(join(directory, "fixture.ts"))}],
-  compile: { outfile: ${JSON.stringify(join(directory, "fixture"))} }, target: "bun",
-  ...apiDiagnosticsBuildOptions(${JSON.stringify(root)}),
-});
-if (!result.success) process.exit(1);
-`,
-    );
-    const build = Bun.spawn([process.execPath, join(directory, "build.ts")], {
-      cwd: root,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expect(await build.exited).toBe(0);
-    await copyFile(join(directory, "fixture"), join(deployed, "fixture"));
-    // Deployment copies only the executable; no source or sibling map survives.
-    await rm(directory, { recursive: true, force: true });
-    const run = Bun.spawn([join(deployed, "fixture")], {
-      cwd: deployed,
-      env: {
-        ...process.env,
-        API_SENTRY_DSN: `https://${"a".repeat(32)}@o1.ingest.us.sentry.io/1`,
-        API_SENTRY_ENVIRONMENT: "production",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const output = await new Response(run.stdout).text();
-    expect(await run.exited).toBe(0);
-    expect(output).not.toContain("SYNTHETIC_PRIVATE_DATABASE_VALUE");
-    expect(output).not.toContain(root);
-    expect(output).not.toContain(directory);
-    expect(output).not.toContain(deployed);
-    const event = JSON.parse(output.trim().split("\n")[2] ?? "{}");
-    expect(event.release).toBe(`tearleads-api@${metadata.commit}`);
-    expect(event.tags.diagnostic_source).toBe("background-error");
-    expect(event.tags.api_operation).toBe("realtime.publish");
-    expect(event.tags.api_error_code).toBe("ECONNREFUSED");
-    expect(event.tags.api_stack).toBe("capture-site");
-    expect(output).not.toContain("SYNTHETIC_PRIVATE_SESSION");
-    expect(event.exception.values[0].value).toBe(
-      "API realtime event publication failed: connection refused (ECONNREFUSED)",
-    );
-    // A dropped source would send nothing; an unknown one would ship as a crash.
-    expect(event.exception.values[0].mechanism).toEqual({
-      type: "generic",
-      handled: true,
-    });
-    expect(event.exception.values[0].stacktrace.frames).toContainEqual(
-      expect.objectContaining({
-        filename: "app:///packages/api/src/utils/publishBestEffort.ts",
-        in_app: true,
-      }),
-    );
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-    await rm(deployed, { recursive: true, force: true });
-  }
+    forbiddenOutputs: [
+      "SYNTHETIC_PRIVATE_DATABASE_VALUE",
+      "SYNTHETIC_PRIVATE_SESSION",
+    ],
+    root,
+  });
+  if (!run) throw new Error("Expected compiled background sentry run");
+  const { event } = run;
+  expect(event.release).toBe(`tearleads-api@${metadata.commit}`);
+  expect(event.tags?.diagnostic_source).toBe("background-error");
+  expect(event.tags?.api_operation).toBe("realtime.publish");
+  expect(event.tags?.api_error_code).toBe("ECONNREFUSED");
+  expect(event.tags?.api_stack).toBe("capture-site");
+  expect(event.exception?.values[0]?.value).toBe(
+    "API realtime event publication failed: connection refused (ECONNREFUSED)",
+  );
+  // A dropped source would send nothing; an unknown one would ship as a crash.
+  expect(event.exception?.values[0]?.mechanism).toEqual({
+    type: "generic",
+    handled: true,
+  });
+  expect(event.exception?.values[0]?.stacktrace?.frames).toContainEqual(
+    expect.objectContaining({
+      filename: "app:///packages/api/src/utils/publishBestEffort.ts",
+      in_app: true,
+    }),
+  );
 }, 60000);

@@ -23,6 +23,39 @@ import {
 } from "../../test/helpers/localWorker";
 import { registerUser } from "../../test/helpers/registerUser";
 
+async function registerAndAuthorizeOnWorker(base: string) {
+  const user = createTestUser();
+  await expectJson(
+    await postJson(
+      `${base}/auth/register`,
+      await createRegistrationRequestBody(
+        user.signing.signingPublicKey,
+        user.signing.signingPrivateKey,
+        user.kem.publicKey,
+        {
+          identityTrustDomain: WORKER_IDENTITY_TRUST_DOMAIN,
+          includeTrashSystemContainer: true,
+        },
+      ),
+    ),
+    200,
+  );
+  const authorized = {
+    authorization: `Bearer ${await loginThroughWorker(base, user)}`,
+  };
+  const ticketUrl = async () => {
+    const ticket = await expectJson(
+      await fetch(`${base}/auth/ws-ticket`, {
+        method: "POST",
+        headers: authorized,
+      }),
+      200,
+    );
+    return `${base}/events?ticket=${stringField(ticket, "ticket")}`;
+  };
+  return { authorized, ticketUrl };
+}
+
 /**
  * The deployed entry in workerd: health with the build version, registration,
  * login, concurrent reads on request-scoped pools, one socket per ticket,
@@ -81,26 +114,7 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime", () => {
 
   test("registers, logs in, serves concurrent reads, opens one socket per ticket, and closes it on logout", async () => {
     const base = worker.origin;
-    const user = createTestUser();
-    await expectJson(
-      await postJson(
-        `${base}/auth/register`,
-        await createRegistrationRequestBody(
-          user.signing.signingPublicKey,
-          user.signing.signingPrivateKey,
-          user.kem.publicKey,
-          {
-            identityTrustDomain: WORKER_IDENTITY_TRUST_DOMAIN,
-            includeTrashSystemContainer: true,
-          },
-        ),
-      ),
-      200,
-    );
-
-    const authorized = {
-      authorization: `Bearer ${await loginThroughWorker(base, user)}`,
-    };
+    const { authorized, ticketUrl } = await registerAndAuthorizeOnWorker(base);
 
     // Concurrent requests each open their own pool; none may inherit a
     // socket another request opened.
@@ -114,14 +128,7 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime", () => {
     ]);
 
     // A one-time ticket opens exactly one socket on the hub.
-    const ticket = await expectJson(
-      await fetch(`${base}/auth/ws-ticket`, {
-        method: "POST",
-        headers: authorized,
-      }),
-      200,
-    );
-    const eventsUrl = `${base}/events?ticket=${stringField(ticket, "ticket")}`;
+    const eventsUrl = await ticketUrl();
     const live = await openSocket(eventsUrl.replace(/^http/, "ws"));
     const replay = await fetch(eventsUrl, {
       headers: { upgrade: "websocket", connection: "upgrade" },
@@ -157,36 +164,7 @@ describe.skipIf(databaseKind !== "postgres")("Worker runtime", () => {
   }, 120_000);
 
   test("caps open sockets per session at eight", async () => {
-    const base = worker.origin;
-    const user = createTestUser();
-    await expectJson(
-      await postJson(
-        `${base}/auth/register`,
-        await createRegistrationRequestBody(
-          user.signing.signingPublicKey,
-          user.signing.signingPrivateKey,
-          user.kem.publicKey,
-          {
-            identityTrustDomain: WORKER_IDENTITY_TRUST_DOMAIN,
-            includeTrashSystemContainer: true,
-          },
-        ),
-      ),
-      200,
-    );
-    const authorized = {
-      authorization: `Bearer ${await loginThroughWorker(base, user)}`,
-    };
-    const ticketUrl = async () => {
-      const ticket = await expectJson(
-        await fetch(`${base}/auth/ws-ticket`, {
-          method: "POST",
-          headers: authorized,
-        }),
-        200,
-      );
-      return `${base}/events?ticket=${stringField(ticket, "ticket")}`;
-    };
+    const { ticketUrl } = await registerAndAuthorizeOnWorker(worker.origin);
     const open = [];
     try {
       for (let index = 0; index < 8; index++) {

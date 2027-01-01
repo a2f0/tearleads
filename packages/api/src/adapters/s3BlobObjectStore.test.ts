@@ -224,6 +224,38 @@ test("S3 blob object store rejects string-only SDK body transforms", async () =>
   expect(transformToStringCalls).toBe(0);
 });
 
+async function expectObjectStream(
+  store: ReturnType<typeof createFakeS3BlobObjectStore>["store"],
+  key: string,
+): Promise<ReadableStream<Uint8Array>> {
+  const stream = await store.getObjectStream(key);
+  expect(stream).not.toBeNull();
+  if (!stream) {
+    throw new Error("Expected S3 object stream");
+  }
+  return stream;
+}
+
+function createTrackedAsyncIterable(
+  next: () => Promise<IteratorResult<Uint8Array>>,
+) {
+  let returned = false;
+  return {
+    body: {
+      [Symbol.asyncIterator]() {
+        return {
+          next,
+          async return(): Promise<IteratorResult<Uint8Array>> {
+            returned = true;
+            return { done: true, value: new Uint8Array() };
+          },
+        };
+      },
+    },
+    wasReturned: () => returned,
+  };
+}
+
 test("S3 blob object store streams SDK web streams without string transforms", async () => {
   const { client, store } = createFakeS3BlobObjectStore();
   let transformToStringCalls = 0;
@@ -242,12 +274,8 @@ test("S3 blob object store streams SDK web streams without string transforms", a
     transformToWebStream: () => source,
   });
 
-  const stream = await store.getObjectStream("blob-stages/stream");
+  const stream = await expectObjectStream(store, "blob-stages/stream");
 
-  expect(stream).not.toBeNull();
-  if (!stream) {
-    throw new Error("Expected S3 object stream");
-  }
   await expect(new Response(stream).text()).resolves.toBe("from-stream");
   expect(transformToStringCalls).toBe(0);
   expect(source.locked).toBe(false);
@@ -268,12 +296,11 @@ test("S3 blob object store cancels source streams after conversion errors", asyn
     }),
   );
 
-  const stream = await store.getObjectStream("blob-stages/bad-stream-chunk");
+  const stream = await expectObjectStream(
+    store,
+    "blob-stages/bad-stream-chunk",
+  );
 
-  expect(stream).not.toBeNull();
-  if (!stream) {
-    throw new Error("Expected S3 object stream");
-  }
   await expect(new Response(stream).arrayBuffer()).rejects.toThrow(
     "Unsupported S3 object body chunk type",
   );
@@ -282,64 +309,39 @@ test("S3 blob object store cancels source streams after conversion errors", asyn
 
 test("S3 blob object store closes async iterable bodies after iteration errors", async () => {
   const { client, store } = createFakeS3BlobObjectStore();
-  let returned = false;
-  client.objectBodies.set("blob-stages/failed-iterable", {
-    [Symbol.asyncIterator]() {
-      return {
-        async next(): Promise<IteratorResult<Uint8Array>> {
-          throw new Error("iterator failed");
-        },
-        async return(): Promise<IteratorResult<Uint8Array>> {
-          returned = true;
-          return { done: true, value: new Uint8Array() };
-        },
-      };
-    },
+  const iterable = createTrackedAsyncIterable(async () => {
+    throw new Error("iterator failed");
   });
+  client.objectBodies.set("blob-stages/failed-iterable", iterable.body);
 
-  const stream = await store.getObjectStream("blob-stages/failed-iterable");
+  const stream = await expectObjectStream(store, "blob-stages/failed-iterable");
 
-  expect(stream).not.toBeNull();
-  if (!stream) {
-    throw new Error("Expected S3 object stream");
-  }
   await expect(new Response(stream).text()).rejects.toThrow("iterator failed");
-  expect(returned).toBe(true);
+  expect(iterable.wasReturned()).toBe(true);
 });
 
 test("S3 blob object store closes async iterable bodies after normal completion", async () => {
   const { client, store } = createFakeS3BlobObjectStore();
   let nextCalls = 0;
-  let returned = false;
-  client.objectBodies.set("blob-stages/completed-iterable", {
-    [Symbol.asyncIterator]() {
+  const iterable = createTrackedAsyncIterable(async () => {
+    nextCalls += 1;
+    if (nextCalls === 1) {
       return {
-        async next(): Promise<IteratorResult<Uint8Array>> {
-          nextCalls += 1;
-          if (nextCalls === 1) {
-            return {
-              done: false,
-              value: new TextEncoder().encode("completed"),
-            };
-          }
-          return { done: true, value: new Uint8Array() };
-        },
-        async return(): Promise<IteratorResult<Uint8Array>> {
-          returned = true;
-          return { done: true, value: new Uint8Array() };
-        },
+        done: false,
+        value: new TextEncoder().encode("completed"),
       };
-    },
+    }
+    return { done: true, value: new Uint8Array() };
   });
+  client.objectBodies.set("blob-stages/completed-iterable", iterable.body);
 
-  const stream = await store.getObjectStream("blob-stages/completed-iterable");
+  const stream = await expectObjectStream(
+    store,
+    "blob-stages/completed-iterable",
+  );
 
-  expect(stream).not.toBeNull();
-  if (!stream) {
-    throw new Error("Expected S3 object stream");
-  }
   await expect(new Response(stream).text()).resolves.toBe("completed");
-  expect(returned).toBe(true);
+  expect(iterable.wasReturned()).toBe(true);
 });
 
 test("S3 blob object store deletes objects and aborts multipart uploads", async () => {

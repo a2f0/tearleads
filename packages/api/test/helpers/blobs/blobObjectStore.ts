@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { BlobObjectStore } from "../../../src/adapters/blobObjectStore";
+import { createDefaultBlobObjectStore } from "../../../src/adapters/defaultBlobObjectStore";
 import type { SignedMemoryBlobObjectStore } from "../../../src/adapters/signedMemoryBlobObjectStore";
 import { sha256Hex } from "../../../src/utils/sha256";
 
@@ -98,4 +99,25 @@ export async function readBlobObjectBytes(
   return stream
     ? new Uint8Array(await new Response(stream).arrayBuffer())
     : null;
+}
+
+/** Creates an S3-backed blob store configured for presigned URL tests. */
+export function createSignedS3TestStore(): BlobObjectStore {
+  return createDefaultBlobObjectStore({
+    BLOB_OBJECT_STORE: "s3",
+    BLOB_OBJECT_STORE_S3_ACCESS_KEY_ID: "test",
+    BLOB_OBJECT_STORE_S3_SECRET_ACCESS_KEY: "test",
+    BLOB_OBJECT_STORE_S3_BUCKET: "private-blobs",
+    BLOB_OBJECT_STORE_S3_REGION: "auto",
+    BLOB_OBJECT_STORE_S3_ENDPOINT: "https://storage.example.test",
+    BLOB_OBJECT_STORE_S3_FORCE_PATH_STYLE: "true",
+    BLOB_OBJECT_STORE_S3_KEY_PREFIX: "/dev/blobs/",
+  });
+}
+
+/** Derives the AWS SigV4 `X-Amz-Date` timestamp from an expiration ISO string and TTL. */
+export function amzDateFromExpiresAt(expiresAt: string, ttlMs: number): string {
+  return new Date(Date.parse(expiresAt) - ttlMs)
+    .toISOString()
+    .replace(/[-:]|\.\d{3}/gu, "");
 }
