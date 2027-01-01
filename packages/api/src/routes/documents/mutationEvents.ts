@@ -41,6 +41,12 @@ interface DocumentPurgeEventInput extends DocumentEventBase {
   readonly containerIds: readonly string[];
 }
 
+interface DocumentContainerRekeyEntry {
+  readonly ancestorIds?: readonly string[] | undefined;
+  readonly request: ContainerMutationRequest;
+  readonly response: ContainerMutationResponse;
+}
+
 function toMutableContainerPaths(
   containerPaths: Readonly<Record<string, readonly string[]>> | undefined,
 ): Record<string, string[]> | undefined {
@@ -81,15 +87,17 @@ export function createDocumentMutationCreatedEvent(
   });
 }
 
-export async function publishDocumentMutationCreatedEvent(
-  input: PublishInput<DocumentMutationCreatedInput>,
-): Promise<void> {
-  await publishBestEffort(
-    input.publish,
-    createDocumentMutationCreatedEvent(input),
-    "document mutation event",
-  );
+function makeBestEffortPublisher<T>(
+  createEvent: (input: T) => PublishedRealtimeEvent,
+  label: string,
+): (input: PublishInput<T>) => Promise<void> {
+  return (input) => publishBestEffort(input.publish, createEvent(input), label);
 }
+
+export const publishDocumentMutationCreatedEvent = makeBestEffortPublisher(
+  createDocumentMutationCreatedEvent,
+  "document mutation event",
+);
 
 export function createDocumentUpdateCreatedEvent(
   input: DocumentUpdateCreatedInput,
@@ -105,22 +113,13 @@ export function createDocumentUpdateCreatedEvent(
   };
 }
 
-export async function publishDocumentUpdateCreatedEvent(
-  input: PublishInput<DocumentUpdateCreatedInput>,
-): Promise<void> {
-  await publishBestEffort(
-    input.publish,
-    createDocumentUpdateCreatedEvent(input),
-    "document update event",
-  );
-}
+export const publishDocumentUpdateCreatedEvent = makeBestEffortPublisher(
+  createDocumentUpdateCreatedEvent,
+  "document update event",
+);
 
 export async function publishDocumentSyncContainerRekeyEvents(input: {
-  readonly containerRekeys: readonly {
-    readonly ancestorIds?: readonly string[] | undefined;
-    readonly request: ContainerMutationRequest;
-    readonly response: ContainerMutationResponse;
-  }[];
+  readonly containerRekeys: readonly DocumentContainerRekeyEntry[];
   readonly origin: DocumentMutationOrigin;
   readonly publish: Publish;
 }): Promise<void> {
@@ -141,25 +140,16 @@ export function createDocumentPurgeEvent(
   });
 }
 
-export async function publishDocumentPurgeEvent(
-  input: PublishInput<DocumentPurgeEventInput>,
-): Promise<void> {
-  await publishBestEffort(
-    input.publish,
-    createDocumentPurgeEvent(input),
-    "document purge event",
-  );
-}
+export const publishDocumentPurgeEvent = makeBestEffortPublisher(
+  createDocumentPurgeEvent,
+  "document purge event",
+);
 
 export async function publishDocumentWriteEvents(input: {
   readonly containerPaths?:
     | Readonly<Record<string, readonly string[]>>
     | undefined;
-  readonly containerRekeys: readonly {
-    readonly ancestorIds?: readonly string[] | undefined;
-    readonly request: ContainerMutationRequest;
-    readonly response: ContainerMutationResponse;
-  }[];
+  readonly containerRekeys: readonly DocumentContainerRekeyEntry[];
   readonly documentId: string;
   readonly insertedUpdateIds: readonly string[];
   readonly linkedContainerIds: readonly string[];
