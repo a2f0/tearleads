@@ -119,6 +119,20 @@ function closedResult(localId: string): EngineClientCommandResult {
   };
 }
 
+function expectDispatchedReopen(
+  result: ReturnType<typeof transitionEngineDocumentSession>,
+  requestId: number,
+) {
+  expect(result.effect).toEqual({ kind: "dispatch-open", requestId });
+  expect(result.state).toEqual({
+    closeWhenDone: "none",
+    reopenAfterExclusive: false,
+    reopening: true,
+    requestId,
+    status: "opening",
+  });
+}
+
 describe("transitionEngineDocumentSession", () => {
   test("quick remount while closing defers reopen until close settles", () => {
     const closingWithReopen = runEvents([
@@ -140,14 +154,7 @@ describe("transitionEngineDocumentSession", () => {
       requestId: 3,
       type: "close-settled",
     });
-    expect(reopened.effect).toEqual({ kind: "dispatch-open", requestId: 5 });
-    expect(reopened.state).toEqual({
-      closeWhenDone: "none",
-      reopenAfterExclusive: false,
-      reopening: true,
-      requestId: 5,
-      status: "opening",
-    });
+    expectDispatchedReopen(reopened, 5);
 
     // Deleted before it was opened again, it is not made a second time.
     const deleted = transitionEngineDocumentSession(reopened.state, {
@@ -212,14 +219,7 @@ describe("transitionEngineDocumentSession", () => {
       retainHeld: true,
       type: "exclusive-released",
     });
-    expect(resumed.effect).toEqual({ kind: "dispatch-open", requestId: 6 });
-    expect(resumed.state).toEqual({
-      closeWhenDone: "none",
-      reopenAfterExclusive: false,
-      reopening: true,
-      requestId: 6,
-      status: "opening",
-    });
+    expectDispatchedReopen(resumed, 6);
   });
 });
 
@@ -365,15 +365,20 @@ describe("EngineDocumentStore session lifecycle races and cache eviction", () =>
     ).not.toBe(storeA);
   });
 
-  test("quick remount while close is in flight reopens session for the new live holder", async () => {
+  function createCloseHeldSessionClient(
+    localId: string,
+    extraHandler?: (
+      command: Parameters<Parameters<typeof createStubSessionClient>[0]>[0],
+    ) => Promise<EngineClientCommandResult> | undefined,
+  ) {
     const pending: {
       resolveClose: ((res: EngineClientCommandResult) => void) | null;
     } = { resolveClose: null };
-    const { client, dispatched } = createStubSessionClient((command) => {
+    const stub = createStubSessionClient((command) => {
       if (command.method === "openDocumentSession") {
         return Promise.resolve({
           kind: "documentSessionSnapshot",
-          snapshot: makeSessionSnapshot("doc-remount"),
+          snapshot: makeSessionSnapshot(localId),
         });
       }
       if (command.method === "closeDocumentSession") {
@@ -381,8 +386,16 @@ describe("EngineDocumentStore session lifecycle races and cache eviction", () =>
           pending.resolveClose = resolve;
         });
       }
+      const handled = extraHandler?.(command);
+      if (handled) return handled;
       throw new Error(`Unexpected ${command.method}`);
     });
+    return { ...stub, pending };
+  }
+
+  test("quick remount while close is in flight reopens session for the new live holder", async () => {
+    const { client, dispatched, pending } =
+      createCloseHeldSessionClient("doc-remount");
 
     const store = getOrCreateEngineDocumentStore(
       client,
@@ -409,37 +422,26 @@ describe("EngineDocumentStore session lifecycle races and cache eviction", () =>
   });
 
   test("restoreContent while a concurrent remount arrives during closing resolves without hanging or reopening before restore", async () => {
-    const pending: {
-      resolveClose: ((res: EngineClientCommandResult) => void) | null;
-    } = { resolveClose: null };
-    const { client, dispatched } = createStubSessionClient((command) => {
-      if (command.method === "openDocumentSession") {
-        return Promise.resolve({
-          kind: "documentSessionSnapshot",
-          snapshot: makeSessionSnapshot("doc-restore-race"),
-        });
-      }
-      if (command.method === "closeDocumentSession") {
-        return new Promise((resolve) => {
-          pending.resolveClose = resolve;
-        });
-      }
-      if (command.method === "restoreDocumentContent") {
-        return Promise.resolve({
-          kind: "documentContentRestored",
-          result: {
-            calendarChanged: false,
-            changed: true,
-            contactChanged: false,
-            documentId: null,
-            localId: "doc-restore-race",
-            queuedUpdateId: null,
-            versionVector: "{}",
-          },
-        });
-      }
-      throw new Error(`Unexpected ${command.method}`);
-    });
+    const { client, dispatched, pending } = createCloseHeldSessionClient(
+      "doc-restore-race",
+      (command) => {
+        if (command.method === "restoreDocumentContent") {
+          return Promise.resolve({
+            kind: "documentContentRestored",
+            result: {
+              calendarChanged: false,
+              changed: true,
+              contactChanged: false,
+              documentId: null,
+              localId: "doc-restore-race",
+              queuedUpdateId: null,
+              versionVector: "{}",
+            },
+          });
+        }
+        return undefined;
+      },
+    );
 
     const store = getOrCreateEngineDocumentStore(
       client,

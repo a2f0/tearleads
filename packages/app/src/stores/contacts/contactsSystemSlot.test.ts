@@ -5,6 +5,19 @@ import { resolveContactsProjectionRootContainerId } from "./contactsSystemSlot";
 const CONTACTS_SYSTEM_SLOT =
   "sys_v1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+function contactsSlotContainer(
+  id: string,
+  organizationId: string,
+  parentId: string,
+) {
+  return {
+    id,
+    organizationId,
+    parentId,
+    systemSlot: CONTACTS_SYSTEM_SLOT,
+  };
+}
+
 test("contacts root falls back to the active root only within the projection org", () => {
   expect(
     resolveContactsProjectionRootContainerId({
@@ -25,25 +38,17 @@ test("contacts root falls back to the active root only within the projection org
 });
 
 test("contacts container lookup uses the active root while org metadata converges", () => {
-  const contactsSystemSlot = CONTACTS_SYSTEM_SLOT;
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "personal-contacts",
-          organizationId: "personal-org",
-          parentId: "personal-root",
-          systemSlot: contactsSystemSlot,
-        },
-        {
-          id: "work-contacts",
-          organizationId: "local-org",
-          parentId: "work-root",
-          systemSlot: contactsSystemSlot,
-        },
+        contactsSlotContainer(
+          "personal-contacts",
+          "personal-org",
+          "personal-root",
+        ),
+        contactsSlotContainer("work-contacts", "local-org", "work-root"),
       ],
-      contactsSystemSlot,
+      CONTACTS_SYSTEM_SLOT,
       "work-org",
       "work-root",
     ),
@@ -51,19 +56,10 @@ test("contacts container lookup uses the active root while org metadata converge
 });
 
 test("contacts container lookup still resolves synced containers by organization", () => {
-  const contactsSystemSlot = CONTACTS_SYSTEM_SLOT;
-
   expect(
     getExplorerSystemContainerId(
-      [
-        {
-          id: "work-contacts",
-          organizationId: "work-org",
-          parentId: "work-root",
-          systemSlot: contactsSystemSlot,
-        },
-      ],
-      contactsSystemSlot,
+      [contactsSlotContainer("work-contacts", "work-org", "work-root")],
+      CONTACTS_SYSTEM_SLOT,
       "work-org",
       "missing-root",
     ),
@@ -71,25 +67,17 @@ test("contacts container lookup still resolves synced containers by organization
 });
 
 test("contacts container lookup prefers the active root over an earlier organization match", () => {
-  const contactsSystemSlot = CONTACTS_SYSTEM_SLOT;
-
   expect(
     getExplorerSystemContainerId(
       [
-        {
-          id: "stale-work-contacts",
-          organizationId: "work-org",
-          parentId: "stale-root",
-          systemSlot: contactsSystemSlot,
-        },
-        {
-          id: "active-work-contacts",
-          organizationId: "work-org",
-          parentId: "active-root",
-          systemSlot: contactsSystemSlot,
-        },
+        contactsSlotContainer("stale-work-contacts", "work-org", "stale-root"),
+        contactsSlotContainer(
+          "active-work-contacts",
+          "work-org",
+          "active-root",
+        ),
       ],
-      contactsSystemSlot,
+      CONTACTS_SYSTEM_SLOT,
       "work-org",
       "active-root",
     ),

@@ -1,23 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import {
-  createEngineClient,
-  type EngineSliceSnapshot,
-  type EngineTransport,
-  type EngineTransportPushHandlers,
-} from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useContext } from "react";
-import { createHostConfigForTest } from "../../../test/helpers/testHostConfig";
+import {
+  closeMemoryEngineHost,
+  createSliceHostConfig,
+  createSliceSnapshotTransport,
+  EngineSliceProviders,
+  openMemoryEngineHost,
+} from "../../../test/helpers/engine/engineSliceTestHarness";
 import {
   type EngineHostContextValue,
-  EngineProvider,
   useOptionalEngineHost,
 } from "../../providers/engine/EngineProvider";
-import { AppCapabilitiesProvider } from "../../providers/host/AppCapabilitiesProvider";
-import { AppHostConfigProvider } from "../../providers/host/AppHostConfigProvider";
-import { LocalKeyringLockProvider } from "../../providers/local-keyring/LocalKeyringLockProvider";
-import { LogProvider } from "../../providers/logging/LogProvider";
-import { TearleadsProvider } from "../../providers/sdk/TearleadsProvider";
 import { DocumentHistoryViewContext } from "../document-history/historicalDocumentView";
 import {
   type AppDocumentContextValue,
@@ -32,47 +26,32 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
   let revision = 1;
   let text = "Rust Live Title\nBody v1";
   let versionVector = "vv-1";
-  let pushHandlers: EngineTransportPushHandlers | null = null;
   const requestedLocalIds: Array<string | undefined> = [];
-
-  const transport: EngineTransport = {
-    async close() {},
-    async execute(command) {
-      if (
-        command.method === "getSliceSnapshot" &&
-        command.slice === "document-session"
-      ) {
-        requestedLocalIds.push(command.params?.localId);
-        const snapshot: EngineSliceSnapshot<"document-session"> = {
-          revision,
-          slice: "document-session",
-          state: {
-            attributionSpans: [],
-            containerIds: ["folder-1"],
-            document: {
-              attachments: [],
-              documentKind: "note",
-              fields: {},
-              localId: command.params?.localId ?? "doc-live",
-              rows: [],
-              text,
-              versionVector,
-            },
-            localId: command.params?.localId ?? "doc-live",
-            peerWriters: {},
+  const { invalidate, transport } = createSliceSnapshotTransport(
+    "document-session",
+    (params) => {
+      requestedLocalIds.push(params?.localId);
+      return {
+        revision,
+        slice: "document-session",
+        state: {
+          attributionSpans: [],
+          containerIds: ["folder-1"],
+          document: {
+            attachments: [],
+            documentKind: "note",
+            fields: {},
+            localId: params?.localId ?? "doc-live",
+            rows: [],
+            text,
+            versionVector,
           },
-        };
-        return { kind: "sliceSnapshot", snapshot };
-      }
-      return { kind: "closed" };
-    },
-    subscribePushEvents(handlers) {
-      pushHandlers = handlers;
-      return () => {
-        pushHandlers = null;
+          localId: params?.localId ?? "doc-live",
+          peerWriters: {},
+        },
       };
     },
-  };
+  );
 
   const captured: {
     doc: AppDocumentContextValue | null;
@@ -91,42 +70,22 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
     return null;
   }
 
-  const hostConfig = createHostConfigForTest({
-    apiBaseUrl: "http://localhost:3001",
-    createEngineClient: async () => createEngineClient(transport),
-    wsUrl: "ws://localhost:3001/events",
-  });
-
-  const view = render(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <DocumentsProvider initialText="Legacy text" localId="doc-live">
-                  <Probe />
-                </DocumentsProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
+  const hostConfig = createSliceHostConfig(transport);
+  const liveTree = (
+    <EngineSliceProviders hostConfig={hostConfig}>
+      <DocumentsProvider initialText="Legacy text" localId="doc-live">
+        <Probe />
+      </DocumentsProvider>
+    </EngineSliceProviders>
   );
+
+  const view = render(liveTree);
 
   expect(captured.doc?.engineSlice).toBeNull();
   expect(captured.doc?.ready).toBe(false);
   expect(captured.doc?.text).toBe("");
 
-  await act(async () => {
-    await captured.host?.open({
-      dbName: "document-session-slice-test",
-      key: "k",
-      persistence: "memory",
-      scopeKey: "alice",
-    });
-  });
+  await openMemoryEngineHost(captured.host, "document-session-slice-test");
 
   await waitFor(() => {
     expect(captured.doc?.engineSlice?.status).toBe("ready");
@@ -143,7 +102,7 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
   text = "Rust Updated Title\nBody v2";
   versionVector = "vv-2";
   act(() => {
-    pushHandlers?.onInvalidateSlices?.(["document-session"]);
+    invalidate();
   });
 
   await waitFor(() => {
@@ -165,36 +124,23 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
   }
 
   view.rerender(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <DocumentHistoryViewContext.Provider
-                  value={{
-                    attachments: [],
-                    documentKind: "note",
-                    fieldValidationIssues: [],
-                    rows: [],
-                    structuredFields: {},
-                    text: "Historical Stop",
-                    title: "Historical Stop",
-                  }}
-                >
-                  <DocumentsProvider
-                    initialText="Legacy text"
-                    localId="doc-live"
-                  >
-                    <PastProbe />
-                  </DocumentsProvider>
-                </DocumentHistoryViewContext.Provider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
+    <EngineSliceProviders hostConfig={hostConfig}>
+      <DocumentHistoryViewContext.Provider
+        value={{
+          attachments: [],
+          documentKind: "note",
+          fieldValidationIssues: [],
+          rows: [],
+          structuredFields: {},
+          text: "Historical Stop",
+          title: "Historical Stop",
+        }}
+      >
+        <DocumentsProvider initialText="Legacy text" localId="doc-live">
+          <PastProbe />
+        </DocumentsProvider>
+      </DocumentHistoryViewContext.Provider>
+    </EngineSliceProviders>,
   );
 
   expect(captured.isHistorical).toBe(false);
@@ -204,26 +150,8 @@ test("DocumentsProvider consumes live Rust document-session slice with push inva
   expect(pastCaptured.isHistorical).toBe(true);
 
   // Removing history view and closing the engine restores legacy fallback cleanly.
-  view.rerender(
-    <AppHostConfigProvider value={hostConfig}>
-      <AppCapabilitiesProvider>
-        <LocalKeyringLockProvider>
-          <LogProvider>
-            <TearleadsProvider>
-              <EngineProvider>
-                <DocumentsProvider initialText="Legacy text" localId="doc-live">
-                  <Probe />
-                </DocumentsProvider>
-              </EngineProvider>
-            </TearleadsProvider>
-          </LogProvider>
-        </LocalKeyringLockProvider>
-      </AppCapabilitiesProvider>
-    </AppHostConfigProvider>,
-  );
-  await act(async () => {
-    await captured.host?.close();
-  });
+  view.rerender(liveTree);
+  await closeMemoryEngineHost(captured.host);
   expect(captured.doc?.engineSlice).toBeNull();
   expect(captured.doc?.ready).toBe(false);
   expect(captured.doc?.text).toBe("");
