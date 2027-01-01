@@ -7,6 +7,7 @@ import { generateKemSeedAndKeyPair, toFingerprint } from "@tearleads/crypto";
 import {
   buildSignedPrincipalState,
   createSignedPrincipalSigner,
+  signerWithMember,
   storeSignedPrincipalState,
 } from "../../../test/helpers/accessWrite/principalStateFixtures";
 import { storePrincipalState as storeVerifiedPrincipalState } from "../../../test/helpers/principalState";
@@ -123,11 +124,7 @@ test("storeVerifiedPrincipalState rejects member removal without key rotation", 
     principalType: "group",
     principalId,
     kemPublicKey: publicKey,
-    members: [{ userId: signer.signerUserId }, { userId: removedUserId }],
-    projection: [
-      { userId: signer.signerUserId, role: "admin" },
-      { userId: removedUserId, role: "member" },
-    ],
+    ...signerWithMember(signer, removedUserId),
     signedAt: new Date("2026-04-07T12:12:00.000Z").toISOString(),
     signer,
   });

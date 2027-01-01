@@ -3,13 +3,12 @@ import { db } from "@tearleads/api-shared/postgres";
 import { verifyContainerKekState } from "@tearleads/crypto";
 import {
   createContainerRotationArtifacts,
+  createContainerRotationManifests,
   verifyUserContainerKekState,
 } from "../../../test/helpers/accessWrite/containerKekFixtures";
-import { createTestContainerKekMaterial } from "../../../test/helpers/containers/containerKekMaterial";
 import {
   createContainerKekStoreUserKey,
   createContainerKekStoreKeyEpoch as createContainerKeyEpochFixture,
-  createContainerKekStoreManifestFixture as createContainerManifestFixture,
 } from "../../../test/helpers/containers/containerKekStoreFixtures";
 import {
   getContainerKeyEpochKeyring,
@@ -18,34 +17,28 @@ import {
 import { storeVerifiedContainerKekState } from "./containerKekStore";
 
 test("container KEK store advances a revoke rekey with its sealed keyring", async () => {
-  const containerId = crypto.randomUUID();
-  const organizationId = crypto.randomUUID();
-  const { containerKeyEpochId: oldKeyEpochId, plaintextKek: oldKey } =
-    await createTestContainerKekMaterial({ containerId, keyEpoch: 1 });
-  const { containerKeyEpochId: newKeyEpochId, plaintextKek: newKey } =
-    await createTestContainerKekMaterial({ containerId, keyEpoch: 2 });
   const adminUserId = crypto.randomUUID();
   const removedUserId = crypto.randomUUID();
-  const previousManifest = await createContainerManifestFixture({
+  const adminGrant = {
+    subjectType: "user" as const,
+    subjectId: adminUserId,
+    accessLevel: "admin" as const,
+  };
+  const {
     containerId,
-    containerKeyEpochId: oldKeyEpochId,
-    organizationId,
-    directGrants: [
-      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
+    currentManifest,
+    newKey,
+    newKeyEpochId,
+    oldKey,
+    oldKeyEpochId,
+    previousManifest,
+  } = await createContainerRotationManifests({
+    currentGrants: [adminGrant],
+    previousGrants: [
+      adminGrant,
       { subjectType: "user", subjectId: removedUserId, accessLevel: "read" },
     ],
-    salt: "revoke-previous",
-  });
-  const currentManifest = await createContainerManifestFixture({
-    containerId,
-    containerKeyEpochId: newKeyEpochId,
-    organizationId,
-    epoch: 2,
-    previousManifestHash: previousManifest.manifestHash,
-    directGrants: [
-      { subjectType: "user", subjectId: adminUserId, accessLevel: "admin" },
-    ],
-    salt: "revoke-current",
+    saltPrefix: "revoke",
   });
   const adminKey = await createContainerKekStoreUserKey(adminUserId);
   const removedKey = await createContainerKekStoreUserKey(removedUserId);

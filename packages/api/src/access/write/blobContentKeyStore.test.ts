@@ -32,6 +32,14 @@ function storeBlobBundle(
   return storeBlobContentKeyBundle({ contentKeyEpoch: 1, ...input }, db);
 }
 
+function envelopeTargetHash(envelopes: ReturnType<typeof targetEnvelopes>) {
+  return computeBlobContentKeyTargetHash(
+    envelopes.map(
+      ({ wrappedKey: _key, wrappingMetadata: _metadata, ...target }) => target,
+    ),
+  );
+}
+
 test("storeBlobContentKeyBundle stores exact active binding targets", async () => {
   const organizationId = crypto.randomUUID();
   const documentId = crypto.randomUUID();
@@ -84,16 +92,7 @@ test("storeBlobContentKeyBundle stores exact active binding targets", async () =
       blobId,
       bindingId,
       documentId,
-      targetHash: await computeBlobContentKeyTargetHash(
-        omittedTargets.map((target) => ({
-          bindingId: target.bindingId,
-          documentId: target.documentId,
-          containerId: target.containerId,
-          containerManifestHash: target.containerManifestHash,
-          containerKeyEpochId: target.containerKeyEpochId,
-          containerKeyEpoch: target.containerKeyEpoch,
-        })),
-      ),
+      targetHash: await envelopeTargetHash(omittedTargets),
       targets: omittedTargets,
     }),
   ).rejects.toMatchObject(
@@ -157,6 +156,19 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   const secondBindingId = crypto.randomUUID();
   const firstContainerId = crypto.randomUUID();
   const secondContainerId = crypto.randomUUID();
+  const storeFirstBindingBundle = (
+    current: Awaited<ReturnType<typeof resolveCurrentBlobKekTargets>>,
+    targets: ReturnType<typeof targetEnvelopes>,
+    contentKeyEpoch = 1,
+  ) =>
+    storeBlobBundle({
+      blobId,
+      bindingId: firstBindingId,
+      documentId: firstDocumentId,
+      contentKeyEpoch,
+      targetHash: current.blobKeyTargetHash,
+      targets,
+    });
   const firstManifestHash = await setDocumentHead({
     documentId: firstDocumentId,
     epoch: 1,
@@ -178,13 +190,7 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   });
   const initialTargets = await resolveCurrentBlobKekTargets(blobId, db);
   const initialEnvelopes = targetEnvelopes(initialTargets);
-  await storeBlobBundle({
-    blobId,
-    bindingId: firstBindingId,
-    documentId: firstDocumentId,
-    targetHash: initialTargets.blobKeyTargetHash,
-    targets: initialEnvelopes,
-  });
+  await storeFirstBindingBundle(initialTargets, initialEnvelopes);
 
   await attachBlob({
     bindingId: secondBindingId,
@@ -215,16 +221,11 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   const secondEnvelopes = expandedEnvelopes.filter(
     (target) => target.bindingId === secondBindingId,
   );
-  const secondTargetHash = await computeBlobContentKeyTargetHash(
-    secondEnvelopes.map(
-      ({ wrappedKey: _key, wrappingMetadata: _metadata, ...target }) => target,
-    ),
-  );
   const expanded = await storeBlobBundle({
     blobId,
     bindingId: secondBindingId,
     documentId: secondDocumentId,
-    targetHash: secondTargetHash,
+    targetHash: await envelopeTargetHash(secondEnvelopes),
     targets: secondEnvelopes,
   });
   expect(expanded.contentKeyEpoch).toBe(1);
@@ -235,13 +236,7 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
     .set({ detachedAt: new Date() })
     .where(eq(attachmentBindings.id, secondBindingId));
   const shrunkTargets = await resolveCurrentBlobKekTargets(blobId, db);
-  const shrunk = await storeBlobBundle({
-    blobId,
-    bindingId: firstBindingId,
-    documentId: firstDocumentId,
-    targetHash: shrunkTargets.blobKeyTargetHash,
-    targets: initialEnvelopes,
-  });
+  const shrunk = await storeFirstBindingBundle(shrunkTargets, initialEnvelopes);
   expect(shrunk.contentKeyEpoch).toBe(1);
   expect(shrunk.targets).toEqual(initialEnvelopes);
 
@@ -257,13 +252,10 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   expect(staleBundle?.targetHash).toBe(shrunkTargets.blobKeyTargetHash);
   expect(staleBundle?.targets).toEqual(initialEnvelopes);
 
-  const rekeyed = await storeBlobBundle({
-    blobId,
-    bindingId: firstBindingId,
-    documentId: firstDocumentId,
-    targetHash: rekeyedTargets.blobKeyTargetHash,
-    targets: rekeyedEnvelopes,
-  });
+  const rekeyed = await storeFirstBindingBundle(
+    rekeyedTargets,
+    rekeyedEnvelopes,
+  );
   expect(rekeyed.contentKeyEpoch).toBe(1);
   expect(rekeyed.targets).toEqual(rekeyedEnvelopes);
   const retained = await db
@@ -279,14 +271,11 @@ test("storeBlobContentKeyBundle rewrites key packages without replacing blob byt
   }
 
   await expect(
-    storeBlobBundle({
-      blobId,
-      bindingId: firstBindingId,
-      documentId: firstDocumentId,
-      contentKeyEpoch: 2,
-      targetHash: rekeyedTargets.blobKeyTargetHash,
-      targets: targetEnvelopes(rekeyedTargets, "replacement-epoch"),
-    }),
+    storeFirstBindingBundle(
+      rekeyedTargets,
+      targetEnvelopes(rekeyedTargets, "replacement-epoch"),
+      2,
+    ),
   ).rejects.toMatchObject(
     new BlobContentKeyBundleError(
       "Blob content key epoch cannot change without replacing blob bytes",
@@ -320,17 +309,11 @@ test("adding a second slot retains the first binding of the same document", asyn
     const targets = targetEnvelopes(all, slotId).filter(
       (target) => target.bindingId === bindingId,
     );
-    const targetHash = await computeBlobContentKeyTargetHash(
-      targets.map(
-        ({ wrappedKey: _key, wrappingMetadata: _metadata, ...target }) =>
-          target,
-      ),
-    );
     const stored = await storeBlobBundle({
       blobId,
       documentId,
       bindingId,
-      targetHash,
+      targetHash: await envelopeTargetHash(targets),
       targets,
     });
     if (slotId === "first") firstTargets = stored.targets;

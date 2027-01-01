@@ -39,6 +39,20 @@ export async function createSignedPrincipalSigner(
   };
 }
 
+/** Membership in which the signer administers one ordinary member. */
+export function signerWithMember(
+  signer: PrincipalSignerFixture,
+  memberId: string,
+) {
+  return {
+    members: [{ userId: signer.signerUserId }, { userId: memberId }],
+    projection: [
+      { userId: signer.signerUserId, role: "admin" as const },
+      { userId: memberId, role: "member" as const },
+    ],
+  };
+}
+
 export async function buildSignedPrincipalState(input: {
   readonly principalType: SignPrincipalStateInput["principalType"];
   readonly principalId?: string;

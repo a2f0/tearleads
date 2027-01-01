@@ -13,6 +13,13 @@ import {
 } from "../documentContentKeyStoreFixtures";
 import { hashOf } from "../keyingLabelHash";
 
+export type StoreWriteHeader = (args: {
+  readonly objectId: string;
+  readonly header: WriteHeader;
+  readonly headerHash: string;
+  readonly entryId: string;
+}) => Promise<unknown>;
+
 async function createCanonicalWriteHeader(input: {
   readonly objectKind: "document" | "blob";
   readonly objectId: string;
@@ -58,12 +65,7 @@ export async function assertReusedContentRecordDomainRejected(input: {
   readonly secondRecordId: string;
   readonly saltPrefix: string;
   readonly conflictError: Error;
-  readonly storeHeader: (args: {
-    readonly objectId: string;
-    readonly header: WriteHeader;
-    readonly headerHash: string;
-    readonly entryId: string;
-  }) => Promise<unknown>;
+  readonly storeHeader: StoreWriteHeader;
 }) {
   const objectId = crypto.randomUUID();
   const organizationId = crypto.randomUUID();
@@ -116,7 +118,7 @@ export async function assertReusedContentRecordDomainRejected(input: {
   ).rejects.toMatchObject(input.conflictError);
 }
 
-export async function assertCanonicalWriteHeaderPersistence(input: {
+export async function assertCanonicalWriteHeaderPersistence<TEntry>(input: {
   readonly objectKind: "document" | "blob";
   readonly wrongObjectKind: "document" | "blob";
   readonly firstRecordId: string;
@@ -125,20 +127,14 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
   readonly shareSecondHeaderManifest?: boolean;
   readonly conflictError: Error;
   readonly mismatchError: Error;
-  readonly storeHeader: (args: {
-    readonly objectId: string;
-    readonly header: WriteHeader;
-    readonly headerHash: string;
-    readonly entryId: string;
-  }) => Promise<unknown>;
-  readonly assertListed: (args: {
-    readonly firstEntryId: string;
-    readonly firstHeader: WriteHeader;
-    readonly firstHeaderHash: string;
-    readonly secondEntryId: string;
-    readonly secondHeader: WriteHeader;
-    readonly secondHeaderHash: string;
-  }) => Promise<void>;
+  readonly storeHeader: StoreWriteHeader;
+  readonly listHeaders: (
+    entryIds: string[],
+  ) => Promise<ReadonlyMap<string, TEntry>>;
+  readonly listedEntry: (
+    header: WriteHeader,
+    headerHash: string,
+  ) => NoInfer<TEntry>;
 }) {
   const firstEntryId = crypto.randomUUID();
   const objectId = crypto.randomUUID();
@@ -216,14 +212,12 @@ export async function assertCanonicalWriteHeaderPersistence(input: {
     entryId: secondEntryId,
   });
 
-  await input.assertListed({
-    firstEntryId,
-    firstHeader,
-    firstHeaderHash,
-    secondEntryId,
-    secondHeader,
-    secondHeaderHash,
-  });
+  expect(await input.listHeaders([firstEntryId, secondEntryId])).toEqual(
+    new Map<string, TEntry>([
+      [firstEntryId, input.listedEntry(firstHeader, firstHeaderHash)],
+      [secondEntryId, input.listedEntry(secondHeader, secondHeaderHash)],
+    ]),
+  );
 }
 
 export async function storeInitialDocumentBundleForSetup(documentId: string) {

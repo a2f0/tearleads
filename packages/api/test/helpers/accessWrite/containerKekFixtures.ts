@@ -7,10 +7,14 @@ import {
   createContainerKekPredecessorBridge,
   verifyContainerKekState,
 } from "@tearleads/crypto";
-import { createTestContainerKekKeyring } from "../containers/containerKekMaterial";
+import {
+  createTestContainerKekKeyring,
+  createTestContainerKekMaterial,
+} from "../containers/containerKekMaterial";
 import {
   createContainerKekStoreKeyEpoch,
   createContainerKekStoreKeyWrap,
+  createContainerKekStoreManifestFixture,
 } from "../containers/containerKekStoreFixtures";
 
 export async function verifyUserContainerKekState(input: {
@@ -54,6 +58,50 @@ export async function verifyUserContainerKekState(input: {
     throw verified.error;
   }
   return verified.value;
+}
+
+type DirectGrants = Parameters<
+  typeof createContainerKekStoreManifestFixture
+>[0]["directGrants"];
+
+/** A container's first manifest and the one that rotates it to key epoch 2. */
+export async function createContainerRotationManifests(input: {
+  readonly currentGrants: DirectGrants;
+  readonly previousGrants: DirectGrants;
+  readonly saltPrefix: string;
+}) {
+  const containerId = crypto.randomUUID();
+  const organizationId = crypto.randomUUID();
+  const { containerKeyEpochId: oldKeyEpochId, plaintextKek: oldKey } =
+    await createTestContainerKekMaterial({ containerId, keyEpoch: 1 });
+  const { containerKeyEpochId: newKeyEpochId, plaintextKek: newKey } =
+    await createTestContainerKekMaterial({ containerId, keyEpoch: 2 });
+  const previousManifest = await createContainerKekStoreManifestFixture({
+    containerId,
+    containerKeyEpochId: oldKeyEpochId,
+    organizationId,
+    directGrants: input.previousGrants,
+    salt: `${input.saltPrefix}-previous`,
+  });
+  const currentManifest = await createContainerKekStoreManifestFixture({
+    containerId,
+    containerKeyEpochId: newKeyEpochId,
+    organizationId,
+    epoch: 2,
+    previousManifestHash: previousManifest.manifestHash,
+    directGrants: input.currentGrants,
+    salt: `${input.saltPrefix}-current`,
+  });
+  return {
+    containerId,
+    currentManifest,
+    newKey,
+    newKeyEpochId,
+    oldKey,
+    oldKeyEpochId,
+    organizationId,
+    previousManifest,
+  };
 }
 
 export async function createContainerRotationArtifacts(input: {
