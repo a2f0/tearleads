@@ -4,13 +4,9 @@ import {
   getPrincipalPolicyOperation,
   operationRoutePath,
 } from "@tearleads/validators/operation";
-import type {
-  CommitOrganizationGroupPolicyResponse,
-  CurrentPrincipalMemberEnvelopesResponse,
-  PrincipalPolicyReadResponse,
-} from "@tearleads/validators/response";
+import type { CommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { CONTAINER_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler, TypedResponse } from "hono";
 import { Hono } from "hono";
 import type { SessionEnv } from "../../middleware/session";
 import type { PublishedRealtimeEvent } from "../../realtime/publishedRealtimeEvents";
@@ -157,6 +153,17 @@ function toPrincipalPolicyErrorResponse(error: unknown): Response | null {
   return null;
 }
 
+function handlePrincipalPolicyRouteError(
+  c: Context<SessionEnv>,
+  error: unknown,
+): Response {
+  const response =
+    respondToTransparencyProofError(c, error) ??
+    toPrincipalPolicyErrorResponse(error);
+  if (response) return response;
+  throw error;
+}
+
 export function createPrincipalPolicyRoute({
   publish,
   requireAuth,
@@ -214,43 +221,78 @@ export function createPrincipalPolicyRoute({
           );
         return c.json<CommitOrganizationGroupPolicyResponse>(policy);
       } catch (error) {
-        const response =
-          respondToTransparencyProofError(c, error) ??
-          toPrincipalPolicyErrorResponse(error);
-        if (response) return response;
-        throw error;
+        return handlePrincipalPolicyRouteError(c, error);
       }
     },
   );
 
   const readDeps = { requireAuth, runtime };
-  registerPolicyReadRoute(principalPolicyRoute, readDeps);
-  registerMemberEnvelopesReadRoute(principalPolicyRoute, readDeps);
+  registerPrincipalReadRoute(principalPolicyRoute, readDeps, {
+    load: getCurrentPrincipalPolicy,
+    operation: getPrincipalPolicyOperation,
+    validateQuery: queryParamsValidator(getPrincipalPolicyOperation.query),
+  });
+  registerPrincipalReadRoute(principalPolicyRoute, readDeps, {
+    load: getPrincipalMemberEnvelopes,
+    operation: getPrincipalMemberEnvelopesOperation,
+    validateQuery: queryParamsValidator(
+      getPrincipalMemberEnvelopesOperation.query,
+    ),
+  });
   registerProjectionPolicyHistoryRoute(principalPolicyRoute, readDeps);
 
   return principalPolicyRoute;
 }
 
-function registerPolicyReadRoute(
+function registerPrincipalReadRoute<
+  TQuery extends Record<string, unknown>,
+  TResponse,
+>(
   route: Hono<SessionEnv>,
   { requireAuth, runtime }: Omit<PrincipalPolicyRouteDeps, "publish">,
+  {
+    load,
+    operation,
+    validateQuery,
+  }: {
+    readonly load: (
+      runtime: ApiServiceRuntime,
+      input: TQuery & {
+        readonly knownCheckpoints?: ReturnType<
+          typeof readKnownTransparencyCheckpoints
+        >;
+        readonly principalId: string;
+        readonly principalType: "group" | "organization";
+        readonly requesterUserId: string;
+      },
+    ) => Promise<TResponse>;
+    readonly operation: {
+      readonly method: "GET";
+      readonly path: `/${string}`;
+      readonly headers: typeof getPrincipalPolicyOperation.headers;
+      readonly params: typeof getPrincipalPolicyOperation.params;
+    };
+    readonly validateQuery: MiddlewareHandler<
+      SessionEnv,
+      string,
+      { out: { query: TQuery } },
+      TypedResponse<{ error: string }, 400, "json">
+    >;
+  },
 ): void {
   route.on(
-    getPrincipalPolicyOperation.method,
-    operationRoutePath(getPrincipalPolicyOperation),
+    operation.method,
+    operationRoutePath(operation),
     requireAuth,
-    headersValidator(getPrincipalPolicyOperation.headers),
-    queryParamsValidator(getPrincipalPolicyOperation.query),
-    pathParamsValidator(
-      getPrincipalPolicyOperation.params,
-      "Invalid principal route",
-    ),
+    headersValidator(operation.headers),
+    validateQuery,
+    pathParamsValidator(operation.params, "Invalid principal route"),
     async (c) => {
       const { principalId, principalType } = c.req.valid("param");
-
+      const query: TQuery = c.req.valid("query");
       try {
-        const result = await getCurrentPrincipalPolicy(runtime, {
-          ...c.req.valid("query"),
+        const result = await load(runtime, {
+          ...query,
           knownCheckpoints: readKnownTransparencyCheckpoints(
             c.req.valid("header"),
           ),
@@ -259,55 +301,9 @@ function registerPolicyReadRoute(
           requesterUserId: c.get("session").userId,
         });
         c.header("Cache-Control", "private, no-store");
-        return c.json<PrincipalPolicyReadResponse>(result);
+        return c.json<TResponse>(result);
       } catch (error) {
-        const response =
-          respondToTransparencyProofError(c, error) ??
-          toPrincipalPolicyErrorResponse(error);
-        if (response) {
-          return response;
-        }
-
-        throw error;
-      }
-    },
-  );
-}
-
-function registerMemberEnvelopesReadRoute(
-  route: Hono<SessionEnv>,
-  { requireAuth, runtime }: Omit<PrincipalPolicyRouteDeps, "publish">,
-): void {
-  route.on(
-    getPrincipalMemberEnvelopesOperation.method,
-    operationRoutePath(getPrincipalMemberEnvelopesOperation),
-    requireAuth,
-    headersValidator(getPrincipalMemberEnvelopesOperation.headers),
-    queryParamsValidator(getPrincipalMemberEnvelopesOperation.query),
-    pathParamsValidator(
-      getPrincipalMemberEnvelopesOperation.params,
-      "Invalid principal route",
-    ),
-    async (c) => {
-      const { principalId, principalType } = c.req.valid("param");
-      try {
-        const result = await getPrincipalMemberEnvelopes(runtime, {
-          ...c.req.valid("query"),
-          knownCheckpoints: readKnownTransparencyCheckpoints(
-            c.req.valid("header"),
-          ),
-          principalId,
-          principalType,
-          requesterUserId: c.get("session").userId,
-        });
-        c.header("Cache-Control", "private, no-store");
-        return c.json<CurrentPrincipalMemberEnvelopesResponse>(result);
-      } catch (error) {
-        const response =
-          respondToTransparencyProofError(c, error) ??
-          toPrincipalPolicyErrorResponse(error);
-        if (response) return response;
-        throw error;
+        return handlePrincipalPolicyRouteError(c, error);
       }
     },
   );

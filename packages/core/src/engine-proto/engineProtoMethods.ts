@@ -31,48 +31,45 @@ import type {
   CoreWasmTransport,
 } from "../transport";
 import {
-  createAsyncBackupProtoMethods,
-  createBackupProtoMethods,
+  createBackupProtoBindings,
   type EngineProtoBackupMethodKey,
   toOptionalBigInt,
 } from "./engineProtoBackupMethods";
 import {
-  type AsyncEngineProtoClients,
   BlobInfoAttachmentKind,
   BlobInfoSortDirection,
   BlobInfoSortKey,
   createAsyncEngineProtoClients,
   createEngineProtoClients,
-  type EngineProtoClients,
 } from "./engineProtoClients";
 import {
-  createAsyncContainerProtoMethods,
-  createContainerProtoMethods,
+  createContainerProtoBindings,
   type EngineProtoContainerMethodKey,
 } from "./engineProtoContainerMethods";
 import {
-  createAsyncDocumentProtoMethods,
-  createDocumentProtoMethods,
+  createDocumentProtoBindings,
   type EngineProtoDocumentMethodKey,
 } from "./engineProtoDocumentMethods";
 import {
-  createAsyncOrgProtoMethods,
-  createOrgProtoMethods,
+  createOrgProtoBindings,
   type EngineProtoOrgMethodKey,
 } from "./engineProtoOrgMethods";
 import {
-  createAsyncQueryProtoMethods,
-  createQueryProtoMethods,
+  createQueryProtoBindings,
   type EngineProtoQueryMethodKey,
 } from "./engineProtoQueryMethods";
 import {
-  createAsyncRemoteProtoMethods,
-  createRemoteProtoMethods,
+  createRemoteProtoBindings,
   type EngineProtoRemoteMethodKey,
 } from "./engineProtoRemoteMethods";
 import {
-  createAsyncSessionProtoMethods,
-  createSessionProtoMethods,
+  bindAsyncProtoMethods,
+  bindSyncProtoMethods,
+  createServiceRpcBinder,
+  type ProtoMethodBindings,
+} from "./engineProtoRpc";
+import {
+  createSessionProtoBindings,
   type EngineProtoSessionMethodKey,
 } from "./engineProtoSessionMethods";
 import {
@@ -82,13 +79,11 @@ import {
   type EngineProtoSliceMethodKey,
 } from "./engineProtoSliceMethods";
 import {
-  createAsyncSyncProtoMethods,
-  createSyncProtoMethods,
+  createSyncProtoBindings,
   type EngineProtoSyncMethodKey,
 } from "./engineProtoSyncMethods";
 import {
-  createAsyncThumbnailProtoMethods,
-  createThumbnailProtoMethods,
+  createThumbnailProtoBindings,
   type EngineProtoThumbnailMethodKey,
 } from "./engineProtoThumbnailMethods";
 
@@ -269,85 +264,70 @@ function mapBlobInfoList(res: ListBlobInfoResponse): EngineBlobInfoListResult {
   };
 }
 
-function createCoreProtoMethods(
-  clients: EngineProtoClients,
-): Pick<EngineDomainMethods, EngineProtoCoreMethodKey> {
+type NonSliceProtoMethods = Pick<
+  EngineDomainMethods & EngineWasmSyncMethods,
+  Exclude<EngineProtoMethodKey, EngineProtoSliceMethodKey>
+>;
+
+function createCoreProtoBindings(): ProtoMethodBindings<
+  Pick<EngineDomainMethods, EngineProtoCoreMethodKey>,
+  "blobs" | "system"
+> {
+  const blobs = createServiceRpcBinder("blobs");
+  const system = createServiceRpcBinder("system");
   return {
-    deleteBlob(storageKey) {
-      clients.blobs.deleteBlob({ storageKey });
-    },
-    getDatabaseCharacteristics() {
-      return mapDatabaseCharacteristics(
-        clients.system.getDatabaseCharacteristics({}),
-      );
-    },
-    listBlobAttribution(input) {
-      return mapListBlobAttributionResponse(
-        clients.blobs.listBlobAttribution(
-          buildListBlobAttributionRequest(input),
-        ),
-      );
-    },
-    listBlobInfo(input) {
-      return mapBlobInfoList(
-        clients.blobs.listBlobInfo(buildListBlobInfoRequest(input)),
-      );
-    },
-    migrateSchema() {
-      return mapMigrateSchema(clients.system.migrateSchema({}));
-    },
-    readBlob(storageKey) {
-      return clients.blobs.readBlob({ storageKey }).data ?? null;
-    },
-    version() {
-      return mapVersion(clients.system.getVersion({}));
-    },
-    writeBlob(storageKey, bytes) {
-      assertBoundedPayload(bytes, "blob payload");
-      const res = clients.blobs.writeBlob({ data: bytes, storageKey });
-      return { byteLength: Number(res.byteLength) };
-    },
+    ...blobs.bind<
+      Pick<
+        EngineDomainMethods,
+        | "deleteBlob"
+        | "listBlobAttribution"
+        | "listBlobInfo"
+        | "readBlob"
+        | "writeBlob"
+      >
+    >()({
+      deleteBlob: [(storageKey) => ({ storageKey }), () => undefined],
+      listBlobAttribution: [
+        buildListBlobAttributionRequest,
+        mapListBlobAttributionResponse,
+      ],
+      listBlobInfo: [buildListBlobInfoRequest, mapBlobInfoList],
+      readBlob: [(storageKey) => ({ storageKey }), (res) => res.data ?? null],
+      writeBlob: [
+        (storageKey, bytes) => {
+          assertBoundedPayload(bytes, "blob payload");
+          return { data: bytes, storageKey };
+        },
+        (res) => ({ byteLength: Number(res.byteLength) }),
+      ],
+    }),
+    ...system.bind<
+      Pick<
+        EngineDomainMethods,
+        "getDatabaseCharacteristics" | "migrateSchema" | "version"
+      >
+    >()({
+      getDatabaseCharacteristics: [() => ({}), mapDatabaseCharacteristics],
+      migrateSchema: [() => ({}), mapMigrateSchema],
+      version: system.rpc("getVersion", () => ({}), mapVersion),
+    }),
   };
 }
 
-function createAsyncCoreProtoMethods(
-  clients: AsyncEngineProtoClients,
-): AsyncifyMethods<Pick<EngineDomainMethods, EngineProtoCoreMethodKey>> {
+function createAllEngineProtoBindings(
+  runtimePeerSeed: string,
+): ProtoMethodBindings<NonSliceProtoMethods> {
   return {
-    async deleteBlob(storageKey) {
-      await clients.blobs.deleteBlob({ storageKey });
-    },
-    async getDatabaseCharacteristics() {
-      return mapDatabaseCharacteristics(
-        await clients.system.getDatabaseCharacteristics({}),
-      );
-    },
-    async listBlobAttribution(input) {
-      return mapListBlobAttributionResponse(
-        await clients.blobs.listBlobAttribution(
-          buildListBlobAttributionRequest(input),
-        ),
-      );
-    },
-    async listBlobInfo(input) {
-      return mapBlobInfoList(
-        await clients.blobs.listBlobInfo(buildListBlobInfoRequest(input)),
-      );
-    },
-    async migrateSchema() {
-      return mapMigrateSchema(await clients.system.migrateSchema({}));
-    },
-    async readBlob(storageKey) {
-      return (await clients.blobs.readBlob({ storageKey })).data ?? null;
-    },
-    async version() {
-      return mapVersion(await clients.system.getVersion({}));
-    },
-    async writeBlob(storageKey, bytes) {
-      assertBoundedPayload(bytes, "blob payload");
-      const res = await clients.blobs.writeBlob({ data: bytes, storageKey });
-      return { byteLength: Number(res.byteLength) };
-    },
+    ...createBackupProtoBindings(),
+    ...createContainerProtoBindings(runtimePeerSeed),
+    ...createCoreProtoBindings(),
+    ...createDocumentProtoBindings(runtimePeerSeed),
+    ...createOrgProtoBindings(),
+    ...createQueryProtoBindings(),
+    ...createRemoteProtoBindings(),
+    ...createSessionProtoBindings(runtimePeerSeed),
+    ...createSyncProtoBindings(runtimePeerSeed),
+    ...createThumbnailProtoBindings(),
   };
 }
 
@@ -364,17 +344,11 @@ export function createEngineProtoMethods(
 ): EngineProtoDomainMethods {
   const clients = createEngineProtoClients(transport);
   return {
-    ...createBackupProtoMethods(clients),
-    ...createContainerProtoMethods(clients, runtimePeerSeed),
-    ...createCoreProtoMethods(clients),
-    ...createDocumentProtoMethods(clients, runtimePeerSeed),
-    ...createOrgProtoMethods(clients),
-    ...createQueryProtoMethods(clients),
-    ...createRemoteProtoMethods(clients),
-    ...createSessionProtoMethods(clients, runtimePeerSeed),
+    ...bindSyncProtoMethods(
+      clients,
+      createAllEngineProtoBindings(runtimePeerSeed),
+    ),
     ...createSliceProtoMethods(clients),
-    ...createSyncProtoMethods(clients, runtimePeerSeed),
-    ...createThumbnailProtoMethods(clients),
   };
 }
 
@@ -389,16 +363,10 @@ export function createAsyncEngineProtoMethods(
 ): AsyncEngineProtoDomainMethods {
   const clients = createAsyncEngineProtoClients(transport);
   return {
-    ...createAsyncBackupProtoMethods(clients),
-    ...createAsyncContainerProtoMethods(clients, runtimePeerSeed),
-    ...createAsyncCoreProtoMethods(clients),
-    ...createAsyncDocumentProtoMethods(clients, runtimePeerSeed),
-    ...createAsyncOrgProtoMethods(clients),
-    ...createAsyncQueryProtoMethods(clients),
-    ...createAsyncRemoteProtoMethods(clients),
-    ...createAsyncSessionProtoMethods(clients, runtimePeerSeed),
+    ...bindAsyncProtoMethods(
+      clients,
+      createAllEngineProtoBindings(runtimePeerSeed),
+    ),
     ...createAsyncSliceProtoMethods(clients),
-    ...createAsyncSyncProtoMethods(clients, runtimePeerSeed),
-    ...createAsyncThumbnailProtoMethods(clients),
   };
 }

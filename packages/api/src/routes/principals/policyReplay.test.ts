@@ -14,7 +14,6 @@ import {
 import { bytesToBase64 } from "@tearleads/encoding";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
 import type { PutPrincipalPolicyRequest } from "@tearleads/validators/request";
-import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { addOrganizationMember } from "../../../test/helpers/organizations/organizationMembership";
@@ -25,6 +24,10 @@ import {
   getDefaultOrganizationId,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
+import {
+  expectCommittedGroupPolicyResponse,
+  expectJsonErrorResponse,
+} from "../../../test/helpers/principals/principalRouteFixtures";
 import {
   registerAndAuthenticateWithOrganization,
   registeredUser,
@@ -82,15 +85,8 @@ test("an exact policy replay succeeds after the signer removes themself", async 
       { userId: replacementAdmin.userId, role: "member" },
     ],
   });
-  const initialResponse = await putPolicy(
-    departingAdmin,
-    principalId,
-    initialPolicy,
-  );
-  expect(initialResponse.status).toBe(200);
-  const initialBundle = await initialResponse.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(initialBundle),
+  const initialBundle = await expectCommittedGroupPolicyResponse(
+    await putPolicy(departingAdmin, principalId, initialPolicy),
     "expected initial compound policy bundle",
   );
 
@@ -104,15 +100,8 @@ test("an exact policy replay succeeds after the signer removes themself", async 
     signedAt: "2026-07-15T12:01:00.000Z",
     projection: [{ userId: replacementAdmin.userId, role: "admin" }],
   });
-  const successorResponse = await putPolicy(
-    departingAdmin,
-    principalId,
-    successorPolicy,
-  );
-  expect(successorResponse.status).toBe(200);
-  const successorBundle = await successorResponse.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(successorBundle),
+  const successorBundle = await expectCommittedGroupPolicyResponse(
+    await putPolicy(departingAdmin, principalId, successorPolicy),
     "expected successor compound policy bundle",
   );
   // One acknowledged `createdAt` stands for the state and its payload, so both
@@ -151,15 +140,8 @@ test("an exact policy replay succeeds after the signer removes themself", async 
 
   // Model a lost first response: the now-removed signer sends the byte-for-byte
   // same authenticated request again and must receive the committed bundle.
-  const replayResponse = await putPolicy(
-    departingAdmin,
-    principalId,
-    successorPolicy,
-  );
-  expect(replayResponse.status).toBe(200);
-  const replayBundle = await replayResponse.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(replayBundle),
+  const replayBundle = await expectCommittedGroupPolicyResponse(
+    await putPolicy(departingAdmin, principalId, successorPolicy),
     "expected replayed compound policy bundle",
   );
   expect(replayBundle.groupPolicy.head).toEqual(
@@ -273,13 +255,13 @@ test.each([
       return assertNamePreserved(tx, input, previous);
     });
     try {
-      const response = await putPolicy(actor, principalId, signedPolicy);
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({
-        error: substituteRecipient
+      await expectJsonErrorResponse(
+        await putPolicy(actor, principalId, signedPolicy),
+        400,
+        substituteRecipient
           ? `Principal member envelope identity key mismatch for ${actor.userId}`
           : "Invalid initial group metadata",
-      });
+      );
       expect(
         persistence.mock.calls.filter(
           ([input]) => input.state.principalId === principalId,

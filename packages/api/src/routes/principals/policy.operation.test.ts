@@ -6,6 +6,7 @@ import {
   operationRoutePath,
 } from "@tearleads/validators/operation";
 import type { MiddlewareHandler } from "hono";
+import { expectJsonErrorResponse } from "../../../test/helpers/principals/principalRouteFixtures";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createPrincipalPolicyRoute } from "./policy";
@@ -38,59 +39,49 @@ test("principal policy routes register from shared operations", () => {
   }
 });
 
-test("principal policy routes authenticate before boundary validation", async () => {
-  const route = createRoute(async (c) =>
-    c.json({ error: "Unauthorized" }, 401),
-  );
-  const response = await route.request(
-    "/organizations/invalid/groups/invalid/policy-commit",
-    {
+test.each([
+  {
+    error: "Unauthorized",
+    name: "principal policy routes authenticate before boundary validation",
+    path: "/organizations/invalid/groups/invalid/policy-commit",
+    requireAuth: (async (c) =>
+      c.json({ error: "Unauthorized" }, 401)) as MiddlewareHandler<SessionEnv>,
+    status: 401,
+  },
+  {
+    error: "Invalid request",
+    name: "group policy commit PUT preserves body-before-path validation",
+    path: "/organizations/invalid/groups/invalid/policy-commit",
+    requireAuth: ((_c, next) => next()) as MiddlewareHandler<SessionEnv>,
+    status: 400,
+  },
+  {
+    error: "Invalid request",
+    name: "group policy commit PUT rejects invalid bodies at the boundary",
+    path: `/organizations/${organizationId}/groups/${principalId}/policy-commit`,
+    requireAuth: ((_c, next) => next()) as MiddlewareHandler<SessionEnv>,
+    status: 400,
+  },
+])("$name", async ({ error, path, requireAuth, status }) => {
+  const route = createRoute(requireAuth);
+  await expectJsonErrorResponse(
+    await route.request(path, {
       body: "{}",
       headers: { "Content-Type": "application/json" },
       method: commitOrganizationGroupPolicyOperation.method,
-    },
+    }),
+    status,
+    error,
   );
-
-  expect(response.status).toBe(401);
-  expect(await response.json()).toEqual({ error: "Unauthorized" });
 });
 
 test("principal policy routes reject invalid path parameters at the boundary", async () => {
   const route = createRoute((_c, next) => next());
-  const response = await route.request("/principals/team/invalid/policy", {
-    method: getPrincipalPolicyOperation.method,
-  });
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid principal route" });
-});
-
-test("group policy commit PUT preserves body-before-path validation", async () => {
-  const route = createRoute((_c, next) => next());
-  const response = await route.request(
-    "/organizations/invalid/groups/invalid/policy-commit",
-    {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: commitOrganizationGroupPolicyOperation.method,
-    },
+  await expectJsonErrorResponse(
+    await route.request("/principals/team/invalid/policy", {
+      method: getPrincipalPolicyOperation.method,
+    }),
+    400,
+    "Invalid principal route",
   );
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid request" });
-});
-
-test("group policy commit PUT rejects invalid bodies at the boundary", async () => {
-  const route = createRoute((_c, next) => next());
-  const response = await route.request(
-    `/organizations/${organizationId}/groups/${principalId}/policy-commit`,
-    {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: commitOrganizationGroupPolicyOperation.method,
-    },
-  );
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid request" });
 });

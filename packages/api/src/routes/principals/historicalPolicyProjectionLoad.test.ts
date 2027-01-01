@@ -1,17 +1,10 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { createTestUser } from "@tearleads/test-utils";
-import { PrincipalPolicyBundleResponseSchema } from "@tearleads/validators/response";
-import { bootstrapRoot } from "../../../test/helpers/keyingWriterProjectionKit";
-import {
-  getPolicy,
-  registerAndAuthenticateUsers,
-} from "../../../test/helpers/principalPolicyReadFixtures";
 import { storePrincipalState } from "../../../test/helpers/principalState";
 import { advanceStoredOrganizationPolicy } from "../../../test/helpers/principals/compoundPolicyFixtures";
 import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
-import { recoverRegisteredRootKek } from "../../../test/helpers/registeredRootKek";
+import { setupOwnerWithRecoveredRootAndOrganizationPolicy } from "../../../test/helpers/principals/principalRouteFixtures";
 import {
   decodeServedContainerProjection,
   queryContainerWriterProjectionRequest,
@@ -21,18 +14,8 @@ import { parseOrganizationAuthorityDescriptor } from "../../workflows/organizati
 // Exercise the actual loader at substantially more than the app's two-group
 // fixture. Byte/count bounds are stable; timings are diagnostic only.
 test("historical proofs scale across 64 groups and 128 directory successors", async () => {
-  const owner = createTestUser();
-  await registerAndAuthenticateUsers(owner);
-  const root = await recoverRegisteredRootKek({
-    owner,
-    root: await bootstrapRoot(owner),
-  });
-  const organizationId = Reflect.get(root.bundle.manifest, "organizationId");
-  if (typeof organizationId !== "string")
-    throw new Error("Missing organization");
-  const organization = PrincipalPolicyBundleResponseSchema.parse(
-    await (await getPolicy(owner, "organization", organizationId)).json(),
-  );
+  const { organization, organizationId, owner, root } =
+    await setupOwnerWithRecoveredRootAndOrganizationPolicy();
   const descriptor = parseOrganizationAuthorityDescriptor(
     organization.currentPayload.ciphertext,
   );

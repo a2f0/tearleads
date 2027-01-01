@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { createTestUser } from "@tearleads/test-utils";
-import { isCommitOrganizationGroupPolicyResponse } from "@tearleads/validators/response";
-import invariant from "invariant";
 import { prepareUserForAdminGroup } from "../../../test/helpers/organizations/organizationAdmin";
 import { signGroupPolicyForActor } from "../../../test/helpers/principals/policyFixtures";
 import {
@@ -10,13 +8,16 @@ import {
   runGetCurrentPrincipalPolicyWorkflow,
   submitOrganizationGroupPolicyCommit,
 } from "../../../test/helpers/principals/principalPolicy";
+import { expectCommittedGroupPolicyResponse } from "../../../test/helpers/principals/principalRouteFixtures";
 import {
   registerAndAuthenticateWithOrganization,
   registerUser,
 } from "../../../test/helpers/registerUser";
 import { createRouteApp } from "../../routeApp";
 
-async function prepareAdminsAccessGainFixture() {
+async function submitAdminsAccessGain(
+  publish: (event: Record<string, unknown>) => Promise<void>,
+) {
   const actor = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(actor);
   const member = createTestUser();
@@ -26,7 +27,15 @@ async function prepareAdminsAccessGainFixture() {
     member,
     organizationId,
   });
-  return { actor, member, organizationId, ...prepared };
+  const app = createRouteApp({ publish });
+  const response = await submitOrganizationGroupPolicyCommit({
+    actor,
+    groupId: prepared.adminGroupId,
+    groupPolicy: prepared.request,
+    organizationId,
+    request: (path, init) => app.request(path, init),
+  });
+  return { actor, member, organizationId, response, ...prepared };
 }
 
 function sharedWithYouUserIds(
@@ -88,22 +97,12 @@ test("combined policy commit for an ungranted group does not publish shared_with
 });
 
 test("combined policy commit for granted Admins access notifies only the newly reachable user", async () => {
-  const { actor, adminGroupId, member, organizationId, request } =
-    await prepareAdminsAccessGainFixture();
   const publishedEvents: Array<Record<string, unknown>> = [];
-  const app = createRouteApp({
-    publish: async (event) => {
+  const { member, response: putPolicyResponse } = await submitAdminsAccessGain(
+    async (event) => {
       publishedEvents.push(event);
     },
-  });
-
-  const putPolicyResponse = await submitOrganizationGroupPolicyCommit({
-    actor,
-    groupId: adminGroupId,
-    groupPolicy: request,
-    organizationId,
-    request: (path, init) => app.request(path, init),
-  });
+  );
 
   expect(putPolicyResponse.status).toBe(200);
   expect(sharedWithYouUserIds(publishedEvents)).toEqual([member.userId]);
@@ -113,26 +112,15 @@ test("combined policy commit for granted Admins access notifies only the newly r
 // publish failure must not turn a real granted access gain into a 500.
 // Allow the identity registrations and signed policy setup to run under suite load.
 test("combined policy commit still succeeds when shared_with_you publish throws", async () => {
-  const { actor, adminGroupId, organizationId, request } =
-    await prepareAdminsAccessGainFixture();
-
-  const app = createRouteApp({
-    publish: async () => {
-      throw new Error("publish transport unavailable");
-    },
+  const {
+    adminGroupId,
+    request,
+    response: putPolicyResponse,
+  } = await submitAdminsAccessGain(async () => {
+    throw new Error("publish transport unavailable");
   });
-
-  const putPolicyResponse = await submitOrganizationGroupPolicyCommit({
-    actor,
-    groupId: adminGroupId,
-    groupPolicy: request,
-    organizationId,
-    request: (path, init) => app.request(path, init),
-  });
-  expect(putPolicyResponse.status).toBe(200);
-  const storedPolicy = await putPolicyResponse.json();
-  invariant(
-    isCommitOrganizationGroupPolicyResponse(storedPolicy),
+  const storedPolicy = await expectCommittedGroupPolicyResponse(
+    putPolicyResponse,
     "expected compound principal policy response",
   );
   const sortByMemberId = <T extends { userId: string }>(
