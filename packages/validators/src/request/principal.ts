@@ -1,21 +1,16 @@
 import { z } from "zod";
-import { registerJsonSchemaFragment } from "../jsonSchema";
+import { principalStateRoots } from "../response/principalSnapshot";
 import {
   arraySchema,
   boundedNonEmptyStringSchema,
   boundedPositiveIntegerSchema,
   loosePlainObject,
-  nonNegativeIntegerSchema,
+  schemaGuard,
   sha256HexStringSchema,
+  signedTimeSchema,
   uuidV4StringSchema,
 } from "../schema";
-import {
-  CANONICAL_SIGNED_AT_PATTERN,
-  isCanonicalSignedAt,
-  MAX_ACCESS_EVENT_NAME_LENGTH,
-  MAX_USER_KEY_EPOCH,
-  SIGNED_AT_CONTRACT,
-} from "../util";
+import { MAX_ACCESS_EVENT_NAME_LENGTH, MAX_USER_KEY_EPOCH } from "../util";
 import { ContainerMutationRequestSchema } from "./container";
 
 const PrincipalProjectionMemberRequestSchema = loosePlainObject({
@@ -49,26 +44,12 @@ const PrincipalStateExternalAuthorityRequestSchema = loosePlainObject({
 const PrincipalStateRequestSchema = loosePlainObject({
   encapsulationPublicKey: z.string(),
   externalAuthority: PrincipalStateExternalAuthorityRequestSchema.nullable(),
-  grantCount: nonNegativeIntegerSchema,
-  grantRoot: z.string(),
-  keyEpoch: boundedPositiveIntegerSchema(Number.MAX_SAFE_INTEGER),
-  keyFingerprint: z.string(),
-  memberCount: nonNegativeIntegerSchema,
-  memberEnvelopesRoot: z.string(),
-  membershipMode: z.literal("projection"),
-  membershipRoot: z.string(),
-  payloadCiphertextHash: z.string(),
-  prevStateHash: z.string().nullable(),
+  ...principalStateRoots,
   principalId: uuidV4StringSchema,
   principalType: z.literal(["group", "organization"]),
   projectionRoot: z.string(),
   signature: z.string(),
-  signedAt: registerJsonSchemaFragment(
-    z.string().refine(isCanonicalSignedAt, {
-      message: `signedAt must be ${SIGNED_AT_CONTRACT}`,
-    }),
-    { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
-  ),
+  signedAt: signedTimeSchema("signedAt"),
   signerDeviceId: boundedNonEmptyStringSchema(MAX_ACCESS_EVENT_NAME_LENGTH),
   signerUserId: uuidV4StringSchema,
   signerUserKeyFingerprint: z.string(),
@@ -139,20 +120,14 @@ export type CommitOrganizationGroupPolicyRequest = z.infer<
   typeof CommitOrganizationGroupPolicyRequestSchema
 >;
 
-export function isPutPrincipalPolicyRequest(
-  value: unknown,
-): value is PutPrincipalPolicyRequest {
-  return PutPrincipalPolicyRequestSchema.safeParse(value).success;
-}
+export const isPutPrincipalPolicyRequest = schemaGuard(
+  PutPrincipalPolicyRequestSchema,
+);
 
-export function isOrganizationPrincipalPolicyRequest(
-  value: unknown,
-): value is OrganizationPrincipalPolicyRequest {
-  return OrganizationPrincipalPolicyRequestSchema.safeParse(value).success;
-}
+export const isOrganizationPrincipalPolicyRequest = schemaGuard(
+  OrganizationPrincipalPolicyRequestSchema,
+);
 
-export function isCommitOrganizationGroupPolicyRequest(
-  value: unknown,
-): value is CommitOrganizationGroupPolicyRequest {
-  return CommitOrganizationGroupPolicyRequestSchema.safeParse(value).success;
-}
+export const isCommitOrganizationGroupPolicyRequest = schemaGuard(
+  CommitOrganizationGroupPolicyRequestSchema,
+);

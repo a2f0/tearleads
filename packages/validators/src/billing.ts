@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { schemaGuard } from "./schema";
 
 export const BILLING_ERROR_CODES = {
   checkoutNoActiveMembers: "billing_checkout_no_active_members",
@@ -40,11 +41,9 @@ export type NativeSubscriptionStore = z.infer<
   typeof NativeSubscriptionStoreSchema
 >;
 
-export function isNativeSubscriptionStore(
-  value: unknown,
-): value is NativeSubscriptionStore {
-  return NativeSubscriptionStoreSchema.safeParse(value).success;
-}
+export const isNativeSubscriptionStore = schemaGuard(
+  NativeSubscriptionStoreSchema,
+);
 
 /** Canonical fixed-cap subscription tiers shared by every billing provider. */
 export const SYNC_BILLING_TIERS = [
@@ -76,11 +75,7 @@ export const SyncBillingTierIdSchema = z.literal(
 
 export type SyncBillingTierId = z.infer<typeof SyncBillingTierIdSchema>;
 
-export function isSyncBillingTierId(
-  value: unknown,
-): value is SyncBillingTierId {
-  return SyncBillingTierIdSchema.safeParse(value).success;
-}
+export const isSyncBillingTierId = schemaGuard(SyncBillingTierIdSchema);
 
 export function getSyncBillingTier(tierId: SyncBillingTierId): SyncBillingTier {
   const tier = SYNC_BILLING_TIERS.find((candidate) => candidate.id === tierId);

@@ -3,6 +3,7 @@ import {
   boundedNonEmptyStringSchema,
   fixedLengthBase64BytesSchema,
   loosePlainObject,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../../schema";
 import { ML_DSA87_SIGNATURE_BYTES } from "../../util";
@@ -69,20 +70,12 @@ export type TwoFactorConfirmationRequest = z.infer<
   typeof TwoFactorConfirmationRequestSchema
 >;
 
-export function isTwoFactorSetupRequest(
-  value: unknown,
-): value is TwoFactorSetupRequest {
-  return TwoFactorSetupRequestSchema.safeParse(value).success;
-}
+export const isTwoFactorSetupRequest = schemaGuard(TwoFactorSetupRequestSchema);
 
-export function isTwoFactorEnableRequest(
-  value: unknown,
-): value is TwoFactorEnableRequest {
-  return TwoFactorEnableRequestSchema.safeParse(value).success;
-}
+export const isTwoFactorEnableRequest = schemaGuard(
+  TwoFactorEnableRequestSchema,
+);
 
-export function isTwoFactorConfirmationRequest(
-  value: unknown,
-): value is TwoFactorConfirmationRequest {
-  return TwoFactorConfirmationRequestSchema.safeParse(value).success;
-}
+export const isTwoFactorConfirmationRequest = schemaGuard(
+  TwoFactorConfirmationRequestSchema,
+);

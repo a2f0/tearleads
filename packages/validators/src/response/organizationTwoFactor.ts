@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject, nonEmptyStringSchema } from "../schema";
+import { loosePlainObject, nonEmptyStringSchema, schemaGuard } from "../schema";
 
 export const ORGANIZATION_TWO_FACTOR_ERROR_CODES = {
   /**
@@ -25,8 +25,6 @@ export type OrganizationTwoFactorRequiredResponse = z.infer<
   typeof OrganizationTwoFactorRequiredResponseSchema
 >;
 
-export function isOrganizationTwoFactorRequiredResponse(
-  value: unknown,
-): value is OrganizationTwoFactorRequiredResponse {
-  return OrganizationTwoFactorRequiredResponseSchema.safeParse(value).success;
-}
+export const isOrganizationTwoFactorRequiredResponse = schemaGuard(
+  OrganizationTwoFactorRequiredResponseSchema,
+);

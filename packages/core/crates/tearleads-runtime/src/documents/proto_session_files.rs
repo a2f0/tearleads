@@ -9,10 +9,9 @@ use tearleads_engine::sync::hex_lower;
 use tearleads_proto::engine::v1::DocumentAttachmentEditInput;
 
 use crate::backup::commands_backup::write_blob_with_encryption;
-use crate::containers::proto_containers_recovery::usize_to_u64;
 use crate::documents::proto_documents_encode::{RawAttachmentInput, decode_attachment_input_parts};
 use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostStoragePort};
-use crate::proto_dispatch::EngineProtoError;
+use crate::proto_dispatch::{EngineProtoError, usize_to_u64};
 use crate::session_state::InstalledBlobEncryption;
 
 /// The files of one edit, with the row of each.
@@ -63,8 +62,7 @@ impl<'r> EditFiles<'r> {
                 &mut HostBlobStore::new(host),
                 &row.storage_key,
             );
-            write_blob_with_encryption(host, encryption, &row.storage_key, bytes)
-                .map_err(EngineProtoError::from_cmd_err)?;
+            write_blob_with_encryption(host, encryption, &row.storage_key, bytes)?;
         }
         Ok(())
     }

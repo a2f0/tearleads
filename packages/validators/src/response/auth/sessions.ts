@@ -3,6 +3,7 @@ import {
   arraySchema,
   loosePlainObject,
   nonEmptyStringSchema,
+  schemaGuard,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../../schema";
@@ -34,20 +35,10 @@ export type DestroySessionResponse = z.infer<
   typeof DestroySessionResponseSchema
 >;
 
-export function isUserSessionResponse(
-  value: unknown,
-): value is UserSessionResponse {
-  return UserSessionResponseSchema.safeParse(value).success;
-}
+export const isUserSessionResponse = schemaGuard(UserSessionResponseSchema);
 
-export function isListSessionsResponse(
-  value: unknown,
-): value is ListSessionsResponse {
-  return ListSessionsResponseSchema.safeParse(value).success;
-}
+export const isListSessionsResponse = schemaGuard(ListSessionsResponseSchema);
 
-export function isDestroySessionResponse(
-  value: unknown,
-): value is DestroySessionResponse {
-  return DestroySessionResponseSchema.safeParse(value).success;
-}
+export const isDestroySessionResponse = schemaGuard(
+  DestroySessionResponseSchema,
+);

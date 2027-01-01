@@ -4,7 +4,7 @@ import {
   registerJsonSchemaView,
 } from "../jsonSchema";
 import { organizationReadModelResponseRuntimeRefinements } from "../organizationReadModelRefinements";
-import { arraySchema, whenWellFormed } from "../schema";
+import { arraySchema, schemaGuard, whenWellFormed } from "../schema";
 import {
   OrganizationContainerGrantResponseShape,
   OrganizationDirectoryCurrentUserResponseShape,
@@ -279,11 +279,9 @@ export type OrganizationReadModelResponse = z.infer<
   typeof OrganizationReadModelResponseSchema
 >;
 
-export function isOrganizationReadModelResponse(
-  value: unknown,
-): value is OrganizationReadModelResponse {
-  return OrganizationReadModelResponseSchema.safeParse(value).success;
-}
+export const isOrganizationReadModelResponse = schemaGuard(
+  OrganizationReadModelResponseSchema,
+);
 
 /**
  * A delta page on its own. A mutation response carries one: the page a feed

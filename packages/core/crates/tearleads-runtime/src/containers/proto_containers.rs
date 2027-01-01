@@ -36,11 +36,10 @@ use crate::containers::proto_containers_mutations::{
     handle_cancel_container_move, handle_create_child_container, handle_delete_container,
     handle_discard_blocked_container_create, handle_empty_trash, handle_ensure_system_container,
     handle_move_container, handle_purge_container, handle_rename_container,
-    handle_set_container_icon,
+    handle_set_container_icon, handle_set_container_primary_document,
 };
 use crate::containers::proto_containers_recovery::{
     handle_discard_recovery_folder, handle_list_recovery_folders,
-    handle_set_container_primary_document,
 };
 use crate::documents::proto_documents_attribution::{
     encode_verified_attribution_span_proto, load_own_device_label_map,
@@ -48,7 +47,8 @@ use crate::documents::proto_documents_attribution::{
 };
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, forward_engine_rpcs, require_non_empty,
+    validate_opt_non_empty,
 };
 use crate::read_transaction::ReadTransaction;
 use crate::sync::recovery::sync_root_refresh_runtime::is_reserved_org_root_slot;
@@ -114,8 +114,7 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             explicit_org,
             peer_seed,
             user_id,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         if created {
             self.state.bump_slices(CONTAINER_CRUD_SLICES);
         }
@@ -132,15 +131,13 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
         let id = require_non_empty(&request.id, "id")?;
         let _read = ReadTransaction::begin(self.host);
         let mut storage = HostStoragePort::new(self.host);
-        let found = get_container(&mut storage, id)
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        let found = get_container(&mut storage, id).map_err(crate::cmd_errors::repo_err)?;
         let container = match found {
             Some(record) => build_container_summaries(
                 &mut storage,
                 std::slice::from_ref(&record),
                 &mut self.state.primary_doc_cache,
-            )
-            .map_err(EngineProtoError::from_cmd_err)?
+            )?
             .into_iter()
             .next()
             .map(encode_container_summary),
@@ -158,14 +155,13 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
         let mut storage = HostStoragePort::new(self.host);
         let all = list_all_containers(&mut storage)
             .and_then(|all| without_refused_roots(&mut storage, all))
-            .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+            .map_err(crate::cmd_errors::repo_err)?;
         let filtered: Vec<ContainerRecord> = all
             .into_iter()
             .filter(|c| org_filter.is_none_or(|org| c.organization_id == org))
             .collect();
         let containers =
-            build_container_summaries(&mut storage, &filtered, &mut self.state.primary_doc_cache)
-                .map_err(EngineProtoError::from_cmd_err)?
+            build_container_summaries(&mut storage, &filtered, &mut self.state.primary_doc_cache)?
                 .into_iter()
                 .map(encode_container_summary)
                 .collect();
@@ -227,100 +223,40 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             )?
             .map(str::to_owned),
         };
-        upsert_container_core(self.host, &record).map_err(EngineProtoError::from_cmd_err)?;
+        upsert_container_core(self.host, &record)?;
         self.state.bump_slices(CONTAINER_CRUD_SLICES);
         Ok(UpsertContainerResponse { id })
     }
 
-    fn set_container_primary_document(
-        &mut self,
-        request: SetContainerPrimaryDocumentRequest,
-    ) -> Result<SetContainerPrimaryDocumentResponse, Self::Error> {
-        handle_set_container_primary_document(self, &request)
-    }
-
-    fn list_recovery_folders(
-        &mut self,
-        request: ListRecoveryFoldersRequest,
-    ) -> Result<ListRecoveryFoldersResponse, Self::Error> {
-        handle_list_recovery_folders(self, request)
-    }
-
-    fn discard_recovery_folder(
-        &mut self,
-        request: DiscardRecoveryFolderRequest,
-    ) -> Result<DiscardRecoveryFolderResponse, Self::Error> {
-        handle_discard_recovery_folder(self, &request)
-    }
-
-    fn create_child_container(
-        &mut self,
-        request: CreateChildContainerRequest,
-    ) -> Result<CreateChildContainerResponse, Self::Error> {
-        handle_create_child_container(self, &request)
-    }
-
-    fn ensure_system_container(
-        &mut self,
-        request: EnsureSystemContainerRequest,
-    ) -> Result<EnsureSystemContainerResponse, Self::Error> {
-        handle_ensure_system_container(self, &request)
-    }
-
-    fn rename_container(
-        &mut self,
-        request: RenameContainerRequest,
-    ) -> Result<RenameContainerResponse, Self::Error> {
-        handle_rename_container(self, &request)
-    }
-
-    fn set_container_icon(
-        &mut self,
-        request: SetContainerIconRequest,
-    ) -> Result<SetContainerIconResponse, Self::Error> {
-        handle_set_container_icon(self, &request)
-    }
-
-    fn move_container(
-        &mut self,
-        request: MoveContainerRequest,
-    ) -> Result<MoveContainerResponse, Self::Error> {
-        handle_move_container(self, &request)
-    }
-
-    fn cancel_container_move(
-        &mut self,
-        request: CancelContainerMoveRequest,
-    ) -> Result<CancelContainerMoveResponse, Self::Error> {
-        handle_cancel_container_move(self, &request)
-    }
-
-    fn discard_blocked_container_create(
-        &mut self,
-        request: DiscardBlockedContainerCreateRequest,
-    ) -> Result<DiscardBlockedContainerCreateResponse, Self::Error> {
-        handle_discard_blocked_container_create(self, &request)
-    }
-
-    fn delete_container(
-        &mut self,
-        request: DeleteContainerRequest,
-    ) -> Result<DeleteContainerResponse, Self::Error> {
-        handle_delete_container(self, &request)
-    }
-
-    fn purge_container(
-        &mut self,
-        request: PurgeContainerRequest,
-    ) -> Result<PurgeContainerResponse, Self::Error> {
-        handle_purge_container(self, &request)
-    }
-
-    fn empty_trash(
-        &mut self,
-        request: EmptyTrashRequest,
-    ) -> Result<EmptyTrashResponse, Self::Error> {
-        handle_empty_trash(self, &request)
+    forward_engine_rpcs! { ctx, request;
+        set_container_primary_document(SetContainerPrimaryDocumentRequest)
+            -> SetContainerPrimaryDocumentResponse
+            = handle_set_container_primary_document(ctx, &request);
+        list_recovery_folders(ListRecoveryFoldersRequest) -> ListRecoveryFoldersResponse
+            = handle_list_recovery_folders(ctx, request);
+        discard_recovery_folder(DiscardRecoveryFolderRequest) -> DiscardRecoveryFolderResponse
+            = handle_discard_recovery_folder(ctx, &request);
+        create_child_container(CreateChildContainerRequest) -> CreateChildContainerResponse
+            = handle_create_child_container(ctx, &request);
+        ensure_system_container(EnsureSystemContainerRequest) -> EnsureSystemContainerResponse
+            = handle_ensure_system_container(ctx, &request);
+        rename_container(RenameContainerRequest) -> RenameContainerResponse
+            = handle_rename_container(ctx, &request);
+        set_container_icon(SetContainerIconRequest) -> SetContainerIconResponse
+            = handle_set_container_icon(ctx, &request);
+        move_container(MoveContainerRequest) -> MoveContainerResponse
+            = handle_move_container(ctx, &request);
+        cancel_container_move(CancelContainerMoveRequest) -> CancelContainerMoveResponse
+            = handle_cancel_container_move(ctx, &request);
+        discard_blocked_container_create(DiscardBlockedContainerCreateRequest)
+            -> DiscardBlockedContainerCreateResponse
+            = handle_discard_blocked_container_create(ctx, &request);
+        delete_container(DeleteContainerRequest) -> DeleteContainerResponse
+            = handle_delete_container(ctx, &request);
+        purge_container(PurgeContainerRequest) -> PurgeContainerResponse
+            = handle_purge_container(ctx, &request);
+        empty_trash(EmptyTrashRequest) -> EmptyTrashResponse
+            = handle_empty_trash(ctx, &request);
     }
 
     fn list_container_attribution(
@@ -334,14 +270,13 @@ impl<H: EngineHostCallbacks> EngineContainerServiceHandler for EngineDispatchCtx
             VerifiedAccessObjectKind::Container,
             container_id,
         )
-        .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))?;
+        .map_err(crate::cmd_errors::repo_err)?;
         let meta_spans = read_runtime_document_attribution_spans(
             self.host,
             self.state,
             CONTAINER_METADATA_APP_KIND,
             container_id,
-        )
-        .map_err(EngineProtoError::from_cmd_err)?;
+        )?;
         let intervals = spans_to_attribution_intervals(&meta_spans);
         let metadata_contributors = summarize_document_contributors(&intervals)
             .into_iter()

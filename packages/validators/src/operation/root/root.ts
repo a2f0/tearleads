@@ -8,7 +8,11 @@ import {
   RootIdentityDetailResponseSchema,
   RootIdentityOrganizationsResponseSchema,
 } from "../../response";
-import { loosePlainObject, uuidV4StringSchema } from "../../schema";
+import {
+  loosePlainObject,
+  reportIssue,
+  uuidV4StringSchema,
+} from "../../schema";
 import { SHA256_HEX_LENGTH } from "../../util/protocol";
 import { defineJsonOperation, operationFailures } from "../definition";
 
@@ -24,7 +28,7 @@ export function rootIdentityPageLimitSchema() {
   return registerJsonSchemaFragment(
     z.union([z.number(), z.string()]).superRefine((value, context) => {
       if (typeof value === "string" && !DIGITS_PATTERN.test(value)) {
-        context.addIssue({ code: "custom", message: "Invalid limit" });
+        reportIssue(context, "Invalid limit");
         return;
       }
       const parsed = Number(value);
@@ -33,7 +37,7 @@ export function rootIdentityPageLimitSchema() {
         parsed < 1 ||
         parsed > MAX_ROOT_IDENTITY_PAGE_SIZE
       ) {
-        context.addIssue({ code: "custom", message: "Invalid limit" });
+        reportIssue(context, "Invalid limit");
       }
     }),
     { maximum: MAX_ROOT_IDENTITY_PAGE_SIZE, minimum: 1, type: "integer" },

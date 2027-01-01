@@ -22,12 +22,12 @@ use tearleads_engine::sync::step_http::{
 };
 
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
-use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_operations::ContainerOperation;
 use crate::remote::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload,
 };
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 use crate::sync::sync_effects::PendingHttpOp;
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
@@ -89,7 +89,7 @@ impl WasmSyncRuntime {
         &mut self,
         host: &H,
         mut read: SteppedRead,
-    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    ) -> Result<SyncStepOutput, (&'static str, String)> {
         self.ensure_read_session(host)?;
         if let Some(paused) = self
             .paused_folder(host, &read)

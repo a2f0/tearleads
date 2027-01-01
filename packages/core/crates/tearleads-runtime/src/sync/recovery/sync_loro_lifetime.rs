@@ -126,7 +126,7 @@ pub(crate) fn reconcile_loro_lifetimes_in_storage<H: EngineHostCallbacks>(
         }
         Ok(retained)
     })
-    .map_err(|err| EngineProtoError::from_cmd_err(crate::cmd_errors::repo_err(err)))
+    .map_err(|err| EngineProtoError::from(crate::cmd_errors::repo_err(err)))
 }
 
 /// Applies `cfg` (policy and host-supplied or randomly minted `lifetime_id`)

@@ -334,8 +334,7 @@ pub(crate) fn list_item_window_proto<H: EngineHostCallbacks>(
     validate_item_window(request)?;
     // The folders, the documents and what waits have to fit together.
     let _read = ReadTransaction::begin(host);
-    list_item_window(host, &mut state.primary_doc_cache, request)
-        .map_err(EngineProtoError::from_cmd_err)
+    list_item_window(host, &mut state.primary_doc_cache, request).map_err(EngineProtoError::from)
 }
 
 /// Lists all items to sort and count them, and reads only those of the page in full.

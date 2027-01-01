@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { registerJsonSchemaView } from "../jsonSchema";
-import { loosePlainObject } from "../schema";
+import { loosePlainObject, schemaGuard } from "../schema";
 import { ContainerMutationResponseShape } from "./containers/container";
 import { OrganizationGroupSummaryResponseSchema } from "./organization";
 import {
@@ -52,11 +52,9 @@ export type CreateOrganizationGroupResponse = z.infer<
   typeof CreateOrganizationGroupResponseSchema
 >;
 
-export function isCreateOrganizationGroupResponse(
-  value: unknown,
-): value is CreateOrganizationGroupResponse {
-  return CreateOrganizationGroupResponseSchema.safeParse(value).success;
-}
+export const isCreateOrganizationGroupResponse = schemaGuard(
+  CreateOrganizationGroupResponseSchema,
+);
 
 export const CommitOrganizationGroupPolicyResponseSchema = loosePlainObject({
   groupPolicy: PrincipalPolicyMutationResponseSchema,
@@ -70,11 +68,9 @@ export type CommitOrganizationGroupPolicyResponse = z.infer<
   typeof CommitOrganizationGroupPolicyResponseSchema
 >;
 
-export function isCommitOrganizationGroupPolicyResponse(
-  value: unknown,
-): value is CommitOrganizationGroupPolicyResponse {
-  return CommitOrganizationGroupPolicyResponseSchema.safeParse(value).success;
-}
+export const isCommitOrganizationGroupPolicyResponse = schemaGuard(
+  CommitOrganizationGroupPolicyResponseSchema,
+);
 
 export const ContainerShareResponseSchema = loosePlainObject({
   ...ContainerMutationResponseShape,
@@ -86,8 +82,6 @@ export type ContainerShareResponse = z.infer<
   typeof ContainerShareResponseSchema
 >;
 
-export function isContainerShareResponse(
-  value: unknown,
-): value is ContainerShareResponse {
-  return ContainerShareResponseSchema.safeParse(value).success;
-}
+export const isContainerShareResponse = schemaGuard(
+  ContainerShareResponseSchema,
+);

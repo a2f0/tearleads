@@ -325,12 +325,10 @@ impl WasmEngineState {
         SliceId::ALL.map(|slice| (slice, self.slice_revision(slice)))
     }
 
-    /// Protobuf snapshot of observable sync-status fields (without transient
-    /// effects) used to detect sync delta changes on all targets.
+    /// The status of the sync, without the effects of a call. Also shows whether a step of
+    /// the sync has changed it.
     #[must_use]
-    pub(crate) fn sync_status_proto_fingerprint(
-        &self,
-    ) -> Option<tearleads_proto::engine::v1::SyncStatus> {
+    pub(crate) fn sync_status_proto(&self) -> Option<tearleads_proto::engine::v1::SyncStatus> {
         self.sync
             .as_ref()
             .map(|s| crate::sync::proto_sync_status::encode_sync_status_proto(s, &[], None))

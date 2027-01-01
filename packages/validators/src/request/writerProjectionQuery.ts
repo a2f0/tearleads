@@ -1,12 +1,11 @@
 import { z } from "zod";
-import {
-  registerJsonSchemaRuntimeRefinements,
-  registerJsonSchemaView,
-} from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import {
   arraySchema,
   boundedNonEmptyArraySchema,
   nonEmptyStringSchema,
+  reportIssue,
+  schemaGuard,
   sha256HexStringSchema,
 } from "../schema";
 import {
@@ -45,11 +44,7 @@ function refineUniqueStrings(
     const items = value[field];
     if (!Array.isArray(items)) return;
     if (new Set(items).size !== items.length) {
-      context.addIssue({
-        code: "custom",
-        message: `${label} must not contain duplicates`,
-        path: [field],
-      });
+      reportIssue(context, `${label} must not contain duplicates`, field);
     }
   };
 }
@@ -64,26 +59,19 @@ const QueryContainerWriterProjectionsRequestViewSchema = z.strictObject({
   knownCitations: KnownProjectionCitationsRequestSchema.optional(),
 });
 
-export const QueryContainerWriterProjectionsRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      QueryContainerWriterProjectionsRequestViewSchema.superRefine(
-        refineUniqueStrings("containerIds", "containerIds"),
-      ),
-      QueryContainerWriterProjectionsRequestViewSchema,
-    ),
-    [containerWriterProjectionQueryRequestUniqueIdsRefinement],
-  );
+export const QueryContainerWriterProjectionsRequestSchema = refinedSchema(
+  QueryContainerWriterProjectionsRequestViewSchema,
+  [containerWriterProjectionQueryRequestUniqueIdsRefinement],
+  refineUniqueStrings("containerIds", "containerIds"),
+);
 
 export type QueryContainerWriterProjectionsRequest = z.infer<
   typeof QueryContainerWriterProjectionsRequestSchema
 >;
 
-export function isQueryContainerWriterProjectionsRequest(
-  value: unknown,
-): value is QueryContainerWriterProjectionsRequest {
-  return QueryContainerWriterProjectionsRequestSchema.safeParse(value).success;
-}
+export const isQueryContainerWriterProjectionsRequest = schemaGuard(
+  QueryContainerWriterProjectionsRequestSchema,
+);
 
 const QueryDocumentWriterProjectionsRequestViewSchema = z.strictObject({
   documentIds: boundedNonEmptyArraySchema(
@@ -93,23 +81,16 @@ const QueryDocumentWriterProjectionsRequestViewSchema = z.strictObject({
   knownCitations: KnownProjectionCitationsRequestSchema.optional(),
 });
 
-export const QueryDocumentWriterProjectionsRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    registerJsonSchemaView(
-      QueryDocumentWriterProjectionsRequestViewSchema.superRefine(
-        refineUniqueStrings("documentIds", "documentIds"),
-      ),
-      QueryDocumentWriterProjectionsRequestViewSchema,
-    ),
-    [documentWriterProjectionQueryRequestUniqueIdsRefinement],
-  );
+export const QueryDocumentWriterProjectionsRequestSchema = refinedSchema(
+  QueryDocumentWriterProjectionsRequestViewSchema,
+  [documentWriterProjectionQueryRequestUniqueIdsRefinement],
+  refineUniqueStrings("documentIds", "documentIds"),
+);
 
 export type QueryDocumentWriterProjectionsRequest = z.infer<
   typeof QueryDocumentWriterProjectionsRequestSchema
 >;
 
-export function isQueryDocumentWriterProjectionsRequest(
-  value: unknown,
-): value is QueryDocumentWriterProjectionsRequest {
-  return QueryDocumentWriterProjectionsRequestSchema.safeParse(value).success;
-}
+export const isQueryDocumentWriterProjectionsRequest = schemaGuard(
+  QueryDocumentWriterProjectionsRequestSchema,
+);

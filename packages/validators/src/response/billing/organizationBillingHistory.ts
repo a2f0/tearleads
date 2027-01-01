@@ -5,6 +5,7 @@ import {
   loosePlainObject,
   safeIntegerSchema,
   safeNonNegativeIntegerSchema,
+  schemaGuard,
 } from "../../schema";
 
 /**
@@ -107,14 +108,10 @@ export type OrganizationBillingHistoryResponse = z.infer<
   typeof OrganizationBillingHistoryResponseSchema
 >;
 
-export function isOrganizationBillingHistoryEntry(
-  value: unknown,
-): value is OrganizationBillingHistoryEntry {
-  return OrganizationBillingHistoryEntrySchema.safeParse(value).success;
-}
+export const isOrganizationBillingHistoryEntry = schemaGuard(
+  OrganizationBillingHistoryEntrySchema,
+);
 
-export function isOrganizationBillingHistoryResponse(
-  value: unknown,
-): value is OrganizationBillingHistoryResponse {
-  return OrganizationBillingHistoryResponseSchema.safeParse(value).success;
-}
+export const isOrganizationBillingHistoryResponse = schemaGuard(
+  OrganizationBillingHistoryResponseSchema,
+);

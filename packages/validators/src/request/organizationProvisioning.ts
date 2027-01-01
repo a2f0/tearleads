@@ -1,18 +1,22 @@
 import { z } from "zod";
-import { registerJsonSchemaRuntimeRefinements } from "../jsonSchema";
+import { refinedSchema } from "../jsonSchema";
 import {
   organizationProvisioningContainerSeedRefinement,
   organizationProvisioningDocumentSeedRefinement,
 } from "../organizationProvisioningRefinements";
-import { arraySchema, loosePlainObject, uuidV4StringSchema } from "../schema";
+import {
+  arraySchema,
+  loosePlainObject,
+  schemaGuard,
+  uuidV4StringSchema,
+} from "../schema";
 import { OrganizationReplacementAuthorizationSchema } from "../util/organizationReplacement";
 import { ContainerMutationRequestSchema } from "./container";
 import { containerCreateWithMetadataDocumentRequestShape } from "./containerMetadata";
 import { documentCreateRequestShape } from "./document";
 import {
   DocumentCreateSeedRequestSchema,
-  refineCreateSeedSync,
-  refineSingleUpdateSeed,
+  refineDocumentSeed,
 } from "./documentCreateSeed";
 import { CreateOrganizationGroupRequestSchema } from "./organization";
 import { OrganizationPrincipalPolicyRequestSchema } from "./principal";
@@ -36,64 +40,48 @@ const provisionedDocumentRequestShape = {
   initialSync: DocumentCreateSeedRequestSchema,
 };
 
-export const ProvisionedDocumentRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject(provisionedDocumentRequestShape).superRefine(
-      (value, context) => {
-        refineSingleUpdateSeed(value.initialSync, context, {
-          message:
-            "provisioned document seed requires one update and no container rekeys",
-          path: "initialSync",
-        });
-        refineCreateSeedSync(value, value.initialSync, context, {
-          path: "initialSync",
-          withinSyncLimit: true,
-        });
-      },
-    ),
-    [organizationProvisioningDocumentSeedRefinement],
-  );
+export const ProvisionedDocumentRequestSchema = refinedSchema(
+  loosePlainObject(provisionedDocumentRequestShape),
+  [organizationProvisioningDocumentSeedRefinement],
+  (value, context) => {
+    refineDocumentSeed(value, value.initialSync, context, {
+      carrier: "provisioned document",
+      path: "initialSync",
+    });
+  },
+);
 
 export type ProvisionedDocumentRequest = z.infer<
   typeof ProvisionedDocumentRequestSchema
 >;
 
-export const ProvisionedSystemContainerRequestSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject(provisionedSystemContainerRequestShape).superRefine(
-      (value, context) => {
-        refineSingleUpdateSeed(value.initialMetadataSync, context, {
-          message:
-            "provisioned system-container metadata seed requires one update and no container rekeys",
-          path: "initialMetadataSync",
-        });
-        if (typeof value.metadataDocument === "object")
-          refineCreateSeedSync(
-            value.metadataDocument,
-            value.initialMetadataSync,
-            context,
-            { path: "initialMetadataSync", withinSyncLimit: true },
-          );
+export const ProvisionedSystemContainerRequestSchema = refinedSchema(
+  loosePlainObject(provisionedSystemContainerRequestShape),
+  [organizationProvisioningContainerSeedRefinement],
+  (value, context) => {
+    refineDocumentSeed(
+      value.metadataDocument,
+      value.initialMetadataSync,
+      context,
+      {
+        carrier: "provisioned system-container metadata",
+        path: "initialMetadataSync",
       },
-    ),
-    [organizationProvisioningContainerSeedRefinement],
-  );
+    );
+  },
+);
 
 export type ProvisionedSystemContainerRequest = z.infer<
   typeof ProvisionedSystemContainerRequestSchema
 >;
 
-export function isProvisionedDocumentRequest(
-  value: unknown,
-): value is ProvisionedDocumentRequest {
-  return ProvisionedDocumentRequestSchema.safeParse(value).success;
-}
+export const isProvisionedDocumentRequest = schemaGuard(
+  ProvisionedDocumentRequestSchema,
+);
 
-export function isProvisionedSystemContainerRequest(
-  value: unknown,
-): value is ProvisionedSystemContainerRequest {
-  return ProvisionedSystemContainerRequestSchema.safeParse(value).success;
-}
+export const isProvisionedSystemContainerRequest = schemaGuard(
+  ProvisionedSystemContainerRequestSchema,
+);
 
 /**
  * The client-signed artifacts required to bootstrap a fresh organization: the
@@ -135,11 +123,9 @@ export type OrganizationProvisioningRequest = z.infer<
   typeof OrganizationProvisioningRequestSchema
 >;
 
-export function isOrganizationProvisioningRequest(
-  value: unknown,
-): value is OrganizationProvisioningRequest {
-  return OrganizationProvisioningRequestSchema.safeParse(value).success;
-}
+export const isOrganizationProvisioningRequest = schemaGuard(
+  OrganizationProvisioningRequestSchema,
+);
 
 /**
  * Request to create an additional organization for the authenticated user. The
@@ -176,8 +162,6 @@ export type CreateOrganizationRequest = z.infer<
   typeof CreateOrganizationRequestSchema
 >;
 
-export function isCreateOrganizationRequest(
-  value: unknown,
-): value is CreateOrganizationRequest {
-  return CreateOrganizationRequestSchema.safeParse(value).success;
-}
+export const isCreateOrganizationRequest = schemaGuard(
+  CreateOrganizationRequestSchema,
+);

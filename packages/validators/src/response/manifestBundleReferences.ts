@@ -4,6 +4,7 @@ import {
   arraySchema,
   nonEmptyStringSchema,
   plainRecordSchema,
+  reportIssue,
 } from "../schema";
 import { ServedAccessManifestBundleWireResponseSchema } from "../util";
 
@@ -109,6 +110,6 @@ export function refineManifestBundleReferences(
   );
   const message = firstBundleInconsistency(bundles, omittedBundles, cited);
   if (message !== null) {
-    context.addIssue({ code: "custom", message, path: ["bundles"] });
+    reportIssue(context, message, "bundles");
   }
 }

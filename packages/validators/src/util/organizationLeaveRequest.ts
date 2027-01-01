@@ -1,18 +1,14 @@
 import { z } from "zod";
-import { registerJsonSchemaFragment } from "../jsonSchema";
 import {
   boundedNonEmptyStringSchema,
   boundedPositiveIntegerSchema,
   nonEmptyStringSchema,
+  schemaGuard,
   sha256HexStringSchema,
+  signedTimeSchema,
   uuidV4StringSchema,
 } from "../schema";
 import { MAX_ACCESS_EVENT_NAME_LENGTH } from "./protocol";
-import {
-  CANONICAL_SIGNED_AT_PATTERN,
-  isCanonicalSignedAt,
-  SIGNED_AT_CONTRACT,
-} from "./signedAt";
 
 /**
  * The exact signed head of the organization's reserved Members group that the
@@ -43,12 +39,7 @@ export type OrganizationLeaveRequestMembersHead = z.infer<
 export const OrganizationLeaveRequestSchema = z.strictObject({
   organizationId: uuidV4StringSchema,
   userId: uuidV4StringSchema,
-  requestedAt: registerJsonSchemaFragment(
-    z.string().refine(isCanonicalSignedAt, {
-      message: `requestedAt must be ${SIGNED_AT_CONTRACT}`,
-    }),
-    { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
-  ),
+  requestedAt: signedTimeSchema("requestedAt"),
   membersHead: OrganizationLeaveRequestMembersHeadSchema,
   signerDeviceId: boundedNonEmptyStringSchema(MAX_ACCESS_EVENT_NAME_LENGTH),
   signerKeyFingerprint: sha256HexStringSchema,
@@ -59,8 +50,6 @@ export type OrganizationLeaveRequest = z.infer<
   typeof OrganizationLeaveRequestSchema
 >;
 
-export function isOrganizationLeaveRequest(
-  value: unknown,
-): value is OrganizationLeaveRequest {
-  return OrganizationLeaveRequestSchema.safeParse(value).success;
-}
+export const isOrganizationLeaveRequest = schemaGuard(
+  OrganizationLeaveRequestSchema,
+);

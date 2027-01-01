@@ -7,6 +7,7 @@ import {
   boundedNonEmptyStringSchema,
   fixedLengthBase64BytesSchema,
   loosePlainObject,
+  schemaGuard,
   sha256HexStringSchema,
   uuidV4StringSchema,
 } from "../../schema";
@@ -90,32 +91,22 @@ export type CancelDevicePairingResponse = z.infer<
   typeof CancelDevicePairingResponseSchema
 >;
 
-export function isCreateDevicePairingResponse(
-  value: unknown,
-): value is CreateDevicePairingResponse {
-  return CreateDevicePairingResponseSchema.safeParse(value).success;
-}
+export const isCreateDevicePairingResponse = schemaGuard(
+  CreateDevicePairingResponseSchema,
+);
 
-export function isGetDevicePairingResponse(
-  value: unknown,
-): value is GetDevicePairingResponse {
-  return GetDevicePairingResponseSchema.safeParse(value).success;
-}
+export const isGetDevicePairingResponse = schemaGuard(
+  GetDevicePairingResponseSchema,
+);
 
-export function isCompleteDevicePairingResponse(
-  value: unknown,
-): value is CompleteDevicePairingResponse {
-  return CompleteDevicePairingResponseSchema.safeParse(value).success;
-}
+export const isCompleteDevicePairingResponse = schemaGuard(
+  CompleteDevicePairingResponseSchema,
+);
 
-export function isDevicePairingStatusResponse(
-  value: unknown,
-): value is DevicePairingStatusResponse {
-  return DevicePairingStatusResponseSchema.safeParse(value).success;
-}
+export const isDevicePairingStatusResponse = schemaGuard(
+  DevicePairingStatusResponseSchema,
+);
 
-export function isCancelDevicePairingResponse(
-  value: unknown,
-): value is CancelDevicePairingResponse {
-  return CancelDevicePairingResponseSchema.safeParse(value).success;
-}
+export const isCancelDevicePairingResponse = schemaGuard(
+  CancelDevicePairingResponseSchema,
+);

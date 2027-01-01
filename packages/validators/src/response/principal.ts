@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { arraySchema, loosePlainObject, nonEmptyStringSchema } from "../schema";
+import {
+  arraySchema,
+  loosePlainObject,
+  nonEmptyStringSchema,
+  schemaGuard,
+} from "../schema";
 import { MAX_STAGED_CARRIED_REKEYS } from "../util";
 import { PRINCIPAL_POLICY_REPAIR_HEAD_LIMIT } from "../util/principalHistoryWire";
 import { BillingErrorResponseSchema } from "./billing/organizationBilling";
@@ -132,20 +137,14 @@ export type PrincipalPolicyStaleErrorResponse = z.infer<
   typeof PrincipalPolicyStaleErrorResponseSchema
 >;
 
-export function isPrincipalPolicyBundleResponse(
-  value: unknown,
-): value is PrincipalPolicyBundleResponse {
-  return PrincipalPolicyBundleResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicyBundleResponse = schemaGuard(
+  PrincipalPolicyBundleResponseSchema,
+);
 
-export function isPrincipalPolicyMutationResponse(
-  value: unknown,
-): value is PrincipalPolicyMutationResponse {
-  return PrincipalPolicyMutationResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicyMutationResponse = schemaGuard(
+  PrincipalPolicyMutationResponseSchema,
+);
 
-export function isPrincipalPolicyStaleErrorResponse(
-  value: unknown,
-): value is PrincipalPolicyStaleErrorResponse {
-  return PrincipalPolicyStaleErrorResponseSchema.safeParse(value).success;
-}
+export const isPrincipalPolicyStaleErrorResponse = schemaGuard(
+  PrincipalPolicyStaleErrorResponseSchema,
+);

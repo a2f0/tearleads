@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { containerKekLogSingleKeyringRefinement } from "../../containerReadRefinements";
 import { ContainerSystemSlotSchema } from "../../containerSystemSlot";
-import { registerJsonSchemaRuntimeRefinements } from "../../jsonSchema";
+import { refinedSchema } from "../../jsonSchema";
 import { organizationProvisioningContainerKeyringRefinement } from "../../organizationProvisioningRefinements";
 import {
   arraySchema,
@@ -11,6 +11,8 @@ import {
   nonNegativeIntegerSchema,
   plainObjectSchema,
   positiveIntegerSchema,
+  reportIssue,
+  schemaGuard,
   sha256HexStringSchema,
   whenWellFormed,
 } from "../../schema";
@@ -22,6 +24,7 @@ import {
 } from "../../util";
 import { containerWriterProjectionPathKekCountRefinement } from "../../writerProjectionRefinements";
 import { EffectiveAccessLevelSchema } from "../accessLevel";
+import { refineSingleKeyring } from "../keyLogKeyring";
 import { ManifestHashReferenceSchema } from "../manifestBundleReferences";
 import { ReferencedPrincipalStateResponseSchema } from "../principalReference";
 import { ProjectionPolicyEvidenceResponseSchema } from "../projectionPolicyEvidence";
@@ -60,28 +63,28 @@ function refineContainerKekKeyring(
   context: z.RefinementCtx,
 ) {
   if ((value.keyring === null) !== (value.containerKeyEpoch === 1)) {
-    context.addIssue({
-      code: "custom",
-      message: "container keyring must be null exactly at epoch 1",
-      path: ["keyring"],
-    });
+    reportIssue(
+      context,
+      "container keyring must be null exactly at epoch 1",
+      "keyring",
+    );
   }
 }
 
-const ContainerKekResponseSchema = registerJsonSchemaRuntimeRefinements(
-  loosePlainObject(containerKekResponseShape).superRefine(
-    refineContainerKekKeyring,
-  ),
+const ContainerKekResponseSchema = refinedSchema(
+  loosePlainObject(containerKekResponseShape),
   [organizationProvisioningContainerKeyringRefinement],
+  refineContainerKekKeyring,
 );
 
 /** On the writer-projection wire, KEK history cites manifests by hash. */
-const ContainerKekWireResponseSchema = registerJsonSchemaRuntimeRefinements(
+const ContainerKekWireResponseSchema = refinedSchema(
   loosePlainObject({
     ...containerKekResponseShape,
     containerManifestHistory: arraySchema(ManifestHashReferenceSchema),
-  }).superRefine(refineContainerKekKeyring),
+  }),
   [organizationProvisioningContainerKeyringRefinement],
+  refineContainerKekKeyring,
 );
 
 export type ContainerKekResponse = z.infer<typeof ContainerKekResponseSchema>;
@@ -115,11 +118,9 @@ export type CitedContainerKekLevel = z.infer<
   typeof CitedContainerKekLevelSchema
 >;
 
-export function isCitedContainerKekLevel(
-  value: unknown,
-): value is CitedContainerKekLevel {
-  return CitedContainerKekLevelSchema.safeParse(value).success;
-}
+export const isCitedContainerKekLevel = schemaGuard(
+  CitedContainerKekLevelSchema,
+);
 
 const ServedContainerKekLevelSchema = z.union([
   CitedContainerKekLevelSchema,
@@ -149,38 +150,29 @@ export type ContainerKekLogEpochResponse = z.infer<
   typeof ContainerKekLogEpochResponseSchema
 >;
 
-export const ContainerKekLogResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      containerId: nonEmptyStringSchema,
-      epochs: arraySchema(
-        ContainerKekLogEpochResponseSchema,
-        CONTAINER_KEK_LOG_PAGE_LIMIT,
-      ),
-      /** True when epochs above this page's last remain unserved. */
-      hasMore: z.boolean(),
-      transparencyProof: TransparencyProofEnvelopeSchema.optional(),
-    }).superRefine(({ epochs }, context) => {
-      if (epochs.filter((epoch) => epoch.keyring !== null).length > 1) {
-        context.addIssue({
-          code: "custom",
-          message: "container KEK log pages contain at most one keyring",
-          path: ["epochs"],
-        });
-      }
-    }, whenWellFormed),
-    [containerKekLogSingleKeyringRefinement],
-  );
+export const ContainerKekLogResponseSchema = refinedSchema(
+  loosePlainObject({
+    containerId: nonEmptyStringSchema,
+    epochs: arraySchema(
+      ContainerKekLogEpochResponseSchema,
+      CONTAINER_KEK_LOG_PAGE_LIMIT,
+    ),
+    /** True when epochs above this page's last remain unserved. */
+    hasMore: z.boolean(),
+    transparencyProof: TransparencyProofEnvelopeSchema.optional(),
+  }),
+  [containerKekLogSingleKeyringRefinement],
+  refineSingleKeyring("container KEK log", "keyring"),
+  whenWellFormed,
+);
 
 export type ContainerKekLogResponse = z.infer<
   typeof ContainerKekLogResponseSchema
 >;
 
-export function isContainerKekLogResponse(
-  value: unknown,
-): value is ContainerKekLogResponse {
-  return ContainerKekLogResponseSchema.safeParse(value).success;
-}
+export const isContainerKekLogResponse = schemaGuard(
+  ContainerKekLogResponseSchema,
+);
 
 /**
  * A container mutation's acknowledgement names what the server committed by
@@ -207,26 +199,26 @@ const ContainerManifestMutationResponseShape = {
 };
 
 /** The committed key epoch, by hash: no epoch, wrap, or keyring bytes. */
-const ContainerMutationKekAcknowledgementSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      containerKeyEpoch: positiveIntegerSchema,
-      containerKeyEpochId: nonEmptyStringSchema,
-      keyEpochHash: nonEmptyStringSchema,
-      keyringHash: nonEmptyStringSchema.nullable(),
-      keyTargetHash: nonEmptyStringSchema,
-      parentContainerKeyEpochId: z.string().nullable(),
-    }).superRefine((value, context) => {
-      if ((value.keyringHash === null) !== (value.containerKeyEpoch === 1)) {
-        context.addIssue({
-          code: "custom",
-          message: "container keyring hash must be null exactly at epoch 1",
-          path: ["keyringHash"],
-        });
-      }
-    }),
-    [organizationProvisioningContainerKeyringRefinement],
-  );
+const ContainerMutationKekAcknowledgementSchema = refinedSchema(
+  loosePlainObject({
+    containerKeyEpoch: positiveIntegerSchema,
+    containerKeyEpochId: nonEmptyStringSchema,
+    keyEpochHash: nonEmptyStringSchema,
+    keyringHash: nonEmptyStringSchema.nullable(),
+    keyTargetHash: nonEmptyStringSchema,
+    parentContainerKeyEpochId: z.string().nullable(),
+  }),
+  [organizationProvisioningContainerKeyringRefinement],
+  (value, context) => {
+    if ((value.keyringHash === null) !== (value.containerKeyEpoch === 1)) {
+      reportIssue(
+        context,
+        "container keyring hash must be null exactly at epoch 1",
+        "keyringHash",
+      );
+    }
+  },
+);
 
 export const ContainerMutationResponseShape = {
   ...ContainerManifestMutationResponseShape,
@@ -252,11 +244,9 @@ export type ContainerRotationResponse = z.infer<
   typeof ContainerRotationResponseSchema
 >;
 
-export function isContainerRotationResponse(
-  value: unknown,
-): value is ContainerRotationResponse {
-  return ContainerRotationResponseSchema.safeParse(value).success;
-}
+export const isContainerRotationResponse = schemaGuard(
+  ContainerRotationResponseSchema,
+);
 
 export const ContainerReciteResponseSchema = loosePlainObject({
   ...ContainerManifestMutationResponseShape,
@@ -266,11 +256,9 @@ export type ContainerReciteResponse = z.infer<
   typeof ContainerReciteResponseSchema
 >;
 
-export function isContainerReciteResponse(
-  value: unknown,
-): value is ContainerReciteResponse {
-  return ContainerReciteResponseSchema.safeParse(value).success;
-}
+export const isContainerReciteResponse = schemaGuard(
+  ContainerReciteResponseSchema,
+);
 
 export const ContainerDeleteResponseSchema = loosePlainObject({
   containerId: z.string(),
@@ -301,19 +289,17 @@ function refineContainerKeyingPath(
     Array.isArray(projection.path) &&
     projection.containerKeks.length !== projection.path.length
   )
-    context.addIssue({
-      code: "custom",
-      message: "container KEK count must match the manifest path length",
-      path: ["containerKeks"],
-    });
+    reportIssue(
+      context,
+      "container KEK count must match the manifest path length",
+      "containerKeks",
+    );
 }
-export const ContainerKeyingPathResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject(containerKeyingPathShape).superRefine(
-      refineContainerKeyingPath,
-    ),
-    [containerWriterProjectionPathKekCountRefinement],
-  );
+export const ContainerKeyingPathResponseSchema = refinedSchema(
+  loosePlainObject(containerKeyingPathShape),
+  [containerWriterProjectionPathKekCountRefinement],
+  refineContainerKeyingPath,
+);
 export type ContainerKeyingPathResponse = z.infer<
   typeof ContainerKeyingPathResponseSchema
 >;
@@ -321,14 +307,14 @@ export type ContainerKeyingPathResponse = z.infer<
  * The decoded projection a client verifies: every manifest position holds
  * its bundle. `decodeContainerWriterProjectionBatch` builds it from the wire.
  */
-export const ContainerWriterProjectionResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject({
-      ...containerKeyingPathShape,
-      policyEvidence: ProjectionPolicyEvidenceResponseSchema,
-    }).superRefine(refineContainerKeyingPath),
-    [containerWriterProjectionPathKekCountRefinement],
-  );
+export const ContainerWriterProjectionResponseSchema = refinedSchema(
+  loosePlainObject({
+    ...containerKeyingPathShape,
+    policyEvidence: ProjectionPolicyEvidenceResponseSchema,
+  }),
+  [containerWriterProjectionPathKekCountRefinement],
+  refineContainerKeyingPath,
+);
 
 export type ContainerWriterProjectionResponse = z.infer<
   typeof ContainerWriterProjectionResponseSchema
@@ -340,13 +326,11 @@ const containerKeyingPathWireShape = {
   organizationId: z.string(),
   path: nonEmptyArraySchema(ManifestHashReferenceSchema),
 };
-export const ContainerKeyingPathWireResponseSchema =
-  registerJsonSchemaRuntimeRefinements(
-    loosePlainObject(containerKeyingPathWireShape).superRefine(
-      refineContainerKeyingPath,
-    ),
-    [containerWriterProjectionPathKekCountRefinement],
-  );
+export const ContainerKeyingPathWireResponseSchema = refinedSchema(
+  loosePlainObject(containerKeyingPathWireShape),
+  [containerWriterProjectionPathKekCountRefinement],
+  refineContainerKeyingPath,
+);
 export type ContainerKeyingPathWireResponse = z.infer<
   typeof ContainerKeyingPathWireResponseSchema
 >;
@@ -396,26 +380,18 @@ export type ListContainersResponse = z.infer<
   typeof ListContainersResponseSchema
 >;
 
-export function isListContainersResponse(
-  value: unknown,
-): value is ListContainersResponse {
-  return ListContainersResponseSchema.safeParse(value).success;
-}
+export const isListContainersResponse = schemaGuard(
+  ListContainersResponseSchema,
+);
 
-export function isContainerMutationResponse(
-  value: unknown,
-): value is ContainerMutationResponse {
-  return ContainerMutationResponseSchema.safeParse(value).success;
-}
+export const isContainerMutationResponse = schemaGuard(
+  ContainerMutationResponseSchema,
+);
 
-export function isContainerDeleteResponse(
-  value: unknown,
-): value is ContainerDeleteResponse {
-  return ContainerDeleteResponseSchema.safeParse(value).success;
-}
+export const isContainerDeleteResponse = schemaGuard(
+  ContainerDeleteResponseSchema,
+);
 
-export function isContainerWriterProjectionResponse(
-  value: unknown,
-): value is ContainerWriterProjectionResponse {
-  return ContainerWriterProjectionResponseSchema.safeParse(value).success;
-}
+export const isContainerWriterProjectionResponse = schemaGuard(
+  ContainerWriterProjectionResponseSchema,
+);

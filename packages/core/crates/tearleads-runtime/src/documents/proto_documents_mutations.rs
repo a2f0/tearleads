@@ -18,11 +18,9 @@ use tearleads_viewmodels::slice::SliceId;
 
 use crate::containers::commands_document_purge::{PurgeDocumentOutcome, purge_document_core};
 use crate::containers::proto_containers_mutations::{
-    DELETE_PURGE_SLICES, bump_delete_purge_slices,
+    DELETE_PURGE_SLICES, finish_remote_delete_purge_status,
 };
-use crate::containers::proto_containers_recovery::{
-    reconcile_editing_sessions_refresh, usize_to_u64,
-};
+use crate::containers::proto_containers_recovery::reconcile_editing_sessions_refresh;
 use crate::documents::commands_doc_relink_restore::{
     RelinkDocumentCoreInput, relink_document_core, restore_document_content_core,
 };
@@ -32,10 +30,10 @@ use crate::documents::proto_documents_encode::{
 };
 use crate::host_bridge::{EngineHostCallbacks, format_epoch_ms_iso};
 use crate::proto_dispatch::{
-    EngineDispatchCtx, EngineProtoError, require_non_empty, validate_opt_non_empty,
+    EngineDispatchCtx, EngineProtoError, require_non_empty, usize_to_u64, validate_opt_non_empty,
 };
 use crate::slice_dirty::dirty_slices_for_document_write;
-use crate::sync::proto_sync_status::encode_sync_status_proto;
+use tearleads_proto::message_from;
 
 const RELINK_DOCUMENT_SLICES: &[SliceId] = &[
     SliceId::Explorer,
@@ -143,8 +141,7 @@ pub(crate) fn handle_save_document<H: EngineHostCallbacks>(
             attachments_meta: &attachments_meta,
             encryption: extract_blob_override(request.encryption.as_ref()),
         },
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
 
     Ok(finish_save(ctx, local_id, update_id, summary))
 }
@@ -164,18 +161,16 @@ pub(crate) fn finish_save<H: EngineHostCallbacks>(
     );
     ctx.state.bump_slices(&dirty);
 
-    SaveDocumentResponse {
+    message_from!(summary => SaveDocumentResponse {
         local_id: local_id.to_owned(),
-        document_kind: summary.document_kind,
-        title: summary.title,
-        snapshot_end_version: summary.snapshot_end_version,
+        document_kind, title, snapshot_end_version,
         queued_update_id: update_id,
-        search_indexed: summary.search_indexed,
+        search_indexed,
         calendar_item_count: usize_to_u64(summary.calendar_item_count),
         calendar_changed: summary.slice_changes.calendar,
-        contact_projected: summary.contact_projected,
+        contact_projected,
         contact_changed: summary.slice_changes.contact,
-    }
+    })
 }
 
 pub(crate) fn handle_purge_document<H: EngineHostCallbacks>(
@@ -197,8 +192,7 @@ pub(crate) fn handle_purge_document<H: EngineHostCallbacks>(
         document_id,
         expected_container_id,
         expected_trash_id,
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
     let _ = reconcile_editing_sessions_refresh(ctx);
     match outcome {
         PurgeDocumentOutcome::Local {
@@ -219,18 +213,12 @@ pub(crate) fn handle_purge_document<H: EngineHostCallbacks>(
             })
         }
         PurgeDocumentOutcome::Remote { effects, workflow } => {
-            bump_delete_purge_slices(ctx.state, &effects);
-            let sync_status = ctx
-                .state
-                .sync
-                .as_ref()
-                .map(|rt| encode_sync_status_proto(rt, &effects, workflow.as_ref()))
-                .ok_or_else(|| {
-                    EngineProtoError::from_cmd_err((
-                        "sync_not_initialized",
-                        "sync runtime missing after starting remote purgeDocument".to_owned(),
-                    ))
-                })?;
+            let sync_status = finish_remote_delete_purge_status(
+                ctx.state,
+                &effects,
+                workflow.as_ref(),
+                "purgeDocument",
+            )?;
             Ok(PurgeDocumentResponse {
                 outcome: Some(purge_document_response::Outcome::RemoteSyncStatus(
                     sync_status,
@@ -265,20 +253,15 @@ pub(crate) fn handle_relink_document<H: EngineHostCallbacks>(
             remove_container_ids: &request.remove_container_ids,
             replace_linked_containers: request.replace_linked_containers,
         },
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
 
     let _ = reconcile_editing_sessions_refresh(ctx);
     ctx.state.bump_slices(RELINK_DOCUMENT_SLICES);
 
-    Ok(RelinkDocumentResponse {
-        local_id: res.local_id,
-        document_id: res.document_id,
-        primary_container_id: res.primary_container_id,
-        linked_container_ids: res.linked_container_ids,
-        changed: res.changed,
-        intent_enqueued: res.intent_enqueued,
-    })
+    Ok(message_from!(res => RelinkDocumentResponse {
+        local_id, document_id, primary_container_id, linked_container_ids, changed,
+        intent_enqueued,
+    }))
 }
 
 fn decode_restore_payload(
@@ -364,8 +347,7 @@ pub(crate) fn handle_restore_document_content<H: EngineHostCallbacks>(
         user_id,
         author_user_id,
         source,
-    )
-    .map_err(EngineProtoError::from_cmd_err)?;
+    )?;
 
     let session_closed = ctx.state.editing_sessions.close_session(local_id);
     if res.changed {
@@ -379,13 +361,9 @@ pub(crate) fn handle_restore_document_content<H: EngineHostCallbacks>(
         ctx.state.bump_slices(&[SliceId::DocumentSession]);
     }
 
-    Ok(RestoreDocumentContentResponse {
-        local_id: res.local_id,
-        document_id: res.document_id,
-        changed: res.changed,
-        queued_update_id: res.queued_update_id,
-        version_vector: res.version_vector,
+    Ok(message_from!(res => RestoreDocumentContentResponse {
+        local_id, document_id, changed, queued_update_id, version_vector,
         contact_changed: res.slice_changes.contact,
         calendar_changed: res.slice_changes.calendar,
-    })
+    }))
 }

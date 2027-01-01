@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { loosePlainObject } from "../../schema";
+import { loosePlainObject, schemaGuard } from "../../schema";
 
 /**
  * The subscription-management URL for an organization's paid subscription. The
@@ -21,9 +21,6 @@ export type OrganizationBillingManagementUrlResponse = z.infer<
   typeof OrganizationBillingManagementUrlResponseSchema
 >;
 
-export function isOrganizationBillingManagementUrlResponse(
-  value: unknown,
-): value is OrganizationBillingManagementUrlResponse {
-  return OrganizationBillingManagementUrlResponseSchema.safeParse(value)
-    .success;
-}
+export const isOrganizationBillingManagementUrlResponse = schemaGuard(
+  OrganizationBillingManagementUrlResponseSchema,
+);

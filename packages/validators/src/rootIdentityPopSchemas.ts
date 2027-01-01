@@ -5,13 +5,9 @@ import {
   fixedLengthBase64BytesSchema,
   loosePlainObject,
   sha256HexStringSchema,
+  signedTimeSchema,
 } from "./schema";
-import {
-  CANONICAL_SIGNED_AT_PATTERN,
-  isCanonicalSignedAt,
-  ML_DSA87_SIGNATURE_BYTES,
-  SIGNED_AT_CONTRACT,
-} from "./util";
+import { ML_DSA87_SIGNATURE_BYTES } from "./util";
 
 const MAX_ROOT_IDENTITY_POP_TRUST_DOMAIN_LENGTH = 512;
 const CANONICAL_LOWERCASE_UUID_PATTERN =
@@ -39,12 +35,7 @@ export const RootIdentityPopSchema = loosePlainObject({
   rootRecoveryKeyFingerprint: sha256HexStringSchema,
   rootSigningKeyFingerprint: sha256HexStringSchema,
   signature: fixedLengthBase64BytesSchema(ML_DSA87_SIGNATURE_BYTES),
-  signedAt: registerJsonSchemaFragment(
-    z.string().refine(isCanonicalSignedAt, {
-      message: `signedAt must be ${SIGNED_AT_CONTRACT}`,
-    }),
-    { pattern: CANONICAL_SIGNED_AT_PATTERN.source, type: "string" },
-  ),
+  signedAt: signedTimeSchema("signedAt"),
   suite: z.literal("ml-dsa87-root-identity-pop-v1"),
   userId: canonicalLowercaseUuidSchema,
   version: z.literal(1),

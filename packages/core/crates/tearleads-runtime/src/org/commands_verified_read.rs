@@ -28,11 +28,11 @@ use crate::org::commands_remote_org_identity::{
     VerifiedReadResult, encode_imported_user, prepare_import_verified_user,
     prepare_load_policy_history_page, record_verified_read_incident,
 };
-use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_tape::{
     RemoteWorkflowOpState, encode_diverged_result, encode_remote_workflow_result,
     encode_sync_error_payload, push_invalidation_effect, run_in_commit_savepoint,
 };
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 use crate::sync::sync_effects::{PendingHttpOp, StepHttpPort};
 use crate::sync::sync_runtime::WasmSyncRuntime;
 
@@ -145,7 +145,7 @@ impl WasmSyncRuntime {
         host: &H,
         request: VerifiedReadRequest,
         now_iso: &str,
-    ) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+    ) -> Result<SyncStepOutput, (&'static str, String)> {
         self.ensure_remote_session(true)?;
         let now_ms = host.now_ms();
         let (names, policy) = (request.names(), request.policy());

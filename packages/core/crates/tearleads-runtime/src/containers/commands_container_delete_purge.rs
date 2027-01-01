@@ -19,9 +19,9 @@ use tearleads_engine::sync::purge_selection::PurgeSelection;
 
 use crate::containers::commands_remote_containers::ContainerMutationExecCtx;
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
-use crate::remote::commands_remote::RemoteTapeRawOutput;
 use crate::remote::remote_tape::{RemoteTapeSpec, RemoteWorkflowStart};
 use crate::session_state::WasmEngineState;
+use crate::sync::proto_sync_helpers::SyncStepOutput;
 
 const PURGE_INVALIDATION_SLICES: &[&str] = &[
     "explorer",
@@ -296,7 +296,7 @@ pub(crate) fn start_delete_purge_tape_raw<H: EngineHostCallbacks>(
     spec: ContainerDeletePurgeSpec,
     label: &str,
     now_ms: u64,
-) -> Result<RemoteTapeRawOutput, (&'static str, String)> {
+) -> Result<SyncStepOutput, (&'static str, String)> {
     let rt = state.sync.as_mut().ok_or_else(|| {
         (
             "sync_not_initialized",
