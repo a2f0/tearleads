@@ -3,18 +3,20 @@ import { useCallback, useContext, useEffect, useId, useRef } from "react";
 import {
   MiniAppActions,
   MiniAppButton,
-  MiniAppModalBackdrop,
   MiniAppModalForm,
-  MiniAppModalPanel,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
+import {
+  CalendarFormError,
+  CalendarFormField,
+} from "../../../document-types/calendar/CalendarFormParts";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
 import {
   DocumentContext,
-  DocumentsProvider,
   useDocument,
 } from "../../../stores/documents/DocumentsProvider";
 import { CALENDAR_LABELS } from "../labels";
+import { CalendarDialog, CalendarSourceProvider } from "./CalendarDialogParts";
 import {
   CalendarImportDestinationFields,
   IcsPreviewSummary,
@@ -92,100 +94,77 @@ export function CalendarImportModal(params: CalendarImportModalProps) {
   const state = useCalendarImportController(params);
 
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
+    <CalendarDialog aria-labelledby={titleId} bodyRef={panelRef}>
+      {state.providerTarget ? (
+        <CalendarSourceProvider
+          key={state.providerTarget.keyId}
+          source={state.providerTarget}
+        >
+          <CalendarImportWriterBridge
+            keyId={state.providerTarget.keyId}
+            onWriterChange={state.handleWriterChange}
+          />
+        </CalendarSourceProvider>
+      ) : null}
+      <MiniAppModalForm
+        noValidate
+        onSubmit={(event) => {
+          void state.submit(event);
+        }}
       >
-        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          {state.providerTarget ? (
-            <DocumentsProvider
-              key={state.providerTarget.keyId}
-              containerId={state.providerTarget.containerId}
-              {...(state.providerTarget.documentId === null
-                ? {}
-                : { documentId: state.providerTarget.documentId })}
-              initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-              localId={state.providerTarget.localId}
-            >
-              <CalendarImportWriterBridge
-                keyId={state.providerTarget.keyId}
-                onWriterChange={state.handleWriterChange}
-              />
-            </DocumentsProvider>
-          ) : null}
-          <MiniAppModalForm
-            noValidate
-            onSubmit={(event) => {
-              void state.submit(event);
-            }}
-          >
-            <div className="calendar-modal-header">
-              <h2 id={titleId}>{CALENDAR_LABELS.importIcsHeading}</h2>
-            </div>
-            <label className="calendar-event-form-field" htmlFor={fileInputId}>
-              <span>iCalendar File (.ics)</span>
-              <input
-                accept=".ics,text/calendar"
-                disabled={state.saving}
-                id={fileInputId}
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) void state.pickFile(file);
-                }}
-                type="file"
-              />
-            </label>
-            <IcsPreviewSummary
-              parsed={state.parsedIcs}
-              state={state.fileState}
-            />
-            <CalendarImportDestinationFields
-              canCreateNew={state.canCreateNew}
-              canUseExisting={state.canUseExisting}
-              effectiveMode={state.effectiveMode}
-              existingTarget={state.existingTarget}
-              folderOptions={params.folderOptions}
-              missingExistingTarget={state.missingExistingTarget}
-              missingSelectedFolder={
-                state.folderSelection.missingSelectedFolder
-              }
-              newCalendarName={state.newCalendarName}
-              newNameId={newNameId}
-              onChangeMode={state.setMode}
-              onChangeNewCalendarName={state.setNewCalendarName}
-              onSelectCalendar={state.setSelectedCalId}
-              onSelectFolder={state.selectFolder}
-              saving={state.saving}
-              selectedFolderId={state.folderSelection.selectedFolderId}
-              writableCalendars={params.writableCalendars}
-            />
-            {state.submitError ? (
-              <p className="calendar-event-form-error" role="alert">
-                {state.submitError}
-              </p>
-            ) : null}
-            <MiniAppActions>
-              <MiniAppButton
-                disabled={state.saving}
-                onClick={handleClose}
-                type="button"
-              >
-                Cancel
-              </MiniAppButton>
-              <MiniAppButton
-                disabled={!state.canSubmit}
-                loading={state.saving}
-                type="submit"
-              >
-                {importSubmitLabel(state.readyCount, state.pendingRetryCount)}
-              </MiniAppButton>
-            </MiniAppActions>
-          </MiniAppModalForm>
+        <div className="calendar-modal-header">
+          <h2 id={titleId}>{CALENDAR_LABELS.importIcsHeading}</h2>
         </div>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+        <CalendarFormField id={fileInputId} label="iCalendar File (.ics)">
+          <input
+            accept=".ics,text/calendar"
+            disabled={state.saving}
+            id={fileInputId}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void state.pickFile(file);
+            }}
+            type="file"
+          />
+        </CalendarFormField>
+        <IcsPreviewSummary parsed={state.parsedIcs} state={state.fileState} />
+        <CalendarImportDestinationFields
+          canCreateNew={state.canCreateNew}
+          canUseExisting={state.canUseExisting}
+          effectiveMode={state.effectiveMode}
+          existingTarget={state.existingTarget}
+          folderOptions={params.folderOptions}
+          missingExistingTarget={state.missingExistingTarget}
+          missingSelectedFolder={state.folderSelection.missingSelectedFolder}
+          newCalendarName={state.newCalendarName}
+          newNameId={newNameId}
+          onChangeMode={state.setMode}
+          onChangeNewCalendarName={state.setNewCalendarName}
+          onSelectCalendar={state.setSelectedCalId}
+          onSelectFolder={state.selectFolder}
+          saving={state.saving}
+          selectedFolderId={state.folderSelection.selectedFolderId}
+          writableCalendars={params.writableCalendars}
+        />
+        <CalendarFormError message={state.submitError} />
+        <MiniAppActions>
+          <MiniAppButton
+            disabled={state.saving}
+            onClick={handleClose}
+            type="button"
+          >
+            Cancel
+          </MiniAppButton>
+          <MiniAppButton
+            disabled={!state.canSubmit}
+            loading={state.saving}
+            type="submit"
+          >
+            {importSubmitLabel(state.readyCount, state.pendingRetryCount)}
+          </MiniAppButton>
+        </MiniAppActions>
+      </MiniAppModalForm>
+    </CalendarDialog>
   );
 }

@@ -3,13 +3,15 @@
 //! `envFileText.ts` parity).
 
 /// One parsed `.env` variable assignment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct EnvVariable {
     /// POSIX environment variable name (`[A-Za-z_][A-Za-z0-9_]*`).
     pub(crate) key: String,
     /// Unquoted variable value.
     pub(crate) value: String,
 }
+
+tearleads_core::debug_fields! { EnvVariable { key, value: "[REDACTED]" } }
 
 /// Counts of non-empty `.env` lines dropped when converting to rows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -21,12 +23,21 @@ pub(crate) struct EnvLinesLeftOut {
 }
 
 /// Result of serializing one `.env` variable to a single line.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum EnvFileLine {
     /// Valid single `.env` assignment line (without trailing newline).
     Line(String),
     /// Human-readable reason the variable cannot be written safely.
     Problem(String),
+}
+
+impl std::fmt::Debug for EnvFileLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Line(_) => f.write_str("Line([REDACTED])"),
+            Self::Problem(reason) => f.debug_tuple("Problem").field(reason).finish(),
+        }
+    }
 }
 
 /// Returns `true` when `name` matches the app's `.env` filename convention:
@@ -162,4 +173,19 @@ pub(crate) fn format_env_file_line(key: &str, value: &str) -> EnvFileLine {
     EnvFileLine::Problem(format!(
         "the value of {key} holds a ' and also one of \" $ ` \\, which no .env line quotes alike for a shell and the app"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_names_a_variable_without_its_value() {
+        let shown = format!("{:?}", parse_env_file_text("API_KEY=secret-1\n"));
+        assert!(shown.contains("API_KEY"), "{shown}");
+        assert!(!shown.contains("secret-1"), "{shown}");
+
+        let line = format!("{:?}", format_env_file_line("API_KEY", "secret-1"));
+        assert_eq!(line, "Line([REDACTED])");
+    }
 }

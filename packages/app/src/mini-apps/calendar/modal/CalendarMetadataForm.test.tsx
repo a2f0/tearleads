@@ -223,4 +223,53 @@ describe("CalendarMetadataForm", () => {
       ]),
     );
   });
+
+  test("a new calendar is saved with everything that was filled in", async () => {
+    const saved: Array<Record<string, string>> = [];
+    const view = render(
+      <LogProvider>
+        <CalendarMetadataForm
+          dispatchModal={() => undefined}
+          initialDraft={{
+            calendarName: "",
+            color: "blue",
+            description: "",
+            timeZone: "",
+          }}
+          isCreate
+          nextModalOpId={makeOpIdGenerator()}
+          phase={{ status: "form" }}
+          submitLabel="Create Calendar"
+          title="New Calendar"
+          writer={{
+            canWrite: true,
+            ready: true,
+            savePatch: async (patch) => {
+              saved.push(patch);
+            },
+          }}
+        />
+      </LogProvider>,
+    );
+    for (const [label, value] of [
+      ["Calendar Name", " Family "],
+      ["Description", "Shared events"],
+      ["Time Zone", "Europe/Berlin"],
+    ] as const) {
+      fireEvent.change(view.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(view.getByRole("radio", { name: "Green" }));
+    fireEvent.click(view.getByRole("button", { name: "Create Calendar" }));
+
+    await waitFor(() =>
+      expect(saved).toEqual([
+        {
+          calendarName: "Family",
+          color: "green",
+          description: "Shared events",
+          timeZone: "Europe/Berlin",
+        },
+      ]),
+    );
+  });
 });

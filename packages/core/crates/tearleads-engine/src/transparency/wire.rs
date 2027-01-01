@@ -49,7 +49,7 @@ pub struct TransparencyInFlight {
 
 /// Context needed to execute follow-up `/transparency/logs/...` requests and
 /// record incidents.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct WireVerifyMeta {
     /// Canonical API origin (`https://api.tearleads.com`).
     pub api_origin: String,
@@ -60,6 +60,11 @@ pub struct WireVerifyMeta {
     /// Canonical ISO-8601 timestamp.
     pub now_iso: String,
 }
+
+tearleads_core::debug_fields! { |it| WireVerifyMeta {
+    api_origin, bearer_token = it.bearer_token.as_ref().map(|_| "[REDACTED]"), now_unix_seconds,
+    now_iso
+} }
 
 /// Result of one step of wire transparency verification.
 #[derive(Debug)]

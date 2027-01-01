@@ -1,40 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import type { CalendarEventRecord } from "./calendarEventFields";
 import {
   buildCalendarIcsFilename,
   parseIcsCalendar,
   serializeCalendarToIcs,
-  serializeCalendarToIcsWithWarnings,
 } from "./calendarIcs";
-
-const FIXED_STAMP = new Date("2026-06-01T12:00:00.000Z");
-
-function makeEvent(
-  overrides: Partial<CalendarEventRecord> & {
-    readonly id: string;
-    readonly startDate: string;
-    readonly title: string;
-  },
-): CalendarEventRecord {
-  return {
-    allDay: true,
-    endDate: overrides.startDate,
-    endTime: "",
-    exdates: [],
-    location: "",
-    notes: "",
-    repeat: "",
-    repeatInterval: 1,
-    repeatUntil: "",
-    startTime: "",
-    timeZone: "",
-    ...overrides,
-  };
-}
+import {
+  expectWarnings,
+  exportEvents,
+  FIXED_STAMP,
+  makeEvent,
+  parseIcsEvents,
+} from "./calendarIcs.testUtils";
 
 describe("calendarIcs", () => {
   test("round-trips all-day, multi-day, timed, recurring, exdates, and escaped text", () => {
-    const events: CalendarEventRecord[] = [
+    const events = [
       makeEvent({
         id: "evt-1",
         location: "Main St, Suite; 2\\B",
@@ -216,38 +196,36 @@ describe("calendarIcs", () => {
     const parsed = parseIcsCalendar(ics);
     expect(parsed.calendarName).toBe("Imported Feed");
     expect(parsed.skippedCount).toBe(1);
-    expect(parsed.events).toHaveLength(3);
-
-    expect(parsed.events[0]).toMatchObject({
-      allDay: false,
-      endDate: "2026-05-04",
-      endTime: "11:00",
-      exdates: ["2026-05-11"],
-      notes: "Keep this descriptioncontinued on next line",
-      repeat: "weekly",
-      repeatInterval: 1,
-      repeatUntil: "2026-05-25",
-      startDate: "2026-05-04",
-      startTime: "09:30",
-      timeZone: "America/Los_Angeles",
-      title: "Weekly Syncfolded title part",
-    });
-
-    expect(parsed.events[1]).toMatchObject({
-      endDate: "2026-05-12",
-      endTime: "15:00",
-      repeat: "",
-      startDate: "2026-05-12",
-      startTime: "14:00",
-      title: "Weekly Sync (Moved to Tuesday)",
-    });
-
-    expect(parsed.events[2]).toMatchObject({
-      allDay: true,
-      endDate: "2026-06-03",
-      startDate: "2026-06-01",
-      title: "Three Day Offsite",
-    });
+    expect(parsed.events).toMatchObject([
+      {
+        allDay: false,
+        endDate: "2026-05-04",
+        endTime: "11:00",
+        exdates: ["2026-05-11"],
+        notes: "Keep this descriptioncontinued on next line",
+        repeat: "weekly",
+        repeatInterval: 1,
+        repeatUntil: "2026-05-25",
+        startDate: "2026-05-04",
+        startTime: "09:30",
+        timeZone: "America/Los_Angeles",
+        title: "Weekly Syncfolded title part",
+      },
+      {
+        endDate: "2026-05-12",
+        endTime: "15:00",
+        repeat: "",
+        startDate: "2026-05-12",
+        startTime: "14:00",
+        title: "Weekly Sync (Moved to Tuesday)",
+      },
+      {
+        allDay: true,
+        endDate: "2026-06-03",
+        startDate: "2026-06-01",
+        title: "Three Day Offsite",
+      },
+    ]);
   });
 
   test("records warnings for unsupported TZID, complex RRULE clauses, missing DTSTART, and missing VCALENDAR", () => {
@@ -268,19 +246,19 @@ describe("calendarIcs", () => {
 
     const parsed = parseIcsCalendar(ics);
     expect(parsed.skippedCount).toBe(1);
-    expect(parsed.events).toHaveLength(1);
-    expect(parsed.events[0]).toMatchObject({
-      repeat: "monthly",
-      repeatUntil: "2026-07-01",
-      timeZone: "",
-      title: "First Monday",
-    });
-    expect(
-      parsed.warnings.some((w) => w.includes("Eastern Standard Time")),
-    ).toBe(true);
-    expect(parsed.warnings.some((w) => w.includes("BYSETPOS"))).toBe(true);
-    expect(parsed.warnings.some((w) => w.includes("missing DTSTART"))).toBe(
-      true,
+    expect(parsed.events).toMatchObject([
+      {
+        repeat: "monthly",
+        repeatUntil: "2026-07-01",
+        timeZone: "",
+        title: "First Monday",
+      },
+    ]);
+    expectWarnings(
+      parsed,
+      "Eastern Standard Time",
+      "BYSETPOS",
+      "missing DTSTART",
     );
 
     const invalid = parseIcsCalendar("not an ics file");
@@ -291,16 +269,13 @@ describe("calendarIcs", () => {
   });
 
   test("computes weekday COUNT repeatUntil and sanitizes exported filenames", () => {
-    const ics = [
-      "BEGIN:VCALENDAR",
-      "BEGIN:VEVENT",
-      "DTSTART;VALUE=DATE:20260501", // Friday
-      "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=4", // Fri 1, Mon 4, Tue 5, Wed 6
-      "SUMMARY:Sprint Days",
-      "END:VEVENT",
-      "END:VCALENDAR",
-    ].join("\n");
-    const parsed = parseIcsCalendar(ics);
+    const parsed = parseIcsEvents([
+      [
+        "DTSTART;VALUE=DATE:20260501", // Friday
+        "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=4", // Fri 1, Mon 4, Tue 5, Wed 6
+        "SUMMARY:Sprint Days",
+      ],
+    ]);
     expect(parsed.events[0]).toMatchObject({
       repeat: "weekdays",
       repeatUntil: "2026-05-06",
@@ -313,55 +288,49 @@ describe("calendarIcs", () => {
   });
 
   test("preserves literal date for all-day EXDATE/RECURRENCE-ID with Z or TZID and warns on yearly Feb 29 and clamped COUNT/INTERVAL", () => {
-    const ics = `BEGIN:VCALENDAR
-VERSION:2.0
-X-WR-TIMEZONE:America/New_York
-BEGIN:VEVENT
-UID:allday-z@example.com
-DTSTART;VALUE=DATE:20260701
-RRULE:FREQ=DAILY;COUNT=10
-EXDATE:20260704T000000Z
-EXDATE;TZID=Europe/Berlin:20260705T000000
-SUMMARY:All Day Series
-END:VEVENT
-BEGIN:VEVENT
-UID:allday-z@example.com
-RECURRENCE-ID:20260706T000000Z
-DTSTART;VALUE=DATE:20260707
-SUMMARY:All Day Moved Z
-END:VEVENT
-BEGIN:VEVENT
-UID:allday-z@example.com
-RECURRENCE-ID;TZID=Europe/Berlin:20260708T000000
-DTSTART;VALUE=DATE:20260709
-SUMMARY:All Day Moved Berlin
-END:VEVENT
-BEGIN:VEVENT
-DTSTART;VALUE=DATE:20240229
-RRULE:FREQ=YEARLY;INTERVAL=1200;COUNT=9000
-SUMMARY:Leap Day Series
-END:VEVENT
-END:VCALENDAR`.replace(/\n/gu, "\r\n");
-
-    const parsed = parseIcsCalendar(ics);
+    const parsed = parseIcsEvents(
+      [
+        [
+          "UID:allday-z@example.com",
+          "DTSTART;VALUE=DATE:20260701",
+          "RRULE:FREQ=DAILY;COUNT=10",
+          "EXDATE:20260704T000000Z",
+          "EXDATE;TZID=Europe/Berlin:20260705T000000",
+          "SUMMARY:All Day Series",
+        ],
+        [
+          "UID:allday-z@example.com",
+          "RECURRENCE-ID:20260706T000000Z",
+          "DTSTART;VALUE=DATE:20260707",
+          "SUMMARY:All Day Moved Z",
+        ],
+        [
+          "UID:allday-z@example.com",
+          "RECURRENCE-ID;TZID=Europe/Berlin:20260708T000000",
+          "DTSTART;VALUE=DATE:20260709",
+          "SUMMARY:All Day Moved Berlin",
+        ],
+        [
+          "DTSTART;VALUE=DATE:20240229",
+          "RRULE:FREQ=YEARLY;INTERVAL=1200;COUNT=9000",
+          "SUMMARY:Leap Day Series",
+        ],
+      ],
+      "America/New_York",
+    );
     expect(parsed.events[0]).toMatchObject({
       exdates: ["2026-07-04", "2026-07-05", "2026-07-06", "2026-07-08"],
     });
-    expect(parsed.warnings.some((w) => w.includes("Feb 29"))).toBe(true);
-    expect(parsed.warnings.some((w) => w.includes("INTERVAL=1200"))).toBe(true);
-    expect(parsed.warnings.some((w) => w.includes("COUNT=9000"))).toBe(true);
+    expectWarnings(parsed, "Feb 29", "INTERVAL=1200", "COUNT=9000");
 
-    const exported = serializeCalendarToIcsWithWarnings({
-      dtStamp: FIXED_STAMP,
-      events: [
-        makeEvent({
-          id: "leap-1",
-          repeat: "yearly",
-          startDate: "2024-02-29",
-          title: "Leap Birthday",
-        }),
-      ],
-    });
-    expect(exported.warnings.some((w) => w.includes("Feb 29"))).toBe(true);
+    const exported = exportEvents([
+      {
+        id: "leap-1",
+        repeat: "yearly",
+        startDate: "2024-02-29",
+        title: "Leap Birthday",
+      },
+    ]);
+    expectWarnings(exported, "Feb 29");
   });
 });

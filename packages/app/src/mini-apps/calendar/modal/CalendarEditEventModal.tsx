@@ -1,4 +1,3 @@
-import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import type { CalendarEventRecord } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import { buildSingleOccurrenceDraft } from "@tearleads/app-domain/document-types/calendar/calendarEventOverrides";
 import {
@@ -7,6 +6,7 @@ import {
   isValidIsoCalendarDate,
 } from "@tearleads/client-sdk";
 import {
+  type ComponentProps,
   type Dispatch,
   type RefObject,
   useCallback,
@@ -16,23 +16,24 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
 import {
   MiniAppActions,
   MiniAppButton,
-  MiniAppModalBackdrop,
-  MiniAppModalPanel,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
 import { CalendarDeleteDialog } from "../../../document-types/calendar/CalendarDocumentParts";
 import { CalendarEventForm } from "../../../document-types/calendar/CalendarEventForm";
+import { CalendarFormError } from "../../../document-types/calendar/CalendarFormParts";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
-import { DocumentsProvider } from "../../../stores/documents/DocumentsProvider";
-import { CALENDAR_LABELS } from "../labels";
 import type {
   CalendarEditEventPhase,
   CalendarModalEvent,
 } from "../model/calendarModalMachine";
+import {
+  CalendarDialog,
+  CalendarSourceProvider,
+  OpenInExplorerButton,
+} from "./CalendarDialogParts";
 import {
   CalendarRecurringDeleteDialog,
   CalendarRecurringScopePicker,
@@ -40,28 +41,15 @@ import {
 } from "./CalendarRecurringScopeParts";
 import { useEditEventMutationHandlers } from "./useEditEventMutationHandlers";
 
-function EditEventDeleteConfirm(params: {
+function EditEventDeleteConfirm({
+  canScopeOccurrence,
+  ...params
+}: ComponentProps<typeof CalendarRecurringDeleteDialog> & {
   readonly canScopeOccurrence: boolean;
-  readonly defaultScope: RecurringEditScope;
-  readonly eventTitle: string;
-  readonly occurrenceDate: string;
-  readonly onCancel: () => void;
-  readonly onDeleteOccurrence: () => Promise<boolean>;
-  readonly onDeleteSeries: () => Promise<boolean>;
 }) {
-  if (params.canScopeOccurrence) {
-    return (
-      <CalendarRecurringDeleteDialog
-        defaultScope={params.defaultScope}
-        eventTitle={params.eventTitle}
-        occurrenceDate={params.occurrenceDate}
-        onCancel={params.onCancel}
-        onDeleteOccurrence={params.onDeleteOccurrence}
-        onDeleteSeries={params.onDeleteSeries}
-      />
-    );
-  }
-  return (
+  return canScopeOccurrence ? (
+    <CalendarRecurringDeleteDialog {...params} />
+  ) : (
     <CalendarDeleteDialog
       eventTitle={params.eventTitle}
       onCancel={params.onCancel}
@@ -88,11 +76,7 @@ function EditEventScopeBanner(params: {
           scope={params.effectiveScope}
         />
       ) : null}
-      {params.cleanupError ? (
-        <p className="calendar-event-form-error" role="alert">
-          {params.cleanupError}
-        </p>
-      ) : null}
+      <CalendarFormError message={params.cleanupError} />
     </>
   );
 }
@@ -341,56 +325,34 @@ export function CalendarEditEventModal(params: {
     phase.status === "saving" || phase.status === "deleting" || isCleaning;
 
   return (
-    <MiniAppModalBackdrop role="presentation">
-      <MiniAppModalPanel
-        aria-labelledby={titleId}
-        aria-modal="true"
-        role="dialog"
-      >
-        <div className="calendar-modal-body" ref={panelRef} tabIndex={-1}>
-          <div className="calendar-modal-header">
-            <h2 id={titleId}>Edit Event</h2>
-            <MiniAppButton
-              disabled={isBusy}
-              onClick={() =>
-                requestExit(() => {
-                  dispatchModal({ type: "close" });
-                  onOpenInExplorer(source.containerId, source.localId);
-                })
-              }
-              type="button"
-              variant="ghost"
-              withIcon
-            >
-              <ArrowSquareOutIcon aria-hidden size={14} />
-              {CALENDAR_LABELS.openInExplorer}
-            </MiniAppButton>
-          </div>
-          <p className="calendar-modal-subtitle">
-            {source.title}
-            {item.repeat !== "" ? " · Recurring event" : ""}
-          </p>
-          <DocumentsProvider
-            key={source.localId}
-            containerId={source.containerId}
-            {...(source.documentId === null
-              ? {}
-              : { documentId: source.documentId })}
-            initialDocumentKind={CALENDAR_DOCUMENT_KIND}
-            localId={source.localId}
-          >
-            <EditEventFormInsideProvider
-              dispatchModal={dispatchModal}
-              nextModalOpId={nextModalOpId}
-              occurrenceDate={occurrenceDate}
-              onCleaningChange={setIsCleaning}
-              phase={phase}
-              requestExitRef={requestExitRef}
-              rowId={item.rowId}
-            />
-          </DocumentsProvider>
-        </div>
-      </MiniAppModalPanel>
-    </MiniAppModalBackdrop>
+    <CalendarDialog aria-labelledby={titleId} bodyRef={panelRef}>
+      <div className="calendar-modal-header">
+        <h2 id={titleId}>Edit Event</h2>
+        <OpenInExplorerButton
+          disabled={isBusy}
+          onClick={() =>
+            requestExit(() => {
+              dispatchModal({ type: "close" });
+              onOpenInExplorer(source.containerId, source.localId);
+            })
+          }
+        />
+      </div>
+      <p className="calendar-modal-subtitle">
+        {source.title}
+        {item.repeat !== "" ? " · Recurring event" : ""}
+      </p>
+      <CalendarSourceProvider key={source.localId} source={source}>
+        <EditEventFormInsideProvider
+          dispatchModal={dispatchModal}
+          nextModalOpId={nextModalOpId}
+          occurrenceDate={occurrenceDate}
+          onCleaningChange={setIsCleaning}
+          phase={phase}
+          requestExitRef={requestExitRef}
+          rowId={item.rowId}
+        />
+      </CalendarSourceProvider>
+    </CalendarDialog>
   );
 }
