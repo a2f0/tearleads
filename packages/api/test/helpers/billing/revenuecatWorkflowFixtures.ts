@@ -16,6 +16,8 @@ import { runCreateOrganizationWorkflow } from "../../../src/workflows/organizati
 import { createOrganizationRequestBody } from "../api";
 import { updateOrganizationBillingRow } from "./billingRouteFixtures";
 import {
+  applyInitialRevenueCatPurchase,
+  expectRevenueCatApplied,
   laterRevenueCatEvent,
   nativePlayEvent,
   readOrganizationBilling,
@@ -198,6 +200,30 @@ export async function seedMinimalStripeSeatRow(
     organizationId,
     ...values,
   });
+}
+
+export async function applyScheduledPlayDowngrade(
+  fields: Partial<RevenueCatWebhookEvent> = {},
+): Promise<{
+  readonly admin: TestUser;
+  readonly initial: RevenueCatWebhookEvent;
+  readonly now: number;
+  readonly organizationId: string;
+}> {
+  const scheduled = await applyInitialRevenueCatPurchase({
+    original_transaction_id: `scheduled_change_${crypto.randomUUID()}`,
+    product_id: "sync_team_10_monthly",
+    store: "PLAY_STORE",
+    ...fields,
+  });
+  await expectRevenueCatApplied(
+    laterRevenueCatEvent(scheduled.initial, scheduled.now + 1, {
+      new_product_id: "sync_solo_monthly",
+      type: "PRODUCT_CHANGE",
+    }),
+    scheduled.organizationId,
+  );
+  return scheduled;
 }
 
 export async function readOrganizationBillingColumns(organizationId: string) {

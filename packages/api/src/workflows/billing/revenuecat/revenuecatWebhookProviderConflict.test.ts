@@ -30,6 +30,33 @@ import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 const STRIPE_CONFLICT_REASON =
   "Native entitlement is active while a retained Stripe subscription may still bill";
 
+function appStoreEvent(input: {
+  readonly appUserId: string;
+  readonly at?: number;
+  readonly organizationId: string;
+  readonly productId?: string;
+  readonly subscriptionId?: string;
+  readonly type?: string;
+}) {
+  return revenuecatPurchaseEvent(
+    {
+      appUserId: input.appUserId,
+      at: input.at ?? Date.now(),
+      organizationId: input.organizationId,
+    },
+    {
+      entitlement_ids: ["sync"],
+      ...(input.subscriptionId !== undefined
+        ? { original_transaction_id: input.subscriptionId }
+        : {}),
+      ...(input.productId !== undefined ? { product_id: input.productId } : {}),
+      purchased_at_ms: undefined,
+      store: "APP_STORE",
+      ...(input.type !== undefined ? { type: input.type } : {}),
+    },
+  );
+}
+
 for (const conflict of [
   { name: "active", status: "active", subscriptionId: "sub_live" },
   { name: "trialing", status: "trialing", subscriptionId: "sub_trialing" },
@@ -52,16 +79,12 @@ for (const conflict of [
         subscriptionItemId,
       },
     });
-    const event = revenuecatPurchaseEvent(
-      { appUserId: admin.userId, at: Date.now(), organizationId },
-      {
-        entitlement_ids: ["sync"],
-        original_transaction_id: `native_transaction_${conflict.name}`,
-        product_id: "sync_team_10_monthly",
-        purchased_at_ms: undefined,
-        store: "APP_STORE",
-      },
-    );
+    const event = appStoreEvent({
+      appUserId: admin.userId,
+      organizationId,
+      productId: "sync_team_10_monthly",
+      subscriptionId: `native_transaction_${conflict.name}`,
+    });
 
     await expectRevenueCatErrorAlert(
       event,
@@ -103,16 +126,17 @@ test("an applied Stripe expiration releases native purchase and webhook guards",
     },
   });
 
+  const stripeExpiration = {
+    app_user_id: admin.userId,
+    event_timestamp_ms: now,
+    id: crypto.randomUUID(),
+    original_transaction_id: subscriptionId,
+    store: "STRIPE",
+    transaction_id: subscriptionItemId,
+    type: "EXPIRATION",
+  };
   expect(
-    await runRevenueCatWebhookWorkflow(db, {
-      app_user_id: admin.userId,
-      event_timestamp_ms: now,
-      id: crypto.randomUUID(),
-      original_transaction_id: subscriptionId,
-      store: "STRIPE",
-      transaction_id: subscriptionItemId,
-      type: "EXPIRATION",
-    }),
+    await runRevenueCatWebhookWorkflow(db, stripeExpiration),
   ).toMatchObject({
     billingStatus: "disabled",
     organizationId,
@@ -130,16 +154,13 @@ test("an applied Stripe expiration releases native purchase and webhook guards",
   expect(
     await runRevenueCatWebhookWorkflow(
       db,
-      revenuecatPurchaseEvent(
-        { appUserId: admin.userId, at: now + 1, organizationId },
-        {
-          entitlement_ids: ["sync"],
-          original_transaction_id: `native_${crypto.randomUUID()}`,
-          product_id: "sync_solo_monthly",
-          purchased_at_ms: undefined,
-          store: "APP_STORE",
-        },
-      ),
+      appStoreEvent({
+        appUserId: admin.userId,
+        at: now + 1,
+        organizationId,
+        productId: "sync_solo_monthly",
+        subscriptionId: `native_${crypto.randomUUID()}`,
+      }),
     ),
   ).toMatchObject({
     billingStatus: "active",
@@ -165,17 +186,13 @@ for (const eventType of ["INITIAL_PURCHASE", "RENEWAL"] as const) {
       .delete(organizationBillingStripeSeats)
       .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
 
-    const event = revenuecatPurchaseEvent(
-      { appUserId: admin.userId, at: Date.now(), organizationId },
-      {
-        entitlement_ids: ["sync"],
-        original_transaction_id: "native_transaction",
-        product_id: "sync_solo_monthly",
-        purchased_at_ms: undefined,
-        store: "APP_STORE",
-        type: eventType,
-      },
-    );
+    const event = appStoreEvent({
+      appUserId: admin.userId,
+      organizationId,
+      productId: "sync_solo_monthly",
+      subscriptionId: "native_transaction",
+      type: eventType,
+    });
     await expectUnclaimedRetry(event, STRIPE_CONFLICT_REASON);
     expect(await readOrganizationBillingColumns(organizationId)).toMatchObject({
       providerProductId: "price_team_5",
@@ -216,15 +233,11 @@ test("an existing native renewal is not mistaken for a new purchase", async () =
 
 test("a product-less lifecycle grant cannot invent an unbound tier", async () => {
   const { organizationId, user: admin } = await registerBillingOrg();
-  const event = revenuecatPurchaseEvent(
-    { appUserId: admin.userId, at: Date.now(), organizationId },
-    {
-      entitlement_ids: ["sync"],
-      purchased_at_ms: undefined,
-      store: "APP_STORE",
-      type: "SUBSCRIPTION_EXTENDED",
-    },
-  );
+  const event = appStoreEvent({
+    appUserId: admin.userId,
+    organizationId,
+    type: "SUBSCRIPTION_EXTENDED",
+  });
   await expectRevenueCatErrorAlert(
     event,
     {

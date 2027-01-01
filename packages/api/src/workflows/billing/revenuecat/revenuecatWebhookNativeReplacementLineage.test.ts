@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { revenuecatWebhookEvents } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
+import { registerBillingOrg } from "../../../../test/helpers/billing/billingRouteFixtures";
 import { playReplacementApiDeps } from "../../../../test/helpers/billing/revenuecatPlayReplacement";
 import {
+  expectRevenueCatApplied,
   expectUnclaimedRetry,
   laterRevenueCatEvent,
   nativePlayEvent,
   readOrganizationBilling,
 } from "../../../../test/helpers/billing/revenuecatWebhook";
-import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
-import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
+import { applyNativePlayPurchase } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
 
 const NATIVE_BINDING_CONFLICT_REASON =
   "Native event conflicts with an existing native subscription";
@@ -19,20 +19,16 @@ const NATIVE_BINDING_CONFLICT_REASON =
 test.each(["RENEWAL", "EXPIRATION"] as const)(
   "a stale Play replacement-token %s cannot mutate a newer binding",
   async (type) => {
-    const admin = createTestUser();
-    const organizationId = await registerAndAuthenticateWithOrganization(admin);
+    const { organizationId, user: admin } = await registerBillingOrg();
     const now = Date.now();
     const initialToken = `initial_${crypto.randomUUID()}`;
     const oldReplacementToken = `old_replacement_${crypto.randomUUID()}`;
     const currentToken = `current_${crypto.randomUUID()}`;
-    const initial = nativePlayEvent({
+    const initial = await applyNativePlayPurchase({
       appUserId: admin.userId,
       eventTimestamp: now,
       organizationId,
       subscriptionId: initialToken,
-    });
-    expect(await runRevenueCatWebhookWorkflow(db, initial)).toMatchObject({
-      status: "applied",
     });
 
     const productChange = laterRevenueCatEvent(initial, now + 1, {
@@ -40,11 +36,7 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
       original_transaction_id: initialToken,
       type: "PRODUCT_CHANGE",
     });
-    expect(await runRevenueCatWebhookWorkflow(db, productChange)).toMatchObject(
-      {
-        status: "applied",
-      },
-    );
+    await expectRevenueCatApplied(productChange, organizationId);
     const [changeAudit] = await db
       .select({
         sourceSubscriptionId:
@@ -54,52 +46,39 @@ test.each(["RENEWAL", "EXPIRATION"] as const)(
       .where(eq(revenuecatWebhookEvents.eventId, productChange.id));
     expect(changeAudit?.sourceSubscriptionId).toBe(initialToken);
 
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
+    await expectRevenueCatApplied(
+      nativePlayEvent({
+        appUserId: admin.userId,
+        eventTimestamp: now + 2,
+        organizationId,
+        productId: "sync_team_5_monthly",
+        subscriptionId: oldReplacementToken,
+        type: "RENEWAL",
+      }),
+      organizationId,
+      {
+        revenuecat: playReplacementApiDeps({
           appUserId: admin.userId,
-          eventTimestamp: now + 2,
-          organizationId,
+          predecessorSubscriptionId: initialToken,
           productId: "sync_team_5_monthly",
-          subscriptionId: oldReplacementToken,
-          type: "RENEWAL",
+          replacementSubscriptionId: oldReplacementToken,
         }),
-        undefined,
-        {
-          revenuecat: playReplacementApiDeps({
-            appUserId: admin.userId,
-            predecessorSubscriptionId: initialToken,
-            productId: "sync_team_5_monthly",
-            replacementSubscriptionId: oldReplacementToken,
-          }),
-        },
-      ),
-    ).toMatchObject({ status: "applied" });
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
-          appUserId: admin.userId,
-          eventTimestamp: now + 3,
-          organizationId,
-          productId: "sync_team_5_monthly",
-          subscriptionId: oldReplacementToken,
-          type: "EXPIRATION",
-        }),
-      ),
-    ).toMatchObject({ status: "applied" });
-    expect(
-      await runRevenueCatWebhookWorkflow(
-        db,
-        nativePlayEvent({
-          appUserId: admin.userId,
-          eventTimestamp: now + 4,
-          organizationId,
-          subscriptionId: currentToken,
-        }),
-      ),
-    ).toMatchObject({ status: "applied" });
+      },
+    );
+    await applyNativePlayPurchase({
+      appUserId: admin.userId,
+      eventTimestamp: now + 3,
+      organizationId,
+      productId: "sync_team_5_monthly",
+      subscriptionId: oldReplacementToken,
+      type: "EXPIRATION",
+    });
+    await applyNativePlayPurchase({
+      appUserId: admin.userId,
+      eventTimestamp: now + 4,
+      organizationId,
+      subscriptionId: currentToken,
+    });
 
     const stale = nativePlayEvent({
       appUserId: admin.userId,

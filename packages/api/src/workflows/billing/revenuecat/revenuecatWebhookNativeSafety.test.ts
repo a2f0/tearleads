@@ -1,50 +1,43 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
+import { updateOrganizationBillingRow } from "../../../../test/helpers/billing/billingRouteFixtures";
 import {
-  organizationBilling,
-  organizationBillingStripeSeats,
-  revenuecatWebhookEvents,
-} from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
-import { eq } from "drizzle-orm";
-import { setTestOrganizationBillingLocal } from "../../../../test/helpers/organizations/organizationBilling";
-import { registerAndAuthenticateWithOrganization } from "../../../../test/helpers/registerUser";
+  expectWebhookEventUnclaimed,
+  registerLocalPersonalOrg,
+  replaceStripeSeatBinding,
+} from "../../../../test/helpers/billing/billingWorkflowFixtures";
+import { withMutedConsoleError } from "../../../../test/helpers/billing/revenuecatWebhook";
+import { buildNativeWebhookEvent } from "../../../../test/helpers/billing/revenuecatWorkflowFixtures";
+import { readStripeSeatRow } from "../../../../test/helpers/billing/stripeInvoiceAuditFixtures";
 import { UNCONFIGURED_SYNC_BILLING_TIER_REASON } from "../../../billing/revenuecatWebhook";
 import { runNativePurchaseEligibilityWorkflow } from "../nativePurchaseEligibility";
 import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 
-function nativeGrant(input: {
-  readonly appUserId: string;
-  readonly eventId: string;
-  readonly organizationId: string;
-  readonly productId: string;
-  readonly store: string;
-}) {
-  const now = Date.now();
-  return {
-    app_user_id: input.appUserId,
-    entitlement_ids: ["sync"],
-    event_timestamp_ms: now,
-    expiration_at_ms: now + 30 * 24 * 60 * 60 * 1_000,
-    id: input.eventId,
-    original_transaction_id: `native_${input.eventId}`,
-    product_id: input.productId,
-    purchased_at_ms: now,
+function nativeGrant(
+  org: {
+    readonly organizationId: string;
+    readonly user: { readonly userId: string };
+  },
+  input: {
+    readonly eventId?: string;
+    readonly productId: string;
+    readonly store: string;
+  },
+) {
+  const eventId = input.eventId ?? crypto.randomUUID();
+  return buildNativeWebhookEvent({
+    appUserId: org.user.userId,
+    eventId,
+    organizationId: org.organizationId,
+    productId: input.productId,
     store: input.store,
-    subscriber_attributes: { orgId: { value: input.organizationId } },
-    type: "INITIAL_PURCHASE" as const,
-  };
+    subscriptionId: `native_${eventId}`,
+  });
 }
 
 test("an unconfigured paid native product remains unclaimed for retry", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await setTestOrganizationBillingLocal(organizationId);
-  const eventId = crypto.randomUUID();
-  const event = nativeGrant({
-    appUserId: admin.userId,
-    eventId,
-    organizationId,
+  const org = await registerLocalPersonalOrg();
+  const event = nativeGrant(org, {
     productId: "sync_future_tier_monthly",
     store: "APP_STORE",
   });
@@ -53,26 +46,16 @@ test("an unconfigured paid native product remains unclaimed for retry", async ()
     status: "retry" as const,
     reason: UNCONFIGURED_SYNC_BILLING_TIER_REASON,
   };
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual(expected);
-  expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual(expected);
-  errorSpy.mockRestore();
-  const [claimed] = await db
-    .select({ id: revenuecatWebhookEvents.id })
-    .from(revenuecatWebhookEvents)
-    .where(eq(revenuecatWebhookEvents.eventId, eventId));
-  expect(claimed).toBeUndefined();
+  await withMutedConsoleError(async () => {
+    expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual(expected);
+    expect(await runRevenueCatWebhookWorkflow(db, event)).toEqual(expected);
+  });
+  await expectWebhookEventUnclaimed(event.id);
 });
 
 test("an unknown-store purchase retries behind a retained Stripe binding", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await setTestOrganizationBillingLocal(organizationId);
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
-    organizationId,
+  const org = await registerLocalPersonalOrg();
+  await replaceStripeSeatBinding(org.organizationId, {
     priceId: "price_retained",
     subscriptionId: "sub_retained",
     subscriptionItemId: "si_retained",
@@ -80,10 +63,7 @@ test("an unknown-store purchase retries behind a retained Stripe binding", async
 
   const outcome = await runRevenueCatWebhookWorkflow(
     db,
-    nativeGrant({
-      appUserId: admin.userId,
-      eventId: crypto.randomUUID(),
-      organizationId,
+    nativeGrant(org, {
       productId: "sync_solo_monthly",
       store: "FUTURE_STORE",
     }),
@@ -93,62 +73,45 @@ test("an unknown-store purchase retries behind a retained Stripe binding", async
     reason:
       "Native entitlement is active while a retained Stripe subscription may still bill",
   });
-  const [binding] = await db
-    .select({ subscriptionId: organizationBillingStripeSeats.subscriptionId })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  expect(binding?.subscriptionId).toBe("sub_retained");
+  expect((await readStripeSeatRow(org.organizationId))?.subscriptionId).toBe(
+    "sub_retained",
+  );
 });
 
 test("a webhook revalidates a web checkout started after native preflight", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  await setTestOrganizationBillingLocal(organizationId);
+  const org = await registerLocalPersonalOrg();
   expect(
     await runNativePurchaseEligibilityWorkflow(
       db,
-      organizationId,
-      admin.userId,
+      org.organizationId,
+      org.user.userId,
       "app_store",
     ),
   ).toEqual({ eligible: true, reason: null });
 
-  const eventId = crypto.randomUUID();
   const now = new Date();
-  const attemptId = crypto.randomUUID();
-  await db
-    .update(organizationBilling)
-    .set({
-      checkoutAttemptExpiresAt: new Date(now.getTime() + 60_000),
-      checkoutAttemptId: attemptId,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  const event = nativeGrant({
-    appUserId: admin.userId,
-    eventId,
-    organizationId,
+  await updateOrganizationBillingRow(org.organizationId, {
+    checkoutAttemptExpiresAt: new Date(now.getTime() + 60_000),
+    checkoutAttemptId: crypto.randomUUID(),
+  });
+  const event = nativeGrant(org, {
     productId: "sync_solo_monthly",
     store: "APP_STORE",
   });
-  const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  expect(await runRevenueCatWebhookWorkflow(db, event, now)).toEqual({
-    status: "retry",
-    reason: "Native purchase conflicts with an active web checkout",
+  await withMutedConsoleError(async () => {
+    expect(await runRevenueCatWebhookWorkflow(db, event, now)).toEqual({
+      status: "retry",
+      reason: "Native purchase conflicts with an active web checkout",
+    });
   });
-  errorSpy.mockRestore();
-  const [unclaimed] = await db
-    .select({ id: revenuecatWebhookEvents.id })
-    .from(revenuecatWebhookEvents)
-    .where(eq(revenuecatWebhookEvents.eventId, eventId));
-  expect(unclaimed).toBeUndefined();
+  await expectWebhookEventUnclaimed(event.id);
 
-  await db
-    .update(organizationBilling)
-    .set({ checkoutAttemptExpiresAt: new Date(now.getTime() - 1) })
-    .where(eq(organizationBilling.organizationId, organizationId));
+  await updateOrganizationBillingRow(org.organizationId, {
+    checkoutAttemptExpiresAt: new Date(now.getTime() - 1),
+  });
   expect(await runRevenueCatWebhookWorkflow(db, event, now)).toEqual({
     billingStatus: "active",
-    organizationId,
+    organizationId: org.organizationId,
     status: "applied",
   });
 });

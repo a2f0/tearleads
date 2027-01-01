@@ -24,14 +24,38 @@ import { runRevenueCatWebhookWorkflow } from "./revenuecatWebhook";
 const NATIVE_BINDING_CONFLICT_REASON =
   "Native event conflicts with an existing native subscription";
 
-test("native preflight rejects a second subscription on another store", async () => {
+async function seedPlaySubscription(
+  subscriptionId: string,
+  options: { readonly store?: string } = {},
+) {
   const { organizationId, user: admin } = await registerBillingOrg();
-  await applyNativePlayPurchase({
+  const now = Date.now();
+  const initial = await applyNativePlayPurchase({
     appUserId: admin.userId,
+    eventTimestamp: now,
     organizationId,
-    store: "APP_STORE",
-    subscriptionId: "apple_subscription",
+    ...(options.store !== undefined ? { store: options.store } : {}),
+    subscriptionId,
   });
+  return { admin, initial, now, organizationId };
+}
+
+async function expectBillingState(
+  organizationId: string,
+  expected: {
+    readonly providerProductId?: string;
+    readonly providerSubscriptionId?: string;
+    readonly status?: string;
+  },
+): Promise<void> {
+  expect(await readOrganizationBilling(organizationId)).toMatchObject(expected);
+}
+
+test("native preflight rejects a second subscription on another store", async () => {
+  const { admin, organizationId } = await seedPlaySubscription(
+    "apple_subscription",
+    { store: "APP_STORE" },
+  );
 
   expect(
     await runNativePurchaseEligibilityWorkflow(
@@ -55,14 +79,8 @@ test("native preflight rejects a second subscription on another store", async ()
 });
 
 test("a second native purchase cannot replace a live binding", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  const now = Date.now();
-  await applyNativePlayPurchase({
-    appUserId: admin.userId,
-    eventTimestamp: now,
-    organizationId,
-    subscriptionId: "first_subscription",
-  });
+  const { admin, now, organizationId } =
+    await seedPlaySubscription("first_subscription");
   const conflicting = nativePlayEvent({
     appUserId: admin.userId,
     eventTimestamp: now + 1,
@@ -71,7 +89,7 @@ test("a second native purchase cannot replace a live binding", async () => {
     subscriptionId: "second_subscription",
   });
   await expectUnclaimedRetry(conflicting, NATIVE_BINDING_CONFLICT_REASON);
-  expect(await readOrganizationBilling(organizationId)).toMatchObject({
+  await expectBillingState(organizationId, {
     providerProductId: "sync_solo_monthly",
     providerSubscriptionId: "first_subscription",
   });
@@ -80,15 +98,10 @@ test("a second native purchase cannot replace a live binding", async () => {
 test.each(["RENEWAL", "UNCANCELLATION"] as const)(
   "an unrelated %s cannot replace a disabled native binding",
   async (type) => {
-    const { organizationId, user: admin } = await registerBillingOrg();
-    const now = Date.now();
     const retainedSubscriptionId = `disabled_${crypto.randomUUID()}`;
-    await applyNativePlayPurchase({
-      appUserId: admin.userId,
-      eventTimestamp: now,
-      organizationId,
-      subscriptionId: retainedSubscriptionId,
-    });
+    const { admin, now, organizationId } = await seedPlaySubscription(
+      retainedSubscriptionId,
+    );
     await updateOrganizationBillingRow(organizationId, { status: "disabled" });
 
     const conflicting = nativePlayEvent({
@@ -99,7 +112,7 @@ test.each(["RENEWAL", "UNCANCELLATION"] as const)(
       type,
     });
     await expectUnclaimedRetry(conflicting, NATIVE_BINDING_CONFLICT_REASON);
-    expect(await readOrganizationBilling(organizationId)).toMatchObject({
+    await expectBillingState(organizationId, {
       providerSubscriptionId: retainedSubscriptionId,
       status: "disabled",
     });
@@ -109,14 +122,9 @@ test.each(["RENEWAL", "UNCANCELLATION"] as const)(
 test.each(["INITIAL_PURCHASE", "NON_RENEWING_PURCHASE"] as const)(
   "an explicit %s can rebind a disabled native subscription",
   async (type) => {
-    const { organizationId, user: admin } = await registerBillingOrg();
-    const now = Date.now();
-    await applyNativePlayPurchase({
-      appUserId: admin.userId,
-      eventTimestamp: now,
-      organizationId,
-      subscriptionId: `expired_${crypto.randomUUID()}`,
-    });
+    const { admin, now, organizationId } = await seedPlaySubscription(
+      `expired_${crypto.randomUUID()}`,
+    );
     await updateOrganizationBillingRow(organizationId, { status: "disabled" });
 
     const replacementSubscriptionId = `replacement_${crypto.randomUUID()}`;
@@ -128,7 +136,7 @@ test.each(["INITIAL_PURCHASE", "NON_RENEWING_PURCHASE"] as const)(
       subscriptionId: replacementSubscriptionId,
       type,
     });
-    expect(await readOrganizationBilling(organizationId)).toMatchObject({
+    await expectBillingState(organizationId, {
       providerProductId: "sync_team_5_monthly",
       providerSubscriptionId: replacementSubscriptionId,
       status: "active",
@@ -142,15 +150,10 @@ test.each([
 ] as const)(
   "a tokenless %s native purchase cannot erase a live binding",
   async (identity, type) => {
-    const { organizationId, user: admin } = await registerBillingOrg();
-    const now = Date.now();
     const durableSubscriptionId = `durable_${crypto.randomUUID()}`;
-    await applyNativePlayPurchase({
-      appUserId: admin.userId,
-      eventTimestamp: now,
-      organizationId,
-      subscriptionId: durableSubscriptionId,
-    });
+    const { admin, now, organizationId } = await seedPlaySubscription(
+      durableSubscriptionId,
+    );
     const tokenless = nativePlayEvent({
       appUserId: admin.userId,
       eventTimestamp: now + 1,
@@ -166,7 +169,7 @@ test.each([
       tokenless,
       "Native purchase is missing a subscription identifier",
     );
-    expect(await readOrganizationBilling(organizationId)).toMatchObject({
+    await expectBillingState(organizationId, {
       providerProductId: "sync_solo_monthly",
       providerSubscriptionId: durableSubscriptionId,
     });
@@ -174,16 +177,10 @@ test.each([
 );
 
 test("a Play replacement-token renewal follows an accepted product change", async () => {
-  const { organizationId, user: admin } = await registerBillingOrg();
-  const now = Date.now();
   const initialToken = `initial_${crypto.randomUUID()}`;
   const replacementToken = `replacement_${crypto.randomUUID()}`;
-  const initial = await applyNativePlayPurchase({
-    appUserId: admin.userId,
-    eventTimestamp: now,
-    organizationId,
-    subscriptionId: initialToken,
-  });
+  const { admin, initial, now, organizationId } =
+    await seedPlaySubscription(initialToken);
   await expectRevenueCatApplied(
     laterRevenueCatEvent(initial, now + 1, {
       new_product_id: "sync_team_5_monthly",
