@@ -1,23 +1,17 @@
-import { execFileSync } from "node:child_process";
-import {
-  chmod,
-  cp,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  symlink,
-} from "node:fs/promises";
+import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
-  windowsArtifactDigest,
-  windowsReleaseNames,
-} from "../windowsReleaseArtifacts";
-import {
+  copyElectrobunScripts,
+  fixtureGit,
   r2ReleaseAmbientCredentials,
   r2ReleaseCredentialProbe,
   r2ReleaseStorageStub,
+  readLogLines,
+  spawnAndCapture,
+  strippedGitEnv,
+  writeExecutables,
+  writeWindowsReleaseBundle,
 } from "./r2Release.testUtils";
 
 const ghStub = `import { appendFileSync, cpSync, mkdirSync } from "node:fs";
@@ -59,124 +53,71 @@ export async function runWindowsRelease(
     await mkdtemp(join(tmpdir(), "windows-cli-test-")),
   );
   const { PATH: inheritedPath } = process.env;
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")),
-  );
-  const git = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "user.name=Release test",
-        "-c",
-        "user.email=test@example.invalid",
-        ...args,
-      ],
-      { cwd: root, env, encoding: "utf8" },
-    ).trim();
-  async function write(path: string, text: string) {
-    const destination = join(root, path);
-    await mkdir(dirname(destination), { recursive: true });
-    await Bun.write(destination, text);
-    await chmod(destination, 0o755);
-  }
+  const env = strippedGitEnv();
   try {
-    const scripts = join(root, "packages/app-electrobun/scripts");
-    await mkdir(join(scripts, "sentry"), { recursive: true });
-    for (const file of [
+    await copyElectrobunScripts(root, [
       "releaseWindows.ts",
       "publishWindowsRelease.ts",
       "publishDesktopRelease.ts",
       "desktopReleaseStorage.ts",
       "windowsReleaseArtifacts.ts",
       "sentry/sentryReleaseSource.ts",
-    ])
-      await cp(join(import.meta.dirname, "..", file), join(scripts, file));
-    await write(
-      "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts",
-      sentryStub,
-    );
-    await write(
-      "packages/app-electrobun/scripts/sentry/sentryCliUpload.ts",
-      "export const hostedSentryEndpoint = {};\n",
-    );
-    await write(
-      "scripts/release/windowsRelease.sh",
-      await Bun.file(
-        resolve(
-          import.meta.dirname,
-          "../../../../scripts/release/windowsRelease.sh",
-        ),
-      ).text(),
-    );
-    await write(
-      "terraform/scripts/run-downloads-stack.sh",
-      r2ReleaseStorageStub,
-    );
-    await write(
-      "terraform/scripts/common.sh",
-      "load_secrets_env() { export SENTRY_AUTH_TOKEN=fixture-token; }\nvalidate_tf_state_env() { :; }\n",
-    );
-    await write(
-      ".gitignore",
-      "node_modules/\nbin/\nfixture-artifacts/\ncalls.log\npackages/app-electrobun/build/\n",
+    ]);
+    await writeExecutables(
+      root,
+      {
+        "packages/app-electrobun/scripts/uploadDeferredSourceMaps.ts":
+          sentryStub,
+        "packages/app-electrobun/scripts/sentry/sentryCliUpload.ts":
+          "export const hostedSentryEndpoint = {};\n",
+        "scripts/release/windowsRelease.sh": await Bun.file(
+          resolve(
+            import.meta.dirname,
+            "../../../../scripts/release/windowsRelease.sh",
+          ),
+        ).text(),
+        "terraform/scripts/run-downloads-stack.sh": r2ReleaseStorageStub,
+        "terraform/scripts/common.sh":
+          "load_secrets_env() { export SENTRY_AUTH_TOKEN=fixture-token; }\nvalidate_tf_state_env() { :; }\n",
+        ".gitignore":
+          "node_modules/\nbin/\nfixture-artifacts/\ncalls.log\npackages/app-electrobun/build/\n",
+      },
+      false,
     );
     await symlink(
       resolve(import.meta.dirname, "../../node_modules"),
       join(root, "node_modules"),
     );
-    git("init", "-q", "-b", "release/fixture");
-    git("add", ".");
-    git("commit", "-qm", "fixture");
-    const commit = git("rev-parse", "HEAD");
-    await write("bin/gh.ts", ghStub);
-    await write(
-      "bin/gh",
-      '#!/bin/sh\nexec "$WINDOWS_TEST_BUN" "$WINDOWS_TEST_ROOT/bin/gh.ts" "$@"\n',
+    fixtureGit(root, "init", "-q", "-b", "release/fixture");
+    fixtureGit(root, "add", ".");
+    fixtureGit(root, "commit", "-qm", "fixture");
+    const commit = fixtureGit(root, "rev-parse", "HEAD");
+    await writeExecutables(
+      root,
+      {
+        "bin/gh.ts": ghStub,
+        "bin/gh":
+          '#!/bin/sh\nexec "$WINDOWS_TEST_BUN" "$WINDOWS_TEST_ROOT/bin/gh.ts" "$@"\n',
+        "bin/aws": `#!/bin/sh\n${r2ReleaseCredentialProbe}\nprintf "aws %s\\n" "$*" >> "$WINDOWS_TEST_LOG"\n`,
+      },
+      false,
     );
     await symlink(process.execPath, join(root, "bin/bun"));
-    await write(
-      "bin/aws",
-      `#!/bin/sh\n${r2ReleaseCredentialProbe}\nprintf "aws %s\\n" "$*" >> "$WINDOWS_TEST_LOG"\n`,
-    );
-    const names = windowsReleaseNames(tier);
     const artifacts = join(root, "fixture-artifacts");
-    await write(`fixture-artifacts/${names.installer}`, "installer");
-    await write(`fixture-artifacts/${names.archive}`, "archive");
-    await write(
-      `fixture-artifacts/${names.update}`,
-      JSON.stringify({
-        channel: names.channel,
-        platform: "win",
-        arch: "x64",
-        identifier: "com.tearleads.app",
-      }),
-    );
-    const sha256 = Object.fromEntries(
-      await Promise.all(
-        [names.installer, names.archive, names.update].map(async (name) => [
-          name,
-          await windowsArtifactDigest(join(artifacts, name)),
-        ]),
-      ),
-    );
-    await write(
-      "fixture-artifacts/release.json",
-      JSON.stringify({
-        commit,
-        tier: failure === "wrong-tier" ? "foreign" : tier,
-        target: "win-x64",
-        sha256,
-      }),
-    );
+    const names = await writeWindowsReleaseBundle({
+      dir: artifacts,
+      tier,
+      commit,
+      manifestTier: failure === "wrong-tier" ? "foreign" : tier,
+    });
     if (failure === "corrupt-artifact")
-      await write(`fixture-artifacts/${names.installer}`, "tampered");
+      await Bun.write(join(artifacts, names.installer), "tampered");
     const log = join(root, "calls.log");
-    const child = Bun.spawn(
+    const {
+      exitCode: code,
+      stdout,
+      stderr,
+    } = await spawnAndCapture(
       [
         "bash",
         join(root, "scripts/release/windowsRelease.sh"),
@@ -196,21 +137,12 @@ export async function runWindowsRelease(
           WINDOWS_TEST_FAILURE: failure,
           WINDOWS_TEST_BUN: process.execPath,
         },
-        stdout: "pipe",
-        stderr: "pipe",
       },
     );
-    const [code, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
     return {
       code,
       output: stdout + stderr,
-      calls: (await Bun.file(log).exists())
-        ? (await Bun.file(log).text()).trim().split("\n")
-        : [],
+      calls: await readLogLines(log),
     };
   } finally {
     await rm(root, { recursive: true, force: true });

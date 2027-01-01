@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { bunLaunchVariables, runMacosRelease } from "./releaseMacos.testUtils";
+import {
+  assertNoInheritedBunLaunchVariables,
+  expectManifestMismatchRejected,
+} from "./r2Release.testUtils";
+import { runMacosRelease } from "./releaseMacos.testUtils";
 
 for (const [tier, channel, bucket, api] of [
   [
@@ -76,30 +77,10 @@ for (const tier of ["staging", "production"]) {
 }
 
 test("no release step or Bun process inherits Bun launch variables", async () => {
-  const directory = mkdtempSync(join(tmpdir(), "macos-release-launch-"));
-  try {
-    const mark = join(directory, "preloaded");
-    const preload = join(directory, "preload.ts");
-    writeFileSync(
-      preload,
-      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(mark)}, "");\n`,
-    );
-    const result = await runMacosRelease(["upload", "staging"], "", {
-      ...Object.fromEntries(
-        bunLaunchVariables.map((name) => [name, "hostile"]),
-      ),
-      BUN_OPTIONS: `--preload=${preload}`,
-      BUN_INSPECT_PRELOAD: preload,
-    });
-    expect(
-      result.calls.filter((call) => call.startsWith("bun-launch")),
-    ).toEqual([]);
-    expect(existsSync(mark)).toBe(false);
-    expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.stdout).toContain("Download:");
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+  await assertNoInheritedBunLaunchVariables(
+    "macos-release-launch-",
+    (ambient) => runMacosRelease(["upload", "staging"], "", ambient),
+  );
 });
 
 test("a dirty checkout refuses the release before secrets or any Bun process, whatever GIT_DIR says", async () => {
@@ -117,9 +98,7 @@ for (const field of ["platform", "arch", "channel"]) {
       ["upload", "production"],
       `manifest-${field}`,
     );
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr).toContain("Update manifest does not match");
-    expect(result.calls.some((call) => call.startsWith("upload"))).toBe(false);
+    expectManifestMismatchRejected(result);
     expect(result.published).toEqual(result.previous);
   });
 }

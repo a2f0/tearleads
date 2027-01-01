@@ -5,9 +5,8 @@ import { join } from "node:path";
 import {
   assertWindowsRun,
   verifyWindowsDownload,
-  windowsArtifactDigest,
-  windowsReleaseNames,
 } from "../windowsReleaseArtifacts";
+import { writeWindowsReleaseBundle } from "./r2Release.testUtils";
 
 const commit = "a".repeat(40);
 const run = {
@@ -30,29 +29,8 @@ test("publication requires the successful manual workflow at the local commit", 
 for (const tier of ["staging", "production"]) {
   test(`${tier} downloads validate tier, commit, platform, and every payload digest`, async () => {
     const dir = await mkdtemp(join(tmpdir(), "windows-release-test-"));
-    const names = windowsReleaseNames(tier);
     try {
-      await Bun.write(join(dir, names.installer), "installer");
-      await Bun.write(join(dir, names.archive), "archive");
-      await Bun.write(
-        join(dir, names.update),
-        JSON.stringify({
-          channel: names.channel,
-          platform: "win",
-          arch: "x64",
-          identifier: "com.tearleads.app",
-        }),
-      );
-      const sha256 = Object.fromEntries(
-        await Promise.all(
-          [names.installer, names.archive, names.update].map(async (name) => [
-            name,
-            await windowsArtifactDigest(join(dir, name)),
-          ]),
-        ),
-      );
-      const manifest = { tier, commit, target: "win-x64", sha256 };
-      await Bun.write(join(dir, "release.json"), JSON.stringify(manifest));
+      const names = await writeWindowsReleaseBundle({ dir, tier, commit });
       expect(await verifyWindowsDownload(dir, tier, commit)).toEqual(names);
       await expect(
         verifyWindowsDownload(dir, tier, "b".repeat(40)),

@@ -1,12 +1,14 @@
 import { expect, test } from "bun:test";
-import { chmod, cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  windowsArtifactDigest,
-  windowsReleaseNames,
-} from "../windowsReleaseArtifacts";
-import { r2ReleaseStorageStub } from "./r2Release.testUtils";
+  copyElectrobunScripts,
+  createExecutableWriter,
+  r2ReleaseStorageStub,
+  spawnAndCapture,
+  writeWindowsReleaseBundle,
+} from "./r2Release.testUtils";
 
 for (const [tier, failure] of [
   ["staging", ""],
@@ -17,7 +19,6 @@ for (const [tier, failure] of [
 ]) {
   test(`${tier} Windows publication gate: ${failure || "success"}`, async () => {
     if (!tier) throw new Error("Missing test tier");
-    const names = windowsReleaseNames(tier);
     const commit = "a".repeat(40);
     const { PATH: inheritedPath } = process.env;
     const root = await mkdtemp(join(tmpdir(), "publish-windows-"));
@@ -25,54 +26,29 @@ for (const [tier, failure] of [
     const published = join(root, "published");
     const channel = tier === "staging" ? "canary" : "stable";
     const appName = tier === "staging" ? "Tearleads-canary" : "Tearleads";
+    const write = createExecutableWriter(root, false);
     try {
-      await mkdir(bin);
       await mkdir(published);
-      await Bun.write(
-        join(bin, "aws"),
+      await write(
+        "bin/aws",
         '#!/bin/sh\n[ -f "$PUBLISH_TEST_MAPS" ] || exit 9\nkey="$(basename "$4")"\nprintf "%s\\n" "$key" >> "$PUBLISH_TEST_LOG"\ncp "$3" "$PUBLISH_TEST_OUTPUT/$key"\n',
       );
-      await chmod(join(bin, "aws"), 0o755);
-      await Bun.write(join(root, names.installer), "windows installer");
-      await Bun.write(join(root, names.archive), "windows update");
-      await Bun.write(
-        join(root, names.update),
-        JSON.stringify({
-          channel,
-          platform: "win",
-          arch: "x64",
-          identifier: "com.tearleads.app",
-        }),
-      );
-      const sha256 = Object.fromEntries(
-        await Promise.all(
-          [names.installer, names.archive, names.update].map(async (name) => [
-            name,
-            await windowsArtifactDigest(join(root, name)),
-          ]),
-        ),
-      );
-      await Bun.write(
-        join(root, "release.json"),
-        JSON.stringify({
-          tier,
-          commit: failure === "commit" ? "b".repeat(40) : commit,
-          target: "win-x64",
-          sha256,
-        }),
-      );
+      const names = await writeWindowsReleaseBundle({
+        dir: root,
+        tier,
+        commit,
+        installerContent: "windows installer",
+        archiveContent: "windows update",
+        manifestCommit: failure === "commit" ? "b".repeat(40) : commit,
+      });
       if (failure === "checksum")
         await Bun.write(join(root, names.archive), "tampered");
-      const scripts = join(root, "packages/app-electrobun/scripts");
-      await mkdir(scripts, { recursive: true });
-      for (const name of [
+      const scripts = await copyElectrobunScripts(root, [
         "publishWindowsRelease.ts",
         "publishDesktopRelease.ts",
         "desktopReleaseStorage.ts",
         "windowsReleaseArtifacts.ts",
-      ]) {
-        await cp(join(import.meta.dirname, "..", name), join(scripts, name));
-      }
+      ]);
       await Bun.write(
         join(root, "terraform/scripts/run-downloads-stack.sh"),
         r2ReleaseStorageStub,
@@ -86,22 +62,19 @@ await publishWindowsRelease({ artifacts: ${JSON.stringify(root)}, tier: ${JSON.s
   await Bun.write("sentry-complete", "uploaded");
 } });`,
       );
-      const child = Bun.spawn([process.execPath, join(root, "publish.ts")], {
-        cwd: root,
-        env: {
-          ...process.env,
-          PATH: `${bin}:${inheritedPath}`,
-          PUBLISH_TEST_MAPS: join(root, "sentry-complete"),
-          PUBLISH_TEST_LOG: join(root, "uploads.log"),
-          PUBLISH_TEST_OUTPUT: published,
+      const { exitCode: code, stderr: output } = await spawnAndCapture(
+        [process.execPath, join(root, "publish.ts")],
+        {
+          cwd: root,
+          env: {
+            ...process.env,
+            PATH: `${bin}:${inheritedPath}`,
+            PUBLISH_TEST_MAPS: join(root, "sentry-complete"),
+            PUBLISH_TEST_LOG: join(root, "uploads.log"),
+            PUBLISH_TEST_OUTPUT: published,
+          },
         },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [code, output] = await Promise.all([
-        child.exited,
-        new Response(child.stderr).text(),
-      ]);
+      );
       if (failure) {
         expect(code, output).not.toBe(0);
         expect(await readdir(published)).toEqual([]);
