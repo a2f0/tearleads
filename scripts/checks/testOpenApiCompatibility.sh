@@ -88,7 +88,7 @@ expect_openapi_passes() {
   shift 3
 
   LAST_CHECK_OUTPUT=$(run_openapi_check "$base_ref" "$@" 2>&1) ||
-    fail "$fail_message"
+    fail "$fail_message: $LAST_CHECK_OUTPUT"
   if [ -n "$expected_substring" ]; then
     assert_contains "$LAST_CHECK_OUTPUT" "$expected_substring"
   fi
