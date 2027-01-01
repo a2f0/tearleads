@@ -1,5 +1,12 @@
 import { db } from "@tearleads/api-shared/postgres";
-import { blobAuditObjects, blobs, users } from "@tearleads/api-shared/schema";
+import {
+  blobAuditObjects,
+  blobs,
+  containers,
+  organizationBilling,
+  organizations,
+  users,
+} from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
@@ -17,19 +24,83 @@ export async function registerOrganization(): Promise<string> {
   return row.organizationId;
 }
 
-export async function insertDereferencedBlob(
+export async function loadOrganizationGroupIds(organizationId: string) {
+  const [organization] = await db
+    .select({
+      adminGroupId: organizations.adminGroupId,
+      memberGroupId: organizations.memberGroupId,
+    })
+    .from(organizations)
+    .where(eq(organizations.id, organizationId));
+  invariant(organization, "expected organization groups");
+  return organization;
+}
+
+export async function markOrganizationDueForPurge(
   organizationId: string,
-  dereferencedAt: Date,
-): Promise<string> {
+  now: Date,
+  options?: {
+    readonly disabledAtOffsetMs?: number;
+    readonly purgeAfterOffsetMs?: number;
+  },
+): Promise<void> {
+  const purgeAfter = new Date(
+    now.getTime() - (options?.purgeAfterOffsetMs ?? 1),
+  );
+  await db
+    .update(organizationBilling)
+    .set({
+      ...(options?.disabledAtOffsetMs !== undefined
+        ? { disabledAt: new Date(now.getTime() - options.disabledAtOffsetMs) }
+        : {}),
+      purgeAfter,
+      status: "disabled",
+    })
+    .where(eq(organizationBilling.organizationId, organizationId));
+}
+
+export async function listOrganizationContainerIds(
+  organizationId: string,
+): Promise<string[]> {
+  return (
+    await db
+      .select({ id: containers.id })
+      .from(containers)
+      .where(eq(containers.organizationId, organizationId))
+  ).map((row) => row.id);
+}
+
+export async function readOrganizationBillingStatus(organizationId: string) {
+  const [billing] = await db
+    .select({ status: organizationBilling.status })
+    .from(organizationBilling)
+    .where(eq(organizationBilling.organizationId, organizationId));
+  return billing?.status;
+}
+
+export async function insertStagedOrganizationBlob(
+  organizationId: string,
+  options?: {
+    readonly bytes?: string;
+    readonly dereferencedAt?: Date;
+  },
+): Promise<{
+  readonly blobId: string;
+  readonly bytes: string;
+  readonly storageKey: string;
+}> {
   const blobId = crypto.randomUUID();
   const storageKey = `organizations/${organizationId}/blob-stages/${blobId}`;
-  const bytes = `blob:${blobId}`;
+  const bytes = options?.bytes ?? `blob:${blobId}`;
+  const sha256 = await sha256Hex(bytes);
   await db.insert(blobs).values({
     id: blobId,
     storageKey,
-    sha256: await sha256Hex(bytes),
+    sha256,
     byteLength: bytes.length,
-    dereferencedAt,
+    ...(options?.dereferencedAt
+      ? { dereferencedAt: options.dereferencedAt }
+      : {}),
   });
   await db.insert(blobAuditObjects).values({
     blobId,
@@ -38,7 +109,17 @@ export async function insertDereferencedBlob(
     liveStorageKey: storageKey,
     organizationId,
     retentionMode: "live_only",
-    sha256: await sha256Hex(bytes),
+    sha256,
+  });
+  return { blobId, bytes, storageKey };
+}
+
+export async function insertDereferencedBlob(
+  organizationId: string,
+  dereferencedAt: Date,
+): Promise<string> {
+  const { blobId } = await insertStagedOrganizationBlob(organizationId, {
+    dereferencedAt,
   });
   return blobId;
 }

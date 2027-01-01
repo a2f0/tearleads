@@ -105,30 +105,44 @@ test("a new subscription promotes its card email to the Customer", async () => {
   ]);
 });
 
+function processRecoveryEmailWebhook(
+  delivery: ReturnType<typeof paidInvoiceEvent>,
+  stripeResponses: ReadonlyArray<{
+    readonly body: unknown;
+    readonly status?: number;
+  }>,
+) {
+  return processAuthenticatedStripeWebhook(
+    getDefaultApiServiceRuntime(),
+    delivery,
+    {
+      stripe: {
+        env: STRIPE_ENV,
+        fetchImpl: respondingFetch([...stripeResponses], []),
+      },
+      revenueCat: {
+        env: REVENUECAT_ENV,
+        fetchImpl: respondingFetch(
+          [{ body: {} }, { body: {} }, { body: {} }],
+          [],
+        ),
+      },
+    },
+  );
+}
+
 test("a new subscription without a recovery email is fulfilled and alerted", async () => {
   await createWebhookBillingOrganization();
+
   const subscription = {
     ...stripeSubscriptionBody(),
     customer: { id: "cus_1", email: "" },
   };
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    const outcome = await processAuthenticatedStripeWebhook(
-      getDefaultApiServiceRuntime(),
+    const outcome = await processRecoveryEmailWebhook(
       paidInvoiceEvent({ invoiceId: "in_no_email", subscription }),
-      {
-        stripe: {
-          env: STRIPE_ENV,
-          fetchImpl: respondingFetch([{ body: subscription }], []),
-        },
-        revenueCat: {
-          env: REVENUECAT_ENV,
-          fetchImpl: respondingFetch(
-            [{ body: {} }, { body: {} }, { body: {} }],
-            [],
-          ),
-        },
-      },
+      [{ body: subscription }],
     );
 
     expect(outcome.status).toBe("associated");
@@ -152,25 +166,9 @@ test("a permanent recovery email rejection cannot block entitlement", async () =
   };
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    const outcome = await processAuthenticatedStripeWebhook(
-      getDefaultApiServiceRuntime(),
+    const outcome = await processRecoveryEmailWebhook(
       paidInvoiceEvent({ invoiceId: "in_rejected_email", subscription }),
-      {
-        stripe: {
-          env: STRIPE_ENV,
-          fetchImpl: respondingFetch(
-            [{ body: subscription }, { status: 400, body: {} }],
-            [],
-          ),
-        },
-        revenueCat: {
-          env: REVENUECAT_ENV,
-          fetchImpl: respondingFetch(
-            [{ body: {} }, { body: {} }, { body: {} }],
-            [],
-          ),
-        },
-      },
+      [{ body: subscription }, { status: 400, body: {} }],
     );
 
     expect(outcome.status).toBe("associated");
@@ -202,22 +200,10 @@ test("a retryable email failure succeeds on webhook redelivery", async () => {
     subscription,
   });
   await expect(
-    processAuthenticatedStripeWebhook(getDefaultApiServiceRuntime(), delivery, {
-      stripe: {
-        env: STRIPE_ENV,
-        fetchImpl: respondingFetch(
-          [{ body: subscription }, { status: 429, body: {} }],
-          [],
-        ),
-      },
-      revenueCat: {
-        env: REVENUECAT_ENV,
-        fetchImpl: respondingFetch(
-          [{ body: {} }, { body: {} }, { body: {} }],
-          [],
-        ),
-      },
-    }),
+    processRecoveryEmailWebhook(delivery, [
+      { body: subscription },
+      { status: 429, body: {} },
+    ]),
   ).rejects.toMatchObject({ status: 429 });
 
   const [stripeSeats] = await db

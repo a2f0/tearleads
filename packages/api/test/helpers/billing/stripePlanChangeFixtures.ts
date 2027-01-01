@@ -4,9 +4,14 @@ import {
   organizationBillingStripeSeats,
 } from "@tearleads/api-shared/schema";
 import { createTestUser } from "@tearleads/test-utils";
+import { getSyncBillingTier } from "@tearleads/validators/billing";
 import { eq } from "drizzle-orm";
 import { changeStripePlan } from "../../../src/services/billing/stripePlanChange";
+import { runStripeSeatSynchronization } from "../../../src/services/billing/stripeSeatSync";
 import { getDefaultApiServiceRuntime } from "../../../src/services/runtime";
+import { runBeginStripePlanChangeWorkflow } from "../../../src/workflows/billing/stripe/stripePlanChange";
+import { runFinishStripePlanUpgradeWorkflow } from "../../../src/workflows/billing/stripe/stripePlanUpgradeSettlement";
+import { runBindOrganizationStripeSeatsWorkflow } from "../../../src/workflows/billing/stripe/stripeSeatState";
 import { registerAndAuthenticateWithOrganization } from "../registerUser";
 import { activeStripePrice } from "./stripeCatalog";
 import {
@@ -200,4 +205,118 @@ export async function readPlanState(organizationId: string) {
     .from(organizationBillingStripeSeats)
     .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
   return { billing, seats };
+}
+
+const TEAM_10_TIER = getSyncBillingTier("team_10");
+
+export function updateStripeSeatsRow(
+  organizationId: string,
+  values: Partial<typeof organizationBillingStripeSeats.$inferInsert>,
+) {
+  return db
+    .update(organizationBillingStripeSeats)
+    .set(values)
+    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
+}
+
+export interface Team10UpgradeLease {
+  readonly kind: "upgrade";
+  readonly leaseId: string;
+  readonly paidPeriodEndsAt: Date | null;
+  readonly paidPeriodStartsAt: Date | null;
+  readonly subscriptionId: string;
+  readonly subscriptionItemId: string;
+}
+
+export function syncOneStripeSeat(
+  fetchImpl: typeof fetch,
+  now?: Date,
+): Promise<{
+  readonly attempted: number;
+  readonly failed: number;
+  readonly synced: number;
+}> {
+  return runStripeSeatSynchronization(
+    getDefaultApiServiceRuntime(),
+    { limit: 1, ...(now ? { now } : {}) },
+    { stripe: { env: STRIPE_ENV, fetchImpl } },
+  );
+}
+
+export async function beginTeam10Upgrade(
+  organizationId: string,
+  userId: string,
+  now = new Date(),
+): Promise<Team10UpgradeLease> {
+  const upgrade = await runBeginStripePlanChangeWorkflow(
+    db,
+    organizationId,
+    userId,
+    {
+      currentSeatCount: 5,
+      now,
+      observed: {
+        billingPeriodStartsAt: PERIOD_START,
+        cancelAtPeriodEnd: false,
+        organizationId,
+        seatCount: 5,
+        status: "active",
+        subscriptionId: `sub_${organizationId}`,
+        subscriptionItemId: `si_${organizationId}`,
+      },
+      plan: TEAM_10_TIER,
+    },
+  );
+  if (upgrade.kind !== "upgrade") throw new Error("expected an upgrade");
+  return upgrade;
+}
+
+export function finishTeam10Upgrade(
+  organizationId: string,
+  upgrade: Team10UpgradeLease,
+  now?: Date,
+) {
+  return runFinishStripePlanUpgradeWorkflow(db, {
+    leaseId: upgrade.leaseId,
+    ...(now ? { now } : {}),
+    organizationId,
+    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
+    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
+    plan: TEAM_10_TIER,
+    priceId: "price_team_10",
+    subscriptionId: upgrade.subscriptionId,
+  });
+}
+
+export function bindExtendedPeriod(
+  organizationId: string,
+  priceId: string,
+  seatQuantity: number,
+  extensionDays = 7,
+) {
+  return runBindOrganizationStripeSeatsWorkflow(db, {
+    billingPeriodEndsAt: new Date(
+      PERIOD_END.getTime() + extensionDays * 86_400_000,
+    ),
+    billingPeriodStartsAt: PERIOD_START,
+    customerId: "cus_plan",
+    organizationId,
+    priceId,
+    seatQuantity,
+    subscriptionId: `sub_${organizationId}`,
+    subscriptionItemId: `si_${organizationId}`,
+  });
+}
+
+export function recordedStripeWrites(fake: {
+  readonly writes: ReadonlyArray<{
+    readonly form: URLSearchParams;
+    readonly path: string;
+  }>;
+}) {
+  return fake.writes.map(({ form, path }) => [
+    path,
+    form.get("price") ?? form.get("items[0][price]"),
+    form.get("proration_behavior"),
+  ]);
 }

@@ -1,116 +1,31 @@
 import { expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
-import { organizationBillingStripeSeats } from "@tearleads/api-shared/schema";
 import { getSyncBillingTier } from "@tearleads/validators/billing";
-import { eq } from "drizzle-orm";
 import { updateOrganizationBillingRow } from "../../../test/helpers/billing/billingRouteFixtures";
 import {
+  beginTeam10Upgrade,
+  bindExtendedPeriod,
+  finishTeam10Upgrade,
   PERIOD_END,
   PERIOD_START,
   readPlanState as readState,
   subscribedOrganization,
+  syncOneStripeSeat,
+  updateStripeSeatsRow,
 } from "../../../test/helpers/billing/stripePlanChangeFixtures";
-import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/billing/stripeWebhook";
 import { runBeginStripePlanChangeWorkflow } from "../../workflows/billing/stripe/stripePlanChange";
-import { runFinishStripePlanUpgradeWorkflow } from "../../workflows/billing/stripe/stripePlanUpgradeSettlement";
-import {
-  requestOrganizationStripeSeatSync,
-  runBindOrganizationStripeSeatsWorkflow,
-} from "../../workflows/billing/stripe/stripeSeatState";
+import { requestOrganizationStripeSeatSync } from "../../workflows/billing/stripe/stripeSeatState";
 import {
   claimOrganizationStripeSeatSync,
   runCompleteOrganizationStripeSeatSyncWorkflow,
 } from "../../workflows/billing/stripe/stripeSeatSyncClaim";
-import { getDefaultApiServiceRuntime } from "../runtime";
-import { runStripeSeatSynchronization } from "./stripeSeatSync";
 
 /**
  * Plan upgrades that meet a renewal, a lapsed lease, or a lost response:
  * capacity follows only what Stripe was paid for in the period it covers.
  */
 
-const TEAM_10 = getSyncBillingTier("team_10");
 const LAPSED_AT = new Date("2020-01-01T00:00:00.000Z");
-
-function updateStripeSeatsRow(
-  organizationId: string,
-  values: Partial<typeof organizationBillingStripeSeats.$inferInsert>,
-) {
-  return db
-    .update(organizationBillingStripeSeats)
-    .set(values)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-}
-
-function syncOneStripeSeat(fetchImpl: typeof fetch) {
-  return runStripeSeatSynchronization(
-    getDefaultApiServiceRuntime(),
-    { limit: 1 },
-    { stripe: { env: STRIPE_ENV, fetchImpl } },
-  );
-}
-
-async function beginTeam10Upgrade(
-  organizationId: string,
-  userId: string,
-  now = new Date(),
-) {
-  const upgrade = await runBeginStripePlanChangeWorkflow(
-    db,
-    organizationId,
-    userId,
-    {
-      currentSeatCount: 5,
-      now,
-      observed: {
-        billingPeriodStartsAt: PERIOD_START,
-        cancelAtPeriodEnd: false,
-        organizationId,
-        seatCount: 5,
-        status: "active",
-        subscriptionId: `sub_${organizationId}`,
-        subscriptionItemId: `si_${organizationId}`,
-      },
-      plan: TEAM_10,
-    },
-  );
-  if (upgrade.kind !== "upgrade") throw new Error("expected an upgrade");
-  return upgrade;
-}
-
-function finishTeam10Upgrade(
-  organizationId: string,
-  upgrade: Awaited<ReturnType<typeof beginTeam10Upgrade>>,
-  now?: Date,
-) {
-  return runFinishStripePlanUpgradeWorkflow(db, {
-    leaseId: upgrade.leaseId,
-    ...(now ? { now } : {}),
-    organizationId,
-    paidPeriodEndsAt: upgrade.paidPeriodEndsAt,
-    paidPeriodStartsAt: upgrade.paidPeriodStartsAt,
-    plan: TEAM_10,
-    priceId: "price_team_10",
-    subscriptionId: upgrade.subscriptionId,
-  });
-}
-
-function bindExtendedPeriod(
-  organizationId: string,
-  priceId: string,
-  seatQuantity: number,
-) {
-  return runBindOrganizationStripeSeatsWorkflow(db, {
-    billingPeriodEndsAt: new Date(PERIOD_END.getTime() + 7 * 86_400_000),
-    billingPeriodStartsAt: PERIOD_START,
-    customerId: "cus_plan",
-    organizationId,
-    priceId,
-    seatQuantity,
-    subscriptionId: `sub_${organizationId}`,
-    subscriptionItemId: `si_${organizationId}`,
-  });
-}
 
 test("every plan change waits while Stripe has renewed into a period not yet bound", async () => {
   const { change, organizationId, stripe } = await subscribedOrganization({

@@ -4,9 +4,15 @@ import {
   organizationBilling,
   organizationBillingStripeSeats,
 } from "@tearleads/api-shared/schema";
-import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
-import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
+import {
+  createStripeSeatSyncFetch,
+  SEAT_SYNC_NOW as NOW,
+  readStripeSeatSyncRow,
+  registerTrialOrganization,
+  seedRegisteredStripeSeatOrg,
+} from "../../../test/helpers/billing/stripeSeatSyncFixtures";
+import { STRIPE_WEBHOOK_ENV as STRIPE_ENV } from "../../../test/helpers/billing/stripeWebhook";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
 import { runExpireOrganizationTrialsWorkflow } from "../../workflows/billing/organizationTrialLifecycle";
 import {
@@ -16,16 +22,6 @@ import {
 import { loadRootOpsHealthReport } from "../../workflows/root/opsHealth";
 import { loadRootOrganizationDetail } from "../../workflows/root/organizationDetail";
 import { runStripeSeatSynchronization } from "./stripeSeatSync";
-
-const NOW = new Date("2026-07-15T00:00:00.000Z");
-const PERIOD_START = new Date(1_783_036_800 * 1000);
-const PERIOD_END = new Date(1_785_715_200 * 1000);
-const STRIPE_ENV = {
-  STRIPE_SECRET_KEY: "sk_test_123",
-  STRIPE_SYNC_SOLO_PRICE_ID: "price_sync",
-  STRIPE_SYNC_TEAM_5_PRICE_ID: "price_team_5",
-  STRIPE_SYNC_TEAM_10_PRICE_ID: "price_team_10",
-};
 
 async function cleanupBillingRows(organizationId: string): Promise<void> {
   await db
@@ -64,88 +60,47 @@ function proxyDbFailingTransaction(
   });
 }
 
-async function seedActiveSeatOrg(input: {
-  readonly appliedPaidCapacity: number;
-  readonly desiredPaidCapacity: number;
-  readonly desiredRenewalQuantity: number;
-  readonly now: Date;
-}) {
-  const organizationId = await registerAndAuthenticateWithOrganization(
-    createTestUser(),
-  );
-  const subscriptionId = `sub_${organizationId}`;
-  const subscriptionItemId = `si_${organizationId}`;
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: PERIOD_END,
-      currentPeriodStartsAt: PERIOD_START,
-      seatCount: input.desiredPaidCapacity,
-      seatPeriodKey: "period-1",
-      status: "active",
-      trialEndsAt: null,
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
-    appliedPaidCapacity: input.appliedPaidCapacity,
-    appliedSeatPeriodKey: "period-1",
-    billingPeriodEndsAt: PERIOD_END,
-    billingPeriodStartsAt: PERIOD_START,
-    desiredPaidCapacity: input.desiredPaidCapacity,
-    desiredRenewalQuantity: input.desiredRenewalQuantity,
+function seedActiveSeatOrg(capacity: number) {
+  return seedRegisteredStripeSeatOrg({
+    appliedPaidCapacity: 1,
+    desiredPaidCapacity: capacity,
+    desiredRenewalQuantity: capacity,
     desiredRevision: 1,
-    desiredSeatPeriodKey: "period-1",
-    nextAttemptAt: input.now,
-    organizationId,
-    priceId: "price_sync",
-    subscriptionId,
-    subscriptionItemId,
+    nextAttemptAt: NOW,
+    periodKey: "period-1",
+    trialEndsAt: null,
   });
-  return { organizationId, subscriptionId, subscriptionItemId };
 }
 
-function stripeStatusFetch(input: {
-  readonly organizationId: string;
-  readonly status: string;
-  readonly subscriptionItemId: string;
-}): typeof fetch {
-  return (async (_request: RequestInfo | URL, init?: RequestInit) => {
-    if ((init?.method ?? "GET") === "GET") {
-      return new Response(
-        JSON.stringify({
-          id: "sub_test",
-          status: input.status,
-          current_period_start: 1_783_036_800,
-          current_period_end: 1_785_715_200,
-          metadata: { orgId: input.organizationId, userId: "user-1" },
-          items: {
-            data: [
-              {
-                id: input.subscriptionItemId,
-                quantity: 1,
-                price: { id: "price_sync" },
-              },
-            ],
-          },
+function runPrivacySeatSync(
+  state: {
+    readonly organizationId: string;
+    readonly subscriptionItemId: string;
+  },
+  status: string,
+  runtime = createServiceTestRuntime(),
+) {
+  return runStripeSeatSynchronization(
+    runtime,
+    { limit: 1, now: NOW },
+    {
+      stripe: {
+        env: STRIPE_ENV,
+        fetchImpl: createStripeSeatSyncFetch({
+          organizationId: state.organizationId,
+          priceId: "price_sync",
+          status,
+          subscriptionItemId: state.subscriptionItemId,
         }),
-      );
-    }
-    return new Response("{}", { status: 200 });
-  }) as typeof fetch;
+      },
+    },
+  );
 }
 
 test("stripe seat sync classifies unexpected failures without storing secrets in DB or root views", async () => {
   const dbSecret = "postgres://app:seat-sync-db-secret@db.internal:5432/prod";
   const stripeSecret = "sk_live_seeded_seat_sync_key";
-  const state = await seedActiveSeatOrg({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 1,
-    desiredRenewalQuantity: 1,
-    now: NOW,
-  });
+  const state = await seedActiveSeatOrg(1);
   try {
     const failingDb = proxyDbFailingTransaction(
       2,
@@ -156,30 +111,15 @@ test("stripe seat sync classifies unexpected failures without storing secrets in
     );
     const runtime = { ...createServiceTestRuntime(), db: failingDb };
 
-    const summary = await runStripeSeatSynchronization(
-      runtime,
-      { limit: 1, now: NOW },
-      {
-        stripe: {
-          env: STRIPE_ENV,
-          fetchImpl: stripeStatusFetch({
-            organizationId: state.organizationId,
-            status: "active",
-            subscriptionItemId: state.subscriptionItemId,
-          }),
-        },
-      },
-    );
-    expect(summary).toEqual({ attempted: 1, failed: 1, synced: 0 });
+    expect(await runPrivacySeatSync(state, "active", runtime)).toEqual({
+      attempted: 1,
+      failed: 1,
+      synced: 0,
+    });
 
     const expectedError =
       "API Stripe seat synchronization failed: database deadlock (40P01)";
-    const [saved] = await db
-      .select({ lastError: organizationBillingStripeSeats.lastError })
-      .from(organizationBillingStripeSeats)
-      .where(
-        eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-      );
+    const saved = await readStripeSeatSyncRow(state.organizationId);
     expect(saved?.lastError).toBe(expectedError);
     expect(saved?.lastError).not.toContain(dbSecret);
     expect(saved?.lastError).not.toContain(stripeSecret);
@@ -203,35 +143,13 @@ test("stripe seat sync classifies unexpected failures without storing secrets in
 
 test("stripe seat sync allowlists subscription statuses before persisting lastError", async () => {
   const statusSecret = "sk_live_seeded_status_secret";
-  const state = await seedActiveSeatOrg({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 5,
-    desiredRenewalQuantity: 5,
-    now: NOW,
-  });
+  const state = await seedActiveSeatOrg(5);
   try {
-    const summary = await runStripeSeatSynchronization(
-      createServiceTestRuntime(),
-      { limit: 1, now: NOW },
-      {
-        stripe: {
-          env: STRIPE_ENV,
-          fetchImpl: stripeStatusFetch({
-            organizationId: state.organizationId,
-            status: `unexpected_${statusSecret}`,
-            subscriptionItemId: state.subscriptionItemId,
-          }),
-        },
-      },
-    );
-    expect(summary).toEqual({ attempted: 1, failed: 1, synced: 0 });
+    expect(
+      await runPrivacySeatSync(state, `unexpected_${statusSecret}`),
+    ).toEqual({ attempted: 1, failed: 1, synced: 0 });
 
-    const [saved] = await db
-      .select({ lastError: organizationBillingStripeSeats.lastError })
-      .from(organizationBillingStripeSeats)
-      .where(
-        eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-      );
+    const saved = await readStripeSeatSyncRow(state.organizationId);
     expect(saved?.lastError).toBe(
       "Stripe subscription status unknown cannot accept seat prorations",
     );
@@ -245,12 +163,7 @@ test("failOrganizationStripeSeatSync redacts configured Worker secrets as defens
   const secretKeyEnv = "STRIPE_SECRET_KEY";
   const secret = "sk_live_direct_fail_defense_secret";
   const previous = process.env[secretKeyEnv];
-  const state = await seedActiveSeatOrg({
-    appliedPaidCapacity: 1,
-    desiredPaidCapacity: 1,
-    desiredRenewalQuantity: 1,
-    now: NOW,
-  });
+  const state = await seedActiveSeatOrg(1);
   process.env[secretKeyEnv] = secret;
   try {
     const claim = await claimOrganizationStripeSeatSync(db, NOW);
@@ -264,12 +177,7 @@ test("failOrganizationStripeSeatSync redacts configured Worker secrets as defens
       now: NOW,
     });
 
-    const [saved] = await db
-      .select({ lastError: organizationBillingStripeSeats.lastError })
-      .from(organizationBillingStripeSeats)
-      .where(
-        eq(organizationBillingStripeSeats.organizationId, state.organizationId),
-      );
+    const saved = await readStripeSeatSyncRow(state.organizationId);
     expect(saved?.lastError).toBe("provider rejected key [redacted]");
     expect(saved?.lastError).not.toContain(secret);
   } finally {
@@ -283,17 +191,13 @@ test("failOrganizationStripeSeatSync redacts configured Worker secrets as defens
 });
 
 test("trial expiry classifies unexpected failures without storing secrets in DB or root ops health", async () => {
-  const organizationId = await registerAndAuthenticateWithOrganization(
-    createTestUser(),
-  );
+  const {
+    expiredAt: now,
+    organizationId,
+    trialEndsAt,
+  } = await registerTrialOrganization();
+  expect(trialEndsAt).toBeInstanceOf(Date);
   try {
-    const [trial] = await db
-      .select({ trialEndsAt: organizationBilling.trialEndsAt })
-      .from(organizationBilling)
-      .where(eq(organizationBilling.organizationId, organizationId));
-    expect(trial?.trialEndsAt).toBeInstanceOf(Date);
-    if (!trial?.trialEndsAt) return;
-    const now = new Date(trial.trialEndsAt.getTime() + 1);
     const dbSecret =
       "postgres://app:trial-expiry-secret-99@db.internal:5432/db";
     const failingDb = proxyDbFailingTransaction(

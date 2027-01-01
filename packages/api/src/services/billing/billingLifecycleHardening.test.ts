@@ -7,7 +7,6 @@ import {
   documentManifestObservations,
   organizationBilling,
   organizationBillingSeatAssignments,
-  organizationBillingStripeSeats,
   organizationGroupTombstones,
   organizationRosterEntries,
   principalStates,
@@ -15,12 +14,15 @@ import {
 import { createTestUser } from "@tearleads/test-utils";
 import { getSyncBillingTier } from "@tearleads/validators/billing";
 import { and, eq, isNull } from "drizzle-orm";
-import { activeStripePrice } from "../../../test/helpers/billing/stripeCatalog";
+import {
+  createStripeSeatSyncFetch,
+  readStripeSeatSyncRow,
+  seedRegisteredStripeSeatOrg,
+} from "../../../test/helpers/billing/stripeSeatSyncFixtures";
 import { STRIPE_WEBHOOK_ENV } from "../../../test/helpers/billing/stripeWebhook";
 import { registerOrganization } from "../../../test/helpers/organizationPurge";
 import { registerAndAuthenticateWithOrganization } from "../../../test/helpers/registerUser";
 import { createServiceTestRuntime } from "../../../test/helpers/serviceRuntime";
-import { workersFetch } from "../../../test/helpers/workersFetch";
 import { runNativePurchaseEligibilityWorkflow } from "../../workflows/billing/nativePurchaseEligibility";
 import {
   claimOrganizationForPurge,
@@ -265,69 +267,40 @@ test("organization purge cleans up seats, 2FA/leave flags, tombstoned groups, fr
 });
 
 test("stripe seat sync fails and alerts when Stripe subscription is canceled", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
   const now = new Date("2026-08-10T00:00:00.000Z");
-  const subId = `sub_canceled_${crypto.randomUUID()}`;
-  const itemId = `si_canceled_${crypto.randomUUID()}`;
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: new Date("2026-09-01T00:00:00.000Z"),
-      currentPeriodStartsAt: new Date("2026-08-01T00:00:00.000Z"),
-      provider: "revenuecat",
-      providerCustomerId: admin.userId,
-      providerProductId: "price_sync",
-      providerSubscriptionId: itemId,
-      seatCount: 1,
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
+  const periodStart = new Date("2026-08-01T00:00:00.000Z");
+  const periodEnd = new Date("2026-09-01T00:00:00.000Z");
+  const {
+    organizationId,
+    subscriptionId: subId,
+    subscriptionItemId: itemId,
+  } = await seedRegisteredStripeSeatOrg({
     appliedPaidCapacity: 1,
     appliedRevision: 0,
-    billingPeriodEndsAt: new Date("2026-09-01T00:00:00.000Z"),
-    billingPeriodStartsAt: new Date("2026-08-01T00:00:00.000Z"),
+    billingProviderProductId: "price_sync",
+    billingSeatCount: 1,
     desiredPaidCapacity: 1,
     desiredRenewalQuantity: 1,
     desiredRevision: 1,
     nextAttemptAt: new Date("2026-08-09T00:00:00.000Z"),
-    organizationId,
-    priceId: "price_sync",
-    subscriptionId: subId,
-    subscriptionItemId: itemId,
+    periodEnd,
+    periodStart,
+    provider: "revenuecat",
+    subscriptionIdPrefix: "sub_canceled_",
+    subscriptionItemIdPrefix: "si_canceled_",
   });
 
   const errorSpy = spyOn(console, "error").mockImplementation(() => undefined);
-  const fetchImpl = workersFetch(async (request) => {
-    const url = new URL(String(request));
-    if (url.pathname === `/v1/subscriptions/${subId}`) {
-      return Response.json({
-        current_period_end: Math.floor(
-          new Date("2026-09-01T00:00:00.000Z").getTime() / 1_000,
-        ),
-        current_period_start: Math.floor(
-          new Date("2026-08-01T00:00:00.000Z").getTime() / 1_000,
-        ),
-        customer: "cus_canceled",
-        id: subId,
-        items: {
-          data: [
-            {
-              id: itemId,
-              price: activeStripePrice("price_sync", 500),
-              quantity: 1,
-            },
-          ],
-        },
-        metadata: { orgId: organizationId },
-        status: "canceled",
-      });
-    }
-    throw new Error(`Unexpected Stripe call ${url.pathname}`);
+  const fetchImpl = createStripeSeatSyncFetch({
+    customerId: "cus_canceled",
+    organizationId,
+    periodEnd,
+    periodStart,
+    priceId: "price_sync",
+    status: "canceled",
+    subscriptionId: subId,
+    subscriptionItemId: itemId,
+    unitAmount: 500,
   });
   const summary = await runStripeSeatSynchronization(
     createServiceTestRuntime(),
@@ -340,45 +313,24 @@ test("stripe seat sync fails and alerts when Stripe subscription is canceled", a
   expect(loggedError).toContain(
     "Stripe subscription status canceled is no longer live",
   );
-  const [seatRow] = await db
-    .select({ lastError: organizationBillingStripeSeats.lastError })
-    .from(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  expect(seatRow?.lastError).toBe(
+  expect((await readStripeSeatSyncRow(organizationId))?.lastError).toBe(
     "Stripe subscription status canceled is no longer live",
   );
 });
 
 test("startOrganizationTrial preserves pendingSeatCount on active orgs and rejects disabled orgs", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
   const runtime = createServiceTestRuntime();
-  await db
-    .update(organizationBilling)
-    .set({
-      currentPeriodEndsAt: new Date("2030-09-01T00:00:00.000Z"),
-      currentPeriodStartsAt: new Date("2030-08-01T00:00:00.000Z"),
-      provider: "revenuecat",
-      providerCustomerId: admin.userId,
-      providerProductId: "price_team_5",
-      providerSubscriptionId: `si_trial_${organizationId}`,
-      seatCount: 5,
-      status: "active",
-    })
-    .where(eq(organizationBilling.organizationId, organizationId));
-  await db
-    .delete(organizationBillingStripeSeats)
-    .where(eq(organizationBillingStripeSeats.organizationId, organizationId));
-  await db.insert(organizationBillingStripeSeats).values({
+  const { admin, organizationId } = await seedRegisteredStripeSeatOrg({
     appliedPaidCapacity: 5,
-    billingPeriodEndsAt: new Date("2030-09-01T00:00:00.000Z"),
-    billingPeriodStartsAt: new Date("2030-08-01T00:00:00.000Z"),
+    billingProviderProductId: "price_team_5",
+    billingSeatCount: 5,
     desiredPaidCapacity: 5,
     desiredRenewalQuantity: 1,
-    organizationId,
-    priceId: "price_sync",
-    subscriptionId: `sub_trial_${organizationId}`,
-    subscriptionItemId: `si_trial_${organizationId}`,
+    periodEnd: new Date("2030-09-01T00:00:00.000Z"),
+    periodStart: new Date("2030-08-01T00:00:00.000Z"),
+    provider: "revenuecat",
+    subscriptionIdPrefix: "sub_trial_",
+    subscriptionItemIdPrefix: "si_trial_",
   });
 
   const activeResponse = await startOrganizationTrial(

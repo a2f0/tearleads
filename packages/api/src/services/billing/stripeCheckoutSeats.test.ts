@@ -10,6 +10,7 @@ import { createTestUser } from "@tearleads/test-utils";
 import { and, desc, eq } from "drizzle-orm";
 import invariant from "invariant";
 import { addEffectiveOrganizationMember } from "../../../test/helpers/billing/revenuecatWebhook";
+import { activeStripePrice } from "../../../test/helpers/billing/stripeCatalog";
 import {
   REVENUECAT_WEBHOOK_ENV as REVENUECAT_ENV,
   STRIPE_WEBHOOK_ENV as STRIPE_ENV,
@@ -66,7 +67,7 @@ async function removeAllEffectiveMembers(
     );
 }
 
-test("inline checkout charges the chosen plan at quantity one", async () => {
+async function registerTwoMemberOrganization() {
   const admin = createTestUser();
   const organizationId = await registerAndAuthenticateWithOrganization(admin);
   const member = createTestUser();
@@ -76,6 +77,49 @@ test("inline checkout charges the chosen plan at quantity one", async () => {
     organizationId,
     userId: member.userId,
   });
+  return { admin, organizationId };
+}
+
+function createCheckoutCaptureFetch(input: {
+  readonly createPath: "/subscriptions" | "/checkout/sessions";
+  readonly createResponse: unknown;
+  readonly priceId: string;
+  readonly unitAmount: number;
+}) {
+  let capturedBody: string | null = null;
+  const fetchImpl = (async (request: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(request)).pathname;
+    if (path.endsWith(`/prices/${input.priceId}`)) {
+      return Response.json(activeStripePrice(input.priceId, input.unitAmount));
+    }
+    if (path.endsWith("/customers/search")) {
+      return Response.json({ data: [] });
+    }
+    if (path.endsWith("/customers")) {
+      return Response.json({ id: "cus_org" });
+    }
+    if (path.endsWith(input.createPath) && init?.method === "POST") {
+      capturedBody = String(init.body ?? "");
+      return Response.json(input.createResponse);
+    }
+    if (
+      path.endsWith("/subscriptions/search") ||
+      path.endsWith("/subscriptions") ||
+      path.endsWith("/checkout/sessions")
+    ) {
+      return Response.json({ data: [], has_more: false });
+    }
+    throw new Error(`Unexpected Stripe request: ${path}`);
+  }) as typeof fetch;
+
+  return {
+    fetchImpl,
+    readCapturedBody: () => capturedBody,
+  };
+}
+
+test("inline checkout charges the chosen plan at quantity one", async () => {
+  const { admin, organizationId } = await registerTwoMemberOrganization();
 
   // The pre-subscription ledger can be stale or uninitialized. Checkout must
   // check the chosen plan against the signed Members group instead, and a
@@ -85,46 +129,17 @@ test("inline checkout charges the chosen plan at quantity one", async () => {
     .set({ seatCount: 99 })
     .where(eq(organizationBilling.organizationId, organizationId));
 
-  let subscriptionBody: string | null = null;
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname;
-    if (path.endsWith("/prices/price_team_10")) {
-      return Response.json({
-        active: true,
-        currency: "usd",
-        id: "price_team_10",
-        product: { active: true, id: "prod_sync" },
-        recurring: { interval: "month", interval_count: 1 },
-        unit_amount: 2_000,
-      });
-    }
-    if (path.endsWith("/customers/search")) {
-      return Response.json({ data: [] });
-    }
-    if (path.endsWith("/customers")) {
-      return Response.json({ id: "cus_org" });
-    }
-    if (path.endsWith("/subscriptions/search")) {
-      return Response.json({ data: [], has_more: false });
-    }
-    if (
-      (path.endsWith("/subscriptions") ||
-        path.endsWith("/checkout/sessions")) &&
-      init?.method !== "POST"
-    ) {
-      return Response.json({ data: [], has_more: false });
-    }
-    if (path.endsWith("/subscriptions")) {
-      subscriptionBody = String(init?.body ?? "");
-      return Response.json({
-        id: "sub_org",
-        latest_invoice: {
-          payment_intent: { client_secret: "pi_secret" },
-        },
-      });
-    }
-    throw new Error(`Unexpected Stripe request: ${path}`);
-  }) as typeof fetch;
+  const { fetchImpl, readCapturedBody } = createCheckoutCaptureFetch({
+    createPath: "/subscriptions",
+    createResponse: {
+      id: "sub_org",
+      latest_invoice: {
+        payment_intent: { client_secret: "pi_secret" },
+      },
+    },
+    priceId: "price_team_10",
+    unitAmount: 2_000,
+  });
 
   const intent = await createStripeCheckout(
     getDefaultApiServiceRuntime(),
@@ -141,6 +156,7 @@ test("inline checkout charges the chosen plan at quantity one", async () => {
     subscriptionId: "sub_org",
     clientSecret: "pi_secret",
   });
+  const subscriptionBody = readCapturedBody();
   invariant(subscriptionBody, "expected Stripe subscription create body");
   expect(new URLSearchParams(subscriptionBody).get("items[0][quantity]")).toBe(
     "1",
@@ -151,53 +167,17 @@ test("inline checkout charges the chosen plan at quantity one", async () => {
 });
 
 test("hosted checkout charges the chosen plan at quantity one", async () => {
-  const admin = createTestUser();
-  const organizationId = await registerAndAuthenticateWithOrganization(admin);
-  const member = createTestUser();
-  await registerUser(member);
-  await addEffectiveOrganizationMember({
-    actor: admin,
-    organizationId,
-    userId: member.userId,
-  });
+  const { admin, organizationId } = await registerTwoMemberOrganization();
 
-  let checkoutBody: string | null = null;
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname;
-    if (path.endsWith("/prices/price_team_5")) {
-      return Response.json({
-        active: true,
-        currency: "usd",
-        id: "price_team_5",
-        product: { active: true, id: "prod_sync" },
-        recurring: { interval: "month", interval_count: 1 },
-        unit_amount: 1_000,
-      });
-    }
-    if (path.endsWith("/subscriptions/search")) {
-      return Response.json({ data: [], has_more: false });
-    }
-    if (path.endsWith("/customers/search")) {
-      return Response.json({ data: [] });
-    }
-    if (path.endsWith("/customers")) {
-      return Response.json({ id: "cus_org" });
-    }
-    if (path.endsWith("/checkout/sessions") && init?.method === "POST") {
-      checkoutBody = String(init?.body ?? "");
-      return Response.json({
-        id: "cs_org",
-        url: "https://checkout.stripe.com/pay/cs_org",
-      });
-    }
-    if (
-      path.endsWith("/checkout/sessions") ||
-      path.endsWith("/subscriptions")
-    ) {
-      return Response.json({ data: [], has_more: false });
-    }
-    throw new Error(`Unexpected Stripe request: ${path}`);
-  }) as typeof fetch;
+  const { fetchImpl, readCapturedBody } = createCheckoutCaptureFetch({
+    createPath: "/checkout/sessions",
+    createResponse: {
+      id: "cs_org",
+      url: "https://checkout.stripe.com/pay/cs_org",
+    },
+    priceId: "price_team_5",
+    unitAmount: 1_000,
+  });
 
   const url = await createStripeCheckoutSession(
     getDefaultApiServiceRuntime(),
@@ -211,6 +191,7 @@ test("hosted checkout charges the chosen plan at quantity one", async () => {
   );
 
   expect(url).toBe("https://checkout.stripe.com/pay/cs_org");
+  const checkoutBody = readCapturedBody();
   invariant(checkoutBody, "expected Stripe Checkout create body");
   expect(new URLSearchParams(checkoutBody).get("line_items[0][quantity]")).toBe(
     "1",
