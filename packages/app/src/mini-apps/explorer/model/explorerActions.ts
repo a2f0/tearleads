@@ -149,7 +149,7 @@ export type ResolvedExplorerAction<Target> =
  * capabilities and runners attached. The bindings' types guarantee a runner
  * for every command the layout puts on the surface.
  */
-export function resolveExplorerActions<Target>(params: {
+function resolveExplorerActions<Target>(params: {
   readonly bindings: {
     readonly capabilities: Readonly<Record<string, boolean>>;
     readonly run: Readonly<Record<string, (target: Target) => void>>;
@@ -190,4 +190,35 @@ export function resolveExplorerActions<Target>(params: {
         toolbar: definition.toolbar ?? null,
       };
     });
+}
+
+/**
+ * The lookup for one catalog, which has a layout for each `Kind` of target and
+ * runs its commands on a `Target`: a kind's actions on one surface, bound to
+ * that surface's runners. The two types are given first, on their own, so that
+ * the catalog's exact types are still inferred.
+ */
+export function explorerActionsFor<Kind extends string, Target>() {
+  return <
+    Definitions extends Readonly<
+      Record<string, ExplorerActionDefinition<string>>
+    >,
+    Layouts extends Readonly<
+      Record<Kind, ReadonlyArray<ExplorerActionLayoutEntryShape>>
+    >,
+  >(
+    definitions: Definitions,
+    layouts: Layouts,
+  ) =>
+    <Surface extends ExplorerActionSurface>(
+      kind: Kind,
+      surface: Surface,
+      bindings: ExplorerActionBindings<Definitions, Layouts, Surface, Target>,
+    ): ResolvedExplorerAction<Target>[] =>
+      resolveExplorerActions({
+        bindings,
+        definitions,
+        layout: layouts[kind],
+        surface,
+      });
 }

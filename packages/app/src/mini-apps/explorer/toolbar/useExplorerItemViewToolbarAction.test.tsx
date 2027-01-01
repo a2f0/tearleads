@@ -1,8 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import {
-  createExplorerModel,
+  expectNoButtons,
+  findButton,
   renderExplorerRoutedChrome as renderChrome,
+  selectDocumentIn,
 } from "../../../../test/helpers/explorer/explorerRoutedChromeTestUtils";
 import { EXPLORER_ORPHANED_DOCUMENTS_ID } from "../../../stores/explorer/orphanedDocuments";
 import { EXPLORER_LABELS } from "../labels";
@@ -25,91 +27,41 @@ test("the view switch cycles small rows, large rows, and grid, naming the next v
   ] as const;
 
   for (const [label, storedView] of cycle) {
-    fireEvent.click(
-      await waitFor(() => view.getByRole("button", { name: label })),
-    );
+    fireEvent.click(await findButton(view, label));
     await waitFor(() =>
       expect(localStorage.getItem(STORAGE_KEY)).toBe(storedView),
     );
   }
 
   // Back at the dense rows, the switch offers large rows again.
-  await waitFor(() =>
-    expect(
-      view.getByRole("button", {
-        name: EXPLORER_LABELS.itemViewSwitchToLargeRows,
-      }),
-    ).toBeTruthy(),
-  );
+  await findButton(view, EXPLORER_LABELS.itemViewSwitchToLargeRows);
 });
 
 test("the view switch starts from the stored view", async () => {
   localStorage.setItem(STORAGE_KEY, "grid");
   const view = renderChrome();
 
-  await waitFor(() =>
-    expect(
-      view.getByRole("button", { name: EXPLORER_LABELS.itemViewSwitchToRows }),
-    ).toBeTruthy(),
-  );
+  expect(
+    await findButton(view, EXPLORER_LABELS.itemViewSwitchToRows),
+  ).toBeTruthy();
 });
 
 test("the Recovery collection can switch views though it has no container toolbar", async () => {
-  const baseModel = createExplorerModel();
-  const view = renderChrome(
-    createExplorerModel({
-      isActiveContactsContainer: false,
-      selection: {
-        ...baseModel.selection,
-        activeContainerId: EXPLORER_ORPHANED_DOCUMENTS_ID,
-        selectedDocument: undefined,
-      },
-    }),
-  );
+  const view = renderChrome({
+    isActiveContactsContainer: false,
+    selection: { activeContainerId: EXPLORER_ORPHANED_DOCUMENTS_ID },
+  });
 
-  await waitFor(() =>
-    expect(
-      view.getByRole("button", {
-        name: EXPLORER_LABELS.itemViewSwitchToLargeRows,
-      }),
-    ).toBeTruthy(),
-  );
-  expect(
-    view.queryByRole("button", {
-      name: EXPLORER_LABELS.createChildFolderAction,
-    }),
-  ).toBeNull();
+  await findButton(view, EXPLORER_LABELS.itemViewSwitchToLargeRows);
+  expectNoButtons(view, EXPLORER_LABELS.createChildFolderAction);
 });
 
 test("an open document hides the view switch", async () => {
-  const baseModel = createExplorerModel();
-  const view = renderChrome(
-    createExplorerModel({
-      isActiveContactsContainer: false,
-      selection: {
-        ...baseModel.selection,
-        activeContainerId: "folder-1",
-        selectedDocument: {
-          containerId: "folder-1",
-          documentId: "document-1",
-          id: "note-1",
-          title: "Note",
-          updatedAt: "2026-11-23T00:00:00.000Z",
-        },
-      },
-    }),
-  );
+  const view = renderChrome({
+    isActiveContactsContainer: false,
+    selection: selectDocumentIn("folder-1"),
+  });
 
-  await waitFor(() =>
-    expect(
-      view.getByRole("button", {
-        name: EXPLORER_LABELS.documentHistoryAction,
-      }),
-    ).toBeTruthy(),
-  );
-  expect(
-    view.queryByRole("button", {
-      name: EXPLORER_LABELS.itemViewSwitchToLargeRows,
-    }),
-  ).toBeNull();
+  await findButton(view, EXPLORER_LABELS.documentHistoryAction);
+  expectNoButtons(view, EXPLORER_LABELS.itemViewSwitchToLargeRows);
 });

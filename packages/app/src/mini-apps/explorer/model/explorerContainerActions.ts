@@ -12,12 +12,9 @@ import {
 import { NewContactIcon } from "../../shared/newContactIcon";
 import { EXPLORER_LABELS } from "../labels";
 import {
-  type ExplorerActionBindings,
   type ExplorerActionDefinition,
   type ExplorerActionLayoutEntry,
-  type ExplorerActionSurface,
-  type ResolvedExplorerAction,
-  resolveExplorerActions,
+  explorerActionsFor,
 } from "./explorerActions";
 
 /** What a folder lets its viewer do, as the rules for that folder allow. */
@@ -155,27 +152,8 @@ export const EXPLORER_CONTAINER_ACTION_LAYOUTS = {
   >
 >;
 
-export type ExplorerContainerActionBindings<
-  Surface extends ExplorerActionSurface,
-> = ExplorerActionBindings<
-  ContainerActions,
-  typeof EXPLORER_CONTAINER_ACTION_LAYOUTS,
-  Surface,
-  string
->;
-
 /** A folder kind's actions on one surface, bound to that surface's runners. */
-export function getExplorerContainerActions<
-  Surface extends ExplorerActionSurface,
->(
-  kind: ExplorerContainerKind,
-  surface: Surface,
-  bindings: ExplorerContainerActionBindings<Surface>,
-): ResolvedExplorerAction<string>[] {
-  return resolveExplorerActions({
-    bindings,
-    definitions: EXPLORER_CONTAINER_ACTIONS,
-    layout: EXPLORER_CONTAINER_ACTION_LAYOUTS[kind],
-    surface,
-  });
-}
+export const getExplorerContainerActions = explorerActionsFor<
+  ExplorerContainerKind,
+  string
+>()(EXPLORER_CONTAINER_ACTIONS, EXPLORER_CONTAINER_ACTION_LAYOUTS);
