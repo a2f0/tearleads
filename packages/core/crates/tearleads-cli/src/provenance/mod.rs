@@ -4,6 +4,7 @@
 mod cmd_attribution;
 mod cmd_history;
 mod cmd_provenance;
+mod document_session;
 mod format;
 #[cfg(test)]
 mod provenance_cmd_tests;
@@ -23,7 +24,6 @@ use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{find_document_by_server_id, get_document};
 use tearleads_client::repos::own_device_labels::list_own_device_labels;
 use tearleads_core::canonical::StringMap;
-use tearleads_core::keying::document::canonical_peer_owner_device_id;
 use tearleads_engine::sync::peer_claim::format_own_device_label;
 use tearleads_host::vfs::{VfsEntryKind, vfs_stat};
 
@@ -259,19 +259,6 @@ pub(super) fn load_own_device_labels<S: StoragePort + ?Sized>(
         }
     }
     out
-}
-
-pub(super) fn resolve_device_label(
-    user_id: &str,
-    device_id: &str,
-    own_user_id: &str,
-    device_labels: &StringMap<String>,
-) -> Option<String> {
-    if user_id.is_empty() || device_id.is_empty() || user_id != own_user_id {
-        return None;
-    }
-    let canonical = canonical_peer_owner_device_id(device_id);
-    device_labels.get(canonical).cloned()
 }
 
 pub(super) fn format_actor(

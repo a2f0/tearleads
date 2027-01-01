@@ -16,10 +16,12 @@ use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::hex_lower;
 use tearleads_host::clock_rng::NativeRng;
 use tearleads_host::http_port::{NativeHttpConfig, NativeHttpPort};
+use tearleads_host::keychain::KeychainBackend;
 use zeroize::Zeroizing;
 
 use crate::error::CliError;
-use crate::io_ctx::{CliIo, HttpPortFactory};
+use crate::io_ctx::{CliEnv, CliIo, HttpPortFactory};
+use crate::runner::run_cli;
 
 pub(crate) struct MockIo {
     pub(crate) secrets: VecDeque<String>,
@@ -92,6 +94,24 @@ impl CliIo for MockIo {
     fn stdin_is_terminal(&self) -> bool {
         self.is_tty
     }
+}
+
+/// Runs the CLI with `args` and returns what it wrote to stdout.
+pub(crate) fn run_stdout<K: KeychainBackend, F: HttpPortFactory>(
+    env: &mut CliEnv<K, F>,
+    args: &[&str],
+) -> Result<String, CliError> {
+    let mut io = MockIo::new();
+    run_cli(&argv(args), env, &mut io)?;
+    Ok(io.stdout_str())
+}
+
+/// Runs the CLI with `args` and parses its stdout as JSON.
+pub(crate) fn run_json<K: KeychainBackend, F: HttpPortFactory>(
+    env: &mut CliEnv<K, F>,
+    args: &[&str],
+) -> Result<Value, CliError> {
+    serde_json::from_str(&run_stdout(env, args)?).map_err(|e| CliError::Runtime(e.to_string()))
 }
 
 pub(crate) struct TempDirGuard(pub(crate) PathBuf);

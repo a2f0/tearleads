@@ -45,8 +45,8 @@ use tearleads_host::keychain::MemoryKeychain;
 use crate::args::{Command, ProvenanceCommand, parse_cli_args};
 use crate::error::CliError;
 use crate::io_ctx::CliEnv;
-use crate::runner::{NativeHttpFactory, run_cli};
-use crate::test_support::{MockIo, TempDirGuard, argv};
+use crate::runner::NativeHttpFactory;
+use crate::test_support::{TempDirGuard, argv, run_json, run_stdout};
 
 const API_ORIGIN: &str = "https://api.tearleads.test";
 const ORG_ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -57,16 +57,26 @@ const U1_ID: &str = "66666666-6666-4666-8666-666666666666";
 const LOG_ID: &str = "transparency.tearleads.com/v1/local";
 const WITNESS_ID: &str = "witness.tearleads.test";
 
-fn sign_domain(domain: KeyingHashDomain, payload: &Value, sk: &[u8]) -> String {
-    let canonical = tearleads_engine::sync::artifact_from_json(payload).expect("canon");
-    let parsed = parse_canonical_json(&canonical.json).expect("parse");
+fn canonical_json(payload: &Value) -> String {
+    tearleads_engine::sync::artifact_from_json(payload)
+        .expect("canon")
+        .json
+}
+
+/// Returns `unsigned` with its domain-separated ML-DSA-87 `signature` added.
+fn with_signature(domain: KeyingHashDomain, unsigned: &Value, sk: &[u8]) -> Value {
+    let canonical = canonical_json(unsigned);
+    let parsed = parse_canonical_json(&canonical).expect("parse");
     let frame = tearleads_core::canonical::encode_domain_payload(domain, &parsed);
-    encode_canonical_base64(&ml_dsa87_sign(&frame, sk, &[], &[], true).expect("sign"))
+    let signature = ml_dsa87_sign(&frame, sk, &[], &[], true).expect("sign");
+    let mut signed = unsigned.clone();
+    signed["signature"] = Value::String(encode_canonical_base64(&signature));
+    signed
 }
 
 fn hash_domain(domain: KeyingHashDomain, payload: &Value) -> String {
-    let canonical = tearleads_engine::sync::artifact_from_json(payload).expect("canon");
-    let parsed = parse_canonical_json(&canonical.json).expect("parse");
+    let canonical = canonical_json(payload);
+    let parsed = parse_canonical_json(&canonical).expect("parse");
     encode_lower_hex(&keying_domain_hash(domain, &parsed))
 }
 
@@ -83,9 +93,7 @@ fn keyed_pt_hash(dek: &[u8; 32], update_id: &str, plaintext: &[u8]) -> String {
             "version": 1
         }
     });
-    let info = tearleads_engine::sync::artifact_from_json(&info_val)
-        .expect("info")
-        .json;
+    let info = canonical_json(&info_val);
     let mac_key = hkdf_sha256(
         dek,
         b"tearleads.document.content-record-hkdf-salt",
@@ -209,12 +217,11 @@ fn build_cli_identity_part(keys: &CliFixtureKeys) -> CliIdentityPart {
         "version": 1,
     });
     let state_hash = hash_domain(KeyingHashDomain::UserDeviceState, &dev_unsigned);
-    let mut dev_signed = dev_unsigned.clone();
-    dev_signed["signature"] = Value::String(sign_domain(
+    let dev_signed = with_signature(
         KeyingHashDomain::UserDeviceStateSigning,
         &dev_unsigned,
         &keys.root_sec,
-    ));
+    );
     let link_val = serde_json::json!({
         "addedDeviceKeys": [{
             "deviceId": DEV_ID,
@@ -224,9 +231,7 @@ fn build_cli_identity_part(keys: &CliFixtureKeys) -> CliIdentityPart {
         "state": dev_signed,
         "userEncryptionPublicKey": encode_canonical_base64(&keys.enc_pub),
     });
-    let link_json = tearleads_engine::sync::artifact_from_json(&link_val)
-        .expect("link")
-        .json;
+    let link_json = canonical_json(&link_val);
     let dev_leaf = TransparencyLeaf::UserDeviceStateHead(UserDeviceStateHeadLeaf {
         user_id: ALICE_ID.to_owned(),
         device_state_version: 1,
@@ -269,16 +274,13 @@ fn build_cli_ckb(
         "signerUserId": ALICE_ID,
         "version": 1,
     });
-    let mut ckb_signed = ckb_unsigned.clone();
-    ckb_signed["signature"] = Value::String(sign_domain(
+    let ckb_signed = with_signature(
         KeyingHashDomain::DocumentContentKeyBundleSigning,
         &ckb_unsigned,
         &keys.dev_sig_sec,
-    ));
+    );
     let ckb_hash = hash_domain(KeyingHashDomain::DocumentContentKeyBundle, &ckb_signed);
-    let ckb_json = tearleads_engine::sync::artifact_from_json(&ckb_signed)
-        .expect("ckb")
-        .json;
+    let ckb_json = canonical_json(&ckb_signed);
     let ckb_leaf = TransparencyLeaf::DocumentContentKeyBundle(DocumentContentKeyBundleLeaf {
         document_id: DOC_ID.to_owned(),
         organization_id: ORG_ID.to_owned(),
@@ -325,16 +327,13 @@ fn build_cli_write_header(
         "writerKeyFingerprint": identity.dev_fp,
         "writerUserId": ALICE_ID,
     });
-    let mut wh_signed = wh_unsigned.clone();
-    wh_signed["signature"] = Value::String(sign_domain(
+    let wh_signed = with_signature(
         KeyingHashDomain::WriteHeaderSigning,
         &wh_unsigned,
         &keys.dev_sig_sec,
-    ));
+    );
     let wh_hash = hash_domain(KeyingHashDomain::WriteHeader, &wh_signed);
-    let wh_json = tearleads_engine::sync::artifact_from_json(&wh_signed)
-        .expect("wh")
-        .json;
+    let wh_json = canonical_json(&wh_signed);
     (wh_json, wh_hash)
 }
 
@@ -377,12 +376,11 @@ fn build_cli_manifest(
         "signedAt": "2026-06-01T00:00:01.500Z", "signerDeviceId": identity.signer_dev,
         "signerKeyFingerprint": identity.dev_fp, "signerUserId": ALICE_ID, "version": 1,
     });
-    let mut ev_signed = ev_unsigned.clone();
-    ev_signed["signature"] = Value::String(sign_domain(
+    let ev_signed = with_signature(
         KeyingHashDomain::AccessEventSigning,
         &ev_unsigned,
         &keys.dev_sig_sec,
-    ));
+    );
     let manifest = serde_json::json!({
         "epoch": 1, "eventHash": hash_domain(KeyingHashDomain::AccessEvent, &ev_signed),
         "grantRoot": zero_h, "keyTargetHash": zero_h, "objectId": object_id,
@@ -392,9 +390,7 @@ fn build_cli_manifest(
     });
     let mh = hash_domain(KeyingHashDomain::AccessManifest, &manifest);
     let bval = serde_json::json!({ "body": body, "event": ev_signed, "manifest": manifest });
-    let json = tearleads_engine::sync::artifact_from_json(&bval)
-        .expect("manifest")
-        .json;
+    let json = canonical_json(&bval);
     let leaf = TransparencyLeaf::AccessManifestHead(AccessManifestHeadLeaf {
         object_kind: kind,
         object_id: object_id.to_owned(),
@@ -682,26 +678,11 @@ fn assert_cli_unpinned_verify(
     env: &mut CliEnv<MemoryKeychain, NativeHttpFactory>,
     bundle_str: &str,
 ) -> Result<(), CliError> {
-    let mut io_json = MockIo::new();
-    run_cli(
-        &argv(&["provenance", "verify", bundle_str, "--json"]),
-        env,
-        &mut io_json,
-    )?;
-    let parsed: Value = serde_json::from_str(&io_json.stdout_str()).expect("unpinned json");
+    let parsed = run_json(env, &["provenance", "verify", bundle_str, "--json"])?;
     assert_eq!(parsed["status"].as_str(), Some("verified_unpinned"));
     assert_eq!(parsed["usedEmbeddedTrustManifest"].as_bool(), Some(true));
-    let mut io_text = MockIo::new();
-    run_cli(
-        &argv(&["provenance", "verify", bundle_str]),
-        env,
-        &mut io_text,
-    )?;
-    assert!(
-        io_text
-            .stdout_str()
-            .contains("status           verified_unpinned")
-    );
+    let text = run_stdout(env, &["provenance", "verify", bundle_str])?;
+    assert!(text.contains("status           verified_unpinned"));
     Ok(())
 }
 
@@ -725,7 +706,6 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     };
     let b_str = bundle_path.to_str().expect("utf8");
     let m_str = manifest_path.to_str().expect("utf8");
-    let mut io = MockIo::new();
     let v_args = [
         "provenance",
         "verify",
@@ -734,8 +714,7 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
         m_str,
         "--json",
     ];
-    run_cli(&argv(&v_args), &mut env, &mut io)?;
-    let parsed: Value = serde_json::from_str(&io.stdout_str()).expect("json stdout");
+    let parsed = run_json(&mut env, &v_args)?;
     assert_eq!(parsed["status"].as_str(), Some("verified"));
     assert_eq!(parsed["documentId"].as_str(), Some(DOC_ID));
     assert_eq!(parsed["usedEmbeddedTrustManifest"].as_bool(), Some(false));
@@ -743,9 +722,8 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
 
     assert_cli_unpinned_verify(&mut env, b_str)?;
 
-    let mut io_text = MockIo::new();
-    run_cli(&argv(&v_args[..5]), &mut env, &mut io_text)?;
-    assert!(io_text.stdout_str().contains("status           verified"));
+    let text = run_stdout(&mut env, &v_args[..5])?;
+    assert!(text.contains("status           verified"));
 
     let mut raw_val: Value = serde_json::from_str(&bundle_json).expect("parse bundle");
     let mut pt = decode_canonical_base64(
@@ -763,7 +741,6 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
     )
     .expect("write");
 
-    let mut io_bad = MockIo::new();
     let bad_args = [
         "provenance",
         "verify",
@@ -771,7 +748,7 @@ fn cli_provenance_verify_runs_completely_offline_and_refuses_tampered_bundle()
         "--trust-manifest",
         m_str,
     ];
-    let res = run_cli(&argv(&bad_args), &mut env, &mut io_bad);
+    let res = run_stdout(&mut env, &bad_args);
     assert!(res.is_err(), "tampered .tlproof must fail non-zero in CLI");
     Ok(())
 }

@@ -23,14 +23,15 @@ use tearleads_host::keychain::KeychainBackend;
 use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
-    CliEnv, CliIo, HttpPortFactory, open_account_store, open_sync_account_store, printable,
+    CliEnv, CliIo, HttpPortFactory, open_account_store, open_sync_account_store,
     resolve_api_origin, resolve_credential, with_authenticated_session,
 };
 use crate::online_sync::{OnlineSyncMode, OnlineSyncParams, sync_account_online};
 use crate::online_sync_keys::DOCUMENTS_APP_KIND;
 use crate::provenance::format::{
     DocumentReportData, LabelContext, access_event_json, blob_event_json, format_access_event_line,
-    format_blob_event_line, format_document_report_lines, short_fp, span_json,
+    format_blob_event_line, format_document_report_lines, short_fp, span_json, write_json_report,
+    write_printable_lines,
 };
 use crate::provenance::{AttributionTarget, load_own_device_labels, resolve_attribution_target};
 use crate::trace::Tracer;
@@ -93,15 +94,10 @@ pub(crate) fn run_attribution<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     };
 
     if json_out {
-        let encoded = serde_json::to_string_pretty(&report.json)
-            .map_err(|e| CliError::Runtime(format!("failed to serialize attribution JSON: {e}")))?;
-        io.write_stdout_line(&encoded)?;
+        write_json_report(io, &report.json, "attribution JSON")
     } else {
-        for line in report.text_lines {
-            io.write_stdout_line(&printable(&line))?;
-        }
+        write_printable_lines(io, report.text_lines)
     }
-    Ok(())
 }
 
 struct ProvenanceReport {
