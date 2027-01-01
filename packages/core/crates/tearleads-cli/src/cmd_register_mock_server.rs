@@ -12,7 +12,6 @@ use tearleads_core::pqc::ml_dsa87_verify;
 use tearleads_engine::auth::register::LEGAL_TERMS_OUTDATED_ERROR_CODE;
 use tearleads_engine::sync::crypto::auth_challenge_signing_bytes;
 use tearleads_engine::sync::hex_lower;
-use tearleads_host::clock_rng::{NativeClock, NativeRng};
 use tearleads_host::error::HostError;
 use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::{KeychainBackend, MemoryKeychain};
@@ -22,6 +21,7 @@ use crate::args::parse_cli_args;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, HttpPortFactory};
 use crate::test_support::argv;
+use crate::test_support::{empty_env, env_with_keys};
 
 pub(crate) fn lock_state(
     state: &Arc<Mutex<MockRegisterState>>,
@@ -165,30 +165,23 @@ pub(crate) fn make_register_env(
     Arc<Mutex<MockRegisterState>>,
 ) {
     let state = Arc::new(Mutex::new(MockRegisterState::new(expected_origin)));
-    let env = CliEnv {
-        key_store: RecoveryKeyStore::new(MemoryKeychain::default()),
-        http_factory: MockRegisterHttpFactory {
+    let env = empty_env(
+        MockRegisterHttpFactory {
             state: Arc::clone(&state),
         },
         data_dir,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    };
+    );
     (env, state)
 }
 
 pub(crate) fn make_unavailable_keychain_env(
     state: Arc<Mutex<MockRegisterState>>,
 ) -> CliEnv<UnavailableKeychain, MockRegisterHttpFactory> {
-    CliEnv {
-        key_store: RecoveryKeyStore::new(UnavailableKeychain),
-        http_factory: MockRegisterHttpFactory { state },
-        data_dir: None,
-        clock: NativeClock,
-        rng: NativeRng,
-        trace_by_default: false,
-    }
+    env_with_keys(
+        RecoveryKeyStore::new(UnavailableKeychain),
+        MockRegisterHttpFactory { state },
+        None,
+    )
 }
 
 fn json_http_response(status: u16, body: &Value) -> HttpResponse {
@@ -349,22 +342,14 @@ fn handle_register(st: &mut MockRegisterState, body: &Value) -> HttpResponse {
         .pointer("/initialOrganizationMetadataContainer/container/event/objectId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let root_meta_upd = body
-        .pointer("/initialRootMetadataDocument/initialSync/outgoingUpdates/0/id")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let org_meta_upd = body
-        .pointer("/initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/0/id")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let org_profile_upd = body
-        .pointer("/initialOrganizationProfileDocument/initialSync/outgoingUpdates/0/id")
-        .cloned()
-        .unwrap_or(Value::Null);
-    let roster_profile_upd = body
-        .pointer("/initialRosterProfileDocument/initialSync/outgoingUpdates/0/id")
-        .cloned()
-        .unwrap_or(Value::Null);
+    let value_at = |pointer: &str| body.pointer(pointer).cloned().unwrap_or(Value::Null);
+    let root_meta_upd = value_at("/initialRootMetadataDocument/initialSync/outgoingUpdates/0/id");
+    let org_meta_upd =
+        value_at("/initialOrganizationMetadataContainer/initialMetadataSync/outgoingUpdates/0/id");
+    let org_profile_upd =
+        value_at("/initialOrganizationProfileDocument/initialSync/outgoingUpdates/0/id");
+    let roster_profile_upd =
+        value_at("/initialRosterProfileDocument/initialSync/outgoingUpdates/0/id");
 
     st.accounts.insert(
         fp,

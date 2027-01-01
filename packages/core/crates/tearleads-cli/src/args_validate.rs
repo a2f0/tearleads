@@ -8,22 +8,18 @@ use crate::args::{
 use crate::error::CliError;
 
 pub(crate) fn validate_global_combinations(p: &FlagValues) -> Result<(), CliError> {
-    if p.global.api_url.is_some() && p.has(FLAG_ENV_SET) {
-        return Err(CliError::Usage(
-            "--api-url cannot be combined with --env".to_owned(),
-        ));
-    }
-    if p.global.api_url.is_some() && !p.global.key_stdin {
-        return Err(CliError::Usage(
-            "--api-url requires --key-stdin so saved target keys are never sent to another origin"
-                .to_owned(),
-        ));
-    }
-    if p.global.key_stdin && p.global.identity.is_some() {
-        return Err(CliError::Usage(
-            "--key-stdin cannot be combined with --identity".to_owned(),
-        ));
-    }
+    refuse_if(
+        p.global.api_url.is_some() && p.has(FLAG_ENV_SET),
+        "--api-url cannot be combined with --env",
+    )?;
+    refuse_if(
+        p.global.api_url.is_some() && !p.global.key_stdin,
+        "--api-url requires --key-stdin so saved target keys are never sent to another origin",
+    )?;
+    refuse_if(
+        p.global.key_stdin && p.global.identity.is_some(),
+        "--key-stdin cannot be combined with --identity",
+    )?;
     Ok(())
 }
 
@@ -38,155 +34,133 @@ fn validate_offline_flag(p: &FlagValues, command: &Command) -> Result<(), CliErr
     if !p.has(FLAG_OFFLINE) {
         return Ok(());
     }
-    if !matches!(
-        command,
-        Command::Backup { .. } | Command::Ls { .. } | Command::Attribution { .. }
-    ) {
-        return Err(CliError::Usage(
-            "--offline is only supported on `backup`, `ls`, and `attribution`".to_owned(),
-        ));
-    }
-    if p.global.ephemeral {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --ephemeral".to_owned(),
-        ));
-    }
-    if p.global.key_stdin {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --key-stdin".to_owned(),
-        ));
-    }
-    if p.global.api_url.is_some() {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --api-url".to_owned(),
-        ));
-    }
-    if p.global.org.is_some()
-        && matches!(
+    refuse_if(
+        !matches!(
             command,
-            Command::Backup { .. } | Command::Attribution { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--offline cannot be combined with --org on `backup` or `attribution`".to_owned(),
-        ));
-    }
+            Command::Backup { .. } | Command::Ls { .. } | Command::Attribution { .. }
+        ),
+        "--offline is only supported on `backup`, `ls`, and `attribution`",
+    )?;
+    refuse_if(
+        p.global.ephemeral,
+        "--offline cannot be combined with --ephemeral",
+    )?;
+    refuse_if(
+        p.global.key_stdin,
+        "--offline cannot be combined with --key-stdin",
+    )?;
+    refuse_if(
+        p.global.api_url.is_some(),
+        "--offline cannot be combined with --api-url",
+    )?;
+    refuse_if(
+        p.global.org.is_some()
+            && matches!(
+                command,
+                Command::Backup { .. } | Command::Attribution { .. }
+            ),
+        "--offline cannot be combined with --org on `backup` or `attribution`",
+    )?;
     Ok(())
 }
 
 fn validate_session_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.global.ephemeral
-        && !matches!(
-            command,
-            Command::Register { .. }
-                | Command::Whoami
-                | Command::Orgs
-                | Command::Ls { .. }
-                | Command::Backup { .. }
-                | Command::Attribution { .. }
-                | Command::History(_)
-                | Command::Provenance(ProvenanceCommand::Export { .. })
-                | Command::Transparency(TransparencyCommand::Audit { .. })
-                | Command::Seed { .. }
-                | Command::RestoreMatrixSecrets { .. }
-                | Command::RestoreKeepass { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets"
-                .to_owned(),
-        ));
-    }
-    if p.global.key_stdin
-        && !matches!(
-            command,
-            Command::Register { .. }
-                | Command::Whoami
-                | Command::Orgs
-                | Command::Ls { .. }
-                | Command::Backup { .. }
-                | Command::Attribution { .. }
-                | Command::History(_)
-                | Command::Provenance(ProvenanceCommand::Export { .. })
-                | Command::Transparency(TransparencyCommand::Audit { .. })
-                | Command::Seed { .. }
-                | Command::VerifySeed { .. }
-                | Command::SeedSyncRefusals { .. }
-                | Command::RestoreMatrixSecrets { .. }
-                | Command::ExportMatrixSecrets { .. }
-                | Command::RestoreKeepass { .. }
-                | Command::ExportKeepass { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)"
-                .to_owned(),
-        ));
-    }
-    if p.global.org.is_some()
-        && !matches!(
-            command,
-            Command::Ls { .. }
-                | Command::Backup { .. }
-                | Command::Attribution { .. }
-                | Command::History(_)
-                | Command::Provenance(ProvenanceCommand::Export { .. })
-                | Command::Seed { .. }
-                | Command::VerifySeed { .. }
-                | Command::SeedSyncRefusals { .. }
-                | Command::RestoreMatrixSecrets { .. }
-                | Command::ExportMatrixSecrets { .. }
-                | Command::RestoreKeepass { .. }
-                | Command::ExportKeepass { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--org is only supported on ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets"
-                .to_owned(),
-        ));
-    }
+    refuse_if(
+        p.global.ephemeral
+            && !matches!(
+                command,
+                Command::Register { .. }
+                    | Command::Whoami
+                    | Command::Orgs
+                    | Command::Ls { .. }
+                    | Command::Backup { .. }
+                    | Command::Attribution { .. }
+                    | Command::History(_)
+                    | Command::Provenance(ProvenanceCommand::Export { .. })
+                    | Command::Transparency(TransparencyCommand::Audit { .. })
+                    | Command::Seed { .. }
+                    | Command::RestoreMatrixSecrets { .. }
+                    | Command::RestoreKeepass { .. }
+            ),
+        "--ephemeral is only supported on register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, restore-keepass, and restore-matrix-secrets",
+    )?;
+    refuse_if(
+        p.global.key_stdin
+            && !matches!(
+                command,
+                Command::Register { .. }
+                    | Command::Whoami
+                    | Command::Orgs
+                    | Command::Ls { .. }
+                    | Command::Backup { .. }
+                    | Command::Attribution { .. }
+                    | Command::History(_)
+                    | Command::Provenance(ProvenanceCommand::Export { .. })
+                    | Command::Transparency(TransparencyCommand::Audit { .. })
+                    | Command::Seed { .. }
+                    | Command::VerifySeed { .. }
+                    | Command::SeedSyncRefusals { .. }
+                    | Command::RestoreMatrixSecrets { .. }
+                    | Command::ExportMatrixSecrets { .. }
+                    | Command::RestoreKeepass { .. }
+                    | Command::ExportKeepass { .. }
+            ),
+        "--key-stdin is only supported on online commands (register, whoami, orgs, ls, backup, attribution, history, provenance export, transparency audit, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, export-matrix-secrets)",
+    )?;
+    refuse_if(
+        p.global.org.is_some()
+            && !matches!(
+                command,
+                Command::Ls { .. }
+                    | Command::Backup { .. }
+                    | Command::Attribution { .. }
+                    | Command::History(_)
+                    | Command::Provenance(ProvenanceCommand::Export { .. })
+                    | Command::Seed { .. }
+                    | Command::VerifySeed { .. }
+                    | Command::SeedSyncRefusals { .. }
+                    | Command::RestoreMatrixSecrets { .. }
+                    | Command::ExportMatrixSecrets { .. }
+                    | Command::RestoreKeepass { .. }
+                    | Command::ExportKeepass { .. }
+            ),
+        "--org is only supported on ls, backup, attribution, history, provenance export, seed, verify-seed, seed-sync-refusals, restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
+    )?;
     Ok(())
 }
 
 fn validate_provenance_and_output_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.output.is_some()
-        && !matches!(
-            command,
-            Command::Provenance(ProvenanceCommand::Export { .. })
-        )
-    {
-        return Err(CliError::Usage(
-            "-o / --output is only supported on `provenance export`".to_owned(),
-        ));
-    }
-    if p.trust_manifest.is_some()
-        && !matches!(
-            command,
-            Command::Provenance(_)
-                | Command::Transparency(
-                    TransparencyCommand::VerifyManifest { .. } | TransparencyCommand::Audit { .. }
-                )
-        )
-    {
-        return Err(CliError::Usage(
-            "--trust-manifest is only supported on `provenance export`, `provenance verify`, `transparency verify-manifest`, and `transparency audit`"
-                .to_owned(),
-        ));
-    }
-    if p.has(FLAG_JSON)
-        && !matches!(
-            command,
-            Command::Attribution { .. }
-                | Command::History(_)
-                | Command::Provenance(_)
-                | Command::Transparency(_)
-        )
-    {
-        return Err(CliError::Usage(
-            "--json is only supported on `attribution`, `history verify`, `provenance`, and `transparency`"
-                .to_owned(),
-        ));
-    }
+    refuse_if(
+        p.output.is_some()
+            && !matches!(
+                command,
+                Command::Provenance(ProvenanceCommand::Export { .. })
+            ),
+        "-o / --output is only supported on `provenance export`",
+    )?;
+    refuse_if(
+        p.trust_manifest.is_some()
+            && !matches!(
+                command,
+                Command::Provenance(_)
+                    | Command::Transparency(
+                        TransparencyCommand::VerifyManifest { .. }
+                            | TransparencyCommand::Audit { .. }
+                    )
+            ),
+        "--trust-manifest is only supported on `provenance export`, `provenance verify`, `transparency verify-manifest`, and `transparency audit`",
+    )?;
+    refuse_if(
+        p.has(FLAG_JSON)
+            && !matches!(
+                command,
+                Command::Attribution { .. }
+                    | Command::History(_)
+                    | Command::Provenance(_)
+                    | Command::Transparency(_)
+            ),
+        "--json is only supported on `attribution`, `history verify`, `provenance`, and `transparency`",
+    )?;
     Ok(())
 }
 
@@ -194,66 +168,54 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
     validate_seed_and_terms_flags(p, command)?;
     validate_provenance_and_output_flags(p, command)?;
     if p.label.is_some() {
-        if !matches!(command, Command::Login { .. } | Command::Register { .. }) {
-            return Err(CliError::Usage(
-                "--label is only supported on `login` and `register`".to_owned(),
-            ));
-        }
-        if p.global.key_stdin {
-            return Err(CliError::Usage(
-                "--label cannot be combined with --key-stdin".to_owned(),
-            ));
-        }
+        refuse_if(
+            !matches!(command, Command::Login { .. } | Command::Register { .. }),
+            "--label is only supported on `login` and `register`",
+        )?;
+        refuse_if(
+            p.global.key_stdin,
+            "--label cannot be combined with --key-stdin",
+        )?;
     }
-    if p.name.is_some()
-        && !matches!(
-            command,
-            Command::RestoreMatrixSecrets { .. }
-                | Command::ExportMatrixSecrets { .. }
-                | Command::RestoreKeepass { .. }
-                | Command::ExportKeepass { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--name is only supported on restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets"
-                .to_owned(),
-        ));
-    }
-    if p.key_file.is_some()
-        && !matches!(
-            command,
-            Command::RestoreKeepass { .. } | Command::ExportKeepass { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--key-file is only supported on `restore-keepass` and `export-keepass`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_ALL) && !matches!(command, Command::Logout { .. }) {
-        return Err(CliError::Usage(
-            "--all is only supported on `logout`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_NO_BLOBS) && !matches!(command, Command::Backup { .. }) {
-        return Err(CliError::Usage(
-            "--no-blobs is only supported on `backup`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_NO_PASSWORD)
-        && !matches!(
-            command,
-            Command::Backup { .. } | Command::SeedSyncRefusals { .. }
-        )
-    {
-        return Err(CliError::Usage(
-            "--no-password is only supported on `backup` and `seed-sync-refusals`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_INSPECT) && !matches!(command, Command::Restore { .. }) {
-        return Err(CliError::Usage(
-            "--inspect is only supported on `restore`".to_owned(),
-        ));
-    }
+    refuse_if(
+        p.name.is_some()
+            && !matches!(
+                command,
+                Command::RestoreMatrixSecrets { .. }
+                    | Command::ExportMatrixSecrets { .. }
+                    | Command::RestoreKeepass { .. }
+                    | Command::ExportKeepass { .. }
+            ),
+        "--name is only supported on restore-keepass, export-keepass, restore-matrix-secrets, and export-matrix-secrets",
+    )?;
+    refuse_if(
+        p.key_file.is_some()
+            && !matches!(
+                command,
+                Command::RestoreKeepass { .. } | Command::ExportKeepass { .. }
+            ),
+        "--key-file is only supported on `restore-keepass` and `export-keepass`",
+    )?;
+    refuse_if(
+        p.has(FLAG_ALL) && !matches!(command, Command::Logout { .. }),
+        "--all is only supported on `logout`",
+    )?;
+    refuse_if(
+        p.has(FLAG_NO_BLOBS) && !matches!(command, Command::Backup { .. }),
+        "--no-blobs is only supported on `backup`",
+    )?;
+    refuse_if(
+        p.has(FLAG_NO_PASSWORD)
+            && !matches!(
+                command,
+                Command::Backup { .. } | Command::SeedSyncRefusals { .. }
+            ),
+        "--no-password is only supported on `backup` and `seed-sync-refusals`",
+    )?;
+    refuse_if(
+        p.has(FLAG_INSPECT) && !matches!(command, Command::Restore { .. }),
+        "--inspect is only supported on `restore`",
+    )?;
     if p.has(FLAG_FORCE) {
         match command {
             Command::Backup { .. }
@@ -277,23 +239,19 @@ fn validate_command_specific_flags(p: &FlagValues, command: &Command) -> Result<
 }
 
 fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<(), CliError> {
-    if p.has(FLAG_ROSTER) && !matches!(command, Command::Seed { .. }) {
-        return Err(CliError::Usage(
-            "--roster is only supported on `seed`".to_owned(),
-        ));
-    }
-    if p.has(FLAG_SKIP_REMOTE) && !matches!(command, Command::SeedSyncRefusals { .. }) {
-        return Err(CliError::Usage(
-            "--skip-remote is only supported on `seed-sync-refusals`".to_owned(),
-        ));
-    }
-    if p.dataset_dir.is_some()
-        && !matches!(command, Command::Seed { .. } | Command::VerifySeed { .. })
-    {
-        return Err(CliError::Usage(
-            "--dataset-dir is only supported on `seed` and `verify-seed`".to_owned(),
-        ));
-    }
+    refuse_if(
+        p.has(FLAG_ROSTER) && !matches!(command, Command::Seed { .. }),
+        "--roster is only supported on `seed`",
+    )?;
+    refuse_if(
+        p.has(FLAG_SKIP_REMOTE) && !matches!(command, Command::SeedSyncRefusals { .. }),
+        "--skip-remote is only supported on `seed-sync-refusals`",
+    )?;
+    refuse_if(
+        p.dataset_dir.is_some()
+            && !matches!(command, Command::Seed { .. } | Command::VerifySeed { .. }),
+        "--dataset-dir is only supported on `seed` and `verify-seed`",
+    )?;
     if p.has(FLAG_ACCEPT_TERMS) {
         if matches!(
             command,
@@ -312,12 +270,10 @@ fn validate_seed_and_terms_flags(p: &FlagValues, command: &Command) -> Result<()
                 | Command::Seed { roster: true, .. }
                 | Command::SeedSyncRefusals { .. }
         );
-        if !allowed {
-            return Err(CliError::Usage(
-                "--accept-terms is only supported on `register`, `seed --roster`, and `seed-sync-refusals`"
-                    .to_owned(),
-            ));
-        }
+        refuse_if(
+            !allowed,
+            "--accept-terms is only supported on `register`, `seed --roster`, and `seed-sync-refusals`",
+        )?;
     }
     Ok(())
 }
@@ -354,6 +310,14 @@ fn validate_identity_flag(p: &FlagValues, command: &Command) -> Result<(), CliEr
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// Refuses the command line with `message` when `refused` holds.
+fn refuse_if(refused: bool, message: &str) -> Result<(), CliError> {
+    if refused {
+        return Err(CliError::Usage(message.to_owned()));
     }
     Ok(())
 }

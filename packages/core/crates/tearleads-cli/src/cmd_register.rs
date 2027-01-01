@@ -15,14 +15,17 @@ use tearleads_engine::blobs::PureRustBulkCrypto;
 use tearleads_engine::sync::SyncError;
 use tearleads_engine::sync::auth::AuthenticatedSession;
 use tearleads_host::account_store::NativeAccountStore;
-use tearleads_host::identity_index::{SavedIdentity, normalize_identity_label};
+use tearleads_host::clock_rng::{NativeClock, NativeRng};
+use tearleads_host::identity_index::normalize_identity_label;
 use tearleads_host::keychain::KeychainBackend;
+use tearleads_host::targets::TargetName;
 
 use crate::args::GlobalOptions;
+use crate::cmd_identity::save_identity;
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, DerivedIdentity, HttpPortFactory, derive_identity_from_phrase, printable,
-    resolve_api_origin, short_fingerprint, with_authenticated_session,
+    resolve_api_origin, with_authenticated_session,
 };
 use crate::trace::{Tracer, TracingHttpPort};
 
@@ -131,31 +134,15 @@ pub(crate) fn run_register<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         return Ok(());
     }
 
-    let saved = SavedIdentity {
-        signing_fingerprint: derived.signing_fingerprint.clone(),
-        user_id: user_id.clone(),
-        label: normalized_label.clone(),
-    };
-    let _ = tracer.span(
-        &format!("save recovery key in {}", env.key_store.label()),
-        || {
-            env.key_store
-                .save_identity(global.target, saved, &derived.normalized_phrase)
-                .map_err(CliError::from)
-        },
+    save_identity(
+        env,
+        global,
+        &derived,
+        normalized_label.as_deref(),
+        &user_id,
+        tracer,
+        io,
     )?;
-
-    let label_note = normalized_label
-        .as_deref()
-        .map_or_else(String::new, |l| format!(" ({l})"));
-    io.write_stdout_line(&printable(&format!(
-        "Saved {} identity {}{} for user {} in {}.",
-        global.target,
-        short_fingerprint(&derived.signing_fingerprint),
-        label_note,
-        user_id,
-        env.key_store.label()
-    )))?;
     Ok(())
 }
 
@@ -260,14 +247,54 @@ pub(crate) fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     tracer: &Tracer,
     io: &mut I,
 ) -> Result<RegisteredIdentity, CliError> {
-    let raw_http = env.http_factory.create(api_origin)?;
-    let mut http = TracingHttpPort::new(raw_http, api_origin, tracer.clone());
-    let mut client = crate::io_ctx::new_cli_sync_client(api_origin, &mut http, &env.clock, tracer)?;
+    register_identity(
+        &env.http_factory,
+        env.clock,
+        &mut env.rng,
+        &AccountRegistration {
+            target: global.target,
+            api_origin,
+            derived,
+            accepted_legal_terms_version,
+            span: "register",
+        },
+        tracer,
+        io,
+    )
+}
 
-    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
-    let now_iso = env.clock.now_iso();
-    let mut store =
-        NativeAccountStore::open_ephemeral(global.target, &derived.signing_fingerprint, now_ms)?;
+/// The account that [`register_identity`] creates.
+pub(crate) struct AccountRegistration<'a> {
+    pub(crate) target: TargetName,
+    pub(crate) api_origin: &'a str,
+    pub(crate) derived: &'a DerivedIdentity,
+    pub(crate) accepted_legal_terms_version: &'a str,
+    /// The name of the trace span.
+    pub(crate) span: &'a str,
+}
+
+/// Registers an account with the provisioned Trash system container.
+pub(crate) fn register_identity<F: HttpPortFactory, I: CliIo>(
+    http_factory: &F,
+    clock: NativeClock,
+    rng: &mut NativeRng,
+    registration: &AccountRegistration<'_>,
+    tracer: &Tracer,
+    io: &mut I,
+) -> Result<RegisteredIdentity, CliError> {
+    let derived = registration.derived;
+    let raw_http = http_factory.create(registration.api_origin)?;
+    let mut http = TracingHttpPort::new(raw_http, registration.api_origin, tracer.clone());
+    let mut client =
+        crate::io_ctx::new_cli_sync_client(registration.api_origin, &mut http, &clock, tracer)?;
+
+    let now_ms = i64::try_from(clock.now_ms()).unwrap_or(i64::MAX);
+    let now_iso = clock.now_iso();
+    let mut store = NativeAccountStore::open_ephemeral(
+        registration.target,
+        &derived.signing_fingerprint,
+        now_ms,
+    )?;
     let root_keys = RootKeyMaterial {
         signing_public_key: derived.keys.signing_public_key.clone(),
         signing_secret_key: derived.keys.signing_secret_key.clone(),
@@ -283,7 +310,7 @@ pub(crate) fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let crypto = PureRustBulkCrypto;
     let input = RegisterUserInput {
         root_keys: &root_keys,
-        accepted_legal_terms_version,
+        accepted_legal_terms_version: registration.accepted_legal_terms_version,
         user_id: None,
         root_container_id: None,
         device_label: None,
@@ -294,9 +321,8 @@ pub(crate) fn create_account<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         now_iso: &now_iso,
     };
 
-    let outcome = tracer.span("register", || {
-        register_user(store.db_mut(), &mut client, &crypto, &mut env.rng, &input)
-            .map_err(CliError::from)
+    let outcome = tracer.span(registration.span, || {
+        register_user(store.db_mut(), &mut client, &crypto, rng, &input).map_err(CliError::from)
     });
     store.close_now();
     tracer.flush(io);

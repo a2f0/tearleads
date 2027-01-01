@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use loro::LoroDoc;
@@ -39,6 +39,12 @@ pub(crate) struct TransferMockServer {
 }
 
 impl TransferMockServer {
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, TransferState>, CliError> {
+        self.state
+            .lock()
+            .map_err(|_| CliError::Runtime("mock server lock poisoned".to_owned()))
+    }
+
     pub(crate) fn start(entropy_fill: u8, expected_sign_origin: String) -> Result<Self, CliError> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let addr = listener.local_addr()?;
