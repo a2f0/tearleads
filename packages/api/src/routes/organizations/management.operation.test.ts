@@ -1,13 +1,16 @@
-import { expect, test } from "bun:test";
+import { test } from "bun:test";
 import {
   createOrganizationGroupOperation,
   deleteOrganizationGroupOperation,
-  operationRoutePath,
   updateOrganizationProfileOperation,
   updateOrganizationRosterEntryOperation,
   updateOrganizationRosterTwoFactorOperation,
 } from "@tearleads/validators/operation";
 import type { MiddlewareHandler } from "hono";
+import {
+  expectRouteBoundaryErrors,
+  expectRoutesRegisterOperations,
+} from "../../../test/helpers/routes/operationRouteFixtures";
 import type { SessionEnv } from "../../middleware/session";
 import type { ApiServiceRuntime } from "../../services/runtime";
 import { createOrganizationMutationsRoute } from "./mutations";
@@ -34,119 +37,108 @@ function createRoutes(requireAuth: MiddlewareHandler<SessionEnv>) {
 
 test("organization management routes register from shared operations", () => {
   const routes = createRoutes((_c, next) => next());
-  const registrations = [
-    ...routes.mutations.routes,
-    ...routes.profile.routes,
-    ...routes.roster.routes,
-  ];
-  for (const operation of [
-    createOrganizationGroupOperation,
-    deleteOrganizationGroupOperation,
-    updateOrganizationProfileOperation,
-    updateOrganizationRosterEntryOperation,
-    updateOrganizationRosterTwoFactorOperation,
-  ]) {
-    expect(
-      registrations.some(
-        ({ method, path }) =>
-          method === operation.method && path === operationRoutePath(operation),
-      ),
-    ).toBe(true);
-  }
+  expectRoutesRegisterOperations([
+    { operation: createOrganizationGroupOperation, route: routes.mutations },
+    { operation: deleteOrganizationGroupOperation, route: routes.mutations },
+    { operation: updateOrganizationProfileOperation, route: routes.profile },
+    { operation: updateOrganizationRosterEntryOperation, route: routes.roster },
+    {
+      operation: updateOrganizationRosterTwoFactorOperation,
+      route: routes.roster,
+    },
+  ]);
 });
 
 test("organization management authenticates before boundary validation", async () => {
   const routes = createRoutes(async (c) =>
     c.json({ error: "Unauthorized" }, 401),
   );
-  const response = await routes.mutations.request(
-    "/organizations/invalid/groups",
-    {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: createOrganizationGroupOperation.method,
-    },
+  await expectRouteBoundaryErrors(
+    routes.mutations,
+    [
+      {
+        body: "{}",
+        method: createOrganizationGroupOperation.method,
+        path: "/organizations/invalid/groups",
+      },
+    ],
+    { error: "Unauthorized", status: 401 },
   );
-
-  expect(response.status).toBe(401);
-  expect(await response.json()).toEqual({ error: "Unauthorized" });
 });
 
 test("organization management rejects invalid bodies at the HTTP boundary", async () => {
   const routes = createRoutes((_c, next) => next());
-  const requests = [
-    routes.mutations.request(`/organizations/${organizationId}/groups`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: createOrganizationGroupOperation.method,
-    }),
-    routes.profile.request(`/organizations/${organizationId}/profile`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: updateOrganizationProfileOperation.method,
-    }),
-    routes.roster.request(`/organizations/${organizationId}/roster/${userId}`, {
-      body: "{}",
-      headers: { "Content-Type": "application/json" },
-      method: updateOrganizationRosterEntryOperation.method,
-    }),
-  ];
-
-  for (const request of requests) {
-    const response = await request;
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "Invalid request" });
+  for (const [route, method, path] of [
+    [
+      routes.mutations,
+      createOrganizationGroupOperation.method,
+      `/organizations/${organizationId}/groups`,
+    ],
+    [
+      routes.profile,
+      updateOrganizationProfileOperation.method,
+      `/organizations/${organizationId}/profile`,
+    ],
+    [
+      routes.roster,
+      updateOrganizationRosterEntryOperation.method,
+      `/organizations/${organizationId}/roster/${userId}`,
+    ],
+  ] as const) {
+    await expectRouteBoundaryErrors(route, [{ body: "{}", method, path }], {
+      error: "Invalid request",
+      status: 400,
+    });
   }
 });
 
 test("organization management rejects invalid path parameters at the HTTP boundary", async () => {
   const routes = createRoutes((_c, next) => next());
-  const deleteResponse = await routes.mutations.request(
-    `/organizations/${organizationId}/groups/invalid`,
-    { method: deleteOrganizationGroupOperation.method },
+  await expectRouteBoundaryErrors(
+    routes.mutations,
+    [
+      {
+        method: deleteOrganizationGroupOperation.method,
+        path: `/organizations/${organizationId}/groups/invalid`,
+      },
+    ],
+    { error: "Invalid organization group route", status: 400 },
   );
-  const profileResponse = await routes.profile.request(
-    "/organizations/invalid/profile",
-    {
-      body: JSON.stringify({ profileDocumentId: null }),
-      headers: { "Content-Type": "application/json" },
-      method: updateOrganizationProfileOperation.method,
-    },
+  await expectRouteBoundaryErrors(
+    routes.profile,
+    [
+      {
+        body: JSON.stringify({ profileDocumentId: null }),
+        method: updateOrganizationProfileOperation.method,
+        path: "/organizations/invalid/profile",
+      },
+    ],
+    { error: "Invalid organizationId", status: 400 },
   );
-  const rosterResponse = await routes.roster.request(
-    `/organizations/${organizationId}/roster/invalid`,
-    {
-      body: JSON.stringify({ profileDocumentId: null }),
-      headers: { "Content-Type": "application/json" },
-      method: updateOrganizationRosterEntryOperation.method,
-    },
+  await expectRouteBoundaryErrors(
+    routes.roster,
+    [
+      {
+        body: JSON.stringify({ profileDocumentId: null }),
+        method: updateOrganizationRosterEntryOperation.method,
+        path: `/organizations/${organizationId}/roster/invalid`,
+      },
+    ],
+    { error: "Invalid roster route", status: 400 },
   );
-
-  expect(await deleteResponse.json()).toEqual({
-    error: "Invalid organization group route",
-  });
-  expect(await profileResponse.json()).toEqual({
-    error: "Invalid organizationId",
-  });
-  expect(await rosterResponse.json()).toEqual({
-    error: "Invalid roster route",
-  });
-  for (const response of [deleteResponse, profileResponse, rosterResponse]) {
-    expect(response.status).toBe(400);
-  }
 });
 
 test("organization management returns JSON for malformed request bodies", async () => {
   const routes = createRoutes((_c, next) => next());
-  const response = await routes.profile.request(
-    `/organizations/${organizationId}/profile`,
-    {
-      body: "{",
-      headers: { "Content-Type": "application/json" },
-      method: updateOrganizationProfileOperation.method,
-    },
+  await expectRouteBoundaryErrors(
+    routes.profile,
+    [
+      {
+        body: "{",
+        method: updateOrganizationProfileOperation.method,
+        path: `/organizations/${organizationId}/profile`,
+      },
+    ],
+    { error: "Invalid request", status: 400 },
   );
-
-  expect(response.status).toBe(400);
-  expect(await response.json()).toEqual({ error: "Invalid request" });
 });

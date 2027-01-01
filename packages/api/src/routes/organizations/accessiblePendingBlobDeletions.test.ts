@@ -220,21 +220,22 @@ test("sealed cursors reject cross-user, cross-org, forged and outsider requests 
     organizationId: aliceSecondOrgId,
   });
 
-  const blob1 = await seedDetachedBlobForDocument({
-    blobId: "00000000-0000-4000-8000-000000000001",
-    documentId: f.docA.documentId,
-    organizationId: f.organizationId,
-  });
-  const blob2 = await seedDetachedBlobForDocument({
-    blobId: "00000000-0000-4000-8000-000000000002",
-    documentId: f.docA.documentId,
-    organizationId: f.organizationId,
-  });
-  await seedDetachedBlobForDocument({
-    blobId: "00000000-0000-4000-8000-000000000003",
-    documentId: f.docPrivate.documentId,
-    organizationId: f.organizationId,
-  });
+  const [blob1, blob2] = await Promise.all(
+    (
+      [
+        ["00000000-0000-4000-8000-000000000001", f.docA.documentId],
+        ["00000000-0000-4000-8000-000000000002", f.docA.documentId],
+        ["00000000-0000-4000-8000-000000000003", f.docPrivate.documentId],
+      ] as const
+    ).map(([blobId, documentId]) =>
+      seedDetachedBlobForDocument({
+        blobId,
+        documentId,
+        organizationId: f.organizationId,
+      }),
+    ),
+  );
+  if (!blob1 || !blob2) throw new Error("Expected seeded blobs");
 
   const first = await fetchAccessiblePendingDeletionsPage(
     f.organizationId,

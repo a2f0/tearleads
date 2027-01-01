@@ -17,15 +17,9 @@ import { headersValidator } from "../../validators/headers";
 import { jsonRequestValidator } from "../../validators/jsonRequest";
 import { pathParamsValidator } from "../../validators/pathParams";
 import { queryParamsValidator } from "../../validators/queryParams";
-import { toPrincipalHistoryPreparationResponse } from "../principals/preparationResponse";
-import {
-  readKnownTransparencyCheckpoints,
-  respondToTransparencyProofError,
-} from "../transparency/checkpointHeader";
-import {
-  type OrganizationsRouterDeps,
-  toOrganizationManagerErrorResponse,
-} from "./shared";
+import { readKnownTransparencyCheckpoints } from "../transparency/checkpointHeader";
+import { respondWithOrganizationGroupMutationJson } from "./registerOrgRoute";
+import type { OrganizationsRouterDeps } from "./shared";
 
 export function createOrganizationMutationsRoute({
   requireAuth,
@@ -44,33 +38,20 @@ export function createOrganizationMutationsRoute({
       "Invalid organizationId",
     ),
     queryParamsValidator(createOrganizationGroupOperation.query),
-    async (c) => {
-      const { organizationId } = c.req.valid("param");
-
-      try {
-        return c.json<CreateOrganizationGroupResponse>(
-          await createOrganizationGroup(
+    (c) =>
+      respondWithOrganizationGroupMutationJson<CreateOrganizationGroupResponse>(
+        c,
+        (sessionUserId) =>
+          createOrganizationGroup(
             runtime,
-            organizationId,
-            c.get("session").userId,
+            c.req.valid("param").organizationId,
+            sessionUserId,
             c.req.valid("json"),
             c.req.url,
             c.req.valid("query").readModelCursor,
             readKnownTransparencyCheckpoints(c.req.valid("header")),
           ),
-        );
-      } catch (error) {
-        const response =
-          respondToTransparencyProofError(c, error) ??
-          toPrincipalHistoryPreparationResponse(error) ??
-          toOrganizationManagerErrorResponse(error);
-        if (response) {
-          return response;
-        }
-
-        throw error;
-      }
-    },
+      ),
   );
 
   route.on(
@@ -83,32 +64,21 @@ export function createOrganizationMutationsRoute({
       "Invalid organization group route",
     ),
     jsonRequestValidator(deleteOrganizationGroupOperation.body),
-    async (c) => {
+    (c) => {
       const { groupId, organizationId } = c.req.valid("param");
-
-      try {
-        return c.json<DeleteOrganizationGroupResponse>(
-          await deleteOrganizationGroup(
+      return respondWithOrganizationGroupMutationJson<DeleteOrganizationGroupResponse>(
+        c,
+        (sessionUserId) =>
+          deleteOrganizationGroup(
             runtime,
             organizationId,
             groupId,
-            c.get("session").userId,
+            sessionUserId,
             c.req.valid("json"),
             c.req.url,
             readKnownTransparencyCheckpoints(c.req.valid("header")),
           ),
-        );
-      } catch (error) {
-        const response =
-          respondToTransparencyProofError(c, error) ??
-          toPrincipalHistoryPreparationResponse(error) ??
-          toOrganizationManagerErrorResponse(error);
-        if (response) {
-          return response;
-        }
-
-        throw error;
-      }
+      );
     },
   );
 
