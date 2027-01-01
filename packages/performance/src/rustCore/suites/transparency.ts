@@ -19,6 +19,7 @@ import {
   type OperationSpec,
   type SuiteContext,
 } from "../suite";
+import { refused, verifyOperation } from "./verification";
 
 const TREE_SIZE = 256;
 const PREVIOUS_TREE_SIZE = 100;
@@ -159,18 +160,15 @@ async function checkForgedProofs(
   const neighbor = leaves[LEAF_INDEX + 1] ?? "";
   const wrongPrevious = checkpoint(PREVIOUS_TREE_SIZE, head.rootHash);
   const refusedByCrypto =
-    !(
-      await verifyTransparencyInclusionProof({
-        ...inclusion,
-        leafHash: neighbor,
-      })
-    ).ok &&
-    !(
-      await verifyTransparencyConsistencyProof({
+    (await refused(
+      verifyTransparencyInclusionProof({ ...inclusion, leafHash: neighbor }),
+    )) &&
+    (await refused(
+      verifyTransparencyConsistencyProof({
         ...consistency,
         previousCheckpoint: wrongPrevious,
-      })
-    ).ok;
+      }),
+    ));
   const refusedByCore =
     !accepts(
       transparency.verifyInclusionProof({
@@ -210,40 +208,26 @@ function operations(
         transparency.merkleRoot({ leafHashes: packedLeaves });
       },
     },
-    {
+    verifyOperation({
       id: "transparency.inclusion-verify-256",
       group: "Merkle proofs",
       label: `Inclusion proof verify (${TREE_SIZE} leaves)`,
       iterationsPerSample: 600,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        if (!(await verifyTransparencyInclusionProof(inclusion)).ok) {
-          throw new Error("inclusion proof refused");
-        }
-      },
-      runRust: () => {
-        if (!accepts(transparency.verifyInclusionProof(wireInclusion))) {
-          throw new Error("inclusion proof refused");
-        }
-      },
-    },
-    {
+      subject: "inclusion proof",
+      verify: () => verifyTransparencyInclusionProof(inclusion),
+      acceptedByCore: () =>
+        accepts(transparency.verifyInclusionProof(wireInclusion)),
+    }),
+    verifyOperation({
       id: "transparency.consistency-verify-256",
       group: "Merkle proofs",
       label: `Consistency proof verify (${PREVIOUS_TREE_SIZE} to ${TREE_SIZE} leaves)`,
       iterationsPerSample: 600,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        if (!(await verifyTransparencyConsistencyProof(consistency)).ok) {
-          throw new Error("consistency proof refused");
-        }
-      },
-      runRust: () => {
-        if (!accepts(transparency.verifyConsistencyProof(wireConsistency))) {
-          throw new Error("consistency proof refused");
-        }
-      },
-    },
+      subject: "consistency proof",
+      verify: () => verifyTransparencyConsistencyProof(consistency),
+      acceptedByCore: () =>
+        accepts(transparency.verifyConsistencyProof(wireConsistency)),
+    }),
   ];
 }
 

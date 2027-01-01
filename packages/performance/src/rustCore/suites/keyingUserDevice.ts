@@ -14,12 +14,15 @@ import {
   type OperationSpec,
   type SuiteContext,
 } from "../suite";
-import { clearVerifiedSignatureCaches } from "./signatureCaches";
-
-/** An honest artifact as it crosses: its JSON, which needs no note. */
-function artifact(value: unknown) {
-  return { json: JSON.stringify(value), notes: [] };
-}
+import {
+  accepted,
+  artifact,
+  firstSight,
+  obligationHolds,
+  obligationsHoldInBatch,
+  refused,
+  verifyOperation,
+} from "./verification";
 
 type RotatedChain = Awaited<ReturnType<typeof createRotatedUserDeviceChain>>;
 
@@ -45,17 +48,10 @@ async function chainOperation(
     return (
       outcome.case === "value" &&
       obligations.length === request.links.length &&
-      pqc.mlDsa87VerifyBatch({
-        items: obligations.map(({ signature, message, publicKey }) => ({
-          signature,
-          message,
-          publicKey,
-        })),
-      }).allValid
+      obligationsHoldInBatch(pqc, obligations)
     );
   };
-  const verified = await verifyUserDeviceChain(chainInput);
-  if (!verified.ok) throw verified.error;
+  await accepted(verifyUserDeviceChain(chainInput));
   const withoutGenesis = { links: chain.links.slice(1) };
   crossCheck(
     verifyInCore(chainRequest) &&
@@ -63,27 +59,20 @@ async function chainOperation(
         ...chainRequest,
         links: withoutGenesis.links.map(artifact),
       }) &&
-      !(await verifyUserDeviceChain({ ...chainInput, ...withoutGenesis })).ok,
+      (await refused(
+        verifyUserDeviceChain({ ...chainInput, ...withoutGenesis }),
+      )),
     "a user device chain verifier accepts a chain it should refuse",
   );
-  return {
+  return verifyOperation({
     id: "keying-user-device.verify-chain",
     group: "Device chain",
     label: "Verify a device chain (genesis + rotation, first sight)",
     iterationsPerSample: 60,
-    activeBackend: "rust-wasm",
-    runActive: async () => {
-      clearVerifiedSignatureCaches();
-      if (!(await verifyUserDeviceChain(chainInput)).ok) {
-        throw new Error("user device chain refused");
-      }
-    },
-    runRust: () => {
-      if (!verifyInCore(chainRequest)) {
-        throw new Error("user device chain refused");
-      }
-    },
-  };
+    subject: "user device chain",
+    verify: firstSight(() => verifyUserDeviceChain(chainInput)),
+    acceptedByCore: () => verifyInCore(chainRequest),
+  });
 }
 
 type Progress = RotatedChain["previous"];
@@ -182,76 +171,51 @@ async function stateOperations(
   });
   const bundleInCore = (request: typeof bundleRequest): boolean => {
     const { obligations, outcome } = core.verifyUserDeviceStateBundle(request);
-    const [signature] = obligations;
+    const [obligation] = obligations;
     return (
       outcome.case === "value" &&
-      signature !== undefined &&
-      pqc.mlDsa87Verify({
-        signature: signature.signature,
-        message: signature.message,
-        publicKey: signature.publicKey,
-      }).valid
+      obligation !== undefined &&
+      obligationHolds(pqc, obligation)
     );
   };
   const headInCore = (request: typeof headRequest): boolean =>
     core.verifyUserDeviceHeadArtifacts(request).outcome.case === "value";
 
-  const verifiedBundle = await verifyUserDeviceStateBundle(bundleInput);
-  const verifiedArtifacts = await verifyUserDeviceHeadArtifacts(headArtifacts);
-  if (!verifiedBundle.ok) throw verifiedBundle.error;
-  if (!verifiedArtifacts.ok) throw verifiedArtifacts.error;
+  await accepted(verifyUserDeviceStateBundle(bundleInput));
+  await accepted(verifyUserDeviceHeadArtifacts(headArtifacts));
   crossCheck(
     bundleInCore(bundleRequest) &&
       headInCore(headRequest) &&
       !bundleInCore({ ...bundleRequest, keyEnvelopes: artifact([]) }) &&
       !headInCore({ ...headRequest, keyEnvelopes: artifact([]) }) &&
-      !(await verifyUserDeviceStateBundle({ ...bundleInput, progress: null }))
-        .ok &&
-      !(
-        await verifyUserDeviceHeadArtifacts({
-          ...headArtifacts,
-          keyEnvelopes: [],
-        })
-      ).ok,
+      (await refused(
+        verifyUserDeviceStateBundle({ ...bundleInput, progress: null }),
+      )) &&
+      (await refused(
+        verifyUserDeviceHeadArtifacts({ ...headArtifacts, keyEnvelopes: [] }),
+      )),
     "a user device state verifier accepts an artifact it should refuse",
   );
 
   return [
-    {
+    verifyOperation({
       id: "keying-user-device.verify-state-bundle",
       group: "Device state",
       label: "Verify a device state bundle (rotation, first sight)",
       iterationsPerSample: 90,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        clearVerifiedSignatureCaches();
-        if (!(await verifyUserDeviceStateBundle(bundleInput)).ok) {
-          throw new Error("user device state bundle refused");
-        }
-      },
-      runRust: () => {
-        if (!bundleInCore(bundleRequest)) {
-          throw new Error("user device state bundle refused");
-        }
-      },
-    },
-    {
+      subject: "user device state bundle",
+      verify: firstSight(() => verifyUserDeviceStateBundle(bundleInput)),
+      acceptedByCore: () => bundleInCore(bundleRequest),
+    }),
+    verifyOperation({
       id: "keying-user-device.verify-head-artifacts",
       group: "Device state",
       label: "Verify the head's key envelopes and keyring",
       iterationsPerSample: 900,
-      activeBackend: "rust-wasm",
-      runActive: async () => {
-        if (!(await verifyUserDeviceHeadArtifacts(headArtifacts)).ok) {
-          throw new Error("user device head artifacts refused");
-        }
-      },
-      runRust: () => {
-        if (!headInCore(headRequest)) {
-          throw new Error("user device head artifacts refused");
-        }
-      },
-    },
+      subject: "user device head artifacts",
+      verify: () => verifyUserDeviceHeadArtifacts(headArtifacts),
+      acceptedByCore: () => headInCore(headRequest),
+    }),
   ];
 }
 
