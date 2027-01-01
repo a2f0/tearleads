@@ -4,168 +4,143 @@ import { packageSourcePath } from "./dependencySourceRoots";
 // `subsystem-imports-use-declared-surface` in subsystemSurfaces.ts.
 const sdk = packageSourcePath.clientSdk;
 
-function sdkFiles(...relativePaths: readonly string[]): string[] {
-  return relativePaths.map((relativePath) => `${sdk}/${relativePath}`);
-}
+export const clientSdkDocumentDataFiles = [
+  "data/documents/documentAttachment.ts",
+  "data/documents/documentCalendarProjection.ts",
+  "data/documents/documentConstants.ts",
+  "data/documents/documentKindRegistry.ts",
+  "data/documents/documentKindTypes.ts",
+  "data/documents/documentRestore.ts",
+  "data/documents/documentRowTypes.ts",
+  "data/documents/documentSearchProjection.ts",
+  "data/documents/documentSummary.ts",
+  "data/documents/envFile.ts",
+] as const;
 
-export const documentStoreClientSurface = [`${sdk}/client/documents/index.ts`];
+const clientSdkSurfaceRelativePaths: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "Document Store Client": ["client/documents/index.ts"],
+  "Document Projection Contracts": [
+    "data/documents/shared/stableDocumentId.ts",
+  ],
+  "Document Store & Sync": [
+    ...clientSdkDocumentDataFiles,
+    "stores/documents/types.ts",
+    "workflows/documents/attachments/thumbnailDrawLog.ts",
+    "workflows/documents/history/documentHistoryChange.ts",
+    "workflows/documents/history/documentHistoryTypes.ts",
+    "workflows/documents/sync/syncTrace.ts",
+    "workflows/documents/syncPlan/documentRawHistoryError.ts",
+  ],
+  "Container Contents Client": ["client/containerContents/index.ts"],
+  "Container Contents": [
+    "stores/container-contents/types.ts",
+    "workflows/container-contents/calendar/calendarTypes.ts",
+    "workflows/container-contents/documentQueries/types.ts",
+    "workflows/container-contents/info/blobInfoTypes.ts",
+    "workflows/container-contents/info/containerInfoTypes.ts",
+    "workflows/container-contents/info/documentInfoTypes.ts",
+    "workflows/container-contents/pendingWrites/pendingWritesTypes.ts",
+    "workflows/container-contents/search/searchTypes.ts",
+    "workflows/container-contents/syncState.ts",
+    "workflows/container-contents/systemSlot.ts",
+  ],
+  "Container Data": ["data/containers/shared/containerPathLimits.ts"],
+  "Local Backup": [
+    "data/backup/backupConstants.ts",
+    "data/backup/backupFileHeader.ts",
+    "data/backup/backupRestoreConflict.ts",
+    "data/backup/backupTypes.ts",
+  ],
+  "Blob Storage Client": ["client/blobs/index.ts"],
+  "Client Blob Storage": [
+    "data/blobs/blobContracts.ts",
+    "data/blobs/blobThumbnails.ts",
+    "data/blobs/coLocatedRustBlobStore.ts",
+    "data/blobs/createBlobStore.ts",
+    "data/blobs/encryptedBlobStore.ts",
+    "data/blobs/memoryBlobStore.ts",
+    "data/blobs/opfsBlobStore.ts",
+    "workflows/blobs/upload/bindTrace.ts",
+  ],
+  "Organization Client": ["client/organizations/index.ts"],
+  "Organization Read Models": [
+    "workflows/organizations/billing.ts",
+    "workflows/organizations/profiles/organizationProfileMetadata.ts",
+    "workflows/organizations/profiles/rosterProfileMetadata.ts",
+    "workflows/organizations/readModel/types.ts",
+  ],
+  "Root Console Client": ["client/root/index.ts", "workflows/root/index.ts"],
+  "Principal Policy (client)": [
+    "data/principals/principalMutationJournalRecord.ts",
+    "data/principals/principalMutationJournalShape.ts",
+  ],
+  "Client Registration": [
+    "workflows/registration/legalTermsOutdatedError.ts",
+    "workflows/registration/registrationIds.ts",
+  ],
+  "Device-First Sync Client": ["client/deviceFirst/index.ts"],
+  "Sync Coordination": [
+    "data/shared/domainScope.ts",
+    "data/sync/crdtPeerSeed.ts",
+    "data/sync/downloadHistory.ts",
+    "data/sync/syncAttention.ts",
+    "data/sync/syncTelemetry.ts",
+  ],
+  "Identity & Session": [
+    "data/trustedUserIdentity/admission.ts",
+    "data/trustedUserIdentity/identityLink.ts",
+    "data/trustedUserIdentity/trustDomain.ts",
+    "data/trustedUserIdentity/validation.ts",
+  ],
+  "Identity & Session Client": [
+    "client/identity/index.ts",
+    "client/identity/keyPackage.ts",
+    "client/identity/userIdentities.ts",
+    "client/session/accountDeletion.ts",
+    "client/session/engineShellSession.ts",
+    "client/session/installDevice.ts",
+    "client/session/sessionLifetime.ts",
+    "client/session/sessionRecoveryErrors.ts",
+    "client/session/sessionRootAuthority.ts",
+    "client/session/sessionTypes.ts",
+    "client/twoFactor/index.ts",
+    "client/twoFactor/twoFactorTypes.ts",
+  ],
+  "Local Keyring": [
+    "client/localKeyring/index.ts",
+    "client/localKeyring/localKeyringPinCode.ts",
+  ],
+  "Client Purchases": [
+    "client/billing/directCheckout.ts",
+    "client/billing/purchases.ts",
+  ],
+  "Keying Verification": [
+    "data/keying/",
+    "data/keyingProjectionVerification/cancellation.ts",
+  ],
+  "Security Incident Client": ["client/securityIncidents/index.ts"],
+  "Security Incident Detection": ["data/shared/securityIncidents.ts"],
+  "Rust Engine Client": ["engine/index.ts"],
+  "Rust Engine Workflows": [
+    "engine-workflows/index.ts",
+    "engine-workflows/org/defaultProvisionedSystemContainers.ts",
+  ],
+  "SDK Runtime & Composition Root": [
+    "client/index.ts",
+    "Tearleads.ts",
+    "TearleadsOptions.ts",
+    "client/host/",
+    "client/runtime/database.ts",
+    "index.ts",
+  ],
+};
 
-export const documentProjectionContractsSurface = [
-  `${sdk}/data/documents/shared/stableDocumentId.ts`,
-];
-
-export const documentStoreSurface = [
-  `${sdk}/data/documents/documentAttachment.ts`,
-  `${sdk}/data/documents/documentCalendarProjection.ts`,
-  `${sdk}/data/documents/documentConstants.ts`,
-  `${sdk}/data/documents/documentKindRegistry.ts`,
-  `${sdk}/data/documents/documentKindTypes.ts`,
-  `${sdk}/data/documents/documentRestore.ts`,
-  `${sdk}/data/documents/documentRowTypes.ts`,
-  `${sdk}/data/documents/documentSearchProjection.ts`,
-  `${sdk}/data/documents/documentSummary.ts`,
-  `${sdk}/data/documents/envFile.ts`,
-  `${sdk}/stores/documents/types.ts`,
-  `${sdk}/workflows/documents/attachments/thumbnailDrawLog.ts`,
-  `${sdk}/workflows/documents/history/documentHistoryChange.ts`,
-  `${sdk}/workflows/documents/history/documentHistoryTypes.ts`,
-  `${sdk}/workflows/documents/sync/syncTrace.ts`,
-  `${sdk}/workflows/documents/syncPlan/documentRawHistoryError.ts`,
-];
-
-export const containerContentsClientSurface = [
-  `${sdk}/client/containerContents/index.ts`,
-];
-
-export const containerContentsSurface = [
-  `${sdk}/stores/container-contents/types.ts`,
-  `${sdk}/workflows/container-contents/calendar/calendarTypes.ts`,
-  `${sdk}/workflows/container-contents/documentQueries/types.ts`,
-  `${sdk}/workflows/container-contents/info/blobInfoTypes.ts`,
-  `${sdk}/workflows/container-contents/info/containerInfoTypes.ts`,
-  `${sdk}/workflows/container-contents/info/documentInfoTypes.ts`,
-  `${sdk}/workflows/container-contents/pendingWrites/pendingWritesTypes.ts`,
-  `${sdk}/workflows/container-contents/search/searchTypes.ts`,
-  `${sdk}/workflows/container-contents/syncState.ts`,
-  `${sdk}/workflows/container-contents/systemSlot.ts`,
-];
-
-export const containerDataSurface = [
-  `${sdk}/data/containers/shared/containerPathLimits.ts`,
-];
-
-export const localBackupSurface = [
-  `${sdk}/data/backup/backupConstants.ts`,
-  `${sdk}/data/backup/backupFileHeader.ts`,
-  `${sdk}/data/backup/backupRestoreConflict.ts`,
-  `${sdk}/data/backup/backupTypes.ts`,
-];
-
-export const blobStorageClientSurface = [`${sdk}/client/blobs/index.ts`];
-
-export const blobStorageSurface = [
-  `${sdk}/data/blobs/blobContracts.ts`,
-  `${sdk}/data/blobs/blobThumbnails.ts`,
-  `${sdk}/data/blobs/coLocatedRustBlobStore.ts`,
-  `${sdk}/data/blobs/createBlobStore.ts`,
-  `${sdk}/data/blobs/encryptedBlobStore.ts`,
-  `${sdk}/data/blobs/memoryBlobStore.ts`,
-  `${sdk}/data/blobs/opfsBlobStore.ts`,
-  `${sdk}/workflows/blobs/upload/bindTrace.ts`,
-];
-
-export const organizationClientSurface = [
-  `${sdk}/client/organizations/index.ts`,
-];
-
-export const organizationReadModelSurface = [
-  `${sdk}/workflows/organizations/billing.ts`,
-  `${sdk}/workflows/organizations/profiles/organizationProfileMetadata.ts`,
-  `${sdk}/workflows/organizations/profiles/rosterProfileMetadata.ts`,
-  `${sdk}/workflows/organizations/readModel/types.ts`,
-];
-
-export const rootConsoleSurface = [
-  `${sdk}/client/root/index.ts`,
-  `${sdk}/workflows/root/index.ts`,
-];
-
-export const principalPolicySurface = sdkFiles(
-  "data/principals/principalMutationJournalRecord.ts",
-  "data/principals/principalMutationJournalShape.ts",
-);
-
-export const registrationSurface = sdkFiles(
-  "workflows/registration/legalTermsOutdatedError.ts",
-  "workflows/registration/registrationIds.ts",
-);
-
-export const deviceFirstClientSurface = [`${sdk}/client/deviceFirst/index.ts`];
-
-export const syncCoordinationSurface = [
-  `${sdk}/data/shared/domainScope.ts`,
-  `${sdk}/data/sync/crdtPeerSeed.ts`,
-  `${sdk}/data/sync/downloadHistory.ts`,
-  `${sdk}/data/sync/syncAttention.ts`,
-  `${sdk}/data/sync/syncTelemetry.ts`,
-];
-
-export const identitySurface = [
-  `${sdk}/data/trustedUserIdentity/admission.ts`,
-  `${sdk}/data/trustedUserIdentity/identityLink.ts`,
-  `${sdk}/data/trustedUserIdentity/trustDomain.ts`,
-  `${sdk}/data/trustedUserIdentity/validation.ts`,
-];
-
-export const identitySessionClientSurface = [
-  `${sdk}/client/identity/index.ts`,
-  `${sdk}/client/identity/keyPackage.ts`,
-  `${sdk}/client/identity/userIdentities.ts`,
-  `${sdk}/client/session/accountDeletion.ts`,
-  `${sdk}/client/session/engineShellSession.ts`,
-  `${sdk}/client/session/installDevice.ts`,
-  `${sdk}/client/session/sessionLifetime.ts`,
-  `${sdk}/client/session/sessionRecoveryErrors.ts`,
-  `${sdk}/client/session/sessionRootAuthority.ts`,
-  `${sdk}/client/session/sessionTypes.ts`,
-  `${sdk}/client/twoFactor/index.ts`,
-  `${sdk}/client/twoFactor/twoFactorTypes.ts`,
-];
-
-export const localKeyringSurface = [
-  `${sdk}/client/localKeyring/index.ts`,
-  `${sdk}/client/localKeyring/localKeyringPinCode.ts`,
-];
-
-export const purchasesSurface = [
-  `${sdk}/client/billing/directCheckout.ts`,
-  `${sdk}/client/billing/purchases.ts`,
-];
-
-export const keyingVerificationSurface = [
-  `${sdk}/data/keying/`,
-  `${sdk}/data/keyingProjectionVerification/cancellation.ts`,
-];
-
-export const securityIncidentClientSurface = [
-  `${sdk}/client/securityIncidents/index.ts`,
-];
-
-export const securityIncidentSurface = [
-  `${sdk}/data/shared/securityIncidents.ts`,
-];
-
-export const rustEngineClientSurface = [`${sdk}/engine/index.ts`];
-export const rustEngineWorkflowsSurface = [
-  `${sdk}/engine-workflows/index.ts`,
-  `${sdk}/engine-workflows/org/defaultProvisionedSystemContainers.ts`,
-];
-
-export const runtimeRootSurface = [
-  `${sdk}/client/index.ts`,
-  `${sdk}/Tearleads.ts`,
-  `${sdk}/TearleadsOptions.ts`,
-  `${sdk}/client/host/`,
-  `${sdk}/client/runtime/database.ts`,
-  `${sdk}/index.ts`,
-];
+export const clientSdkSurfaces: Readonly<Record<string, readonly string[]>> =
+  Object.fromEntries(
+    Object.entries(clientSdkSurfaceRelativePaths).map(([name, paths]) => [
+      name,
+      paths.map((relativePath) => `${sdk}/${relativePath}`),
+    ]),
+  );

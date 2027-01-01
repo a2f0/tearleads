@@ -8,12 +8,12 @@ import { runtimeDependencyRule } from "./scripts/architecture/dependencyCruiserR
 import {
   allPackageSourceRoots,
   deploymentTargetSourceRoots,
+  type ForbiddenRules,
+  forbidRule,
   packageSourceRoot as sourceRoot,
   testFilePattern,
   testSupportSourceRoots,
 } from "./scripts/architecture/dependencySourceRoots";
-
-type ForbiddenRules = NonNullable<IConfiguration["forbidden"]>;
 
 // dependency-cruiser rule paths are regex-source strings, so use the `.source`
 // of the shared test-file regex rather than restating the pattern.
@@ -60,33 +60,25 @@ const productAndServerSourceRoots = allPackageSourceRoots.filter(
 
 /** Forbids a leaf package's production source from importing any other package. */
 function leafPackageRule(name: string, root: string, comment: string) {
-  return {
+  return forbidRule(
     name,
-    severity: "error",
+    { path: root, pathNot: testFilesPattern },
+    { path: allPackageSourceRoots.filter((other) => other !== root) },
     comment,
-    from: { path: root, pathNot: testFilesPattern },
-    to: { path: allPackageSourceRoots.filter((other) => other !== root) },
-  } satisfies ForbiddenRules[number];
+  );
 }
 
-const standardRules = [
-  {
-    name: "no-circular",
-    severity: "error",
-    comment:
-      "Circular imports make module initialization order fragile and usually signal a boundary leak.",
-    from: {},
-    to: {
-      circular: true,
-    },
-  },
-  {
-    name: "not-to-unresolvable",
-    severity: "error",
-    comment:
-      "Cruised local and workspace-package source imports should resolve.",
-    from: {},
-    to: {
+const standardRules: ForbiddenRules = [
+  forbidRule(
+    "no-circular",
+    {},
+    { circular: true },
+    "Circular imports make module initialization order fragile and usually signal a boundary leak.",
+  ),
+  forbidRule(
+    "not-to-unresolvable",
+    {},
+    {
       couldNotResolve: true,
       // TypeScript validates pre-compilation-only imports. Keeping them out of
       // this resolver rule also permits generated declaration references (for
@@ -96,47 +88,37 @@ const standardRules = [
       // Astro (`astro:content`), and Bun native adapters (`bun:ffi`).
       pathNot: "^(cloudflare|astro|bun):",
     },
-  },
-  {
-    name: "no-non-package-json",
-    severity: "error",
-    comment:
-      "Production npm imports must be declared in the importing workspace package manifest.",
-    from: {
+    "Cruised local and workspace-package source imports should resolve.",
+  ),
+  forbidRule(
+    "no-non-package-json",
+    {
       // Test-only dependencies may be supplied by the root test harness. Keep
       // the workspace declaration rule focused on shipped source.
       pathNot: [testFilesPattern, "^packages/[^/]+/test/"],
     },
-    to: {
-      dependencyTypes: ["npm-no-pkg", "npm-unknown"],
-    },
-  },
+    { dependencyTypes: ["npm-no-pkg", "npm-unknown"] },
+    "Production npm imports must be declared in the importing workspace package manifest.",
+  ),
   runtimeDependencyRule,
-  {
-    name: "no-duplicate-dep-types",
-    severity: "error",
-    comment:
-      "A package should not be declared through multiple dependency sections.",
-    from: {},
-    to: {
+  forbidRule(
+    "no-duplicate-dep-types",
+    {},
+    {
       moreThanOneDependencyType: true,
       dependencyTypesNot: ["type-only"],
     },
-  },
-  {
-    name: "no-orphans",
-    severity: "error",
-    comment:
-      "A source module with no imports and no importers is usually dead or misplaced.",
-    from: {
-      orphan: true,
-      pathNot: noOrphanPathExemptionPattern,
-    },
-    to: {},
-  },
-] satisfies ForbiddenRules;
+    "A package should not be declared through multiple dependency sections.",
+  ),
+  forbidRule(
+    "no-orphans",
+    { orphan: true, pathNot: noOrphanPathExemptionPattern },
+    {},
+    "A source module with no imports and no importers is usually dead or misplaced.",
+  ),
+];
 
-const corePackageRules = [
+const corePackageRules: ForbiddenRules = [
   leafPackageRule(
     "validators-stays-leaf",
     sourceRoot.validators,
@@ -162,143 +144,90 @@ const corePackageRules = [
     sourceRoot.core,
     "The Rust/WASM protocol core package must stay a leaf support package with zero dependencies on higher-level source packages.",
   ),
-  {
-    name: "crypto-does-not-depend-on-app-api-or-sdk-implementations",
-    severity: "error",
-    comment:
-      "Crypto is a lower-level protocol package and must not import application, API, or client SDK implementation code.",
-    from: {
-      path: sourceRoot.crypto,
-      pathNot: testFilesPattern,
-    },
-    to: {
-      path: productAndServerSourceRoots,
-    },
-  },
-  {
-    name: "loro-does-not-depend-on-app-api-or-sdk-implementations",
-    severity: "error",
-    comment:
-      "Loro is a lower-level support package and must not import application, API, or client SDK implementation code.",
-    from: {
-      path: sourceRoot.loro,
-      pathNot: testFilesPattern,
-    },
-    to: {
-      path: productAndServerSourceRoots,
-    },
-  },
-  {
-    name: "api-client-does-not-depend-on-runtime-implementations",
-    severity: "error",
-    comment:
-      "API client source may share protocol contracts but must not import server, app, SDK, UI, or deployment implementation code.",
-    from: {
-      path: sourceRoot.apiClient,
-      pathNot: testFilesPattern,
-    },
-    to: {
+  forbidRule(
+    "crypto-does-not-depend-on-app-api-or-sdk-implementations",
+    { path: sourceRoot.crypto, pathNot: testFilesPattern },
+    { path: productAndServerSourceRoots },
+    "Crypto is a lower-level protocol package and must not import application, API, or client SDK implementation code.",
+  ),
+  forbidRule(
+    "loro-does-not-depend-on-app-api-or-sdk-implementations",
+    { path: sourceRoot.loro, pathNot: testFilesPattern },
+    { path: productAndServerSourceRoots },
+    "Loro is a lower-level support package and must not import application, API, or client SDK implementation code.",
+  ),
+  forbidRule(
+    "api-client-does-not-depend-on-runtime-implementations",
+    { path: sourceRoot.apiClient, pathNot: testFilesPattern },
+    {
       // api-client may share protocol contracts but not import itself's runtime;
       // every other product/server package is off-limits.
       path: productAndServerSourceRoots.filter(
         (root) => root !== sourceRoot.apiClient,
       ),
     },
-  },
-  {
-    name: "sqlite-worker-depends-only-on-sqlite-instance",
-    severity: "error",
-    comment:
-      "SQLite worker source should stay storage-runtime focused and only depend on the SQLite instance package.",
-    from: {
-      path: sourceRoot.sqliteWorker,
-      pathNot: testFilesPattern,
-    },
-    to: {
+    "API client source may share protocol contracts but must not import server, app, SDK, UI, or deployment implementation code.",
+  ),
+  forbidRule(
+    "sqlite-worker-depends-only-on-sqlite-instance",
+    { path: sourceRoot.sqliteWorker, pathNot: testFilesPattern },
+    {
       path: allPackageSourceRoots.filter(
         (root) =>
           root !== sourceRoot.sqliteWorker &&
           root !== sourceRoot.sqliteInstance,
       ),
     },
-  },
-  {
-    name: "production-source-does-not-import-test-support-packages",
-    severity: "error",
-    comment:
-      "Test support packages are dev-only helpers and must not be imported by production source files.",
-    from: {
+    "SQLite worker source should stay storage-runtime focused and only depend on the SQLite instance package.",
+  ),
+  forbidRule(
+    "production-source-does-not-import-test-support-packages",
+    {
       path: allPackageSourceRoots.filter(
         (root) => !testSupportSourceRoots.includes(root),
       ),
       pathNot: testFilesPattern,
     },
-    to: {
-      path: [...testSupportSourceRoots],
-    },
-  },
-  {
-    name: "test-utils-does-not-depend-on-product-or-server-implementations",
-    severity: "error",
-    comment:
-      "Shared test utilities should compose protocol/client/storage helpers, not product shells or server internals.",
-    from: {
-      path: sourceRoot.testUtils,
-    },
-    to: {
+    { path: [...testSupportSourceRoots] },
+    "Test support packages are dev-only helpers and must not be imported by production source files.",
+  ),
+  forbidRule(
+    "test-utils-does-not-depend-on-product-or-server-implementations",
+    { path: sourceRoot.testUtils },
+    {
       // Shared test utilities may compose protocol/client/storage helpers
       // (including api-client) but not product shells or server internals.
       path: productAndServerSourceRoots.filter(
         (root) => root !== sourceRoot.apiClient,
       ),
     },
-  },
-] satisfies ForbiddenRules;
+    "Shared test utilities should compose protocol/client/storage helpers, not product shells or server internals.",
+  ),
+];
 
-const uiRules = [
-  {
-    name: "ui-does-not-depend-on-app-or-website",
-    severity: "error",
-    comment:
-      "Shared UI must stay product-shell neutral and must not import deployment target implementation code.",
-    from: {
-      path: sourceRoot.ui,
-      pathNot: testFilesPattern,
-    },
-    to: {
-      path: [sourceRoot.app, ...deploymentTargetSourceRoots],
-    },
-  },
-] satisfies ForbiddenRules;
+const uiRules: ForbiddenRules = [
+  forbidRule(
+    "ui-does-not-depend-on-app-or-website",
+    { path: sourceRoot.ui, pathNot: testFilesPattern },
+    { path: [sourceRoot.app, ...deploymentTargetSourceRoots] },
+    "Shared UI must stay product-shell neutral and must not import deployment target implementation code.",
+  ),
+];
 
-const windowingRules = [
-  {
-    name: "windowing-depends-on-no-workspace-package",
-    severity: "error",
-    comment:
-      "The windowing package is app-agnostic window state, chrome, and menus, published on its own, so it imports no other workspace package. App behavior reaches a window through slots such as Window's ContentBoundary.",
-    from: {
-      path: sourceRoot.windowing,
-      pathNot: testFilesPattern,
-    },
-    to: {
-      path: "^packages/",
-      pathNot: sourceRoot.windowing,
-    },
-  },
-] satisfies ForbiddenRules;
+const windowingRules: ForbiddenRules = [
+  forbidRule(
+    "windowing-depends-on-no-workspace-package",
+    { path: sourceRoot.windowing, pathNot: testFilesPattern },
+    { path: "^packages/", pathNot: sourceRoot.windowing },
+    "The windowing package is app-agnostic window state, chrome, and menus, published on its own, so it imports no other workspace package. App behavior reaches a window through slots such as Window's ContentBoundary.",
+  ),
+];
 
-const appDomainRules = [
-  {
-    name: "app-domain-stays-headless",
-    severity: "error",
-    comment:
-      "The headless app-domain package stays React-free and below app, UI, windowing, server, and deployment packages.",
-    from: {
-      path: sourceRoot.appDomain,
-      pathNot: testFilesPattern,
-    },
-    to: {
+const appDomainRules: ForbiddenRules = [
+  forbidRule(
+    "app-domain-stays-headless",
+    { path: sourceRoot.appDomain, pathNot: testFilesPattern },
+    {
       path: [
         sourceRoot.app,
         sourceRoot.ui,
@@ -309,8 +238,9 @@ const appDomainRules = [
         ...deploymentTargetSourceRoots,
       ],
     },
-  },
-] satisfies ForbiddenRules;
+    "The headless app-domain package stays React-free and below app, UI, windowing, server, and deployment packages.",
+  ),
+];
 
 const dependencyCruiserConfig = {
   forbidden: [

@@ -168,6 +168,87 @@ function isPaneRuntimeProviderBypassImport(specifier: string): boolean {
   );
 }
 
+type ModuleSpecifierSpec = readonly [
+  name: string,
+  entryPoints: readonly string[],
+  matches: (specifier: string) => boolean,
+  message: string,
+  listFiles?: (dirPath: string) => Promise<string[]>,
+];
+
+function moduleSpecifierChecks(
+  specs: readonly ModuleSpecifierSpec[],
+): ArchitectureCheck[] {
+  return specs.map(([name, entryPoints, matches, message, listFiles]) =>
+    createModuleSpecifierCheck({
+      entryPoints,
+      ...(listFiles ? { listFiles } : {}),
+      matches,
+      message,
+      name,
+    }),
+  );
+}
+
+type SdkBoundaryKind = "data" | "docs" | "facades";
+
+const sdkBoundaryKindConfig: Record<
+  SdkBoundaryKind,
+  {
+    readonly matches: (specifier: string) => boolean;
+    readonly suffix: string;
+    readonly message: (subject: string) => string;
+  }
+> = {
+  data: {
+    matches: isClientSdkDataImport,
+    suffix: "sdk-root-or-facades",
+    message: (subject) =>
+      `${subject} should import client SDK contracts from @tearleads/client-sdk or @tearleads/client-sdk/sqlite instead of @tearleads/client-sdk/data/* internals.`,
+  },
+  docs: {
+    matches: isClientSdkDocumentsImport,
+    suffix: "sdk-root-for-document-facade",
+    message: (subject) =>
+      `${subject} should import public document contracts from @tearleads/client-sdk.`,
+  },
+  facades: {
+    matches: isClientSdkStoreOrWorkflowImport,
+    suffix: "sdk-root-for-workflow-and-store-facades",
+    message: (subject) =>
+      `${subject} should import public store and workflow facade symbols from @tearleads/client-sdk.`,
+  },
+};
+
+function sdkBoundaryChecks(
+  namePrefix: string,
+  verb: "use" | "uses",
+  subject: string,
+  entryPoints: readonly string[],
+  kinds: readonly SdkBoundaryKind[],
+  listFiles?: (dirPath: string) => Promise<string[]>,
+): ArchitectureCheck[] {
+  return kinds.map((kind) => {
+    const config = sdkBoundaryKindConfig[kind];
+    return createModuleSpecifierCheck({
+      entryPoints,
+      ...(listFiles ? { listFiles } : {}),
+      matches: config.matches,
+      message: config.message(subject),
+      name: `${namePrefix}-${verb}-${config.suffix}`,
+    });
+  });
+}
+
+function listCheck<Item>(
+  name: string,
+  message: string,
+  findItems: Parameters<typeof createListCheck<Item>>[0]["findItems"],
+  formatItem: (item: Item) => string,
+): ArchitectureCheck {
+  return createListCheck({ findItems, formatItem, message, name });
+}
+
 const architectureChecks: ArchitectureCheck[] = [
   createSourceTextCheck({
     entryPoints: appPresentationEntryPoints,
@@ -177,27 +258,26 @@ const architectureChecks: ArchitectureCheck[] = [
     name: "app-presentation-does-not-thread-raw-sql-executors",
     pattern: rawSqlExecutorPattern,
   }),
-  createModuleSpecifierCheck({
-    entryPoints: appDomainSourceEntryPoints,
-    matches: isReactImport,
-    message:
+  ...moduleSpecifierChecks([
+    [
+      "app-domain-source-does-not-import-react",
+      appDomainSourceEntryPoints,
+      isReactImport,
       "Headless app-domain source must stay React-free so the CLI and non-React hosts can consume it directly.",
-    name: "app-domain-source-does-not-import-react",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: clientSdkSourceEntryPoints,
-    matches: isReactImport,
-    message:
+    ],
+    [
+      "client-sdk-source-does-not-import-react",
+      clientSdkSourceEntryPoints,
+      isReactImport,
       "Client SDK source should stay below React runtime and presentation code.",
-    name: "client-sdk-source-does-not-import-react",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appProductionSourceEntryPoints,
-    matches: isAppTestHelperImport,
-    message:
+    ],
+    [
+      "app-production-source-does-not-import-test-helpers",
+      appProductionSourceEntryPoints,
+      isAppTestHelperImport,
       "App test helpers belong under packages/app/test and must not be imported by production src files.",
-    name: "app-production-source-does-not-import-test-helpers",
-  }),
+    ],
+  ]),
   createSourceTextCheck({
     entryPoints: appProductionSourceEntryPoints,
     listFiles: listAppSourceFilesOutsideTearleadsSubscriptionHelper,
@@ -206,29 +286,29 @@ const architectureChecks: ArchitectureCheck[] = [
     name: "app-production-centralizes-use-sync-external-store",
     pattern: directSyncExternalStorePattern,
   }),
-  createModuleSpecifierCheck({
-    entryPoints: [appMiniAppBusSourcePath],
-    listFiles: listExactSourceFile,
-    matches: isAppMiniAppBusBoundaryImport,
-    message:
+  ...moduleSpecifierChecks([
+    [
+      "app-mini-app-bus-stays-sdk-independent",
+      [appMiniAppBusSourcePath],
+      isAppMiniAppBusBoundaryImport,
       "Mini-app bus should stay SDK-independent app window/message infrastructure; pass SDK-backed data, providers, stores, and concrete mini-app definitions in from callers.",
-    name: "app-mini-app-bus-stays-sdk-independent",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: [appPaneProviderSourcePath],
-    listFiles: listExactSourceFile,
-    matches: isPaneRuntimeProviderBypassImport,
-    message:
+      listExactSourceFile,
+    ],
+    [
+      "app-pane-provider-uses-runtime-provider-aggregate",
+      [appPaneProviderSourcePath],
+      isPaneRuntimeProviderBypassImport,
       "PaneProvider should delegate runtime provider ordering to providers/AppRuntimeProvider instead of importing individual app runtime providers.",
-    name: "app-pane-provider-uses-runtime-provider-aggregate",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appProductionSourceEntryPoints,
-    matches: isClientSdkDataImport,
-    message:
-      "App production code should import client SDK contracts from @tearleads/client-sdk or @tearleads/client-sdk/sqlite instead of @tearleads/client-sdk/data/* internals.",
-    name: "app-production-uses-sdk-root-or-facades",
-  }),
+      listExactSourceFile,
+    ],
+  ]),
+  ...sdkBoundaryChecks(
+    "app-production",
+    "uses",
+    "App production code",
+    appProductionSourceEntryPoints,
+    ["data"],
+  ),
   createModuleSpecifierCheck({
     entryPoints: appProductionSourceEntryPoints,
     matches: isClientSdkTestingImport,
@@ -236,149 +316,107 @@ const architectureChecks: ArchitectureCheck[] = [
       "App production code must not import nominal client SDK test fixtures.",
     name: "app-production-does-not-import-sdk-testing",
   }),
-  createModuleSpecifierCheck({
-    entryPoints: appProductionSourceEntryPoints,
-    matches: isClientSdkDocumentsImport,
-    message:
-      "App production code should import public document contracts from @tearleads/client-sdk.",
-    name: "app-production-uses-sdk-root-for-document-facade",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appProductionSourceEntryPoints,
-    matches: isClientSdkWorkflowImport,
-    message:
+  ...sdkBoundaryChecks(
+    "app-production",
+    "uses",
+    "App production code",
+    appProductionSourceEntryPoints,
+    ["docs"],
+  ),
+  ...moduleSpecifierChecks([
+    [
+      "app-production-does-not-import-sdk-workflows-directly",
+      appProductionSourceEntryPoints,
+      isClientSdkWorkflowImport,
       "App production code should use SDK root services, root document contracts, SQLite contracts, or app providers instead of importing SDK workflow facades directly.",
-    name: "app-production-does-not-import-sdk-workflows-directly",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appProductionSourceEntryPoints,
-    matches: isClientSdkStoreImport,
-    message:
+    ],
+    [
+      "app-production-does-not-import-sdk-stores-directly",
+      appProductionSourceEntryPoints,
+      isClientSdkStoreImport,
       "App production code should use SDK root services and app providers instead of importing SDK store facades directly.",
-    name: "app-production-does-not-import-sdk-stores-directly",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appTestHelperEntryPoints,
-    matches: isClientSdkDataImport,
-    message:
-      "App test helpers should import client SDK contracts from @tearleads/client-sdk or @tearleads/client-sdk/sqlite instead of @tearleads/client-sdk/data/* internals.",
-    name: "app-test-helpers-use-sdk-root-or-facades",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appTestHelperEntryPoints,
-    matches: isClientSdkDocumentsImport,
-    message:
-      "App test helpers should import public document contracts from @tearleads/client-sdk.",
-    name: "app-test-helpers-use-sdk-root-for-document-facade",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appTestHelperEntryPoints,
-    matches: isClientSdkStoreOrWorkflowImport,
-    message:
-      "App test helpers should import public store and workflow facade symbols from @tearleads/client-sdk.",
-    name: "app-test-helpers-use-sdk-root-for-workflow-and-store-facades",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appTestSourceEntryPoints,
-    listFiles: listTestSourceFiles,
-    matches: isClientSdkDataImport,
-    message:
-      "App tests should import client SDK contracts from @tearleads/client-sdk or @tearleads/client-sdk/sqlite instead of @tearleads/client-sdk/data/* internals.",
-    name: "app-tests-use-sdk-root-or-facades",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appTestSourceEntryPoints,
-    listFiles: listTestSourceFiles,
-    matches: isClientSdkDocumentsImport,
-    message:
-      "App tests should import public document contracts from @tearleads/client-sdk.",
-    name: "app-tests-use-sdk-root-for-document-facade",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: appTestSourceEntryPoints,
-    listFiles: listTestSourceFiles,
-    matches: isClientSdkStoreOrWorkflowImport,
-    message:
-      "App tests should import public store and workflow facade symbols from @tearleads/client-sdk.",
-    name: "app-tests-use-sdk-root-for-workflow-and-store-facades",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: clientSdkSourceEntryPoints,
-    listFiles: listTestSourceFiles,
-    matches: isClientSdkDocumentsImport,
-    message:
-      "Client SDK tests should import public document contracts from @tearleads/client-sdk.",
-    name: "client-sdk-tests-use-sdk-root-for-document-facade",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: clientSdkSourceEntryPoints,
-    listFiles: listTestSourceFiles,
-    matches: isClientSdkStoreOrWorkflowImport,
-    message:
-      "Client SDK tests should import public store and workflow facade symbols from @tearleads/client-sdk.",
-    name: "client-sdk-tests-use-sdk-root-for-workflow-and-store-facades",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: clientSdkTestHelperEntryPoints,
-    matches: isClientSdkDocumentsImport,
-    message:
-      "Client SDK test helpers should import public document contracts from @tearleads/client-sdk.",
-    name: "client-sdk-test-helpers-use-sdk-root-for-document-facade",
-  }),
-  createModuleSpecifierCheck({
-    entryPoints: clientSdkTestHelperEntryPoints,
-    matches: isClientSdkStoreOrWorkflowImport,
-    message:
-      "Client SDK test helpers should import public store and workflow facade symbols from @tearleads/client-sdk.",
-    name: "client-sdk-test-helpers-use-sdk-root-for-workflow-and-store-facades",
-  }),
-  createListCheck({
-    findItems: findClientSdkPackageStatusViolations,
-    formatItem: (violation) =>
-      `${clientSdkPackageJsonPath}: ${violation.field} ${violation.detail}`,
-    message:
+    ],
+  ]),
+  ...(
+    [
+      [
+        "app-test-helpers",
+        "App test helpers",
+        appTestHelperEntryPoints,
+        ["data", "docs", "facades"],
+      ],
+      [
+        "app-tests",
+        "App tests",
+        appTestSourceEntryPoints,
+        ["data", "docs", "facades"],
+        listTestSourceFiles,
+      ],
+      [
+        "client-sdk-tests",
+        "Client SDK tests",
+        clientSdkSourceEntryPoints,
+        ["docs", "facades"],
+        listTestSourceFiles,
+      ],
+      [
+        "client-sdk-test-helpers",
+        "Client SDK test helpers",
+        clientSdkTestHelperEntryPoints,
+        ["docs", "facades"],
+      ],
+    ] as const
+  ).flatMap(([prefix, subject, entryPoints, kinds, listFiles]) =>
+    sdkBoundaryChecks(prefix, "use", subject, entryPoints, kinds, listFiles),
+  ),
+  ...[
+    listCheck(
+      "client-sdk-package-status-stays-private-built-package",
       "Client SDK package metadata should match the documented private package contract with build-output exports.",
-    name: "client-sdk-package-status-stays-private-built-package",
-  }),
-  createListCheck({
-    findItems: findClientSdkWorkspaceDependencyViolations,
-    formatItem: (violation) =>
-      `${clientSdkPackageJsonPath}: ${violation.dependencySection}.${violation.dependencyName} is ${JSON.stringify(violation.declaredRange)}`,
-    message:
+      findClientSdkPackageStatusViolations,
+      (v) => `${clientSdkPackageJsonPath}: ${v.field} ${v.detail}`,
+    ),
+    listCheck(
+      "client-sdk-local-dependencies-use-workspace-ranges",
       "Client SDK local package dependencies should use workspace:* while the SDK is source-consumed inside the monorepo.",
-    name: "client-sdk-local-dependencies-use-workspace-ranges",
-  }),
-  createListCheck({
-    findItems: findClientSdkPackageExportContractViolations,
-    formatItem: (violation) =>
-      `${clientSdkPackageJsonPath}: ${violation.exportPath} ${violation.detail}`,
-    message:
+      findClientSdkWorkspaceDependencyViolations,
+      (v) =>
+        `${clientSdkPackageJsonPath}: ${v.dependencySection}.${v.dependencyName} is ${JSON.stringify(v.declaredRange)}`,
+    ),
+    listCheck(
+      "client-sdk-package-exports-match-supported-entry-points",
       "Client SDK package exports should exactly match the documented root, engine-workflows, and SQLite entry points with explicit dist types and default targets.",
-    name: "client-sdk-package-exports-match-supported-entry-points",
-  }),
-  createListCheck({
-    findItems: findClientSdkPublicApiDocsViolations,
-    formatItem: (violation) =>
-      `${violation.docsPath}: ${violation.entryName} ${violation.detail}`,
-    message:
-      "Client SDK public API docs should match the supported package export entry points exactly.",
-    name: "client-sdk-public-api-docs-match-package-exports",
-  }),
-  createListCheck({
-    findItems: findClientSdkWorkflowTaxonomyDocsViolations,
-    formatItem: (violation) =>
-      `${violation.docsPath}: ${violation.entryName} ${violation.detail}`,
-    message:
-      "Client SDK workflow taxonomy docs should list each exported workflow facade exactly once.",
-    name: "client-sdk-workflow-taxonomy-docs-match-package-exports",
-  }),
-  createListCheck({
-    findItems: findClientSdkDataPackageExports,
-    formatItem: (exportPath) => `${clientSdkPackageJsonPath}: ${exportPath}`,
-    message:
+      findClientSdkPackageExportContractViolations,
+      (v) => `${clientSdkPackageJsonPath}: ${v.exportPath} ${v.detail}`,
+    ),
+    ...(
+      [
+        [
+          "client-sdk-public-api-docs-match-package-exports",
+          "Client SDK public API docs should match the supported package export entry points exactly.",
+          findClientSdkPublicApiDocsViolations,
+        ],
+        [
+          "client-sdk-workflow-taxonomy-docs-match-package-exports",
+          "Client SDK workflow taxonomy docs should list each exported workflow facade exactly once.",
+          findClientSdkWorkflowTaxonomyDocsViolations,
+        ],
+      ] as const
+    ).map(([name, message, findItems]) =>
+      listCheck(
+        name,
+        message,
+        findItems,
+        (v) => `${v.docsPath}: ${v.entryName} ${v.detail}`,
+      ),
+    ),
+    listCheck(
+      "client-sdk-does-not-export-data-internals",
       "Client SDK data internals should stay package-internal; promote public contracts through the root entry point instead.",
-    name: "client-sdk-does-not-export-data-internals",
-  }),
+      findClientSdkDataPackageExports,
+      (exportPath) => `${clientSdkPackageJsonPath}: ${exportPath}`,
+    ),
+  ],
   createModuleSpecifierCheck({
     entryPoints: [clientSdkRootIndexPath],
     listFiles: listExactSourceFile,
@@ -396,13 +434,12 @@ const architectureChecks: ArchitectureCheck[] = [
     pattern: clientSdkPrefixedFacadeAliasPattern,
   }),
   apiTransportCheck,
-  createListCheck({
-    findItems: (api) => findApiClientSurfaceViolations(api),
-    formatItem: (violation) => `${violation.path}: ${violation.detail}`,
-    message:
-      "@tearleads/api-client publishes only its transport surface from its root entry point. Import wire and protocol types from @tearleads/validators or @tearleads/crypto; extend apiClientRootExports in scripts/architecture/apiClientSurface.ts only for the transport itself.",
-    name: "api-client-exports-only-transport-surface",
-  }),
+  listCheck(
+    "api-client-exports-only-transport-surface",
+    "@tearleads/api-client publishes only its transport surface from its root entry point. Import wire and protocol types from @tearleads/validators or @tearleads/crypto; extend apiClientRootExports in scripts/architecture/apiClientSurface.ts only for the transport itself.",
+    (api) => findApiClientSurfaceViolations(api),
+    (v) => `${v.path}: ${v.detail}`,
+  ),
   createSourceTextCheck({
     entryPoints: clientSdkSourceEntryPoints,
     message:
@@ -410,13 +447,12 @@ const architectureChecks: ArchitectureCheck[] = [
     name: "client-sdk-workflows-use-platform-taxonomy",
     pattern: clientSdkProductUiVocabularyPattern,
   }),
-  createListCheck({
-    findItems: findWorkspaceRegistryViolations,
-    formatItem: (violation) => `${violation.surface}: ${violation.detail}`,
-    message:
-      "The workspace registry must match package manifests, TypeScript, Knip, and dependency-cruiser coverage.",
-    name: "workspace-registry-matches-tooling",
-  }),
+  listCheck(
+    "workspace-registry-matches-tooling",
+    "The workspace registry must match package manifests, TypeScript, Knip, and dependency-cruiser coverage.",
+    findWorkspaceRegistryViolations,
+    (v) => `${v.surface}: ${v.detail}`,
+  ),
   ...subsystemChecks,
 ];
 

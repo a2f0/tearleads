@@ -42,3 +42,47 @@ export interface Subsystem {
  * `subsystem-imports-follow-layer-order`.
  */
 export type SubsystemLayers = readonly (readonly string[])[];
+
+export type PackageSubsystemRow =
+  | readonly [
+      name: string,
+      responsibility: string,
+      seam: string,
+      paths: readonly string[],
+    ]
+  | readonly [
+      name: string,
+      responsibility: string,
+      seam: string,
+      paths: readonly string[],
+      surface: readonly string[],
+    ];
+
+export function definePackageSubsystems(
+  pkg: string,
+  root: string,
+  rows: readonly PackageSubsystemRow[],
+  surfaces?: Readonly<Record<string, readonly string[]>>,
+): readonly Subsystem[] {
+  if (surfaces) {
+    const rowNames = new Set(rows.map(([name]) => name));
+    for (const surfaceName of Object.keys(surfaces)) {
+      if (!rowNames.has(surfaceName)) {
+        throw new Error(
+          `Unknown subsystem surface "${surfaceName}" for package "${pkg}".`,
+        );
+      }
+    }
+  }
+  return rows.map(([name, responsibility, seam, paths, explicitSurface]) => {
+    const surface = explicitSurface ?? surfaces?.[name];
+    return {
+      name,
+      package: pkg,
+      responsibility,
+      seam,
+      paths: paths.map((path) => `${root}/${path}`),
+      ...(surface !== undefined ? { surface } : {}),
+    };
+  });
+}

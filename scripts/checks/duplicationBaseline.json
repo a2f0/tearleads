@@ -3,7 +3,6 @@
   "countVersion": 1,
   "threshold": 100,
   "directories": {
-    ".": 104,
     "packages/api-cli/src": 155,
     "packages/api-client/src": 221,
     "packages/api-shared/src/schema": 439,
@@ -246,7 +245,6 @@
     "packages/validators/src/schemaDescriptions": 1931,
     "packages/validators/src/util": 129,
     "packages/website/src": 129,
-    "scripts/architecture": 1277,
     "scripts/checks": 351,
     "scripts/localstack": 108,
     "scripts/protocol": 157,
