@@ -1,3 +1,7 @@
+import type { TestCounts } from "../profileSummary";
+
+export type { TestCounts };
+
 /** Request and response body bytes, as the app's request recorder sums them. */
 export interface BodyBytes {
   readonly request: number;
@@ -44,11 +48,6 @@ export interface PhaseMetrics {
   readonly budget?: PhaseBudgetCeiling;
   /** Delivered WebSocket hint frames during the phase, when recorded. */
   readonly ws?: PhaseSocketMetrics;
-}
-
-export interface TestCounts {
-  readonly pass: number;
-  readonly fail: number;
 }
 
 export interface CanaryOutput {
