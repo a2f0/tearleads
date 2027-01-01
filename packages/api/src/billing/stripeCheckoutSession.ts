@@ -1,11 +1,10 @@
 /** The hosted Stripe Checkout Session: the off-site sync checkout. */
 
-import { getSyncBillingTierForSeatCount } from "@tearleads/validators/billing";
 import { readProviderField } from "./providerPayloadSchema";
 import type { StripeSubscriptionCheckoutInput } from "./stripeApi";
 import { hostedCheckoutSessionSchema } from "./stripeApiSchema";
-import { resolveDeps, type StripeApiDeps, stripeRequest } from "./stripeHttp";
-import { getStripeSyncOption } from "./stripePrice";
+import { type StripeApiDeps, stripeRequest } from "./stripeHttp";
+import { resolveConfiguredCheckoutTier } from "./stripePrice";
 
 /**
  * Reduces a return URL to origin + path (dropping query and hash) so the hosted
@@ -52,19 +51,14 @@ export async function createCheckoutSession(
   },
   deps: StripeApiDeps = {},
 ): Promise<HostedCheckoutSession | null> {
-  const tier = getSyncBillingTierForSeatCount(input.seatQuantity);
-  if (!tier) {
-    throw new RangeError("Stripe checkout seat count has no available tier");
-  }
-  const option = await getStripeSyncOption(tier.id, deps);
-  if (!option) {
+  const resolved = await resolveConfiguredCheckoutTier(
+    input.seatQuantity,
+    deps,
+  );
+  if (!resolved) {
     return null;
   }
-  const syncPriceId = option.priceId;
-  const { fetchImpl, secretKey } = resolveDeps(deps);
-  if (!secretKey) {
-    return null;
-  }
+  const { fetchImpl, secretKey, syncPriceId, tier } = resolved;
   const expiresAt = Math.floor(input.expiresAt.getTime() / 1_000);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= 0) {
     throw new Error("Stripe Checkout expiration must be a valid date");

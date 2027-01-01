@@ -27,6 +27,20 @@ const unixSecondsSchema = z.number();
  */
 export const providerFieldSchema = z.unknown().optional();
 
+/** Loose recurring-price fields shared by Stripe price, binding, and webhook readers. */
+export const recurringFieldsSchema = z.looseObject({
+  interval: providerFieldSchema,
+  interval_count: providerFieldSchema,
+});
+
+/** Loose Stripe Price term fields shared by catalog validation and subscription binding. */
+export const priceFieldsBaseSchema = z.looseObject({
+  currency: providerFieldSchema,
+  id: providerFieldSchema,
+  recurring: providerFieldSchema,
+  unit_amount: providerFieldSchema,
+});
+
 /** Any JSON object or array: what a `typeof body === "object"` check admits. */
 export const providerResponseSchema = z.union([
   z.looseObject({}),

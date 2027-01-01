@@ -53,21 +53,32 @@ test("sync option maps the price with its product, pinned API version", async ()
   expect(requests[0]?.headers.get("Authorization")).toBe("Bearer sk_test_123");
 });
 
-test("subscription create binds org metadata and returns the client secret", async () => {
+async function runSyncCheckout(responses: Parameters<typeof fakeFetch>[0]) {
   const { fetchImpl, requests } = fakeFetch([
     { body: VALID_TEAM_5_PRICE },
-    { body: { data: [] } },
-    {
-      body: {
-        id: "sub_1",
-        latest_invoice: { payment_intent: { client_secret: "pi_secret" } },
-      },
-    },
+    ...responses,
   ]);
   const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
     env: ENV,
     fetchImpl,
   });
+  return { outcome, requests };
+}
+
+function readySubscriptionResponse(id: string, clientSecret: string) {
+  return {
+    body: {
+      id,
+      latest_invoice: { payment_intent: { client_secret: clientSecret } },
+    },
+  };
+}
+
+test("subscription create binds org metadata and returns the client secret", async () => {
+  const { outcome, requests } = await runSyncCheckout([
+    { body: { data: [] } },
+    readySubscriptionResponse("sub_1", "pi_secret"),
+  ]);
 
   expect(outcome).toEqual({
     kind: "ready",
@@ -87,8 +98,7 @@ test("subscription create binds org metadata and returns the client secret", asy
 });
 
 test("an existing incomplete subscription is resumed, not duplicated", async () => {
-  const { fetchImpl, requests } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome, requests } = await runSyncCheckout([
     { body: { data: [{ id: "sub_pending", status: "incomplete" }] } },
     {
       body: {
@@ -104,10 +114,6 @@ test("an existing incomplete subscription is resumed, not duplicated", async () 
       },
     },
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
 
   expect(outcome).toEqual({
     kind: "ready",
@@ -125,8 +131,7 @@ test("a stale pending checkout is a conflict, never cancelled", async () => {
   // be mid-payment in another browser, and Stripe would not refund a
   // subscription that became paid moments before the cancel. The conflict
   // self-resolves when the attempt is paid or expires.
-  const { fetchImpl, requests } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome, requests } = await runSyncCheckout([
     { body: { data: [{ id: "sub_stale", status: "incomplete" }] } },
     {
       body: {
@@ -138,10 +143,6 @@ test("a stale pending checkout is a conflict, never cancelled", async () => {
       },
     },
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
 
   expect(outcome).toEqual({ kind: "conflict" });
   // Search and inspect only — no cancel, no create.
@@ -149,14 +150,9 @@ test("a stale pending checkout is a conflict, never cancelled", async () => {
 });
 
 test("a live subscription for the org refuses a second checkout", async () => {
-  const { fetchImpl, requests } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome, requests } = await runSyncCheckout([
     { body: { data: [{ id: "sub_live", status: "active" }] } },
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
 
   expect(outcome).toEqual({ kind: "conflict" });
   expect(requests).toHaveLength(2);
@@ -175,12 +171,8 @@ test("two incomplete subscriptions are ambiguous and end the walk", async () => 
       },
     },
   ];
-  const checkout = fakeFetch([{ body: VALID_TEAM_5_PRICE }, ...pages()]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl: checkout.fetchImpl,
-  });
-  expect(outcome).toEqual({ kind: "conflict" });
+  const checkout = await runSyncCheckout(pages());
+  expect(checkout.outcome).toEqual({ kind: "conflict" });
   // Price and one search page: no second page, no resume, no create.
   expect(checkout.requests).toHaveLength(2);
 
@@ -196,8 +188,7 @@ test("two incomplete subscriptions are ambiguous and end the walk", async () => 
 });
 
 test("a terminal subscription from this attempt refuses beside a pending one", async () => {
-  const { fetchImpl, requests } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome, requests } = await runSyncCheckout([
     {
       body: {
         data: [
@@ -211,10 +202,6 @@ test("a terminal subscription from this attempt refuses beside a pending one", a
       },
     },
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
   expect(outcome).toEqual({ kind: "conflict" });
   // The pending subscription is never resumed.
   expect(requests).toHaveLength(2);
@@ -278,8 +265,7 @@ test("a candidate that expired since the search is recreated, not resumed", asyn
   // The search index still reported `incomplete`, but the authoritative GET
   // shows the attempt expired — its old client secret is unusable, so a
   // fresh subscription is created under a rotated key.
-  const { fetchImpl, requests } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome, requests } = await runSyncCheckout([
     { body: { data: [{ id: "sub_gone", status: "incomplete" }] } },
     {
       body: {
@@ -288,17 +274,8 @@ test("a candidate that expired since the search is recreated, not resumed", asyn
         metadata: { checkoutAttemptId: "attempt-old" },
       },
     },
-    {
-      body: {
-        id: "sub_next",
-        latest_invoice: { payment_intent: { client_secret: "pi_next" } },
-      },
-    },
+    readySubscriptionResponse("sub_next", "pi_next"),
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
 
   expect(outcome).toEqual({
     kind: "ready",
@@ -310,21 +287,15 @@ test("a candidate that expired since the search is recreated, not resumed", asyn
 });
 
 test("a candidate that became active since the search is a conflict", async () => {
-  const { fetchImpl } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome } = await runSyncCheckout([
     { body: { data: [{ id: "sub_won", status: "incomplete" }] } },
     { body: { id: "sub_won", status: "active" } },
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
   expect(outcome).toEqual({ kind: "conflict" });
 });
 
 test("a durable checkout attempt supplies the rotated idempotency key", async () => {
-  const { fetchImpl, requests } = fakeFetch([
-    { body: VALID_TEAM_5_PRICE },
+  const { outcome, requests } = await runSyncCheckout([
     // Expired attempts from older durable tokens do not affect the new token.
     {
       body: {
@@ -337,17 +308,8 @@ test("a durable checkout attempt supplies the rotated idempotency key", async ()
         ],
       },
     },
-    {
-      body: {
-        id: "sub_2",
-        latest_invoice: { payment_intent: { client_secret: "pi_2" } },
-      },
-    },
+    readySubscriptionResponse("sub_2", "pi_2"),
   ]);
-  const outcome = await createSyncSubscription(SYNC_SUBSCRIPTION_INPUT, {
-    env: ENV,
-    fetchImpl,
-  });
 
   expect(outcome).toEqual({
     kind: "ready",

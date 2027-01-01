@@ -20,7 +20,7 @@
     "packages/api/src/access/shared/internal/principals": 402,
     "packages/api/src/access/write": 197,
     "packages/api/src/adapters": 204,
-    "packages/api/src/billing": 503,
+    "packages/api/src/billing": 160,
     "packages/api/src/diagnostics": 164,
     "packages/api/src/documents": 112,
     "packages/api/src/routes": 160,

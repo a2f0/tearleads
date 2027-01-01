@@ -55,241 +55,203 @@ test("returns null when unconfigured, without calling the API", async () => {
   expect(calls).toHaveLength(0);
 });
 
-test("uses the sole access-giving subscription with auth and a timeout signal", async () => {
-  const { fetchImpl, calls } = fakeFetch([
-    { body: { items: [sub({ management_url: "https://manage/x" })] } },
-  ]);
-  expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
+function managementUrlWith(
+  pages: Array<{ body: unknown; status?: number }>,
+  ref: { subscriptionId: string | null; transactionId: string | null } = NO_REF,
+) {
+  const { fetchImpl, calls } = fakeFetch(pages);
+  return {
+    calls,
+    result: fetchRevenueCatManagementUrl("user-1", ref, {
       env: ENV,
       fetchImpl,
     }),
-  ).toBe("https://manage/x");
+  };
+}
+
+function nativeSubWith(
+  store: "app_store" | "play_store" | "test_store",
+  pages: Array<{ body: unknown; status?: number }>,
+) {
+  const { fetchImpl, calls } = fakeFetch(pages);
+  return {
+    calls,
+    result: fetchActiveRevenueCatNativeSubscription("user-1", store, {
+      env: ENV,
+      fetchImpl,
+    }),
+  };
+}
+
+function page(items: Record<string, unknown>[], nextPage?: string) {
+  return {
+    body: nextPage ? { items, next_page: nextPage } : { items },
+  };
+}
+
+const TXN_9_REF = { subscriptionId: "txn-9", transactionId: null };
+const NEXT_PAGE =
+  "/v2/projects/proj_1/customers/user-1/subscriptions?starting_after=a";
+
+test("uses the sole access-giving subscription with auth and a timeout signal", async () => {
+  const { calls, result } = managementUrlWith([
+    page([sub({ management_url: "https://manage/x" })]),
+  ]);
+  expect(await result).toBe("https://manage/x");
   expect(calls[0]?.url).toBe(SUBS_URL);
   expect(calls[0]?.auth).toBe("Bearer sk_test");
   expect(calls[0]?.hasSignal).toBe(true);
 });
 
 test("matches this org's subscription by store identifier among several", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [
-          sub({
-            store_subscription_identifier: "other",
-            management_url: "https://other",
-          }),
-          sub({
-            store_subscription_identifier: "txn-9",
-            management_url: "https://ours",
-          }),
-        ],
-      },
-    },
-  ]);
-  expect(
-    await fetchRevenueCatManagementUrl(
-      "user-1",
-      { subscriptionId: "txn-9", transactionId: null },
-      { env: ENV, fetchImpl },
-    ),
-  ).toBe("https://ours");
+  const { result } = managementUrlWith(
+    [
+      page([
+        sub({
+          store_subscription_identifier: "other",
+          management_url: "https://other",
+        }),
+        sub({
+          store_subscription_identifier: "txn-9",
+          management_url: "https://ours",
+        }),
+      ]),
+    ],
+    TXN_9_REF,
+  );
+  expect(await result).toBe("https://ours");
 });
 
 test("returns the org's lapsed subscription over another customer's active one", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [
-          sub({
-            gives_access: false,
-            store_subscription_identifier: "txn-9",
-            management_url: "https://ours",
-          }),
-          sub({
-            store_subscription_identifier: "other",
-            management_url: "https://other",
-          }),
-        ],
-      },
-    },
-  ]);
-  expect(
-    await fetchRevenueCatManagementUrl(
-      "user-1",
-      { subscriptionId: "txn-9", transactionId: null },
-      { env: ENV, fetchImpl },
-    ),
-  ).toBe("https://ours");
+  const { result } = managementUrlWith(
+    [
+      page([
+        sub({
+          gives_access: false,
+          store_subscription_identifier: "txn-9",
+          management_url: "https://ours",
+        }),
+        sub({
+          store_subscription_identifier: "other",
+          management_url: "https://other",
+        }),
+      ]),
+    ],
+    TXN_9_REF,
+  );
+  expect(await result).toBe("https://ours");
 });
 
 test("returns null when the stored id is absent, never falling back", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [
-          sub({
-            store_subscription_identifier: "other",
-            management_url: "https://other",
-          }),
-        ],
-      },
-    },
-  ]);
-  expect(
-    await fetchRevenueCatManagementUrl(
-      "user-1",
-      { subscriptionId: "txn-9", transactionId: null },
-      { env: ENV, fetchImpl },
-    ),
-  ).toBeNull();
+  const { result } = managementUrlWith(
+    [
+      page([
+        sub({
+          store_subscription_identifier: "other",
+          management_url: "https://other",
+        }),
+      ]),
+    ],
+    TXN_9_REF,
+  );
+  expect(await result).toBeNull();
 });
 
 test("returns null when multiple subscriptions are ambiguous (no id match)", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [
-          sub({
-            store_subscription_identifier: "a",
-            management_url: "https://a",
-          }),
-          sub({
-            store_subscription_identifier: "b",
-            management_url: "https://b",
-          }),
-        ],
-      },
-    },
+  const { result } = managementUrlWith([
+    page([
+      sub({
+        store_subscription_identifier: "a",
+        management_url: "https://a",
+      }),
+      sub({
+        store_subscription_identifier: "b",
+        management_url: "https://b",
+      }),
+    ]),
   ]);
-  expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
-      env: ENV,
-      fetchImpl,
-    }),
-  ).toBeNull();
+  expect(await result).toBeNull();
 });
 
 test("follows pagination to find the matching subscription", async () => {
-  const { fetchImpl, calls } = fakeFetch([
-    {
-      body: {
-        items: [
+  const { calls, result } = managementUrlWith(
+    [
+      page(
+        [
           sub({
             store_subscription_identifier: "a",
             management_url: "https://a",
           }),
         ],
-        next_page:
-          "/v2/projects/proj_1/customers/user-1/subscriptions?starting_after=a",
-      },
-    },
-    {
-      body: {
-        items: [
-          sub({
-            store_subscription_identifier: "txn-9",
-            management_url: "https://ours",
-          }),
-        ],
-      },
-    },
-  ]);
-  expect(
-    await fetchRevenueCatManagementUrl(
-      "user-1",
-      { subscriptionId: "txn-9", transactionId: null },
-      { env: ENV, fetchImpl },
-    ),
-  ).toBe("https://ours");
+        NEXT_PAGE,
+      ),
+      page([
+        sub({
+          store_subscription_identifier: "txn-9",
+          management_url: "https://ours",
+        }),
+      ]),
+    ],
+    TXN_9_REF,
+  );
+  expect(await result).toBe("https://ours");
   expect(calls).toHaveLength(2);
   expect(calls[1]?.url).toBe(`${SUBS_URL}?starting_after=a`);
 });
 
 test("returns null when nothing gives access or exposes a URL", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [sub({ gives_access: false, management_url: "https://x" })],
-      },
-    },
+  const { result } = managementUrlWith([
+    page([sub({ gives_access: false, management_url: "https://x" })]),
   ]);
-  expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
-      env: ENV,
-      fetchImpl,
-    }),
-  ).toBeNull();
+  expect(await result).toBeNull();
 });
 
 test("does not fall back to a sole subscription from an incomplete list", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [
-          sub({
-            store_subscription_identifier: "a",
-            management_url: "https://a",
-          }),
-        ],
-        next_page:
-          "/v2/projects/proj_1/customers/user-1/subscriptions?starting_after=a",
-      },
-    },
+  const { result } = managementUrlWith([
+    page(
+      [
+        sub({
+          store_subscription_identifier: "a",
+          management_url: "https://a",
+        }),
+      ],
+      NEXT_PAGE,
+    ),
     { body: {}, status: 500 },
   ]);
-  expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
-      env: ENV,
-      fetchImpl,
-    }),
-  ).toBeNull();
+  expect(await result).toBeNull();
 });
 
 test("treats a later-page 404 as incomplete, not a complete empty list", async () => {
-  const { fetchImpl } = fakeFetch([
-    {
-      body: {
-        items: [
-          sub({
-            store_subscription_identifier: "a",
-            management_url: "https://a",
-          }),
-        ],
-        next_page:
-          "/v2/projects/proj_1/customers/user-1/subscriptions?starting_after=a",
-      },
-    },
+  const { result } = managementUrlWith([
+    page(
+      [
+        sub({
+          store_subscription_identifier: "a",
+          management_url: "https://a",
+        }),
+      ],
+      NEXT_PAGE,
+    ),
     { body: { message: "gone" }, status: 404 },
   ]);
-  expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
-      env: ENV,
-      fetchImpl,
-    }),
-  ).toBeNull();
+  expect(await result).toBeNull();
 });
 
 test("returns null for a missing customer (404) or a server error", async () => {
   expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
-      env: ENV,
-      fetchImpl: fakeFetch([{ body: { message: "not found" }, status: 404 }])
-        .fetchImpl,
-    }),
+    await managementUrlWith([{ body: { message: "not found" }, status: 404 }])
+      .result,
   ).toBeNull();
   expect(
-    await fetchRevenueCatManagementUrl("user-1", NO_REF, {
-      env: ENV,
-      fetchImpl: fakeFetch([{ body: {}, status: 500 }]).fetchImpl,
-    }),
+    await managementUrlWith([{ body: {}, status: 500 }]).result,
   ).toBeNull();
 });
 
 test("returns null (never throws) when the request errors", async () => {
-  const fetchImpl = (async () => {
+  const fetchImpl = workersFetch(async () => {
     throw new Error("network down");
-  }) as unknown as typeof fetch;
+  });
   expect(
     await fetchRevenueCatManagementUrl("user-1", NO_REF, {
       env: ENV,
@@ -299,7 +261,7 @@ test("returns null (never throws) when the request errors", async () => {
 });
 
 test("resolves one verified native subscription and its store product", async () => {
-  const { fetchImpl, calls } = fakeFetch([
+  const { calls, result } = nativeSubWith("play_store", [
     {
       body: {
         items: [
@@ -317,12 +279,7 @@ test("resolves one verified native subscription and its store product", async ()
     { body: { store_identifier: "sync_team_5_monthly:monthly" } },
   ]);
 
-  expect(
-    await fetchActiveRevenueCatNativeSubscription("user-1", "play_store", {
-      env: ENV,
-      fetchImpl,
-    }),
-  ).toEqual({
+  expect(await result).toEqual({
     kind: "found",
     subscription: {
       currentPeriodEndsAt: new Date("2030-02-01T00:00:00Z"),
@@ -343,7 +300,7 @@ test("native verification and lifecycle events use the same store identifier", a
     ["play_store", "PLAY_STORE", "GPA.1234-5678-9012-34567"],
   ] as const;
   for (const [store, webhookStore, subscriptionId] of cases) {
-    const { fetchImpl } = fakeFetch([
+    const resolved = await nativeSubWith(store, [
       {
         body: {
           items: [
@@ -357,12 +314,7 @@ test("native verification and lifecycle events use the same store identifier", a
         },
       },
       { body: { store_identifier: "sync_solo_monthly:monthly" } },
-    ]);
-    const resolved = await fetchActiveRevenueCatNativeSubscription(
-      "user-1",
-      store,
-      { env: ENV, fetchImpl },
-    );
+    ]).result;
     expect(resolved.kind).toBe("found");
     if (resolved.kind !== "found") throw new Error("expected subscription");
     const now = Date.now();
@@ -397,48 +349,31 @@ test("native verification rejects missing, ambiguous, and disallowed sandbox rec
       store_subscription_identifier: identifier,
     });
   expect(
-    await fetchActiveRevenueCatNativeSubscription("user-1", "play_store", {
-      env: ENV,
-      fetchImpl: fakeFetch([{ body: { items: [active("a")] } }]).fetchImpl,
-    }),
+    await nativeSubWith("play_store", [{ body: { items: [active("a")] } }])
+      .result,
   ).toEqual({ kind: "not_found" });
   expect(
-    await fetchActiveRevenueCatNativeSubscription("user-1", "app_store", {
-      env: ENV,
-      fetchImpl: fakeFetch([{ body: { items: [active("a"), active("b")] } }])
-        .fetchImpl,
-    }),
+    await nativeSubWith("app_store", [
+      { body: { items: [active("a"), active("b")] } },
+    ]).result,
   ).toEqual({ kind: "ambiguous" });
   expect(
-    await fetchActiveRevenueCatNativeSubscription("user-1", "app_store", {
-      env: ENV,
-      fetchImpl: fakeFetch([
-        {
-          body: {
-            items: [{ ...active("a"), environment: "sandbox" }],
-          },
-        },
-      ]).fetchImpl,
-    }),
+    await nativeSubWith("app_store", [
+      { body: { items: [{ ...active("a"), environment: "sandbox" }] } },
+    ]).result,
   ).toEqual({ kind: "not_found" });
 });
 
 test("native verification distinguishes a missing customer from no active receipt", async () => {
   expect(
-    await fetchActiveRevenueCatNativeSubscription("user-1", "play_store", {
-      env: ENV,
-      fetchImpl: fakeFetch([{ body: {}, status: 404 }]).fetchImpl,
-    }),
+    await nativeSubWith("play_store", [{ body: {}, status: 404 }]).result,
   ).toEqual({ kind: "customer_not_found" });
 });
 
 test("native verification rejects Test Store outside a sandbox-enabled tier", async () => {
-  const { fetchImpl, calls } = fakeFetch([{ body: { items: [] } }]);
-  expect(
-    await fetchActiveRevenueCatNativeSubscription("user-1", "test_store", {
-      env: ENV,
-      fetchImpl,
-    }),
-  ).toEqual({ kind: "not_found" });
+  const { calls, result } = nativeSubWith("test_store", [
+    { body: { items: [] } },
+  ]);
+  expect(await result).toEqual({ kind: "not_found" });
   expect(calls).toHaveLength(0);
 });

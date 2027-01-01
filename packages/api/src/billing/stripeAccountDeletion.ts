@@ -92,18 +92,6 @@ function inspectSubscription(
   });
 }
 
-function inspectCheckoutSession(
-  sessionId: string,
-  deps: StripeApiDeps,
-): Promise<ParsedCheckoutSession> {
-  return inspectStripeObject({
-    deps,
-    operation: "checkout session inspect",
-    path: `/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
-    schema: checkoutSessionSchema,
-  });
-}
-
 function isSettlingCompletedSession(
   session: ParsedCheckoutSession,
   now: Date,
@@ -127,7 +115,12 @@ async function retireSingleCheckoutSession(
   if (await expireCheckoutSession(session.id, deps)) {
     return null;
   }
-  const refreshed = await inspectCheckoutSession(session.id, deps);
+  const refreshed = await inspectStripeObject({
+    deps,
+    operation: "checkout session inspect",
+    path: `/v1/checkout/sessions/${encodeURIComponent(session.id)}`,
+    schema: checkoutSessionSchema,
+  });
   if (refreshed.status === "complete") {
     return refreshed;
   }

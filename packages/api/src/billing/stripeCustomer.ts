@@ -10,18 +10,11 @@ import {
   stripeRequest,
 } from "./stripeHttp";
 
-/**
- * Finds the Stripe customer previously created for this buyer AND
- * organization without creating a new customer when none exists.
- */
-export async function findCustomer(
+async function searchCustomer(
   input: { userId: string; organizationId: string },
-  deps: StripeApiDeps = {},
+  fetchImpl: typeof fetch,
+  secretKey: string,
 ): Promise<string | null> {
-  const { fetchImpl, secretKey } = resolveDeps(deps);
-  if (!secretKey) {
-    return null;
-  }
   const query = encodeURIComponent(
     `metadata['userId']:'${escapeSearchValue(input.userId)}' AND ` +
       `metadata['orgId']:'${escapeSearchValue(input.organizationId)}'`,
@@ -35,6 +28,18 @@ export async function findCustomer(
   });
   const match = readProviderField(customerSearchSchema, found);
   return match ? match.data[0].id : null;
+}
+
+/**
+ * Finds the Stripe customer previously created for this buyer AND
+ * organization without creating a new customer when none exists.
+ */
+export async function findCustomer(
+  input: { userId: string; organizationId: string },
+  deps: StripeApiDeps = {},
+): Promise<string | null> {
+  const { fetchImpl, secretKey } = resolveDeps(deps);
+  return secretKey ? searchCustomer(input, fetchImpl, secretKey) : null;
 }
 
 /**
@@ -53,7 +58,7 @@ export async function findOrCreateCustomer(
   if (!secretKey) {
     return null;
   }
-  const existing = await findCustomer(input, deps);
+  const existing = await searchCustomer(input, fetchImpl, secretKey);
   if (existing) {
     return existing;
   }

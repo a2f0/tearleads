@@ -1,11 +1,20 @@
 import { expect, test } from "bun:test";
 import {
+  STRIPE_PAYLOAD_CHECKOUT as BASE_INLINE,
   STRIPE_PAYLOAD_ENV as ENV,
   recordingStripeFetch as fakeFetch,
   STRIPE_PAYLOAD_PRICE as TEAM_5_PRICE,
 } from "../../test/helpers/billing/stripePayloadFetch";
 import { createSyncSubscription } from "./stripeApi";
 import { createCheckoutSession } from "./stripeCheckoutSession";
+
+const hostedInput = (checkoutAttemptId: string, seatQuantity: number) => ({
+  ...BASE_INLINE,
+  checkoutAttemptId,
+  expiresAt: new Date("2030-01-01T00:45:00.000Z"),
+  returnUrl: "https://app.example/billing",
+  seatQuantity,
+});
 
 test("direct subscription creation selects a fixed tier at quantity one", async () => {
   const { fetchImpl, requests } = fakeFetch([
@@ -20,13 +29,7 @@ test("direct subscription creation selects a fixed tier at quantity one", async 
   ]);
 
   await createSyncSubscription(
-    {
-      checkoutAttemptId: "attempt-inline-1",
-      customerId: "cus_1",
-      userId: "user-1",
-      organizationId: "org-1",
-      seatQuantity: 3,
-    },
+    { ...BASE_INLINE, checkoutAttemptId: "attempt-inline-1", seatQuantity: 3 },
     { env: ENV, fetchImpl },
   );
 
@@ -41,18 +44,10 @@ test("hosted Checkout selects a fixed tier at quantity one", async () => {
     { body: { url: "https://checkout.stripe.com/pay/cs_1" } },
   ]);
 
-  await createCheckoutSession(
-    {
-      checkoutAttemptId: "attempt-hosted-1",
-      customerId: "cus_1",
-      expiresAt: new Date("2030-01-01T00:45:00.000Z"),
-      userId: "user-1",
-      organizationId: "org-1",
-      returnUrl: "https://app.example/billing",
-      seatQuantity: 4,
-    },
-    { env: ENV, fetchImpl },
-  );
+  await createCheckoutSession(hostedInput("attempt-hosted-1", 4), {
+    env: ENV,
+    fetchImpl,
+  });
 
   expect(requests[1]?.body).toContain(
     `${encodeURIComponent("line_items[0][quantity]")}=1`,
@@ -82,10 +77,8 @@ test("does not resume an incomplete checkout with a stale quantity", async () =>
   expect(
     await createSyncSubscription(
       {
+        ...BASE_INLINE,
         checkoutAttemptId: "attempt-inline-2",
-        customerId: "cus_1",
-        userId: "user-1",
-        organizationId: "org-1",
         seatQuantity: 2,
       },
       { env: ENV, fetchImpl },
@@ -98,27 +91,14 @@ test("checkout APIs reject non-positive seat quantities", async () => {
   await expect(
     createSyncSubscription(
       {
+        ...BASE_INLINE,
         checkoutAttemptId: "attempt-inline-3",
-        customerId: "cus_1",
-        userId: "user-1",
-        organizationId: "org-1",
         seatQuantity: 0,
       },
       { env: ENV },
     ),
   ).rejects.toBeInstanceOf(RangeError);
   await expect(
-    createCheckoutSession(
-      {
-        checkoutAttemptId: "attempt-hosted-2",
-        customerId: "cus_1",
-        expiresAt: new Date("2030-01-01T00:45:00.000Z"),
-        userId: "user-1",
-        organizationId: "org-1",
-        returnUrl: "https://app.example/billing",
-        seatQuantity: 1.5,
-      },
-      { env: ENV },
-    ),
+    createCheckoutSession(hostedInput("attempt-hosted-2", 1.5), { env: ENV }),
   ).rejects.toBeInstanceOf(RangeError);
 });

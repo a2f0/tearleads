@@ -8,6 +8,7 @@ import {
   readProviderString,
   readStripeReferenceId,
   readUnixTimestamp,
+  recurringFieldsSchema,
 } from "./providerPayloadSchema";
 import {
   billingReasonSchema,
@@ -26,7 +27,6 @@ import {
   linePricingSchema,
   paidEventFieldsSchema,
   paidEventSchema,
-  recurringFieldsSchema,
   statusTransitionsSchema,
   unitAmountDecimalSchema,
 } from "./stripeWebhookSchema";

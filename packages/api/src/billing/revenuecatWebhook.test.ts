@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RevenueCatWebhookEvent } from "@tearleads/validators/request";
+import { workersFetch } from "../../test/helpers/workersFetch";
 import { LAPSED_BILLING_PURGE_GRACE_MS } from "./organizationBilling";
 import {
   BOUND_REVENUECAT_PRODUCT_CHANGE_REQUIRED_REASON,
@@ -296,50 +297,53 @@ test("Stripe-store events resolve their org from the subscription binding", asyn
   ).toEqual({ kind: "error" });
 });
 
+function stripeStatusFetch(status: number, body: unknown = {}): typeof fetch {
+  return workersFetch(async () => Response.json(body, { status }));
+}
+
+const MINIMAL_STRIPE_ENV = {
+  STRIPE_SECRET_KEY: "sk",
+  STRIPE_SYNC_SOLO_PRICE_ID: "p",
+};
+
 test("failed and unconfigured Stripe lookups both defer", async () => {
   // Falling back to the mutable subscriber attribute could attribute a
   // multi-org buyer's event to the wrong organization AND claim the event id,
   // making the misattribution permanent — the caller defers instead.
-  const failingFetch = (async (
-    _input: RequestInfo | URL,
-    _init?: RequestInit,
-  ) => new Response("{}", { status: 500 })) as typeof fetch;
+  const failingFetch = stripeStatusFetch(500);
+  const stripeEvent = makeEvent({
+    store: "STRIPE",
+    original_transaction_id: "sub_1",
+  });
   expect(
-    await resolveStripeStoreOrganizationId(
-      makeEvent({ store: "STRIPE", original_transaction_id: "sub_1" }),
-      {
-        env: { STRIPE_SECRET_KEY: "sk", STRIPE_SYNC_SOLO_PRICE_ID: "p" },
-        fetchImpl: failingFetch,
-      },
-    ),
+    await resolveStripeStoreOrganizationId(stripeEvent, {
+      env: MINIMAL_STRIPE_ENV,
+      fetchImpl: failingFetch,
+    }),
   ).toEqual({ kind: "error" });
   // Missing configuration must not turn the mutable customer attribute into
   // an identity source either.
   expect(
-    await resolveStripeStoreOrganizationId(
-      makeEvent({ store: "STRIPE", original_transaction_id: "sub_1" }),
-      { env: {}, fetchImpl: failingFetch },
-    ),
+    await resolveStripeStoreOrganizationId(stripeEvent, {
+      env: {},
+      fetchImpl: failingFetch,
+    }),
   ).toEqual({ kind: "error" });
 });
 
 test("an si_ identifier is verified by an accompanying exact subscription", async () => {
-  const fetchImpl = (async (_input: RequestInfo | URL, _init?: RequestInit) =>
-    new Response(
-      JSON.stringify({
-        id: "sub_1",
-        items: {
-          data: [{ id: "si_1", price: { id: "price_sync" }, quantity: 1 }],
-        },
-        metadata: { orgId: ORG_ID },
-      }),
-    )) as typeof fetch;
   const deps = {
     env: {
       STRIPE_SECRET_KEY: "sk_test",
       STRIPE_SYNC_SOLO_PRICE_ID: "price_sync",
     },
-    fetchImpl,
+    fetchImpl: stripeStatusFetch(200, {
+      id: "sub_1",
+      items: {
+        data: [{ id: "si_1", price: { id: "price_sync" }, quantity: 1 }],
+      },
+      metadata: { orgId: ORG_ID },
+    }),
   };
 
   expect(
@@ -401,17 +405,10 @@ test("Stripe-store grants fall back to transaction_id for the subscription", () 
 });
 
 test("a missing Stripe subscription fails closed", async () => {
-  const notFoundFetch = (async (
-    _input: RequestInfo | URL,
-    _init?: RequestInit,
-  ) => new Response("{}", { status: 404 })) as typeof fetch;
   expect(
     await resolveStripeStoreOrganizationId(
       makeEvent({ store: "STRIPE", original_transaction_id: "sub_legacy" }),
-      {
-        env: { STRIPE_SECRET_KEY: "sk", STRIPE_SYNC_SOLO_PRICE_ID: "p" },
-        fetchImpl: notFoundFetch,
-      },
+      { env: MINIMAL_STRIPE_ENV, fetchImpl: stripeStatusFetch(404) },
     ),
   ).toEqual({ kind: "error" });
 });
