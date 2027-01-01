@@ -12,11 +12,13 @@ import {
   RootRevenuecatEventsReportResponseSchema,
 } from "@tearleads/validators/response";
 import { and, desc, eq, inArray } from "drizzle-orm";
-import { grantTestRootAccess } from "../../../test/helpers/auth/rootOperator";
+import {
+  createAuditStoreUnavailableApp,
+  grantTestRootAccess,
+} from "../../../test/helpers/auth/rootOperator";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { registerUser } from "../../../test/helpers/registerUser";
-import { createRouteApp, routeApp } from "../../routeApp";
-import { getDefaultApiServiceRuntime } from "../../services/runtime";
+import { routeApp } from "../../routeApp";
 
 const root = createTestUser();
 const member = createTestUser();
@@ -162,22 +164,7 @@ test("an unknown disposition is refused", async () => {
 
 test("deliveries are not served when the audit event cannot be written", async () => {
   const eventId = `evt_${await deliver({ organizationId })}`;
-  const runtime = getDefaultApiServiceRuntime();
-  const app = createRouteApp({
-    runtime: {
-      ...runtime,
-      db: {
-        delete: runtime.db.delete.bind(runtime.db),
-        execute: runtime.db.execute.bind(runtime.db),
-        insert: () => {
-          throw new Error("audit store unavailable");
-        },
-        select: runtime.db.select.bind(runtime.db),
-        transaction: runtime.db.transaction.bind(runtime.db),
-        update: runtime.db.update.bind(runtime.db),
-      },
-    },
-  });
+  const app = createAuditStoreUnavailableApp();
 
   for (const path of [ORGANIZATION_PATH, REPORT_PATH]) {
     const response = await request(path, root.token, app);

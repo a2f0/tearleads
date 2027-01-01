@@ -225,7 +225,7 @@ test("rosters include disabled identities, page them, and bind cursors to the or
   ).toBe(400);
 });
 
-test("missing billing is distinct from a missing organization", async () => {
+async function cloneOrganizationFixture() {
   const [source] = await db
     .select()
     .from(organizations)
@@ -233,6 +233,11 @@ test("missing billing is distinct from a missing organization", async () => {
   if (!source) throw new Error("Expected organization fixture");
   const id = randomUUID();
   await db.insert(organizations).values({ ...source, id });
+  return { id, source };
+}
+
+test("missing billing is distinct from a missing organization", async () => {
+  const { id } = await cloneOrganizationFixture();
   const response = await request(`/root/organizations/${id}`);
   expect(response.status).toBe(200);
   expect(
@@ -280,16 +285,10 @@ test("long non-ID searches return no organizations", async () => {
 });
 
 test("overview and rosters report groups, roster standing, seats, and purge progress", async () => {
-  const [source] = await db
-    .select()
-    .from(organizations)
-    .where(eq(organizations.id, organizationId));
-  if (!source) throw new Error("Expected organization fixture");
-  const id = randomUUID();
+  const { id, source } = await cloneOrganizationFixture();
   const absentUserId = randomUUID();
   const pausedAt = new Date("2026-08-04T00:00:00Z");
   const purgeStartedAt = new Date("2026-08-05T00:00:00Z");
-  await db.insert(organizations).values({ ...source, id });
   await db.insert(organizationBilling).values({
     organizationId: id,
     status: "disabled",
