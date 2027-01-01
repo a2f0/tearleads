@@ -82,6 +82,17 @@ export function fixture(tier: "prod" | "staging" = "prod") {
     "packages/witness/scripts/deployWitness.sh",
   ])
     write(path, stub);
+  // Installs the env files a test staged as rotated-worker.env and
+  // rotated-witness.env, where the real script would generate them.
+  write(
+    "scripts/admin/rotateTransparencyLog.sh",
+    `#!/bin/sh
+set -eu
+printf '["rotateTransparencyLog.sh","%s","%s","%s"]\\n' "$@" >>"$SOFT_RESET_FIXTURE/calls.jsonl"
+cp "$SOFT_RESET_FIXTURE/rotated-worker.env" "$SOFT_RESET_FIXTURE/worker-$1.env"
+cp "$SOFT_RESET_FIXTURE/rotated-witness.env" ".secrets/$1/witness.env"
+`,
+  );
   write(
     "terraform/scripts/common.sh",
     `

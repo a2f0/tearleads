@@ -99,11 +99,11 @@ database/branch, Cloudflare account, blob bucket, migration role, hostnames,
 healthy endpoints, drift ([exceptions](soft-reset-drift.md)), read-only TLS DB
 access, blobs, Worker secret guards across target tiers (including sibling
 `prod` in `both` mode; export `*_RESET=1`), and API/witness Wrangler dry-runs.
-Register fresh `logId`s with external witnesses — or update
-`.secrets/<tier>/witness.env` so `deploy-witness` syncs them and ensures the
-`witness` domain is attached before `deploy-api` runs `ensureTransparencyLog.ts`
-(if quorum fails after teardown, re-run `deployApi.sh` with `*_RESET=1`, then
-finish verification/deploys/lock release). Destruction plans match allowlists.
+If the live database holds the configured `logId`, the last preflight step
+[rotates it](../../keying-design/witnessing.md#rotating-the-log-for-a-reset);
+without `witness.env`, external witnesses must accept a new one first. If quorum
+fails after teardown, re-run `deployApi.sh` with `*_RESET=1`, then finish
+verification/deploys/lock release. Destruction plans match allowlists.
 
 The explicit data/deploy sequence is:
 
@@ -444,8 +444,8 @@ create or replace a custom domain means something detached one. Record
 `dig +short api.<domain> @1.1.1.1` (and the app and demo hostnames) before,
 during, and after the reset. To clear a held key, drop it from `worker.env` and
 pass `TWO_FACTOR_SECRET_KEY_RESET=1`, `TRANSPARENCY_LOG_SIGNING_CONFIG_RESET=1`,
-or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`. Add matching signing (including
-`c2spEd25519SeedBase64`) and witness entries for any new `logId`.
+or `TRANSPARENCY_ACTIVE_LOG_ID_RESET=1`. To move to a new `logId`, run
+`bun run rotate:transparency-log "$TIER"` before the rebuild.
 
 Verify schema initialization and empty application tables before creating test
 identities, matching the latest snapshot and full migration history via

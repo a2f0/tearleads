@@ -8,7 +8,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { fixture } from "./softReset.testUtils";
+import {
+  expectLastStep,
+  fixture,
+  hasCalledScript,
+  softResetLockPath,
+  withSoftResetFixture,
+  writeRootFile,
+} from "./softReset.testUtils";
 
 const generateWitnessEnvScript = join(
   import.meta.dir,
@@ -123,6 +130,7 @@ test("soft-reset validates witness.env, dry-runs witness wrangler, and deploys w
 function expectTransparencyPreflightFailure(
   f: ReturnType<typeof fixture>,
   expectedError: string,
+  label = "transparency-config",
 ): void {
   const result = f.run();
   expect(result.exitCode).toBe(1);
@@ -130,7 +138,7 @@ function expectTransparencyPreflightFailure(
   const failed = record.steps.find(
     (step: { status: string }) => step.status === "failed",
   );
-  expect(failed?.label).toBe("transparency-config");
+  expect(failed?.label).toBe(label);
   expect(record.steps.at(-1)?.label).toBe("release-lock");
   expect(f.calls().some((call) => call[0] === "deployApiMaintenance.sh")).toBe(
     false,
@@ -209,4 +217,96 @@ test("soft-reset refuses witness.env whose allowed logs omit TRANSPARENCY_ACTIVE
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
+}, 30_000);
+
+const LIVE_LOG = "transparency.example.test/v1/prod";
+
+/** A prod tier whose live database already holds its configured log. */
+function stageReusedLog(
+  f: ReturnType<typeof fixture>,
+  rotatedLogId: string,
+): void {
+  const live = generatePairedEnv("prod", LIVE_LOG);
+  const rotated = generatePairedEnv("prod", rotatedLogId);
+  writeRootFile(f, "reused-transparency-log");
+  mkdirSync(join(f.repo, ".secrets/prod"), { recursive: true });
+  writeFileSync(join(f.repo, ".secrets/prod/witness.env"), live.witnessEnv);
+  writeRootFile(f, "worker-prod.env", live.workerEnv);
+  writeRootFile(f, "rotated-witness.env", rotated.witnessEnv);
+  writeRootFile(f, "rotated-worker.env", rotated.workerEnv);
+}
+
+test("soft-reset rotates a log the live database holds after every other check and before maintenance", () => {
+  withSoftResetFixture((f) => {
+    stageReusedLog(f, `${LIVE_LOG}/r2`);
+    const result = f.run();
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const { dir, record } = f.records();
+    const labels = record.steps.map((step: { label: string }) => step.label);
+    const rotation = labels.indexOf("rotate-transparency-log");
+    expect(labels.slice(rotation - 1, rotation + 2)).toEqual([
+      "api-readiness",
+      "rotate-transparency-log",
+      "maintenance",
+    ]);
+    // The originals go to the private record, which a completed reset removes.
+    expect(f.calls()).toContainEqual([
+      "rotateTransparencyLog.sh",
+      "prod",
+      "--backup-dir",
+      join(dir, "private"),
+    ]);
+    expect(
+      JSON.parse(
+        readFileSync(join(dir, "transparency-log-rotation.json"), "utf8"),
+      ),
+    ).toEqual({ from: LIVE_LOG, to: `${LIVE_LOG}/r2` });
+  });
+}, 30_000);
+
+test("soft-reset destroys nothing when a rotation leaves the live log configured", () => {
+  withSoftResetFixture((f) => {
+    stageReusedLog(f, LIVE_LOG);
+    const result = f.run();
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(
+      "did not configure a fresh logId",
+    );
+    expect(result.stdout.toString()).toContain(
+      `originals are kept in ${join(f.records().dir, "private")}`,
+    );
+    expectLastStep(f, "rotate-transparency-log", "failed");
+    expect(hasCalledScript(f, "deployApiMaintenance.sh")).toBe(false);
+    expect(existsSync(softResetLockPath(f))).toBe(true);
+  });
+}, 30_000);
+
+test("soft-reset refuses a client manifest that does not pin the configured log", () => {
+  withSoftResetFixture((f) => {
+    const { workerEnv } = generatePairedEnv("prod", LIVE_LOG);
+    writeRootFile(
+      f,
+      "worker-prod.env",
+      `${workerEnv}VITE_TRANSPARENCY_TRUST_MANIFEST_JSON='{"stale":true}'\n`,
+    );
+    const exporter = join(
+      f.repo,
+      "packages/api/scripts/exportTransparencyManifest.ts",
+    );
+    writeRootFile(f, "fail", exporter);
+    // The exporter reads the @tearleads/core bundle runtime-build produces.
+    expectTransparencyPreflightFailure(
+      f,
+      "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON does not pin an empty log",
+      "web-readiness",
+    );
+    expect(f.calls()).toContainEqual([
+      "bun",
+      "--no-env-file",
+      exporter,
+      ...["--tier", "prod", "--genesis-tree-size", "0"],
+      ...["--verify-env", "VITE_TRANSPARENCY_TRUST_MANIFEST_JSON"],
+    ]);
+    expect(existsSync(softResetLockPath(f))).toBe(false);
+  });
 }, 30_000);

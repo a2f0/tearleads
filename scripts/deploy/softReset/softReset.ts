@@ -30,7 +30,10 @@ import {
 import { DescendantCleanupError } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
 import { ResetRun, refuseOverrides } from "./softResetRuntime";
-import { assertTransparencyLogIdNotReused } from "./softResetTransparencyChecks";
+import {
+  readTransparencyLogPlan,
+  rotateTransparencyLog,
+} from "./softResetTransparencyChecks";
 
 function parseCredentialsIdentity(output: string): Identity {
   const {
@@ -67,14 +70,13 @@ async function verifyDataAccess(
   identity: Identity,
 ) {
   await databaseCheck(run, before.connection, "reachable");
-  if (identity.transparencyActiveLogId) {
-    await assertTransparencyLogIdNotReused(
-      run,
-      before.connection,
-      identity.transparencyActiveLogId,
-    );
-  }
+  const transparencyLog = await readTransparencyLogPlan(
+    run,
+    before.connection,
+    identity,
+  );
   await emptyBucket(run, before.storage, false);
+  return transparencyLog;
 }
 
 async function runLocalBuilds(
@@ -156,7 +158,9 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   await run.step("drift-storage", () =>
     savedPlan(run, identity, "storage", "no-op"),
   );
-  await run.step("data-access", () => verifyDataAccess(run, before, identity));
+  const transparencyLog = await run.step("data-access", () =>
+    verifyDataAccess(run, before, identity),
+  );
   const postgres = await run.step("plan-destroy-postgres", () =>
     savedPlan(run, identity, "postgres", "delete"),
   );
@@ -169,6 +173,14 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
       await buildCheck("worker-secrets", sibling);
     }
   });
+  if (transparencyLog.status === "rotate") {
+    await run.step("rotate-transparency-log", () =>
+      rotateTransparencyLog(run, transparencyLog, async () => {
+        await buildCheck("transparency-config");
+        return parseCredentialsIdentity(await buildCheck("credentials"));
+      }),
+    );
+  }
   return { identity, before, postgres, storage, hygiene };
 }
 
@@ -445,6 +457,7 @@ Usage: bun run soft-reset [prod|staging|both] [--preview]
 
 Audit heuristic compatibility hygiene, journaled API/SQLite migrations, and overrides.
 Require a clean merged revision when origin is configured; verify identities/plans.
+Rotate .secrets/<tier> to a fresh transparency log when the live database holds the configured one.
 Deploy API maintenance in place, enforce its 60-second drain, and verify 503/DNS.
 Drop owned application objects; recreate PostgreSQL and application blob R2.
 Deploy witness (when .secrets/<tier>/witness.env exists: Worker + witness domain Terraform).
