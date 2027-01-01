@@ -5,8 +5,7 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{
-    RepoError, TableRow, binds, exec_sql, query_all, req_text, run_in_savepoint, run_sql,
-    table_row, text_binds,
+    RepoError, binds, exec_sql, query_all, req_text, run_in_savepoint, run_sql, text_binds,
 };
 
 /// Where a folder was listed, and when this device first saw it there.
@@ -16,10 +15,6 @@ pub struct ListedContainerOrganization {
     pub organization_id: String,
     /// When this device made the row.
     pub listed_at: String,
-}
-
-table_row! { ListedContainerOrganization in "containers" =>
-    organization_id, listed_at
 }
 
 /// Where a folder is according to its signed manifest.
@@ -73,7 +68,12 @@ pub fn get_listed_container_organization<S: StoragePort + ?Sized>(
            ORDER BY remembered LIMIT 1"#,
         text_binds(&[container_id]),
     )?;
-    let decode = ListedContainerOrganization::decode;
+    let decode = |row| {
+        Ok(ListedContainerOrganization {
+            organization_id: req_text(row, "containers", "organization_id")?,
+            listed_at: req_text(row, "containers", "listed_at")?,
+        })
+    };
     res.rows.first().map(decode).transpose()
 }
 

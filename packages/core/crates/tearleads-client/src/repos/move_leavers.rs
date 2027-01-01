@@ -2,7 +2,7 @@
 
 use super::intents::CANCELLED_HOLD_KIND;
 use super::tombstone_holds::shown_links_sql;
-use super::{RepoError, TableRow, exec_sql, opt_text, req_i64, req_text, table_row, text_binds};
+use super::{RepoError, exec_sql, opt_text, req_bool, req_i64, req_text, text_binds};
 use crate::ports::StoragePort;
 use tearleads_core::canonical::StringSet;
 
@@ -38,10 +38,6 @@ pub struct MovedItem {
     pub is_folder: bool,
 }
 
-table_row! { MovedItem in "local_intents" =>
-    name, is_folder
-}
-
 /// What the move `intent_id` moves, if it still waits.
 ///
 /// # Errors
@@ -59,7 +55,13 @@ pub fn moved_item<S: StoragePort + ?Sized>(
                  WHERE i.id = ?1 LIMIT 1"#;
     let found = exec_sql(storage, sql, text_binds(&[intent_id]))?;
     let row = found.rows.first();
-    row.map(MovedItem::decode).transpose()
+    row.map(|row| {
+        Ok(MovedItem {
+            name: opt_text(row, "local_intents", "name")?,
+            is_folder: req_bool(row, "local_intents", "is_folder")?,
+        })
+    })
+    .transpose()
 }
 
 /// The folder and every one that it lies in on this device.
