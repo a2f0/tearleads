@@ -154,12 +154,10 @@ export function ExplorerDocumentInfoAttributionSections(
     return model.openRow;
   }
 
+  const sectionProps = { attributionUserLabelResolver, documentInfo };
   return (
     <>
-      <ExplorerDocumentInfoContributorsSection
-        attributionUserLabelResolver={attributionUserLabelResolver}
-        documentInfo={documentInfo}
-      />
+      <ExplorerDocumentInfoContributorsSection {...sectionProps} />
       {model.isAvailable ? (
         <ExplorerDocumentInfoEditRangesSection
           attributionUserLabelResolver={attributionUserLabelResolver}
@@ -168,22 +166,10 @@ export function ExplorerDocumentInfoAttributionSections(
       ) : documentInfo ? (
         <ExplorerInfoUnlistedRow />
       ) : null}
-      <ExplorerDocumentInfoCharacterBlameSection
-        attributionUserLabelResolver={attributionUserLabelResolver}
-        documentInfo={documentInfo}
-      />
-      <ExplorerDocumentInfoBlameSection
-        attributionUserLabelResolver={attributionUserLabelResolver}
-        documentInfo={documentInfo}
-      />
-      <ExplorerDocumentInfoFieldBlameSection
-        attributionUserLabelResolver={attributionUserLabelResolver}
-        documentInfo={documentInfo}
-      />
-      <ExplorerDocumentInfoRowBlameSection
-        attributionUserLabelResolver={attributionUserLabelResolver}
-        documentInfo={documentInfo}
-      />
+      <ExplorerDocumentInfoCharacterBlameSection {...sectionProps} />
+      <ExplorerDocumentInfoBlameSection {...sectionProps} />
+      <ExplorerDocumentInfoFieldBlameSection {...sectionProps} />
+      <ExplorerDocumentInfoRowBlameSection {...sectionProps} />
     </>
   );
 }

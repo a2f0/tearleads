@@ -337,50 +337,42 @@ test("a document says how many updates have reused this device's peer", () => {
 test("attachment detail and history show verified uploader, binder, device label, and detach provenance", () => {
   const resolveUser = (userId: string | null | undefined) =>
     userId === "user-alice" ? "Alice" : userId === "user-bob" ? "Bob" : null;
+  // The attachment and the event that bound it carry the same provenance.
+  const provenance = {
+    binderDeviceId: "dev-bob",
+    binderDeviceLabel: "Bob Laptop",
+    binderKeyFingerprint: "fp-bob",
+    binderSignedAt: "2026-06-20T10:02:00.000Z",
+    binderUserId: "user-bob",
+    bindingId: "binding-2",
+    blobId: "blob-1",
+    previousBindingId: "binding-1",
+    uploaderDeviceId: "dev-alice",
+    uploaderDeviceLabel: "Alice Phone",
+    uploaderKeyFingerprint: "fp-alice",
+    uploaderSignedAt: "2026-06-20T10:01:00.000Z",
+    uploaderUserId: "user-alice",
+  };
   const info = createDocumentInfo({
     attachments: [
       createLocalAttachment({
-        binderDeviceId: "dev-bob",
-        binderDeviceLabel: "Bob Laptop",
-        binderKeyFingerprint: "fp-bob",
-        binderSignedAt: "2026-06-20T10:02:00.000Z",
-        binderUserId: "user-bob",
-        bindingId: "binding-2",
-        blobId: "blob-1",
+        ...provenance,
         name: "photo.png",
-        previousBindingId: "binding-1",
-        uploaderDeviceId: "dev-alice",
-        uploaderDeviceLabel: "Alice Phone",
-        uploaderKeyFingerprint: "fp-alice",
-        uploaderSignedAt: "2026-06-20T10:01:00.000Z",
-        uploaderUserId: "user-alice",
       }),
     ],
     attribution: {
       attachmentEvents: [
         {
-          binderDeviceId: "dev-bob",
-          binderDeviceLabel: "Bob Laptop",
-          binderKeyFingerprint: "fp-bob",
-          binderSignedAt: "2026-06-20T10:02:00.000Z",
-          binderUserId: "user-bob",
-          bindingId: "binding-2",
-          blobId: "blob-1",
+          ...provenance,
           documentId: "doc-1",
           documentManifestHash: "dmh-1",
           eventHash: "aev-bind",
           eventType: "attachment.bind",
           localId: "local-document-1",
-          previousBindingId: "binding-1",
           slotId: "slot-1",
           transparencyLeafIndex: null,
           transparencyLogId: null,
           transparencyTreeSize: null,
-          uploaderDeviceId: "dev-alice",
-          uploaderDeviceLabel: "Alice Phone",
-          uploaderKeyFingerprint: "fp-alice",
-          uploaderSignedAt: "2026-06-20T10:01:00.000Z",
-          uploaderUserId: "user-alice",
           writeHeaderHash: "wh-1",
         },
       ],

@@ -59,98 +59,45 @@ export function getLinkedContainerDetails(
   });
 }
 
-async function handleActivateLinkedContainer(params: {
-  activateLinkedContainer: (
-    documentId: string,
-    targetContainerId: string,
-  ) => Promise<DocumentSummary | null>;
-  linkedContainer: LinkedContainerDetail;
-  logError: (message: string | Error, cause?: unknown) => void;
-  selectedDocumentId: string;
-  setActionError: (error: string | null) => void;
-  setActivatingContainerId: (containerId: string | null) => void;
-}) {
-  const {
-    activateLinkedContainer,
-    linkedContainer,
-    logError,
-    selectedDocumentId,
-    setActionError,
-    setActivatingContainerId,
-  } = params;
-
-  setActionError(null);
-  setActivatingContainerId(linkedContainer.id);
-  try {
-    const activatedDocument = await activateLinkedContainer(
-      selectedDocumentId,
-      linkedContainer.id,
-    );
-    if (!activatedDocument) {
-      setActionError(
-        getExplorerActivateLinkedContainerError(linkedContainer.label),
-      );
-    }
-  } catch (error: unknown) {
-    if (!isIgnorableDatabaseWorkerError(error)) {
-      logError("Failed to activate the linked explorer container", error);
-    }
-    setActionError(
-      getExplorerActivateLinkedContainerError(linkedContainer.label),
-    );
-  } finally {
-    setActivatingContainerId(null);
-  }
-}
-
-async function handleDetachLinkedContainer(params: {
-  linkedContainer: LinkedContainerDetail;
-  logError: (message: string | Error, cause?: unknown) => void;
-  selectedDocumentId: string;
-  setActionError: (error: string | null) => void;
-  setUnlinkingContainerId: (containerId: string | null) => void;
-  unlinkDocument: (
-    documentId: string,
-    removedContainerId: string,
-  ) => Promise<DocumentSummary | null>;
-}) {
-  const {
-    linkedContainer,
-    logError,
-    selectedDocumentId,
-    setActionError,
-    setUnlinkingContainerId,
-    unlinkDocument,
-  } = params;
-
-  setActionError(null);
-  setUnlinkingContainerId(linkedContainer.id);
-  try {
-    const unlinkedDocument = await unlinkDocument(
-      selectedDocumentId,
-      linkedContainer.id,
-    );
-    if (!unlinkedDocument) {
-      setActionError(
-        getExplorerDetachLinkedContainerError(linkedContainer.label),
-      );
-    }
-  } catch (error: unknown) {
-    if (!isIgnorableDatabaseWorkerError(error)) {
-      logError("Failed to detach the linked explorer container", error);
-    }
-    setActionError(
-      getExplorerDetachLinkedContainerError(linkedContainer.label),
-    );
-  } finally {
-    setUnlinkingContainerId(null);
-  }
-}
-
 type DocumentLinkMutation = (
   documentId: string,
   containerId: string,
 ) => Promise<DocumentSummary | null>;
+
+/** Runs a link change for one row, which stays busy until it settles. */
+async function runLinkedContainerAction(params: {
+  failureLogMessage: string;
+  getFailureLabel: (containerLabel: string) => string;
+  linkedContainer: LinkedContainerDetail;
+  logError: (message: string | Error, cause?: unknown) => void;
+  mutate: DocumentLinkMutation;
+  selectedDocumentId: string;
+  setActionError: (error: string | null) => void;
+  setBusyContainerId: (containerId: string | null) => void;
+}) {
+  const { linkedContainer, setActionError, setBusyContainerId } = params;
+  const showFailure = () =>
+    setActionError(params.getFailureLabel(linkedContainer.label));
+
+  setActionError(null);
+  setBusyContainerId(linkedContainer.id);
+  try {
+    const changedDocument = await params.mutate(
+      params.selectedDocumentId,
+      linkedContainer.id,
+    );
+    if (!changedDocument) {
+      showFailure();
+    }
+  } catch (error: unknown) {
+    if (!isIgnorableDatabaseWorkerError(error)) {
+      params.logError(params.failureLogMessage, error);
+    }
+    showFailure();
+  } finally {
+    setBusyContainerId(null);
+  }
+}
 
 interface LinkedContainerRowParams {
   activateLinkedContainer: DocumentLinkMutation;
@@ -189,13 +136,15 @@ function getMakeActiveAction(
         return;
       }
 
-      void handleActivateLinkedContainer({
-        activateLinkedContainer: params.activateLinkedContainer,
+      void runLinkedContainerAction({
+        failureLogMessage: "Failed to activate the linked explorer container",
+        getFailureLabel: getExplorerActivateLinkedContainerError,
         linkedContainer,
         logError: params.logError,
+        mutate: params.activateLinkedContainer,
         selectedDocumentId: params.selectedDocumentId,
         setActionError: params.setActionError,
-        setActivatingContainerId: params.setActivatingContainerId,
+        setBusyContainerId: params.setActivatingContainerId,
       });
     },
   };
@@ -325,13 +274,16 @@ export function ExplorerLinkedContainerSection(params: {
           containerLabel={detachCandidate.label}
           onCancel={() => setDetachCandidate(null)}
           onConfirm={() => {
-            void handleDetachLinkedContainer({
+            void runLinkedContainerAction({
+              failureLogMessage:
+                "Failed to detach the linked explorer container",
+              getFailureLabel: getExplorerDetachLinkedContainerError,
               linkedContainer: detachCandidate,
               logError,
+              mutate: unlinkDocument,
               selectedDocumentId,
               setActionError,
-              setUnlinkingContainerId,
-              unlinkDocument,
+              setBusyContainerId: setUnlinkingContainerId,
             }).finally(() => setDetachCandidate(null));
           }}
         />

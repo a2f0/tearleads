@@ -16,6 +16,10 @@ import {
 
 afterEach(() => cleanup());
 
+const alice = { writerKeyFingerprint: "fp-alice", writerUserId: "alice" };
+const bob = { writerKeyFingerprint: "fp-bob", writerUserId: "bob" };
+const nobody = { writerKeyFingerprint: null, writerUserId: null };
+
 function renderBlameSection(
   Section: ComponentType<{ documentInfo: DocumentInfo }>,
   attributionOverrides: Parameters<typeof createAttributionDetails>[0],
@@ -37,6 +41,57 @@ function expectHiddenBlameSection(
 ) {
   const view = renderBlameSection(Section, attributionOverrides);
   expect(view.container.querySelector(selector)).toBeNull();
+}
+
+const hiddenSections: ReadonlyArray<
+  readonly [name: string, ...Parameters<typeof expectHiddenBlameSection>]
+> = [
+  [
+    "character blame section is hidden when blame is unavailable",
+    ExplorerDocumentInfoCharacterBlameSection,
+    { characterBlame: null },
+    "table",
+  ],
+  [
+    "character blame section is hidden for an empty document",
+    ExplorerDocumentInfoCharacterBlameSection,
+    {
+      characterBlame: {
+        writers: [],
+        totalCharacterCount: 0,
+        unattributedCharacterCount: 0,
+      },
+    },
+    "table",
+  ],
+  [
+    "blame section is hidden when ranges are unavailable",
+    ExplorerDocumentInfoBlameSection,
+    { blameRanges: null },
+    ".explorer-blame-prose",
+  ],
+  [
+    "blame section is hidden for an empty document",
+    ExplorerDocumentInfoBlameSection,
+    { blameRanges: [] },
+    ".explorer-blame-prose",
+  ],
+  [
+    "field blame section is hidden when field blame is unavailable",
+    ExplorerDocumentInfoFieldBlameSection,
+    { fieldBlame: null },
+    "table",
+  ],
+  [
+    "field blame section is hidden for a document with no fields",
+    ExplorerDocumentInfoFieldBlameSection,
+    { fieldBlame: [] },
+    "table",
+  ],
+];
+
+for (const [name, ...hidden] of hiddenSections) {
+  test(name, () => expectHiddenBlameSection(...hidden));
 }
 
 test("character blame section lists live-character counts per writer", () => {
@@ -66,28 +121,6 @@ test("character blame section lists live-character counts per writer", () => {
   expect(view.getByText("2 characters")).toBeTruthy();
 });
 
-test("character blame section is hidden when blame is unavailable", () => {
-  expectHiddenBlameSection(
-    ExplorerDocumentInfoCharacterBlameSection,
-    { characterBlame: null },
-    "table",
-  );
-});
-
-test("character blame section is hidden for an empty document", () => {
-  expectHiddenBlameSection(
-    ExplorerDocumentInfoCharacterBlameSection,
-    {
-      characterBlame: {
-        writers: [],
-        totalCharacterCount: 0,
-        unattributedCharacterCount: 0,
-      },
-    },
-    "table",
-  );
-});
-
 test("character blame section shows unattributed-only text", () => {
   // The document has characters but the attribution feed covers none of them yet
   // — surface the unattributed count rather than hiding the section.
@@ -110,16 +143,14 @@ test("blame section renders prose runs tinted per writer with a legend", () => {
         startIndex: 0,
         endIndex: 2,
         text: "Hi",
-        writerUserId: "alice",
-        writerKeyFingerprint: "fp-alice",
+        ...alice,
         authorityKind: "direct",
       },
       {
         startIndex: 2,
         endIndex: 8,
         text: " there",
-        writerUserId: "bob",
-        writerKeyFingerprint: "fp-bob",
+        ...bob,
         authorityKind: "direct",
       },
     ],
@@ -141,8 +172,7 @@ test("blame section renders an unattributed run with its legend entry", () => {
         startIndex: 0,
         endIndex: 5,
         text: "draft",
-        writerUserId: null,
-        writerKeyFingerprint: null,
+        ...nobody,
         authorityKind: null,
       },
     ],
@@ -152,34 +182,16 @@ test("blame section renders an unattributed run with its legend entry", () => {
   expect(view.getByText("Unattributed")).toBeTruthy();
 });
 
-test("blame section is hidden when ranges are unavailable", () => {
-  expectHiddenBlameSection(
-    ExplorerDocumentInfoBlameSection,
-    { blameRanges: null },
-    ".explorer-blame-prose",
-  );
-});
-
-test("blame section is hidden for an empty document", () => {
-  expectHiddenBlameSection(
-    ExplorerDocumentInfoBlameSection,
-    { blameRanges: [] },
-    ".explorer-blame-prose",
-  );
-});
-
 test("field blame section renders each field's writer with an unattributed row", () => {
   const view = renderBlameSection(ExplorerDocumentInfoFieldBlameSection, {
     fieldBlame: [
       {
         fieldKey: "firstName",
-        writerUserId: "alice",
-        writerKeyFingerprint: "fp-alice",
+        ...alice,
       },
       {
         fieldKey: "lastName",
-        writerUserId: null,
-        writerKeyFingerprint: null,
+        ...nobody,
       },
     ],
   });
@@ -192,47 +204,23 @@ test("field blame section renders each field's writer with an unattributed row",
   expect(view.getByText("Unattributed")).toBeTruthy();
 });
 
-test("field blame section is hidden when field blame is unavailable", () => {
-  expectHiddenBlameSection(
-    ExplorerDocumentInfoFieldBlameSection,
-    { fieldBlame: null },
-    "table",
-  );
-});
-
-test("field blame section is hidden for a document with no fields", () => {
-  expectHiddenBlameSection(
-    ExplorerDocumentInfoFieldBlameSection,
-    { fieldBlame: [] },
-    "table",
-  );
-});
-
 test("row blame section renders creator, updater, and per-cell writers", () => {
   const view = renderBlameSection(ExplorerDocumentInfoRowBlameSection, {
     rowBlame: [
       {
-        createdBy: {
-          writerKeyFingerprint: "fp-alice",
-          writerUserId: "alice",
-        },
+        createdBy: alice,
         fieldBlame: [
           {
             fieldKey: "streetAddress",
-            writerKeyFingerprint: "fp-bob",
-            writerUserId: "bob",
+            ...bob,
           },
           {
             fieldKey: "postalCode",
-            writerKeyFingerprint: null,
-            writerUserId: null,
+            ...nobody,
           },
         ],
         rowId: "row-1",
-        updatedBy: {
-          writerKeyFingerprint: "fp-bob",
-          writerUserId: "bob",
-        },
+        updatedBy: bob,
       },
     ],
   });
