@@ -31,11 +31,15 @@ unsafe fn read_keychain_label<'a>(
 /// Clears the flag that an entry point sets once it knows its answer.
 #[allow(unsafe_code)]
 unsafe fn clear_flag<'a>(flag: *mut u8, name: &str) -> Result<&'a mut u8, AbiError> {
-    // SAFETY: The caller passes a writable pointer, or null.
-    let flag = unsafe { flag.as_mut() }
-        .ok_or_else(|| AbiError::invalid(format!("Null {name} pointer.")))?;
-    *flag = 0;
-    Ok(flag)
+    if flag.is_null() {
+        return Err(AbiError::invalid(format!("Null {name} pointer.")));
+    }
+    // SAFETY: The caller passes a writable pointer, which may be uninitialized: it is written
+    // before there is a reference to it.
+    unsafe {
+        flag.write(0);
+        Ok(&mut *flag)
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
