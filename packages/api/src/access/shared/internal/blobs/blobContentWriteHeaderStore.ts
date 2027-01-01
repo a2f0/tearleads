@@ -1,12 +1,15 @@
-import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import type { BlobWriteAuthorization } from "@tearleads/api-shared/schema";
 import { blobContentWriteHeaders } from "@tearleads/api-shared/schema";
 import type { WriteHeader } from "@tearleads/crypto";
-import { eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import {
+  commonWriteHeaderValues,
   createContentWriteHeaderStore,
+  firstStoredWriteHeader,
+  loadStoredWriteHeaderById,
   writeHeaderColumns,
-} from "../contentKeyStore";
+  writeHeaderErrorFactories,
+} from "../contentWriteHeaderStore";
 import {
   BlobContentKeyBundleError,
   ensurePositiveContentKeyEpoch,
@@ -20,82 +23,58 @@ interface StoreBlobContentWriteHeaderInput {
   readonly recordId: string;
 }
 
-interface BlobContentWriteHeaderRow {
-  readonly authorization: BlobWriteAuthorization;
-  readonly header: WriteHeader;
-  readonly headerHash: string;
+export interface BlobContentWriteHeaderRow {
+  authorization: BlobWriteAuthorization;
+  header: WriteHeader;
+  headerHash: string;
   readonly recordId: string;
 }
+
+const blobWriteHeaderColumns = writeHeaderColumns(blobContentWriteHeaders);
 
 const store = createContentWriteHeaderStore<
   StoreBlobContentWriteHeaderInput,
   BlobContentWriteHeaderRow
 >({
-  createConflictError: () =>
-    new BlobContentKeyBundleError("Blob write header conflict", 409),
-  createObjectMismatchError: () =>
-    new BlobContentKeyBundleError("Blob write header does not match blob", 409),
+  ...writeHeaderErrorFactories(
+    "blob",
+    (message) => new BlobContentKeyBundleError(message, 409),
+  ),
   ensureContentKeyEpoch: ensurePositiveContentKeyEpoch,
-  expectedObjectKind: "blob",
   getObjectId: (input) => input.blobId,
   getRecordId: (input) => input.recordId,
-  insert: async (input, executor) => {
-    const [inserted] = await executor
-      .insert(blobContentWriteHeaders)
-      .values({
-        authorization: input.authorization,
-        blobId: input.blobId,
-        contentKeyEpoch: input.header.contentKeyEpoch,
-        contentRecordId: input.header.contentRecordId,
-        header: input.header,
-        headerHash: input.headerHash,
-        nonceDomainHash: input.header.nonceDomainHash,
-        organizationId: input.header.organizationId,
-        recordId: input.recordId,
-      })
-      .onConflictDoNothing()
-      .returning(writeHeaderColumns(blobContentWriteHeaders));
-    return inserted ?? null;
-  },
+  insert: (input, executor) =>
+    firstStoredWriteHeader(
+      executor
+        .insert(blobContentWriteHeaders)
+        .values({
+          ...commonWriteHeaderValues(input),
+          authorization: input.authorization,
+          blobId: input.blobId,
+          recordId: input.recordId,
+        })
+        .onConflictDoNothing()
+        .returning(blobWriteHeaderColumns),
+    ),
   list: (recordIds, executor) =>
     executor
       .select({
         authorization: blobContentWriteHeaders.authorization,
-        header: blobContentWriteHeaders.header,
-        headerHash: blobContentWriteHeaders.headerHash,
+        ...blobWriteHeaderColumns,
         recordId: blobContentWriteHeaders.recordId,
       })
       .from(blobContentWriteHeaders)
       .where(inArray(blobContentWriteHeaders.recordId, recordIds)),
-  loadStoredHeader: async (recordId, executor) => {
-    const [existing] = await executor
-      .select(writeHeaderColumns(blobContentWriteHeaders))
-      .from(blobContentWriteHeaders)
-      .where(eq(blobContentWriteHeaders.recordId, recordId))
-      .limit(1);
-    return existing ?? null;
-  },
+  loadStoredHeader: (recordId, executor) =>
+    loadStoredWriteHeaderById(
+      blobContentWriteHeaders,
+      blobContentWriteHeaders.recordId,
+      recordId,
+      executor,
+    ),
 });
 
-export async function storeBlobContentWriteHeader(
-  input: StoreBlobContentWriteHeaderInput,
-  executor: DatabaseSession,
-): Promise<void> {
-  return store.store(input, executor);
-}
-
-export async function listBlobContentWriteHeaders(
-  recordIds: readonly string[],
-  executor: DatabaseSession,
-): Promise<
-  Map<
-    string,
-    {
-      authorization: BlobWriteAuthorization;
-      header: WriteHeader;
-      headerHash: string;
-    }
-  >
-> {
-  return store.list(recordIds, executor);
-}
+export const {
+  list: listBlobContentWriteHeaders,
+  store: storeBlobContentWriteHeader,
+} = store;

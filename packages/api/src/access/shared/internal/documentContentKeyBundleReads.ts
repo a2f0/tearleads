@@ -4,8 +4,10 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import type { DocumentContentKeyKeyring } from "@tearleads/crypto";
-import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { transactionHoldsLock } from "../../../utils/transactionLocks";
+import { epochPageFilter, sliceEpochPage } from "./contentKeyStore";
 import {
   type DocumentContentKeyTargetEnvelope,
   type StoredDocumentContentKeyBundle,
@@ -13,27 +15,48 @@ import {
 } from "./documentContentKeyTargets";
 import { accessManifestHeadLockKey } from "./manifests/accessManifestHeadLocks";
 
+const {
+  containerId,
+  containerManifestHash,
+  containerKeyEpochId,
+  containerKeyEpoch,
+  wrappedKey,
+  wrappingMetadata,
+} = documentContentKeyTargets;
+
 /** A stored target envelope, as a read or an insert's `RETURNING` selects it. */
 export const documentContentKeyTargetColumns = {
-  containerId: documentContentKeyTargets.containerId,
-  containerManifestHash: documentContentKeyTargets.containerManifestHash,
-  containerKeyEpochId: documentContentKeyTargets.containerKeyEpochId,
-  containerKeyEpoch: documentContentKeyTargets.containerKeyEpoch,
-  wrappedKey: documentContentKeyTargets.wrappedKey,
-  wrappingMetadata: documentContentKeyTargets.wrappingMetadata,
+  containerId,
+  containerManifestHash,
+  containerKeyEpochId,
+  containerKeyEpoch,
+  wrappedKey,
+  wrappingMetadata,
 };
+
+const {
+  bundleHash,
+  contentKeyCommitment,
+  contentKeyEpoch,
+  documentId,
+  id,
+  linkSetManifestHash,
+  predecessorBridge,
+  signedBundle,
+  targetHash,
+} = documentContentKeyEpochs;
 
 /** Epoch columns excluding the O(epoch)-sized `sealedKeyring` blob. */
 const documentContentKeyEpochMetadataColumns = {
-  bundleHash: documentContentKeyEpochs.bundleHash,
-  contentKeyCommitment: documentContentKeyEpochs.contentKeyCommitment,
-  contentKeyEpoch: documentContentKeyEpochs.contentKeyEpoch,
-  documentId: documentContentKeyEpochs.documentId,
-  id: documentContentKeyEpochs.id,
-  linkSetManifestHash: documentContentKeyEpochs.linkSetManifestHash,
-  predecessorBridge: documentContentKeyEpochs.predecessorBridge,
-  signedBundle: documentContentKeyEpochs.signedBundle,
-  targetHash: documentContentKeyEpochs.targetHash,
+  bundleHash,
+  contentKeyCommitment,
+  contentKeyEpoch,
+  documentId,
+  id,
+  linkSetManifestHash,
+  predecessorBridge,
+  signedBundle,
+  targetHash,
 };
 
 export async function loadDocumentContentKeyEpochRow(
@@ -157,16 +180,39 @@ export function forgetLatestDocumentContentKeyEpochs(
   latestEpochRowsByTransaction.delete(executor);
 }
 
-/**
- * One epoch's bundle without its sealed keyring (null): sync and pulls check
- * and serve the bundle's targets and hashes, never the O(epoch) keyring.
- */
-export async function loadDocumentContentKeyBundle(
-  documentId: string,
-  contentKeyEpoch: number,
+function buildStoredDocumentContentKeyBundle(
+  {
+    bundleHash,
+    documentId,
+    contentKeyCommitment,
+    contentKeyEpoch,
+    linkSetManifestHash,
+    predecessorBridge,
+    signedBundle,
+    targetHash,
+  }: Omit<DocumentContentKeyEpochRow, "sealedKeyring">,
+  targets: readonly DocumentContentKeyTargetEnvelope[],
+  sealedKeyring: DocumentContentKeyKeyring | null,
+): StoredDocumentContentKeyBundle {
+  return {
+    bundleHash,
+    documentId,
+    contentKeyCommitment,
+    contentKeyEpoch,
+    linkSetManifestHash,
+    predecessorBridge,
+    sealedKeyring,
+    signedBundle,
+    targetHash,
+    targets: sortTargetEnvelopes(targets),
+  };
+}
+
+function selectDocumentContentKeyBundleRows(
   executor: DatabaseSession,
-): Promise<StoredDocumentContentKeyBundle | null> {
-  const rows = await executor
+  whereClause: SQL | undefined,
+) {
+  return executor
     .select({
       epoch: documentContentKeyEpochMetadataColumns,
       target: documentContentKeyTargetColumns,
@@ -179,28 +225,32 @@ export async function loadDocumentContentKeyBundle(
         documentContentKeyEpochs.id,
       ),
     )
-    .where(
-      and(
-        eq(documentContentKeyEpochs.documentId, documentId),
-        eq(documentContentKeyEpochs.contentKeyEpoch, contentKeyEpoch),
-      ),
-    );
+    .where(whereClause);
+}
+
+/**
+ * One epoch's bundle without its sealed keyring (null): sync and pulls check
+ * and serve the bundle's targets and hashes, never the O(epoch) keyring.
+ */
+export async function loadDocumentContentKeyBundle(
+  documentId: string,
+  contentKeyEpoch: number,
+  executor: DatabaseSession,
+): Promise<StoredDocumentContentKeyBundle | null> {
+  const rows = await selectDocumentContentKeyBundleRows(
+    executor,
+    and(
+      eq(documentContentKeyEpochs.documentId, documentId),
+      eq(documentContentKeyEpochs.contentKeyEpoch, contentKeyEpoch),
+    ),
+  );
   const row = rows[0]?.epoch;
   if (!row) return null;
-  return {
-    bundleHash: row.bundleHash,
-    documentId: row.documentId,
-    contentKeyCommitment: row.contentKeyCommitment,
-    contentKeyEpoch: row.contentKeyEpoch,
-    linkSetManifestHash: row.linkSetManifestHash,
-    predecessorBridge: row.predecessorBridge,
-    sealedKeyring: null,
-    signedBundle: row.signedBundle,
-    targetHash: row.targetHash,
-    targets: sortTargetEnvelopes(
-      rows.flatMap(({ target }) => (target ? [target] : [])),
-    ),
-  };
+  return buildStoredDocumentContentKeyBundle(
+    row,
+    rows.flatMap(({ target }) => (target ? [target] : [])),
+    null,
+  );
 }
 
 export function documentContentKeyBundleCacheKey(
@@ -239,20 +289,7 @@ export async function loadDocumentContentKeyBundles(
   );
   const whereClause =
     epochClauses.length === 1 ? epochClauses[0] : or(...epochClauses);
-  const rows = await executor
-    .select({
-      epoch: documentContentKeyEpochMetadataColumns,
-      target: documentContentKeyTargetColumns,
-    })
-    .from(documentContentKeyEpochs)
-    .leftJoin(
-      documentContentKeyTargets,
-      eq(
-        documentContentKeyTargets.documentContentKeyEpochId,
-        documentContentKeyEpochs.id,
-      ),
-    )
-    .where(whereClause);
+  const rows = await selectDocumentContentKeyBundleRows(executor, whereClause);
   const grouped = new Map<
     string,
     {
@@ -274,18 +311,7 @@ export async function loadDocumentContentKeyBundles(
   }
   const bundles = new Map<string, StoredDocumentContentKeyBundle>();
   for (const [key, { epoch, targets }] of grouped) {
-    bundles.set(key, {
-      bundleHash: epoch.bundleHash,
-      documentId: epoch.documentId,
-      contentKeyCommitment: epoch.contentKeyCommitment,
-      contentKeyEpoch: epoch.contentKeyEpoch,
-      linkSetManifestHash: epoch.linkSetManifestHash,
-      predecessorBridge: epoch.predecessorBridge,
-      sealedKeyring: null,
-      signedBundle: epoch.signedBundle,
-      targetHash: epoch.targetHash,
-      targets: sortTargetEnvelopes(targets),
-    });
+    bundles.set(key, buildStoredDocumentContentKeyBundle(epoch, targets, null));
   }
   return bundles;
 }
@@ -305,17 +331,16 @@ export async function listDocumentContentKeyEpochPage(
     .select(documentContentKeyEpochMetadataColumns)
     .from(documentContentKeyEpochs)
     .where(
-      and(
-        eq(documentContentKeyEpochs.documentId, input.documentId),
-        gt(documentContentKeyEpochs.contentKeyEpoch, input.afterKeyEpoch),
+      epochPageFilter(
+        documentContentKeyEpochs.documentId,
+        input.documentId,
+        documentContentKeyEpochs.contentKeyEpoch,
+        input.afterKeyEpoch,
       ),
     )
     .orderBy(asc(documentContentKeyEpochs.contentKeyEpoch))
     .limit(input.limit + 1);
-  return {
-    epochs: rows.slice(0, input.limit),
-    hasMore: rows.length > input.limit,
-  };
+  return sliceEpochPage(rows, input.limit, (row) => row);
 }
 
 export async function getDocumentContentKeyEpochKeyring(
@@ -390,18 +415,9 @@ export async function toStoredBundle(
   executor: DatabaseSession,
   storedTargets?: readonly DocumentContentKeyTargetEnvelope[],
 ): Promise<StoredDocumentContentKeyBundle> {
-  return {
-    bundleHash: row.bundleHash,
-    documentId: row.documentId,
-    contentKeyCommitment: row.contentKeyCommitment,
-    contentKeyEpoch: row.contentKeyEpoch,
-    linkSetManifestHash: row.linkSetManifestHash,
-    predecessorBridge: row.predecessorBridge,
-    sealedKeyring: row.sealedKeyring,
-    signedBundle: row.signedBundle,
-    targetHash: row.targetHash,
-    targets: storedTargets
-      ? sortTargetEnvelopes(storedTargets)
-      : await listDocumentContentKeyTargetRows(row.id, executor),
-  };
+  return buildStoredDocumentContentKeyBundle(
+    row,
+    storedTargets ?? (await listDocumentContentKeyTargetRows(row.id, executor)),
+    row.sealedKeyring,
+  );
 }

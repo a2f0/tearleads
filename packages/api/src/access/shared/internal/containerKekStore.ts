@@ -31,6 +31,7 @@ import type {
 import {
   containerKeyWrapConflictKey,
   containerKeyWrapConflictWhere,
+  firstStoredContainerKeyEpoch,
   keyringsEqual,
   predecessorBridgesEqual,
   toContainerKeyEpoch,
@@ -167,33 +168,28 @@ async function insertContainerKeyWraps(
     return;
   }
 
+  const {
+    containerKeyEpochId,
+    recipientKind,
+    recipientId,
+    recipientKeyEpochId,
+  } = containerKeyWraps;
   const insertedWraps = await executor
     .insert(containerKeyWraps)
-    .values(
-      wraps.map((wrap) => ({
-        containerKeyEpochId: wrap.containerKeyEpochId,
-        recipientKind: wrap.recipientKind,
-        recipientId: wrap.recipientId,
-        recipientKeyEpochId: wrap.recipientKeyEpochId,
-        recipientKeyFingerprint: wrap.recipientKeyFingerprint,
-        kemCipherText: wrap.kemCipherText,
-        wrappedKey: wrap.wrappedKey,
-        wrapManifestHash: wrap.wrapManifestHash,
-      })),
-    )
+    .values(wraps.map(toContainerKeyWrap))
     .onConflictDoNothing({
       target: [
-        containerKeyWraps.containerKeyEpochId,
-        containerKeyWraps.recipientKind,
-        containerKeyWraps.recipientId,
-        containerKeyWraps.recipientKeyEpochId,
+        containerKeyEpochId,
+        recipientKind,
+        recipientId,
+        recipientKeyEpochId,
       ],
     })
     .returning({
-      containerKeyEpochId: containerKeyWraps.containerKeyEpochId,
-      recipientKind: containerKeyWraps.recipientKind,
-      recipientId: containerKeyWraps.recipientId,
-      recipientKeyEpochId: containerKeyWraps.recipientKeyEpochId,
+      containerKeyEpochId,
+      recipientKind,
+      recipientId,
+      recipientKeyEpochId,
     });
 
   if (insertedWraps.length === wraps.length) {
@@ -263,17 +259,17 @@ export async function storeVerifiedContainerKekStateInTransaction(
   return input.verifiedState;
 }
 
-export async function getContainerKeyEpochById(
+export function getContainerKeyEpochById(
   containerKeyEpochId: string,
   executor: DatabaseSession,
 ): Promise<StoredContainerKeyEpoch | null> {
-  const [keyEpoch] = await executor
-    .select(EPOCH_COLUMNS_WITHOUT_KEYRING)
-    .from(containerKeyEpochs)
-    .where(eq(containerKeyEpochs.id, containerKeyEpochId))
-    .limit(1);
-
-  return keyEpoch ? toStoredContainerKeyEpoch(keyEpoch) : null;
+  return firstStoredContainerKeyEpoch(
+    executor
+      .select(EPOCH_COLUMNS_WITHOUT_KEYRING)
+      .from(containerKeyEpochs)
+      .where(eq(containerKeyEpochs.id, containerKeyEpochId))
+      .limit(1),
+  );
 }
 
 export async function getContainerKeyEpochsById(
@@ -294,18 +290,18 @@ export async function getContainerKeyEpochsById(
   return new Map(rows.map((row) => [row.id, toStoredContainerKeyEpoch(row)]));
 }
 
-export async function getCurrentContainerKeyEpoch(
+export function getCurrentContainerKeyEpoch(
   containerId: string,
   executor: DatabaseSession,
 ): Promise<StoredContainerKeyEpoch | null> {
-  const [keyEpoch] = await executor
-    .select(EPOCH_COLUMNS_WITHOUT_KEYRING)
-    .from(containerKeyEpochs)
-    .where(eq(containerKeyEpochs.containerId, containerId))
-    .orderBy(desc(containerKeyEpochs.keyEpoch))
-    .limit(1);
-
-  return keyEpoch ? toStoredContainerKeyEpoch(keyEpoch) : null;
+  return firstStoredContainerKeyEpoch(
+    executor
+      .select(EPOCH_COLUMNS_WITHOUT_KEYRING)
+      .from(containerKeyEpochs)
+      .where(eq(containerKeyEpochs.containerId, containerId))
+      .orderBy(desc(containerKeyEpochs.keyEpoch))
+      .limit(1),
+  );
 }
 
 export async function listContainerKeyWraps(

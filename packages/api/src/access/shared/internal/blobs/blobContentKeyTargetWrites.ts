@@ -21,29 +21,47 @@ export async function insertBlobContentKeyTargets(input: {
     return;
   }
 
+  const {
+    blobContentKeyEpochId,
+    bundleTargetHash,
+    bindingId,
+    documentId,
+    containerId,
+  } = blobContentKeyTargets;
   await input.executor
     .insert(blobContentKeyTargets)
     .values(
-      input.targets.map((target) => ({
-        blobContentKeyEpochId: input.blobContentKeyEpochId,
-        bundleTargetHash: input.bundleTargetHash,
-        bindingId: target.bindingId,
-        documentId: target.documentId,
-        containerId: target.containerId,
-        containerManifestHash: target.containerManifestHash,
-        containerKeyEpochId: target.containerKeyEpochId,
-        containerKeyEpoch: target.containerKeyEpoch,
-        wrappedKey: target.wrappedKey,
-        wrappingMetadata: target.wrappingMetadata,
-      })),
+      input.targets.map(
+        ({
+          bindingId: targetBindingId,
+          documentId: targetDocumentId,
+          containerId: targetContainerId,
+          containerManifestHash,
+          containerKeyEpochId,
+          containerKeyEpoch,
+          wrappedKey,
+          wrappingMetadata,
+        }) => ({
+          blobContentKeyEpochId: input.blobContentKeyEpochId,
+          bundleTargetHash: input.bundleTargetHash,
+          bindingId: targetBindingId,
+          documentId: targetDocumentId,
+          containerId: targetContainerId,
+          containerManifestHash,
+          containerKeyEpochId,
+          containerKeyEpoch,
+          wrappedKey,
+          wrappingMetadata,
+        }),
+      ),
     )
     .onConflictDoNothing({
       target: [
-        blobContentKeyTargets.blobContentKeyEpochId,
-        blobContentKeyTargets.bundleTargetHash,
-        blobContentKeyTargets.bindingId,
-        blobContentKeyTargets.documentId,
-        blobContentKeyTargets.containerId,
+        blobContentKeyEpochId,
+        bundleTargetHash,
+        bindingId,
+        documentId,
+        containerId,
       ],
     });
 }
