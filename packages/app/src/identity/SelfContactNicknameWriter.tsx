@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useLog } from "../providers/logging/LogProvider";
 import { useContacts } from "../stores/contacts/ContactsProvider";
 import { isCurrentSelfContactLocalId } from "../stores/contacts/selfContact";
+import { useMachine } from "../utils/useMachine";
 import {
   SELF_CONTACT_NICKNAME_READY,
-  type SelfContactNicknameEvent,
   selfContactNicknameStep,
   transitionSelfContactNickname,
 } from "./selfContactNicknameMachine";
@@ -28,18 +28,12 @@ export function SelfContactNicknameWriter({
 }: SelfContactNicknameWriterProps): null {
   const { canWrite, entries, ready, updateContact } = useContacts();
   const { logError } = useLog();
-  // Mirrored in a ref so a write the StrictMode double-invoke (or any
-  // re-render) repeats before the state commits finds the save in flight.
-  const current = useRef(SELF_CONTACT_NICKNAME_READY);
-  const [write, setWrite] = useState(SELF_CONTACT_NICKNAME_READY);
-  const send = useCallback((event: SelfContactNicknameEvent) => {
-    const next = transitionSelfContactNickname(current.current, event);
-    if (next !== current.current) {
-      current.current = next;
-      setWrite(next);
-    }
-    return next;
-  }, []);
+  // A write the StrictMode double-invoke (or any re-render) repeats before the
+  // state commits finds the save in flight.
+  const { send, state: write } = useMachine(
+    SELF_CONTACT_NICKNAME_READY,
+    transitionSelfContactNickname,
+  );
   // Only the self contact bound to the account counts: a nickname written to
   // the device-only copy before sign-in does not survive its promotion.
   const self = useMemo(

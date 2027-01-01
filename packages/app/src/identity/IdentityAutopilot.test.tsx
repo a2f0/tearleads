@@ -1,14 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
-import { waitFor, within } from "@testing-library/react";
+import { waitFor } from "@testing-library/react";
 import { AppTestRuntimeScopeProbe } from "../../test/helpers/appRuntimeIdle";
+import { waitForPaneKey } from "../../test/helpers/identity/accountNamePrompt";
 import { destroyKeyPairFromIdentityManager } from "../../test/helpers/identity/identityPaneTestUtils";
+import { waitForPersistedPaneSession } from "../../test/helpers/identity/localIdentityPersistenceTestUtils";
 import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../test/helpers/msw/server";
 import {
+  renderPinnedDesktopPane,
+  waitForSoleContact,
+} from "../../test/helpers/pane/paneContactsTestKit";
+import {
   cleanupPaneTestEnvironment,
-  createSharedMemoryLocalKeyringFactory,
   createTestHostConfig,
   getExplorerContainerItem,
   getPanePublicKey,
@@ -21,51 +26,11 @@ import {
   waitForPaneRuntimeToSettle,
   waitForPersistedPaneLocalIdentity,
 } from "../../test/helpers/pane/paneTestUtils";
-import { PaneWindowingTestProvider } from "../../test/helpers/pane/paneWindowingTestProvider";
-import { renderEmptyDesktop } from "../../test/helpers/renderEmptyDesktop";
-import type { AppHostConfig } from "../host/AppHostConfig";
-import {
-  saveSystemMonitorMode,
-  systemMonitorModeStorageKey,
-} from "../mini-apps/system-monitor/systemMonitorMode";
-import { DeveloperModeProvider } from "../providers/developer-mode/DeveloperModeProvider";
-import { DualPaneProvider, PaneSideProvider } from "../shell/pane/dual-pane";
-import { PaneProvider } from "../shell/pane/runtime/PaneProvider";
-import { Pane } from "../shell/pane/shell/Pane";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);
 
-const LOCAL_CRYPTO_SESSION_STORAGE_PREFIX = "tearleads.local-session:";
 const USER_ID_STATUS_PATTERN =
   /userId:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/u;
-
-// A left-pane runtime like renderPane's, but with control over the autopilot's
-// `enabled` prop so the active-workspace gate can be exercised.
-function renderAutopilotPane(options: {
-  readonly autoProvisionEnabled?: boolean | undefined;
-  readonly hostConfig: AppHostConfig;
-}) {
-  saveSystemMonitorMode(systemMonitorModeStorageKey("left"), "pinned");
-  // Mirrors production composition: Layout mounts the developer-mode provider
-  // above every Pane.
-  return renderEmptyDesktop(
-    <PaneWindowingTestProvider>
-      <DeveloperModeProvider>
-        <DualPaneProvider>
-          <PaneSideProvider side="left">
-            <PaneProvider
-              autoProvisionEnabled={options.autoProvisionEnabled}
-              hostConfig={options.hostConfig}
-            >
-              <AppTestRuntimeScopeProbe />
-              <Pane className="pane" />
-            </PaneProvider>
-          </PaneSideProvider>
-        </DualPaneProvider>
-      </DeveloperModeProvider>
-    </PaneWindowingTestProvider>,
-  );
-}
 
 function getPaneUserId(view: ReturnType<typeof renderPane>): string {
   const match = USER_ID_STATUS_PATTERN.exec(getPaneStatusText(view));
@@ -83,22 +48,6 @@ async function waitForRegisteredSession(
       const statusText = getPaneStatusText(view);
       expect(statusText).not.toMatch(/userId:\s*none/);
       expect(statusText).not.toMatch(/session:\s*none/);
-    },
-    { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-  );
-}
-
-async function waitForPersistedPaneCryptoSession(
-  namespace: string,
-): Promise<void> {
-  const prefix = `${LOCAL_CRYPTO_SESSION_STORAGE_PREFIX}${namespace}.left:`;
-  await waitFor(
-    () => {
-      expect(
-        Array.from({ length: globalThis.localStorage.length }, (_, index) =>
-          globalThis.localStorage.key(index),
-        ).some((key) => key?.startsWith(prefix)),
-      ).toBe(true);
     },
     { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
   );
@@ -169,14 +118,7 @@ test(
     );
 
     const contactsWindow = await openContacts(view);
-    await waitFor(
-      () => {
-        expect(
-          within(contactsWindow).getAllByRole("button", { name: "You" }),
-        ).toHaveLength(1);
-      },
-      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForSoleContact(contactsWindow, "You");
 
     view.unmount();
   },
@@ -189,22 +131,16 @@ test(
     const localIdentityNamespace = `test-autopilot-reload-${crypto.randomUUID()}`;
     const hostConfig = createTestHostConfig({
       autoProvisionIdentity: true,
-      createLocalKeyring: createSharedMemoryLocalKeyringFactory(),
       localIdentityNamespace,
     });
 
     const view = renderPane({ hostConfig });
-    await waitFor(
-      () => {
-        expect(getPaneStatusText(view)).toMatch(/publicKey:\s*[0-9a-f]{64}/u);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForPaneKey(view);
     const persistedPublicKey = getPanePublicKey(view);
     await waitForRegisteredSession(view);
     const firstUserId = getPaneUserId(view);
     await waitForPersistedPaneLocalIdentity(localIdentityNamespace);
-    await waitForPersistedPaneCryptoSession(localIdentityNamespace);
+    await waitForPersistedPaneSession(localIdentityNamespace);
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
     view.unmount();
 
@@ -256,12 +192,7 @@ test(
     });
 
     // Let the autopilot provision an identity first.
-    await waitFor(
-      () => {
-        expect(getPaneStatusText(view)).toMatch(/publicKey:\s*[0-9a-f]{64}/u);
-      },
-      { timeout: PANE_LONG_ASYNC_TEST_TIMEOUT_MS },
-    );
+    await waitForPaneKey(view);
     await waitForRegisteredSession(view);
     await waitForPaneRuntimeToSettle(PANE_ASYNC_TEST_TIMEOUT_MS);
 
@@ -284,8 +215,9 @@ test("autopilot stays idle for an inactive workspace even with the flags on", as
   // The regular app mounts every workspace runtime concurrently; an inactive
   // workspace passes autoProvisionEnabled=false so it must not provision a
   // second identity/org behind the scenes. No key pair means no registration.
-  const view = renderAutopilotPane({
+  const view = renderPinnedDesktopPane({
     autoProvisionEnabled: false,
+    children: <AppTestRuntimeScopeProbe />,
     hostConfig: createTestHostConfig({ autoProvisionIdentity: true }),
   });
 

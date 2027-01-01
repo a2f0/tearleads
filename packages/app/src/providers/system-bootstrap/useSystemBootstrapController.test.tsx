@@ -6,13 +6,14 @@ import {
 } from "@tearleads/client-sdk";
 import { DATABASE_BUSY_RUN_LIMIT } from "@tearleads/client-sdk/sqlite";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
-import { act, cleanup, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   bootstrapInput,
   controlledRuns,
   renderController,
 } from "./systemBootstrapController.testFixtures";
 import type { SystemBootstrapRunInput } from "./systemBootstrapRun";
+import { useSystemBootstrapController } from "./useSystemBootstrapController";
 
 afterEach(() => cleanup());
 
@@ -357,3 +358,23 @@ test("busy SQLite refusals retry without entering error or logging diagnostics",
     jest.useRealTimers();
   }
 });
+
+test.each([
+  [true, "waiting"],
+  [false, "idle"],
+] as const)(
+  "the first render already knows that enabled is %p",
+  (enabled, status) => {
+    const rendered: string[] = [];
+    renderHook(() => {
+      const controller = useSystemBootstrapController({
+        bootstrapInput: null,
+        enabled,
+        logError: () => undefined,
+        runBootstrap: async () => "complete",
+      });
+      rendered.push(controller.status);
+    });
+    expect(new Set(rendered)).toEqual(new Set([status]));
+  },
+);

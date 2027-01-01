@@ -7,7 +7,10 @@ import {
   MOCK_SERVER_RESET_TIMEOUT_MS,
   useTestApiAppHandlers,
 } from "../../../../test/helpers/msw/server";
-import { openExplorerContactsTable } from "../../../../test/helpers/pane/paneContactsTestKit";
+import {
+  openExplorerContactsTable,
+  waitForSoleContact,
+} from "../../../../test/helpers/pane/paneContactsTestKit";
 import {
   cleanupPaneTestEnvironment,
   createExplorerChildContainer,
@@ -92,17 +95,6 @@ async function renderRegisteredPane() {
   const view = await renderBootedPane();
   await registerAndWaitForUserId(view);
   return view;
-}
-
-async function expectSingleSelfContact(contactsWindow: HTMLElement) {
-  await waitFor(
-    () => {
-      expect(
-        within(contactsWindow).getAllByRole("button", { name: "You" }),
-      ).toHaveLength(1);
-    },
-    { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
-  );
 }
 
 async function expectExplorerSelfContactYou(
@@ -330,10 +322,10 @@ test(
     const view = await renderBootedPane();
 
     const contactsWindow = await openContacts(view);
-    await expectSingleSelfContact(contactsWindow);
+    await waitForSoleContact(contactsWindow, "You");
 
     await registerAndWaitForUserId(view);
-    await expectSingleSelfContact(contactsWindow);
+    await waitForSoleContact(contactsWindow, "You");
 
     view.unmount();
   },

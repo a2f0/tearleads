@@ -23,6 +23,7 @@ import { useLocalKeyringLock } from "../../../providers/local-keyring/LocalKeyri
 import { useLog } from "../../../providers/logging/LogProvider";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { unknownErrorMessage } from "../../../utils/unknownErrorMessage";
+import { useMachine } from "../../../utils/useMachine";
 import {
   INITIAL_RECOVERY_KEY_RESTORE_STATE,
   matchesActiveRequest,
@@ -379,27 +380,24 @@ export function useRecoveryKeyRestore(feedback: RecoveryKeyFeedback) {
   const { identityTransitionInFlight, signingFingerprint } = useIdentity();
   const localKeyringLock = useLocalKeyringLock();
   const [restorePassphrase, setRestorePassphrase] = useState("");
-  const [machine, setMachine] = useState<RecoveryKeyRestoreState>(
+  const {
+    current: stateRef,
+    send: dispatch,
+    state: machine,
+  } = useMachine(
     INITIAL_RECOVERY_KEY_RESTORE_STATE,
+    transitionRecoveryKeyRestore,
   );
-  const stateRef = useRef<RecoveryKeyRestoreState>(machine);
   const pendingRecoveryPassphraseRef = useRef<string | null>(null);
   const canRestore = !localKeyringLock.isLocked && !identityTransitionInFlight;
 
-  const dispatch = useCallback((event: RecoveryKeyRestoreEvent) => {
-    const next = transitionRecoveryKeyRestore(stateRef.current, event);
-    if (next !== stateRef.current) {
-      stateRef.current = next;
-      setMachine(next);
-    }
-  }, []);
   const clearPendingTwoFactor = useCallback(() => {
     pendingRecoveryPassphraseRef.current = null;
     dispatch({ type: "reset" });
   }, [dispatch]);
   const isCurrentRequest = useCallback(
     (request: symbol) => matchesActiveRequest(stateRef.current, request),
-    [],
+    [stateRef],
   );
 
   useRecoveryRestoreResetEffects({

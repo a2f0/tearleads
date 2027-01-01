@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useMachine } from "../../../utils/useMachine";
 import { classNames } from "../../shared/classNames";
 import type { MiniAppColumnWidthsControl } from "./MiniAppColumnWidths";
 import {
@@ -294,25 +295,28 @@ export function useMiniAppColumnResize(
   columns: Parameters<typeof resolveMiniAppColumnLayout>[0],
   control: MiniAppColumnWidthsControl | undefined,
 ): MiniAppColumnResize {
-  const [state, setState] = useState(MINI_APP_COLUMN_RESIZE_IDLE);
-  // Pointer events can outrun a render, so handlers read the state from here.
-  const stateRef = useRef(state);
+  // Pointer events can outrun a render, so handlers read `current`.
+  const { current, send, state } = useMachine(
+    MINI_APP_COLUMN_RESIZE_IDLE,
+    transitionMiniAppColumnResize,
+  );
   const dragging = state.status === "dragging";
 
-  const apply = useCallback((event: MiniAppColumnResizeEvent) => {
-    const previous = stateRef.current;
-    const next = transitionMiniAppColumnResize(previous, event);
-    stateRef.current = next;
-    setState(next);
-    return getMiniAppColumnResizeCommit(previous, event);
-  }, []);
+  const apply = useCallback(
+    (event: MiniAppColumnResizeEvent) => {
+      const previous = current.current;
+      send(event);
+      return getMiniAppColumnResizeCommit(previous, event);
+    },
+    [current, send],
+  );
 
   const abandon = useCallback(() => {
-    const current = stateRef.current;
-    if (current.status === "dragging") {
-      apply({ pointerId: current.pointerId, type: "cancelled" });
+    const drag = current.current;
+    if (drag.status === "dragging") {
+      apply({ pointerId: drag.pointerId, type: "cancelled" });
     }
-  }, [apply]);
+  }, [apply, current]);
 
   // Dragging across the rows would otherwise select their text.
   useEffect(() => {
@@ -373,7 +377,7 @@ export function useMiniAppColumnResize(
           onReset={() => {
             // Two quick short drags also end in a double-click; only two
             // presses that moved nothing ask for the declared widths back.
-            if (!isMiniAppColumnResetDue(stateRef.current)) {
+            if (!isMiniAppColumnResetDue(current.current)) {
               return;
             }
 

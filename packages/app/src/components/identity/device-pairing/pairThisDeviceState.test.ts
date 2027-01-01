@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   createInitialPairThisDeviceState,
+  type PairThisDeviceEvent,
   type PairThisDeviceState,
   transitionPairThisDevice,
 } from "./pairThisDeviceState";
@@ -283,4 +284,64 @@ test("a new code after an expiry or an error still pairs with another account", 
       type: "complete-failed",
     }),
   );
+});
+
+test("what is known of the approving account stays until the pairing completes", () => {
+  const request = Symbol("request");
+  const rootIdentity = { rootPublicKey: "root" } as unknown as NonNullable<
+    Extract<PairThisDeviceEvent, { readonly type: "approved" }>["rootIdentity"]
+  >;
+  const account = {
+    pairing: PAIRING,
+    rootIdentity,
+    signingFingerprint: "fingerprint-1",
+  };
+  const twoFactor = {
+    code: "654321",
+    method: "totp",
+    rememberDevice: false,
+  } as const;
+  const steps: ReadonlyArray<readonly [PairThisDeviceEvent, object]> = [
+    [
+      {
+        pairingId: PAIRING.pairingId,
+        rootIdentity,
+        signingFingerprint: account.signingFingerprint,
+        type: "approved",
+        userId: "user-1",
+      },
+      { status: "confirming-approval", userId: "user-1" },
+    ],
+    [
+      { request, type: "confirm-approval" },
+      { request, status: "completing" },
+    ],
+    [
+      {
+        message: "Enter your code.",
+        prompt: "two_factor_required",
+        request,
+        type: "two-factor-required",
+      },
+      {
+        message: "Enter your code.",
+        prompt: "two_factor_required",
+        status: "awaiting-two-factor",
+      },
+    ],
+    [
+      { request, twoFactor, type: "submit-two-factor" },
+      { request, status: "completing", twoFactor },
+    ],
+  ];
+
+  let state: PairThisDeviceState = {
+    copyStatus: { status: "idle" },
+    pairing: PAIRING,
+    status: "awaiting-approval",
+  };
+  for (const [event, step] of steps) {
+    state = transitionPairThisDevice(state, event);
+    expect(state).toEqual({ ...account, ...step } as PairThisDeviceState);
+  }
 });
