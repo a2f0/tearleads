@@ -6,8 +6,8 @@ use tearleads_core::canonical::StringMap;
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, query_all, req_i64,
-    req_text, run_in_savepoint, run_sql, text_binds,
+    RepoError, RowReader, exec_sql, in_batches, query_all, req_i64, req_text, run_in_savepoint,
+    run_sql, text_binds,
 };
 
 /// Maximum number of retained verified manifest bundles before LRU eviction.
@@ -110,8 +110,7 @@ fn load_existing_bundle_digests<S: StoragePort + ?Sized>(
     hashes: &[&str],
 ) -> Result<StringMap<String>, RepoError> {
     let mut existing_digests = StringMap::new();
-    for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
-        let placeholders = in_placeholders(1, chunk.len());
+    for (placeholders, bindings) in in_batches(&[], hashes) {
         let existing_res = exec_sql(
             tx,
             &format!(
@@ -119,10 +118,7 @@ fn load_existing_bundle_digests<S: StoragePort + ?Sized>(
                    FROM "verified_access_manifest_bundles"
                    WHERE manifest_hash IN ({placeholders})"#
             ),
-            chunk
-                .iter()
-                .map(|h| SqlValue::Text((*h).to_owned()))
-                .collect(),
+            bindings,
         )?;
         for row in &existing_res.rows {
             let hash = req_text(row, "verified_access_manifest_bundles", "manifest_hash")?;

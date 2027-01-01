@@ -2,7 +2,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, RowReader, exec_sql, run_in_savepoint};
+use super::{RepoError, RowReader, exec_sql, run_in_savepoint, run_sql, text_binds};
 
 /// Current schema version for `organization_data_usage_snapshots`.
 pub const ORGANIZATION_DATA_USAGE_PROJECTION_VERSION: i64 = 1;
@@ -86,10 +86,7 @@ pub fn load_org_data_usage_snapshot<S: StoragePort + ?Sized>(
                       category_breakdown_json, refreshed_at
                FROM "organization_data_usage_snapshots"
                WHERE organization_id = ?1 AND requester_user_id = ?2"#,
-            vec![
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Text(requester_user_id.to_owned()),
-            ],
+            text_binds(&[organization_id, requester_user_id]),
         )?;
         let Some(row) = res.rows.first() else {
             return Ok(None);
@@ -124,18 +121,15 @@ pub fn save_org_data_usage_snapshot<S: StoragePort + ?Sized>(
         ));
     }
     run_in_savepoint(storage, "save_org_usage", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "organization_presentation_denials"
                WHERE organization_id = ?1
                  AND requester_user_id = ?2
                  AND projection = 'usage'"#,
-            vec![
-                SqlValue::Text(snapshot.organization_id.clone()),
-                SqlValue::Text(snapshot.requester_user_id.clone()),
-            ],
+            text_binds(&[&snapshot.organization_id, &snapshot.requester_user_id]),
         )?;
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "organization_data_usage_snapshots"
                  (organization_id, requester_user_id, projection_version,
@@ -166,8 +160,7 @@ pub fn save_org_data_usage_snapshot<S: StoragePort + ?Sized>(
                 SqlValue::Text(snapshot.category_breakdown_json.clone()),
                 SqlValue::Text(snapshot.refreshed_at.clone()),
             ],
-        )?;
-        Ok(())
+        )
     })
 }
 
@@ -186,17 +179,14 @@ pub fn purge_org_data_usage_snapshots<S: StoragePort + ?Sized>(
             storage,
             r#"DELETE FROM "organization_data_usage_snapshots"
                WHERE organization_id = ?1 AND requester_user_id = ?2"#,
-            vec![
-                SqlValue::Text(organization_id.to_owned()),
-                SqlValue::Text(user_id.to_owned()),
-            ],
+            text_binds(&[organization_id, user_id]),
         )?
     } else {
         exec_sql(
             storage,
             r#"DELETE FROM "organization_data_usage_snapshots"
                WHERE organization_id = ?1"#,
-            vec![SqlValue::Text(organization_id.to_owned())],
+            text_binds(&[organization_id]),
         )?
     };
     Ok(res.rows_affected)

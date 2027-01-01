@@ -4,7 +4,7 @@
 use crate::ports::{SqlValue, StoragePort};
 
 use super::row_reader::RowReader;
-use super::{RepoError, exec_sql, opt_i64, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_i64, run_in_savepoint, run_sql, text_binds};
 
 /// Persisted verified organization directory payload row in
 /// `organization_policy_directories`.
@@ -36,7 +36,7 @@ pub fn write_organization_policy_directories<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "write_org_policy_dirs", |tx| {
         for row in rows {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "organization_policy_directories"
                      (organization_id, version, state_hash, payload_ciphertext_hash, ciphertext)
@@ -123,7 +123,7 @@ pub fn max_cached_organization_directory_version<S: StoragePort + ?Sized>(
         r#"SELECT MAX(version) AS max_version
            FROM "organization_policy_directories"
            WHERE organization_id = ?1"#,
-        vec![SqlValue::Text(organization_id.to_owned())],
+        text_binds(&[organization_id]),
     )?;
     let Some(row) = res.rows.first() else {
         return Ok(None);

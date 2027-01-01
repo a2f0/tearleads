@@ -18,17 +18,15 @@ use tearleads_client::repos::org_read_model::{
     load_org_profile_document_ids, load_org_read_model_state, purge_org_access_projection,
     record_org_presentation_denials,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
+use crate::test_support::open_db;
 
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
-
-fn dir_user(org_id: &str, user_id: &str, status: OrgDirectoryUserStatus) -> OrgDirectoryUserRow {
+pub(crate) fn dir_user(
+    org_id: &str,
+    user_id: &str,
+    status: OrgDirectoryUserStatus,
+) -> OrgDirectoryUserRow {
     OrgDirectoryUserRow {
         organization_id: org_id.to_owned(),
         user_id: user_id.to_owned(),

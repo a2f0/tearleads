@@ -5,8 +5,8 @@ use crate::ports::{SqlRow, SqlValue, StoragePort};
 use crate::repos::document_attribution::TransparencyProofCoords;
 
 use super::{
-    RepoError, RowReader, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, opt_i64_bind,
-    opt_text_bind, run_in_savepoint,
+    RepoError, RowReader, exec_sql, in_batches, opt_i64_bind, opt_text_bind, query_all,
+    run_in_savepoint, run_sql, text_binds,
 };
 
 /// Verified attachment event kind stored in `blob_verified_attribution`.
@@ -176,7 +176,7 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
     {
         return Ok(());
     }
-    let _ = exec_sql(
+    run_sql(
         tx,
         r#"INSERT INTO "blob_verified_attribution" (
              blob_id, event_hash, document_id, local_id, slot_id,
@@ -230,8 +230,7 @@ fn upsert_one_in_tx<S: StoragePort + ?Sized>(
             opt_i64_bind(rec.transparency.tree_size),
             opt_i64_bind(rec.transparency.leaf_index),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Atomically persists verified attachment / blob provenance rows in one savepoint.
@@ -269,9 +268,7 @@ pub fn list_blob_verified_attribution_by_blob_ids<S: StoragePort + ?Sized>(
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for chunk in blob_ids.chunks(SQLITE_IN_BATCH_SIZE) {
-        let placeholders = in_placeholders(1, chunk.len());
-        let bindings = chunk.iter().cloned().map(SqlValue::Text).collect();
+    for (placeholders, bindings) in in_batches(&[], blob_ids) {
         let res = exec_sql(
             storage,
             &format!(
@@ -309,7 +306,7 @@ pub fn list_blob_verified_attribution_for_document<S: StoragePort + ?Sized>(
                    WHERE document_id = ?1 OR local_id = ?2
                    ORDER BY binder_signed_at ASC, event_hash ASC"#
             ),
-            vec![SqlValue::Text(d.to_owned()), SqlValue::Text(l.to_owned())],
+            text_binds(&[d, l]),
         ),
         (Some(d), None) => (
             format!(
@@ -318,7 +315,7 @@ pub fn list_blob_verified_attribution_for_document<S: StoragePort + ?Sized>(
                    WHERE document_id = ?1
                    ORDER BY binder_signed_at ASC, event_hash ASC"#
             ),
-            vec![SqlValue::Text(d.to_owned())],
+            text_binds(&[d]),
         ),
         (None, Some(l)) => (
             format!(
@@ -327,10 +324,9 @@ pub fn list_blob_verified_attribution_for_document<S: StoragePort + ?Sized>(
                    WHERE local_id = ?1
                    ORDER BY binder_signed_at ASC, event_hash ASC"#
             ),
-            vec![SqlValue::Text(l.to_owned())],
+            text_binds(&[l]),
         ),
         (None, None) => return Ok(Vec::new()),
     };
-    let res = exec_sql(storage, &sql, bindings)?;
-    res.rows.iter().map(decode_row).collect()
+    query_all(storage, &sql, bindings, decode_row)
 }

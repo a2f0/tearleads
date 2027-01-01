@@ -3,7 +3,9 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, RowReader, exec_sql, req_text, run_in_savepoint};
+use super::{
+    RepoError, RowReader, exec_sql, query_first, req_text, run_in_savepoint, run_sql, text_binds,
+};
 
 /// Anti-rollback pin for verified user device chains in
 /// `user_device_chain_checkpoints`.
@@ -36,30 +38,29 @@ pub fn get_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
     root_signing_key_fingerprint: &str,
     root_recovery_key_fingerprint: &str,
 ) -> Result<Option<UserDeviceChainCheckpoint>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint, version, state_hash, updated_at FROM "user_device_chain_checkpoints" WHERE identity_trust_domain = ?1 AND user_id = ?2 AND root_signing_key_fingerprint = ?3 AND root_recovery_key_fingerprint = ?4"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-            SqlValue::Text(root_signing_key_fingerprint.to_owned()),
-            SqlValue::Text(root_recovery_key_fingerprint.to_owned()),
-        ],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = RowReader::new(row, "user_device_chain_checkpoints");
-    let rec = UserDeviceChainCheckpoint {
-        identity_trust_domain: r.req_text("identity_trust_domain"),
-        user_id: r.req_text("user_id"),
-        root_signing_key_fingerprint: r.req_text("root_signing_key_fingerprint"),
-        root_recovery_key_fingerprint: r.req_text("root_recovery_key_fingerprint"),
-        version: r.req_i64("version"),
-        state_hash: r.req_text("state_hash"),
-        updated_at: r.req_text("updated_at"),
-    };
-    r.finish(rec).map(Some)
+        text_binds(&[
+            identity_trust_domain,
+            user_id,
+            root_signing_key_fingerprint,
+            root_recovery_key_fingerprint,
+        ]),
+        |row| {
+            let mut r = RowReader::new(row, "user_device_chain_checkpoints");
+            let rec = UserDeviceChainCheckpoint {
+                identity_trust_domain: r.req_text("identity_trust_domain"),
+                user_id: r.req_text("user_id"),
+                root_signing_key_fingerprint: r.req_text("root_signing_key_fingerprint"),
+                root_recovery_key_fingerprint: r.req_text("root_recovery_key_fingerprint"),
+                version: r.req_i64("version"),
+                state_hash: r.req_text("state_hash"),
+                updated_at: r.req_text("updated_at"),
+            };
+            r.finish(rec)
+        },
+    )
 }
 
 /// Reads the user and the state hash of every `user_device_chain_checkpoints` row.
@@ -141,7 +142,7 @@ pub fn advance_user_device_chain_checkpoint<S: StoragePort + ?Sized>(
                 return Ok(existing);
             }
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "user_device_chain_checkpoints" (identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint, version, state_hash, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (identity_trust_domain, user_id, root_signing_key_fingerprint, root_recovery_key_fingerprint) DO UPDATE SET version = excluded.version, state_hash = excluded.state_hash, updated_at = excluded.updated_at, verified_progress = NULL"#,
             vec![

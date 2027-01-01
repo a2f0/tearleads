@@ -25,6 +25,7 @@ import type {
 } from "../../../access/read/blobContentKeyStore";
 import type { resolveCurrentBlobKekTargets } from "../../../access/read/blobKekTargets";
 import {
+  projectionContainerKeyTarget,
   readProjectionAccessEvent,
   readProjectionWriteHeader,
 } from "../../../keyingProjectionRecords";
@@ -108,17 +109,7 @@ export function readWriteHeader(value: unknown, label: string): WriteHeader {
 export function verifiedBlobKekTargetsFromResolved(
   targets: ResolvedBlobKekTargets,
 ): VerifiedBlobKekTargets {
-  return makeVerifiedBlobKekTargets({
-    blobId: targets.blobId,
-    organizationId: targets.organizationId,
-    activeBindingIds: [...targets.activeBindingIds],
-    documentManifestHashes: [...targets.documentManifestHashes],
-    linkedContainerManifestHashes: [...targets.linkedContainerManifestHashes],
-    linkedContainerKeyEpochIds: [...targets.linkedContainerKeyEpochIds],
-    targets: targets.targets.map((target) => ({ ...target })),
-    blobKeyTargetHash: targets.blobKeyTargetHash,
-    blobAccessManifestHash: targets.blobAccessManifestHash,
-  });
+  return makeVerifiedBlobKekTargets(blobKekTargetsProjection(targets));
 }
 
 function readContentKeyWrappingMetadata(
@@ -141,11 +132,7 @@ function toStoredTargetEnvelope(
   return {
     bindingId: target.bindingId,
     documentId: target.documentId,
-    containerId: target.containerId,
-    containerManifestHash: target.containerManifestHash,
-    containerKeyEpochId: target.containerKeyEpochId,
-    containerKeyEpoch: target.containerKeyEpoch,
-    wrappedKey: target.wrappedKey,
+    ...projectionContainerKeyTarget(target),
     wrappingMetadata: readContentKeyWrappingMetadata(
       target.wrappingMetadata,
       "Blob content-key target wrapping metadata",
@@ -180,11 +167,7 @@ export function toContentKeyBundleResponse(input: {
     targets: input.targets.map((target) => ({
       bindingId: target.bindingId,
       documentId: target.documentId,
-      containerId: target.containerId,
-      containerManifestHash: target.containerManifestHash,
-      containerKeyEpochId: target.containerKeyEpochId,
-      containerKeyEpoch: target.containerKeyEpoch,
-      wrappedKey: target.wrappedKey,
+      ...projectionContainerKeyTarget(target),
       wrappingMetadata: contentKeyWrappingMetadataRecord(
         target.wrappingMetadata,
         "Blob content-key target wrapping metadata",

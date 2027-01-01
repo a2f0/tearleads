@@ -25,9 +25,7 @@ pub use super::principal_history_types::{
     PrincipalHistoryRootDelta, PrincipalHistoryStage,
 };
 pub use super::principal_key_archive::clear_principal_policy_caches;
-use super::{
-    RepoError, SQLITE_IN_BATCH_SIZE, exec_sql, in_placeholders, req_i64, req_text, run_in_savepoint,
-};
+use super::{RepoError, exec_sql, in_batches, req_i64, req_text, run_in_savepoint, run_sql};
 
 /// Batch-upserts `principal_history_entries` (deduplicating repeated `leaf_hash`, last wins).
 ///
@@ -46,7 +44,7 @@ pub fn write_principal_history_entries<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "write_history_entries", |tx| {
         for entry in deduped.values() {
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT INTO "principal_history_entries"
                      (scope_id, organization_id, leaf_hash, identity_bundle_format, entry_json)
@@ -82,13 +80,7 @@ pub fn read_principal_history_entries<S: StoragePort + ?Sized>(
     }
     let table = "principal_history_entries";
     let mut out = StringMap::new();
-    for chunk in leaf_hashes.chunks(SQLITE_IN_BATCH_SIZE) {
-        let ph = in_placeholders(2, chunk.len());
-        let mut bindings = Vec::with_capacity(1 + chunk.len());
-        bindings.push(SqlValue::Text(scope_id.to_owned()));
-        for h in chunk {
-            bindings.push(SqlValue::Text(h.clone()));
-        }
+    for (ph, bindings) in in_batches(&[scope_id], leaf_hashes) {
         let res = exec_sql(
             storage,
             &format!(
@@ -130,13 +122,7 @@ pub fn read_principal_history_proof_nodes<S: StoragePort + ?Sized>(
     }
     let table = "principal_history_nodes";
     let mut out = StringMap::new();
-    for chunk in hashes.chunks(SQLITE_IN_BATCH_SIZE) {
-        let ph = in_placeholders(2, chunk.len());
-        let mut bindings = Vec::with_capacity(1 + chunk.len());
-        bindings.push(SqlValue::Text(scope_id.to_owned()));
-        for h in chunk {
-            bindings.push(SqlValue::Text(h.clone()));
-        }
+    for (ph, bindings) in in_batches(&[scope_id], hashes) {
         let res = exec_sql(
             storage,
             &format!(

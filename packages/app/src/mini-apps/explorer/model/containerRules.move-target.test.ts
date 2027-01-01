@@ -1,58 +1,29 @@
 import { expect, test } from "bun:test";
-import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
+import type { DocumentSummary } from "@tearleads/client-sdk";
 import { createCanonicalSelfContactIdentity } from "./canonicalSelfContact.testUtils";
+import { canMoveDocumentToContainerByRules } from "./containerRules";
 import {
-  canMoveDocumentToContainerByRules,
-  createExplorerContainerRulesContext,
-} from "./containerRules";
+  CONTACTS_CONTAINER_ID,
+  createTestContainers,
+  createTestRulesContext,
+  documentSummary,
+} from "./containerRules.testUtils";
 
-const CONTACTS_SLOT = "contacts-slot";
-const TRASH_SLOT = "trash-slot";
-const CONTACTS_CONTAINER_ID = "contacts-container";
 const selfContactIdentity = await createCanonicalSelfContactIdentity("abc");
 
-const rulesContext = createExplorerContainerRulesContext({
-  contactsContainerId: CONTACTS_CONTAINER_ID,
-  contactsSystemSlot: CONTACTS_SLOT,
-  currentOrganizationId: "org-1",
-  selfContactIdentity,
-  trashSystemSlot: TRASH_SLOT,
-});
+const rulesContext = createTestRulesContext({ selfContactIdentity });
 
-function containerNode(
-  overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
-): ContainerNode {
-  return {
-    kind: "container",
-    name: overrides.name ?? overrides.id,
-    organizationId: "org-1",
-    parentId: "root-container",
-    syncState: syncedContainerDocumentObjectSyncState,
-    ...overrides,
-  };
-}
-
-const contactsContainer = containerNode({
-  id: CONTACTS_CONTAINER_ID,
-  systemSlot: CONTACTS_SLOT,
-});
-const trashContainer = containerNode({
-  id: "trash-container",
-  systemSlot: TRASH_SLOT,
-});
-const userContainer = containerNode({ id: "user-container" });
+// No access level has loaded for these folders, which counts as writable.
+const { contactsContainer, trashContainer, userContainer } =
+  createTestContainers({ effectiveAccessLevel: undefined });
 
 function contactDocument(overrides: Partial<DocumentSummary>): DocumentSummary {
-  return {
+  return documentSummary({
     containerId: CONTACTS_CONTAINER_ID,
-    documentId: "document-1",
     documentKind: "contact",
     id: "local-contact-2",
-    title: "Document",
-    updatedAt: "2026-06-01T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 test("contacts contents can only move to trash from the contacts container", () => {

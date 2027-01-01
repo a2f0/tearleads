@@ -19,15 +19,9 @@ use tearleads_client::repos::principal_policy::{
     load_current_and_retained_bundles, prune_superseded_principal_policy_bundles,
     save_current_principal_policy_bundle,
 };
-use tearleads_client::schema::ensure_full_database_schema;
 
 use crate::NativeSqliteConnection;
-
-fn open_db() -> NativeSqliteConnection {
-    let mut conn = NativeSqliteConnection::open_memory().unwrap();
-    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
-    conn
-}
+use crate::test_support::open_db;
 
 fn sample_policy_bundle(state_hash: &str, key_fp: &str) -> PrincipalPolicyBundle {
     PrincipalPolicyBundle {

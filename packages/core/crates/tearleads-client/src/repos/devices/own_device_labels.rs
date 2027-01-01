@@ -5,7 +5,7 @@ use tearleads_core::canonical::{CanonicalJson, StringMap, parse_canonical_json};
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{RepoError, RowReader, exec_sql, opt_text_bind, run_in_savepoint};
+use super::{RepoError, RowReader, exec_sql, opt_text_bind, run_in_savepoint, run_sql, text_binds};
 
 /// One cached own-device label/descriptor entry decrypted from `UserDeviceState`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,14 +58,11 @@ pub fn replace_own_device_labels<S: StoragePort + ?Sized>(
         return Ok(());
     }
     run_in_savepoint(storage, "replace_own_device_labels", |tx| {
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"DELETE FROM "own_device_labels"
                WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-            vec![
-                SqlValue::Text(identity_trust_domain.to_owned()),
-                SqlValue::Text(user_id.to_owned()),
-            ],
+            text_binds(&[identity_trust_domain, user_id]),
         )?;
         for rec in records {
             if rec.device_id.is_empty()
@@ -75,7 +72,7 @@ pub fn replace_own_device_labels<S: StoragePort + ?Sized>(
             {
                 continue;
             }
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT OR REPLACE INTO "own_device_labels" (
                     identity_trust_domain, user_id, device_id, label, descriptor_json, updated_at
@@ -112,10 +109,7 @@ pub fn list_own_device_labels<S: StoragePort + ?Sized>(
         r#"SELECT identity_trust_domain, user_id, device_id, label, descriptor_json, updated_at
            FROM "own_device_labels"
            WHERE identity_trust_domain = ?1 AND user_id = ?2"#,
-        vec![
-            SqlValue::Text(identity_trust_domain.to_owned()),
-            SqlValue::Text(user_id.to_owned()),
-        ],
+        text_binds(&[identity_trust_domain, user_id]),
     )?;
     let mut map = StringMap::new();
     for row in &res.rows {

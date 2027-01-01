@@ -5,7 +5,10 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::row_reader::RowReader;
 use super::typed_places::encode_json_string_array;
-use super::{RepoError, exec_sql, req_i64, req_text, run_in_savepoint};
+use super::{
+    RepoError, exec_changed, exec_sql, query_first, req_i64, req_text, run_in_savepoint, run_sql,
+    text_binds,
+};
 
 /// Secondary reference index entry in `principal_policy_bundle_references`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -43,6 +46,16 @@ pub fn index_principal_policy_bundle_references<S: StoragePort + ?Sized>(
     }
     run_in_savepoint(storage, "index_policy_refs", |tx| {
         for r in references {
+            let bindings = vec![
+                SqlValue::Text(r.principal_type.clone()),
+                SqlValue::Text(r.principal_id.clone()),
+                SqlValue::Integer(r.version),
+                SqlValue::Text(r.state_hash.clone()),
+                SqlValue::Integer(r.key_epoch),
+                SqlValue::Text(r.key_fingerprint.clone()),
+                SqlValue::Integer(r.bundle_version),
+                SqlValue::Text(r.bundle_state_hash.clone()),
+            ];
             let existing = exec_sql(
                 tx,
                 r#"SELECT bundle_version, bundle_state_hash
@@ -54,16 +67,7 @@ pub fn index_principal_policy_bundle_references<S: StoragePort + ?Sized>(
                      AND key_epoch = ?5
                      AND key_fingerprint = ?6
                      AND (bundle_version = ?7 OR bundle_state_hash = ?8)"#,
-                vec![
-                    SqlValue::Text(r.principal_type.clone()),
-                    SqlValue::Text(r.principal_id.clone()),
-                    SqlValue::Integer(r.version),
-                    SqlValue::Text(r.state_hash.clone()),
-                    SqlValue::Integer(r.key_epoch),
-                    SqlValue::Text(r.key_fingerprint.clone()),
-                    SqlValue::Integer(r.bundle_version),
-                    SqlValue::Text(r.bundle_state_hash.clone()),
-                ],
+                bindings.clone(),
             )?;
             let table = "principal_policy_bundle_references";
             for row in &existing.rows {
@@ -79,22 +83,13 @@ pub fn index_principal_policy_bundle_references<S: StoragePort + ?Sized>(
                     ));
                 }
             }
-            let _ = exec_sql(
+            run_sql(
                 tx,
                 r#"INSERT OR IGNORE INTO "principal_policy_bundle_references"
                      (principal_type, principal_id, version, state_hash,
                       key_epoch, key_fingerprint, bundle_version, bundle_state_hash)
                    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"#,
-                vec![
-                    SqlValue::Text(r.principal_type.clone()),
-                    SqlValue::Text(r.principal_id.clone()),
-                    SqlValue::Integer(r.version),
-                    SqlValue::Text(r.state_hash.clone()),
-                    SqlValue::Integer(r.key_epoch),
-                    SqlValue::Text(r.key_fingerprint.clone()),
-                    SqlValue::Integer(r.bundle_version),
-                    SqlValue::Text(r.bundle_state_hash.clone()),
-                ],
+                bindings,
             )?;
         }
         Ok(())
@@ -124,26 +119,25 @@ pub fn get_principal_mutation_journal<S: StoragePort + ?Sized>(
     storage: &mut S,
     scope_id: &str,
 ) -> Result<Option<PrincipalMutationJournalRow>, RepoError> {
-    let res = exec_sql(
+    query_first(
         storage,
         r#"SELECT scope_id, organization_id, identity_bundle_format,
                   serialized_request, signature
            FROM "principal_mutation_journal"
            WHERE scope_id = ?1"#,
-        vec![SqlValue::Text(scope_id.to_owned())],
-    )?;
-    let Some(row) = res.rows.first() else {
-        return Ok(None);
-    };
-    let mut r = RowReader::new(row, "principal_mutation_journal");
-    let rec = PrincipalMutationJournalRow {
-        scope_id: r.req_text("scope_id"),
-        organization_id: r.req_text("organization_id"),
-        identity_bundle_format: r.req_i64("identity_bundle_format"),
-        serialized_request: r.req_text("serialized_request"),
-        signature: r.req_text("signature"),
-    };
-    r.finish(rec).map(Some)
+        text_binds(&[scope_id]),
+        |row| {
+            let mut r = RowReader::new(row, "principal_mutation_journal");
+            let rec = PrincipalMutationJournalRow {
+                scope_id: r.req_text("scope_id"),
+                organization_id: r.req_text("organization_id"),
+                identity_bundle_format: r.req_i64("identity_bundle_format"),
+                serialized_request: r.req_text("serialized_request"),
+                signature: r.req_text("signature"),
+            };
+            r.finish(rec)
+        },
+    )
 }
 
 /// Atomically claims `principal_mutation_journal` for `row.scope_id`. Refuses
@@ -162,7 +156,7 @@ pub fn claim_principal_mutation_journal<S: StoragePort + ?Sized>(
                 row.scope_id
             )));
         }
-        let _ = exec_sql(
+        run_sql(
             tx,
             r#"INSERT INTO "principal_mutation_journal"
                  (scope_id, organization_id, identity_bundle_format,
@@ -175,8 +169,7 @@ pub fn claim_principal_mutation_journal<S: StoragePort + ?Sized>(
                 SqlValue::Text(row.serialized_request.clone()),
                 SqlValue::Text(row.signature.clone()),
             ],
-        )?;
-        Ok(())
+        )
     })
 }
 
@@ -189,21 +182,20 @@ pub fn clear_principal_mutation_journal<S: StoragePort + ?Sized>(
     storage: &mut S,
     row: &PrincipalMutationJournalRow,
 ) -> Result<bool, RepoError> {
-    let res = exec_sql(
+    exec_changed(
         storage,
         r#"DELETE FROM "principal_mutation_journal"
            WHERE scope_id = ?1
              AND organization_id = ?2
              AND serialized_request = ?3
              AND signature = ?4"#,
-        vec![
-            SqlValue::Text(row.scope_id.clone()),
-            SqlValue::Text(row.organization_id.clone()),
-            SqlValue::Text(row.serialized_request.clone()),
-            SqlValue::Text(row.signature.clone()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
+        text_binds(&[
+            &row.scope_id,
+            &row.organization_id,
+            &row.serialized_request,
+            &row.signature,
+        ]),
+    )
 }
 
 /// The identity that the stored policies with `state_hashes` name for `user_id`: the

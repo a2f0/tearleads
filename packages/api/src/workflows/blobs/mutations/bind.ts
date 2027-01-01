@@ -11,16 +11,14 @@ import { storeBlobContentKeyBundleInTransaction } from "../../../access/write/bl
 import { readCommitCheckpoint } from "../../../documents/commitLsn";
 import type { ParsedDocumentVersionFrontier } from "../../../documents/documentUpdateStore";
 import { appendAttachmentBindDocumentSync } from "../../documents/mutations";
-import { loadRequestSignerPublicKey } from "../../signerPublicKey";
 import { enqueueAttachmentBindTransparencyLeaf } from "../../transparency/activeLog";
+import { readBindRequestSession } from "./attachmentRequestSession";
 import {
   type AttachmentAuthorizationProof,
   applyAttachmentContainerRekeys,
-  assertAttachmentOrganizationCanSync,
   assertStoredBlobOrganizationMatches,
   lockAttachmentAuthorizationForShare,
-  readBindRequestSession,
-  verifyAttachmentAuthorizationProof,
+  verifyAttachmentAuthorization,
 } from "./authorization";
 import { bindRequestSigners } from "./bindRequestSigners";
 import {
@@ -146,19 +144,12 @@ async function verifyAndLockBindAuthorization(
   >,
   tx: DatabaseTransaction,
 ) {
-  // These queries share one transaction connection, so run sequentially.
-  const signingPublicKey = await loadRequestSignerPublicKey(tx, {
+  const { proof, signingPublicKey } = await verifyAttachmentAuthorization(tx, {
+    claims: bindBody,
+    request: input.request,
     signers: bindRequestSigners(input.request),
     userId: input.userId,
-    error: (message, status) => new BlobMutationError(message, status),
   });
-  const proof = await verifyAttachmentAuthorizationProof({
-    bodyDocumentId: bindBody.documentId,
-    bodyDocumentManifestHash: bindBody.documentManifestHash,
-    executor: tx,
-    request: input.request,
-  });
-  await assertAttachmentOrganizationCanSync(tx, proof, input.userId);
   const lockedContainerHeads = await lockAttachmentAuthorizationForShare({
     blobId: input.blobId,
     contentKeyTargets: input.request.contentKeyBundle.targets,

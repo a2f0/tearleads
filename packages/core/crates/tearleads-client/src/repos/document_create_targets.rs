@@ -11,10 +11,6 @@ use super::{RepoError, exec_sql, opt_text, run_sql, text_binds};
 
 const MAX_RECORDED_CREATE_TARGETS: usize = 32;
 
-fn scope_bindings(app_kind: &str, local_id: &str) -> Vec<SqlValue> {
-    text_binds(&[app_kind, local_id])
-}
-
 fn read_doc_row<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
@@ -24,7 +20,7 @@ fn read_doc_row<S: StoragePort + ?Sized>(
         storage,
         r#"SELECT document_id, create_target_container_ids FROM "documents"
            WHERE app_kind = ?1 AND local_id = ?2 LIMIT 1"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
     )?;
     Ok(res.rows.into_iter().next())
 }
@@ -119,7 +115,7 @@ pub fn record_document_create_target<S: StoragePort + ?Sized>(
             .collect(),
     )
     .to_canonical_string();
-    let mut bindings = scope_bindings(app_kind, local_id);
+    let mut bindings = text_binds(&[app_kind, local_id]);
     bindings.push(SqlValue::Text(encoded));
     run_sql(
         storage,
@@ -146,6 +142,6 @@ pub fn clear_document_create_targets<S: StoragePort + ?Sized>(
            SET create_target_container_ids = NULL
            WHERE app_kind = ?1 AND local_id = ?2
              AND create_target_container_ids IS NOT NULL"#,
-        scope_bindings(app_kind, local_id),
+        text_binds(&[app_kind, local_id]),
     )
 }
