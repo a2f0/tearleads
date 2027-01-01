@@ -6,8 +6,8 @@ use super::checkpoint::{
     WitnessCosignature, WitnessCosignatureAlgorithm,
 };
 use super::json_read::{
-    check_version, expect_exact_object, read_hash, read_non_negative_u64, read_nullable_hash,
-    read_nullable_string, read_string,
+    ArrayCapError, check_version, expect_exact_object, read_bounded_array, read_hash,
+    read_non_negative_u64, read_nullable_hash, read_nullable_string, read_string,
 };
 use crate::canonical::{CanonicalJson, CanonicalObject, parse_canonical_json_within};
 use crate::keying::base64::decode_canonical_base64_of_length;
@@ -119,18 +119,15 @@ pub fn parse_canonical_signed_transparency_checkpoint(
 }
 
 fn read_cosignatures(record: &CanonicalObject<'_>) -> KeyingResult<Vec<WitnessCosignature>> {
-    let Some(CanonicalJson::Array(items)) = record.get("witnessCosignatures") else {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "transparency checkpoint.witnessCosignatures must be an array",
-        );
-    };
-    if items.len() > super::witness::MAX_WITNESS_COSIGNATURES {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
+    let items = read_bounded_array(
+        record,
+        "witnessCosignatures",
+        super::witness::MAX_WITNESS_COSIGNATURES,
+        CHECKPOINT_LABEL,
+        ArrayCapError::Static(
             "transparency checkpoint.witnessCosignatures exceeds maximum cap of 64",
-        );
-    }
+        ),
+    )?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let rec = expect_exact_object(item, &COSIGNATURE_KEYS, COSIGNATURE_LABEL)?;

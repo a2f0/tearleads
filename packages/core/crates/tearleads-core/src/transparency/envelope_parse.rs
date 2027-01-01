@@ -10,8 +10,8 @@ use super::checkpoint::SignedTransparencyCheckpoint;
 use super::checkpoint_parse::parse_signed_transparency_checkpoint_value;
 use super::frame::digest_from_hex;
 use super::json_read::{
-    expect_exact_object, read_bounded_array, read_hash, read_non_negative_u64, read_required_field,
-    read_string,
+    ArrayCapError, expect_exact_object, read_bounded_array, read_hash, read_non_negative_u64,
+    read_required_field, read_string,
 };
 use super::leaf::{MAX_TRANSPARENCY_SAFE_INT, TransparencyLeaf, TransparencyLeafKind};
 use super::leaf_parse::parse_transparency_leaf;
@@ -311,8 +311,7 @@ fn read_hex_hash_array(
     max_len: usize,
     label: &str,
 ) -> KeyingResult<Vec<String>> {
-    let cap_error = format!("{label}.{key} exceeds maximum length of {max_len}");
-    let items = read_bounded_array(record, key, max_len, label, &cap_error)?;
+    let items = read_bounded_array(record, key, max_len, label, ArrayCapError::ExceedsMaxLength)?;
     let mut out = Vec::with_capacity(items.len());
     for item in items {
         let CanonicalJson::String(text) = item else {
@@ -408,7 +407,7 @@ fn parse_log_proof_bundle_value(
         "inclusions",
         max_inclusions_per_log,
         BUNDLE_LABEL,
-        "transparency log proof bundle.inclusions exceeds maximum cap",
+        ArrayCapError::Static("transparency log proof bundle.inclusions exceeds maximum cap"),
     )?;
     let inclusions = raw_inclusions
         .iter()
@@ -450,7 +449,7 @@ pub(crate) fn parse_transparency_proof_envelope_value_with_cap(
         "logs",
         MAX_ENVELOPE_LOGS,
         ENVELOPE_LABEL,
-        "transparency proof envelope.logs exceeds maximum log count of 64",
+        ArrayCapError::Static("transparency proof envelope.logs exceeds maximum log count of 64"),
     )?;
     let logs = items
         .iter()

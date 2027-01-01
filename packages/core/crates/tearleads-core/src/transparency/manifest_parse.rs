@@ -180,7 +180,9 @@ fn parse_trusted_log(value: &CanonicalJson<'_>) -> KeyingResult<TrustedTranspare
         "witnesses",
         MAX_WITNESS_COSIGNATURES,
         LOG_LABEL,
-        "trusted transparency log.witnesses exceeds maximum cap of 64",
+        json_read::ArrayCapError::Static(
+            "trusted transparency log.witnesses exceeds maximum cap of 64",
+        ),
     )?;
     let witnesses = raw_witnesses
         .iter()
